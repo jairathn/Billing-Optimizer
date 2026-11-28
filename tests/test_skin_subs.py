@@ -1155,6 +1155,11 @@ def test_a_row_open_only_under_its_reopening_is_dated_by_it_in_every_count(late_
         assert insights.work(c, TODAY)["total"]["due7_cents"] >= cents          # Today's step: falls due in 7 days
         assert results.live_figures(c, TODAY)["at_risk"]["cents"] >= cents
         assert [r[0] for r in results.list_entries(c, "at_risk", TODAY)][0] == late[0]["finding_id"]
+        # Today's 'windows that closed in the last 30 days' (missed): its own dates passed inside those 30 days, its
+        # reopening has not, so it is not among them; without the reopening (the control) it is
+        gone = insights.missed(c, TODAY)
+        c.execute("UPDATE findings SET late_until=NULL WHERE finding_id=?", (late[0]["finding_id"],))
+        assert insights.missed(c, TODAY)["cents"] == gone["cents"] + cents, gone
     finally:
         c.close()
 
