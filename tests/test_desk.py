@@ -63,13 +63,14 @@ def _client(tmp_path, monkeypatch):
     ids = [r[0] for r in st.query(f"SELECT finding_id FROM findings WHERE {money} AND appeal_deadline IS NOT NULL "
                                   "ORDER BY signal DESC, carc, patient_control_number")]
     assert len(ids) >= 6
-    st.conn.execute("UPDATE findings SET appeal_deadline=? WHERE finding_id=?", ((today + timedelta(days=2)).isoformat(), ids[0]))       # this week
-    st.conn.execute("UPDATE findings SET appeal_deadline=? WHERE finding_id=?", ((today - timedelta(days=6)).isoformat(), ids[1]))       # missed
+    # the dates as a run saves them together (closes_on: the item's last window, states.last_window)
+    st.conn.execute("UPDATE findings SET appeal_deadline=?, closes_on=? WHERE finding_id=?", ((today + timedelta(days=2)).isoformat(),) * 2 + (ids[0],))   # this week
+    st.conn.execute("UPDATE findings SET appeal_deadline=?, closes_on=? WHERE finding_id=?", ((today - timedelta(days=6)).isoformat(),) * 2 + (ids[1],))   # missed
     st.conn.execute("UPDATE findings SET appeal_deadline=NULL, actionable='review' WHERE finding_id=?", (ids[2],))                       # to decide
     apply_status(st.conn, ids[3], "appealed", actor="biller", at="2026-11-13T15:05:00+00:00")
     st.conn.execute("UPDATE findings SET appealed_at='2026-08-01T00:00:00+00:00' WHERE finding_id=?", (ids[3],))                          # follow up
-    st.conn.execute("UPDATE findings SET appeal_deadline=?, payment_date=? WHERE finding_id=?",                                           # this month,
-                    ((today + timedelta(days=15)).isoformat(), (today - timedelta(days=200)).isoformat(), ids[5]))                        # paid long ago
+    st.conn.execute("UPDATE findings SET appeal_deadline=?, closes_on=?, payment_date=? WHERE finding_id=?",                              # this month,
+                    ((today + timedelta(days=15)).isoformat(), (today + timedelta(days=15)).isoformat(), (today - timedelta(days=200)).isoformat(), ids[5]))  # paid long ago
     st.conn.commit()
     st.close()
     monkeypatch.setattr(api, "DB_PATH", db)

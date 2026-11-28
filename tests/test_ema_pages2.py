@@ -2027,8 +2027,8 @@ def test_last_chance_closes_on_the_payers_limit_counts_in_7_days_and_sorts_first
     db = copied(worlds, tmp_path)
     conn = sqlite3.connect(db)
     # our target passed 12 days ago; the payer's own limit is 3 days ahead. The other item is due in 20 days
-    conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=? WHERE signal='DENIED_AUTH'", (iso(12), iso(-3)))
-    conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=NULL WHERE signal='DENIED_MISSING_INFO'", (iso(-20),))
+    conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=?, closes_on=? WHERE signal='DENIED_AUTH'", (iso(12), iso(-3), iso(-3)))
+    conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=NULL, closes_on=? WHERE signal='DENIED_MISSING_INFO'", (iso(-20), iso(-20)))
     conn.commit()
     conn.close()
     want = (1, 9000)
@@ -2046,7 +2046,7 @@ def test_last_chance_closes_on_the_payers_limit_counts_in_7_days_and_sorts_first
         assert "DENIED_AUTH" not in [r["signal"] for r in _items(c, state="", status="open,in_progress", deadline="valid")["items"]]
     # past the payer's own limit too: the window is closed
     conn = sqlite3.connect(db)
-    conn.execute("UPDATE findings SET legal_deadline=? WHERE signal='DENIED_AUTH'", (iso(1),))
+    conn.execute("UPDATE findings SET legal_deadline=?, closes_on=? WHERE signal='DENIED_AUTH'", (iso(1), iso(1)))
     conn.commit()
     conn.close()
     srv = _site(monkeypatch, db)

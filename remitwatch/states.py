@@ -1650,23 +1650,33 @@ def _later(*dates: Any) -> str | None:
 # --------------------------------------------------------------------------- the last day the money can be asked for
 # One definition for every page and figure that dates an item (Work's soon and closed ranges and its sorts, Today's
 # "closes in 7 days" and "lost to deadlines", Results' "at risk in the next 14 days" and "given up", the insights): our
-# own target date (appeal_deadline) until it passes, then the payer's own limit while that is still ahead
-# (legal_deadline). An item past our target and inside the payer's limit is the "last chance" (CRITIQUE_biller change 3):
-# it closes on the limit, it is at risk until then, and it is never counted lost before the limit passes (review e-1).
-def last_day(appeal: Any, legal: Any, today: str) -> str | None:
-    """The last day for one item, from its two dates and the practice's day."""
-    a, lg = (str(appeal)[:10] if appeal else None), (str(legal)[:10] if legal else None)
-    return lg if (a and a < today and lg and lg >= today) else a
+# own target date (appeal_deadline) until it passes, then the last day state_of keeps the item open by (closes_on: the
+# run's last_window, which counts the payer's own limit, legal_deadline, and every later window). An item past our target
+# and inside a later window is the "last chance" (CRITIQUE_biller change 3): it closes on that window, it is at risk
+# until then, it is never counted lost before it passes, and once it passes it closed that day (review e-1, uiv-m-1).
+def last_day(appeal: Any, legal: Any, today: str, closes: Any = None) -> str | None:
+    """The last day for one item, from its dates and the practice's day: our target (appeal) until it passes, then the
+    last day any of its windows stays open (closes: the run's states.last_window date, which counts the payer's own limit
+    and every later window state_of keeps the item in Work now by; legal on a store from before closes_on), whether that
+    day is still ahead (the last chance: at risk, closing soon) or passed (the day the money was lost)."""
+    a = str(appeal)[:10] if appeal else None
+    later = max((str(x)[:10] for x in (legal, closes) if x), default=None)
+    return later if (a and a < today and later and later > a) else a
 
 
-def last_day_sql(today: str, alias: str = "", has_legal: bool = True) -> str:
+def last_day_sql(today: str, alias: str = "", has_legal: bool = True, has_closes: bool = False) -> str:
     """The same as SQL over the findings table (`alias.` before the columns when given). `today` is written into the SQL,
-    so it must be a date; a store without legal_deadline (has_legal false) dates by the target alone."""
+    so it must be a date; a store without legal_deadline (has_legal false) or without closes_on (has_closes false) dates
+    by what it has. An empty target reads as none, as in last_day."""
     a = f"{alias}." if alias else ""
-    if not has_legal or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(today or "")):
-        return f"{a}appeal_deadline"
-    return (f"(CASE WHEN {a}appeal_deadline < '{today}' AND {a}legal_deadline >= '{today}' THEN {a}legal_deadline "
-            f"ELSE {a}appeal_deadline END)")
+    target = f"NULLIF({a}appeal_deadline, '')"
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(today or "")):
+        return target
+    parts = ([f"COALESCE({a}legal_deadline, '')"] if has_legal else []) + ([f"COALESCE({a}closes_on, '')"] if has_closes else [])
+    if not parts:
+        return target
+    later = parts[0] if len(parts) == 1 else f"MAX({', '.join(parts)})"
+    return f"(CASE WHEN {target} < '{today}' AND {later} > {target} THEN {later} ELSE {target} END)"
 
 
 def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx: dict | None = None) -> list[dict]:

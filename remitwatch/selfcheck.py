@@ -3486,21 +3486,22 @@ def given_up(conn: sqlite3.Connection, *, today: Any = None, save: bool = True) 
         return {"at": now_of(), "cents": 0, "items": 0, "note": "the store has no write-off columns yet"}
     accept = _policy_accepts(conn)
     legal = "legal_deadline" if "legal_deadline" in cols else "NULL"
+    closes = "closes_on" if "closes_on" in cols else "NULL"     # the item's last window (states.last_window, detect)
     outcome = "ema_outcome" if "ema_outcome" in cols else "NULL"
     kind = "payer_kind" if "payer_kind" in cols else "NULL"
     by: dict[tuple, Counter] = defaultdict(Counter)
     tot = Counter()
     for row in conn.execute(f"""SELECT finding_id, payer_group, procedure_code, modifiers, carc, service_date, written_off_cents,
-                                       appeal_deadline, {legal}, status, {outcome}, signal, {kind}, payment_date
+                                       appeal_deadline, {legal}, status, {outcome}, signal, {kind}, payment_date, {closes}
                                 FROM findings WHERE COALESCE(stale, 0) = 0 AND COALESCE(written_off_cents, 0) > 0
                                   AND written_off_when = 'at_posting' AND service_date >= ?
                                   AND status NOT IN ('dismissed', 'lost')""", (SERVICE_FROM,)):
-        fid, grp, code, mods, carc, svc, cents, ad, ld, status, oc, sig, pkind, paid_on = row
+        fid, grp, code, mods, carc, svc, cents, ad, ld, status, oc, sig, pkind, paid_on, cl = row
         if sig == "EMA_DENIAL_AS_CONTRACTUAL":
             continue
         if any(k in accept for k in _pattern_key({"payer_group": grp, "procedure_code": code, "modifiers": mods, "carc": carc})):
             continue
-        last = max([str(x)[:10] for x in (ad, ld) if x] or [""])
+        last = max([str(x)[:10] for x in (ad, ld, cl) if x] or [""])
         if not last:
             # no deadline on file (677 items to work had none on the real archive): the payer's own appeal window from
             # its answer decides, never 'lost' by default

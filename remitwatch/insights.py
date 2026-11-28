@@ -302,9 +302,10 @@ def feed_hole(conn: sqlite3.Connection, today: str) -> dict | None:
     return {k: str(gap[k])[:10] for k in ("from", "to", "newest")}
 
 
-def _legal_col(conn: sqlite3.Connection) -> str:
-    """The payer's own limit as a column to select, or NULL on a store that predates it."""
-    return "legal_deadline" if "legal_deadline" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
+def _last_day_cols(conn: sqlite3.Connection) -> str:
+    """The payer's own limit and the item's last window (closes_on) as columns to select, NULL for one a store predates."""
+    have = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    return ", ".join(c if c in have else "NULL" for c in ("legal_deadline", "closes_on"))
 
 
 def work(conn: sqlite3.Connection, today: str) -> dict:
@@ -317,12 +318,12 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
     out = {t["key"]: dict(t, n=0, cents=0, due7_n=0, due7_cents=0, due30_n=0, due30_cents=0, working_n=0) for t in WORK_TYPES}
     expired_n = expired_cents = small_n = small_cents = 0
     from .states import last_day
-    legal = _legal_col(conn)
-    for fid, sig, act, carc, status, dl0, lg, cents in conn.execute(
+    legal = _last_day_cols(conn)
+    for fid, sig, act, carc, status, dl0, lg, cl, cents in conn.execute(
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings
                 WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
                   AND category IN ('denial','bundling','downcoding','underpayment')""", TODO):
-        dl = last_day(dl0, lg, today)       # inside its window until the payer's own limit passes (states.last_day, e-1)
+        dl = last_day(dl0, lg, today, cl)   # inside its window until its last window closes (states.last_day, e-1)
         if fid in wins:
             n_in, c_in = _in(wins[fid], today)
             n7, c7 = _in(wins[fid], today, soon7)
@@ -342,17 +343,20 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
             d7 = (1, cents) if dl < soon7 else (0, 0)
             d30 = (1, cents) if dl < soon30 else (0, 0)
         w = out[work_type(sig, act, carc)]
-        w["n"] += 1
-        w["cents"] += cents
-        w["working_n"] += status != "open"
-        if fid not in wins and 0 < cents < SMALL_CENTS:
-            small_n += 1
-            small_cents += cents
+        # the whole count is the list it stands for: Work's "valid" keeps our target date (api._filters, orchestrator
+        # decision 2), so an item past its target and inside a later window counts in its 7- and 30-day parts only
+        if fid in wins or str(dl0)[:10] >= today:
+            w["n"] += 1
+            w["cents"] += cents
+            w["working_n"] += status != "open"
+            if fid not in wins and 0 < cents < SMALL_CENTS:
+                small_n += 1
+                small_cents += cents
         w["due7_n"] += d7[0]
         w["due7_cents"] += d7[1]
         w["due30_n"] += d30[0]
         w["due30_cents"] += d30[1]
-    types = [out[t["key"]] for t in WORK_TYPES if out[t["key"]]["n"]]
+    types = [out[t["key"]] for t in WORK_TYPES if out[t["key"]]["n"] or out[t["key"]]["due30_n"]]
     total = {k: sum(t[k] for t in types) for k in ("n", "cents", "due7_n", "due7_cents", "due30_n", "due30_cents", "working_n")}
     sent = conn.execute("""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings WHERE status='appealed' AND COALESCE(stale,0)=0
                            AND category IN ('denial','bundling','downcoding','underpayment')""").fetchone()
@@ -1161,11 +1165,11 @@ def missed(conn: sqlite3.Connection, today: str, days: int = 30) -> dict:
     since = (date.fromisoformat(today) - timedelta(days=days)).isoformat()
     wins = claim_windows(conn, ("open",))
     n = cents = 0
-    legal = _legal_col(conn)
-    for fid, dl0, lg, c in conn.execute(f"""SELECT finding_id, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings WHERE status='open'
+    legal = _last_day_cols(conn)
+    for fid, dl0, lg, cl, c in conn.execute(f"""SELECT finding_id, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings WHERE status='open'
                                        AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND category IN ({','.join('?' * len(MONEY_CATEGORIES))})""",
                                         MONEY_CATEGORIES):
-        dl = last_day(dl0, lg, today)       # a last-chance item closes on the payer's own limit (states.last_day, e-1)
+        dl = last_day(dl0, lg, today, cl)   # a last-chance item closes on its last window (states.last_day, e-1)
         if fid in wins:
             got = [x for d, x, _l in wins[fid] if d and since <= d < today]
             if got:

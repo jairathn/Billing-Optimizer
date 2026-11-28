@@ -438,8 +438,9 @@ def save_settings(values: dict, *, who: str, base_version: str | None, conn: sql
 
 # ------------------------------------------------------------------------------------------------- the registry
 def _deadline_of(f: dict) -> str | None:
-    """The last day an item could still be worked: the payer's own limit when it is later than the safe date."""
-    vals = [str(v)[:10] for v in (f.get("appeal_deadline"), f.get("legal_deadline")) if v]
+    """The last day an item could still be worked: its last window (closes_on, states.last_window) or the payer's own limit
+    when later than the safe date."""
+    vals = [str(v)[:10] for v in (f.get("appeal_deadline"), f.get("legal_deadline"), f.get("closes_on")) if v]
     return max(vals) if vals else None
 
 
@@ -2245,13 +2246,13 @@ def _fix_markers(conn: sqlite3.Connection) -> list[dict]:
 
 
 # --------------------------------------------------------------------------------------- live counts (both hosts)
-def _last_day_sql(today: str) -> str:
-    """states.last_day_sql over `findings f` (every store kind keeps legal_deadline: store.DDL and the dashboard's copy)."""
+def _last_day_sql(today: str, cols: set | None = None) -> str:
+    """states.last_day_sql over `findings f`, by the columns the store has (cols: None names both)."""
     from .states import last_day_sql
-    return last_day_sql(today, "f")
+    return last_day_sql(today, "f", has_legal=cols is None or "legal_deadline" in cols, has_closes=cols is None or "closes_on" in cols)
 
 
-def live_sql(key: str, today: str) -> tuple[str, list]:
+def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
     """A figure counted on the findings table alone, as one condition over `findings f`: the count and the list it opens
     run the same condition, so they agree on either host. Raises KeyError for a key that is not one of these."""
     money = ",".join(f"'{c}'" for c in RETURN_CATEGORIES)
@@ -2261,7 +2262,7 @@ def live_sql(key: str, today: str) -> tuple[str, list]:
         if st not in STATE_LABELS:
             raise KeyError(key)
         return f"f.category IN ({scope}) AND COALESCE(f.stale,0)=0 AND f.work_state=?", [st]
-    last = _last_day_sql(today)
+    last = _last_day_sql(today, cols)
     if key == "at_risk":
         # the last day the money can be asked for, as Work and Today date it (states.last_day_sql, review e-1)
         return (f"f.category IN ({money}) AND COALESCE(f.stale,0)=0 AND f.work_state='work_now' AND {last} >= ? "
@@ -2321,7 +2322,7 @@ def live_figures(conn: sqlite3.Connection, today: Any = None) -> dict:
     for key in LIVE_KEYS:
         if key.startswith("given_up") and (not has_ev or "written_off_cents" not in fc):
             continue
-        w, p = live_sql(key, t)
+        w, p = live_sql(key, t, fc)
         ce, cp = live_cents(key, t)
         n, c = conn.execute(f"SELECT COUNT(*), COALESCE(SUM({ce}),0) FROM findings f WHERE {w}", cp + p).fetchone()
         if key.startswith("state:"):
@@ -2329,7 +2330,7 @@ def live_figures(conn: sqlite3.Connection, today: Any = None) -> dict:
         else:
             out[key.replace(":", "_")] = {"n": n, "cents": c}
     if "expected_value_cents" in fc:    # the self-check's ranking (brief_3a), where the run has written it: what the at-risk items are likely worth
-        w, p = live_sql("at_risk", t)
+        w, p = live_sql("at_risk", t, fc)
         ce, cp = live_cents("at_risk", t)
         # an item at risk for part of its dollars (a review's claims still inside their windows) is worth that part's share
         ev = f"(CASE WHEN COALESCE(f.shortfall_cents,0) > 0 THEN f.expected_value_cents * ({ce}) / f.shortfall_cents ELSE f.expected_value_cents END)"
@@ -2370,7 +2371,7 @@ def _given_up_selfcheck(conn: sqlite3.Connection, today: str) -> dict | None:
 def _given_up_weeks(conn: sqlite3.Connection, today: str) -> list[dict]:
     if not _fx(conn) or not _table(conn, "finding_events") or "written_off_on" not in _cols(conn, "findings"):
         return []
-    w, p = live_sql("given_up", today)
+    w, p = live_sql("given_up", today, _cols(conn, "findings"))
     agg: dict = defaultdict(lambda: [0, 0])
     for on, cents in conn.execute(f"SELECT f.written_off_on, f.written_off_cents FROM findings f WHERE {w}", p):
         wk = week_of(on)
@@ -2752,10 +2753,11 @@ def list_entries(conn: sqlite3.Connection, key: str, today: Any = None, lists: d
         if g and g.get("ids") is not None:
             return sorted(g["ids"], key=lambda x: (-x[1], x[0]))
     if key in LIVE_KEYS:
-        w, p = live_sql(key, t)
+        fc = _cols(conn, "findings")
+        w, p = live_sql(key, t, fc)
         col, cp = live_cents(key, t)        # the same dollars the figure adds (live_figures)
         if key == "at_risk":
-            sql, args = f"SELECT f.finding_id, {col} FROM findings f WHERE {w} ORDER BY {_last_day_sql(t)}, f.finding_id", cp + p
+            sql, args = f"SELECT f.finding_id, {col} FROM findings f WHERE {w} ORDER BY {_last_day_sql(t, fc)}, f.finding_id", cp + p
         else:
             sql, args = f"SELECT f.finding_id, {col} FROM findings f WHERE {w} ORDER BY COALESCE({col},0) DESC, f.finding_id", cp + p + cp
         return [[r[0], int(r[1] or 0)] for r in conn.execute(sql, args)]
@@ -2937,7 +2939,10 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
     cur = week_of(t)
     w = weeks.setdefault(cur, blank(cur))
     w["at_risk_cents"] = live["at_risk"]["cents"]
-    out["weeks"] = [weeks[k] for k in sorted(weeks)][-26:]
+    # the practice's own week: money dated later (an EFT dated next Monday, a posting typed ahead) adds a later row, never
+    # a later "this week" (Today's strip and Results' This week read this key, review uiv-m)
+    out["this_week"] = cur
+    out["weeks"] = [weeks[k] for k in sorted(weeks) if k <= cur][-26:] + [weeks[k] for k in sorted(weeks) if k > cur]
     out["given_up_weeks"] = ("as the self-check counted it each week" if gu.get("source") == "selfcheck"
                              else "written off in that week")
     return out

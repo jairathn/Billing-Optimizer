@@ -90,7 +90,7 @@ def test_batches_decisions_missed_and_done(tmp_path, monkeypatch):
     st.conn.execute("UPDATE findings SET appealed_at='2026-09-01T00:00:00+00:00' WHERE finding_id=?", (fid[1][0],))
     assert insights.brief(st.conn, today="2026-11-13")["follow_ups"]["n"] == 1
     # a window that closed in the last 30 days without anyone working the item is missed
-    st.conn.execute("UPDATE findings SET appeal_deadline='2026-11-01' WHERE finding_id=?", (fid[2][0],))
+    st.conn.execute("UPDATE findings SET appeal_deadline='2026-11-01', closes_on='2026-11-01' WHERE finding_id=?", (fid[2][0],))
     assert insights.brief(st.conn, today="2026-11-13")["missed"]["n"] == 1
     st.close()
 
@@ -118,8 +118,9 @@ def test_every_number_on_the_home_screen_opens_a_list_of_exactly_that_many(tmp_p
     today = date.today()
     ids = [r[0] for r in st.query("SELECT finding_id FROM findings WHERE category IN ('denial','bundling','downcoding','underpayment') ORDER BY finding_id")]
     assert len(ids) >= 5
-    st.conn.execute("UPDATE findings SET appeal_deadline=? WHERE finding_id=?", ((today + timedelta(days=3)).isoformat(), ids[0]))       # this week
-    st.conn.execute("UPDATE findings SET appeal_deadline=? WHERE finding_id=?", ((today - timedelta(days=5)).isoformat(), ids[1]))       # missed
+    # the dates as a run saves them together (closes_on: the item's last window, states.last_window)
+    st.conn.execute("UPDATE findings SET appeal_deadline=?, closes_on=? WHERE finding_id=?", ((today + timedelta(days=3)).isoformat(),) * 2 + (ids[0],))   # this week
+    st.conn.execute("UPDATE findings SET appeal_deadline=?, closes_on=? WHERE finding_id=?", ((today - timedelta(days=5)).isoformat(),) * 2 + (ids[1],))   # missed
     st.conn.execute("UPDATE findings SET appeal_deadline=NULL, actionable='review' WHERE finding_id=?", (ids[2],))                       # to decide
     apply_status(st.conn, ids[3], "appealed", actor="biller", at="2026-11-13T15:05:00+00:00")
     st.conn.execute("UPDATE findings SET appealed_at='2026-08-01T00:00:00+00:00' WHERE finding_id=?", (ids[3],))                          # follow up

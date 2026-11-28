@@ -411,14 +411,14 @@ function rsSumHtml(){
     <div class="rs-figs" id="rsSumFigs"></div><div class="rs-sum-grid"><div id="rsNeeds"></div><div id="rsTeam" hidden></div></div></section>`;
 }
 function rsSumFigsHtml(s){
-  const ws = (s && s.weeks) || [], cw = ws[ws.length - 1];
+  const ws = (s && s.weeks) || [], cw = ws.find(w => w.week === (s && s.this_week)) || ws[ws.length - 1];
   if(!s || !cw) return '<p class="muted">This week\'s figures could not be read just now. Reload the page in a minute.</p>';
   const b = s.basis || {}, c = s.counts || {};
   const fig = (label, cents, key, tone, sub, hover) => {
     const body = `<span class="rs-fig-l">${label}</span><span class="rs-fig-v">${cents == null ? '–' : money(cents)}</span><span class="rs-fig-s">${sub}</span>`;
     const cls = 'rs-fig' + (cents && tone ? ' is-' + tone : '');
     return key && cents ? `<a href="#" class="${cls} rs-open" data-key="${esc(key)}" title="${esc(hover)}">${body}</a>` : `<div class="${cls}" title="${esc(hover)}">${body}</div>`; };
-  return fig('Back', cw.recovered_cents, 'returned:week:' + cw.week, '', 'paid on flagged items', b.recovered || RS_BASIS.returned)
+  return fig('Back', cw.recovered_cents, 'returned:week:' + cw.week, '', 'came back after flagging', b.recovered || RS_BASIS.returned)
     + fig('Lost to deadlines', cw.lost_cents, 'lost:week:' + cw.week, 'bad', 'windows closed, unworked', b.lost || '')
     + fig('At risk in 14 days', s.at_risk_cents, 'at_risk', 'warn', c.at_risk == null ? 'windows closing soon' : rsPl(c.at_risk, 'item') + ' to work', b.at_risk || '')
     + fig('Given up, no decision', cw.given_up_cents, '', 'bad', 'written off, nobody decided', (b.given_up || '') + (s.given_up_weeks ? ' This week: ' + s.given_up_weeks + '.' : ''));
@@ -462,7 +462,7 @@ async function rsTeamFill(el){
 }
 function rsSumFill(v, s){
   const w = v.querySelector('#rsSumWeek'), f = v.querySelector('#rsSumFigs'); if(!f) return;
-  const ws = (s && s.weeks) || [], cw = ws[ws.length - 1];
+  const ws = (s && s.weeks) || [], cw = ws.find(w => w.week === (s && s.this_week)) || ws[ws.length - 1];
   if(w) w.textContent = cw ? `Week of ${rsShort(cw.week)}, so far` : '';
   f.innerHTML = rsSumFigsHtml(s);
   rsBind(f, state.rsData);

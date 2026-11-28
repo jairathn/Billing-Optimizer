@@ -34,9 +34,10 @@ def test_an_item_that_closes_in_3_days_is_at_risk_wherever_it_closes(world, tmp_
         fid, control = rows[0][0], rows[1][0]
         yesterday = (dt.date.fromisoformat(today) - dt.timedelta(days=1)).isoformat()
         in3 = (dt.date.fromisoformat(today) + dt.timedelta(days=3)).isoformat()
-        conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=? WHERE finding_id=?", (yesterday, in3, fid))
+        # the dates as a run saves them together: the last window (closes_on, states.last_window) is the payer's limit here
+        conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=?, closes_on=? WHERE finding_id=?", (yesterday, in3, in3, fid))
         # the control: our own target date 3 days ahead, no later payer limit
-        conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=NULL WHERE finding_id=?", (in3, control))
+        conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=NULL, closes_on=? WHERE finding_id=?", (in3, in3, control))
         conn.commit()
     finally:
         conn.close()
@@ -76,8 +77,9 @@ def test_the_last_day_is_our_target_until_it_passes_then_the_payers_own_limit():
     assert last_day("2026-05-06", "2026-06-01", "2026-05-03") == "2026-05-06"      # our target still ahead
     assert last_day("2026-05-02", "2026-05-06", "2026-05-03") == "2026-05-06"      # last chance: the payer's limit
     assert last_day("2026-05-02", "2026-05-03", "2026-05-03") == "2026-05-03"      # the limit is today: still open
-    assert last_day("2026-05-01", "2026-05-02", "2026-05-03") == "2026-05-01"      # both passed: closed on our target
+    assert last_day("2026-05-01", "2026-05-02", "2026-05-03") == "2026-05-02"      # both passed: closed on the payer's limit (uiv-m-1)
+    assert last_day("2026-05-01", None, "2026-05-03", "2026-05-09") == "2026-05-09"  # a later window keeps it open (uiv-m-1)
     assert last_day("2026-05-02", None, "2026-05-03") == "2026-05-02" and last_day(None, "2026-06-01", "2026-05-03") is None
-    assert last_day_sql("2026-05-03", "f").startswith("(CASE WHEN f.appeal_deadline < '2026-05-03'")
-    assert last_day_sql("2026-05-03' OR 1=1 --", "f") == "f.appeal_deadline"          # never anything but a date in the SQL
-    assert last_day_sql("2026-05-03", has_legal=False) == "appeal_deadline"
+    assert last_day_sql("2026-05-03", "f").startswith("(CASE WHEN NULLIF(f.appeal_deadline, '') < '2026-05-03'")
+    assert last_day_sql("2026-05-03' OR 1=1 --", "f") == "NULLIF(f.appeal_deadline, '')"  # never anything but a date in the SQL
+    assert last_day_sql("2026-05-03", has_legal=False) == "NULLIF(appeal_deadline, '')"

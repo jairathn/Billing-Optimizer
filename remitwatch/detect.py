@@ -286,6 +286,9 @@ EXTRA_FINDING_COLS = {
     # the payer's own limit where the due date shown is a safer, earlier one ("file by appeal_deadline; the payer's limit
     # is legal_deadline"); NULL when the two are the same day
     "legal_deadline": "TEXT",
+    # the last day any of the item's windows stays open, as states.state_of decided it in this run (states.last_window: the
+    # payer's own limit and every later window it keeps the item in Work now by): pages date a last-chance item by it
+    "closes_on": "TEXT",
     # the worklist's ranking (remitwatch.selfcheck: the item's dollars x its pattern's recovery rate, with the basis), and the
     # rule states.py decided the state by (the self-check and the decision log name it)
     "expected_value_cents": "INTEGER", "recovery_rate": "REAL", "recovery_basis": "TEXT", "state_rule": "TEXT",
@@ -12052,6 +12055,7 @@ class Detector:
             r["state_basis"] = (st.get("state_basis") or "")[:300] or None
             r["appeal_block"] = st.get("appeal_block") or self._never_payable_block(r, st)
             r["state_rule"] = st.get("rule")
+            r["closes_on"] = (st.get("last_window") or {}).get("date")
             getattr(self, "state_rules", {})[r["finding_id"]] = st.get("rule")      # for the decision log
             self._payer_work_size(r, st, states)
             part = st.get("paid_first_partial") or {}

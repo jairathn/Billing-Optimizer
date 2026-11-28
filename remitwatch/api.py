@@ -670,7 +670,8 @@ def _last_day(today: str | None = None) -> str:
     among the closed windows. One definition for the soon and the closed ranges and the sorts by date ("valid" alone
     keeps our target date: _filters says why). `today` is the practice's day."""
     from .states import last_day_sql
-    return last_day_sql(today or _day(0), has_legal="legal_deadline" in _columns())
+    cols = _columns()
+    return last_day_sql(today or _day(0), has_legal="legal_deadline" in cols, has_closes="closes_on" in cols)
 
 
 def _range(deadline: str) -> tuple[str, str | None]:
@@ -1354,7 +1355,7 @@ def _packets_for(finding_id: str) -> list[dict]:
         from . import cloud
         st = cloud.SERVING_COPY.state(fast=True)        # part of opening a finding: must not wait on a slow Dropbox
         try:
-            got = [_listed_hold(_shown_note_name(p)) for p in cloud.list_packets(st, finding_id)] if st is not None else []
+            got = [_listed_hold(_shown_note_name(p), finding_id) for p in cloud.list_packets(st, finding_id)] if st is not None else []
             # a packet stays in the folder of the item it was built for: once detection gave the item's money a new id
             # (detect.carry_to_heirs), the faxes it went out with name it
             named = [r["packet_id"] for r in rows("SELECT DISTINCT packet_id FROM faxes WHERE finding_id=? AND packet_id IS NOT NULL",
@@ -1362,19 +1363,22 @@ def _packets_for(finding_id: str) -> list[dict]:
             for pid in [p for p in named if p not in {g.get("packet_id") for g in got}]:
                 p = cloud.get_packet(st, pid)
                 if p:
-                    got.append(_shown_note_name({k: p.get(k) for k in ("packet_id", "finding_id", "created_at", "mode", "model", "subject",
-                                                                       "note_name", "emailed_to", "emailed_at")}))
+                    got.append(_listed_hold(_shown_note_name({k: p.get(k) for k in ("packet_id", "finding_id", "created_at", "mode", "model",
+                                                                                    "subject", "note_name", "emailed_to", "emailed_at",
+                                                                                    "analysis")}), finding_id))
             return got
         except Exception:
             return []
-    return [_listed_hold(_shown_note_name(p)) for p in rows("SELECT packet_id, created_at, mode, subject, note_name, emailed_to, emailed_at, "
+    return [_listed_hold(_shown_note_name(p), finding_id) for p in rows("SELECT packet_id, created_at, mode, subject, note_name, emailed_to, emailed_at, "
                                                             "analysis FROM appeal_packets WHERE finding_id=? ORDER BY created_at DESC",
                                                             (finding_id,))] if has_table("appeal_packets") else []
 
 
-def _listed_hold(p: dict | None) -> dict | None:
-    """A listed packet carries `note_hold` when the note check kept with it says its note does not show this patient's
-    visit and no person has said it is (the panel asks before it offers the packet); the review itself stays out."""
+def _listed_hold(p: dict | None, finding_id: str | None = None) -> dict | None:
+    """A listed packet carries `note_hold` exactly when the PDF route would refuse it (_note_hold): its note check says the
+    note does not show this patient's visit, or it was kept before the check was stored with it (hotfix 2) and its note
+    cannot be read again to show it, and no person has said it is (the panel asks before it offers the packet); the review
+    itself stays out."""
     if p is None:
         return p
     a = p.pop("analysis", None) or {}
@@ -1383,10 +1387,16 @@ def _listed_hold(p: dict | None) -> dict | None:
             a = json.loads(a)
         except ValueError:
             a = {}
-    ident = a.get("note_identity") if isinstance(a, dict) else None
-    held = (p.get("mode") != "letter" and isinstance(ident, dict) and ident.get("ok") is False
-            and not _note_checked({"analysis": a}))
-    p["note_hold"] = _hold_words(ident, "") if held else None
+    if not isinstance(a, dict):
+        a = {}
+    ident = a.get("note_identity")
+    if p.get("mode") == "letter" or _note_checked({"analysis": a}):
+        p["note_hold"] = None
+    elif isinstance(ident, dict) and "ok" in ident:
+        p["note_hold"] = None if ident.get("ok") else _hold_words(ident, "")
+    else:
+        p["note_hold"] = _note_hold(str(p.get("packet_id") or ""), {"mode": p.get("mode"), "analysis": a,
+                                                                    "finding_id": p.get("finding_id") or finding_id})
     return p
 
 
@@ -2812,15 +2822,15 @@ def _score_week() -> dict | None:
     from . import results
     conn = db()
     try:
-        weeks = results.scoreboard(conn).get("weeks") or []
+        sb = results.scoreboard(conn)
     except Exception as exc:
         runlog.caught(exc, "brief:scoreboard", level="warning")
         return None
     finally:
         conn.close()
-    if not weeks:
+    cw = next((w for w in sb.get("weeks") or [] if w.get("week") == sb.get("this_week")), None)
+    if cw is None:
         return None
-    cw = weeks[-1]
     return {"week": cw.get("week"), "recovered_cents": cw.get("recovered_cents"), "lost_cents": cw.get("lost_cents")}
 
 
@@ -6498,9 +6508,40 @@ def packet_pdf(packet_id: str, check: int = 0, _: str = Depends(require_auth)):
         raise HTTPException(409, _held_answer(hold))
     safe = "".join(ch for ch in packet_id if ch.isalnum() or ch in ".-_")[:80]
     pdf = p["pdf"]
+    if hold:
+        try:
+            pdf = _not_checked_copy(pdf)
+        except Exception as exc:        # never the unmarked packet in place of the look
+            runlog.caught(exc, "packet_pdf:not_checked_copy", level="warning")
+            raise HTTPException(409, "The packet cannot be shown for the check just now. Try again in a minute.")
     how = "inline" if hold else "attachment"
     return StreamingResponse((pdf[i:i + 262144] for i in range(0, len(pdf), 262144)), media_type="application/pdf",
                              headers={"Content-Disposition": f'{how}; filename="appeal-packet-{safe}.pdf"', "Cache-Control": "no-store"})
+
+
+NOT_CHECKED_BAND = "NOT CHECKED: opened only to check the note. Do not print, send or upload this copy."
+
+
+def _not_checked_copy(pdf: bytes) -> bytes:
+    """The packet as a person opens it to check its note (?check=1): every page carries a band saying it is not checked,
+    so a copy printed or saved from the browser's viewer is never the packet that goes."""
+    import io
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.pdfgen import canvas
+    out = PdfWriter(clone_from=io.BytesIO(pdf))
+    for page in out.pages:
+        w, h = float(page.mediabox.width), float(page.mediabox.height)
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=(w, h))
+        c.setFillColorRGB(0.7, 0.05, 0.05)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(30, h - 18, NOT_CHECKED_BAND)
+        c.drawString(30, 10, NOT_CHECKED_BAND)
+        c.save()
+        page.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
+    b = io.BytesIO()
+    out.write(b)
+    return b.getvalue()
 
 
 @app.post("/api/packets/{packet_id}/note-checked", dependencies=[Depends(require_xhr)])
@@ -6518,8 +6559,10 @@ def packet_note_checked(packet_id: str, request: Request, user: str = Depends(re
     who, dos = acting(request, user), _visit_day(detail, raw_claim)
     checked = _keep_note_check(packet_id, p, who, dos)
     if p.get("finding_id"):
+        # the person is in the line's words as in the fax's own check: two people ticking in the same second keep a line each
+        # (actions.apply_event keeps one line per item, second, kind and words)
         _record_action({"kind": "event", "event": "note_check", "finding_id": p["finding_id"], "actor": who,
-                        "note": f"Opened the note and said it is this patient's visit on {dos or 'the date of service'}."})
+                        "note": f"{who} opened the note and said it is this patient's visit on {dos or 'the date of service'}."})
     return {"ok": True, "note_checked": checked}
 
 
