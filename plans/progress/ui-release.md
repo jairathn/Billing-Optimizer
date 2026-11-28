@@ -162,3 +162,111 @@ fixed when the change is one safe line, else they wait with the reason.
 - Node: calc_model_check 79 of 79, lab_review_check 143 of 143. test_docs with the private word list: 41 passed.
 - claude/ecstatic-fermi-orfcgo checked again before the final push: still aeb4bb6, merged.
 - The demo (port 8771) is stopped and its site folder deleted.
+
+## Independent check of the fix round
+
+The fix round (233c24f..dee2101) had no independent review before it went out (dee2101 is on main). Three reviews of it
+(pages and questions: uiv-f-1 to uiv-f-9; money and one definition: uiv-m-1 to uiv-m-8; privacy and rights: p-1 to
+p-6) were checked against the branch and fixed on the local branch `ui-rel-fix` (worktree `$S/tk/wt/ui-rel-fix`), pushed to
+`wip/ui-release`. Private folder `$S/tk/units/uiv-fix`, demo on port 8831. Invented data only.
+
+Each finding was checked first: the reviewers' own tests and page checks were run on dee2101 and fail there (19 of
+uiv-m's, every one of p-1 to p-6's, all 13 of uiv-f's page checks as the reviewer recorded, and shell_ask_check here).
+The reviewers' patches were read line by line before they were taken; where they left a gap it was closed (below).
+
+| id | severity | verified | state |
+|----|----------|----------|-------|
+| uiv-f-1 | high | yes: the read-back saved the digits read back while the field showed a corrected number | fixed: the field is held while asked and until the save is over; Yes checks the field still shows the number; a change is never saved and is said |
+| uiv-f-2 | high | yes: Yes changed the rows ticked at the press, unticked ones included (Mark sent, Let go) | fixed: every bulk question names its rows; Yes changes nothing when the ticks changed and says so |
+| uiv-m-1 | high | yes: 4 failures (2 cases, 2 hosts) | fixed: detection keeps the run's last window (findings.closes_on); last_day and last_day_sql date by it |
+| uiv-m-2 | high | yes: 4 failures | fixed: the scoreboard names this_week; Today and Results read that row |
+| p-1 | high | yes: 13 failures | fixed: every capitalised word of a staff name that is not a learned name word is masked as written |
+| uiv-f-3 | medium | yes: shell_ask_check fails 3 ways | fixed |
+| uiv-f-4 | medium | yes: the policy Accept question 108 px wide and cut at 1400x900 | fixed for tables (a row of its own); the phone's policy cards wait (below) |
+| uiv-f-5 | medium | yes | fixed: each Undo toast undoes its own change and names the item |
+| uiv-m-3 | medium | yes | fixed |
+| uiv-m-4 | medium | yes: 4 failures | fixed |
+| uiv-m-5 | medium | yes: 2 failures | fixed (the check copy is stamped on every page; unstamped it is never served) |
+| p-2 | medium | yes: 2 failures | fixed for every name typed from now on (server and page); rows typed before wait (below) |
+| p-3 | medium | yes | fixed |
+| uiv-f-6 | low | yes: the listener never fired (xpMain is never a note button) | fixed, and the source-reading test is now a behavioural one |
+| uiv-f-7 | low | yes | fixed (one line) |
+| uiv-f-8 | low | yes | fixed |
+| uiv-f-9 | low | yes | fixed (two lines) |
+| uiv-m-6 | low | yes: 3 failures | fixed with uiv-m-1 (the same lines) |
+| uiv-m-7 | low | yes: 3 of 3 with the clock held | fixed (one line: the person in the line's words, as the fax's own check writes it) |
+| uiv-m-8 | low | yes | fixed (one line) |
+| p-4 | low | yes | fixed (one line) |
+| p-5 | low | yes | fixed (two lines, tests only) |
+| p-6 | low | yes: 5 failures | fixed (three lines) |
+
+### Log
+
+- uiv-m-1 (one last day). Checked against states.state_of: it keeps an item in Work now until states.last_window and
+  closes it that day (EXPIRE_GRACE_DAYS is 0, closed_on is last_window). Detection now keeps that day with the item
+  (findings.closes_on, written in Detector._set_states; not a tracked field, so its first fill writes no decision rows);
+  states.last_day(appeal, legal, today, closes) is our target until it passes, then the latest of the payer's limit and
+  the last window whether ahead (at risk, closing soon) or passed (the day it closed); last_day_sql the same, an empty
+  target read as none in both. api._last_day, results (live figures, lists, given up weeks, the registry),
+  insights.work and insights.missed and selfcheck.given_up pass the store's own columns, so a store or a dashboard copy
+  made before closes_on (or without legal_deadline: uiv-m-6) dates by what it has until the next analysis. states.py
+  and detect.py are rule files: the next cycle re-analyses once and fills closes_on (on Vercel, the next press). The
+  round's own unit test locked in "both passed: closed on our target"; it now says the payer's limit (the day state_of
+  closes the item), and the tests that plant dates by hand set closes_on with them, as a run saves them together
+  (test_desk, test_insights, test_ema_pages2, test_last_day): the same guarantees. Added: the Python and SQL forms agree
+  with the last window too (98 cases: none, empty, earlier, today, later, year end, leap day, no legal column).
+- uiv-m-2, uiv-m-3, uiv-m-4, uiv-m-5, uiv-m-6, uiv-m-7, uiv-m-8: the reviewer's fixes, read and taken. uiv-m-3 keeps a
+  work type that has only a 30-day part. uiv-m-5 stamps "NOT CHECKED" on every page of the copy opened to check a held
+  note (pypdf and reportlab, both already required); if stamping fails the answer is 409, never the unmarked packet.
+- p-1, p-3, p-4, p-5, p-6: the reviewer's fixes, read and taken. p-2: actions.person_name and shell.js personName both
+  give a name typed all in lower case a name's capitals (the card, the header and the history read one spelling).
+- uiv-f-1 to uiv-f-9: the reviewer's patch, read and taken, with two additions: the fax number field stays held after
+  Yes until the save is over (faxSaving: the owner's password may be asked first, and a number corrected then would not
+  be the one saved), and a question's own row spans every column of its row (colspans counted).
+- Tests ported (invented data; each fails on dee2101, passes here): tests/test_last_window.py, test_this_week.py,
+  test_whole_count.py, test_note_hold_list.py, test_staff_names_shapes.py, test_scrubber_state.py (two tests in file
+  order), test_person_rights.py (held checks kept), tests/shell_ask_check.js (run by test_shell.py, a bare page, no
+  server) and tests/ask_page.js (run by tests/test_ask_page.py on the invented store: the bulk questions, the Undo
+  toasts, the plan's step in the panel, Esc at the end of a list). test_who_is_working's header test has a lower-case
+  case. test_shell's tab-shown test ran a source grep; it now runs features.js's own listener on a stand-in panel (the
+  same guarantee, stronger).
+- Broken on purpose, one at a time, each restored and `git diff` compared byte for byte: 15 Python breaks (uiv-m-1 twice,
+  uiv-m-2 to uiv-m-8, p-1 to p-6), each fails its test; the six pages put back to dee2101 make test_ask_page fail
+  (undo, crumb, last, swap, untick, and letgo has no rows left), shell_ask_check fail (replaced, left, named, still,
+  table, toasts, readback), the tab-shown test fail (the listener never asks) and the lower-case header case fail.
+- The reviewer's 13 page checks (port 8831, my copies in the private folder) all exit 0 on this tree, plus the phone
+  measure of the table question.
+- Waits, with the reason: (1) p-2, history rows typed in lower case before this fix keep their spelling; masking the
+  lower-case word everywhere would also hide the shared sign-in's name and common words in every log line, and the
+  person card has been live for under a day; new names are stored with capitals. (2) uiv-f-4 on a phone: the Write-off
+  policy page draws cards, not table rows, so its Accept question stays in the card, readable but narrow (text 108 px
+  wide at 390x844, Yes and Cancel in view); the fax row's question starts 8 px under the table's left edge there. Both
+  are a layout change of their own, measured first.
+- What held (kept): no browser box anywhere; bulk Mark sent over 5 asks and changes exactly what it named; Let go needs
+  a reason; a double click posts once; the read-back without edits; Hide items like this counts its lines; a failed bulk
+  change says "Not saved" and stays; focus moves into a question and back on Esc; d-5, d-6, d-8, d-9, d-13 and d-4 as
+  the round left them; last_day's Python and SQL forms agree; each count equals the list it opens (now the whole count
+  too); Today's strip equals the scoreboard's week; a right note downloads at once and another patient's waits for a
+  tick on both hosts; the tick stays with its packet; X-RemitWatch-Person never raises rights; one-word staff names stay
+  masked; nothing masked when no such person exists; no patient detail in the new questions and toasts.
+
+### Suites
+
+- python3, the full suite at 1ce3230: 5,299 passed, 29 skipped, 1 xfailed, 2 failed: test_hotfix2c's due-today test on
+  both hosts planted a due day by hand without the item's last window; 810ad81 plants both, as a run saves them (the
+  same guarantee), and test_hotfix2c then passes (18 passed).
+- The tests of every touched file at 810ad81 (38 files: the seven new ones, test_ask_page, test_shell,
+  test_who_is_working, test_desk, test_ema_pages, test_ema_pages2, test_insights, test_last_day, test_one_definition,
+  test_runlog, test_staff_names_private, test_diagnose, test_states, test_results, test_selfcheck, test_story,
+  test_practice_day, test_hotfix2, test_hotfix2_pages, test_hotfix2c, test_fax, test_cloud, test_uploads, test_style,
+  test_panel, test_ui_pages, test_swing, test_hook_review, test_api_review, test_bulk_pause, test_features): newest
+  libraries 1,529 passed; Python 3.12 with SQLite 3.45 1,529 passed; Python 3.11.1 with SQLite 3.40.0 1,423 passed,
+  12 skipped, 56 failed and 38 errors, every one of the 94 naming the missing Connection.serialize (allowed there).
+- Node: calc_model_check 79 of 79, lab_review_check 143 of 143. test_docs with the private word list: 41 passed.
+- plans/tools/ui/checks.js --panel --bulk --walk on all 22 pages at 1366x650, 1536x730, 1400x900 and 390x844, light
+  and dark (176 screens): 0 fails (0 sideways overflow, 0 script errors, 0 browser dialogs, at most 6 font sizes, at
+  most 3 accent elements, at most 1 filled button, 0 contrast failures; Work's first row at 215 px, 170 on a phone;
+  Today's Start opened the step's first item in 265 ms, Esc on the worked row and j on the next; the bulk step pressed
+  every bulk button). The inline style count stays 183 and the browser box count 0.
+- claude/ecstatic-fermi-orfcgo checked before the push: still dee2101, nothing to merge.
+- The demo (port 8831) is stopped and its site folder deleted.
