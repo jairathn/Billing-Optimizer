@@ -230,6 +230,25 @@ changes.
 
 When a payer is known never to pay something (a visit with modifier 57 at some payers), open one such item and click "Hide ... for (payer)", or pick the reason and the payer on a list and click "Hide ... for (payer)". Its open items go to Let go with the note typed, and so do new ones after each analysis. An item someone has started, sent or reopened stays as they left it. "Hidden" beside the list's count lists the rules, each with the number of items the rule itself let go (what "Show again" brings back; items a person let go by hand are not counted). "Show again" brings back what a rule hid. A rule removed this way is kept, with the day it was removed, so applying the journal again later changes nothing. Claims the payer never answered, and claims rejected before reaching it, are never hidden this way (`actions.NEVER_HIDDEN`).
 
+### Skin substitutes (the owner's policy of Nov 28, 2026)
+
+The owner decided that skin substitutes are not pursued: "We aren't going to get those back." The rules apply it at every
+analysis. An item is set aside when its money is a skin substitute product's (HCPCS Q4100 to Q4999 or A2000 to A2999; never
+Q40xx casting supplies or C9xxx codes), or an application code's (15271 to 15278) on a bill that carries a product on the
+same day, and its work is getting money back: a denial, a short payment, a rate pattern. A credit, a refund, a takeback, a
+payment to post, an item someone started, sent, let go or faxed, and an item already done or expired stay where they are.
+
+Set-aside items leave Work now and Today's plan. The Work page shows them as their own group, "Skin substitutes, not
+pursued", with the count and dollars; a click lists them. Each item's panel says why and where the switch is, and Find a
+claim and the item's own link still open it. Today shows the total in one line, and Results and the weekly email count it as
+let go by the owner's policy, by payer and reason, with what is still inside a window, never as given up without a decision
+or lost to deadlines. Every change an analysis makes to an item is in its "Why did this change?".
+
+The switch is the owner's: on the Write-off policy page, "Turn it off" (or "Turn it on again") asks for the owner's password
+when one is set, and keeps who and when with each change. The next analysis applies it (on Vercel, press "Run the analysis
+now"): turned off, the items go back to their ordinary rules. To work one item anyway while the policy is on, press Started
+on it: a person's decision always wins.
+
 ### No appeal on old data
 
 When the remittances reach a day more than `REMITWATCH_STALE_APPEAL_DAYS` days ago (14), Appeal by fax holds every item: it may have been paid since. Get the remittances current (TriZetto direct, or the Dropbox upload) and send again; "Still unpaid in EMA: fax it anyway" in the item, or "Fax them anyway" after a batch, sends them when someone has checked in EMA that they are still unpaid. The follow-ups that say a claim is unpaid (second requests and payment requests) are not sent by the daily run until the remittances are current; the Faxes page lists them, and "Still unpaid in EMA: send it" sends one once someone has checked. Requests to the next level and records the payer asked for still go.
