@@ -52,11 +52,23 @@ invented data only: no private world was opened).
   quiet line), `policy.js` (the owner's switch panel; turned off, it still names the items whose windows closed while it
   was on), `results.js` (the figure under the scoreboard), `rw.css` (one rule).
 - Docs: README ("What you get") and docs/OPERATIONS.md ("Skin substitutes (the owner's policy of Nov 28, 2026)").
-- Tests: `tests/test_skin_subs.py` (128 cases, both store kinds, both hosts), `tests/skin_late_row_check.js` (the Due
+- Tests: `tests/test_skin_subs.py` (137 cases, both store kinds, both hosts), `tests/skin_late_row_check.js` (the Due
   column), `tests/skin_pages_check.js` (Today's line and the policy panel).
 - Break and restore: 27 breaks, each fails its test; three guards no test held at first (a person's status with no event on
   file, an older switch folded in after a newer one, the live lists other than the policy's own) now have their cases. `git
   diff` clean after each restore.
+- Later in the round: CLAUDE.md's rule on caught errors (the switch's record that does not read, in actions and
+  pipeline, and the serverless storage refusing the journal entry are logged through runlog.caught); the weekly report
+  still counts what the policy let go after the owner turns it off, and dates the switch on the practice's calendar; tests
+  that the record travels in the store image and the dashboard's copy, and that the policy's items stay findable (Find a
+  claim, their own link) on both hosts. 33 breaks in all, each fails its test, `git diff` clean after each.
+- Suites: the full suite in the four environments at 2386fda (python3 5227 passed, 29 skipped, 1 xfailed; newest
+  libraries 5254 passed, 2 skipped, 1 xfailed; 3.12/SQLite 3.45 5254 passed, 2 skipped, 1 xfailed; 3.11.1/SQLite 3.40:
+  every failure is the missing Connection.serialize but one timing-dependent page test, see Left), the two node checks
+  (79 and 143 true, 0 false), test_docs with the private words. At the tip (0198509): the full python3 suite again (5232
+  passed, 29 skipped, 1 xfailed), and the touched files' tests (test_skin_subs, test_cloud, test_ema_wiring,
+  test_features, test_plan_rates, test_practice_day, test_swing) with the newest libraries (498 passed), on 3.12 (498
+  passed) and on 3.11.1 (416 passed; each of the 20 failures and 62 errors is the missing Connection.serialize).
 - Demo site (invented data, port 8841, deleted after): plans/tools/ui/checks.js on Work, Today, Write-off policy and
   Results at 1400x900 and 390x844, light and dark: 16 checked, 0 failed. A browser walk: the owner's switch asks the
   owner's password, turns off ("Turned off by", "The next analysis applies the change") and on again; the Work group shows
@@ -65,8 +77,15 @@ invented data only: no private world was opened).
 
 ## Left (next commands)
 
-- The full suite in the four environments at the final tip (plans/tools/four_envs.sh), the two node checks, test_docs with
-  the private words; then push `wip/skin-subs`.
+- Nothing in this unit's scope. For the orchestrator: the private measure on a copy of the real store (this unit never
+  opens a private world), the merge to main and the check of both sites.
+- Seen, not changed (outside this unit): tests/test_shell.py::test_the_shell_in_a_browser is timing-dependent (it injects
+  the bell's alerts 800 ms after the first paint; a later shellHeader() from the page's own loads can clear them). It
+  failed once under the full 3.11.1 run's load and passed 5 of 6 times alone on the branch and 4 of 4 on dee2101.
+- Kept as before: the Analysis pages' breakdowns (/api/summary) go by status, so they count the skin policy's items as
+  they count the items the EMA write-off policy accepts. Today's plan, the work lists, the deadline alert and the weekly
+  report leave the skin policy's items out; the write-off policy's accepted items keep their status-based counts there,
+  as before this unit (a question for the owner, not changed here).
 
 ## Numbers
 
