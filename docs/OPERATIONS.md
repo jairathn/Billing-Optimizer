@@ -235,20 +235,31 @@ When a payer is known never to pay something (a visit with modifier 57 at some p
 The owner decided that skin substitutes are not pursued: "We aren't going to get those back." The rules apply it at every
 analysis. An item is set aside when its money is a skin substitute product's (HCPCS Q4100 to Q4999 or A2000 to A2999; never
 Q40xx casting supplies or C9xxx codes), or an application code's (15271 to 15278) on a bill that carries a product on the
-same day, and its work is getting money back: a denial, a short payment, a rate pattern. A credit, a refund, a takeback, a
-payment to post, an item someone started, sent, let go or faxed, and an item already done or expired stay where they are.
+same day, and its work is getting money back: a denial, a short payment, a rate pattern on products only. These stay where
+they are: a credit, a refund, a takeback, a payment to post, a denial the patient already paid (appeal it or refund the
+patient), an item someone started, sent, let go or faxed, an item someone worked or decided in EMA (an appeal or a
+corrected claim sent, a call, a billing note, a follow-up date, a decision not to appeal), and an item already done or
+expired (one lost to its deadline before stays lost).
 
 Set-aside items leave Work now and Today's plan. The Work page shows them as their own group, "Skin substitutes, not
 pursued", with the count and dollars; a click lists them. Each item's panel says why and where the switch is, and Find a
 claim and the item's own link still open it. Today shows the total in one line, and Results and the weekly email count it as
 let go by the owner's policy, by payer and reason, with what is still inside a window, never as given up without a decision
-or lost to deadlines. Every change an analysis makes to an item is in its "Why did this change?".
+or lost to deadlines. A skin substitute write-off EMA made on a day the policy was in force counts under the policy too, on
+any item, and stays so if the policy is turned off later; one made before Nov 28, 2026 or while the policy was off stays in
+its week as given up, so past weeks never change. Every change an analysis makes to an item is in its "Why did this change?".
 
-The switch is the owner's: on the Write-off policy page, "Turn it off" (or "Turn it on again") asks for the owner's password
-when one is set, and keeps who and when with each change. The next analysis applies it (on Vercel, press "Run the analysis
-now"): turned off, the items go back to their ordinary rules. An item whose last window closed while the policy held it
-stays let go by the policy, even after it is turned off: the owner let it go, so it never counts as lost to a deadline. To
-work one item anyway while the policy is on, press Started on it: a person's decision always wins.
+The switch is the owner's alone: on the Write-off policy page, "Turn it off" (or "Turn it on again") asks for the owner's
+password (`REMITWATCH_OWNER_PASSWORD`; with none set, nobody can switch it and the page says so), and keeps who and when
+with each change. The next analysis applies it (on Vercel, press "Run the analysis now" on the Data tab): turned off, the
+items go back to their ordinary rules. An item whose last window closed while the policy held it stays let go by the
+policy, even after it is turned off: the owner let it go, so it never counts as lost to a deadline. To work one item
+anyway while the policy is on, press Started on it: a person's decision always wins, and Today's plan counts it at once,
+as Work now does.
+
+A row past its own deadline and the payer's own limit but still open under a later window (a Medicare reopening, a corrected
+claim) shows that window's last day in the Due column ("Reopen by Dec 18", marked late), and every count dates it by that
+day: "Closes in 7 days", "Due soonest", at risk in the next 14 days, and never among the closed windows before it passes.
 
 ### No appeal on old data
 

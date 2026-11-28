@@ -165,6 +165,9 @@ async function todayTab(v){
 function tdSkinHtml(b){
   const s = b && b.skin_policy;
   if(!s || !s.n) return '';
+  // turned off and not analysed since: the items it holds that are still inside a window go back to Work now at the next
+  // analysis (after it, only those whose windows closed while it was on are held, none inside a window: the line below)
+  if(s.on === false && s.recoverable_n) return `<div class="oneline"><a href="#" data-skin-go="1" title="${esc(s.basis || '')}">Skin substitutes: the owner turned the policy off</a>. The next analysis puts ${esc(pl(s.recoverable_n, 'item'))}, ${money(s.recoverable_cents)}, back in Work now.</div>`;
   return `<div class="oneline"><a href="#" data-skin-go="1" title="${esc(s.basis || '')}">Skin substitutes, not pursued: ${money(s.cents)} (${esc(pl(s.n, 'item'))})</a>, set aside by the owner's decision of Nov 28, 2026${s.recoverable_cents ? `; ${money(s.recoverable_cents)} of it still inside a window` : ''}. Not in Work now or the plan.</div>`;
 }
 const TD_CHEV = '<svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#i-chev-r"/></svg>';

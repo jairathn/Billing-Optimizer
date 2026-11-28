@@ -92,13 +92,11 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     # an item that stands for many claims (a routine-rate review, a repricing request: PATTERN_SQL) is counted by its
     # claims' own windows below, never by the single date on its row
     from .detect import PATTERN_SQL, pattern_windows
-    from .insights import _not_skin
+    from .insights import _not_skin, skin_held_sql
     # the owner's skin substitute policy holds some items out of the work (remitwatch.states.SKIN_RULE): never in what is
     # due or appealable here, counted in a section of their own below
     skin = _not_skin(store.conn)
-    from .states import SKIN_RULE
-    held = {r["finding_id"] for r in q("SELECT finding_id FROM findings WHERE COALESCE(work_state, '') = 'accepted' AND COALESCE(state_rule, '') = ?",
-                                       (SKIN_RULE,))} if skin else set()
+    held = {r["finding_id"] for r in q(f"SELECT finding_id FROM findings WHERE {skin_held_sql(store.conn)}")} if skin else set()
     due = q(f"""SELECT signal, payer_group, patient_control_number, service_date, procedure_code, shortfall_cents, appeal_deadline
                FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit') AND appeal_deadline BETWEEN ? AND ?
                  AND signal NOT IN {PATTERN_SQL}{skin}
@@ -186,6 +184,11 @@ def skin_section(store: Store, today: str) -> list[str]:
         out.append(f"The owner decided on Nov 28, 2026 not to pursue skin substitutes (in force since {when}): {say_items(sk['n'])}, "
                    f"{money(sk['cents'])}, of it {money(sk['recoverable_cents'])} still inside a window. They are off the work lists and "
                    "counted here, never as given up or lost.")
+    if sk.get("other_written_off_cents"):
+        # written off in EMA while the policy was in force on items it does not hold (one whose windows had closed before the
+        # owner decided, one turned back to the work since): the policy's money too, never given up (results.live_sql)
+        out.append(f"EMA wrote off {money(sk['other_written_off_cents'])} on {say_items(sk['other_written_off_n'])} the policy does "
+                   "not hold while it was in force: let go by the owner's policy too, never counted as given up.")
     if sk["n"]:
         out += ["| payer | items | dollars | still inside a window |", "|---|---:|---:|---:|"]
         out += [f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} | {money(r['recoverable_cents'])} |" for r in sk["by_payer"][:10]]

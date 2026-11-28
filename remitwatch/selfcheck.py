@@ -3488,8 +3488,10 @@ def given_up(conn: sqlite3.Connection, *, today: Any = None, save: bool = True) 
     legal = "legal_deadline" if "legal_deadline" in cols else "NULL"
     outcome = "ema_outcome" if "ema_outcome" in cols else "NULL"
     kind = "payer_kind" if "payer_kind" in cols else "NULL"
-    # the owner's skin substitute policy covers its items' money (states.SKIN_POLICY, any state): never given up without a
-    # decision (the weeks kept before it stay as they were)
+    # the owner's skin substitute policy: a write-off EMA made while it was in force (owner_policy, states.SKIN_POLICY, any
+    # state, whatever the switch says later) and every item the policy holds are never given up without a decision; one
+    # made before the owner decided or while the policy was off on an item it does not hold stays given up (the weeks kept
+    # before stay as they were)
     from .states import SKIN_POLICY, SKIN_RULE
     skin = (f" AND COALESCE(owner_policy, '') <> '{SKIN_POLICY}'" if "owner_policy" in cols else "") + (
         f" AND NOT (COALESCE(work_state, '') = 'accepted' AND COALESCE(state_rule, '') = '{SKIN_RULE}')"

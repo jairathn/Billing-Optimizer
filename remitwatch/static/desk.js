@@ -61,7 +61,7 @@ const LOW_CHANCE = 0.35, HIGH_CHANCE = 0.75;
 const OWNER_SIGNALS = new Set(['SECOND_RATE', 'OLD_FEE_SCHEDULE']);
 // the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8)
 function byPayerView(f){ return f.kind === 'chase' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
-const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s policy'],
+const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
   ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
 const QUIET_STATE = {done:'done', accepted:'accepted', st_expired:'expired', cant_check:'cant_check'};
 // the owner's skin substitute policy (28 Nov 2026): its items are a group of their own beside the counts, never in them; a
@@ -70,8 +70,9 @@ const SKIN_STATE = 'skin_policy', SKIN_RULE = 'skin_substitute_policy';
 const SKIN_TIP = "Not pursued: the owner's decision for skin substitutes (28 Nov 2026). Off Work now and Today's plan; only the owner can turn it off, on the Write-off policy page.";
 // an item open only under a later window (states.py open_late): the verb of that window's own last day in the Due column
 const LATE_VERB = {reopening: 'Reopen by', corrected: 'Correct by', appeal: 'Dispute by', first_filing: 'File by'};
+// (the owner's skin substitute policy keeps its items apart: in their own list, never in "Accepted" or "Any state", api._skin_aside)
 const WL_STATES = [['todo','Work now and follow-ups due'],['work_now','Work now'],['followup_due','Follow-ups due'],['waiting','Waiting'],['done','Done'],
-  ['accepted','Accepted'],['expired','Expired'],['cant_check','Can\'t be checked'],['skin_policy','Skin substitutes, not pursued'],['','Any state']];
+  ['accepted','Accepted'],['expired','Expired'],['cant_check','Can\'t be checked'],['skin_policy','Skin substitutes, not pursued'],['','Any state but skin substitutes']];
 const WL_EMA = [['','Anything EMA shows'],['auto_written_off','EMA wrote it off when the denial posted'],['written_off','Written off in EMA'],
   ['contractual','Written off as contractual'],['paid_other','Paid by another payer in EMA'],['on_ar','On EMA\'s A/R'],['ema_only','Only in EMA\'s reports'],
   ['worked','Worked in EMA'],['unworked','Nobody has worked these']];
@@ -203,7 +204,8 @@ async function deskTab(v, key){
   const reasons = (why && why.signals || []).filter(x=>x.signal && x.n);
   const showAll = state.allReasons === key + '|' + f.kind;
   const reasonChips = f.kind && reasons.length > 1 ? `<div class="why-chips">${(showAll ? reasons : reasons.slice(0,5)).map(x=>`<button class="sigchip ${f.signal===x.signal?'on':''}" data-sig="${esc(x.signal)}" title="${esc(labelOf(b, x.signal).label)}">${esc(shortOf(b, x.signal))} <span class="muted">${num(x.n)} · ${money(x.cents)}</span></button>`).join('')}${reasons.length>5 && !showAll ? `<button class="ghost small more-why">+${reasons.length-5} more</button>` : ''}</div>` : '';
-  const doText = k => closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
+  // the policy's own list: its items are let go by the owner, some still inside a window (never "Window closed" over them)
+  const doText = k => skOn ? "Not pursued: the owner's policy for skin substitutes." : closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
   const pileRows = k => (k.piles||[]).map(p=>`<div class="pile-row" role="button" tabindex="0" data-kind="${k.key}" data-payer="${esc(p.payer)}"><span>${esc(p.payer)}</span><span class="tr-n"><b>${num(p.n)}</b> · ${money(p.cents)}</span><span></span></div>`).join('');
   const kindRows = kinds.map(k => { const top = (k.piles||[])[0];
     return `<div class="todo-row ${f.kind===k.key?'on':''}" data-kind="${k.key}" role="button" tabindex="0" aria-pressed="${f.kind===k.key}" aria-label="${esc(kindOf(b,k.key).label)}: ${esc(doText(k.key))} ${num(k.n)} items">${kindBadge(b, k.key)}<span class="tr-do ${closed||waiting?'muted':''}">${esc(doText(k.key))}</span>
@@ -480,6 +482,10 @@ function dueOf(b, r){
     return {l1: `Follow up ${shortDay(r.follow_up_on)}`, l2: n <= 0 ? 'due now' : left(n), cls: n <= 0 ? 'due-now' : '',
             title: 'Waiting on the payer. Follow up on ' + shortDay(r.follow_up_on) + (r.state_basis ? ': ' + r.state_basis : '')}; }
   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
+  // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
+  if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
+    const d = open.length ? open[open.length - 1] : days[days.length - 1];
+    return {l1: d ? `${open.length ? 'Window open until' : 'Window closed'} ${shortDay(d)}` : 'No filing date', l2: 'not pursued', cls: 'muted', title: SKIN_TIP}; }
   // past its own deadline and the payer's own limit, open under a later window (a Medicare reopening, a corrected claim):
   // that window's own last day, marked late, the state's basis on hover; never "Window closed" over a window still open
   if(r.state_rule === 'open_late' && r.late_until){ const m = daysUntil(r.late_until);

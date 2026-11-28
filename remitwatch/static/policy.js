@@ -44,18 +44,32 @@ function polTotalsHtml(t, pats){
 }
 
 // the owner's skin substitute policy (28 Nov 2026): on until the owner turns it off. The switch is the owner's alone (the
-// owner's password, as the Providers tab asks it); every change is kept with who and when, and the next analysis applies it
+// owner's password, as the Providers tab asks it; with none set on the site, nobody can switch it); every change is kept with
+// who and when, and the next analysis applies it (on a serverless host, when someone presses Run the analysis now)
 function polSkinHtml(sk){
   if(!sk) return '';
   const it = sk.items || {}, last = (sk.history || []).slice(-3).reverse();
   const said = sk.default ? "On since this release: the owner's decision of Nov 28, 2026."
     : last.map(h => `${h.on ? 'Turned on' : 'Turned off'} by ${esc(h.by || 'someone')} on ${esc(longDate(practiceDate(h.at)))}`).join('; ') + '.';
-  const now = sk.on ? (it.n ? `<a href="#" id="polSkinList">${esc(pl(it.n, 'item'))}, ${money(it.cents)} (est.)</a> ${it.n === 1 ? 'is' : 'are'} set aside, ${money(it.recoverable_cents)} of it still inside a window.` : 'No open item is set aside now.')
-    : 'Off: skin substitute items are worked like any other.' + (it.n ? ` <a href="#" id="polSkinList">${esc(pl(it.n, 'item'))}, ${money(it.cents)} (est.)</a> whose windows closed while it was on ${it.n === 1 ? 'stays' : 'stay'} let go by it.` : '');
+  // turned off and not analysed since (pending): the items it holds whose windows are open go back to Work now at the next
+  // analysis; only the others, whose windows closed while it was on, stay let go by it. One link opens the policy's list
+  const back = !sk.on && sk.pending ? (it.recoverable_n || 0) : 0, gone = Math.max(0, (it.n || 0) - back);
+  const goneCents = Math.max(0, (it.cents || 0) - (back ? (it.recoverable_cents || 0) : 0));
+  const link = (n, cents) => `<a href="#" id="polSkinList">${esc(pl(n, 'item'))}, ${money(cents)} (est.)</a>`;
+  const plain = (n, cents) => `${esc(pl(n, 'item'))}, ${money(cents)} (est.)`;
+  const now = sk.on ? (it.n ? `${link(it.n, it.cents)} ${it.n === 1 ? 'is' : 'are'} set aside, ${money(it.recoverable_cents)} of it still inside a window.` : 'No open item is set aside now.')
+    : 'Off: skin substitute items are worked like any other.'
+      + (back ? ` The next analysis puts ${link(back, it.recoverable_cents || 0)} back in Work now.` : '')
+      + (gone ? ` ${back ? plain(gone, goneCents) : link(gone, goneCents)} whose windows closed while it was on ${gone === 1 ? 'stays' : 'stay'} let go by it.` : '');
+  const press = state.meta && state.meta.mode === 'serverless' ? ' Press Run the analysis now on the Data tab to apply it.' : '';
+  const who = sk.owner_set === false
+    ? "Only the owner can switch it, with the owner's password, and this site has none set (REMITWATCH_OWNER_PASSWORD): nobody can switch it until one is."
+    : "Only the owner: the owner's password is asked.";
   return `<div class="panel" id="polSkin"><div class="panel-head"><h2>Skin substitutes: ${sk.on ? 'not pursued' : 'pursued'}</h2></div>
-    <div>${now}${sk.pending ? ' The next analysis applies the change.' : ''}</div>
+    <div>${now}${sk.pending ? ' The next analysis applies the change.' + press : ''}</div>
     <div class="small muted mt-1">${esc(sk.scope || '')} ${said}</div>
-    <div class="mt-2"><button class="ghost" id="polSkinSwitch">${sk.on ? 'Turn it off' : 'Turn it on again'}</button> <span class="small muted">Only the owner: the owner's password is asked.</span></div>
+    <div class="mt-2"><button class="ghost" id="polSkinSwitch"${sk.owner_set === false ? ' disabled' : ''}>${sk.on ? 'Turn it off' : 'Turn it on again'}</button> <span class="small muted">${esc(who)}</span></div>
+    <div class="small mt-1" id="polSkinAsk"></div>
     <div class="todo-err sev-high small" id="polSkinErr" role="alert"></div></div>`;
 }
 function polAskOwner(where, why){
@@ -68,13 +82,15 @@ function polAskOwner(where, why){
     where.querySelector('[data-pol-no]').onclick = () => { where.innerHTML = ''; resolve(''); };
   });
 }
+// `where`: a plain line to ask the owner's password in (never the red error line: a question is not an error)
 async function polOwnerPost(path, body, where){
   const send = key => api(path, {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, key ? {'X-Owner-Password': key} : {}), body: JSON.stringify(body || {})});
   try { return await send(state.ownerKey || ''); }
   catch(e){
     if(e.status !== 403 || !where) throw e;
     const key = await polAskOwner(where, e.message);
-    if(!key) throw new Error('nothing was changed.');
+    where.innerHTML = '';
+    if(!key) throw new Error("the owner's password was not given.");
     const r = await send(key);
     state.ownerKey = key;
     if(typeof pvKeyUi === 'function') pvKeyUi();
@@ -83,7 +99,7 @@ async function polOwnerPost(path, body, where){
   }
 }
 function polBindSkin(v, sk){
-  const b = v.querySelector('#polSkinSwitch'), err = v.querySelector('#polSkinErr');
+  const b = v.querySelector('#polSkinSwitch'), err = v.querySelector('#polSkinErr'), ask = v.querySelector('#polSkinAsk');
   const l = v.querySelector('#polSkinList');
   if(l) l.onclick = e => { e.preventDefault(); goWork({state: 'skin_policy', status: 'all', deadline: '', sort: 'shortfall'}); };
   if(!b || !sk) return;
@@ -93,7 +109,11 @@ function polBindSkin(v, sk){
       : 'Turn the skin substitute policy off? Its items go back to their ordinary rules, and to Work now, at the next analysis.', {yes: on ? 'Turn it on' : 'Turn it off'});
     if(!ok) return;
     b.disabled = true; err.textContent = '';
-    try { await polOwnerPost('/api/ema/policy/skin', {on, name: polName()}, err); await policyTab(v); }
+    try {
+      await polOwnerPost('/api/ema/policy/skin', {on, name: polName()}, ask || err);
+      await policyTab(v);
+      const nb = v.querySelector('#polSkinSwitch'); if(nb) nb.focus();      // the switch keeps the keyboard where it was
+    }
     catch(e){ err.textContent = 'Not changed: ' + (e.message || 'no answer'); b.disabled = false; }
   };
 }

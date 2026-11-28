@@ -670,10 +670,12 @@ def _last_day(today: str | None = None) -> str:
     that passes, then the payer's own limit where that is later and still ahead (legal_deadline). An item past our target
     and inside the payer's limit is the most urgent money there is (CRITIQUE_biller change 3, "last chance"): it closes on
     the limit, it counts in "Closes in 7 days" and Today's step 1, it sorts by that day, never as passed, and it is not
-    among the closed windows. One definition for the soon and the closed ranges and the sorts by date ("valid" alone
-    keeps our target date: _filters says why). `today` is the practice's day."""
+    among the closed windows. Past both, an item open under a later window (late_until: a Medicare reopening, a corrected
+    claim) closes on that window's last day, the day its row shows. One definition for the soon and the closed ranges and
+    the sorts by date ("valid" alone keeps our target date: _filters says why). `today` is the practice's day."""
     from .states import last_day_sql
-    return last_day_sql(today or _day(0), has_legal="legal_deadline" in _columns())
+    cols = _columns()
+    return last_day_sql(today or _day(0), has_legal="legal_deadline" in cols, has_late="late_until" in cols)
 
 
 def _range(deadline: str) -> tuple[str, str | None]:
@@ -891,10 +893,11 @@ def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, lis
 
 def _skin_aside(state: str | None) -> str | None:
     """The items the owner's skin substitute policy holds (remitwatch.states.SKIN_RULE) as SQL to leave out of a live list,
-    unless the list asks for them by their state (accepted, or skin_policy: their own list). They are off every work list,
-    as they are off Today's plan and its counts (insights._not_skin), and findable by their own list, Find a claim and their
+    unless the list asks for them by their state (skin_policy: their own list). They are off every work list, as they are
+    off Today's plan and its counts (insights._not_skin), and apart from the other accepted items too (their group on the
+    Work page is their only count there, never "Accepted" as well); findable by their own list, Find a claim and their
     link. None when nothing is to be left out (or the store keeps no state rule yet)."""
-    if {x.strip() for x in (state or "").split(",")} & {"accepted", "skin_policy"}:
+    if "skin_policy" in {x.strip() for x in (state or "").split(",")}:
         return None
     cols = _columns()
     if "state_rule" not in cols:

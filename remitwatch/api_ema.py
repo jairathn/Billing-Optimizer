@@ -1195,6 +1195,8 @@ def policy_items(pattern: str = Query(..., max_length=200), page: int = Query(1,
 # ------------------------------------------------------------------------- the owner's skin substitute policy (28 Nov 2026)
 SKIN_NEEDS_OWNER = ("Turning the skin substitute policy off or on is the owner's decision: type the owner's password (the same "
                     "password that opens the Providers tab).")
+SKIN_NO_OWNER_PASSWORD = ("Turning the skin substitute policy off or on is the owner's decision, so it needs an owner's password, "
+                          "and this site has none. Set REMITWATCH_OWNER_PASSWORD to use it.")
 SKIN_SCOPE_WORDS = ("Skin substitute products (HCPCS Q4100 to Q4999 and A2000 to A2999), and their application codes 15271 to 15278 "
                     "on a bill that carries a product the same day: denials, short payments and rate patterns, never a credit, a "
                     "refund, a takeback or a posting, never an item a person decided.")
@@ -1211,20 +1213,27 @@ def skin_view(c: sqlite3.Connection) -> dict:
     if _table(c, "detection_runs"):
         run_at = (c.execute("SELECT MAX(started_at) FROM detection_runs").fetchone() or [None])[0]
     pending = bool(rec["history"]) and (not run_at or _after(rec["at"], run_at))
-    return dict(rec, pending=pending, basis=states.SKIN_BASIS, scope=SKIN_SCOPE_WORDS,
+    # owner_set: whether this site has an owner's password: without one nobody may switch the policy (_owner), and the
+    # panel says so rather than ask for a password that does not exist
+    return dict(rec, pending=pending, basis=states.SKIN_BASIS, scope=SKIN_SCOPE_WORDS, owner_set=bool(_api().OWNER_PASSWORD),
                 items={k: fig[k] for k in ("n", "cents", "recoverable_n", "recoverable_cents", "written_off_cents")},
                 by_payer=fig["by_payer"][:10], by_reason=fig["by_reason"][:10])
 
 
 def _owner(request: Request, credentials: Optional[HTTPBasicCredentials] = Depends(_security)) -> str:
-    """The sign-in and, when the owner has a password, that password (as the Providers tab asks it): the skin substitute
-    policy's switch is the owner's decision. A refusal says what the password is for."""
+    """The sign-in and the owner's password (as the Providers tab asks it): the skin substitute policy's switch is the
+    owner's decision alone. With no owner's password set, require_owner lets every login through (the Providers tab's
+    rule); this switch is refused to everyone instead until one is set, as the practice figures are
+    (api.require_owner_password). A refusal says what the password is for."""
     try:
-        return _api().require_owner(request, credentials)
+        user = _api().require_owner(request, credentials)
     except HTTPException as exc:
         if exc.status_code == 403 and "not the owner's password" not in str(exc.detail):
             raise HTTPException(403, SKIN_NEEDS_OWNER) from exc
         raise
+    if not _api().OWNER_PASSWORD:
+        raise HTTPException(403, SKIN_NO_OWNER_PASSWORD)
+    return user
 
 
 @router.post("/api/ema/policy/skin", dependencies=[Depends(_xhr)])

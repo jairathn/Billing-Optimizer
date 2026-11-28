@@ -137,8 +137,10 @@ PATIENT_PERSON_RULES = frozenset({"billed_patient", "patient_unpaid", "patient_p
 # whose work is getting money back from a payer or the patient, that no person decided and that is neither done, accepted
 # nor expired, is accepted with SKIN_RULE: out of Work now, Today's plan and the money ranking, listed on its own. The record
 # (meta SKIN_KEY) is the owner's switch on the Write-off policy page, every change with who and when; with none saved the
-# policy is on, as the owner decided it (skin_policy). Every item the policy covers carries owner_policy (SKIN_POLICY)
-# whatever its state, so its write-offs in EMA from the decision on count under the policy, never as given up (results)
+# policy is on, as the owner decided it (skin_policy). An item the policy covers whose write-off in EMA was made on a day
+# the policy was in force carries owner_policy (SKIN_POLICY), whatever its state and whatever the switch says later: that
+# write-off is the policy's, never given up without a decision (results, selfcheck); one made before the owner decided, or
+# while the policy was off, stays where it was counted then (past weeks do not change)
 SKIN_KEY = "policy:skin_substitutes"
 SKIN_RULE = "skin_substitute_policy"
 SKIN_POLICY = "skin_substitute"
@@ -149,7 +151,10 @@ SKIN_BASIS = "Not pursued: the owner's decision for skin substitutes (28 Nov 202
 # contract questions for the owner (a routine-rate review and a clinician's rate gap stand for claims' money: covered)
 SKIN_NOT_RECOVERY = (frozenset({"CREDIT_BALANCE", "TAKEBACK", "FEE_SKIM", "REMIT_NOT_POSTED"}) | frozenset(INFO_ONLY)
                      | (frozenset(CONTRACT) - frozenset(WINDOWED_CONTRACT)))
-SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment"})
+# the states whose next step is a refund to a payer or a patient, or a posting in EMA: what the practice may owe back is
+# never the policy's (patient_paid_co: the patient paid a denial the payer put on the practice, so it is appealed or the
+# patient is refunded; not pursuing the appeal leaves the refund owed)
+SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment", "patient_paid_co"})
 SKIN_OPEN_STATES = ("work_now", "waiting", "cant_check")
 
 
@@ -1695,20 +1700,30 @@ def _later(*dates: Any) -> str | None:
 # own target date (appeal_deadline) until it passes, then the payer's own limit while that is still ahead
 # (legal_deadline). An item past our target and inside the payer's limit is the "last chance" (CRITIQUE_biller change 3):
 # it closes on the limit, it is at risk until then, and it is never counted lost before the limit passes (review e-1).
-def last_day(appeal: Any, legal: Any, today: str) -> str | None:
-    """The last day for one item, from its two dates and the practice's day."""
+# Past both, an item still open under a later window (late_until, the run's res["late_window"]: a Medicare reopening, a
+# corrected claim) closes on that window's last day, the day its Work row shows ("Reopen by <date>", late): it is in
+# "closes in 7 days" and at risk until then, sorts by it, and is never counted among the closed windows before it passes.
+def last_day(appeal: Any, legal: Any, today: str, late: Any = None) -> str | None:
+    """The last day for one item, from its dates (our target, the payer's own limit, the later window it is open under)
+    and the practice's day."""
     a, lg = (str(appeal)[:10] if appeal else None), (str(legal)[:10] if legal else None)
-    return lg if (a and a < today and lg and lg >= today) else a
+    own = lg if (a and a < today and lg and lg >= today) else a
+    lt = str(late)[:10] if late else None
+    return lt if (own and own < today and lt and lt >= today) else own
 
 
-def last_day_sql(today: str, alias: str = "", has_legal: bool = True) -> str:
+def last_day_sql(today: str, alias: str = "", has_legal: bool = True, has_late: bool = False) -> str:
     """The same as SQL over the findings table (`alias.` before the columns when given). `today` is written into the SQL,
-    so it must be a date; a store without legal_deadline (has_legal false) dates by the target alone."""
+    so it must be a date; a store without legal_deadline (has_legal false) dates by the target alone, and one without
+    late_until (has_late false: a store or a dashboard's copy older than the late window) by its own dates alone."""
     a = f"{alias}." if alias else ""
-    if not has_legal or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(today or "")):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(today or "")):
         return f"{a}appeal_deadline"
-    return (f"(CASE WHEN {a}appeal_deadline < '{today}' AND {a}legal_deadline >= '{today}' THEN {a}legal_deadline "
-            f"ELSE {a}appeal_deadline END)")
+    own = (f"(CASE WHEN {a}appeal_deadline < '{today}' AND {a}legal_deadline >= '{today}' THEN {a}legal_deadline "
+           f"ELSE {a}appeal_deadline END)") if has_legal else f"{a}appeal_deadline"
+    if not has_late:
+        return own
+    return f"(CASE WHEN {own} < '{today}' AND {a}late_until >= '{today}' THEN {a}late_until ELSE {own} END)"
 
 
 def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx: dict | None = None) -> list[dict]:
@@ -3093,10 +3108,25 @@ def skin_on_at(pol: dict, d: Any) -> bool:
     return on
 
 
+def _pattern_codes(item: dict) -> set[str]:
+    """Every code an item with no line and no date of service names: its own codes, its evidence's 'codes' (a list, or a
+    repricing request's codes as keys) and the code of each claim a repricing request lists ([claim, date, code, ...]; a
+    routine-rate review's claims carry no code: its one code is its procedure_code)."""
+    ev = _ev(item)
+    out = {c for c in _item_codes(item) if isinstance(c, str) and c.strip()}
+    listed = ev.get("codes")
+    out |= {c for c in (listed if isinstance(listed, dict) else _list(listed)) if isinstance(c, str) and c.strip()}
+    for row in _list(ev.get("claims")):
+        if isinstance(row, (list, tuple)) and len(row) >= 6 and isinstance(row[2], str) and row[2].strip():
+            out.add(row[2])
+    return out
+
+
 def skin_scope(fx: dict) -> dict | None:
     """Whether the owner's skin substitute policy covers the item's money: {'products', 'applications', 'text'}, or None.
     A line item goes by the code it billed; a claim-level item only when every code it is about is covered (a visit beside
-    the product is money still worth chasing). A product is HCPCS Q4100 to Q4999 or A2000 to A2999; an application code
+    the product is money still worth chasing); a rate pattern, which has no line and no date of service, only when every
+    code it names is a product (_pattern_codes). A product is HCPCS Q4100 to Q4999 or A2000 to A2999; an application code
     (CPT 15271 to 15278) only where its bill (any submission) carries a product line on the same date of service, as the
     bill's 835 lines, its 837 sends, EMA's lines of its claim or the item's own codes show."""
     from .codes import is_skin_substitute_application as is_app
@@ -3110,6 +3140,14 @@ def skin_scope(fx: dict) -> dict | None:
         keys = [(f.get("service_date"), code)] if code else []
     else:
         keys = [(s, up(c)) for s, c in _service_keys(f)]
+        if not keys:
+            # a pattern stands for many claims and carries no line or date of service of its own (detect: a routine-rate
+            # review is one code's, its procedure_code; a repricing request lists its codes and its claims, [claim, date,
+            # code, ...]). A product's pattern is the product's money; an application code's never is: each of its bills
+            # would need its own product line on the same day, so it stays with the ordinary rules
+            codes = {up(c) for c in _pattern_codes(f)}
+            if codes and all(is_prod(c) for c in codes):
+                keys = [(None, c) for c in sorted(codes)]
     if not keys or not all(is_prod(c) or is_app(c) for _s, c in keys):
         return None
     apps = sorted({(str(s or "")[:10], c) for s, c in keys if is_app(c)})
@@ -3137,25 +3175,33 @@ def skin_scope(fx: dict) -> dict | None:
 def _skin_policy(fx: dict, res: dict) -> None:
     """The owner's skin substitute policy over the state the rules gave (it never decides a state of its own beyond taking
     the money out of the work): an item whose money it covers (skin_scope) and whose work is getting money back (never a
-    credit, a takeback, a posting or a fee: SKIN_NOT_RECOVERY, SKIN_OWE_RULES) carries owner_policy, whatever its state; it
-    is accepted with SKIN_RULE when it is still open (work now, waiting on a payer, or can't be checked: never done or
-    accepted) and no person decided it (a status a person set, a hide, a let go, a fax sent through RemitWatch). An item
-    whose last window closed while the policy was in force (skin_on_at) stays let go by it, whatever the switch says now:
-    the owner let it go, so its window closing is no deadline missed (never 'lost to deadlines'); one whose window closed
-    before the owner decided, or while the policy was off, keeps its Expired."""
+    credit, a takeback, a posting, a fee or a refund owed: SKIN_NOT_RECOVERY, SKIN_OWE_RULES) is accepted with SKIN_RULE
+    when it is still open (work now, waiting on a payer, or can't be checked: never done or accepted) and no person worked
+    or decided it (a status a person set, a hide, a let go, a fax sent through RemitWatch, or work and decisions recorded in
+    EMA, on the A/R or by a bill sent again: _work_seen). An item the policy held whose last window closed while the policy
+    was in force (skin_on_at) stays let go by it, whatever the switch says now: the owner let it go, so its window closing
+    is no deadline missed (never 'lost to deadlines'); one whose window closed before the owner decided, while the policy
+    was off, or that had already expired before this run (lost to its deadline then), keeps its Expired. Whatever its
+    state, a covered item's write-off in EMA made on a day the policy was in force carries owner_policy: that write-off is
+    the policy's (results, selfcheck), and one made on any other day stays where it was counted."""
     pol = (fx.get("ctx") or {}).get("skin_policy") or {}
     f = fx["item"]
     if (f.get("signal") or "") in SKIN_NOT_RECOVERY or (f.get("category") or "") not in MONEY:
         return              # (the four claim pages' money: the Worklist's own scope, so its count is the policy's)
-    lapsed = res.get("work_state") == "expired" and skin_on_at(pol, res.get("closed_on"))
-    if not pol.get("on") and not lapsed:
-        return
     if res.get("rule") in SKIN_OWE_RULES or int(res.get("credit_cents") or 0) > 0 or res.get("takeback"):
         return
     scope = skin_scope(fx)
     if not scope:
         return
-    res["owner_policy"] = SKIN_POLICY
+    wo_on = str(f.get("written_off_on") or "")[:10]
+    if int(f.get("written_off_cents") or 0) > 0 and skin_on_at(pol, wo_on):
+        res["owner_policy"] = SKIN_POLICY       # written off while the policy was in force: the policy's, whatever comes later
+    # the state the item had before this run (detect's save passes it as _prev_work_state; a stored row carries work_state):
+    # an item already expired was lost to its deadline then (the registry counted it), never the policy's afterwards
+    before = f["_prev_work_state"] if "_prev_work_state" in f else f.get("work_state")
+    lapsed = res.get("work_state") == "expired" and skin_on_at(pol, res.get("closed_on")) and before != "expired"
+    if not pol.get("on") and not lapsed:
+        return
     if (res.get("work_state") not in SKIN_OPEN_STATES and not lapsed) or res.get("person") \
             or (f.get("status") or "open") not in ("open", "in_progress"):
         return
@@ -3165,6 +3211,11 @@ def _skin_policy(fx: dict, res: dict) -> None:
         return              # the status it has is the one a person set (To do included): theirs
     if any(x.get("direction") == "out" for x in rw.get("faxes") or []):
         return              # a fax sent or going out for it through RemitWatch: a person's work on it
+    # an appeal or a corrected claim sent, a call, a billing note, a follow-up date or a decision a person recorded (in EMA,
+    # on the A/R, by a bill sent again): theirs, never the owner's policy's
+    work, decided = _work_seen(f, _evidence(fx), manual)
+    if work or decided:
+        return
     when = _pday(pol.get("at")) or SKIN_DECIDED
     if lapsed:
         when = str(res["closed_on"])[:10]
@@ -3500,15 +3551,7 @@ def _decide(fx: dict, today: str) -> dict:
         return put("work_now", "settled_in_ema", f"EMA shows this line settled: insurance paid {usd(se['ins'])}, the patient paid "
                    f"{usd(se['pat'])}, {usd(se['open'])} open: find which payer paid and whether it settles this service")
     # the work seen on the item (RemitWatch's own marks only when no person set the item back to To do since)
-    reopened = max((_pday(e["at"]) for e in manual if e["to"] == "open"), default="")
-    pay_day = f.get("payment_date") or ""
-    # work on or after the item's remittance; EMA's work already on the first report counts whatever its date (its own
-    # date is unknown), but a billing note or follow-up date first seen before the remittance is about something earlier
-    work_ev = [e for e in ev if e["kind"] in WORK_KINDS and ((e.get("date") or "") >= pay_day
-                                                            or (e["kind"] in ("appeal", "corrected", "records", "reprocess", "secondary",
-                                                                              "call", "resubmitted") and e.get("dated_by") == "first_report"))]
-    work_ev = [e for e in work_ev if not (e["source"] == "remitwatch" and reopened and (e.get("date") or "") <= reopened)]
-    decided = [e for e in ev if e["kind"] == "no_appeal" and (e.get("date") or "") >= pay_day]
+    work_ev, decided = _work_seen(f, ev, manual)
     if sig == "SECONDARY_NOT_BILLED":
         # only work that reached the second payer counts: the first payer answering again is not that work
         second = _ev(f).get("second_payer")
@@ -3617,6 +3660,23 @@ def _decide(fx: dict, today: str) -> dict:
         return put("work_now", "open_late", f"Past its deadline of {day(own_last)}, but {late['what']} is open until {day(late['date'])} "
                    f"({_short_label(late['basis'])}): " + _lower(_open_basis(fx, late=True)))
     return put("work_now", "open", _open_basis(fx))
+
+
+def _work_seen(f: dict, ev: list, manual: list) -> tuple[list, list]:
+    """The work and the decisions recorded on the item that the rules read (_evidence's rows): (work, decided). Work on or
+    after the item's remittance (WORK_KINDS); EMA's work already on the first report counts whatever its date (its own
+    date is unknown), but a billing note or follow-up date first seen before the remittance is about something earlier.
+    RemitWatch's own marks count only when no person set the item back to To do since. decided: a billing note recording
+    a decision not to appeal or a write-off, from the remittance on. One definition for the rules (_decide) and for the
+    owner's skin substitute policy, which never takes an item a person worked or decided (_skin_policy)."""
+    reopened = max((_pday(e["at"]) for e in manual if e.get("to") == "open"), default="")
+    pay_day = f.get("payment_date") or ""
+    work = [e for e in ev if e["kind"] in WORK_KINDS and ((e.get("date") or "") >= pay_day
+                                                         or (e["kind"] in ("appeal", "corrected", "records", "reprocess", "secondary",
+                                                                           "call", "resubmitted") and e.get("dated_by") == "first_report"))]
+    work = [e for e in work if not (e["source"] == "remitwatch" and reopened and (e.get("date") or "") <= reopened)]
+    decided = [e for e in ev if e["kind"] == "no_appeal" and (e.get("date") or "") >= pay_day]
+    return work, decided
 
 
 def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired, past_all: bool) -> dict:

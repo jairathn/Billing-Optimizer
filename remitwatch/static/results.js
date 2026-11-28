@@ -223,10 +223,14 @@ function rsMoneyHtml(d){
 // the money the owner's skin substitute policy lets go (results.skin_policy_figure, the figure Today and the weekly summary
 // show): apart from the four figures above, never in given up or lost, by payer and reason with what is still inside a window
 function rsSkinHtml(k){
-  if(!k || !k.n) return '';
+  if(!k || !(k.n || k.other_written_off_cents)) return '';
   const top = (k.by_payer || []).slice(0, 3).map(p => `${esc(p.payer_group)} ${rsM(p.cents)}`).join(', ');
   const why = (k.by_reason || []).slice(0, 3).map(r => `${esc(r.reason ? 'reason ' + r.reason : 'no reason given')}${r.text ? ' (' + esc(r.text) + ')' : ''} ${rsM(r.cents)}`).join(', ');
-  return `<div class="note mt-2" id="rs-skin" title="${esc(k.basis || '')}"><b>Let go by the owner's policy: skin substitutes, ${rsM(k.cents)} on ${rsPl(k.n, 'item')}</b>, ${rsM(k.recoverable_cents)} of it still inside a window. The owner decided on Nov 28, 2026 not to pursue them: they are in none of the four figures above. By payer: ${top}. By reason: ${why}.</div>`;
+  // written off in EMA while the policy was in force, on items it does not hold: the policy's money too, never given up
+  const other = k.other_written_off_cents ? ` EMA also wrote off ${rsM(k.other_written_off_cents)} on ${rsPl(k.other_written_off_n, 'item')} it does not hold while it was in force: let go by the policy too, not in given up.` : '';
+  const held = k.n ? `<b>Let go by the owner's policy: skin substitutes, ${rsM(k.cents)} on ${rsPl(k.n, 'item')}</b>, ${rsM(k.recoverable_cents)} of it still inside a window. The owner decided on Nov 28, 2026 not to pursue them: they are in none of the four figures above. By payer: ${top}. By reason: ${why}.`
+    : "<b>Let go by the owner's policy: skin substitutes.</b> No item is set aside now.";
+  return `<div class="note mt-2" id="rs-skin" title="${esc(k.basis || '')}">${held}${other}</div>`;
 }
 function rsScoreHtml(s){
   if(!s) return '<div class="panel" id="rs-score"><h2>Week by week</h2><div class="note">The week by week figures could not be read just now. Reload the page in a minute.</div></div>';

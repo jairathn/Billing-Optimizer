@@ -35,8 +35,9 @@ from remitwatch import actions, codes, detect, ema_ledger as el, ema_reports as 
 from remitwatch.detect import Detector
 from remitwatch.store import Store
 from tests import ema_fixtures as F
-from tests.test_states import TODAY, event, item, line_key, ln, remit
+from tests.test_states import TODAY, charge, denied, event, item, later, line_key, ln, load, pay, patient_pay, remit
 from tests.test_states import _env as _states_env  # noqa: F401  (the same environment as test_states)
+from tests.test_states import ledger  # noqa: F401  (a fixture: EMA's postings ledger beside the store)
 
 SALT_HEX = "ef" * 32
 XHR = {"X-Requested-With": "remitwatch"}
@@ -120,8 +121,10 @@ def test_a_skin_substitute_product_denial_is_not_pursued_by_the_owners_policy(st
     skin_item(store, tk)
     st = state(store)
     assert (st["work_state"], st["rule"], st["route"], st["person"]) == ("accepted", SKIN, "nothing", False)
-    assert st["state_basis"] == BASIS and st["owner_policy"] == "skin_substitute"
+    assert st["state_basis"] == BASIS
     assert st["evidence"] and st["evidence"][0]["kind"] == "policy" and "Q4186" in st["evidence"][0]["text"]
+    # owner_policy marks a write-off made while the policy was in force (review s-2): none on file, none marked
+    assert st.get("owner_policy") is None
 
 
 @pytest.mark.parametrize("code", ["Q4100", "Q4999", "A2000", "A2999"])
@@ -515,6 +518,20 @@ def test_the_run_stores_the_late_window_of_an_item_open_only_under_it(store):
 
 
 # ------------------------------------------------------------------------------------------------------ the money
+STATE_COLS = ("work_state", "state_rule", "state_basis", "owner_policy", "follow_up_on", "late_until", "late_kind")
+
+
+def restate(store, today: str, run_id: str = "rs") -> list[dict]:
+    """The run's own state step (detect.Detector._set_states) on the rows as stored, written back: what a run does after it
+    read EMA's write-offs (these worlds have no EMA rows, so a write-off is set by hand first, as money_world does)."""
+    rows = [dict(r) for r in store.conn.execute("SELECT * FROM findings WHERE COALESCE(stale,0)=0")]
+    Detector(store, run_id=run_id, today=today)._set_states(rows)
+    store.conn.executemany(f"UPDATE findings SET {', '.join(c + '=?' for c in STATE_COLS)} WHERE finding_id=?",
+                           [tuple(r.get(c) for c in STATE_COLS) + (r["finding_id"],) for r in rows])
+    store.conn.commit()
+    return rows
+
+
 def money_world(store):
     """Priced items: two the policy holds (one still inside a window), one expired product written off by EMA before the
     decision, one after it, and an ordinary denial EMA wrote off at posting."""
@@ -559,13 +576,16 @@ def test_the_policys_money_is_never_given_up_without_a_decision_nor_lost_to_dead
 
 def test_past_weeks_keep_the_write_offs_dated_before_the_decision(store):
     """Past weeks of the scoreboard do not change: a product written off in EMA before 28 Nov 2026 stays in that week's
-    'given up' (it was given up then); one written off from the decision date on counts under the policy."""
+    'given up' (it was given up then); one written off from the decision date on counts under the policy. The run reads
+    EMA's write-off before it decides the states (detect: step 11, then the save), so the write-off is set, then the
+    run's own state step runs (restate)."""
     money_world(store)
     c = store.conn
     weeks = {r["week"]: r["cents"] for r in results._given_up_weeks(c, TODAY)}
     assert weeks == {results.week_of("2026-04-01"): 208000}       # A2001 and Q4001, both written off on Apr 1
     c.execute("UPDATE findings SET written_off_on='2026-12-01' WHERE procedure_code='A2001'")
     c.commit()
+    restate(store, "2026-12-03")
     weeks = {r["week"]: r["cents"] for r in results._given_up_weeks(c, "2026-12-03")}
     assert weeks == {results.week_of("2026-04-01"): 8000}
 
@@ -693,8 +713,9 @@ def test_the_work_page_flags_skin_substitutes_apart_and_the_count_is_the_list(si
     assert desk["tiles"]["todo"]["cents"] == todo["shortfall_cents"]
     everything = _items(site)                                           # every live item, whatever its state
     assert everything["total"] and not any(r["state_rule"] == SKIN for r in everything["items"])
+    # their group is their one count on the page: never in "Accepted" as well, whose count is its list (review b-8)
     accepted = _items(site, state="accepted")
-    assert {r["procedure_code"] for r in accepted["items"] if r["state_rule"] == SKIN} == {"15275", "A2001", "Q4186"}
+    assert not any(r["state_rule"] == SKIN for r in accepted["items"])
     assert desk["tiles"]["accepted"]["n"] == accepted["total"]
     b = site.c.get("/api/brief").json()
     assert (b["skin_policy"]["n"], b["skin_policy"]["cents"]) == (3, 525000)
@@ -766,8 +787,9 @@ def test_a_switch_the_serverless_storage_cannot_keep_answers_503_and_is_logged(s
     def refuse(_action):
         raise RuntimeError("no state folder")
     monkeypatch.setattr(cloud.SERVING_COPY, "record", refuse)
+    monkeypatch.setattr(site.api, "OWNER_PASSWORD", "owner-pass-for-tests-2026")     # the switch is the owner's alone (b-7)
     seen = _caught(monkeypatch)
-    r = site.c.post("/api/ema/policy/skin", json={"on": False}, headers=XHR)
+    r = site.c.post("/api/ema/policy/skin", json={"on": False}, headers=dict(XHR, **{"X-Owner-Password": "owner-pass-for-tests-2026"}))
     assert r.status_code == 503 and "/setup" in r.json()["detail"]
     assert seen == ["api:skin_policy"]
 
@@ -799,3 +821,428 @@ def test_the_pages_carry_the_flag_the_line_and_the_switch():
     assert "skin_policy" in today and "not pursued" in today
     pol = open(os.path.join(STATIC, "policy.js"), encoding="utf-8").read()
     assert "/api/ema/policy/skin" in pol and "X-Owner-Password" in pol
+
+
+
+# ------------------------------------------------------------------------ the review round of 90fd509 (two reviews)
+# Each case failed at 90fd509 and is the reviewers' own (s-1 to s-8, b-1 to b-8), on invented data, on both store kinds
+# where the states run and on both hosts where a page reads them.
+
+def test_a_denial_the_patient_paid_that_the_payer_put_on_the_practice_stays_owed_back(store, ledger, tmp_path):
+    """Review s-1. EMA shows the patient paid the product's $3,000 and the line settled, while the payer's CO-50 puts the
+    service on the practice: appeal it, or refund the patient (patient_paid_co). Not pursuing the appeal would leave the
+    refund owed, so the policy never takes it: what the practice may owe back stays in Work now."""
+    tk = denied(store, code="Q4186", charge_=3000, reason=("CO", "50"))
+    skin_item(store, tk)
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="Q4186", amount=3000, status="Resolved/Paid"),
+                                   pay(F.link_no(1), F.check_no(1), 0, cpt="Q4186", status="Resolved/Paid"),
+                                   patient_pay(3000, cpt="Q4186", posted=dt.date(2026, 4, 10)), later()])
+    set_policy(store.conn, False, at="2026-11-28T16:00:00+00:00")
+    assert state(store)["rule"] == "patient_paid_co"              # control: the ordinary rule, appeal it or refund the patient
+    set_policy(store.conn, True, at="2026-11-28T17:00:00+00:00")
+    st = state(store)
+    assert (st["work_state"], st["rule"]) == ("work_now", "patient_paid_co"), st["state_basis"]
+    assert st.get("owner_policy") is None
+
+
+# the money: a write-off EMA made while the policy was in force is the policy's, whatever comes later; one made on any other
+# day stays where it was counted (reviews s-2, b-2)
+def _write_off(store, code: str, cents: int, on: str) -> None:
+    store.conn.execute("UPDATE findings SET shortfall_cents=?, expected_cents=?, written_off_cents=?, written_off_on=?, "
+                       "written_off_when='at_posting' WHERE procedure_code=?", (cents, cents, cents, on, code))
+    store.conn.commit()
+
+
+def _run_written_off(store, run_id: str, today: str, code: str, cents: int, on: str) -> None:
+    """A detection run that sees EMA's write-off of `code` on `on` (step 11 reads it before the states are decided)."""
+    Detector(store, run_id=run_id, today=today).run()
+    _write_off(store, code, cents, on)
+    restate(store, today, run_id + "s")
+
+
+def _weeks(conn, today: str) -> dict:
+    return {r["week"]: r["cents"] for r in results._given_up_weeks(conn, today)}
+
+
+def _row(store, code: str) -> tuple:
+    return tuple(store.conn.execute("SELECT work_state, state_rule, owner_policy FROM findings WHERE procedure_code=? "
+                                    "AND COALESCE(stale,0)=0", (code,)).fetchone())
+
+
+def test_turning_the_policy_off_never_moves_a_write_off_made_under_it_back_to_given_up(store):
+    """Review s-2 (a). EMA wrote off the A2 product on Dec 2, 2026 while the policy held it: that week's 'given up without
+    a decision' is $0. The owner turns the policy off on Jan 10, 2027 and the next run puts the item back on its ordinary
+    rules: the week of Dec 2 still says $0, and the write-off is counted under the policy, never given up."""
+    skin_world(store)
+    _run_written_off(store, "r1", "2026-12-10", "A2001", 200000, "2026-12-02")
+    assert _row(store, "A2001") == ("accepted", SKIN, "skin_substitute")
+    week = results.week_of("2026-12-02")
+    assert _weeks(store.conn, "2026-12-10").get(week, 0) == 0
+    set_policy(store.conn, False, at="2027-01-10T15:00:00+00:00")
+    _run_written_off(store, "r2", "2027-01-12", "A2001", 200000, "2026-12-02")
+    ws, rule, mark = _row(store, "A2001")
+    assert rule != SKIN and mark == "skin_substitute", (ws, rule, mark)
+    assert _weeks(store.conn, "2027-01-12").get(week, 0) == 0
+    sb = {w["week"]: w["given_up_cents"] for w in results.scoreboard(store.conn, "2027-01-12")["weeks"]}
+    assert sb.get(week, 0) == 0
+    assert results.live_figures(store.conn, "2027-01-12")["given_up"]["cents"] == 0
+    assert selfcheck.given_up(store.conn, today="2027-01-12", save=False)["cents"] == 0
+    fig = results.skin_policy_figure(store.conn, "2027-01-12")
+    assert (fig["other_written_off_n"], fig["other_written_off_cents"]) == (1, 200000) and fig["written_off_cents"] >= 200000
+
+
+def test_turning_the_policy_on_again_never_takes_a_write_off_made_while_it_was_off_out_of_its_week(store):
+    """Review s-2 (b). The policy is off from Dec 1, 2026; EMA writes the A2 product off on Dec 15 with nobody deciding:
+    given up without a decision, in that week. The owner turns the policy on again on Jan 10, 2027: the week of Dec 15
+    keeps its $2,000, and the write-off carries no mark of the policy (it was not in force that day)."""
+    skin_world(store)
+    set_policy(store.conn, False, at="2026-12-01T15:00:00+00:00")
+    _run_written_off(store, "r1", "2026-12-20", "A2001", 200000, "2026-12-15")
+    week = results.week_of("2026-12-15")
+    assert _weeks(store.conn, "2026-12-20").get(week, 0) == 200000
+    set_policy(store.conn, True, at="2027-01-10T15:00:00+00:00")
+    _run_written_off(store, "r2", "2027-01-12", "A2001", 200000, "2026-12-15")
+    assert _row(store, "A2001")[2] is None
+    assert _weeks(store.conn, "2027-01-12").get(week, 0) == 200000
+
+
+def _expired_pair(store, run: str = "2026-12-01") -> None:
+    """A skin substitute product and a biopsy Medicare denied in early 2025, both past every window (the reopening year
+    ended Mar 1, 2026) long before the owner decided, each written off by EMA at posting (nobody decided)."""
+    for i, code, amt in ((9, "Q4186", 3000), (10, "11102", 300)):
+        remit(store, trace=f"T{i}", paid_on="2025-03-01", payer="MEDICARE PART B TEST", claims=[{
+            "pcn": F.claim_id(i), "cfi": "MB", "received": "2025-02-25",
+            "lines": [ln(code, amt, 0, [("CO", "50", amt)], lcn="1", svc="2025-02-20")]}])
+    Detector(store, run_id="e1", today=run).run()
+    for code, cents in (("Q4186", 300000), ("11102", 30000)):
+        _write_off(store, code, cents, "2025-03-01")
+    restate(store, run, "e1s")
+
+
+def test_a_write_off_made_before_the_decision_on_an_item_already_expired_stays_given_up(store):
+    """Reviews s-2 (c) and b-2. The product expired in March 2026, long before the owner decided; EMA wrote it off at
+    posting in March 2025 with nobody deciding. The policy never held it and its write-off was not made under it: it stays
+    in 'given up without a decision' (the live figure and the self-check), never in no figure at all."""
+    _expired_pair(store)
+    assert _row(store, "Q4186") == ("expired", "expired", None) and _row(store, "11102")[:2] == ("expired", "expired")
+    live = results.live_figures(store.conn, "2026-12-01")["given_up"]
+    gu = selfcheck.given_up(store.conn, today="2026-12-01", save=False)
+    fig = results.skin_policy_figure(store.conn, "2026-12-01")
+    assert (live["n"], live["cents"]) == (2, 330000) and gu["cents"] == 330000
+    assert (fig["n"], fig["written_off_cents"], fig["other_written_off_cents"]) == (0, 0, 0)
+
+
+def test_a_write_off_after_the_decision_on_an_item_the_policy_does_not_hold_counts_under_the_policy(store):
+    """Review b-2. EMA writes off the expired product on Dec 1, 2026, the policy in force: let go by the owner's policy,
+    never given up without a decision, and never in no figure. The item keeps its Expired (the policy never held it)."""
+    _expired_pair(store)
+    _write_off(store, "Q4186", 300000, "2026-12-01")
+    restate(store, "2026-12-01", "e2s")
+    assert _row(store, "Q4186") == ("expired", "expired", "skin_substitute")
+    live = results.live_figures(store.conn, "2026-12-01")["given_up"]
+    gu = selfcheck.given_up(store.conn, today="2026-12-01", save=False)
+    assert (live["cents"], gu["cents"]) == (30000, 30000)          # the biopsy alone
+    fig = results.skin_policy_figure(store.conn, "2026-12-01")
+    assert (fig["other_written_off_n"], fig["other_written_off_cents"], fig["written_off_cents"]) == (1, 300000, 300000)
+    results.refresh(store.conn, today="2026-12-01", force=True)       # the Results tab's figures, as the run keeps them
+    said = [x for x in results.email_lines(store.conn, "2026-12-01") if "written off in EMA while the owner's policy was in force" in x]
+    assert len(said) == 1 and "$3,000" in said[0] and "1 item " in said[0], said
+    from remitwatch import report
+    part = " ".join(report.skin_section(store, "2026-12-01"))
+    assert "EMA wrote off $3,000" in part and "1 item the policy does not hold" in part, part
+
+
+# rate patterns (reviews s-3, b-1): a pattern has no line and no date of service of its own
+@pytest.mark.parametrize("code,held", [("Q4186", True), ("11102", False)])
+def test_a_routine_rate_review_the_detector_makes_on_a_product_is_not_pursued(tmp_path, code, held):
+    """Review b-1: the Detector's own routine-rate review (SECOND_RATE, line_key and service_date NULL) of the payer's
+    lower rate for Q4186 is the product's money: the policy holds it. The same pattern on a biopsy stays Work now."""
+    from tests.test_rate_reviews_expire_past_every_window import World
+    from tests.test_sizes_and_rates import DOC, clean, medicare_em
+    for kind in ("file", "compact"):
+        (tmp_path / kind).mkdir()
+        w = World(tmp_path / kind, kind)
+        w.remit(medicare_em(1, 25, DOC, "127.80", "1*DOCTOR*ONE"), "20261001", payer="KY MEDICARE", payer_id="15102")
+        w.remit(clean(100, 25, code, "3000.00", "1176.00") + clean(200, 6, code, "3000.00", "1000.00"), "20261101")
+        w.run("2026-12-01")
+        got = [dict(r) for r in w.store.query("SELECT * FROM findings WHERE COALESCE(stale,0)=0 AND signal='SECOND_RATE'")]
+        assert got and got[0]["procedure_code"] == code and got[0]["line_key"] is None and got[0]["service_date"] is None
+        st = (got[0]["work_state"], got[0]["state_rule"])
+        assert st == ("accepted", SKIN) if held else st[0] == "work_now", (kind, st)
+        w.store.close()
+
+
+def _pattern(store, fid: str, signal: str, codes_: list, procedure_code=None, **ev) -> None:
+    evidence = {"lines": 4, "lines_open": 4, "deadlines": [["2026-09-24", 4, 36000]], "line_keys": [f"LK-{i}" for i in range(4)]}
+    evidence.update(ev)
+    item(store, finding_id=fid, signal=signal, category="underpayment", actionable="review" if signal == "SECOND_RATE" else "appeal",
+         line_key=None, claim_key=None, patient_control_number=None, service_date=None, procedure_code=procedure_code,
+         billed_code=procedure_code, charge_cents=None, expected_cents=120000, shortfall_cents=36000, carc=None,
+         appeal_deadline="2026-09-24", evidence=evidence)
+
+
+def test_rate_patterns_are_the_policys_only_when_every_code_they_name_is_a_product(store):
+    """Review s-3: a routine-rate review as detect writes it (its claims [claim, date, allowed, due] carry no code, its one
+    code is procedure_code) and a repricing request (its codes as keys, its claims [claim, date, code, ...]). Covered
+    only when every code is a product: a repricing request that also lists a visit, or an application code's pattern
+    (whose bills would each need a product the same day), stays with the ordinary rules."""
+    claims4 = [[F.claim_id(i), "2026-03-02", 21000, "2026-09-24"] for i in (1, 2, 3, 4)]
+    _pattern(store, "P1", "SECOND_RATE", ["Q4186"], "Q4186", claims=claims4, key_parts=["SECOND_RATE", "Anthem / BCBS", "2026", "Q4186"])
+    _pattern(store, "P2", "OLD_FEE_SCHEDULE", ["Q4186", "A2001"], None, codes={"Q4186": 2, "A2001": 2},
+             claims=[[F.claim_id(i), "2026-03-02", c, 1000, 1200, "2026-09-24"] for i, c in ((1, "Q4186"), (2, "A2001"))])
+    _pattern(store, "P3", "OLD_FEE_SCHEDULE", ["Q4186", "99213"], None, codes={"Q4186": 1, "99213": 3},
+             claims=[[F.claim_id(i), "2026-03-02", c, 1000, 1200, "2026-09-24"] for i, c in ((1, "Q4186"), (2, "99213"))])
+    _pattern(store, "P4", "SECOND_RATE", ["15275"], "15275", claims=claims4)
+    got = {fid: (state(store, fid)["work_state"], state(store, fid)["rule"]) for fid in ("P1", "P2", "P3", "P4")}
+    assert got["P1"] == ("accepted", SKIN) and got["P2"] == ("accepted", SKIN), got
+    assert got["P3"][1] != SKIN and got["P4"][1] != SKIN, got
+
+
+# a person's work and decisions recorded in EMA (reviews s-4, b-5)
+def test_an_appeal_a_person_sent_from_ema_stays_waiting_on_the_payer(store, ledger, tmp_path):
+    """Reviews s-4 and b-5. A biller appealed the product's denial in EMA ('Initial Appeal Electronic' on the Production
+    report): the rules wait for the payer's answer and date its follow-up. The policy never takes that pending appeal off
+    Waiting, as it never takes an appeal faxed through RemitWatch."""
+    tk = denied(store, code="Q4186", charge_=3000, reason=("CO", "50"))
+    skin_item(store, tk)
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="Q4186", amount=3000, status="Denied"),
+                                   pay(F.link_no(1), F.check_no(1), 0, cpt="Q4186", status="Denied"), later()])
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="Q4186", amount=3000, status="Denied", action="Initial Appeal Electronic"),
+                                   pay(F.link_no(1), F.check_no(1), 0, cpt="Q4186", status="Denied", action="Initial Appeal Electronic"),
+                                   later(posted=dt.date(2026, 5, 20))])
+    set_policy(store.conn, False, at="2026-11-28T16:00:00+00:00")
+    off = state(store, today="2026-05-25")
+    assert (off["work_state"], off["rule"]) == ("waiting", "work_waiting"), off["state_basis"]
+    set_policy(store.conn, True, at="2026-11-28T17:00:00+00:00")
+    st = state(store, today="2026-05-25")
+    assert (st["work_state"], st["rule"]) == ("waiting", "work_waiting"), st["state_basis"]
+
+
+@pytest.mark.parametrize("note_kind,rule", [("no_appeal", "decided_no_appeal"), (None, "note_unread")])
+def test_a_decision_or_a_note_a_person_recorded_on_the_ar_stays_theirs(store, ledger, tmp_path, note_kind, rule):
+    """Review s-4 (b). A billing note on EMA's A/R that records the decision not to appeal is a person's decision, and a
+    note RemitWatch cannot read is read by a person first: the policy never rewrites either as the owner's."""
+    from tests.test_states import SVC
+    tk = denied(store, code="Q4186", charge_=3000, reason=("CO", "50"))
+    skin_item(store, tk)
+    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SVC, cpt="Q4186", current=3000, denial=3000, status="Denied",
+                   note="Test note: reviewed", aging=dt.date(2026, 4, 28))]
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="Q4186", amount=3000, status="Denied"),
+                                   pay(F.link_no(1), F.check_no(1), 0, cpt="Q4186", status="Denied"), later()], ar_rows=ar)
+    store.conn.execute("UPDATE ema_ar SET note_kind=?", (note_kind,))
+    store.conn.commit()
+    set_policy(store.conn, False, at="2026-11-28T16:00:00+00:00")
+    assert state(store)["rule"] == rule                           # control: the person's decision, or their note to read
+    set_policy(store.conn, True, at="2026-11-28T17:00:00+00:00")
+    st = state(store)
+    assert (st["work_state"], st["rule"]) == ("work_now", rule), st["state_basis"]
+
+
+def test_an_item_already_lost_to_its_deadline_is_never_turned_into_the_policys(store, monkeypatch):
+    """Review s-5. The product's last window closed on Nov 28, 2026 (the payer's two-year limit) while it sat in Work now
+    under the code before this release, which expired it on Nov 29 and recorded it lost to the deadline. The release's
+    first run keeps it Expired: the same dollars are never both lost to a deadline and let go by the policy."""
+    remit(store, trace="T9", paid_on="2024-11-28", claims=[{"pcn": F.claim_id(9), "lines": [
+        ln("Q4186", 3000, 0, [("CO", "50", 3000)], lcn="1", svc="2024-11-20")]}])
+    release = states._skin_policy
+    monkeypatch.setattr(states, "_skin_policy", lambda fx, res: None)          # the code before this release
+    for run_id, day_ in (("o1", "2026-11-27"), ("o2", "2026-11-29")):
+        Detector(store, run_id=run_id, today=day_).run()
+        # the product's usual rate (this world has no rate table): $3,000 short, as money_world prices its items
+        store.conn.execute("UPDATE findings SET shortfall_cents=300000, expected_cents=300000 WHERE procedure_code='Q4186'")
+        store.conn.commit()
+        results.update_registry(store.conn, day_)
+    assert tuple(store.conn.execute("SELECT work_state, legal_deadline FROM findings WHERE procedure_code='Q4186'").fetchone()) == ("expired", "2026-11-28")
+    assert results._lost(results.load_registry(store.conn))[0]["n"] == 1
+    monkeypatch.setattr(states, "_skin_policy", release)              # the release
+    Detector(store, run_id="n1", today="2026-12-01").run()
+    store.conn.execute("UPDATE findings SET shortfall_cents=300000, expected_cents=300000 WHERE procedure_code='Q4186'")
+    store.conn.commit()
+    results.update_registry(store.conn, "2026-12-01")
+    assert _row(store, "Q4186")[:2] == ("expired", "expired")
+    lost = results._lost(results.load_registry(store.conn))[0]
+    fig = results.skin_policy_figure(store.conn, "2026-12-01")
+    assert (lost["n"], lost["cents"]) == (1, 300000) and (fig["n"], fig["cents"]) == (0, 0)
+
+
+def test_the_skin_list_never_says_window_closed_over_items_still_inside_a_window():
+    """Review s-6. The Work page's fold for the policy's own list words each kind of work: never 'Window closed: nothing to
+    send.' (some of these items are still inside a window, as Today, the policy page and Results say), but the policy."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    import re
+    src = open(os.path.join(STATIC, "desk.js"), encoding="utf-8").read()
+    closed = re.search(r"const closed = [^\n]*\n", src).group(0)
+    skin = re.search(r"const sk = t\(SKIN_STATE\)[^\n]*\n", src).group(0)
+    dotext = re.search(r"const doText = [^\n]*\n", src).group(0)
+    js = ("const SKIN_STATE='skin_policy'; const f={state:'skin_policy', deadline:''}; const waiting=false;"
+          "const t=()=>({n:3, cents:525000}); const kindLine=()=>'Appeal with the visit note.'; const b={};"
+          + closed + skin + dotext + "console.log(doText('note'));")
+    out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert "Window closed" not in out.stdout and "Not pursued" in out.stdout, out.stdout
+
+
+def test_an_item_a_person_starts_is_in_todays_plan_as_it_is_in_work_now(site):
+    """Review s-7. OPERATIONS says: to work one held item anyway, press Started on it. Work now counts it at once (a
+    person's newer status decides, api._state_expr), and so do Today's plan, its batches, the deadline alert and the
+    weekly report (insights.skin_held_sql), on both hosts, without waiting for the next analysis."""
+    held = _items(site, state="skin_policy")["items"]
+    q = next(r for r in held if r["procedure_code"] == "Q4186")
+    todo = lambda: site.c.get("/api/desk", params={"category": MONEY_CATS, "tileset": "state"}).json()["tiles"]["todo"]["cents"]
+    plan = lambda: site.c.get("/api/brief").json()["work"]["total"]["cents"]
+    before = (todo(), plan())
+    r = site.c.post(f"/api/findings/{q['finding_id']}/status", json={"status": "in_progress"}, headers=XHR)
+    assert r.status_code == 200, r.text
+    after = (todo(), plan())
+    assert after[0] - before[0] == q["shortfall_cents"]
+    assert after[1] - before[1] == q["shortfall_cents"], (before, after)
+    # and it leaves the policy's own count at once, on the Work page's group and in Today's line alike (one held definition)
+    tile = site.c.get("/api/desk", params={"category": MONEY_CATS, "tileset": "state"}).json()["tiles"]["skin_policy"]
+    line = site.c.get("/api/brief").json()["skin_policy"]
+    assert (tile["n"], tile["cents"]) == (line["n"], line["cents"]) == (2, 525000 - q["shortfall_cents"]), (tile, line)
+
+
+# the late window in every count (reviews s-8, b-3): the row says "Reopen by <date>, late"; the counts date it the same way
+SOON = (dt.date.fromisoformat(TODAY) + dt.timedelta(days=3)).isoformat()
+
+
+@pytest.fixture(scope="module")
+def late_world(site_world, tmp_path_factory):
+    """The site world with the row open only under its reopening closing in 3 days (TODAY + 3)."""
+    d = tmp_path_factory.mktemp("skinlate")
+    path = str(d / "store.sqlite")
+    shutil.copy(site_world, path)
+    shutil.copy(os.path.join(os.path.dirname(site_world), "ema_ledger.sqlite"), str(d / "ema_ledger.sqlite"))
+    c = sqlite3.connect(path)
+    try:
+        c.execute("UPDATE findings SET late_until=? WHERE state_rule='open_late'", (SOON,))
+        assert c.execute("SELECT COUNT(*) FROM findings WHERE state_rule='open_late' AND work_state='work_now'").fetchone()[0] == 1
+        c.commit()
+    finally:
+        c.close()
+    return path
+
+
+@pytest.fixture(params=["server", "serverless"])
+def late_site(request, late_world, tmp_path, monkeypatch):
+    from tests.test_ema_pages import _site
+    return _site(late_world, tmp_path, monkeypatch, request.param)
+
+
+def test_a_row_open_only_under_its_reopening_is_dated_by_it_in_every_count(late_site, monkeypatch):
+    """Reviews s-8 and b-3. The row says 'Reopen by <date>, late, in 3 days'. Closes in 7 days and the filing-date tile
+    count it, 'the window closed' never does, Due soonest puts it first, Today's step dates it, and its money is at risk in
+    the next 14 days (Results), on both hosts: one last day for the row and every count above it."""
+    site = late_site
+    late = [r for r in _items(site, state="todo")["items"] if r["state_rule"] == "open_late"]
+    assert [r["late_until"] for r in late] == [SOON]
+    cents = late[0]["shortfall_cents"]
+    tiles = site.c.get("/api/desk", params={"category": MONEY_CATS}).json()["tiles"]
+    assert tiles["todo_week"]["n"] >= 1 and tiles["week"]["n"] >= 1 and tiles["todo_week"]["cents"] >= cents, tiles["todo_week"]
+    assert tiles["expired"]["n"] == 0, tiles["expired"]
+    first = _items(site, state="todo", sort="deadline")["items"][0]
+    assert first["state_rule"] == "open_late", first["procedure_code"]
+    from remitwatch import api_results
+    monkeypatch.setattr(api_results, "_today", lambda: TODAY)          # the Results tab on the site's own day
+    sb = site.c.get("/api/results/scoreboard").json()
+    assert sb["at_risk_cents"] >= cents, sb["at_risk_cents"]
+    c = sqlite3.connect(site.db)
+    c.row_factory = sqlite3.Row
+    try:
+        from remitwatch import insights
+        assert insights.work(c, TODAY)["total"]["due7_cents"] >= cents          # Today's step: falls due in 7 days
+        assert results.live_figures(c, TODAY)["at_risk"]["cents"] >= cents
+        assert [r[0] for r in results.list_entries(c, "at_risk", TODAY)][0] == late[0]["finding_id"]
+    finally:
+        c.close()
+
+
+def test_the_one_last_day_follows_the_late_window_in_python_and_sql():
+    for appeal, legal, late, want in (("2026-04-20", None, "2026-05-06", "2026-05-06"),      # past its own: the late window
+                                      ("2026-04-20", "2026-05-10", "2026-05-06", "2026-05-10"),  # the payer's own limit first
+                                      ("2026-06-20", None, "2026-05-06", "2026-06-20"),        # its own date still ahead
+                                      ("2026-04-20", None, "2026-05-01", "2026-04-20"),        # the late window passed too
+                                      (None, None, "2026-05-06", None)):
+        assert states.last_day(appeal, legal, TODAY, late) == want
+        c = sqlite3.connect(":memory:")
+        c.execute("CREATE TABLE findings (appeal_deadline TEXT, legal_deadline TEXT, late_until TEXT)")
+        c.execute("INSERT INTO findings VALUES (?,?,?)", (appeal, legal, late))
+        assert c.execute(f"SELECT {states.last_day_sql(TODAY, has_late=True)} FROM findings").fetchone()[0] == want
+        assert c.execute(f"SELECT {states.last_day_sql(TODAY)} FROM findings").fetchone()[0] == states.last_day(appeal, legal, TODAY)
+        c.close()
+
+
+# the owner's switch (reviews b-7, b-8)
+def test_without_an_owners_password_nobody_can_turn_the_owners_decision_off(site):
+    """Review b-7. With no owner's password set, require_owner lets every login through (the Providers tab's rule); the
+    owner's decision is the owner's alone, so the switch is refused to everyone until one is set, and the panel says so."""
+    assert not site.api.OWNER_PASSWORD                           # control: none set
+    r = site.c.post("/api/ema/policy/skin", json={"on": False, "name": "Biller One"}, headers=XHR)
+    assert r.status_code == 403 and "REMITWATCH_OWNER_PASSWORD" in r.json()["detail"], r.text
+    pol = site.c.get("/api/ema/policy").json()["skin"]
+    assert pol["owner_set"] is False and pol["on"] is True and not pol["history"]
+
+
+def test_the_pages_keep_the_policys_items_apart_and_word_the_switch():
+    """Review b-8: 'Any state' says it leaves the policy's items to their own list; the password is asked in a plain line,
+    never in the red error line; Cancel says the password was not given; the switch keeps the keyboard's focus."""
+    desk = open(os.path.join(STATIC, "desk.js"), encoding="utf-8").read()
+    assert "['','Any state but skin substitutes']" in desk and "write-off policy'" in desk
+    pol = open(os.path.join(STATIC, "policy.js"), encoding="utf-8").read()
+    assert 'id="polSkinAsk"' in pol and "ask || err" in pol and "the owner's password was not given." in pol
+    assert "nothing was changed." not in pol and "nb.focus()" in pol
+
+
+def _browser_ready() -> bool:
+    node = shutil.which("node")
+    return bool(node) and subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode == 0
+
+
+@pytest.mark.skipif(not _browser_ready(), reason="needs node and Playwright for node")
+def test_the_policys_list_and_the_owners_switch_in_a_browser(tmp_path):
+    """Reviews b-6 and b-8 in a browser on a server (invented data, tests/skin_policy_page.js). The policy's own list on
+    the Work page: each row's "Not pursued" mark is whole (never cut to "Not pursu") and its Due cell never calls for
+    work. The Write-off policy page: the owner's password is asked in a plain line, never the red error line; Cancel says
+    the password was not given; turned off, the switch keeps the keyboard's focus; no browser box opens."""
+    import socket
+    import sys
+    import time
+    import urllib.request
+    path = str(tmp_path / "store.sqlite")
+    build_site_world(path)
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("DROPBOX_", "TRIZETTO_", "SRFAX_", "ANTHROPIC_", "SMTP_", "MODMED_"))
+           and k not in ("REPORT_TO", "ALERT_WEBHOOK_URL", "REMITWATCH_MODE", "REMITWATCH_OWNER_PASSWORD", "REMITWATCH_SHOW_PHI",
+                         "REMITWATCH_SYNC_INTERVAL_MINUTES", "REMITWATCH_ALLOW_OPEN", "VERCEL", "VERCEL_ENV", "REMITWATCH_STATE_DIR")}
+    owner = "ownerskinpass2026"
+    env.update(REMITWATCH_PASSWORD="skin-test-password-41", REMITWATCH_USER="oda", REMITWATCH_DB=path, REMITWATCH_MODE="server",
+               REMITWATCH_OWNER_PASSWORD=owner, REMITWATCH_TMP=str(tmp_path / "scratch"), PYTHONDONTWRITEBYTECODE="1")
+    srv = subprocess.Popen([sys.executable, "-B", "-m", "uvicorn", "remitwatch.api:app", "--host", "127.0.0.1", "--port", str(port),
+                            "--log-level", "warning"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        for _ in range(150):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        got = subprocess.run([shutil.which("node"), os.path.join(ROOT, "tests", "skin_policy_page.js"), str(port), "oda",
+                              "skin-test-password-41", owner], capture_output=True, text=True, timeout=240, cwd=ROOT)
+    finally:
+        srv.terminate()
+        srv.wait(timeout=20)
+    assert got.returncode == 0, got.stderr[-2000:]
+    out = json.loads(got.stdout.strip().splitlines()[-1])
+    assert out["errors"] == [] and out["failed"] == [] and out["boxes"] == [], (out["errors"], out["failed"], out["boxes"])
+    rows = out["rows"]
+    assert len(rows) == 3 and all(r["mark"] == "Not pursued" and not r["cut"] for r in rows), rows
+    assert all(not r["red"] and r["due"].startswith("Window ") for r in rows), rows
+    assert out["asked_in_plain_line"] is True
+    assert out["cancel_words"] == "Not changed: the owner's password was not given.", out["cancel_words"]
+    assert out["after"]["head"] == "Skin substitutes: pursued" and out["after"]["focus"] == "polSkinSwitch", out["after"]
+    assert "Turned off by" in out["after"]["said"] and "The next analysis applies the change." in out["after"]["said"]

@@ -26,7 +26,27 @@ const switched = [{ on: false, by: 'Owner Test', at: '2027-03-01T20:00:00+00:00'
 const offPanel = ctx.polSkinHtml(view(false, 2, switched));
 const offEmpty = ctx.polSkinHtml(view(false, 0, switched));
 const text = h => h.replace(/<[^>]+>/g, '');
+// turned off a minute ago, no analysis since (pending; review b-4): the 3 items it still holds are all inside a window, so
+// they go back to Work now at the next analysis; nothing says their windows closed, and Today says the policy is off
+const pending = Object.assign(view(false, 3, switched), { pending: true,
+  items: { n: 3, cents: 127116, recoverable_n: 3, recoverable_cents: 127116, written_off_cents: 0 } });
+const pendingPanel = text(ctx.polSkinHtml(pending));
+const pendingToday = text(ctx.tdSkinHtml({ skin_policy: { on: false, n: 3, cents: 127116, recoverable_n: 3, recoverable_cents: 127116, basis: BASIS } }));
+// the same on a serverless host: nothing runs until someone presses Run the analysis now (review b-8)
+ctx.state.meta = { mode: 'serverless' };
+const pendingVercel = text(ctx.polSkinHtml(pending));
+ctx.state.meta = undefined;
+// with no owner's password set on the site, nobody can switch it, and the panel says so (review b-7)
+const noOwner = ctx.polSkinHtml(Object.assign(view(true, 3), { owner_set: false }));
 const out = {
+  pending_puts_back: /The next analysis puts 3 items, \$1,271 \(est\.\) back in Work now/.test(pendingPanel)
+    && !/whose windows closed while it was on/.test(pendingPanel) && /The next analysis applies the change\./.test(pendingPanel),
+  pending_today_off: /the owner turned the policy off/.test(pendingToday) && /puts 3 items, \$1,271, back in Work now/.test(pendingToday)
+    && !/set aside by the owner's decision/.test(pendingToday),
+  pending_vercel_press: /Press Run the analysis now on the Data tab to apply it\./.test(pendingVercel)
+    && !/Press Run the analysis now/.test(pendingPanel),
+  no_owner_password: /id="polSkinSwitch" disabled/.test(noOwner) && /REMITWATCH_OWNER_PASSWORD/.test(noOwner)
+    && /nobody can switch it until one is/.test(text(noOwner)) && !/disabled/.test(onPanel),
   today_line: /Skin substitutes, not pursued: \$5,250 \(3 items\)/.test(text(line)) && /data-skin-go/.test(line) && /Not in Work now/.test(line),
   today_window: /\$250 of it still inside a window/.test(text(line)),
   today_basis_on_hover: line.includes(`title="${BASIS.replace(/'/g, '&#39;')}"`) || line.includes(`title="${BASIS}"`),

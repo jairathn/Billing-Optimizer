@@ -12989,6 +12989,9 @@ class Detector:
             before = st
             if prev:    # what people recorded about this finding survives every re-run
                 f["appealed_at"], f["status_changed_at"] = prev.get("appealed_at"), prev.get("status_changed_at")
+                # the state it had before this run (never stored from here: not a column): the owner's skin substitute
+                # policy never takes an item that had already expired, lost to its deadline then (states._skin_policy)
+                f["_prev_work_state"] = prev.get("work_state")
             if f.get("auto_status"):
                 if st in ("open", "in_progress", "appealed") and not (prev and prev["finding_id"] in overridden):
                     prev_status, st, auto_note = st, "resolved", f.get("auto_notes")     # remembered so it can be undone exactly

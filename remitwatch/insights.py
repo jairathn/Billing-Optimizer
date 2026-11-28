@@ -10,6 +10,7 @@ works on both hosts. Amounts are cents.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import defaultdict
 from datetime import date, timedelta
@@ -302,15 +303,39 @@ def feed_hole(conn: sqlite3.Connection, today: str) -> dict | None:
     return {k: str(gap[k])[:10] for k in ("from", "to", "newest")}
 
 
-def _not_skin(conn: sqlite3.Connection) -> str:
-    """' AND <not an item the owner's skin substitute policy holds>' as SQL over findings ('' on a store without the
-    columns): the policy's items are out of the work and Today's plan (remitwatch.states.SKIN_RULE), as they are out of Work
-    now, and their lists leave them out the same way (api._filters)."""
+# the newest detection run's start, as api._ANCHOR_RE checks it before it is written into SQL (the store's own timestamp)
+_ANCHOR_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[0-9T:.+Z -]{0,30}")
+
+
+def skin_held_sql(conn: sqlite3.Connection) -> str:
+    """'The owner's skin substitute policy holds this item' as SQL over findings ('' on a store without the columns):
+    accepted with its rule (remitwatch.states.SKIN_RULE), unless a person set the item's status since the newest run
+    started, when their status decides until the next run, as every Work list reads it (api._state_expr): an item a person
+    presses Started on is in Today's plan as it is in Work now."""
     from .states import SKIN_RULE
     cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
     if not {"work_state", "state_rule"} <= cols:
         return ""
-    return f" AND NOT (COALESCE(work_state, '') = 'accepted' AND COALESCE(state_rule, '') = '{SKIN_RULE}')"
+    fresh = ""
+    if "status_changed_at" in cols and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='detection_runs'").fetchone():
+        anchor = conn.execute("SELECT MAX(started_at) FROM detection_runs").fetchone()[0]
+        if isinstance(anchor, str) and _ANCHOR_RE.fullmatch(anchor):
+            fresh = f" AND COALESCE(status_changed_at, '') <= '{anchor}'"
+    return f"(COALESCE(work_state, '') = 'accepted' AND COALESCE(state_rule, '') = '{SKIN_RULE}'{fresh})"
+
+
+def _not_skin(conn: sqlite3.Connection) -> str:
+    """' AND <not an item the owner's skin substitute policy holds>' as SQL over findings ('' on a store without the
+    columns): the policy's items are out of the work and Today's plan, as they are out of Work now, and their lists leave
+    them out the same way (api._filters); skin_held_sql says which they are."""
+    held = skin_held_sql(conn)
+    return f" AND NOT {held}" if held else ""
+
+
+def _late_col(conn: sqlite3.Connection) -> str:
+    """The later window an item past its own dates is still open under (late_until), or NULL on a store that predates it."""
+    return "late_until" if "late_until" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
 
 
 def _legal_col(conn: sqlite3.Connection) -> str:
@@ -330,11 +355,13 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
     from .states import last_day
     legal = _legal_col(conn)
     skin = _not_skin(conn)
-    for fid, sig, act, carc, status, dl0, lg, cents in conn.execute(
-            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings
-                WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
+    for fid, sig, act, carc, status, dl0, lg, lt, cents in conn.execute(
+            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, {_late_col(conn)}, COALESCE(shortfall_cents,0)
+                FROM findings WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
                   AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO):
-        dl = last_day(dl0, lg, today)       # inside its window until the payer's own limit passes (states.last_day, e-1)
+        # inside its window until the payer's own limit passes (states.last_day, e-1), then until the later window it is
+        # still open under closes (a Medicare reopening, a corrected claim: the day its Work row shows)
+        dl = last_day(dl0, lg, today, lt)
         if fid in wins:
             n_in, c_in = _in(wins[fid], today)
             n7, c7 = _in(wins[fid], today, soon7)
@@ -1174,10 +1201,12 @@ def missed(conn: sqlite3.Connection, today: str, days: int = 30) -> dict:
     wins = claim_windows(conn, ("open",))
     n = cents = 0
     legal = _legal_col(conn)
-    for fid, dl0, lg, c in conn.execute(f"""SELECT finding_id, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings WHERE status='open'
-                                       AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}""",
-                                        MONEY_CATEGORIES):
-        dl = last_day(dl0, lg, today)       # a last-chance item closes on the payer's own limit (states.last_day, e-1)
+    for fid, dl0, lg, lt, c in conn.execute(f"""SELECT finding_id, appeal_deadline, {legal}, {_late_col(conn)}, COALESCE(shortfall_cents,0)
+                                           FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
+                                           AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}""",
+                                            MONEY_CATEGORIES):
+        # a last-chance item closes on the payer's own limit (states.last_day, e-1), one open under a later window on its day
+        dl = last_day(dl0, lg, today, lt)
         if fid in wins:
             got = [x for d, x, _l in wins[fid] if d and since <= d < today]
             if got:

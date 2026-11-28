@@ -642,7 +642,7 @@ class AlertEngine:
         # an item that stands for many claims (a routine-rate review, a repricing request) counts for its claims whose own
         # windows close in the period, never by the single date on its row
         from .detect import PATTERN_SQL, pattern_windows
-        from .insights import _not_skin
+        from .insights import _not_skin, skin_held_sql
         # never the items the owner's skin substitute policy holds (remitwatch.states.SKIN_RULE): nobody works them before
         # their windows close, as they are out of Work now and Today's plan
         skin = _not_skin(self.conn)
@@ -652,9 +652,7 @@ class AlertEngine:
                  AND signal NOT IN {PATTERN_SQL}{skin}
                  AND appeal_deadline >= ? AND appeal_deadline <= ? GROUP BY 1 ORDER BY cents DESC""", (self.today, horizon))]
         by_payer = {r["payer_group"]: r for r in rows}
-        from .states import SKIN_RULE
-        held = {r[0] for r in self.conn.execute("""SELECT finding_id FROM findings WHERE COALESCE(work_state, '') = 'accepted'
-                                                     AND COALESCE(state_rule, '') = ?""", (SKIN_RULE,))} if skin else set()
+        held = {r[0] for r in self.conn.execute(f"SELECT finding_id FROM findings WHERE {skin_held_sql(self.conn)}")} if skin else set()
         counted: set = set()
         for fid, grp, _code, d, _n, cents in pattern_windows(self.conn, ("open", "in_progress")):
             if d and self.today <= d <= horizon and fid not in held:
