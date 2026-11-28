@@ -226,6 +226,15 @@ def test_a_persons_decision_is_never_overwritten(store, status, kind, rule):
         assert st["rule"] == rule
 
 
+def test_a_persons_status_with_no_event_on_file_is_still_theirs(store):
+    """A status a person set before the events were kept (or a bulk mark that wrote none): the rules call it a person's
+    (states: Sent is a person's), and the policy never takes it."""
+    tk = skin_claim(store)
+    skin_item(store, tk, status="appealed", status_changed_at="2026-04-02T10:00:00", appealed_at="2026-04-02T10:00:00")
+    st = state(store)
+    assert st["person"] is True and st["rule"] != SKIN and st["work_state"] != "accepted"
+
+
 def test_a_fax_sent_through_remitwatch_is_a_persons_work_the_policy_leaves_alone(store):
     tk = skin_claim(store)
     skin_item(store, tk)
@@ -265,6 +274,10 @@ def test_the_switch_turns_the_policy_off_and_on_again_with_who_and_when(store):
     set_policy(store.conn, False, at="2026-11-29T15:00:00+00:00")
     rec = states.skin_policy(store.conn)
     assert rec["on"] is True and len(rec["history"]) == 2
+    set_policy(store.conn, False, by="Owner Three", at="2026-11-29T18:00:00+00:00")     # older than the newest, read last
+    rec = states.skin_policy(store.conn)
+    assert rec["on"] is True and rec["by"] == "Owner Two" and len(rec["history"]) == 3
+    assert [h["by"] for h in rec["history"]] == ["Owner Test", "Owner Three", "Owner Two"]
 
 
 def test_the_panel_says_the_basis_and_where_the_switch_is(store):
@@ -604,12 +617,17 @@ def test_the_work_page_flags_skin_substitutes_apart_and_the_count_is_the_list(si
     todo = _items(site, state="todo")
     assert not any(r["state_rule"] == SKIN for r in todo["items"])
     assert desk["tiles"]["todo"]["cents"] == todo["shortfall_cents"]
+    everything = _items(site)                                           # every live item, whatever its state
+    assert everything["total"] and not any(r["state_rule"] == SKIN for r in everything["items"])
+    accepted = _items(site, state="accepted")
+    assert {r["procedure_code"] for r in accepted["items"] if r["state_rule"] == SKIN} == {"15275", "A2001", "Q4186"}
+    assert desk["tiles"]["accepted"]["n"] == accepted["total"]
     b = site.c.get("/api/brief").json()
     assert (b["skin_policy"]["n"], b["skin_policy"]["cents"]) == (3, 525000)
     assert b["work"]["total"]["cents"] == 25000 + 8000              # (the pass-through code is past its own date in this world)
-    sb = site.c.get("/api/results").json() if site.c.get("/api/results").status_code == 200 else None
-    if sb and sb.get("skin_policy"):
-        assert sb["skin_policy"]["cents"] == 525000
+    sb = site.c.get("/api/results/scoreboard")
+    assert sb.status_code == 200, sb.text
+    assert (sb.json()["skin_policy"]["n"], sb.json()["skin_policy"]["cents"]) == (3, 525000)
 
 
 def test_the_late_window_rides_on_the_row_on_both_hosts(site):
