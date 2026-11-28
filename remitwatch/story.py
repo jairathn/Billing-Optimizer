@@ -1169,6 +1169,8 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
         sent = f"{st['state_basis']} {_refs(ns)}."
         if rule == "policy":
             why = "the owner's write-off policy"
+        elif rule == S.SKIN_RULE:
+            why = "the owner's skin substitute policy"
         elif st.get("person"):
             why = "a person's status"
     elif state == "expired":
@@ -2108,6 +2110,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                 buttons.append("reopen")
             elif rule == "policy":
                 steps.append("To work these again, change the decision on the Write-off policy page.")
+            elif rule == S.SKIN_RULE:
+                # the owner's decision of 28 Nov 2026: where the switch is, and who may use it
+                steps.append("The owner decided on Nov 28, 2026 not to pursue skin substitutes. Only the owner can turn this off, on the "
+                             "Write-off policy page (under Owner); the items then go back to their ordinary rules at the next analysis.")
         else:
             closed = st.get("closed_on") or deadline
             cb = _short(st.get("closed_basis") or basis, 120)

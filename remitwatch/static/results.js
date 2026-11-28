@@ -220,6 +220,14 @@ function rsMoneyHtml(d){
     </details></div>`;
 }
 
+// the money the owner's skin substitute policy lets go (results.skin_policy_figure, the figure Today and the weekly summary
+// show): apart from the four figures above, never in given up or lost, by payer and reason with what is still inside a window
+function rsSkinHtml(k){
+  if(!k || !k.n) return '';
+  const top = (k.by_payer || []).slice(0, 3).map(p => `${esc(p.payer_group)} ${rsM(p.cents)}`).join(', ');
+  const why = (k.by_reason || []).slice(0, 3).map(r => `${esc(r.reason ? 'reason ' + r.reason : 'no reason given')}${r.text ? ' (' + esc(r.text) + ')' : ''} ${rsM(r.cents)}`).join(', ');
+  return `<div class="note mt-2" id="rs-skin" title="${esc(k.basis || '')}"><b>Let go by the owner's policy: skin substitutes, ${rsM(k.cents)} on ${rsPl(k.n, 'item')}</b>, ${rsM(k.recoverable_cents)} of it still inside a window. The owner decided on Nov 28, 2026 not to pursue them: they are in none of the four figures above. By payer: ${top}. By reason: ${why}.</div>`;
+}
 function rsScoreHtml(s){
   if(!s) return '<div class="panel" id="rs-score"><h2>Week by week</h2><div class="note">The week by week figures could not be read just now. Reload the page in a minute.</div></div>';
   const w = (s.weeks || []).slice(-12).reverse();
@@ -237,7 +245,7 @@ function rsScoreHtml(s){
       ${rsTile('Lost to deadlines', s.lost_cents == null ? '–' : rsBig(s.lost_cents), s.counts.lost == null ? 'after the first run' : rsPl(s.counts.lost, 'item') + ' expired in Work now', 'lost', '', '', s.lost_cents)}
       ${rsTile('At risk in 14 days', rsBig(s.at_risk_cents), rsPl(s.counts.at_risk, 'item') + ' in Work now' + (s.at_risk_expected_cents != null ? `; about ${rsM(s.at_risk_expected_cents)} likely to come back if worked` : ''), 'at_risk', '', s.at_risk_expected_cents != null ? RS_BASIS.at_risk + '. Likely: ' + ((s.basis && s.basis.at_risk_expected) || '') : '', s.at_risk_cents)}
       ${rsTile('Given up without a decision', s.given_up_cents == null ? '–' : rsBig(s.given_up_cents), (s.counts.given_up == null ? '' : rsPl(s.counts.given_up, 'item') + '. ') + (s.given_up_source === 'selfcheck' ? 'From the self-check.' : 'Worked out here.'), 'given_up', '', (s.basis && s.basis.given_up) || '', s.given_up_cents)}
-    </div>${gu}
+    </div>${gu}${rsSkinHtml(s.skin_policy)}
     ${w.length ? `<div class="scroll"><table><thead><tr><th>Week of</th><th class="num">Recovered</th><th class="num">Lost</th><th class="num">At risk</th><th class="num" title="${esc('Given up: ' + (s.given_up_weeks || ''))}">Given up</th></tr></thead><tbody>
       ${w.map(r => `<tr><td>${esc(rsDate(r.week))}${r.frozen ? '' : ' <span class="small muted">still moving</span>'}</td><td class="num">${cell(r)}</td><td class="num">${r.lost_cents ? rsLink('lost:week:' + r.week, rsM(r.lost_cents)) : rsM(0)}</td><td class="num">${r.at_risk_cents == null ? '–' : rsM(r.at_risk_cents)}</td><td class="num">${rsM(r.given_up_cents)}</td></tr>`).join('')}
     </tbody></table></div>` : ''}

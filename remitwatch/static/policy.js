@@ -43,10 +43,66 @@ function polTotalsHtml(t, pats){
     + (c7.patterns ? ` · ${esc(pl(c7.patterns, 'reason'))} EMA posts as contractual, ${money(c7.written_off_cents)} written off that way (in no total)` : '');
 }
 
+// the owner's skin substitute policy (28 Nov 2026): on until the owner turns it off. The switch is the owner's alone (the
+// owner's password, as the Providers tab asks it); every change is kept with who and when, and the next analysis applies it
+function polSkinHtml(sk){
+  if(!sk) return '';
+  const it = sk.items || {}, last = (sk.history || []).slice(-3).reverse();
+  const said = sk.default ? "On since this release: the owner's decision of Nov 28, 2026."
+    : last.map(h => `${h.on ? 'Turned on' : 'Turned off'} by ${esc(h.by || 'someone')} on ${esc(longDate(practiceDate(h.at)))}`).join('; ') + '.';
+  const now = sk.on ? (it.n ? `<a href="#" id="polSkinList">${esc(pl(it.n, 'item'))}, ${money(it.cents)} (est.)</a> ${it.n === 1 ? 'is' : 'are'} set aside, ${money(it.recoverable_cents)} of it still inside a window.` : 'No open item is set aside now.')
+    : 'Off: skin substitute items are worked like any other.';
+  return `<div class="panel" id="polSkin"><div class="panel-head"><h2>Skin substitutes: ${sk.on ? 'not pursued' : 'pursued'}</h2></div>
+    <div>${now}${sk.pending ? ' The next analysis applies the change.' : ''}</div>
+    <div class="small muted mt-1">${esc(sk.scope || '')} ${said}</div>
+    <div class="mt-2"><button class="ghost" id="polSkinSwitch">${sk.on ? 'Turn it off' : 'Turn it on again'}</button> <span class="small muted">Only the owner: the owner's password is asked.</span></div>
+    <div class="todo-err sev-high small" id="polSkinErr" role="alert"></div></div>`;
+}
+function polAskOwner(where, why){
+  return new Promise(resolve => {
+    where.innerHTML = `<div>${esc(why || "This is the owner's decision: type the owner's password.")}</div>
+      <input type="password" autocomplete="off" placeholder="Owner's password" aria-label="The owner's password"> <button data-pol-ok>Use it</button> <button data-pol-no>Cancel</button>`;
+    const inp = where.querySelector('input'); inp.focus();
+    where.querySelector('[data-pol-ok]').onclick = () => resolve(inp.value);
+    inp.onkeydown = e => { if(e.key === 'Enter') resolve(inp.value); };
+    where.querySelector('[data-pol-no]').onclick = () => { where.innerHTML = ''; resolve(''); };
+  });
+}
+async function polOwnerPost(path, body, where){
+  const send = key => api(path, {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, key ? {'X-Owner-Password': key} : {}), body: JSON.stringify(body || {})});
+  try { return await send(state.ownerKey || ''); }
+  catch(e){
+    if(e.status !== 403 || !where) throw e;
+    const key = await polAskOwner(where, e.message);
+    if(!key) throw new Error('nothing was changed.');
+    const r = await send(key);
+    state.ownerKey = key;
+    if(typeof pvKeyUi === 'function') pvKeyUi();
+    if(typeof pvArmIdle === 'function') pvArmIdle();
+    return r;
+  }
+}
+function polBindSkin(v, sk){
+  const b = v.querySelector('#polSkinSwitch'), err = v.querySelector('#polSkinErr');
+  const l = v.querySelector('#polSkinList');
+  if(l) l.onclick = e => { e.preventDefault(); goWork({state: 'skin_policy', status: 'all', deadline: '', sort: 'shortfall'}); };
+  if(!b || !sk) return;
+  b.onclick = async () => {
+    const on = !sk.on;
+    const ok = typeof RWShell === 'undefined' || await RWShell.ask(b, on ? 'Turn the skin substitute policy on again? Its items leave Work now at the next analysis.'
+      : 'Turn the skin substitute policy off? Its items go back to their ordinary rules, and to Work now, at the next analysis.', {yes: on ? 'Turn it on' : 'Turn it off'});
+    if(!ok) return;
+    b.disabled = true; err.textContent = '';
+    try { await polOwnerPost('/api/ema/policy/skin', {on, name: polName()}, err); await policyTab(v); }
+    catch(e){ err.textContent = 'Not changed: ' + (e.message || 'no answer'); b.disabled = false; }
+  };
+}
+
 async function policyTab(v){
   const t = await api('/api/ema/policy');
   const pats = t.patterns || [];
   v.innerHTML = `<div class="page-head"><h1 class="page-title">Write-off policy</h1><span class="muted small">What EMA writes off, by payer, code and reason: denials written off by its posting rules or later by a person, codes a payer almost never pays, and reasons EMA posts as contractual. Pursue keeps them in the work queue (or sends them there). Accept takes them off at the next run; they stay findable.</span></div>
+    ${polSkinHtml(t.skin)}
     ${pats.length ? `<div class="panel" style="margin-top:0">
       <div class="wl-bar"><span class="small" id="polTotals">${polTotalsHtml(t, pats)}</span>
         <input id="polFind" data-f="q" type="search" maxlength="80" placeholder="Filter by payer, code or reason" aria-label="Filter the patterns by payer, code or reason" style="min-width:14rem">
@@ -58,6 +114,7 @@ async function policyTab(v){
       <div class="small muted mt-2">"By EMA's rule": items EMA wrote off the day the payer's answer posted, with nothing paid after. "Paid later before": how often this payer paid such a denial later, from the remittance archive; for a code the payer almost never pays, the share of its answered lines it paid.${t.run_at ? ` Counts as of the run on ${esc(longDate(practiceDate(t.run_at)))}; a decision takes effect at the next run.` : ''}</div>
       <div class="todo-err sev-high small" id="polErr" role="alert"></div></div>`
     : `<div class="panel"><div class="empty">No denial written off in EMA is on file${t.run_at ? '' : ' yet: the run that reads EMA\'s Production report fills this page'}.</div></div>`}`;
+  polBindSkin(v, t.skin);
   polBind(v, pats, t);
 }
 

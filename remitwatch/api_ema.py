@@ -24,6 +24,9 @@ CSVs. remitwatch.ema_checks does the work on the whole store during the run; thi
     POST /api/ema/policy                {pattern, decision: pursue|accept, name}: decide a pattern (any signed-in person,
                                         as with the hide rules; who and when are kept)
     GET  /api/ema/policy/items?pattern=&page=   one page of a pattern's items
+    POST /api/ema/policy/skin           {on: true|false, name}: the owner's switch of the skin substitute policy (the owner's
+                                        decision of 28 Nov 2026, on until the owner turns it off): owner only, who and when
+                                        kept; the items follow at the next run. GET /api/ema/policy carries it as 'skin'
 
 Every route needs the sign-in (api.require_auth); the one that changes something also needs the header a cross-site form
 cannot set (api.require_xhr). Nothing here writes on a GET. The figures the run worked out on the whole store are read
@@ -1107,7 +1110,7 @@ def policy_table(c: sqlite3.Connection) -> dict:
     wo = [p for p in out if p["kind"] == "write_off"]
     undecided = [p for p in out if p["kind"] == "payer_policy" and p["decision"] == "decide"]
     c7 = [p for p in out if p.get("contractual_items")]
-    return {"patterns": out, "run_at": run_at, "today": _today(),
+    return {"patterns": out, "run_at": run_at, "today": _today(), "skin": skin_view(c),
             "totals": {"items": sum(p["items"] for p in wo), "cents": sum(p["cents"] for p in wo),
                        "appealable": sum(p["appealable"] for p in wo), "appealable_cents": sum(p["appealable_cents"] for p in wo),
                        "legal_only": sum(p["legal_only"] for p in wo), "legal_only_cents": sum(p["legal_only_cents"] for p in wo),
@@ -1187,6 +1190,72 @@ def policy_items(pattern: str = Query(..., max_length=200), page: int = Query(1,
                 r["state_text"] = STATE_WORDS.get(r.get("work_state") or "", "")
             rows = rows + got
         return dict(empty, count=n + len(c7), cents=cents, rows=rows, written_off_cents=sum(r["written_off_cents"] for r in c7))
+
+
+# ------------------------------------------------------------------------- the owner's skin substitute policy (28 Nov 2026)
+SKIN_NEEDS_OWNER = ("Turning the skin substitute policy off or on is the owner's decision: type the owner's password (the same "
+                    "password that opens the Providers tab).")
+SKIN_SCOPE_WORDS = ("Skin substitute products (HCPCS Q4100 to Q4999 and A2000 to A2999), and their application codes 15271 to 15278 "
+                    "on a bill that carries a product the same day: denials, short payments and rate patterns, never a credit, a "
+                    "refund, a takeback or a posting, never an item a person decided.")
+
+
+def skin_view(c: sqlite3.Connection) -> dict:
+    """The owner's skin substitute policy on the Write-off policy page: the record (on, who, when, every change), whether
+    the newest analysis has applied it (pending: a change saved after it began), what it covers, and the money it holds
+    now (results.skin_policy_figure, the figure Today and Results show)."""
+    from . import results, states
+    rec = states.skin_policy(c)
+    fig = results.skin_policy_figure(c, _today())
+    run_at = None
+    if _table(c, "detection_runs"):
+        run_at = (c.execute("SELECT MAX(started_at) FROM detection_runs").fetchone() or [None])[0]
+    pending = bool(rec["history"]) and (not run_at or _after(rec["at"], run_at))
+    return dict(rec, pending=pending, basis=states.SKIN_BASIS, scope=SKIN_SCOPE_WORDS,
+                items={k: fig[k] for k in ("n", "cents", "recoverable_n", "recoverable_cents", "written_off_cents")},
+                by_payer=fig["by_payer"][:10], by_reason=fig["by_reason"][:10])
+
+
+def _owner(request: Request, credentials: Optional[HTTPBasicCredentials] = Depends(_security)) -> str:
+    """The sign-in and, when the owner has a password, that password (as the Providers tab asks it): the skin substitute
+    policy's switch is the owner's decision. A refusal says what the password is for."""
+    try:
+        return _api().require_owner(request, credentials)
+    except HTTPException as exc:
+        if exc.status_code == 403 and "not the owner's password" not in str(exc.detail):
+            raise HTTPException(403, SKIN_NEEDS_OWNER) from exc
+        raise
+
+
+@router.post("/api/ema/policy/skin", dependencies=[Depends(_xhr)])
+def skin_policy_set(body: dict = Body(default={}), user: str = Depends(_owner), request: Request = None):
+    """The owner turns the skin substitute policy off (its items go back to their ordinary rules at the next analysis) or
+    on again. Who (the name typed, beside the sign-in) and when are kept with every change; on a serverless host the change
+    goes through the journal (actions.apply, kind skin_policy) and the next run applies it."""
+    on = body.get("on") if isinstance(body, dict) else None
+    if not isinstance(on, bool):
+        raise HTTPException(400, "Say whether the policy is on or off.")
+    name = " ".join(str(body.get("name") or "").split())[:40] or _api().person_of(request)
+    who = (f"{name} ({user})" if name and name != user else user)[:80]
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    action = {"kind": "skin_policy", "on": on, "actor": who, "at": at}
+    if runtime.serverless():
+        from .cloud import SERVING_COPY
+        try:
+            SERVING_COPY.record(action)
+        except RuntimeError:
+            raise HTTPException(503, "This site's storage is not set up yet: open /setup.") from None
+        return {"ok": True, "on": on, "by": who, "at": at, "applies": "next run"}
+    from .actions import apply_skin_policy
+    with _conn() as c:
+        c.execute("BEGIN IMMEDIATE")        # two clicks a moment apart: both kept, the newer one decides
+        try:
+            apply_skin_policy(c, action)
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+    return {"ok": True, "on": on, "by": who, "at": at, "applies": "next run"}
 
 
 def _known_pattern(c: sqlite3.Connection, pattern: str) -> bool:

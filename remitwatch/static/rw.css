@@ -1935,3 +1935,6 @@ table.wl.wk tr.group-row td { height: auto; padding: 7px var(--sp-4); }
     padding: var(--sp-2) var(--sp-4); background: var(--surface); border-top: 1px solid var(--border); }
   #drawer .next-actions .ph-next { display: inline-flex; align-items: center; justify-content: center; }
 }
+/* The owner's skin substitute policy (28 Nov 2026): its items are a group of their own beside Work's counts, in a quieter
+   tone than the work (they need none). */
+.wk-aside .seg b, .wk-aside .wk-c { color: var(--text-3); }

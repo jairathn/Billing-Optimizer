@@ -647,7 +647,10 @@ FINDING_COLS = ("finding_id, signal, category, severity, actionable, title, pati
                 "ema_balance_cents, ema_worked_on, ema_worked_how, ema_outcome, ema_outcome_on, source, work_state, follow_up_on, state_basis, "
                 "appeal_block, legal_deadline, "
                 # what working it is worth: dollars x the payer's recovery rate for its pattern, with the basis (remitwatch.selfcheck)
-                "expected_value_cents, recovery_rate, recovery_basis")
+                "expected_value_cents, recovery_rate, recovery_basis, "
+                # the rule that decided its state, the owner's policy that covers its money (the skin substitute policy), and the
+                # later window an item past its own deadline is open under: its last day and kind (the row's Due column)
+                "state_rule, owner_policy, late_until, late_kind")
 
 
 def _day(offset: int) -> str:
@@ -783,7 +786,7 @@ def _columns() -> set[str]:
 # follow-up day has come: the state is worked out at each run, the day can pass between two runs) and 'todo' (work now
 # and the follow-ups due: what the Worklist and the category pages open with). Several may be given, comma separated.
 STATES = ("work_now", "waiting", "done", "accepted", "expired", "cant_check")
-STATE_FILTERS = STATES + ("followup_due", "todo")
+STATE_FILTERS = STATES + ("followup_due", "todo", "skin_policy")
 STATE_WORDS = {"work_now": "Work now", "waiting": "Waiting", "done": "Done", "accepted": "Accepted", "expired": "Expired",
                "cant_check": "Can't be checked", "followup_due": "Follow-up due", "todo": "Work now and follow-ups due"}
 # an item the run has not given a state yet (a store saved before states, or a run whose states step failed) is read the
@@ -876,9 +879,28 @@ def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, lis
         elif x == "todo":
             parts.append(f"({ws} = 'work_now' OR ({ws} = 'waiting' AND {due}))")
             params += [today] if due != "0" else []
+        elif x == "skin_policy" and "state_rule" in cols:
+            # the items the owner's skin substitute policy holds: accepted with its rule (a person's newer status decides first)
+            from .states import SKIN_RULE
+            parts.append(f"({ws} = 'accepted' AND COALESCE(state_rule,'') = ?)")
+            params.append(SKIN_RULE)
         else:
             parts.append("0")
     return "(" + " OR ".join(parts) + ")", params
+
+
+def _skin_aside(state: str | None) -> str | None:
+    """The items the owner's skin substitute policy holds (remitwatch.states.SKIN_RULE) as SQL to leave out of a live list,
+    unless the list asks for them by their state (accepted, or skin_policy: their own list). They are off every work list,
+    as they are off Today's plan and its counts (insights._not_skin), and findable by their own list, Find a claim and their
+    link. None when nothing is to be left out (or the store keeps no state rule yet)."""
+    if {x.strip() for x in (state or "").split(",")} & {"accepted", "skin_policy"}:
+        return None
+    cols = _columns()
+    if "state_rule" not in cols:
+        return None
+    from .states import SKIN_RULE
+    return f"NOT ({_state_expr(cols)} = 'accepted' AND COALESCE(state_rule,'') = '{SKIN_RULE}')"
 
 
 def _ema_sql(ema: str | None, cols: set[str]) -> tuple[str, list] | None:
@@ -947,6 +969,9 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
         params.append(int(min_dollars) * 100)
     if live:
         where.append("COALESCE(stale,0)=0")     # what the current rules still find, as the home screen counts it
+        aside = _skin_aside(state)
+        if aside:
+            where.append(aside)
     if paid_days:
         # paid in the last N days to the newest payment, as the home screen's denial causes count them
         where.append("payment_date > (SELECT date(MAX(payment_date), ?) FROM transactions WHERE COALESCE(superseded,0)=0)")
@@ -2824,6 +2849,20 @@ def _score_week() -> dict | None:
     return {"week": cw.get("week"), "recovered_cents": cw.get("recovered_cents"), "lost_cents": cw.get("lost_cents")}
 
 
+def _skin_policy_figure() -> dict | None:
+    """The money the owner's skin substitute policy lets go, as Results and the weekly summary count it
+    (results.skin_policy_figure): Today's one quiet line. None when it cannot be read (Today then says nothing of it)."""
+    from . import results
+    conn = db()
+    try:
+        return results.skin_policy_figure(conn, _day(0))
+    except Exception as exc:
+        runlog.caught(exc, "brief:skin_policy", level="warning")
+        return None
+    finally:
+        conn.close()
+
+
 @app.get("/api/brief")
 def brief(_: str = Depends(require_auth)):
     """Everything the home screen shows in one call: the open work still inside its filing window by the kind of work it
@@ -2840,6 +2879,7 @@ def brief(_: str = Depends(require_auth)):
         out["written_off"] = _written_off_summary()
         out["no_answer"] = _no_answer_summary()
         out["score_week"] = _score_week()
+        out["skin_policy"] = _skin_policy_figure()
         fu = out.get("follow_ups") or {}
         behind = _data_behind_days()
         if fu.get("n") and behind is not None and behind > STALE_APPEAL_DAYS:
@@ -2948,6 +2988,7 @@ STATE_TILES = (
     ("waiting", "waiting", None),               # a person or EMA shows the work was done: waiting on the payer
     ("followup_due", "followup_due", None),     # waiting, and its follow-up day has come
     ("done", "done", None), ("accepted", "accepted", None), ("st_expired", "expired", None), ("cant_check", "cant_check", None),
+    ("skin_policy", "skin_policy", None),       # the items the owner's skin substitute policy holds: a flag of their own
 )
 
 

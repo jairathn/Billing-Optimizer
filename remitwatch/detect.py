@@ -289,6 +289,10 @@ EXTRA_FINDING_COLS = {
     # the worklist's ranking (remitwatch.selfcheck: the item's dollars x its pattern's recovery rate, with the basis), and the
     # rule states.py decided the state by (the self-check and the decision log name it)
     "expected_value_cents": "INTEGER", "recovery_rate": "REAL", "recovery_basis": "TEXT", "state_rule": "TEXT",
+    # the owner's policy that covers the item's money whatever its state ('skin_substitute': states.SKIN_POLICY), and the
+    # later window an item past its own deadline is still open under (states.py res["late_window"]): its last day and what
+    # it is for ('appeal', 'corrected', 'reopening', 'first_filing'), which the Work row's Due column shows
+    "owner_policy": "TEXT", "late_until": "TEXT", "late_kind": "TEXT",
 }
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
 AUTO_NOTE_PREFIX = "Paid on a later remittance"
@@ -12052,6 +12056,9 @@ class Detector:
             r["state_basis"] = (st.get("state_basis") or "")[:300] or None
             r["appeal_block"] = st.get("appeal_block") or self._never_payable_block(r, st)
             r["state_rule"] = st.get("rule")
+            r["owner_policy"] = st.get("owner_policy")
+            late = st.get("late_window") or {}
+            r["late_until"], r["late_kind"] = (late.get("date"), late.get("process")) if late.get("date") else (None, None)
             getattr(self, "state_rules", {})[r["finding_id"]] = st.get("rule")      # for the decision log
             self._payer_work_size(r, st, states)
             part = st.get("paid_first_partial") or {}

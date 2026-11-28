@@ -134,6 +134,25 @@ RADIATION_CODES = {"77401", "77402", "77407", "77412", "77427", "77431", "77432"
 SKIN_SUBSTITUTE_RE = re.compile(r"^Q4[0-9]{3}$|^A2[0-9]{3}$|^C9[0-9]{3}$")
 DRUG_RE = re.compile(r"^J[0-9]{4}$")
 
+# The owner's decision of 28 Nov 2026 ("Skin subs should be flagged separately. We aren't going to get those back."): the
+# products it covers are HCPCS Q4100 to Q4999 and A2000 to A2999. SKIN_SUBSTITUTE_RE above is a pricing family (a dose per
+# line, archive rule 10) that also takes in Q40xx casting supplies and drugs and C9xxx pass-through codes: the policy never
+# widens to them. The products' application codes, CPT 15271 to 15278, are covered only where the same bill carries a
+# product line on the same date of service (states.skin_scope reads the bill's lines for that)
+SKIN_PRODUCT_RE = re.compile(r"^(?:Q4(?:1[0-9]{2}|[2-9][0-9]{2})|A2[0-9]{3})$")
+SKIN_APPLICATION_CODES = frozenset(str(c) for c in range(15271, 15279))
+
+
+def is_skin_substitute_product(code: str | None) -> bool:
+    """A skin substitute product the owner's policy covers: HCPCS Q4100 to Q4999 or A2000 to A2999 (never Q40xx, never
+    C9xxx)."""
+    return bool(SKIN_PRODUCT_RE.match(str(code or "").strip().upper()))
+
+
+def is_skin_substitute_application(code: str | None) -> bool:
+    """A skin substitute's application code, CPT 15271 to 15278 (covered only beside a product on the same bill and day)."""
+    return str(code or "").strip() in SKIN_APPLICATION_CODES
+
 # Unlisted procedure codes (CPT) and not-otherwise-classified codes (HCPCS): each claim is priced on its own (an
 # unclassified drug, J3490, can be any drug), so the amounts a payer allowed for the code are no rate for another claim
 # of it (the owner's rule on rate evidence, plans/audit_calibration_2026-11-24.md section 3 fix 5).

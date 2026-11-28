@@ -118,6 +118,7 @@ async function todayTab(v){
     <div id="tdHealth">${tdHealthHtml(b, look.blind)}</div>
     <div class="today-head"><div><span class="eyebrow">${esc(day)}</span><h1 class="page-title">Today</h1></div></div>
     <div id="tdCountsSlot">${tdStripHtml(undefined, b)}</div>
+    <div id="tdSkinSlot">${tdSkinHtml(b)}</div>
     <div id="tdMoreSlot"></div>
     <div class="section-head"><h2 id="tdPlanHead">${tdPlanHead(steps)}</h2></div>
     <div class="plan" id="tdPlan">${tdPlanHtml(steps)}</div>
@@ -136,6 +137,7 @@ async function todayTab(v){
   tdBindLinks(v.querySelector('#tdHealth'));
   tdBindStrip(v.querySelector('#tdCountsSlot'), null);
   bindBatches(v, b);
+  const sk = v.querySelector('[data-skin-go]'); if(sk) sk.onclick = e => { if(e) e.preventDefault(); goWork({state:'skin_policy', status:'all', deadline:'', sort:'shortfall'}); };
   const all = v.querySelector('#allBatches'); if(all) all.onclick = () => { v.querySelector('#batchList').innerHTML = batchRows(b, b.batches); bindBatches(v, b); all.remove(); };
   v.querySelectorAll('.seeA').forEach(x=>x.onclick=e=>{ if(e) e.preventDefault(); const a = alerts.find(y=>y.alert_id===x.dataset.id); if(a && typeof seeAlert==='function') seeAlert(a); });
   const gw = v.querySelector('#goWins'); if(gw) gw.onclick = e => { if(e) e.preventDefault(); state.tab='wins'; location.hash='wins'; render(); };
@@ -157,6 +159,13 @@ async function todayTab(v){
   if(el){ el.innerHTML = tdStripHtml(null, b) + `<div class="oneline sev-medium" id="tdCountsFail">Today's EMA counts did not come back. Reload in a minute.</div>`; tdBindStrip(el, null); }
   const bl = await tdBlindBanner(bb);
   seen(bl ? !!bl.blind : null);
+}
+// the owner's skin substitute policy (28 Nov 2026): what it sets aside, in one quiet line (results.skin_policy_figure, the one
+// figure Results and the weekly summary show); never in Work now or the plan
+function tdSkinHtml(b){
+  const s = b && b.skin_policy;
+  if(!s || !s.n) return '';
+  return `<div class="oneline"><a href="#" data-skin-go="1" title="${esc(s.basis || '')}">Skin substitutes, not pursued: ${money(s.cents)} (${esc(pl(s.n, 'item'))})</a>, set aside by the owner's decision of Nov 28, 2026${s.recoverable_cents ? `; ${money(s.recoverable_cents)} of it still inside a window` : ''}. Not in Work now or the plan.</div>`;
 }
 const TD_CHEV = '<svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#i-chev-r"/></svg>';
 

@@ -132,6 +132,25 @@ PATIENT_SIDE_RULES = frozenset({"bill_patient_denial", "patient_unpaid", "billed
 # the rules a person's own decision-2 action leads to (Billed the patient, then the patient's payment or its absence; Done):
 # when that action is newer than the run that stored the item's state, the state it gives is the item's (story._state_of)
 PATIENT_PERSON_RULES = frozenset({"billed_patient", "patient_unpaid", "patient_paid", "person_done"})
+# The owner's decision of 28 Nov 2026 ("Skin subs should be flagged separately. We aren't going to get those back."), an
+# owner-approved policy decided by rules alone (_skin_policy): an item whose money is a skin substitute's (skin_scope) and
+# whose work is getting money back from a payer or the patient, that no person decided and that is neither done, accepted
+# nor expired, is accepted with SKIN_RULE: out of Work now, Today's plan and the money ranking, listed on its own. The record
+# (meta SKIN_KEY) is the owner's switch on the Write-off policy page, every change with who and when; with none saved the
+# policy is on, as the owner decided it (skin_policy). Every item the policy covers carries owner_policy (SKIN_POLICY)
+# whatever its state, so its write-offs in EMA from the decision on count under the policy, never as given up (results)
+SKIN_KEY = "policy:skin_substitutes"
+SKIN_RULE = "skin_substitute_policy"
+SKIN_POLICY = "skin_substitute"
+SKIN_DECIDED = "2026-11-28"
+SKIN_BY = "the owner"
+SKIN_BASIS = "Not pursued: the owner's decision for skin substitutes (28 Nov 2026)"
+# the work that is not getting money back: what the practice may owe back or must post in EMA, fees, information, and the
+# contract questions for the owner (a routine-rate review and a clinician's rate gap stand for claims' money: covered)
+SKIN_NOT_RECOVERY = (frozenset({"CREDIT_BALANCE", "TAKEBACK", "FEE_SKIM", "REMIT_NOT_POSTED"}) | frozenset(INFO_ONLY)
+                     | (frozenset(CONTRACT) - frozenset(WINDOWED_CONTRACT)))
+SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment"})
+SKIN_OPEN_STATES = ("work_now", "waiting", "cant_check")
 
 
 # ------------------------------------------------------------------------------------------------------------ helpers
@@ -639,7 +658,9 @@ def _links_of(item: dict, outcome: dict | None) -> list[int]:
 
 def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
     """Every 835 adjudication of each item's services (its bill: every submission, every payer), reversals paired, with
-    each line's reasons and remarks, and the takebacks (PLB) whose reference names the claim."""
+    each line's reasons and remarks, and the takebacks (PLB) whose reference names the claim; for an item about a skin
+    substitute's application code, every (date, code) its bill carries ('bill_services')."""
+    from .codes import is_skin_substitute_application
     out: dict[str, dict] = {f["finding_id"]: {"rows": [], "plb": [], "bill": bill_of(f.get("patient_control_number"))}
                             for f in items}
     if not _table(conn, "claims") or not _table(conn, "lines"):
@@ -772,6 +793,11 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
             keys = set(_service_keys(f))
             codes = {c for _s, c in keys}
             dates = {s for s, _c in keys}
+            if any(is_skin_substitute_application(c) for c in codes):
+                # what the whole bill carries (every submission): whether a skin substitute's product went with this
+                # application on the same day (skin_scope)
+                out[f["finding_id"]]["bill_services"] = sorted({(x["svc"], c) for x in recs for c in (x["code"], x["ocode"]) if c},
+                                                               key=lambda k: (k[0] or "", k[1]))
             mine = []
             for x in recs:
                 if x["line_key"] is None:
@@ -969,6 +995,21 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
             o["events"] += [dict(e, link=lk) for e in events.get(lk, [])]
         o["pays"].sort(key=lambda p: (p["posted"] or "", p["check"]))
         o["reasons"].sort(key=lambda z: (z["first"] or "", z["grp"], z["code"]))
+    # an item about a skin substitute's application code: every (date, code) EMA shows on its claims, so a product EMA holds
+    # on the same claim and day is seen though no 835 carries it (skin_scope)
+    from .codes import is_skin_substitute_application
+    need = {f["finding_id"]: out[f["finding_id"]]["links"] for f in items if out[f["finding_id"]]["links"]
+            and any(is_skin_substitute_application(c) for _s, c in _service_keys(f))}
+    if need:
+        held: dict[int, set] = {}
+        for part in _chunks(sorted({lk for v in need.values() for lk in v})):
+            _temp(conn, "st_sk", ["link INTEGER PRIMARY KEY"], [(x,) for x in part])
+            for lk, svc, cpt in conn.execute("SELECT l.link, l.svc, l.cpt FROM temp.st_sk k JOIN ema_lines l ON l.link = k.link"):
+                if cpt:
+                    held.setdefault(lk, set()).add((svc, cpt))
+            _drop(conn, "st_sk")
+        for fid, lks in need.items():
+            out[fid]["claim_services"] = sorted({x for lk in lks for x in held.get(lk, ())}, key=lambda k: (k[0] or "", k[1]))
     return out
 
 
@@ -1296,6 +1337,7 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
                 names[g] = newest
         ctx["group_last_835"] = names
     ctx["policy"] = _meta(conn, "ema:writeoff_policy", {}) or {}
+    ctx["skin_policy"] = skin_policy(conn)
     ctx["ema_names"] = _ema_names(conn)
     # each payer group's answer time after a send, from the 837s (detect.ANSWER_DAYS_META): how long a bill sent again waits
     ctx["answer_837"] = _meta(conn, "detect:answer_days_837", {}) or {}
@@ -3015,6 +3057,7 @@ def decide(fx: dict, today: str, conn: sqlite3.Connection | None = None) -> dict
     """The item's state (_decide) with the route its next step takes, and, for a work-now item whose route is not an
     appeal, the appeal_block that keeps it out of a bulk appeal."""
     res = _decide(fx, today)
+    _skin_policy(fx, res)
     if res.get("work_state") == "work_now":
         route = route_of(fx, res, conn)
         res["route"] = route
@@ -3023,6 +3066,90 @@ def decide(fx: dict, today: str, conn: sqlite3.Connection | None = None) -> dict
     else:
         res["route"] = route_of(fx, res, conn)
     return res
+
+
+# ------------------------------------------------------------------------------- the owner's skin substitute policy
+def skin_policy(conn: sqlite3.Connection) -> dict:
+    """The owner's skin substitute policy as it stands: {'on', 'by', 'at', 'default', 'history': [{'on', 'by', 'at'}, ...]}
+    (oldest change first). With no record saved it is on, as the owner decided it on 28 Nov 2026 ('default': True)."""
+    rec = _meta(conn, SKIN_KEY, None)
+    if not isinstance(rec, dict) or not isinstance(rec.get("on"), bool):
+        return {"on": True, "by": SKIN_BY, "at": SKIN_DECIDED, "default": True, "history": []}
+    hist = [h for h in rec.get("history") or [] if isinstance(h, dict)]
+    return {"on": rec["on"], "by": str(rec.get("by") or ""), "at": str(rec.get("at") or ""), "default": False, "history": hist}
+
+
+def skin_scope(fx: dict) -> dict | None:
+    """Whether the owner's skin substitute policy covers the item's money: {'products', 'applications', 'text'}, or None.
+    A line item goes by the code it billed; a claim-level item only when every code it is about is covered (a visit beside
+    the product is money still worth chasing). A product is HCPCS Q4100 to Q4999 or A2000 to A2999; an application code
+    (CPT 15271 to 15278) only where its bill (any submission) carries a product line on the same date of service, as the
+    bill's 835 lines, its 837 sends, EMA's lines of its claim or the item's own codes show."""
+    from .codes import is_skin_substitute_application as is_app
+    from .codes import is_skin_substitute_product as is_prod
+    f = fx["item"]
+
+    def up(c: Any) -> str:
+        return str(c or "").strip().upper()
+    if f.get("line_key"):
+        code = up(f.get("billed_code") or f.get("original_procedure_code") or f.get("procedure_code"))
+        keys = [(f.get("service_date"), code)] if code else []
+    else:
+        keys = [(s, up(c)) for s, c in _service_keys(f)]
+    if not keys or not all(is_prod(c) or is_app(c) for _s, c in keys):
+        return None
+    apps = sorted({(str(s or "")[:10], c) for s, c in keys if is_app(c)})
+    products = sorted({c for _s, c in keys if is_prod(c)})
+    beside: list[str] = []
+    if apps:
+        billed = set(keys) | {(s, up(c)) for s, c in fx["r835"].get("bill_services") or []} \
+            | {(s, up(c)) for s, c in (fx.get("ema") or {}).get("claim_services") or []} \
+            | {(s, up(c)) for send in fx.get("s837") or [] for s, c in send.get("services") or ()}
+        by_day: dict[str, set] = {}
+        for s, c in billed:
+            if is_prod(c):
+                by_day.setdefault(str(s or "")[:10], set()).add(c)
+        if any(not by_day.get(d) for d, _c in apps):
+            return None
+        beside = sorted({c for d, _c in apps for c in by_day[d]})
+    words = []
+    if products:
+        words.append(f"skin substitute product {', '.join(products)}")
+    if apps:
+        words.append(f"application {', '.join(sorted({c for _d, c in apps}))} on a bill that carries {', '.join(beside)} the same day")
+    return {"products": products, "applications": sorted({c for _d, c in apps}), "beside": beside, "text": "; ".join(words)}
+
+
+def _skin_policy(fx: dict, res: dict) -> None:
+    """The owner's skin substitute policy over the state the rules gave (it never decides a state of its own beyond taking
+    the money out of the work): an item whose money it covers (skin_scope) and whose work is getting money back (never a
+    credit, a takeback, a posting or a fee: SKIN_NOT_RECOVERY, SKIN_OWE_RULES) carries owner_policy, whatever its state; it
+    is accepted with SKIN_RULE when it is still open (work now, waiting on a payer, or can't be checked: never done,
+    accepted or expired) and no person decided it (a status a person set, a hide, a let go, a fax sent through RemitWatch)."""
+    pol = (fx.get("ctx") or {}).get("skin_policy") or {}
+    f = fx["item"]
+    if not pol.get("on") or (f.get("signal") or "") in SKIN_NOT_RECOVERY or (f.get("category") or "") not in MONEY:
+        return              # (the four claim pages' money: the Worklist's own scope, so its count is the policy's)
+    if res.get("rule") in SKIN_OWE_RULES or int(res.get("credit_cents") or 0) > 0 or res.get("takeback"):
+        return
+    scope = skin_scope(fx)
+    if not scope:
+        return
+    res["owner_policy"] = SKIN_POLICY
+    if res.get("work_state") not in SKIN_OPEN_STATES or res.get("person") or (f.get("status") or "open") not in ("open", "in_progress"):
+        return
+    rw = fx.get("rw") or {}
+    manual = [e for e in rw.get("events") or [] if e.get("kind") == "manual"]
+    if manual and (manual[-1].get("to") or "") == (f.get("status") or "open"):
+        return              # the status it has is the one a person set (To do included): theirs
+    if any(x.get("direction") == "out" for x in rw.get("faxes") or []):
+        return              # a fax sent or going out for it through RemitWatch: a person's work on it
+    when = str(pol.get("at") or SKIN_DECIDED)[:10]
+    text = (f"The owner's skin substitute policy covers it ({scope['text']}): on since {day(when)}"
+            + (f", set by {pol.get('by')}" if pol.get("by") and pol.get("by") != SKIN_BY else ""))
+    res.update(work_state="accepted", rule=SKIN_RULE, state_basis=SKIN_BASIS, follow_up_on=None, appeal_block=None, proof=None,
+               evidence=[{"source": "remitwatch", "kind": "policy", "date": when, "text": text}])
+    res["skin_scope"] = scope
 
 
 def _decide(fx: dict, today: str) -> dict:
