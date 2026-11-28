@@ -18,11 +18,16 @@ invented data only: no private world was opened).
   own codes), `_skin_policy(fx, res)` run in `decide()` after the ordinary rules: the four claim categories only, never a
   credit, takeback, posting or fee (SKIN_NOT_RECOVERY, SKIN_OWE_RULES), only open states (work now, waiting, can't be
   checked), never a person's decision (res person, a status a person set, To do included, a fax out through RemitWatch).
-  Every covered item carries `owner_policy = 'skin_substitute'` whatever its state.
+  Every covered item carries `owner_policy = 'skin_substitute'` whatever its state. `skin_on_at(pol, day)`: whether the
+  policy was in force on a day (from 2026-11-28, as the newest switch on or before it left it, on the practice's calendar).
+  An item whose last window closes while the policy holds it stays accepted under the policy's rule, whatever the switch
+  says later (never Expired, never lost to the deadline: the owner let it go); one whose window closed before the decision
+  or while the policy was off keeps its Expired.
 - `detect.py`: findings columns `owner_policy`, `late_until`, `late_kind` (EXTRA_FINDING_COLS), stored by `_set_states`. The
   decision log records each move as kind `state`, rule `states:skin_substitute_policy`, the rule version, the line and claim
   keys and the (scrubbed) basis, before and after.
-- `actions.apply_skin_policy` and journal kind `skin_policy` (newest by time wins, every change kept with who and when, 50).
+- `actions.apply_skin_policy` and journal kind `skin_policy` (newest by time wins, every change kept with who and when,
+  none dropped: the closed items read the switch of their own day).
 - `pipeline.people_changed_since_detection`: a switch saved after the last run asks for the next one (both hosts).
 - `api_ema.py`: `GET /api/ema/policy` carries `skin` (record, pending, scope words, items n/cents/recoverable, by payer and
   reason); `POST /api/ema/policy/skin` {on, name}: owner only (require_owner, its own refusal words), require_xhr; server
@@ -37,20 +42,31 @@ invented data only: no private world was opened).
 - `selfcheck.given_up` leaves the policy's items out (its stored weeks stay as they were).
 - `report.py`: due, appealable, correctable leave the policy's items out; a section "Skin substitutes, not pursued (the
   owner's policy)" by payer and reason with what is still inside a window.
-- `story.py`: the verdict's why and the next step's words (where the switch is, who may use it).
+- `story.py`: the verdict's why and the next step's words (where the switch is, who may use it; for an item whose window
+  closed under the policy: it stays let go even if the policy is turned off).
+- `alerts.deadline_rule`: the weekly "reaches its filing deadline" alert leaves the policy's items out, and the claims of a
+  rate pattern it holds.
 - `cloud.SERVING_BUILD` 13 (the three new findings columns reach the dashboard's copy).
 - Pages: `desk.js` (the late-date label in the Due column: "Reopen by <date>", "Correct by <date>", marked late, the basis on
   hover; the "Skin substitutes, not pursued" group beside the counts with its list; rows say "Not pursued"), `today.js` (one
-  quiet line), `policy.js` (the owner's switch panel), `results.js` (the figure under the scoreboard), `rw.css` (one rule).
-- Tests: `tests/test_skin_subs.py` (112 cases, both store kinds, both hosts), `tests/skin_late_row_check.js`.
+  quiet line), `policy.js` (the owner's switch panel; turned off, it still names the items whose windows closed while it
+  was on), `results.js` (the figure under the scoreboard), `rw.css` (one rule).
+- Docs: README ("What you get") and docs/OPERATIONS.md ("Skin substitutes (the owner's policy of Nov 28, 2026)").
+- Tests: `tests/test_skin_subs.py` (128 cases, both store kinds, both hosts), `tests/skin_late_row_check.js` (the Due
+  column), `tests/skin_pages_check.js` (Today's line and the policy panel).
+- Break and restore: 27 breaks, each fails its test; three guards no test held at first (a person's status with no event on
+  file, an older switch folded in after a newer one, the live lists other than the policy's own) now have their cases. `git
+  diff` clean after each restore.
+- Demo site (invented data, port 8841, deleted after): plans/tools/ui/checks.js on Work, Today, Write-off policy and
+  Results at 1400x900 and 390x844, light and dark: 16 checked, 0 failed. A browser walk: the owner's switch asks the
+  owner's password, turns off ("Turned off by", "The next analysis applies the change") and on again; the Work group shows
+  3 and lists 3 rows saying "Not pursued"; the panel says the basis and where the switch is; a row open only under a
+  reopening shows "Reopen by <date>" and late. No script error.
 
 ## Left (next commands)
 
-- Break each fix on purpose, see its test fail, restore (`git diff`).
-- Suites of touched files in the four environments; full suite once in python3; node checks; test_docs with the private
-  words; plans/tools/ui/checks.js on Work, Today, Write-off policy and Results (1400x900, 390x844, light and dark) on a
-  demo site (port 8841).
-- Docs: README and docs/OPERATIONS.md name the policy in plain words.
+- The full suite in the four environments at the final tip (plans/tools/four_envs.sh), the two node checks, test_docs with
+  the private words; then push `wip/skin-subs`.
 
 ## Numbers
 
