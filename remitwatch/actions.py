@@ -456,7 +456,9 @@ def apply_skin_policy(conn: sqlite3.Connection, a: dict) -> bool:
     row = conn.execute("SELECT value FROM meta WHERE key=?", (SKIN_KEY,)).fetchone()
     try:
         rec = json.loads(row[0]) if row and row[0] else {}
-    except ValueError:
+    except ValueError as exc:
+        from . import runlog
+        runlog.caught(exc, "actions:skin_policy", level="warning")      # a record that does not read: this switch starts it again
         rec = {}
     hist = [h for h in (rec.get("history") if isinstance(rec, dict) else None) or [] if isinstance(h, dict)]
     entry = {"on": on, "by": str(a.get("actor") or "")[:80], "at": str(a.get("at") or _now())[:40]}

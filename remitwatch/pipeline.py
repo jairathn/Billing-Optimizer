@@ -563,7 +563,9 @@ def people_changed_since_detection(conn) -> bool:
     try:
         raw = conn.execute("SELECT value FROM meta WHERE key=?", (SKIN_KEY,)).fetchone()
         skin = json.loads(raw[0]) if raw and raw[0] else {}
-    except (sqlite3.Error, ValueError, TypeError):      # none saved, or one that does not read: the policy as decided
+    except (sqlite3.Error, ValueError, TypeError) as exc:  # none saved, or one that does not read: the policy as decided
+        from . import runlog
+        runlog.caught(exc, "pipeline:skin_policy", level="warning")
         skin = {}
     if isinstance(skin, dict) and any(isinstance(h, dict) and str(h.get("at") or "") > last for h in skin.get("history") or []):
         return True

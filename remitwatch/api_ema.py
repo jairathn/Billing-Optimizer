@@ -1243,7 +1243,9 @@ def skin_policy_set(body: dict = Body(default={}), user: str = Depends(_owner), 
         from .cloud import SERVING_COPY
         try:
             SERVING_COPY.record(action)
-        except RuntimeError:
+        except RuntimeError as exc:
+            from . import runlog
+            runlog.caught(exc, "api:skin_policy", level="warning")
             raise HTTPException(503, "This site's storage is not set up yet: open /setup.") from None
         return {"ok": True, "on": on, "by": who, "at": at, "applies": "next run"}
     from .actions import apply_skin_policy

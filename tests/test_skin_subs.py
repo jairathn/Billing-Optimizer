@@ -280,6 +280,24 @@ def test_the_switch_turns_the_policy_off_and_on_again_with_who_and_when(store):
     assert [h["by"] for h in rec["history"]] == ["Owner Test", "Owner Three", "Owner Two"]
 
 
+def _caught(monkeypatch) -> list:
+    """The steps runlog.caught is called with (CLAUDE.md: no exception is caught without being logged)."""
+    from remitwatch import runlog
+    seen: list = []
+    monkeypatch.setattr(runlog, "caught", lambda exc, step=None, **kw: seen.append(step))
+    return seen
+
+
+def test_a_switch_record_that_does_not_read_is_logged_and_the_switch_still_kept(store, monkeypatch):
+    seen = _caught(monkeypatch)
+    store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (states.SKIN_KEY, "{not json"))
+    store.conn.commit()
+    set_policy(store.conn, False, at="2026-12-01T15:00:00+00:00")
+    rec = states.skin_policy(store.conn)
+    assert rec["on"] is False and [h["at"] for h in rec["history"]] == ["2026-12-01T15:00:00+00:00"]
+    assert seen == ["actions:skin_policy"]
+
+
 def test_the_panel_says_the_basis_and_where_the_switch_is(store):
     from remitwatch import story
     tk = skin_claim(store)
@@ -436,6 +454,21 @@ def test_a_switch_saved_after_a_run_asks_for_the_next_one(tmp_path):
         later = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=5)).isoformat(timespec="seconds")
         set_policy(s.conn, False, at=later)
         assert pipeline.people_changed_since_detection(s.conn)
+    finally:
+        s.close()
+
+
+def test_a_switch_record_that_does_not_read_asks_no_run_and_is_logged(tmp_path, monkeypatch):
+    from remitwatch import pipeline
+    s = _schema(Store(str(tmp_path / "store.sqlite")))
+    try:
+        skin_world(s)
+        Detector(s, run_id="r1", today=TODAY).run()
+        seen = _caught(monkeypatch)
+        s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (states.SKIN_KEY, "{not json"))
+        s.conn.commit()
+        assert not pipeline.people_changed_since_detection(s.conn)
+        assert "pipeline:skin_policy" in seen
     finally:
         s.close()
 
@@ -666,6 +699,20 @@ def test_the_policy_page_shows_the_record_and_only_the_owner_switches_it(site, m
             assert pipeline.people_changed_since_detection(c)
         finally:
             c.close()
+
+
+@pytest.mark.parametrize("site", ["serverless"], indirect=True)       # the journal is the serverless host's
+def test_a_switch_the_serverless_storage_cannot_keep_answers_503_and_is_logged(site, monkeypatch):
+    assert site.mode == "serverless"
+    from remitwatch import cloud
+
+    def refuse(_action):
+        raise RuntimeError("no state folder")
+    monkeypatch.setattr(cloud.SERVING_COPY, "record", refuse)
+    seen = _caught(monkeypatch)
+    r = site.c.post("/api/ema/policy/skin", json={"on": False}, headers=XHR)
+    assert r.status_code == 503 and "/setup" in r.json()["detail"]
+    assert seen == ["api:skin_policy"]
 
 
 # ------------------------------------------------------------------------------------------------------ the pages
