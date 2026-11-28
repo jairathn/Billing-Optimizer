@@ -170,17 +170,23 @@ def skin_section(store: Store, today: str) -> list[str]:
     """The money the owner's skin substitute policy lets go (results.skin_policy_figure, the one figure Today and Results
     show): by payer and by reason, with what is still inside a window; never counted as given up or as lost."""
     from .results import skin_policy_figure
+    from .runtime import practice_date
     sk = skin_policy_figure(store.conn, today)
     out = ["## Skin substitutes, not pursued (the owner's policy)"]
-    when = say_when(str(sk.get("at") or "")[:10])
+    at = str(sk.get("at") or "")
+    when = say_when(at if len(at) <= 10 else practice_date(at))       # the switch's day where the practice is
     if not sk["on"]:
         out.append(f"The owner turned the policy off on {when}: skin substitute items are worked like any other from the next analysis.")
+        if sk["n"]:
+            # an item whose last window closed while the policy held it stays let go by it (states.skin_on_at)
+            out.append(f"{say_items(sk['n'])}, {money(sk['cents'])}, whose windows closed while it was on stay let go by it.")
     elif not sk["n"]:
         out.append("No skin substitute item is open: nothing is set aside.")
     else:
         out.append(f"The owner decided on Nov 28, 2026 not to pursue skin substitutes (in force since {when}): {say_items(sk['n'])}, "
                    f"{money(sk['cents'])}, of it {money(sk['recoverable_cents'])} still inside a window. They are off the work lists and "
                    "counted here, never as given up or lost.")
+    if sk["n"]:
         out += ["| payer | items | dollars | still inside a window |", "|---|---:|---:|---:|"]
         out += [f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} | {money(r['recoverable_cents'])} |" for r in sk["by_payer"][:10]]
         out += ["", "| reason | items | dollars |", "|---|---:|---:|"]

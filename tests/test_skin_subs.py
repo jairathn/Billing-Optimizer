@@ -298,6 +298,31 @@ def test_a_switch_record_that_does_not_read_is_logged_and_the_switch_still_kept(
     assert seen == ["actions:skin_policy"]
 
 
+def test_the_switch_travels_in_the_store_image_and_the_dashboards_copy(tmp_path):
+    """The record lives in meta: the serverless store image carries it, and so does the dashboard's copy
+    (cloud.build_serving keeps every meta row but the sync cursor, the caches and the key salt)."""
+    from remitwatch import cloud
+    s = compact_store()
+    try:
+        set_policy(s.conn, False, by="Owner Test", at="2026-12-01T15:00:00+00:00")
+        image = Store.from_bytes(s.to_bytes())
+    finally:
+        s.close()
+    try:
+        rec = states.skin_policy(image.conn)
+        assert (rec["on"], rec["by"], len(rec["history"])) == (False, "Owner Test", 1)
+        path = str(tmp_path / "serving.sqlite")
+        cloud.build_serving(image.conn, path)
+    finally:
+        image.close()
+    c = sqlite3.connect(path)
+    try:
+        rec = states.skin_policy(c)
+        assert (rec["on"], rec["by"], len(rec["history"])) == (False, "Owner Test", 1)
+    finally:
+        c.close()
+
+
 def test_the_panel_says_the_basis_and_where_the_switch_is(store):
     from remitwatch import story
     tk = skin_claim(store)
@@ -583,6 +608,22 @@ def test_the_weekly_report_counts_the_policys_money_apart(store, monkeypatch):
     assert "$730" in due and "$5,980" not in due                # 15275 + Q4001 + C9250 still to work; never the policy's
 
 
+def test_the_weekly_report_still_counts_what_the_policy_let_go_after_it_is_turned_off(store, monkeypatch):
+    """Turned off after the windows closed: the report says when (the practice's day of the switch), and still counts the
+    items the policy let go, by payer and reason."""
+    from remitwatch import report, runtime
+    monkeypatch.setattr(runtime, "practice_today", lambda days=0: (dt.date.fromisoformat(LATER) + dt.timedelta(days=days)).isoformat())
+    skin_world(store)
+    Detector(store, run_id="r1", today=TODAY).run()
+    Detector(store, run_id="r2", today=LATER).run()              # every window closed while the policy held them
+    set_policy(store.conn, False, at="2029-03-02T02:00:00+00:00")  # 9 PM on Mar 1, Eastern
+    Detector(store, run_id="r3", today=LATER).run()
+    text = report.build_report(store)
+    part = text.split("## Skin substitutes, not pursued (the owner's policy)", 1)[1].split("\n## ", 1)[0]
+    assert "turned the policy off on Mar 1, 2029" in part
+    assert "3 items" in part and "stay let go by it" in part and "| Anthem / BCBS | 3 |" in part and "| 50: " in part
+
+
 # ------------------------------------------------------------------------------------------------ both hosts
 TODAY_SITE = TODAY
 
@@ -661,6 +702,22 @@ def test_the_work_page_flags_skin_substitutes_apart_and_the_count_is_the_list(si
     sb = site.c.get("/api/results/scoreboard")
     assert sb.status_code == 200, sb.text
     assert (sb.json()["skin_policy"]["n"], sb.json()["skin_policy"]["cents"]) == (3, 525000)
+
+
+def test_the_policys_items_stay_findable_by_find_a_claim_and_their_own_link(site):
+    """Off every work list, never out of sight: Find a claim shows them on their bill, and their own link opens them with
+    the policy's basis."""
+    held = _items(site, state="skin_policy")["items"]
+    q4186 = next(r for r in held if r["procedure_code"] == "Q4186")
+    found = site.c.get("/api/claims/search", headers={"X-Search": F.claim_id(1)}).json()["items"]
+    assert found
+    view = site.c.get("/api/claims/view", headers={"X-Claim": F.claim_id(1)})
+    assert view.status_code == 200, view.text
+    assert q4186["finding_id"] in {f["finding_id"] for f in view.json()["findings"]}
+    one = site.c.get(f"/api/findings/{q4186['finding_id']}")
+    assert one.status_code == 200, one.text
+    f = one.json().get("finding") or one.json()
+    assert f["state_rule"] == SKIN and f["state_basis"] == BASIS
 
 
 def test_the_late_window_rides_on_the_row_on_both_hosts(site):
