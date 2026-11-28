@@ -51,7 +51,7 @@ function polSkinHtml(sk){
   const said = sk.default ? "On since this release: the owner's decision of Nov 28, 2026."
     : last.map(h => `${h.on ? 'Turned on' : 'Turned off'} by ${esc(h.by || 'someone')} on ${esc(longDate(practiceDate(h.at)))}`).join('; ') + '.';
   const now = sk.on ? (it.n ? `<a href="#" id="polSkinList">${esc(pl(it.n, 'item'))}, ${money(it.cents)} (est.)</a> ${it.n === 1 ? 'is' : 'are'} set aside, ${money(it.recoverable_cents)} of it still inside a window.` : 'No open item is set aside now.')
-    : 'Off: skin substitute items are worked like any other.';
+    : 'Off: skin substitute items are worked like any other.' + (it.n ? ` <a href="#" id="polSkinList">${esc(pl(it.n, 'item'))}, ${money(it.cents)} (est.)</a> whose windows closed while it was on ${it.n === 1 ? 'stays' : 'stay'} let go by it.` : '');
   return `<div class="panel" id="polSkin"><div class="panel-head"><h2>Skin substitutes: ${sk.on ? 'not pursued' : 'pursued'}</h2></div>
     <div>${now}${sk.pending ? ' The next analysis applies the change.' : ''}</div>
     <div class="small muted mt-1">${esc(sk.scope || '')} ${said}</div>

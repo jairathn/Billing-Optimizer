@@ -246,8 +246,9 @@ or lost to deadlines. Every change an analysis makes to an item is in its "Why d
 
 The switch is the owner's: on the Write-off policy page, "Turn it off" (or "Turn it on again") asks for the owner's password
 when one is set, and keeps who and when with each change. The next analysis applies it (on Vercel, press "Run the analysis
-now"): turned off, the items go back to their ordinary rules. To work one item anyway while the policy is on, press Started
-on it: a person's decision always wins.
+now"): turned off, the items go back to their ordinary rules. An item whose last window closed while the policy held it
+stays let go by the policy, even after it is turned off: the owner let it go, so it never counts as lost to a deadline. To
+work one item anyway while the policy is on, press Started on it: a person's decision always wins.
 
 ### No appeal on old data
 

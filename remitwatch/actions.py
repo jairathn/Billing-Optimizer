@@ -442,13 +442,12 @@ def apply_alert_ack(conn: sqlite3.Connection, alert_id: str, at: str | None = No
     conn.execute("UPDATE alerts SET status='acknowledged', acknowledged_at=? WHERE alert_id=? AND status='new'", (at or _now(), alert_id))
 
 
-SKIN_HISTORY = 50          # the owner's switches of the skin substitute policy kept with who and when
-
-
 def apply_skin_policy(conn: sqlite3.Connection, a: dict) -> bool:
     """The owner's switch of the skin substitute policy (remitwatch.states.SKIN_KEY): {'on': true or false, 'actor', 'at'}.
-    Every change is kept with who and when (the newest SKIN_HISTORY); the newest by its own time decides, so a replay, or an
-    older entry read after a newer one, changes nothing but its one line in the history. The items follow at the next run."""
+    Every change is kept with who and when, none ever dropped: which closed items the policy let go reads the switch of
+    their own day (states.skin_on_at), and only the owner can add one. The newest by its own time decides, so a replay, or
+    an older entry read after a newer one, changes nothing but its one line in the history. The items follow at the next
+    run."""
     from .states import SKIN_KEY
     on = a.get("on")
     if not isinstance(on, bool):
@@ -463,7 +462,7 @@ def apply_skin_policy(conn: sqlite3.Connection, a: dict) -> bool:
     entry = {"on": on, "by": str(a.get("actor") or "")[:80], "at": str(a.get("at") or _now())[:40]}
     if entry not in hist:
         hist.append(entry)
-    hist = sorted(hist, key=lambda h: str(h.get("at") or ""))[-SKIN_HISTORY:]
+    hist = sorted(hist, key=lambda h: str(h.get("at") or ""))
     top = hist[-1]
     conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                  (SKIN_KEY, json.dumps({"on": bool(top.get("on")), "by": top.get("by"), "at": top.get("at"), "history": hist})))

@@ -3079,6 +3079,20 @@ def skin_policy(conn: sqlite3.Connection) -> dict:
     return {"on": rec["on"], "by": str(rec.get("by") or ""), "at": str(rec.get("at") or ""), "default": False, "history": hist}
 
 
+def skin_on_at(pol: dict, d: Any) -> bool:
+    """Whether the owner's skin substitute policy was in force on the practice's day `d`: never before the owner decided it
+    (SKIN_DECIDED), then as the newest switch made on or before that day left it (a switch counts on the practice's own
+    calendar: one made at 10 PM Eastern is that day's), on while no switch was made yet."""
+    d = str(d or "")[:10]
+    if not d or d < SKIN_DECIDED:
+        return False
+    on = True
+    for h in sorted((h for h in pol.get("history") or [] if isinstance(h, dict)), key=lambda h: str(h.get("at") or "")):
+        if _pday(h.get("at")) <= d:
+            on = bool(h.get("on"))
+    return on
+
+
 def skin_scope(fx: dict) -> dict | None:
     """Whether the owner's skin substitute policy covers the item's money: {'products', 'applications', 'text'}, or None.
     A line item goes by the code it billed; a claim-level item only when every code it is about is covered (a visit beside
@@ -3124,19 +3138,26 @@ def _skin_policy(fx: dict, res: dict) -> None:
     """The owner's skin substitute policy over the state the rules gave (it never decides a state of its own beyond taking
     the money out of the work): an item whose money it covers (skin_scope) and whose work is getting money back (never a
     credit, a takeback, a posting or a fee: SKIN_NOT_RECOVERY, SKIN_OWE_RULES) carries owner_policy, whatever its state; it
-    is accepted with SKIN_RULE when it is still open (work now, waiting on a payer, or can't be checked: never done,
-    accepted or expired) and no person decided it (a status a person set, a hide, a let go, a fax sent through RemitWatch)."""
+    is accepted with SKIN_RULE when it is still open (work now, waiting on a payer, or can't be checked: never done or
+    accepted) and no person decided it (a status a person set, a hide, a let go, a fax sent through RemitWatch). An item
+    whose last window closed while the policy was in force (skin_on_at) stays let go by it, whatever the switch says now:
+    the owner let it go, so its window closing is no deadline missed (never 'lost to deadlines'); one whose window closed
+    before the owner decided, or while the policy was off, keeps its Expired."""
     pol = (fx.get("ctx") or {}).get("skin_policy") or {}
     f = fx["item"]
-    if not pol.get("on") or (f.get("signal") or "") in SKIN_NOT_RECOVERY or (f.get("category") or "") not in MONEY:
+    if (f.get("signal") or "") in SKIN_NOT_RECOVERY or (f.get("category") or "") not in MONEY:
         return              # (the four claim pages' money: the Worklist's own scope, so its count is the policy's)
+    lapsed = res.get("work_state") == "expired" and skin_on_at(pol, res.get("closed_on"))
+    if not pol.get("on") and not lapsed:
+        return
     if res.get("rule") in SKIN_OWE_RULES or int(res.get("credit_cents") or 0) > 0 or res.get("takeback"):
         return
     scope = skin_scope(fx)
     if not scope:
         return
     res["owner_policy"] = SKIN_POLICY
-    if res.get("work_state") not in SKIN_OPEN_STATES or res.get("person") or (f.get("status") or "open") not in ("open", "in_progress"):
+    if (res.get("work_state") not in SKIN_OPEN_STATES and not lapsed) or res.get("person") \
+            or (f.get("status") or "open") not in ("open", "in_progress"):
         return
     rw = fx.get("rw") or {}
     manual = [e for e in rw.get("events") or [] if e.get("kind") == "manual"]
@@ -3144,9 +3165,14 @@ def _skin_policy(fx: dict, res: dict) -> None:
         return              # the status it has is the one a person set (To do included): theirs
     if any(x.get("direction") == "out" for x in rw.get("faxes") or []):
         return              # a fax sent or going out for it through RemitWatch: a person's work on it
-    when = str(pol.get("at") or SKIN_DECIDED)[:10]
-    text = (f"The owner's skin substitute policy covers it ({scope['text']}): on since {day(when)}"
-            + (f", set by {pol.get('by')}" if pol.get("by") and pol.get("by") != SKIN_BY else ""))
+    when = _pday(pol.get("at")) or SKIN_DECIDED
+    if lapsed:
+        when = str(res["closed_on"])[:10]
+        text = (f"The owner's skin substitute policy covers it ({scope['text']}): its last window closed on {day(when)} while "
+                "the policy was in force")
+    else:
+        text = (f"The owner's skin substitute policy covers it ({scope['text']}): on since {day(when)}"
+                + (f", set by {pol.get('by')}" if pol.get("by") and pol.get("by") != SKIN_BY else ""))
     res.update(work_state="accepted", rule=SKIN_RULE, state_basis=SKIN_BASIS, follow_up_on=None, appeal_block=None, proof=None,
                evidence=[{"source": "remitwatch", "kind": "policy", "date": when, "text": text}])
     res["skin_scope"] = scope

@@ -278,6 +278,88 @@ def test_the_panel_says_the_basis_and_where_the_switch_is(store):
     assert any("Write-off policy" in s_ and "owner" in s_ for s_ in n["steps"]), n["steps"]
 
 
+# --------------------------------------------------------------------------------- after its last window closes
+LATER = "2029-06-01"            # every window of the items above has closed
+
+
+def test_an_item_the_policy_holds_stays_let_go_by_it_after_its_last_window_closes(store):
+    """The owner let it go: its window closing later is the policy's, never a deadline missed (never 'Expired', never lost to
+    the deadline), and it stays so when the owner turns the policy off after that day."""
+    tk = skin_claim(store)
+    skin_item(store, tk)
+    st = state(store, today=LATER)
+    assert (st["work_state"], st["rule"], st["state_basis"], st["route"]) == ("accepted", SKIN, BASIS, "nothing")
+    assert st["closed_on"] and states.SKIN_DECIDED <= st["closed_on"] < "2029-03-01"
+    assert "closed on" in st["evidence"][0]["text"]
+    set_policy(store.conn, False, at="2029-03-01T15:00:00+00:00")
+    st = state(store, today=LATER)
+    assert (st["work_state"], st["rule"]) == ("accepted", SKIN)
+    assert (state(store)["work_state"], state(store)["rule"]) == ("work_now", "open")     # still inside its window: back to work
+
+
+def test_an_item_whose_window_closed_while_the_policy_was_off_is_expired(store):
+    tk = skin_claim(store)
+    skin_item(store, tk)
+    closed = state(store, today=LATER)["closed_on"]
+    set_policy(store.conn, False, at="2027-01-01T15:00:00+00:00")
+    set_policy(store.conn, True, by="Owner Two", at="2029-01-01T15:00:00+00:00")
+    assert "2027-01-01" < closed < "2029-01-01"
+    st = state(store, today=LATER)
+    assert (st["work_state"], st["rule"]) == ("expired", "expired")
+
+
+def test_the_policy_on_a_day_follows_the_switches_on_the_practices_calendar():
+    pol = {"on": True, "history": [{"on": False, "by": "Owner Test", "at": "2027-01-01T03:00:00+00:00"},   # 10 PM Dec 31, Eastern
+                                   {"on": True, "by": "Owner Test", "at": "2027-02-01T15:00:00+00:00"}]}
+    assert states.skin_on_at(pol, "2026-11-27") is False          # before the owner decided
+    assert states.skin_on_at(pol, "2026-11-28") is True
+    assert states.skin_on_at(pol, "2026-12-30") is True
+    assert states.skin_on_at(pol, "2026-12-31") is False          # switched off that evening, the practice's day
+    assert states.skin_on_at(pol, "2027-01-31") is False
+    assert states.skin_on_at(pol, "2027-02-01") is True
+    assert states.skin_on_at({"on": True, "history": []}, "2030-01-01") is True
+    assert states.skin_on_at(pol, None) is False and states.skin_on_at(pol, "") is False
+
+
+def test_every_switch_is_kept_so_a_closed_window_reads_the_policy_of_its_own_day(store):
+    """Which closed items the policy let go depends on every switch since the owner decided: none is ever dropped."""
+    base = dt.datetime(2027, 1, 1, 15, tzinfo=dt.timezone.utc)
+    for i in range(120):
+        set_policy(store.conn, i % 2 == 1, at=(base + dt.timedelta(days=i)).isoformat(timespec="seconds"))
+    rec = states.skin_policy(store.conn)
+    assert len(rec["history"]) == 120 and rec["on"] is True
+    assert states.skin_on_at(rec, "2026-12-31") is True and states.skin_on_at(rec, "2027-01-01") is False
+    assert states.skin_on_at(rec, "2027-01-02") is True and states.skin_on_at(rec, "2027-04-30") is True
+
+
+def test_the_panel_of_an_item_let_go_after_its_window_closed_never_says_lost(store):
+    from remitwatch import story
+    tk = skin_claim(store)
+    skin_item(store, tk)
+    n = story.explain(store.conn, "F1", today=LATER)["next_step"]
+    assert n["action"].startswith("Nothing to do: " + BASIS)
+    words = " ".join([n["action"]] + list(n["steps"]))
+    assert "lost to the deadline" not in words and "go back to their ordinary rules" not in words
+    assert any("closed on" in s_ and "turned off" in s_ for s_ in n["steps"]), n["steps"]
+
+
+def test_a_run_after_the_windows_close_keeps_the_policys_items_and_counts_no_loss(store):
+    skin_world(store)
+    Detector(store, run_id="r1", today=TODAY).run()
+    results.update_registry(store.conn, TODAY)
+    held = {r[0] for r in store.conn.execute("SELECT finding_id FROM findings WHERE state_rule=?", (SKIN,))}
+    assert len(held) == 3
+    Detector(store, run_id="r2", today=LATER).run()
+    results.update_registry(store.conn, LATER)
+    got = {r[0]: (r[1], r[2]) for r in store.conn.execute("SELECT finding_id, work_state, state_rule FROM findings WHERE COALESCE(stale,0)=0")}
+    assert {fid for fid, v in got.items() if v == ("accepted", SKIN)} == held, got
+    assert {v for fid, v in got.items() if fid not in held} == {("expired", "expired")}      # the others were lost to it
+    lost = {r[0]: r[1] for r in store.conn.execute("SELECT finding_id, COALESCE(lost_cents, 0) FROM results_items WHERE expired_on IS NOT NULL")}
+    assert not set(lost) & held and set(lost) == set(got) - held
+    assert not store.conn.execute(f"""SELECT COUNT(*) FROM item_decisions WHERE run_id='r2' AND kind='state'
+                                      AND finding_id IN ({','.join('?' * len(held))})""", sorted(held)).fetchone()[0]
+
+
 # ------------------------------------------------------------------------------------------- the detection run
 def skin_world(store):
     """Four claims of one day: a product denied with its application (and a visit paid), an application alone, a casting
@@ -395,11 +477,13 @@ def test_the_policys_money_is_never_given_up_without_a_decision_nor_lost_to_dead
     assert (live["given_up"]["n"], live["given_up"]["cents"]) == (1, 8000)        # the casting supply only
     gu = selfcheck.given_up(store.conn, today=TODAY, save=False)
     assert (gu["items"], gu["cents"]) == (1, 8000)
-    sb = results.scoreboard(store.conn, TODAY)
-    assert sb["at_risk_cents"] == 0 or all(r["finding_id"] not in () for r in ())   # the policy's items are never at risk
+    # every item due within the at-risk window: the work is at risk, never the policy's items
+    store.conn.execute("UPDATE findings SET appeal_deadline='2026-05-10', legal_deadline=NULL WHERE COALESCE(stale,0)=0")
+    store.conn.commit()
     w, p = results.live_sql("at_risk", TODAY)
-    n = store.conn.execute(f"SELECT COUNT(*) FROM findings f WHERE {w} AND f.state_rule=?", p + [SKIN]).fetchone()[0]
-    assert n == 0
+    risk = {r[0]: r[1] for r in store.conn.execute(f"SELECT f.procedure_code, f.state_rule FROM findings f WHERE {w}", p)}
+    assert risk and SKIN not in risk.values() and "Q4186" not in risk and "A2001" not in risk, risk
+    assert results.scoreboard(store.conn, TODAY)["counts"]["at_risk"] == len(risk)
 
 
 def test_past_weeks_keep_the_write_offs_dated_before_the_decision(store):
@@ -421,6 +505,24 @@ def test_todays_plan_and_the_work_counts_leave_the_policys_items_out(store):
     w = insights.work(store.conn, TODAY)
     assert w["total"]["cents"] == 25000 + 8000 + 40000           # the application alone, the casting supply, the pass-through code
     assert sum(b["cents"] for b in insights.batches(store.conn, TODAY)) == 25000 + 8000 + 40000
+
+
+def test_the_deadline_alert_leaves_the_policys_items_out(store):
+    """The weekly 'reaches its filing deadline' alert is work to do before a window closes: never the policy's items, nor the
+    claims of a rate pattern it holds."""
+    from remitwatch import alerts
+    money_world(store)
+    c = store.conn
+    c.execute("UPDATE findings SET appeal_deadline='2026-05-20', actionable='appeal' WHERE COALESCE(stale,0)=0")
+    c.execute("UPDATE findings SET shortfall_cents=140000 WHERE procedure_code='C9250'")
+    item(store, finding_id="P1", signal="SECOND_RATE", category="underpayment", procedure_code="Q4186", billed_code="Q4186",
+         shortfall_cents=500000, evidence={"deadlines": [["2026-05-20", 4, 500000]]})
+    c.execute("UPDATE findings SET work_state='accepted', state_rule=? WHERE finding_id='P1'", (SKIN,))
+    c.commit()
+    eng = alerts.AlertEngine(c, today=TODAY)
+    eng.deadline_rule()
+    [a] = [a for a in eng.active.values() if a["kind"] == "DEADLINE"]
+    assert (a["n_recent"], a["cents_recent"]) == (3, 25000 + 8000 + 140000)
 
 
 def test_the_weekly_report_counts_the_policys_money_apart(store, monkeypatch):
@@ -554,6 +656,17 @@ def test_the_due_column_shows_the_late_routes_own_last_day():
     if not node:
         pytest.skip("node is not installed")
     r = subprocess.run([node, os.path.join(ROOT, "tests", "skin_late_row_check.js"), STATIC], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_todays_line_and_the_policy_panel_say_the_figure():
+    """Today's quiet line and the Write-off policy panel, drawn from the figure (tests/skin_pages_check.js): the total, the
+    part still inside a window, the switch, who and when; turned off, the items whose windows closed while it was on are
+    still named as let go by it."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    r = subprocess.run([node, os.path.join(ROOT, "tests", "skin_pages_check.js"), STATIC], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
 
 

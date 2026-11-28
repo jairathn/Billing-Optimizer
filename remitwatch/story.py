@@ -2110,6 +2110,11 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                 buttons.append("reopen")
             elif rule == "policy":
                 steps.append("To work these again, change the decision on the Write-off policy page.")
+            elif rule == S.SKIN_RULE and st.get("closed_on"):
+                # its last window closed while the policy held it (states._skin_policy): let go by the owner, for good
+                steps.append(f"The owner decided on Nov 28, 2026 not to pursue skin substitutes. Its last window closed on "
+                             f"{day(st['closed_on'])} while that decision held it, so it stays let go by the owner's policy even if "
+                             "the policy is turned off.")
             elif rule == S.SKIN_RULE:
                 # the owner's decision of 28 Nov 2026: where the switch is, and who may use it
                 steps.append("The owner decided on Nov 28, 2026 not to pursue skin substitutes. Only the owner can turn this off, on the "
