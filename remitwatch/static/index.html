@@ -458,7 +458,10 @@ function closeDetail(){
   const d = $('#drawer'); if(!d.classList.contains('open')) return;
   // the row of the item just worked, or the row now in its place when it left the list: j goes on from there (review d-9)
   const was = state.detailId, at = (state.worklist || []).indexOf(was);
-  const rowFor = () => (was && document.querySelector(`#view tr.row[data-id="${CSS.escape(was)}"]`)) || (at >= 0 ? document.querySelectorAll('#view tr.row')[at] : null);
+  // by its id; else, on a Work list only, the row now in its place (the last row when it was the last one: review uiv-f)
+  const rowFor = () => { const own = was && document.querySelector(`#view tr.row[data-id="${CSS.escape(was)}"]`); if(own) return own;
+    const rows = document.querySelectorAll('#view tr.row'), list = state.tab === 'worklist' || (typeof DESKS !== 'undefined' && !!DESKS[state.tab]);
+    return list && at >= 0 && rows.length ? rows[Math.min(at, rows.length - 1)] : null; };
   const land = r => { if(!r) return false; r.focus(); if(r.scrollIntoView) r.scrollIntoView({block: 'nearest'}); return true; };
   d.classList.remove('open'); d.inert = true;
   state.detailSeq = (state.detailSeq||0) + 1; state.detailId = null;

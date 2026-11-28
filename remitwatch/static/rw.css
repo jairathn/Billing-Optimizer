@@ -1935,3 +1935,7 @@ table.wl.wk tr.group-row td { height: auto; padding: 7px var(--sp-4); }
     padding: var(--sp-2) var(--sp-4); background: var(--surface); border-top: 1px solid var(--border); }
   #drawer .next-actions .ph-next { display: inline-flex; align-items: center; justify-content: center; }
 }
+
+/* a question asked from a table row: its own row under that row, held at the visible left edge of a table that scrolls */
+tr.inline-ask-row > td { padding: 0 var(--sp-2) var(--sp-2); border-top: 0; }
+tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left: 0; }

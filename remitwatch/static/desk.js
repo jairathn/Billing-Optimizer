@@ -396,15 +396,21 @@ function bindBulk(v){
   const fx = v.querySelector('#bulkFax');
   if(fx) fx.onclick = async () => { const rows = [...v.querySelectorAll('.sel:checked')].map(x=>x.closest('tr.row')).filter(Boolean);
     const ok = rows.filter(tr => FAX_KINDS.has(tr.dataset.kind) && !tr.dataset.closed), out = rows.length - ok.length;
+    const asked = picked().sort().join(','), still = () => picked().sort().join(',') === asked;
+    const changed = 'The ticked items changed while the question was open. Nothing was faxed: press Appeal by fax again.';
     if(!ok.length){ RWShell.say('None of the ticked items is settled by an appeal letter inside its window (they are fixed in EMA, need a decision first, the payer has to be chased first, or their windows closed).', {error: true}); return; }
-    if(out && !(await RWShell.ask(fx, `${pl(out, 'ticked item')} ${out===1?'is':'are'} not settled by an appeal letter (fixed in EMA, a decision first, the payer to chase first, or the window closed) and will be left out. Fax the other ${ok.length}?`, {yes: 'Yes, fax them'}))) return;
-    if(!out && ok.length > 20 && !(await RWShell.ask(fx, `Fax ${pl(ok.length, 'appeal')} now? Each takes about a minute; keep this page open.`, {yes: 'Yes, fax them'}))) return;
+    if(out && !(await RWShell.ask(fx, `${pl(out, 'ticked item')} ${out===1?'is':'are'} not settled by an appeal letter (fixed in EMA, a decision first, the payer to chase first, or the window closed) and will be left out. Fax the other ${ok.length}?`, {yes: 'Yes, fax them', still, changed}))) return;
+    if(!out && ok.length > 20 && !(await RWShell.ask(fx, `Fax ${pl(ok.length, 'appeal')} now? Each takes about a minute; keep this page open.`, {yes: 'Yes, fax them', still, changed}))) return;
     appealByFax(ok.map(tr => tr.dataset.id), {after: render}); };
   v.querySelectorAll('[data-bulk]').forEach(bt=>bt.onclick=async()=>{ let ids = picked(); if(!ids.length) return;
+    // the rows ticked when the button was pressed are the rows its question names: the question sits beside the button,
+    // not in a box, so the ticks can change while it is open; then Yes changes nothing and says so (review uiv-f)
+    const asked = ids.slice().sort().join(','), still = () => picked().sort().join(',') === asked;
+    const changed = `The ticked items changed while the question was open. Nothing was changed: press ${bt.textContent.trim()} again.`;
     if(['appealed','in_progress'].includes(bt.dataset.bulk)){
       const shut = new Set([...v.querySelectorAll('tr.row[data-closed]')].map(tr=>tr.dataset.id));
       const keep = ids.filter(id=>!shut.has(id));
-      if(keep.length < ids.length && !(await RWShell.ask(bt, `${pl(ids.length-keep.length, 'item')} ${ids.length-keep.length===1?'has':'have'} a closed filing window and will be left out: nothing to send there.${keep.length?'':' Nothing else is ticked.'}`, {yes: keep.length ? `Go on with ${keep.length}` : 'OK'}))) return;
+      if(keep.length < ids.length && !(await RWShell.ask(bt, `${pl(ids.length-keep.length, 'item')} ${ids.length-keep.length===1?'has':'have'} a closed filing window and will be left out: nothing to send there.${keep.length?'':' Nothing else is ticked.'}`, {yes: keep.length ? `Go on with ${keep.length}` : 'OK', still, changed}))) return;
       ids = keep; if(!ids.length) return;
     }
     let notes = null;
@@ -415,11 +421,11 @@ function bindBulk(v){
       // one reason for all of them, kept in each item's history (the server refuses a Let go with none): the six reason
       // chips the panel offers, a note field, Save and Cancel, beside the button (never a browser box: review d-3)
       notes = await RWShell.askText(bt, {text: `Let go of ${pl(ids.length, 'item')}? They leave the list and count as let go.${out.size ? ' ' + leftOutLine(out.size, kinds) : ''} Why?`,
-        chips: typeof ST_REASONS !== 'undefined' ? ST_REASONS : [], yes: `Let go of ${ids.length}`, empty: 'Not changed. Letting items go needs a reason.'});
+        chips: typeof ST_REASONS !== 'undefined' ? ST_REASONS : [], yes: `Let go of ${ids.length}`, empty: 'Not changed. Letting items go needs a reason.', still, changed});
       if(notes === null) return;
     }
-    if(bt.dataset.bulk==='appealed' && ids.length > 5 && !(await RWShell.ask(bt, `Mark ${pl(ids.length, 'item')} as sent to the payer? They leave the to-do list until a follow-up is due.`, {yes: `Yes, mark ${ids.length} sent`}))) return;
-    if(bt.disabled) return;
+    if(bt.dataset.bulk==='appealed' && ids.length > 5 && !(await RWShell.ask(bt, `Mark ${pl(ids.length, 'item')} as sent to the payer? They leave the to-do list until a follow-up is due.`, {yes: `Yes, mark ${ids.length} sent`, still, changed}))) return;
+    if(bt.disabled || !still()) return;
     bt.disabled = true;
     // the status each row showed when the list was drawn: an item changed since (another tab, the daily run) is left alone
     const shown = {}; v.querySelectorAll('.sel:checked').forEach(x => { const tr = x.closest('tr.row'); if(tr && tr.dataset.status) shown[x.value] = tr.dataset.status; });

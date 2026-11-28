@@ -82,12 +82,22 @@ async function faxOwnerPost(path, body, where){
     return r;
   }
 }
-// the number read back, with the payer and what goes to it, before anything is saved or sent
-function faxReadBack(anchor, payer, purpose, digits, extra){
+// the number read back, with the payer and what goes to it, before anything is saved or sent. The question sits beside
+// the button, not in a box (review d-3), so the field it was typed in is held while it is asked, and Yes saves only the
+// number read back while the field still shows it (review uiv-f): a corrected number is read back again, never lost.
+// After a Yes the field stays held until the save is over (the owner's password may be asked first): faxSaving.
+function faxReadBack(anchor, payer, purpose, digits, extra, input){
   const kind = purpose === 'level_2' ? 'second-level' : 'appeal';
+  if(input) input.readOnly = true;
   return RWShell.ask(anchor, `${digits ? `Save ${fax10(digits)} as the ${kind} fax number of ${payer}?` : `Remove the ${kind} fax number of ${payer}?`}`
     + (extra ? ` ${extra}` : '') + (digits ? ' Check each digit against the payer\'s own papers: a fax with a patient\'s record must not go to a wrong number.' : ''),
-    {yes: digits ? 'Yes, save it' : 'Yes, remove it'});
+    {yes: digits ? 'Yes, save it' : 'Yes, remove it', still: () => !input || (faxDigits(input.value) || '') === (digits || ''),
+     changed: 'The number changed while it was read back: nothing was saved. Press Save again to have the new number read back.'})
+    .then(ok => { if(input && !ok) input.readOnly = false; return ok; }, e => { if(input) input.readOnly = false; throw e; });
+}
+// the save of a number read back: the field it was typed in is let go once the save is over, whatever its answer
+async function faxSaving(input, save){
+  try { return await save(); } finally { if(input) input.readOnly = false; }
 }
 
 // ---------------------------------------------------------------- send: each item through /api/appeals/send, three at a time
@@ -164,8 +174,8 @@ function faxSummary(el, res, notTried, opts){
     const p = b.dataset.fxsave, input = el.querySelector(`[data-fxnum="${CSS.escape(p)}"]`), msg = el.querySelector(`[data-fxmsg="${CSS.escape(p)}"]`);
     const d = faxDigits(input.value), items = by.no_number.filter(r => (r.payer_group||'') === p);
     if(!d){ msg.textContent = 'Type the ten digits of the payer\'s fax number.'; msg.className = 'small sev-high'; return; }
-    if(!(await faxReadBack(b, p, 'appeal', d, `Then ${pl(items.length, 'appeal')} ${items.length === 1 ? 'is' : 'are'} faxed to it.`))) return;
-    try { await faxOwnerPost('/api/faxes/payer', {payer_group: p, number: d}, msg); }
+    if(!(await faxReadBack(b, p, 'appeal', d, `Then ${pl(items.length, 'appeal')} ${items.length === 1 ? 'is' : 'are'} faxed to it.`, input))) return;
+    try { await faxSaving(input, () => faxOwnerPost('/api/faxes/payer', {payer_group: p, number: d}, msg)); }
     catch(e){ msg.textContent = e.message; msg.className = 'small sev-high'; return; }
     appealByFax(items.map(r => r.finding_id), opts);
   });
@@ -208,8 +218,8 @@ async function appealEverything(opts){
     const p = b.dataset.fxsave, input = box.querySelector(`[data-fxnum="${CSS.escape(p)}"]`), msg = box.querySelector(`[data-fxmsg="${CSS.escape(p)}"]`);
     const d = faxDigits(input.value);
     if(!d){ msg.textContent = 'Type the ten digits of the payer\'s fax number.'; msg.className = 'small sev-high'; return; }
-    if(!(await faxReadBack(b, p, 'appeal', d))) return;
-    try { await faxOwnerPost('/api/faxes/payer', {payer_group: p, number: d}, msg); appealEverything(opts); }
+    if(!(await faxReadBack(b, p, 'appeal', d, '', input))) return;
+    try { await faxSaving(input, () => faxOwnerPost('/api/faxes/payer', {payer_group: p, number: d}, msg)); appealEverything(opts); }
     catch(e){ msg.textContent = e.message; msg.className = 'small sev-high'; }
   });
   box.querySelector('#fxCancel').onclick = () => $('#modal').classList.remove('open');
@@ -410,8 +420,8 @@ async function faxesTab(v){
     const p = b.dataset.psave, purpose = b.dataset.purpose, input = [...v.querySelectorAll('[data-pfax]')].find(x => x.dataset.pfax === p && x.dataset.purpose === purpose);
     const msg = v.querySelector('#pfMsg'), d = faxDigits(input.value);
     if(input.value.trim() && !d){ msg.className = 'small sev-high'; msg.textContent = `${p}: type the ten digits of the fax number.`; return; }
-    if(!(await faxReadBack(b, p, purpose, d))) return;
-    try { const r = await faxOwnerPost('/api/faxes/payer', {payer_group: p, purpose, number: d}, msg);
+    if(!(await faxReadBack(b, p, purpose, d, '', input))) return;
+    try { const r = await faxSaving(input, () => faxOwnerPost('/api/faxes/payer', {payer_group: p, purpose, number: d}, msg));
       msg.className = 'small ok'; msg.textContent = r.number ? `${p}: ${purpose === 'appeal' ? 'appeal' : 'second level'} fax saved as ${r.number}.` : `${p}: removed.`;
       if(r.needs_confirm) msg.textContent += ` It replaced ${r.previous}: retries and follow-ups wait until someone confirms it.`;
       setTimeout(render, 1500); }

@@ -1165,8 +1165,12 @@ function panelCacheDrop(){ PANEL_CACHE.clear(); }
 // is shown again, so the note is there (review d-6). Not on window focus: a file chooser closing gives the focus back too.
 if(typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => {
   if(document.visibilityState !== 'visible' || typeof state === 'undefined' || !state.detailId || typeof openDetail !== 'function') return;
-  const d = document.getElementById('drawer'), m = d && d.classList.contains('open') && d.querySelector('#xpMain');
-  if(!m || !['upload_note', 'attach_note', 'find_note'].includes(m.dataset.xp)) return;
+  const d = document.getElementById('drawer'); if(!d || !d.classList.contains('open')) return;
+  const nx = (((state.detailX || {}).explain || {}).next_step) || {};
+  if(!(nx.buttons || []).some(b => ['upload_note', 'attach_note', 'find_note'].includes(b))) return;      // xpMain is never one
+  const typed = d.querySelector('#noteText'), file = d.querySelector('#noteFile');
+  const open = [...d.querySelectorAll('.st-form')].some(x => x.offsetParent !== null);          // a status form being filled
+  if((typed && typed.value.trim()) || (file && file.files && file.files.length) || open || d.querySelector('.inline-ask, #pkHold')) return;
   panelCacheDrop(); openDetail(state.detailId);
 });
 function panelAnswers(id){
@@ -1196,7 +1200,7 @@ function panelPlace(id){
 // the status, never here as well
 function panelCrumb(id){
   const p = panelPlace(id), desk = typeof DESKS !== 'undefined' && DESKS[state.tab] ? DESKS[state.tab].title : '';
-  const where = state.queueLabel || desk || '';
+  const where = (p.i >= 0 && state.tab === 'worklist' && state.queueLabel) || desk || '';      // the step only on its own list
   if(p.i < 0) return `<b>${esc(where || 'Item')}</b>`;
   return `${where ? `<b>${esc(where)}</b> · ` : ''}Item ${p.i + 1} of ${Number(p.n).toLocaleString()}`;
 }
@@ -1394,8 +1398,8 @@ function panelChanged(f, st, seq, o){
   o = o || {};
   const what = (state.brief && state.brief.labels ? labelOf(state.brief, f.signal).label : (f.title || 'the item')) + (f.payer_group ? ' · ' + f.payer_group : '');
   state.brief = null; state.dirty = true; panelCacheDrop();
-  state.panelUndo = st === f.status ? null : {id: f.finding_id, from: f.status, to: st, cents: f.recovered_cents, at: Date.now()};
-  panelToast(o.said || `${ST_SAID[st] || STATUS_WORDS[st] || st}: ${what}.`, {undo: !!state.panelUndo});
+  state.panelUndo = st === f.status ? null : {id: f.finding_id, from: f.status, to: st, cents: f.recovered_cents, at: Date.now(), what};
+  panelToast(o.said || `${ST_SAID[st] || STATUS_WORDS[st] || st}: ${what}.`, {undo: state.panelUndo});      // this toast's Undo undoes this change
   const here = seq == null ? state.detailId === f.finding_id : (typeof panelShows !== 'function' || panelShows(seq, f.finding_id));
   if(!here || typeof openDetail !== 'function') return;
   if(o.walk || ['appealed', 'dismissed', 'resolved', 'lost'].includes(st)) return panelWalk(f.finding_id, seq);
@@ -1412,16 +1416,16 @@ async function panelWalk(id, seq){
   return nx ? openDetail(nx, {walk: true}) : openDetail(id);
 }
 // Undo: the status back to what it was, with the status this change set as the one seen (one made elsewhere since is kept)
-async function panelUndo(){
-  const u = state.panelUndo;
-  if(!u || Date.now() - u.at > 10000){ panelToast('Nothing to undo.'); return false; }
-  state.panelUndo = null;
+async function panelUndo(which){
+  const u = which || state.panelUndo;          // a toast's own change (review uiv-f), or the newest one (the u key)
+  if(!u || u.done || Date.now() - u.at > 10000){ panelToast('Nothing to undo.'); return false; }
+  u.done = true; if(state.panelUndo === u) state.panelUndo = null;
   const body = {status: u.from, seen_status: u.to, notes: 'Undone: back to ' + (STATUS_WORDS[u.from] || u.from)};
   if(u.from === 'resolved' && u.cents != null) body.recovered_cents = u.cents;
   try { await post('/api/findings/' + u.id + '/status', body); }
   catch(e){ panelToast('Not undone: ' + (e.message || 'the site did not answer') + '.', {error: true, stay: true}); return true; }
   state.brief = null; state.dirty = true; panelCacheDrop();
-  panelToast(`Undone: back to ${STATUS_WORDS[u.from] || u.from}.`);
+  panelToast(`Undone: ${u.what || 'the item'} is back to ${STATUS_WORDS[u.from] || u.from}.`);
   if(state.detailId === u.id && typeof openDetail === 'function') openDetail(u.id);
   return true;
 }
@@ -1438,7 +1442,7 @@ function panelToast(text, o){
   box.appendChild(t);
   const gone = () => t.remove();
   t.querySelector('.t-close').onclick = gone;
-  const u = t.querySelector('.t-undo'); if(u) u.onclick = () => { gone(); panelUndo(); };
+  const u = t.querySelector('.t-undo'); if(u) u.onclick = () => { gone(); panelUndo(typeof o.undo === 'object' ? o.undo : null); };
   if(!o.stay) setTimeout(gone, o.ms || (o.undo ? 10000 : 8000));      // an Undo toast lives as long as Undo works (panelUndo)
 }
 // the head's buttons: the status menu (arrow keys move in it, Esc closes it), Previous and Next, the claim ID's copy

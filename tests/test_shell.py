@@ -236,14 +236,54 @@ def test_upload_puts_the_drop_zone_first_and_folds_each_export_s_details():
     assert "data-arrived" in row and "data-arrived" not in fold and "data-edit" not in fold and "data-pick" not in fold
 
 
+TAB_SHOWN = r"""
+const fs = require('fs'), vm = require('vm');
+const listeners = {}, asked = [];
+const el = (o) => Object.assign({value: '', files: [], offsetParent: null}, o);
+function drawer(c) {
+  const kids = {'#noteText': el({value: c.typed || ''}), '#noteFile': el({files: c.file ? [{}] : []})};
+  return {classList: {contains: k => k === 'open' && c.open !== false},
+          querySelector: q => kids[q] || (q === '.inline-ask, #pkHold' && c.question ? el({}) : null),
+          querySelectorAll: q => q === '.st-form' ? [el({offsetParent: c.form ? {} : null})] : []};
+}
+const ctx = {navigator: {platform: 'Linux'}, localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
+             document: {visibilityState: 'visible', addEventListener: (k, f) => { (listeners[k] = listeners[k] || []).push(f); },
+                        getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+                        documentElement: {setAttribute() {}, getAttribute: () => null}}};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+const out = {focus: !!listeners.focus};
+for (const c of JSON.parse(process.argv[2])) {
+  ctx.state = {detailId: 'f-invented-1', detailX: {explain: {next_step: {buttons: c.buttons}}}};
+  ctx.openDetail = id => asked.push(c.name);
+  ctx.document.visibilityState = c.hidden ? 'hidden' : 'visible';
+  ctx.document.getElementById = id => id === 'drawer' ? drawer(c) : null;
+  (listeners.visibilitychange || []).forEach(f => f());
+}
+out.asked = asked;
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_an_open_panel_that_waits_for_its_note_asks_again_when_its_tab_is_shown():
     """Review d-6: a note dropped on the Upload page in another tab reaches an open panel whose step waits for the note,
-    when its tab is shown again (visibilitychange, never window focus: a file chooser closing gives the focus back)."""
-    js = read("features.js")
-    at = js.index("document.addEventListener('visibilitychange'")
-    body = js[at:js.index("});", at)]
-    assert "'upload_note', 'attach_note', 'find_note'" in body and "panelCacheDrop(); openDetail(state.detailId)" in body
-    assert "addEventListener('focus'" not in js
+    when its tab is shown again (visibilitychange, never window focus: a file chooser closing gives the focus back).
+    Review uiv-f-6: the step's own buttons say it waits for a note (its main button never is a note button: build_packet
+    leads), and the panel is not drawn again over a note pasted or a file chosen in it, a status form being filled, or a
+    question open in it. features.js's own listener, run in node on a stand-in for the panel."""
+    note = ["build_packet", "upload_note", "copy_instructions"]
+    cases = [dict(name="waits", buttons=note), dict(name="find", buttons=["find_note", "build_packet"]),
+             dict(name="no note step", buttons=["build_packet", "mark_sent"]), dict(name="hidden", buttons=note, hidden=True),
+             dict(name="closed", buttons=note, open=False), dict(name="pasted", buttons=note, typed="An invented visit note"),
+             dict(name="file", buttons=note, file=True), dict(name="form", buttons=note, form=True),
+             dict(name="question", buttons=note, question=True)]
+    run = subprocess.run([NODE, "-e", TAB_SHOWN, os.path.join(STATIC, "features.js"), json.dumps(cases)], capture_output=True,
+                         text=True, timeout=60, check=True)
+    out = json.loads(run.stdout)
+    assert out["asked"] == ["waits", "find"], out
+    assert out["focus"] is False and "addEventListener('focus'" not in read("features.js")
 
 
 def test_the_list_s_bar_keeps_one_line_beside_the_docked_panel_and_the_phone_card_folds():
@@ -264,3 +304,18 @@ def test_the_list_s_bar_keeps_one_line_beside_the_docked_panel_and_the_phone_car
     assert "#rcCard > table.rc-fields:not(.all) tr.copyrow:nth-child(n+4) { display: none; }" in phone
     feat = read("features.js")
     assert 'id="rcMore"' in feat and "function showAll(on)" in feat and "if(t2 && t2.offsetParent === null) showAll(true);" in feat
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_question_beside_a_button_is_tied_to_what_it_asks():
+    """Review uiv-f: the shell's question beside a button (RWShell.ask, askText) and its toasts, in a browser on a bare
+    page (tests/shell_ask_check.js): a question asked again settles the first one; one that left the page lets the next
+    Escape reach the page; its words name its group and describe Yes; Yes does nothing and says so when what it asked
+    about changed while it was open (the ticked rows, the fax number typed); a question asked from a table row takes a
+    row of its own inside the visible width; a failure stays until it is closed; the fax number's read-back holds the
+    field while it is asked and until the save is over."""
+    if subprocess.run([NODE, "-e", "require('playwright')"], capture_output=True).returncode:
+        pytest.skip("needs Playwright for node")
+    run = subprocess.run([NODE, os.path.join(ROOT, "tests", "shell_ask_check.js"), STATIC], capture_output=True, text=True, timeout=180)
+    out = json.loads(run.stdout.strip().splitlines()[-1])
+    assert run.returncode == 0 and out["fails"] == [], out

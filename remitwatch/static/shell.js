@@ -106,9 +106,12 @@
   const APP_WORDS = ['system', 'hide rule', 'packets', 'fax', 'remitwatch', 'retry', 'cli', 'anonymous', 'owner', 'a person', 'someone',
     'the run', 'nobody'];
   function personName(v){
-    const s = String(v == null ? '' : v).normalize('NFC').split(/\s+/).filter(Boolean).join(' ');
+    let s = String(v == null ? '' : v).normalize('NFC').split(/\s+/).filter(Boolean).join(' ');
     if(!s || s.length > 40 || !/^\p{L}/u.test(s) || !/^[\p{L}\p{M} .'’-]+$/u.test(s)) return '';
     if((s.match(/\p{L}/gu) || []).length < 2 || APP_WORDS.includes(s.toLowerCase())) return '';
+    // typed all in lower case ("grace", "mark o'brien"): a name's capitals, as the server keeps it (actions.person_name),
+    // so the card, the history and the scrubber read one spelling (review p-2)
+    if(s === s.toLowerCase() && s !== s.toUpperCase()) s = s.replace(/(^|[ .'’-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
     return s;
   }
   function person(){ return personName(store.get('rw:person')); }
@@ -448,24 +451,55 @@
     if (!box) { box = document.createElement('div'); box.id = 'rwToasts'; box.className = 'toasts'; box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); document.body.appendChild(box); }
     const t = document.createElement('div');
     t.className = 'toast' + (o.error ? ' error' : '');
+    if (o.error) t.setAttribute('role', 'alert');          // a failure is said at once, not when the reader is idle
     t.innerHTML = '<span class="t-icon" aria-hidden="true"></span><span class="t-text"></span><button type="button" class="t-close" aria-label="Close">&times;</button>';
     t.querySelector('.t-text').textContent = String(text == null ? '' : text);
     while (box.children.length > 2) box.firstElementChild.remove();
     box.appendChild(t);
     const gone = () => t.remove();
     t.querySelector('.t-close').onclick = gone;
-    if (!o.stay) setTimeout(gone, o.ms || (o.error ? 12000 : 8000));
+    if (!o.stay && !o.error) setTimeout(gone, o.ms || 8000);      // a failure stays until closed, as the browser box did
   }
+  // A question is asked again from the same place (a second press): the one before settles as a no, so no await hangs.
+  // Its words name the group and describe its Yes, so a screen reader on Yes says the question too.
+  let askSeq = 0;
   function inlineBar(anchor, html) {
-    const near = anchor.parentElement;
-    if (near) near.querySelectorAll(':scope > .inline-ask').forEach(x => x.remove());
+    const near = anchor.parentElement, tr = anchor.closest('tr');
+    const prev = tr && tr.nextElementSibling && tr.nextElementSibling.classList.contains('inline-ask-row') ? [tr.nextElementSibling.querySelector('.inline-ask')]
+      : near ? [...near.querySelectorAll(':scope > .inline-ask')] : [];
+    prev.forEach(x => x && (x._settle ? x._settle() : x.remove()));
     const bar = document.createElement('span');
     bar.className = 'inline-ask';
     bar.setAttribute('role', 'group');
     bar.innerHTML = html;
-    anchor.insertAdjacentElement('afterend', bar);
+    const t = bar.querySelector('.ia-text');
+    if (t) { t.id = 'iaText' + (++askSeq); bar.setAttribute('aria-labelledby', t.id); const y = bar.querySelector('.ia-yes'); if (y) y.setAttribute('aria-describedby', t.id); }
+    // in a table the question takes a row of its own under the row it was asked in, held at the table's visible left
+    // edge: a cell is too narrow and a table that scrolls sideways cuts it (the policy page's Decision column, the Faxes
+    // page's numbers on a phone)
+    if (tr && tr.parentElement) {
+      const row = document.createElement('tr'), cell = document.createElement('td');
+      row.className = 'inline-ask-row'; cell.colSpan = [...tr.cells].reduce((n, c) => n + (c.colSpan || 1), 0) || 1; cell.appendChild(bar); row.appendChild(cell);
+      tr.insertAdjacentElement('afterend', row);
+      const sc = tr.closest('.scroll, .segs, table'); bar.style.maxWidth = Math.max(240, ((sc && sc.parentElement || document.body).clientWidth || 600) - 24) + 'px';
+      const remove = bar.remove.bind(bar); bar.remove = () => { remove(); row.remove(); };
+    } else anchor.insertAdjacentElement('afterend', bar);
     return bar;
   }
+  // Escape cancels the open question. A question whose bar has left the page or is no longer shown (the list drawn again,
+  // another page, a window closed, the bulk bar hidden) lets go of the key at once and settles as a no: it never takes an
+  // Escape from the page.
+  function escFor(bar, no) {
+    const esc = e => {
+      if (!bar.isConnected || !bar.getClientRects().length) { off(); no(true); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); no(false); }
+    };
+    const off = () => document.removeEventListener('keydown', esc, true);
+    document.addEventListener('keydown', esc, true);
+    return off;
+  }
+  // o.still: what was asked about is still what the page shows (the ticked rows, the number typed). When it is not, Yes
+  // does nothing and says so (o.changed): the answer is never applied to something else than the question named.
   function ask(anchor, text, o) {
     o = o || {};
     return new Promise(resolve => {
@@ -474,10 +508,13 @@
       bar.querySelector('.ia-text').textContent = text;
       bar.querySelector('.ia-yes').textContent = o.yes || 'Yes';
       bar.querySelector('.ia-no').textContent = o.no || 'Cancel';
-      const esc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } };
-      const done = v => { bar.remove(); document.removeEventListener('keydown', esc, true); resolve(v); if (!v && anchor.isConnected) anchor.focus(); };
-      document.addEventListener('keydown', esc, true);
-      bar.querySelector('.ia-yes').onclick = () => done(true);
+      let settled = false;
+      const done = (v, quiet) => { if (settled) return; settled = true; bar.remove(); off(); resolve(v); if (!v && !quiet && anchor.isConnected) anchor.focus(); };
+      const off = escFor(bar, quiet => done(false, quiet));
+      bar._settle = () => done(false, true);
+      bar.querySelector('.ia-yes').onclick = () => {
+        if (o.still && !o.still()) { done(false); say(o.changed || 'It changed while it was asked: nothing was done. Press it again.', {error: true}); return; }
+        done(true); };
       bar.querySelector('.ia-no').onclick = () => done(false);
       bar.querySelector('.ia-yes').focus();
     });
@@ -495,10 +532,13 @@
       input.placeholder = o.placeholder || 'Why (kept in the history)';
       bar.querySelector('.ia-yes').textContent = o.yes || 'Save';
       bar.querySelectorAll('.ia-chip').forEach(c => c.onclick = () => { input.value = (o.chips || [])[Number(c.dataset.i)] || ''; input.focus(); });
-      const esc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } };
-      const done = v => { bar.remove(); document.removeEventListener('keydown', esc, true); resolve(v); if (v === null && anchor.isConnected) anchor.focus(); };
-      const yes = () => { const v = input.value.trim(); if (!v) { err.textContent = o.empty || 'Not saved: say why. The reason is kept in the history.'; input.focus(); return; } done(v); };
-      document.addEventListener('keydown', esc, true);
+      let settled = false;
+      const done = (v, quiet) => { if (settled) return; settled = true; bar.remove(); off(); resolve(v); if (v === null && !quiet && anchor.isConnected) anchor.focus(); };
+      const off = escFor(bar, quiet => done(null, quiet));
+      bar._settle = () => done(null, true);
+      const yes = () => { const v = input.value.trim(); if (!v) { err.textContent = o.empty || 'Not saved: say why. The reason is kept in the history.'; input.focus(); return; }
+        if (o.still && !o.still()) { done(null); say(o.changed || 'It changed while it was asked: nothing was done. Press it again.', {error: true}); return; }
+        done(v); };
       input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); yes(); } };
       bar.querySelector('.ia-yes').onclick = yes;
       bar.querySelector('.ia-no').onclick = () => done(null);

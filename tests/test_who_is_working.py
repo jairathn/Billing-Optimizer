@@ -205,7 +205,9 @@ process.stdout.write(JSON.stringify(sent));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-@pytest.mark.parametrize("stored, first", [("Zoë-Anne O'Brien", quote("Zoë-Anne O'Brien", safe="-_.!~*'()")), (None, None), ("R2D2", None)])
+@pytest.mark.parametrize("stored, first", [("Zoë-Anne O'Brien", quote("Zoë-Anne O'Brien", safe="-_.!~*'()")), (None, None), ("R2D2", None),
+                                           # typed all in lower case: sent with a name's capitals, as the server keeps it (review p-2)
+                                           ("grace o'vale-ng", quote("Grace O'Vale-Ng", safe="-_.!~*'()"))])
 def test_every_change_a_page_sends_carries_the_name_chosen_on_this_computer(stored, first):
     """shell.js wraps fetch once for every page's helper: a change to this site carries the name (URI-encoded), a read
     never does, another host never does, a header the call set itself is kept, and no name (or a stored value that is not
