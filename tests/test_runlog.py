@@ -55,9 +55,13 @@ def _env(monkeypatch, tmp_path):
     from remitwatch import ema_reports as er
     monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
     saved = set(runlog.SCRUB.names)
+    # every set the scrubber learns into (people_exact and the pairs' heads too): a name one test teaches it must not
+    # mask, or pass for, another test's line
+    saved_exact, saved_heads = set(runlog.SCRUB.people_exact), set(runlog.SCRUB._pair_heads)
     runlog.set_clock(None)
     yield
     runlog.SCRUB.names = saved
+    runlog.SCRUB.people_exact, runlog.SCRUB._pair_heads = saved_exact, saved_heads
     runlog.set_clock(None)
     tok = runlog._CURRENT.set(None)
     del tok

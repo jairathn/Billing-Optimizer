@@ -35,6 +35,10 @@ def person_name(value) -> str:
         return ""
     if any(not (ch.isalpha() or ch in _PERSON_MARKS or unicodedata.category(ch).startswith("M")) for ch in s):
         return ""
+    if s == s.lower() and s != s.upper():
+        # typed all in lower case ("grace", "mark wu"): kept with a name's capitals, as the history, the pages and the
+        # scrubber (runlog.Scrubber.people_exact masks a one-word name as written, with its capital) all read it
+        s = "".join(ch.upper() if i == 0 or s[i - 1] in _PERSON_MARKS else ch for i, ch in enumerate(s))
     return s
 
 

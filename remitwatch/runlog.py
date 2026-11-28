@@ -171,6 +171,7 @@ _LOG_WORDS = frozenset("error warning warn info debug critical".split())
 _ALNUM_OK = frozenset({"sha256", "x86-64", "utf-16", "utf-32", "base64", "py313", "py312", "py311"})
 _ID_QUOTED = re.compile(r"^(?:[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+|"
                         r"%[-A-Za-z%/ :.]*|[A-Z][a-z]+(?:[A-Z][a-z]+)+(?:Error|Exception|Warning))$")
+_POSSESSIVE = re.compile(r"'[sS]$")
 _PLACEHOLDER = re.compile(r"\x00(\d+)\x00")
 # (written with {3}: three quotes side by side in this line would pair with the wrong ones when this file's own words are read)
 _TRIPLE = re.compile(r'("{3}|\'{3})(?:.|\n)*?\1')
@@ -181,7 +182,7 @@ _NAME_STOP = frozenset("the and for with from this that not none null true false
 # and the decisions that keep who made them. Staff names live there only; Scrubber.learn_people learns them from there.
 PEOPLE_COLUMNS = (("finding_events", "actor"), ("hide_rules", "actor"), ("payer_fax", "confirmed_by"), ("payer_fax", "checked_by"),
                   ("archive_requests", "actor"), ("ema_report_files", "decided_by"), ("selfcheck_baseline", "accepted_by"),
-                  ("spot_checks", "who"))
+                  ("spot_checks", "who"), ("uploads", "uploaded_by"), ("uploaded_notes", "uploaded_by"))
 # meta records whose entries say who decided ({"by": ...} at any depth): the write-off policy, the owner's acceptances of
 # what the self-checks found, the Results settings
 PEOPLE_META = ("ema:writeoff_policy", "selfcheck:acceptances", "results:settings")
@@ -336,12 +337,14 @@ class Scrubber:
                 continue
             raw = [w.strip("'-") for w in _NAME_WORD.findall(s)]
             words = [w.lower() for w in raw]
-            for w, r in zip(words, raw):
+            for w in words:
                 if (len(w) >= 3 and w not in stop) or (len(w) == 2 and w.isalpha() and w not in _TWO_LETTER_KEEP):
                     self.names.add(w)
-                elif len(raw) == 1 and len(r) >= 2 and r[:1].isupper():
-                    # "First name is enough" (the person card): a first name that is a word of the code's own ("Grace",
-                    # "Mark") or a short English word ("An") has no pair, so it is masked as written
+            for w, r in zip(words, raw):
+                # a word of the name that is also a word of the code's own ("Grace", "Mark") or a short English word ("An")
+                # is masked as written: a pair cannot hold it when the name is one word, when its other word is already
+                # a name ("Grace Le", "Wu, Mark") or when it stands beside a word in lower case ("Grace van Dyke")
+                if w not in self.names and len(r) >= 2 and r[:1].isupper() and (len(raw) == 1 or len(w) >= 3):
                     self.people_exact.add(r)
             for x, y in zip(words, words[1:]):
                 if len(x) >= 2 and len(y) >= 2 and x not in self.names and y not in self.names:
@@ -412,8 +415,9 @@ class Scrubber:
         mask = [False] * len(toks)
         for i, m in enumerate(toks):
             w = m.group(0)
-            lw = w.lower().strip("'-")
-            if (names and lw in names) or (exact and w.strip("'-") in exact):
+            bare = _POSSESSIVE.sub("", w.strip("'-"))      # a name's possessive ("Grace's", "Le's") is the name
+            lw = bare.lower()
+            if (names and lw in names) or (exact and bare in exact):
                 mask[i] = True
             elif len(w) >= 4 and w.isupper() and not known(w):
                 mask[i] = True
@@ -2141,6 +2145,9 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
     raising on purpose, the counter that holds its dollars, `retired`: detect:snb_past_limit, detect:unseen) and the rule
     version, the evidence row keys, and before and after. A change a person made (a status set by hand since the previous
     run) is left to their own events. Returns counts for the run's manifest."""
+    # the names people used since the run began (a server's app writes to the store while a cycle runs): learned before
+    # any row is scrubbed, as a serverless run learns its journal's (cheap: a DISTINCT per column)
+    SCRUB.learn_people(conn)
     after = after if after is not None else snapshot_items(conn, now=now)
     at = _iso(now)
     version = rule_version or _latest_version(conn)
@@ -2288,6 +2295,7 @@ def record_changes(conn: sqlite3.Connection, run_id: str, changes: Iterable[dict
                    now: datetime | None = None) -> int:
     """Write decisions a module makes directly (the archive retiring an item, a self-check holding a closure): each
     {"finding_id", "kind", "rule", "change": {field: [before, after]}, "evidence": [...]}. Scrubbed like the rest."""
+    SCRUB.learn_people(conn)
     at = _iso(now)
     rows = []
     for c in changes:
