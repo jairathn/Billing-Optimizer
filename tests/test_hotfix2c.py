@@ -179,7 +179,8 @@ def test_with_no_time_zone_data_the_eastern_rule_still_holds(monkeypatch):
 def test_an_item_due_today_stays_workable_until_midnight_eastern(host, monkeypatch):
     monkeypatch.setenv(runtime.TZ_SETTING, "America/New_York")          # the practice is in US Eastern time
     c, h, line, (a, b), write = host(date(2026, 11, 10))
-    write("UPDATE findings SET appeal_deadline='2026-11-24' WHERE finding_id IN (?, ?)", (a, b))
+    # the dates as a run saves them together: the item's last window (closes_on, states.last_window) is its due day here
+    write("UPDATE findings SET appeal_deadline='2026-11-24', closes_on='2026-11-24' WHERE finding_id IN (?, ?)", (a, b))
     assert c.post("/api/faxes/payer", json={"payer_group": "Anthem / BCBS", "number": PAYER_FAX}, headers=dict(XHR, **h)).status_code == 200
     todo = f"{MONEY}&status=open,in_progress"
     _at(monkeypatch, "2026-11-25T00:15:00+00:00")           # 7:15 PM Eastern on the last day
