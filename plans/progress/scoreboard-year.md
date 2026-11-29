@@ -43,10 +43,13 @@ Branch wip/scoreboard-year, worktree scratchpad/tk/wt/scoreboard-year, from main
 - [x] break-and-restore: 28 breaks, each fails its test and is restored (tools in the unit's private folder)
 - [x] speed: the practice's day of each moment found by bisecting the days' UTC starts (results._Days); 50k items and
       200k history lines: year 0.71 s to 0.46 s, the whole scoreboard 0.65 s
-- [x] venv_sqlite340 touched suites: only Connection.serialize failures (67, the image tests)
+- [x] venv_sqlite340 (Python 3.11.1, SQLite 3.40.0), 19 touched files on d68f544: 980 passed, 16 skipped, 18 failed and
+      78 errors, every one the missing Connection.serialize of that build (store-image tests in test_cloud, test_skin_subs,
+      test_skin_label, test_merge_skin_rows); every test_scoreboard_year test passes there
 - [x] node checks, test_docs with the private words (41 pass)
-- [ ] full suite once in python3 on the final code
+- [x] full suite once in python3 on d68f544: 5649 passed, 29 skipped, 1 xfailed (31 min)
 
 ## Next command
 
-The full suite in python3 (private TMPDIR), then the report.
+Done on the branch. Not merged or deployed: an integrator merges wip/scoreboard-year, runs the four environments on the
+merge and releases.
