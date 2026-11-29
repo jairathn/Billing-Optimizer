@@ -6,7 +6,7 @@ push-2 branch (`git show origin/claude/ecstatic-fermi-orfcgo:CLAUDE.md`; it is n
 push 2's modules, but its rules apply to every change). This file supersedes the "Next, in
 order" section of the README on `wip/plans`.
 
-Last updated: 2026-11-27, 00:52 UTC.
+Last updated: 2026-11-29 (the skin substitute release).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,6 +22,28 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **"Running now" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
+
+### Released 2026-11-29: skin substitutes stay workable, with a label (session on `claude/ecstatic-fermi-orfcgo`)
+
+- The owner's decisions: on 28 Nov, "Skin subs should be flagged separately. We aren't going to get those back."; on 29 Nov,
+  "Skin subs should be able to be worked if they are within the claim window, but they should have a label attached to
+  clearly indicate it's a skin sub case." So the release is: (1) the 28 Nov policy (`wip/skin-subs`, reviewed, findings
+  s-1 to s-8 and b-1 to b-8 fixed; `plans/progress/skin-subs.md`) is in the code but OFF by default: with no switch on
+  file nothing is held, and the owner's switch on the Write-off policy page turns it on (owner's password); (2) every item
+  that involves a skin substitute (HCPCS Q4100 to Q4999, A2000 to A2999; application codes 15271 to 15278 and a surgery
+  center's C5271 to C5278) carries a "Skin substitute" tag on the Work row, the phone card, the panel, Find a claim,
+  Results' and Data's item lists and the CSV (`wip/skin-label`, reviewed, findings r-1 to r-5 and r-7 fixed;
+  `plans/progress/skin-label.md`). The tag changes no state, count, figure or ranking; its words follow the work (money
+  owed back or to post says so).
+- The merge onto main keeps main's one last day (findings.closes_on, states.last_day). Two reviews of the merge (m-1 to
+  m-4, o-1 to o-5) found that the Work row's Due cell did not read closes_on, so a row still open under a later window
+  could read "Window closed" and drop out of Appeal by fax and bulk Sent and Started; fixed, with the reviewers' tests
+  (tests/test_merge_last_day.py, tests/test_merge_skin_rows.py). The DEADLINE alert and the weekly report's due list now
+  date a last-chance item by the same last day.
+- Left for later: the takebacks list on a phone cuts the tag (r-6); the policy's pages date it to 28 Nov even when the
+  owner switches it on later (r-8); C5271 to C5278 are labeled but outside the policy's scope (owner question).
+- Vercel's site stopped answering from this container on 2026-11-28 (between about 19:00 and 23:00 UTC its name no longer
+  connected). The billers work on the server.
 
 ### Running now (updated 2026-11-28, session on `claude/ecstatic-fermi-orfcgo`)
 

@@ -373,7 +373,7 @@ def test_a_held_item_a_person_lets_go_leaves_the_policys_group_and_todays_line_t
 
 
 # ------------------------------------------------- o-1, the flow behind it: Started turns an open_late row into "closed"
-from tests.test_skin_subs import store  # noqa: E402,F401  (both store kinds: the server's file store and the compact image)
+from tests.test_skin_subs import bare_store, store  # noqa: E402,F401  (both store kinds: the server's file store and the compact image)
 from tests.test_states import _env as _states_env  # noqa: E402,F401  (the same environment as test_states)
 
 
