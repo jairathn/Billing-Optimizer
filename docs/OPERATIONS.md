@@ -292,38 +292,53 @@ Results' "Week by week" shows every week from the week holding January 1, 2026 t
 scrolls. The first row is the week of Monday December 29, 2025 and counts only January 1 to 4. The weeks go on into 2027
 and every later year with no reset and no week dropped (the owner's decision of November 29, 2026). Above the weeks, the
 "Since Jan 1, 2026" line adds each column up. Every figure opens the items behind it, and the words on hover say what it
-counts. What each column counts, and where it comes from:
+counts. The tiles at the top of Results (Lost to deadlines, Given up without a decision) are these same totals since
+Jan 1, 2026, opening the same lists: one definition of each figure on every page, in the weekly email and in the weekly
+report. What each column counts, and where it comes from:
 
 - **Worked** (items). An item counts once in each week someone worked it or decided on it, however many times. The days
   come from: a status a person set in RemitWatch, a call or other work a person logged on the item, a fax that went out
   through RemitWatch, EMA's claim actions and statuses that show work (dated by the first Production report that showed
   them), the A/R report's billing notes (by the date the note states, else the first A/R that showed it), follow-up dates
-  set in EMA, decisions recorded in a note, and a bill sent again (the payer's received date on a later remittance, EMA's
+  set in EMA (on the day an A/R first showed the date set or changed, never once for every pull that still shows the same
+  date), decisions recorded in a note, and a bill sent again (the payer's received date on a later remittance, EMA's
   claim-status export, the 837 files). Each analysis keeps on the item the days it read, so a later A/R that holds only the
   newest note never erases an earlier day. Work already on the first EMA report has no date of its own and is not counted.
   It is an undercount: EMA's A/R keeps only the newest note of a line, so work done between two pulls can be missed. Read
   it as the least that was done, never more.
 - **Money back** (dollars). Money paid on denied or short-paid lines: what came after RemitWatch flagged the item (the
   money returned at the top of Results; "after flag" in each week and "of it after RemitWatch flagged it" on the Since
-  line), and the payment that closed an item on or before the day RemitWatch flagged it (the item's recovered amount and
-  date). A payment counts in one week only, and never twice on two items of the same line. The money returned and the
-  return on RemitWatch keep their own rule: they never count money paid before RemitWatch flagged an item.
+  line), and the payment that closed an item that the money after the flag does not hold: one paid before RemitWatch
+  flagged the item, or paid before the flag and posted in EMA after it (the item's recovered amount and date). A payment
+  the money after the flag counted within 45 days of the closure's date, on the same item or on another item of the same
+  line, is that same payment (EMA's posting day and the 835's own date can fall on two sides of the flag): a payment
+  counts in one week only, and never twice. A person's Paid dated after the flag is counted by the money after the flag's
+  own rule. The money returned and the return on RemitWatch keep their own rule: they never count money paid before
+  RemitWatch flagged an item.
 - **Lost to deadlines** (dollars, items). Items whose last window to appeal or correct closed with money still owed and
-  nobody's decision, in the week that last window closed (the latest of the item's own date, the payer's own limit and
-  the last window it stays open under), each line once. What EMA wrote off on the same item counts as given up, and what
-  came back on it counts as money back, never as lost as well. An item a person let go, one an owner-approved policy
-  accepts, and the skin substitute policy's money are never lost.
+  no person's decision made before it closed, in the week that last window closed (the latest of the item's own date,
+  the payer's own limit and the last window it stays open under), each line once: denied and short-paid lines, payment
+  fees and refunds, the same kinds of item RemitWatch's record of losses keeps. The first decision a person made counts: an
+  item a person let go, sent or marked done before its window closed is never lost, and a decision made after the window
+  closed (a let go, a hide rule, a Done, a late send) never takes the loss back out of its week. A Started is no decision.
+  An item never counts for more than the most it was ever short: what EMA wrote off on it (on any day, before Jan 1 too)
+  counts as given up and what came back on it counts as money back, never as lost as well, and a remainder left after a
+  part payment is lost at what was left. An item an owner-approved policy accepts and the skin substitute policy's money
+  are never lost.
 - **At risk** (dollars). Work now items whose last day falls in the next 14 days. It is a reading at a moment, so each
   past week shows what was at risk when it was measured, and a week nobody measured shows a dash.
 - **Given up without a decision** (dollars, items). What EMA wrote off at posting in that week on items no person decided
-  and no owner-approved policy covers (service from 2025 on).
+  and no owner-approved policy covers (service from 2025 on). The self-check's own reading (every write-off standing now,
+  whenever EMA made it) is shown beside the tiles as a cross-check, never as a second figure of the same name.
 
 A week freezes two weeks after it ends: its figures and the items behind them never change again, so a trend never moves
 after the fact. Where something dated in a frozen week came or changed later (a write-off EMA posted late, a billing note
 a later A/R showed with an earlier date), the week shows today's reading beside the frozen figure, opening its own list.
 A week that ended before RemitWatch's first run was never measured while it went: it says "worked out from the files" and
-is worked out again each time it is read. Newer weeks say "still moving". The Since line is today's reading of every
-week, so a dollar is never counted twice in it.
+is worked out again each time it is read. Newer weeks say "still moving" until they freeze. Every week from the first run
+on is frozen by the first analysis after it settles, a quiet week too; one that should have frozen while no analysis ran
+(the serverless site runs only on a press) says "freezes at the next run". The Since line is today's reading of every
+week, so a dollar is never counted twice in it. The Items worked list shows each item's dollars short beside it.
 
 The weekly email and the weekly report give each total in one line ("Since Jan 1, 2026, items worked: ...", money back,
 lost to deadlines, given up without a decision). Both hosts show the same figures from the same rules: the serverless

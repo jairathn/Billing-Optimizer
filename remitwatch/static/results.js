@@ -5,7 +5,9 @@
 // openDetail); every name here starts with rs or RS_, and resultsTab(v) is the page. It never redraws the whole page for an
 // answer or a save: the part that changed is drawn again in place.
 
-const RS_KEY_OF = {recovered: 'returned', lost: 'lost', at_risk: 'at_risk', given_up: 'given_up', spot: 'spot'};
+// the scoreboard's figures open their own lists: lost to deadlines and given up are the year's, since Jan 1, 2026 (one
+// definition of each on every page, GET /api/results/scoreboard)
+const RS_KEY_OF = {recovered: 'returned', lost: 'lost:since', at_risk: 'at_risk', given_up: 'given_up:since', spot: 'spot'};
 const RS_NAME_KEY = 'rw:results:name';
 const RS_PER = 50;
 
@@ -37,9 +39,9 @@ const RS_BASIS = {
   'returned:b': 'Money your own systems missed: a second payer never billed (paid by that other payer), an 835 payment EMA never posted, a claim that never left EMA',
   'returned:c': '835 remittances and EMA postings after the flag with no work recorded in RemitWatch; it may have come back anyway',
   taken_back: '835 reversals and EMA takebacks dated after the flag that later money has not paid back',
-  lost: 'The items\' own dollars when they expired in Work now',
+  lost: 'The items\' own dollars when they expired in Work now (the registry since the first run)',
   at_risk: 'Work now items whose filing date is in the next 14 days, at their dollars at stake',
-  given_up: 'What EMA wrote off with no person\'s decision and no owner-approved policy',
+  given_up: 'Every write-off standing now with no person\'s decision and no owner-approved policy, whenever EMA made it (service from 2025 on)',
   roi: 'Money returned over the monthly costs the owner entered (an estimate of the return)',
   roi_cons: 'Estimate: the share of the money after work that similar unworked items do not explain, plus money found, over the costs',
   lift: '835 remittances and EMA postings on worked and unworked items of the same pattern',
@@ -65,9 +67,9 @@ function rsTitle(key){
   const d = state.rsData || {}, L = d.labels || {}, ST = L.states || {}, CL = L.closures || {}, WK = L.work || {}, SG = L.signals || {};
   const fixed = {returned: 'Money returned on claims RemitWatch flagged or worked', 'returned:a': 'Money returned after RemitWatch work',
     'returned:b': 'Money found by RemitWatch', 'returned:c': 'Money on flagged items with no recorded work', taken_back: 'Taken back after the flag',
-    mark_taken_back: 'Marked Paid, but the payer took the payment back', lost: 'Lost to deadlines', at_risk: 'At risk in the next 14 days',
-    given_up: 'Given up without a decision', 'given_up:recoverable': 'Given up without a decision, still inside its window',
-    'given_up:past': 'Given up without a decision, past its window', book: 'The open book: every item that was ever in Work now or Waiting',
+    mark_taken_back: 'Marked Paid, but the payer took the payment back', lost: 'Expired while in Work now, since the first run', at_risk: 'At risk in the next 14 days',
+    given_up: 'Write-offs nobody decided, standing now', 'given_up:recoverable': 'Write-offs nobody decided, still inside a window',
+    'given_up:past': 'Write-offs nobody decided, past every window', book: 'The open book: every item that was ever in Work now or Waiting',
     'closed:any': 'The open book: closed', 'cant:any': 'The open book: cannot be checked', waiting_no_money: 'Worked, waiting, no money yet',
     denied_again: 'Worked and denied again', 'lift:worked': 'Worked items', 'lift:worked:paid': 'Worked items that brought money',
     'lift:unworked': 'Similar items nobody worked', 'lift:unworked:paid': 'Similar items nobody worked that brought money',
@@ -264,7 +266,7 @@ function rsScoreHtml(s){
   // every week since Jan 1, 2026, newest first (the current week on top), in a box that scrolls
   const w = (s.weeks || []).slice().reverse();
   state.rsWeeks = {}; (s.weeks || []).forEach(x => { state.rsWeeks[x.week] = x; });
-  const gu = s.given_up_check ? `<div class="small muted mt-1">The self-check counts ${rsM(s.given_up_check.cents)} on ${rsPl(s.given_up_check.n, 'item')} by its own rule (written off at posting, any kind of item): a cross-check, its list is not kept.</div>` : '';
+  const gu = s.given_up_check ? `<div class="small muted mt-1">A cross-check: the self-check counts ${rsM(s.given_up_check.cents)} on ${rsPl(s.given_up_check.n, 'item')} by its own rule (every write-off standing now, whenever EMA made it, any kind of item).</div>` : '';
   const cell = (r) => {
     const frozen = r.frozen ? ` title="${esc('Frozen' + (r.frozen_at ? ' on ' + rsDate(r.frozen_at) : '') + ': this figure never changes')}"` : '';
     const main = r.recovered_cents ? `<span${frozen}>${rsLink('returned:week:' + r.week, rsM(r.recovered_cents))}</span>` : rsM(0);
@@ -273,18 +275,20 @@ function rsScoreHtml(s){
   };
   const sb = (s.since && s.since.basis) || {}, from = s.scoreboard_from || '2026-01-01';
   // a week's words: a frozen week says nothing (its figures never change), a week that ended before the first run is worked
-  // out from the files, a newer one is still moving; the week holding Jan 1 counts from Jan 1 on
+  // out from the files, a settled week no run has frozen yet freezes at the next run, a newer one is still moving; the week
+  // holding Jan 1 counts from Jan 1 on
   const weekWords = r => (r.week < from ? ` <span class="small muted">from ${esc(rsShort(from))}</span>` : '')
     + (r.from_files ? ' <span class="small muted" title="This week ended before RemitWatch\'s first run: nothing was measured while it went, so it is worked out from the files each time it is read">worked out from the files</span>'
-      : r.frozen ? '' : ' <span class="small muted">still moving</span>');
+      : r.frozen ? '' : r.settled ? ' <span class="small muted" title="This week ended more than two weeks ago and no analysis has run since: the next one freezes it, and its figures never change after that">freezes at the next run</span>'
+      : ' <span class="small muted">still moving</span>');
   // today's reading beside a frozen figure where something moved since, opening its own list
   const nowOf = (r, k, col, fmt) => r.now && r.now[k] != null ? ` <span class="small muted">(now ${r.now[k] ? rsLink(col + ':week_now:' + r.week, fmt(r.now[k]), 'As read today') : fmt(0)})</span>` : '';
   return `<div class="panel" id="rs-score"><h2>Week by week</h2>
     <div class="grid kpis">
       ${rsTile('Recovered', s.recovered_cents == null ? '–' : rsBig(s.recovered_cents), s.counts.recovered == null ? 'after the first run' : rsPl(s.counts.recovered, 'item'), 'returned', '', '', s.recovered_cents)}
-      ${rsTile('Lost to deadlines', s.lost_cents == null ? '–' : rsBig(s.lost_cents), s.counts.lost == null ? 'after the first run' : rsPl(s.counts.lost, 'item') + ' expired in Work now', 'lost', '', '', s.lost_cents)}
+      ${rsTile('Lost to deadlines', s.lost_cents == null ? '–' : rsBig(s.lost_cents), (s.counts.lost == null ? '' : rsPl(s.counts.lost, 'item') + ', ') + 'since Jan 1, 2026', (s.keys && s.keys.lost) || 'lost:since', '', (s.basis && s.basis.lost) || '', s.lost_cents)}
       ${rsTile('At risk in 14 days', rsBig(s.at_risk_cents), rsPl(s.counts.at_risk, 'item') + ' in Work now' + (s.at_risk_expected_cents != null ? `; about ${rsM(s.at_risk_expected_cents)} likely to come back if worked` : ''), 'at_risk', '', s.at_risk_expected_cents != null ? RS_BASIS.at_risk + '. Likely: ' + ((s.basis && s.basis.at_risk_expected) || '') : '', s.at_risk_cents)}
-      ${rsTile('Given up without a decision', s.given_up_cents == null ? '–' : rsBig(s.given_up_cents), (s.counts.given_up == null ? '' : rsPl(s.counts.given_up, 'item') + '. ') + (s.given_up_source === 'selfcheck' ? 'From the self-check.' : 'Worked out here.'), 'given_up', '', (s.basis && s.basis.given_up) || '', s.given_up_cents)}
+      ${rsTile('Given up without a decision', s.given_up_cents == null ? '–' : rsBig(s.given_up_cents), (s.counts.given_up == null ? '' : rsPl(s.counts.given_up, 'item') + ', ') + 'since Jan 1, 2026', (s.keys && s.keys.given_up) || 'given_up:since', '', (s.basis && s.basis.given_up) || '', s.given_up_cents)}
     </div>${gu}${rsSkinHtml(s.skin_policy)}${rsSinceHtml(s)}
     ${w.length ? `<div class="scroll rs-weeks"><table><thead><tr><th>Week of</th><th class="num" title="${esc(sb.worked || '')}">Worked</th><th class="num" title="${esc(sb.back || '')}">Money back</th><th class="num" title="${esc(sb.lost || '')}">Lost</th><th class="num">At risk</th><th class="num" title="${esc('Given up: ' + (s.given_up_weeks || ''))}">Given up</th></tr></thead><tbody>
       ${w.map(r => `<tr><td>${esc(rsDate(r.week))}${weekWords(r)}</td><td class="num">${r.worked_n ? rsLink('worked:week:' + r.week, rsNum(r.worked_n)) : '0'}${nowOf(r, 'worked_n', 'worked', rsNum)}</td>
@@ -292,7 +296,7 @@ function rsScoreHtml(s){
         <td class="num">${r.lost_cents ? rsLink('lost:week:' + r.week, rsM(r.lost_cents)) : rsM(0)}${nowOf(r, 'lost_cents', 'lost', rsM)}</td><td class="num">${r.at_risk_cents == null ? '–' : rsM(r.at_risk_cents)}</td>
         <td class="num">${r.given_up_cents ? rsLink('given_up:week:' + r.week, rsM(r.given_up_cents)) : rsM(0)}${nowOf(r, 'given_up_cents', 'given_up', rsM)}</td></tr>`).join('')}
     </tbody></table></div>` : ''}
-    <div class="note">Every week since Jan 1, 2026, newest first. Weeks freeze two weeks after they end, so a trend never changes after the fact: a frozen week opens the items it counted, with today's reading beside it where something moved since. A week that ended before RemitWatch's first run is worked out from the files each time; newer weeks say "still moving". Worked counts each item once a week; EMA's A/R keeps only the newest note of a line, so it is the least that was done.</div></div>`;
+    <div class="note">Every week since Jan 1, 2026, newest first. Weeks freeze two weeks after they end, so a trend never changes after the fact: a frozen week opens the items it counted, with today's reading beside it where something moved since. A week that ended before RemitWatch's first run is worked out from the files each time; newer weeks say "still moving" until they freeze, and one that should have frozen while no analysis ran says "freezes at the next run". Worked counts each item once a week; EMA's A/R keeps only the newest note of a line, so it is the least that was done.</div></div>`;
 }
 
 function rsLiftHtml(d){
@@ -485,7 +489,7 @@ async function rsNeedsFill(el, s){
   if(!el.isConnected) return;
   const rows = [], dec = pol && pol.totals && pol.totals.decide;
   if(dec && dec.patterns) rows.push(['#policy', '', `${rsPl(dec.patterns, 'write-off pattern')} to decide`, `${money(dec.cents)} on ${rsPl(dec.items, 'item')}`, 'warn']);
-  if(s && s.given_up_cents) rows.push(['', 'given_up', 'Given up with no decision', money(s.given_up_cents) + (s.counts && s.counts.given_up != null ? ' on ' + rsPl(s.counts.given_up, 'item') : ''), 'bad']);
+  if(s && s.given_up_cents) rows.push(['', (s.keys && s.keys.given_up) || 'given_up:since', 'Given up with no decision', money(s.given_up_cents) + (s.counts && s.counts.given_up != null ? ' on ' + rsPl(s.counts.given_up, 'item') : ''), 'bad']);
   if(bl && bl.blind) rows.push(['#data', '', 'A feed is late', bl.cents ? money(bl.cents) + ' cannot be checked' : 'what came since is not checked', 'warn']);
   const nofax = ((fp && fp.payers) || []).filter(p => p.n && !p.by_hand && !p.no_fax && !Object.values(p.numbers || {}).some(x => x && x.number));
   if(nofax.length) rows.push(['#faxes', '', `${rsPl(nofax.length, 'payer')} with letters and no fax number`, money(nofax.reduce((a, p) => a + (p.cents || 0), 0)) + ' waiting', 'warn']);
@@ -581,7 +585,7 @@ function rsDueHtml(d){
   if(!due.due) return '';
   return `<div class="panel act rs-due" id="rs-due"><b>${rsPl(due.due, 'spot check')} for today</b><span class="small muted">about ${rsPl(due.due, 'minute')}: check each against EMA and the payer, then say if RemitWatch is right</span><button id="rsGoSpot">Check them</button></div>`;
 }
-const RS_BOARD_HEAD = '<div class="sec-head rs-board-head"><h2>Scoreboard</h2><span class="sec-sub">since the first flag; the items as they stand now</span></div>';
+const RS_BOARD_HEAD = '<div class="sec-head rs-board-head"><h2>Scoreboard</h2><span class="sec-sub">since Jan 1, 2026; the items as they stand now</span></div>';
 function rsDraw(v, d, score){
   const head = d.as_of ? `Figures as of ${esc(rsWhen(d.as_of))}.` : 'Not worked out yet.';
   const upd = d.updating ? ` <span class="sev-medium">Updating after the analysis of ${esc(rsWhen(d.detect_run))}: reload in a minute to see the new figures.</span>` : '';

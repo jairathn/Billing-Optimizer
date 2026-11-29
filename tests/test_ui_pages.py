@@ -98,7 +98,8 @@ def test_the_week_comes_from_the_scoreboards_current_week_and_its_live_at_risk(p
 def test_needs_you_names_each_thing_only_the_manager_settles_and_says_when_there_is_none(page):
     needs = page["needs"]
     assert "3 write-off patterns to decide" in needs and "$1,500 on 12 items" in needs and 'href="#policy"' in needs
-    assert "Given up with no decision" in needs and 'data-key="given_up"' in needs and "$3,908 on 39 items" in needs
+    # the scoreboard's own figure and list (since Jan 1, 2026: one definition, review y-6)
+    assert "Given up with no decision" in needs and 'data-key="given_up:since"' in needs and "$3,908 on 39 items" in needs
     assert "A feed is late" in needs and "$4,200 cannot be checked" in needs and 'href="#data"' in needs
     # only the payer with letters, no number, not by hand
     assert "1 payer with letters and no fax number" in needs and "$180 waiting" in needs and 'href="#faxes"' in needs

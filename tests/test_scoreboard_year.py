@@ -242,16 +242,21 @@ def test_zero_and_negative_amounts_count_nowhere(store):
     assert all(results.list_entries(store.conn, f"{c}:since", TODAY) == [] for c in ("lost", "back", "given_up", "worked"))
 
 
-def test_a_window_a_person_let_go_after_it_closed_is_never_lost_and_one_reopened_is(store):
+def test_a_window_a_person_let_go_after_it_closed_stays_lost_and_one_let_go_before_it_closed_never_is(store):
+    """Review y-1: the loss came at the deadline. A let go made after the last window closed never takes the loss back out
+    of its week (results._lost keeps it so for an item a run saw expire in Work now); one made before it closed is the
+    person's decision, never lost (year_world's F4); an owner-approved policy's item (F12) never either."""
     year_world(store)
     run(store)
-    assert "F3" in {f for f, _c in results.list_entries(store.conn, "lost:since", TODAY)}
-    # a person lets it go: their decision, never lost (an item a person let go is accepted, not expired)
+    lost = lambda: {f: c for f, c in results.list_entries(store.conn, "lost:since", TODAY)}      # noqa: E731
+    assert lost()["F3"] == 9000 and "F4" not in lost() and "F12" not in lost()
+    # a person lets F3 go on Jun 1, long after its last window closed on Mar 12: still lost, in the week of Mar 9
     store.conn.execute("UPDATE findings SET status='dismissed', work_state='accepted' WHERE finding_id='F3'")
     event(store, "F3", "manual", at="2026-06-01T15:00:00+00:00", frm="open", to="dismissed", actor="Biller One", note="Too old")
     store.conn.commit()
-    assert "F3" not in {f for f, _c in results.list_entries(store.conn, "lost:since", TODAY)}
-    # the skin substitute policy's money is never lost to deadlines either (skin_policy_figure counts it)
+    assert lost()["F3"] == 9000
+    assert weeks_of(results.scoreboard(store.conn, TODAY))["2026-03-09"]["lost_cents"] == 9000
+    # the skin substitute policy's money is never lost to deadlines (skin_policy_figure counts it)
     store.conn.execute("UPDATE findings SET status='open', work_state='expired', owner_policy=? WHERE finding_id='F3'", (states.SKIN_POLICY,))
     store.conn.commit()
     assert "F3" not in {f for f, _c in results.list_entries(store.conn, "lost:since", TODAY)}
@@ -549,6 +554,8 @@ def test_both_hosts_show_the_same_year_and_open_the_same_lists(tmp_path, monkeyp
     sb = c.get("/api/results/scoreboard").json()
     keep = ("worked_n", "back_cents", "back_n", "returned_cents", "lost_cents", "lost_n", "given_up_cents", "given_up_n")
     assert {k: sb["since"][k] for k in keep} == {k: want["since"][k] for k in keep}
+    # the tiles are the Since line's figures on both hosts (review y-6: one definition of each)
+    assert (sb["lost_cents"], sb["given_up_cents"]) == (sb["since"]["lost_cents"], sb["since"]["given_up_cents"]) == (12000, 10000)
     assert [(w["week"], w["back_cents"], w["lost_cents"], w["given_up_cents"], w["worked_n"]) for w in sb["weeks"]] == \
         [(w["week"], w["back_cents"], w["lost_cents"], w["given_up_cents"], w["worked_n"]) for w in want["weeks"]]
     for key in ("lost:since", "back:since", "given_up:since", "worked:since", "returned:since", "lost:week:2026-03-09"):
@@ -643,7 +650,7 @@ def test_the_docs_say_what_each_column_counts_in_the_pages_own_words():
     page = read("remitwatch/static/results.js")
     ops, readme = read("docs/OPERATIONS.md"), read("README.md")
     for words in ("Week by week", "Since Jan 1, 2026", "worked out from the files", "still moving", "after flag",
-                  "after RemitWatch flagged it", "worked out by the first run"):
+                  "after RemitWatch flagged it", "worked out by the first run", "freezes at the next run"):
         assert words in page, words
         assert words in ops, words
     for column in ("**Worked**", "**Money back**", "**Lost to deadlines**", "**At risk**", "**Given up without a decision**"):
@@ -651,3 +658,233 @@ def test_the_docs_say_what_each_column_counts_in_the_pages_own_words():
     assert "newest note of a line" in ops and "least that was done" in ops
     assert "the scoreboard since Jan 1, 2026" in readme and "newest note of a line" in readme
     assert results.SCOREBOARD_FROM == "2026-01-01" and "the week of Monday December 29, 2025" in ops
+
+
+# ------------------------------------------------------------------------------- the review's fixes (y-1 to y-10)
+def lost_of(s, today=TODAY) -> dict:
+    return {f: c for f, c in results.list_entries(s.conn, "lost:since", today)}
+
+
+def test_a_loss_stays_a_loss_when_a_person_lets_the_item_go_after_its_window_closed_whichever_run_saw_it(store):
+    """y-1: F1's window closed before any run, F2 expired while it was in Work now at a run (the registry's loss). A person
+    lets both go on Jun 10, months after both windows closed: the same late decision keeps both losses in the weeks their
+    windows closed, whichever run saw the item first."""
+    denial(store, 1, work_state="expired", appeal_deadline="2026-03-05", closes_on="2026-03-12")
+    denial(store, 2, appeal_deadline="2026-05-01", closes_on="2026-05-06")
+    run(store, today="2026-04-20")
+    store.conn.execute("UPDATE findings SET work_state='expired' WHERE finding_id='F2'")
+    store.conn.commit()
+    run(store, today="2026-06-05")
+    assert lost_of(store) == {"F1": 9000, "F2": 9000}
+    for fid in ("F1", "F2"):
+        store.conn.execute("UPDATE findings SET status='dismissed', work_state='accepted' WHERE finding_id=?", (fid,))
+        event(store, fid, "manual", at="2026-06-10T15:00:00+00:00", frm="open", to="dismissed", actor="Biller One", note="Too old")
+    run(store, today="2026-06-15")
+    sb = results.scoreboard(store.conn, TODAY)
+    w = weeks_of(sb)
+    assert lost_of(store) == {"F1": 9000, "F2": 9000}
+    assert w["2026-03-09"]["lost_cents"] == 9000 and w["2026-05-04"]["lost_cents"] == 9000
+    assert sb["since"]["lost_cents"] == sb["lost_cents"] == 18000
+
+
+def test_the_first_decision_a_person_made_decides_whether_a_closed_window_is_lost(store):
+    """y-1: Sent before the window closed and let go after it (F1) was decided in time: never lost. Started in time and let
+    go after it (F2): a Started is no decision, lost. A hide rule (F3) or a person's Done (F4) after the window closed keep
+    the loss; a Done on the window's last day (F5) is in time."""
+    for n in range(1, 6):
+        denial(store, n, appeal_deadline="2026-03-05", closes_on="2026-03-12")
+    store.conn.execute("UPDATE findings SET status='dismissed', work_state='accepted' WHERE finding_id IN ('F1','F2','F3')")
+    store.conn.execute("""UPDATE findings SET status='resolved', work_state='done', state_rule='person_done', recovered_cents=0
+                          WHERE finding_id IN ('F4','F5')""")
+    event(store, "F1", "manual", at="2026-03-02T15:00:00+00:00", frm="open", to="appealed", actor="Biller One")
+    event(store, "F1", "manual", at="2026-06-01T15:00:00+00:00", frm="appealed", to="dismissed", actor="Biller One")
+    event(store, "F2", "manual", at="2026-03-02T15:00:00+00:00", frm="open", to="in_progress", actor="Biller One")
+    event(store, "F2", "manual", at="2026-06-01T15:00:00+00:00", frm="in_progress", to="dismissed", actor="Biller One")
+    event(store, "F3", "hidden", at="2026-06-01T15:00:00+00:00", frm="open", to="dismissed", actor="hide rule")
+    event(store, "F4", "manual", at="2026-06-01T15:00:00+00:00", frm="open", to="resolved", actor="Biller Two", note="Done")
+    event(store, "F5", "manual", at="2026-03-12T15:00:00+00:00", frm="open", to="resolved", actor="Biller Two", note="Done")
+    assert lost_of(store) == {"F2": 9000, "F3": 9000, "F4": 9000}
+    assert weeks_of(results.scoreboard(store.conn, TODAY))["2026-03-09"]["lost_n"] == 3
+
+
+def test_a_remainder_left_after_a_part_payment_is_lost_when_its_window_closes(store):
+    """y-2: the payer pays $60 of a $90 denial after RemitWatch flagged it; detection sizes the item at the $30 left (as
+    detect._second_role_short does) and its window closes unworked. $60 came back and $30 was lost: every dollar once,
+    none dropped, the same figure as the registry's."""
+    denial(store, 1, appeal_deadline="2026-05-01", closes_on="2026-05-06")
+    paid(store, 1, on="2026-04-20", amount=60)
+    store.conn.execute("UPDATE findings SET shortfall_cents=3000, evidence=? WHERE finding_id='F1'",
+                       ('{"second_role": {"left_cents": 3000, "size_before_cents": 9000}}',))
+    store.conn.commit()
+    run(store, today="2026-04-25")
+    store.conn.execute("UPDATE findings SET work_state='expired' WHERE finding_id='F1'")
+    store.conn.commit()
+    run(store, today="2026-06-05")
+    assert dash(store)["lost"]["cents"] == 3000
+    sb = results.scoreboard(store.conn, "2026-06-05")
+    assert (sb["since"]["back_cents"], sb["since"]["lost_cents"], sb["lost_cents"]) == (6000, 3000, 3000)
+
+
+def test_a_write_off_before_jan_1_is_not_lost_again_when_the_window_closes_in_2026(store):
+    """y-2: EMA wrote off $60 of a $90 denial at posting on Dec 15, 2025 (given up before the scoreboard starts); its last
+    window closed on Feb 10, 2026 unworked: only the $30 EMA had not written off is lost."""
+    denial(store, 1, work_state="expired", appeal_deadline="2026-02-03", closes_on="2026-02-10", written_off_cents=6000,
+           written_off_on="2025-12-15", written_off_when="at_posting", service_date="2025-11-03")
+    assert lost_of(store) == {"F1": 3000}
+    assert results.list_entries(store.conn, "given_up:since", TODAY) == []
+
+
+def test_a_fee_item_whose_window_closed_is_lost_whichever_run_saw_it(store):
+    """y-4: two payment-fee items (the registry's scope), both expired unworked: one before any run, one in Work now at a
+    run (the registry's loss). One scope for the column: both are lost."""
+    denial(store, 1, signal="FEE_SKIM", category="fees", work_state="expired", appeal_deadline="2026-03-05", closes_on="2026-03-12")
+    denial(store, 2, signal="FEE_SKIM", category="fees", appeal_deadline="2026-05-01", closes_on="2026-05-06")
+    run(store, today="2026-04-20")
+    store.conn.execute("UPDATE findings SET work_state='expired' WHERE finding_id='F2'")
+    store.conn.commit()
+    run(store, today="2026-06-05")
+    assert lost_of(store, "2026-06-05") == {"F1": 9000, "F2": 9000}
+    assert results.scoreboard(store.conn, "2026-06-05")["lost_cents"] == 18000
+
+
+def test_one_payment_dated_two_ways_counts_once(store):
+    """y-5: one $90 payment, the 835 dated Apr 3 (after the flag of Apr 1, the attribution's money) and EMA's posting of
+    Mar 31 dating the item's closure: the same payment, in one week only."""
+    denial(store, 1)
+    paid(store, 1, on="2026-04-03")
+    store.conn.execute("""UPDATE findings SET status='resolved', work_state='done', recovered_cents=9000,
+                          recovered_date='2026-03-31', auto_note='Paid in EMA: posted 2026-03-31' WHERE finding_id='F1'""")
+    store.conn.commit()
+    run(store)
+    assert dash(store)["money"]["returned_cents"] == 9000
+    s = results.scoreboard(store.conn, TODAY)["since"]
+    assert (s["back_cents"], s["returned_cents"]) == (9000, 9000)
+
+
+def test_a_payment_made_before_the_flag_and_posted_after_it_still_counts(store):
+    """y-5: the 835 is dated Mar 30 (before the flag of Apr 1: never the attribution's) and EMA posted it Apr 2, the day the
+    automatic closure is dated by: the $90 that came back counts, once, on the closure's day."""
+    denial(store, 1)
+    paid(store, 1, on="2026-03-30")
+    store.conn.execute("""UPDATE findings SET status='resolved', work_state='done', recovered_cents=9000,
+                          recovered_date='2026-04-02', auto_note='Paid in EMA: posted 2026-04-02' WHERE finding_id='F1'""")
+    store.conn.commit()
+    run(store)
+    s = results.scoreboard(store.conn, TODAY)["since"]
+    assert (s["back_cents"], s["returned_cents"]) == (9000, 0)
+    assert weeks_of(results.scoreboard(store.conn, TODAY))["2026-03-30"]["back_cents"] == 9000
+
+
+def test_a_persons_paid_after_the_flag_is_the_attributions_to_count(store):
+    """y-5: a person's Paid dated after the flag is the attribution's (its mark rule), never counted a second time here."""
+    denial(store, 1)
+    store.conn.execute("""UPDATE findings SET status='resolved', work_state='done', recovered_cents=9000, recovered_date='2026-04-15'
+                          WHERE finding_id='F1'""")
+    store.conn.commit()
+    run(store)
+    s = results.scoreboard(store.conn, TODAY)["since"]
+    assert s["back_cents"] == s["returned_cents"] == dash(store)["money"]["returned_cents"] == 9000
+
+
+def test_results_shows_one_lost_to_deadlines_and_one_given_up(store):
+    """y-6: the tiles' Lost to deadlines and Given up are the scoreboard's own, since Jan 1, 2026: the same figures as the
+    Since line, opening the same lists (an item that closed in March before the first run, a write-off of Dec 20, 2025 that
+    is outside the scoreboard), and the self-check's reading is only a cross-check beside them."""
+    denial(store, 1, work_state="expired", appeal_deadline="2026-03-05", closes_on="2026-03-12")
+    denial(store, 2, written_off_cents=4000, written_off_on="2025-12-20", written_off_when="at_posting", service_date="2025-11-03")
+    denial(store, 3, written_off_cents=2500, written_off_on="2026-05-20", written_off_when="at_posting", service_date="2026-02-02")
+    run(store, today="2026-06-05")
+    results._set_meta(store.conn, "selfcheck:given_up", {"cents": 6500, "n": 2, "ids": [["F2", 4000], ["F3", 2500]]})
+    store.conn.commit()
+    sb = results.scoreboard(store.conn, TODAY)
+    assert (sb["lost_cents"], sb["counts"]["lost"]) == (sb["since"]["lost_cents"], sb["since"]["lost_n"]) == (9000, 1)
+    assert (sb["given_up_cents"], sb["counts"]["given_up"]) == (sb["since"]["given_up_cents"], sb["since"]["given_up_n"]) == (2500, 1)
+    assert sb["keys"] == {"lost": "lost:since", "given_up": "given_up:since"} and sb["given_up_source"] == "results"
+    assert sb["given_up_check"]["cents"] == 6500
+    assert sb["basis"]["lost"].startswith("Since Jan 1, 2026.") and sb["basis"]["given_up"].startswith("Since Jan 1, 2026.")
+    # the weekly email names each figure once: the year's lines, never the registry's beside them
+    lines = results.email_lines(store.conn, TODAY)
+    assert sum("lost to deadlines" in x.lower() for x in lines) == 1 and sum("given up" in x.lower() for x in lines) == 1
+
+
+def test_a_week_given_up_from_the_self_check_opens_a_list_that_adds_up_to_it(store):
+    """y-8: when the self-check stores the items it counted (with its own week by week stock), each week's Given up is
+    still what EMA wrote off in that week, adding up to the list it opens and to the Since line."""
+    denial(store, 1, written_off_cents=4000, written_off_on="2026-03-03", written_off_when="at_posting", service_date="2026-02-02")
+    results._set_meta(store.conn, "selfcheck:given_up", {"cents": 4000, "n": 1, "ids": [["F1", 4000]],
+                                                         "weeks": [{"week": "2026-03-02", "cents": 4000}, {"week": "2026-03-09", "cents": 4000}]})
+    store.conn.commit()
+    sb = results.scoreboard(store.conn, TODAY)
+    w = weeks_of(sb)
+    for wk in ("2026-03-02", "2026-03-09"):
+        got = results.list_entries(store.conn, f"given_up:week:{wk}", TODAY)
+        assert w[wk]["given_up_cents"] == sum(c for _f, c in got), (wk, w[wk]["given_up_cents"], got)
+    assert sum(x["given_up_cents"] for x in sb["weeks"]) == sb["since"]["given_up_cents"] == 4000
+
+
+def test_a_settled_week_nobody_ran_in_freezes_at_the_next_run_and_never_says_still_moving(store):
+    """y-9: on the serverless site a run comes only on a press. A quiet week after the first run (nothing dated in it, no
+    run in it) says it freezes at the next run once it should have settled, and the next run freezes it."""
+    denial(store, 1)
+    run(store, today="2026-04-06")
+    w = weeks_of(results.scoreboard(store.conn, TODAY))["2026-04-20"]
+    assert w.get("settled") and not w.get("frozen") and not w["from_files"], w
+    assert not weeks_of(results.scoreboard(store.conn, TODAY))["2026-06-29"].get("settled")
+    run(store, today=TODAY)
+    w = weeks_of(results.scoreboard(store.conn, TODAY))["2026-04-20"]
+    assert w.get("frozen") and not w.get("settled"), w
+
+
+def test_the_worked_list_shows_each_items_dollars(store):
+    """y-10: the Items worked list (and its CSV) shows each item's dollars short, never $0.00 for every item."""
+    denial(store, 1, work_days=json.dumps(["2026-03-02"]))
+    rows = results.list_rows(store.conn, "worked:since", today=TODAY, per=50)
+    assert rows["total"] == 1 and rows["items"][0]["cents"] == 9000, rows["items"][0].get("cents")
+    text = results.list_csv(store.conn, "worked:since", today=TODAY)
+    assert ",90.00," in text
+
+
+@pytest.mark.parametrize("kind", ["file", "compact"])
+def test_a_follow_up_date_counts_on_the_day_it_was_set_not_on_every_ar_pull(tmp_path, monkeypatch, kind):
+    """y-3: a follow-up date already on the first A/R of all (its own day unknown) adds no day through a second pull with
+    nothing changed; the date changed on the third pull counts that pull's day once, and a fourth pull with nothing new
+    adds nothing. Worked stays the least that was done, never one day per pull."""
+    from remitwatch import ema_ledger as el
+    from remitwatch.store import Store
+    from tests import test_ema_wiring as W
+    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
+    if kind == "file":
+        s = W._new_store(str(tmp_path / "store.sqlite"))
+    else:
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_EMA_REPORTS", "all")
+        s = Store(":memory:", compact=True)
+        W.er.ensure_schema(s.conn)
+        s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (W.SALT_HEX,))
+        s.conn.commit()
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+
+    def ar(on, follow):
+        return [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=150, current=150, aging=on, svc=W.SVC,
+                         follow=follow)]
+
+    def pull(n, on, follow, today):
+        W.load(s, lg, tmp_path, [W.charge(F.link_no(90 + n), cpt="99212", patient=3, svc=D(2026, 3, 20 + n), posted=on,
+                                          status="Payment Pending")], ar(on, follow))
+        W.run(s, today=today)
+        f = W.one(s, "signal = 'DENIED_AUTH'")
+        return json.loads(f["work_days"] or "[]")
+    try:
+        W.remit(s, trace=F.check_no(1), paid_on="2026-03-28",
+                claims=[{"pcn": F.claim_id(1), "lines": [(W.S, "99213", 150, 0, [("CO", "197", 150)])]}])
+        W.load(s, lg, tmp_path, [W.charge(F.link_no(1)), W.pay(F.link_no(1), F.check_no(1), 0)], ar(D(2026, 4, 28), D(2026, 5, 30)))
+        W.run(s, today="2026-05-03")
+        assert json.loads(W.one(s, "signal = 'DENIED_AUTH'")["work_days"] or "[]") == []
+        assert pull(1, D(2026, 5, 12), D(2026, 5, 30), "2026-05-15") == []
+        assert pull(2, D(2026, 5, 26), D(2026, 6, 15), "2026-05-28") == ["2026-05-26"]
+        assert pull(3, D(2026, 6, 9), D(2026, 6, 15), "2026-06-10") == ["2026-05-26"]
+        w = weeks_of(results.scoreboard(s.conn, "2026-06-10"))
+        assert [k for k, v in w.items() if v["worked_n"]] == ["2026-05-25"]
+    finally:
+        lg.close()
+        s.close()

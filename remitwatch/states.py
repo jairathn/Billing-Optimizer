@@ -1496,8 +1496,20 @@ def _evidence(fx: dict) -> list[dict]:
             fkey = (a.get("item_key"), a.get("follow_up"))
             if fkey not in seen_follow:
                 seen_follow.add(fkey)
+                # the day a person set it, for the scoreboard's Worked (work_days), never the newest pull's own day (which
+                # moves with every pull while the date stays set): the A/R the line's history saw the date change on (its
+                # newest worked mark, when that mark is a follow-up), else the line's first A/R when nothing changed on the
+                # line since it came (the date came with the line), unless that was the first A/R of all (its own day is
+                # unknown). Any other line gives no day: an earlier run kept the day it saw (detect.merge_work_days)
+                how = str(a.get("hist_worked_how") or "").split(",")
+                if a.get("hist_worked_on") and "follow_up" in how:
+                    set_on = a.get("hist_worked_on")
+                elif a.get("hist_first_seen") and not a.get("hist_worked_on") and not (first_ar and hist_first <= first_ar):
+                    set_on = hist_first
+                else:
+                    set_on = None
                 out.append({"date": a.get("as_of"), "kind": "follow_up", "source": "ar", "dated_by": "first_seen", "confirmed": False,
-                            "follow_up": str(a["follow_up"])[:10],
+                            "set_on": set_on, "follow_up": str(a["follow_up"])[:10],
                             "text": f"EMA follow-up date set for {day(a['follow_up'])} (first on the A/R of {day(a.get('as_of'))})"})
     # the payer received a corrected or new claim for the same services after this item's remittance
     for x in fx["r835"]["rows"]:
@@ -1548,14 +1560,15 @@ def work_days(ev: list[dict]) -> list[str]:
     the 837s). Work already on the first report EMA sent has no day of its own (dated_by 'first_report') and a fax that did
     not go out is no work: neither gives a day. The detection run keeps these days on the item from every run (detect's
     work_days column), because the A/R holds only a line's newest note: the scoreboard counts the items worked week by
-    week from them (results.year_figures)."""
+    week from them (results.year_figures). A follow-up date counts on the day it was set ('set_on'), never on the day of
+    each A/R pull that still shows it."""
     out = set()
     for e in ev:
         if e.get("kind") not in WORKED_KINDS or e.get("dated_by") == "first_report":
             continue
         if e.get("kind") == "fax" and not e.get("confirmed"):
             continue
-        d = str(e.get("date") or "")[:10]
+        d = str((e.get("set_on") if e.get("kind") == "follow_up" else e.get("date")) or "")[:10]
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
             out.add(d)
     return sorted(out)

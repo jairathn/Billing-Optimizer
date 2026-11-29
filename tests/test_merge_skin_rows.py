@@ -215,7 +215,10 @@ def test_the_policys_items_are_in_no_count_and_the_ordinary_ones_in_each_once_by
     assert tags(results_list(site, "given_up:past")) == ["O_d", "O_d2"]
     sb = site.c.get("/api/results/scoreboard").json()
     assert (sb["at_risk_cents"], sb["given_up_cents"]) == (700, 3100), (sb["at_risk_cents"], sb["given_up_cents"])
-    assert (sb["counts"]["lost"], sb["lost_cents"]) == (1, 800), (sb["counts"], sb["lost_cents"])
+    # lost to deadlines is the scoreboard's own since Jan 1, 2026 (review y-6): O_d's window closed with its whole line
+    # written off by EMA, counted once as given up above and never as lost too; the policy's items in neither
+    assert (sb["counts"]["lost"], sb["lost_cents"]) == (0, 0), (sb["counts"], sb["lost_cents"])
+    assert not results_list(site, "lost:since") and "O_d" in tags(results_list(site, "given_up:since"))
     assert (sb["skin_policy"]["n"], sb["skin_policy"]["recoverable_cents"]) == (4, 70000)
     # this week on Today's strip is Results' this_week row (review uiv-m-2), the policy's money in neither
     row = next(x for x in sb["weeks"] if x["week"] == sb["this_week"])

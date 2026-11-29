@@ -49,6 +49,36 @@ Branch wip/scoreboard-year, worktree scratchpad/tk/wt/scoreboard-year, from main
 - [x] node checks, test_docs with the private words (41 pass)
 - [x] full suite once in python3 on d68f544: 5649 passed, 29 skipped, 1 xfailed (31 min)
 
+## Review fix round (review of 46efe57, findings y-1 to y-10)
+
+Every finding was checked against 46efe57 with the reviewer's probes (22 probe cases, all failing on 46efe57, both store
+kinds) and by reading the code paths: all ten verified.
+
+- [x] y-1 (high) Lost: a person's decision made after the last window closed (let go, Lost, Sent, Done, a hide rule) never
+      takes the loss back out of its week, as results._lost keeps it; the first deciding status counts (a Started is no
+      decision); an owner-approved policy's item never lost. YEAR_BASIS, OPERATIONS, the builder's test flipped.
+- [x] y-2 (high) Lost is bounded per item: lost + written off (any day, before Jan 1 too) + money back never exceed the
+      most the item was ever short (results_items.flagged_cents kept as year_parts lost_sizes, evidence second_role
+      size_before_cents, shortfall now); a remainder after a part payment is lost at what was left.
+- [x] y-3 (high) Worked: a follow-up date counts on the day it was set (states._evidence set_on: the A/R history's worked
+      mark when it is a follow-up change, else the line's first A/R when nothing changed since, never the first A/R of
+      all), never once per A/R pull.
+- [x] y-4 (high) Lost reads the registry's scope (REGISTER_CATEGORIES, REGISTER_SIGNALS): fees and refunds too.
+- [x] y-5 (medium) Money back: a closing payment the attribution counted near (SAME_PAYMENT_DAYS) on its group or line is
+      that payment; an automatic closure it counted nothing near counts on its day whichever side of the flag; a person's
+      Paid after the flag is the attribution's.
+- [x] y-6 (medium) One definition: the scoreboard's lost_cents and given_up_cents (tiles, Needs you, Today's board,
+      email) are the year's since Jan 1, 2026, opening lost:since and given_up:since (out['keys']); the self-check's
+      reading is a cross-check only; the email's registry line is gone; given_up_figure removed.
+- [x] y-8 (low) the self-check's week stock no longer overwrites a week's Given up (part of y-6).
+- [x] y-9 (low) quiet weeks after the first run get snapshot rows (the next run freezes them); a settled week no run has
+      frozen says "freezes at the next run".
+- [x] y-10 (low) the Items worked list and CSV show each item's dollars short.
+- [ ] y-7 (low) the phone layout of the week table: waits (see the report).
+- Tests: tests/test_scoreboard_year.py (13 new, one flipped, one sharpened), tests/test_one_definition.py (3 new),
+  expectations moved to the one definition in tests/test_results.py (2), tests/test_merge_skin_rows.py (1),
+  tests/test_ui_pages.py (1).
+
 ## Next command
 
 Done on the branch. Not merged or deployed: an integrator merges wip/scoreboard-year, runs the four environments on the

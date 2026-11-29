@@ -96,17 +96,20 @@ SINCE_LABEL = "Since Jan 1, 2026"
 # what each of the scoreboard's columns counts, the words on hover and in the docs (year_figures is the one rule)
 YEAR_BASIS = {
     "worked": ("Items a person worked that week, each once: a status a person set or work recorded in RemitWatch, a fax that "
-               "went out, and the work and decisions EMA shows with a date (claim actions, A/R billing notes, follow-up dates, "
-               "a bill sent again). EMA's A/R keeps only the newest note of a line, so work between two pulls can be missed: "
-               "this is the least that was done, never more."),
+               "went out, and the work and decisions EMA shows with a date (claim actions, A/R billing notes, a follow-up date "
+               "on the day it was set, a bill sent again). EMA's A/R keeps only the newest note of a line, so work between two "
+               "pulls can be missed: this is the least that was done, never more."),
     "back": ("Money paid on denied or short-paid lines after the denial or short payment: what came after RemitWatch flagged "
-             "the item (the money returned at the top of Results) and the payment that closed an item on or before the day "
-             "RemitWatch flagged it. Each payment counts in one week only."),
+             "the item (the money returned at the top of Results) and the payment that closed an item that RemitWatch's "
+             "money after the flag does not hold (paid before the flag, or paid before it and posted after it). Each payment "
+             "counts in one week only, never twice."),
     "returned": ("The part of it that came after RemitWatch flagged the item: the money returned at the top of Results, the "
                  "return on RemitWatch, which never counts money paid before RemitWatch flagged an item."),
-    "lost": ("Items whose last window to appeal or correct closed that week with the money still owed and nobody's decision, at "
-             "their dollars short, each line once, less what EMA wrote off on the same item (counted as given up) and what "
-             "came back on it. An item a person let go or an owner-approved policy accepted is never lost."),
+    "lost": ("Items whose last window to appeal or correct closed that week with the money still owed and no person's decision "
+             "made before it closed (denied and short-paid lines, payment fees and refunds), at their dollars short, each line "
+             "once, never more than the item was ever short less what EMA wrote off on it (counted as given up) and what came "
+             "back on it. An item a person let go, sent or marked done before its window closed, or that an owner-approved "
+             "policy accepts, is never lost; a decision made after the window closed does not take the loss back."),
     "given_up": ("What EMA wrote off that week at posting on items no person decided and no owner-approved policy covers "
                  "(service from 2025 on)."),
 }
@@ -2395,8 +2398,9 @@ def live_figures(conn: sqlite3.Connection, today: Any = None) -> dict:
 
 def _given_up_selfcheck(conn: sqlite3.Connection, today: str) -> dict | None:
     """The self-check's own figure for money given up without a decision, when the run stores it (unit G), named as its
-    own; with the items it counted ('ids': [[finding id, cents], ...]) when it stores them (then it is the figure shown,
-    see given_up_figure), and its week by week."""
+    own: every write-off standing now, whenever it was made; with the items it counted ('ids': [[finding id, cents], ...])
+    when it stores them (the 'given_up' list then opens exactly those), and its week by week. The scoreboard shows it as
+    a cross-check beside its own figure (year_figures, since Jan 1, 2026), never as a second figure of the same name."""
     g = _meta(conn, "selfcheck:given_up", None)
     if not (isinstance(g, dict) and g.get("cents") is not None):
         return None
@@ -2498,9 +2502,9 @@ def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict) -> dict:
     """What the run's attribution and registry give the scoreboard's weeks, kept in the figures so both hosts read it
     without the lists: the money after RemitWatch flagged an item, week by week and item by item ('returned'), the losses
     the registry counted ('lost'), every item and line the registry counted lost ('lost_items', 'lost_lines': never
-    counted again), and the days money was counted on each item's attribution group and on every item of the same line
-    ('paid_days', _line_mates: a payment that closed an item and that the attribution counted on the same day after an
-    earlier flag is that same payment)."""
+    counted again) with the dollars each was short at its first flag ('lost_sizes'), and the days money was counted on
+    each item's attribution group and on every item of the same line ('paid_days', _line_mates: a payment that closed an
+    item near a day the attribution counted money on its group or line is that same payment)."""
     start = week_of(SCOREBOARD_FROM)
     parts: dict = {"returned": {}, "lost": {}}
     for k, v in lists.items():
@@ -2514,7 +2518,12 @@ def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict) -> dict:
         for m in set(det.get("members") or []) | {fid}:
             days[m] |= {x for x in got if x}
     lines = sorted(_counted_lost(conn)) if _table(conn, "results_items") else []
-    return dict(parts, lost_items=sorted({f for f, _c in lists.get("lost") or []}), lost_lines=lines,
+    lost_items = sorted({f for f, _c in lists.get("lost") or []})
+    # the most each lost item was short when it was first flagged (the registry's dollars): a loss is never cut below what
+    # was left once a part payment came, nor counted beside a write-off for more than the item was ever short
+    sizes = {fid: int(c) for fid, c in _in_rows(conn, "SELECT finding_id, flagged_cents FROM results_items WHERE finding_id IN ({ids})",
+                                                lost_items) if c is not None} if lost_items and _table(conn, "results_items") else {}
+    return dict(parts, lost_items=lost_items, lost_lines=lines, lost_sizes=sizes,
                 paid_days={k: sorted(v) for k, v in _line_mates(conn, days).items() if v})
 
 
@@ -2649,19 +2658,29 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
     # the run's days, given again to the items on the same lines as read now (an item raised after the run's figures)
     paid_days = _line_mates(conn, paid_days) if flag_known else paid_days
     if {"recovered_cents", "recovered_date", "first_seen"} <= fc:
-        for fid, cents, paid_on, first in conn.execute(
-                f"""SELECT finding_id, recovered_cents, recovered_date, first_seen FROM findings WHERE status='resolved'
+        auto_col = "auto_note" if "auto_note" in fc else "NULL"
+        near_days: dict[str, list] = {}
+        for fid, cents, paid_on, first, auto in conn.execute(
+                f"""SELECT finding_id, recovered_cents, recovered_date, first_seen, {auto_col} FROM findings WHERE status='resolved'
                     AND COALESCE(stale,0)=0 AND COALESCE(recovered_cents,0) > 0 AND category IN ({money})
                     AND recovered_date >= ?""", (lo,)):
             s = day_of(paid_on)
             if not s:
                 continue
             if flag_known:
-                # after the flag the attribution's money above is what counts: here only the payment that closed the item on
-                # or before the day RemitWatch flagged it, never one the attribution counted on the same day on its group or
-                # on another item of its line
+                # whether the attribution counted this payment, asked of the attribution itself: a payment it counted on the
+                # item's group or on another item of its line near the closure's day (SAME_PAYMENT_DAYS, the rule for one
+                # payment posted twice) is that payment, whichever side of the flag either date falls (EMA's posting day and
+                # the 835's own date can straddle it). An automatic closure it counted nothing near is money back on its day,
+                # before the flag or after it (money the payer paid before the flag that EMA posted after it is never the
+                # attribution's). A person's Paid after the flag is the attribution's to count (its mark rule).
+                if fid not in near_days:
+                    near_days[fid] = [x for x in (_d(v) for v in paid_days.get(fid) or ()) if x]
+                paid = date.fromisoformat(s)
+                if any(abs((x - paid).days) <= SAME_PAYMENT_DAYS for x in near_days[fid]):
+                    continue
                 flag = _d(first)
-                if (flag and s > flag.isoformat()) or s in (paid_days.get(fid) or ()):
+                if flag and s > flag.isoformat() and not auto:
                     continue
             weeks[day_of.week(s)]["back"][fid] = weeks[day_of.week(s)]["back"].get(fid, 0) + int(cents)
     # -------------------------------------------------------------------------------------------------- given up
@@ -2694,8 +2713,11 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         if rest > 0:
             weeks[w]["extra"]["lost"] += rest
     if "work_state" in fc:
-        # every other item now expired: its last window closed with the money still owed and nobody's decision (a person's
-        # let go or an owner-approved policy makes an item accepted, never expired; a person's Sent keeps it waiting)
+        # every other item whose last window closed with the money still owed and no person's decision made before it closed:
+        # one still expired with nobody's decision, and one a person decided (let go, marked Lost, Sent, Done; a hide rule)
+        # only after its last window had closed, whose loss came at the deadline, as results._lost keeps it for an item a
+        # run saw expire in Work now (a person's decision made later never takes a loss back out of its week). An owner-
+        # approved policy's item is accepted, never lost; the skin substitute policy's money is counted apart.
         taken = set((parts or {}).get("lost_lines") or [])
         if counted and "line_key" in fc:
             taken |= {r[0] for r in _in_rows(conn, "SELECT line_key FROM findings WHERE line_key IS NOT NULL AND finding_id IN ({ids})",
@@ -2708,10 +2730,41 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         op = "COALESCE(f.owner_policy, '')" if "owner_policy" in fc else "''"
         ev = "f.evidence" if "evidence" in fc else "NULL"
         lk_col = "f.line_key" if "line_key" in fc else "NULL"
-        rows = conn.execute(f"""SELECT f.finding_id, f.signal, f.shortfall_cents, {last}, {lk_col}, {ev} FROM findings f
-                                WHERE f.category IN ({money}) AND COALESCE(f.stale,0)=0 AND f.work_state='expired'
-                                  AND f.status IN ('open','in_progress') AND {op} <> '{SKIN_POLICY}'""").fetchall()
-        for fid, sig, short, day, lk, evid in sorted(rows, key=lambda r: (str(r[3] or ""), r[0])):
+        sr = "COALESCE(f.state_rule, '')" if "state_rule" in fc else "''"
+        # the registry's own scope (results._lost counts a payment fee, a refund and a clinician's rate gap that expired too):
+        # one scope for the column, whichever run saw the item first
+        scope = ",".join(f"'{c}'" for c in REGISTER_CATEGORIES)
+        sigs = ",".join(f"'{c}'" for c in REGISTER_SIGNALS)
+        rows = conn.execute(f"""SELECT f.finding_id, f.signal, f.shortfall_cents, {last}, {lk_col}, {ev}, f.work_state, f.status
+                                FROM findings f WHERE (f.category IN ({scope}) OR f.signal IN ({sigs})) AND COALESCE(f.stale,0)=0
+                                  AND {op} <> '{SKIN_POLICY}'
+                                  AND ((f.work_state='expired' AND f.status IN ('open','in_progress'))
+                                       OR f.status IN ('dismissed','lost','appealed')
+                                       OR (f.status='resolved' AND {sr}='person_done'))""").fetchall()
+        # the first day a person decided each item (a status that decides it, or a hide rule), on the practice's calendar: a
+        # Started is no decision, so one Started in time and let go after the window closed stays lost
+        decided: dict[str, str] = {}
+        late = [r[0] for r in rows if not (r[6] == "expired" and r[7] in ("open", "in_progress"))]
+        if late and _table(conn, "finding_events"):
+            for fid, at in _in_rows(conn, "SELECT finding_id, MIN(at) FROM finding_events WHERE kind IN ('manual','hidden') "
+                                          "AND to_status IN ('dismissed','lost','appealed','resolved') AND finding_id IN ({ids}) "
+                                          "GROUP BY finding_id", late):
+                x = _d(at)
+                if x:
+                    decided[fid] = x.isoformat()
+        keep: list[tuple] = []
+        for r in rows:
+            fid, sig, day, ws, st = r[0], r[1], str(r[3] or "")[:10], r[6], r[7]
+            if ws == "expired" and st in ("open", "in_progress"):
+                keep.append((r, None))
+            elif ws == "accepted" and st not in ("dismissed", "lost"):
+                continue                # an owner-approved policy accepts it (a person's let go is accepted too, and decided)
+            elif fid in decided and sig in WINDOWED_SIGNALS:
+                keep.append((r, decided[fid]))      # its claims whose windows had closed before the decision
+            elif fid in decided and day and day < t and decided[fid] > day:
+                keep.append((r, decided[fid]))
+        for r, before in sorted(keep, key=lambda x: (str(x[0][3] or ""), x[0][0])):
+            fid, sig, short, day, lk, evid = r[:6]
             if fid in counted:
                 continue
             if sig in WINDOWED_SIGNALS:
@@ -2720,10 +2773,14 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
                     # a routine-rate review stands for claims: each lost in the week its own window closed, each line once
                     for k, due, cents in got:
                         s = day_of(due)
+                        if before and not (due and str(due)[:10] < before and str(due)[:10] < t):
+                            continue
                         if s and cents > 0 and not (k and k in taken):
                             losses[fid].append([s, int(cents)])
                             if k:
                                 taken.add(k)
+                    continue
+                if before and not (day and str(day)[:10] < before):
                     continue
             s = day_of(day)
             if not s or int(short or 0) <= 0 or (lk and lk in taken):
@@ -2731,10 +2788,28 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
             losses[fid].append([s, int(short)])
             if lk:
                 taken.add(lk)
+    # every dollar once on an item: what it lost, what EMA wrote off on it (on any day, before Jan 1 too: given up, never
+    # lost again) and what came back on it never add up to more than the most it was ever short (the registry's dollars at
+    # its first flag, its dollars before a part payment detection took off, its dollars short now). A loss detection already
+    # sized at what was left after a part payment is not cut again; the cut comes off the earliest losses first
+    size_of: dict[str, int] = {}
+    wo_of: dict[str, int] = {}
+    if losses:
+        wo_col = "written_off_cents" if "written_off_cents" in fc else "0"
+        ev_col = "evidence" if "evidence" in fc else "NULL"
+        for fid, short, wo, raw in _in_rows(conn, f"SELECT finding_id, shortfall_cents, {wo_col}, {ev_col} FROM findings "
+                                                  "WHERE finding_id IN ({ids})", sorted(losses)):
+            pre = _json(_json(raw).get("second_role")).get("size_before_cents") if raw else None
+            size_of[fid] = max(int(short or 0), int(pre) if isinstance(pre, (int, float)) else 0)
+            wo_of[fid] = max(int(wo or 0), 0)
+        for fid, flagged in ((parts or {}).get("lost_sizes") or {}).items():
+            if fid in losses and isinstance(flagged, (int, float)):
+                size_of[fid] = max(size_of.get(fid, 0), int(flagged))
     for fid, rows in losses.items():
-        # what EMA wrote off on the same item (given up) and what came back on it are never lost as well: the loss is what is
-        # left, taken off its earliest losses first
-        cut = gu_of.get(fid, 0) + back_of.get(fid, 0)
+        total = sum(c for _day, c in rows)
+        size = max(size_of.get(fid, 0), total)      # never less than its own losses (a review's claims, each lost once)
+        allowed = max(0, size - max(wo_of.get(fid, 0), gu_of.get(fid, 0)) - back_of.get(fid, 0))
+        cut = max(0, total - allowed)
         for day, cents in sorted(rows):
             take = min(cut, cents)
             cut -= take
@@ -2896,7 +2971,13 @@ def snapshot(conn: sqlite3.Connection, payload: dict, live: dict, today: Any = N
     # a settled week with money or losses that has no row yet (before the first run, or a week no run fell in) is frozen
     # the first time a run sees it, without the moment-figures nobody measured then
     have = {r[0] for r in conn.execute("SELECT week FROM results_snapshots")}
-    for w in sorted((set(money_week) | set(lost_week) | year_weeks) - have):
+    # every week from the first run's week on gets its row, a quiet one too (nothing dated in it, no run in it: on the
+    # serverless site a run comes only on a press), so each settled week is frozen by the next run, never "still moving"
+    quiet, w = set(), run_week
+    while w and w < wk:
+        quiet.add(w)
+        w = _add(w, 7)
+    for w in sorted((set(money_week) | set(lost_week) | year_weeks | quiet) - have):
         if w and w < wk:
             conn.execute("INSERT OR IGNORE INTO results_snapshots (week, at, final, version, data) VALUES (?,?,0,?,?)",
                          (w, _now(), VERSION, json.dumps({"point": None}, separators=(",", ":"))))
@@ -3161,7 +3242,8 @@ FROZEN_RE = re.compile(r"(returned|lost):week:(\d{4}-\d{2}-\d{2})")
 
 def list_entries(conn: sqlite3.Connection, key: str, today: Any = None, lists: dict | None = None) -> list[list]:
     """The items behind one figure: [[finding id, cents], ...] in the order shown. Live keys are counted on the findings
-    table now (given up: the self-check's own items when its figure is the one shown); a frozen week's figure opens the
+    table now ('given_up', every write-off standing now: the self-check's own items when it stores them); the scoreboard's
+    columns from Jan 1, 2026 ('<column>:since', '<column>:week:<week>') are year_figures'; a frozen week's figure opens the
     list frozen with it ('returned:week_now:<week>' opens that week's money as read today); every other key is the run's
     own list, from the same run as the figure."""
     t = _today(today)
@@ -3211,6 +3293,8 @@ def list_rows(conn: sqlite3.Connection, key: str, *, today: Any = None, page: in
     t = _today(today)
     stored = _meta(conn, LISTS_KEY, {}) or {}
     entries = list_entries(conn, key, t, stored)
+    # an item worked counts once, with no dollars of its own in the figure: its list shows each item's dollars short
+    worked = key.startswith("worked:") and bool(YEAR_KEY_RE.fullmatch(key))
     total = len(entries)
     per = max(1, min(int(per or 50), 500))
     page = max(0, int(page or 0))
@@ -3243,6 +3327,8 @@ def list_rows(conn: sqlite3.Connection, key: str, *, today: Any = None, page: in
                    state_basis=((f or {}).get("state_basis") or "")[:200], first_flagged=d.get("F") or g.get("first_flagged"),
                    shortfall_cents=(f or {}).get("shortfall_cents", g.get("flagged_cents")),
                    expected_value_cents=(f or {}).get("expected_value_cents"), recovery_basis=(f or {}).get("recovery_basis"))
+        if worked:
+            row["cents"] = int(row.get("shortfall_cents") or 0)
         if d:
             row.update(a=d.get("a"), b=d.get("b"), c=d.get("c"), returned=d.get("returned"), taken_back=d.get("taken_back"),
                        events=d.get("events") or [], members=d.get("members") or [])
@@ -3298,46 +3384,36 @@ def _csv_safe(v: Any) -> Any:
 
 
 # -------------------------------------------------------------------------------------------------------- scoreboard
-def given_up_figure(conn: sqlite3.Connection, live: dict) -> dict:
-    """The one figure 'money given up without a decision' shows, and the list it opens, from one source. The self-check's
-    (unit G) when it stores the items it counted (selfcheck:given_up 'ids'), so its figure opens exactly those; otherwise
-    the one worked out here, with the self-check's own figure beside it as a cross-check that opens nothing."""
-    g = live.get("given_up_selfcheck")
-    if g and g.get("ids") is not None:
-        ids = g["ids"]
-        cents = sum(c for _f, c in ids) if all(c for _f, c in ids) and ids else int(g.get("cents") or 0)
-        return {"cents": cents, "n": len(ids), "source": "selfcheck", "at": g.get("at"),
-                "basis": ("From the self-check: dollars EMA wrote off at posting on service from 2025 on, on items no person let "
-                          "go and no owner-approved policy accepts."), "weeks": g.get("weeks") or []}
-    own = dict(live.get("given_up") or {"n": 0, "cents": 0})
-    out = {"cents": own.get("cents"), "n": own.get("n"), "source": "results", "basis": own.get("basis"), "weeks": None}
-    if g:
-        out["check"] = {"cents": g.get("cents"), "n": g.get("n"), "at": g.get("at"), "source": "selfcheck"}
-    return out
-
-
 def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
     """Today's money scoreboard: recovered (the top line, to date), lost to deadlines, at risk in the next 14 days and given
-    up without a decision, week by week. Recovered and lost come from the run's figures; at risk and given up are counted
-    now on the findings table (given up: one source, see given_up_figure). A figure the run has not worked out yet is None
-    (the page shows a dash). A frozen week shows what was frozen and opens the list frozen with it; where money moved in
-    that week since, the reading of today is given beside it (now_cents, opening its own list)."""
+    up without a decision, week by week. Recovered comes from the run's figures (None before the first run: the page shows
+    a dash); lost to deadlines and given up are the year's (year_figures: since Jan 1, 2026, the totals the Since line
+    shows and the week rows add up to, each opening its list, 'keys'); at risk is counted now on the findings table. A
+    frozen week shows what was frozen and opens the list frozen with it; where money moved in that week since, the reading
+    of today is given beside it (now_cents, opening its own list)."""
     t = _today(today)
     d = dashboard(conn)
     live = live_figures(conn, t)
-    gu = given_up_figure(conn, live)
-    out = {"recovered_cents": d["money"]["returned_cents"] if d else None, "lost_cents": d["lost"]["cents"] if d else None,
-           "at_risk_cents": live["at_risk"]["cents"], "given_up_cents": gu.get("cents"), "as_of": (d or {}).get("at"),
-           "today": t, "counts": {"recovered": d["money"]["items"] if d else None, "lost": d["lost"]["n"] if d else None,
-                                  "at_risk": live["at_risk"]["n"], "given_up": gu.get("n")},
+    # every week from the week holding Jan 1, 2026 on (the owner's decision of 29 Nov 2026), as read today (year_figures):
+    # the scoreboard's lost to deadlines and given up without a decision, on every tile, week and list, are the year's own
+    # (one definition of each: tests/test_one_definition.py); a frozen week keeps what it froze
+    yr = year_figures(conn, t, d=d)
+    since = year_summary(year_since(yr))
+    out = {"recovered_cents": d["money"]["returned_cents"] if d else None, "lost_cents": since["lost_cents"],
+           "at_risk_cents": live["at_risk"]["cents"], "given_up_cents": since["given_up_cents"], "as_of": (d or {}).get("at"),
+           "today": t, "counts": {"recovered": d["money"]["items"] if d else None, "lost": since["lost_n"],
+                                  "at_risk": live["at_risk"]["n"], "given_up": since["given_up_n"]},
            "basis": {"recovered": "Money paid on items after RemitWatch first flagged them, plus money it found (some may have come back anyway: see Results).",
-                     "lost": "Items that expired while they were in Work now, with their dollars.",
+                     "lost": f"{SINCE_LABEL}. {YEAR_BASIS['lost']}",
                      "at_risk": f"Work now items whose filing date is in the next {AT_RISK_DAYS} days (a routine-rate review: "
                                 "its claims still inside their windows).",
-                     "given_up": (gu.get("basis") or "Dollars written off with no person's decision and no owner-approved policy.")},
-           "given_up_source": gu.get("source")}
-    if gu.get("check"):
-        out["given_up_check"] = gu["check"]
+                     "given_up": f"{SINCE_LABEL}. {YEAR_BASIS['given_up']}"},
+           "given_up_source": "results", "keys": {"lost": "lost:since", "given_up": "given_up:since"}}
+    # the self-check's own reading of money given up (every write-off standing now, whenever it was made), beside the figure
+    # as a cross-check that opens nothing: never a second figure under the same name
+    g = live.get("given_up_selfcheck")
+    if g:
+        out["given_up_check"] = {"cents": g.get("cents"), "n": g.get("n"), "at": g.get("at"), "source": "selfcheck"}
     # the money the owner's skin substitute policy lets go, apart from every figure above (one definition: skin_policy_figure)
     out["skin_policy"] = skin_policy_figure(conn, t)
     if live["at_risk"].get("expected_n"):
@@ -3345,9 +3421,7 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
         out["counts"]["at_risk_expected"] = live["at_risk"]["expected_n"]
         out["basis"]["at_risk_expected"] = ("Each at-risk item's dollars at stake times its pattern's recovery rate (payer group, code "
                                             "and reason, from the payment archive), where the run has worked it out.")
-    # every week from the week holding Jan 1, 2026 on (the owner's decision of 29 Nov 2026), as read today (year_figures);
     # a frozen week keeps what it froze and gives today's reading beside it where it moved since
-    yr = year_figures(conn, t, d=d)
     cur = week_of(t)
     first = week_of(min(SCOREBOARD_FROM, t))
     run_week = week_of(first_run_day(conn, t))
@@ -3399,20 +3473,20 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
             moved = {k: reading[k] for k in keys if reading[k] != w[k]}
             if moved:
                 w["now"] = moved
-    if gu.get("source") == "selfcheck":
-        for r in gu.get("weeks") or []:
-            if r.get("week") and r["week"] >= first:
-                row(r["week"])["given_up_cents"] = int(r.get("cents") or 0)
+    for wk, x in weeks.items():
+        # a week measured while it went whose figures should have settled (it ended SETTLE_DAYS ago) but that no run has
+        # frozen yet (no run since: the serverless site runs on a press): the next run freezes it, and the page says so
+        if not x.get("frozen") and not x["from_files"] and (_add(wk, 6 + SETTLE_DAYS) or "9999") <= t:
+            x["settled"] = True
     w = row(cur)
     w["at_risk_cents"] = live["at_risk"]["cents"]
     # the practice's own week: money dated later (an EFT dated next Monday, a posting typed ahead) adds a later row, never
     # a later "this week" (Today's strip and Results' This week read this key, review uiv-m)
     out["this_week"] = cur
     out["weeks"] = [weeks[k] for k in sorted(weeks) if first <= k <= cur] + [weeks[k] for k in sorted(weeks) if k > cur]
-    out["given_up_weeks"] = ("as the self-check counted it each week" if gu.get("source") == "selfcheck"
-                             else "written off in that week")
+    out["given_up_weeks"] = "written off in that week"
     # the Since line: every column's total from Jan 1, 2026, as read today, each with its basis and the list behind it
-    s = year_summary(year_since(yr))
+    s = since
     out["scoreboard_from"] = SCOREBOARD_FROM
     out["since"] = dict(s, label=SINCE_LABEL, start=SCOREBOARD_FROM, first_run=first_run_day(conn, t),
                         returned_cents=s["returned_cents"] if yr["flag_known"] else None,
@@ -3810,8 +3884,9 @@ def spot_check_cases(conn: sqlite3.Connection, days: int = 90, today: Any = None
 
 # ------------------------------------------------------------------------------------------------------------- email
 def email_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
-    """A few plain lines for the weekly email: the top line with its split and qualifier, lost and at risk, and how the
-    spot checks agree."""
+    """A few plain lines for the weekly email: the top line with its split and qualifier, at risk, how the spot checks
+    agree, and the scoreboard's totals since Jan 1, 2026 (year_lines: items worked, money back, lost to deadlines, given
+    up without a decision)."""
     d = dashboard(conn)
     if not d:
         return []
@@ -3827,8 +3902,8 @@ def email_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
     elif m.get("c_cents"):
         lines.append(f"Some of this may have come back anyway; there are not enough similar items yet to say how much "
                      f"({int(a.get('n') or 0)} of the {MIN_RATE_N} needed).")
-    lines.append(f"Lost to deadlines: {usd(d['lost']['cents'])} on {d['lost']['n']} items. At risk in the next {AT_RISK_DAYS} days: "
-                 f"{usd(live['at_risk']['cents'])} on {live['at_risk']['n']} items.")
+    # lost to deadlines and given up are the scoreboard's own (year_lines, below): one definition of each in the email too
+    lines.append(f"At risk in the next {AT_RISK_DAYS} days: {usd(live['at_risk']['cents'])} on {live['at_risk']['n']} items.")
     sk = skin_policy_figure(conn, today)
     if sk["n"]:
         lines.append(f"Skin substitutes, not pursued (the owner's decision of Nov 28, 2026): {usd(sk['cents'])} on {sk['n']} items, "

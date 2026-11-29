@@ -35,3 +35,29 @@ def test_todays_strip_reads_no_second_count_of_lost_or_money_back():
     assert "windows closed, unworked" in strip
     # Results says the same words under the same figure
     assert "'windows closed, unworked'" in (STATIC / "results.js").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("mode", ["server", "serverless"])
+def test_results_tiles_lost_to_deadlines_and_given_up_are_the_scoreboards_since_jan_1(world, tmp_path, monkeypatch, mode):  # noqa: F811
+    """Review y-6: Results showed two "Lost to deadlines" (the registry since the first run on the tiles, every window
+    closed since Jan 1, 2026 on the Since line) and two "Given up". One figure each, on both hosts: the tiles' totals are
+    the Since line's, and open the same lists, whose items add up to them."""
+    site = _site(world, tmp_path, monkeypatch, mode)
+    sb = site.c.get("/api/results/scoreboard").json()
+    s = sb["since"]
+    assert (sb["lost_cents"], sb["counts"]["lost"]) == (s["lost_cents"], s["lost_n"])
+    assert (sb["given_up_cents"], sb["counts"]["given_up"]) == (s["given_up_cents"], s["given_up_n"])
+    assert sb["keys"] == {"lost": s["keys"]["lost"], "given_up": s["keys"]["given_up"]} == {"lost": "lost:since", "given_up": "given_up:since"}
+    for col in ("lost", "given_up"):
+        got = site.c.get("/api/results/list", params={"key": sb["keys"][col], "per": 500}).json()
+        assert got["total"] == sb["counts"][col] and sum(r["cents"] for r in got["items"]) == sb[f"{col}_cents"], col
+    # the weeks add up to the Since line
+    assert sum(w["lost_cents"] for w in sb["weeks"]) == s["lost_cents"]
+    assert sum(w["given_up_cents"] for w in sb["weeks"]) == s["given_up_cents"]
+
+
+def test_the_pages_open_the_scoreboards_own_lost_and_given_up_lists():
+    js = (STATIC / "results.js").read_text(encoding="utf-8")
+    assert "lost: 'lost:since'" in js and "given_up: 'given_up:since'" in js
+    tiles = js[js.index("function rsScoreHtml("):js.index("function rsLiftHtml(")]
+    assert "'lost', ''" not in tiles and "'given_up', ''" not in tiles and "expired in Work now" not in tiles

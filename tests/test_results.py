@@ -674,7 +674,9 @@ def test_the_list_csv_has_no_patient_details_unless_names_are_on_and_cannot_carr
 def test_the_scoreboard_gives_todays_four_figures_and_dashes_before_the_first_run(store):
     denial(store, 1, appeal_deadline="2026-07-10")
     sb = results.scoreboard(store.conn, TODAY)
-    assert sb["recovered_cents"] is None and sb["lost_cents"] is None and sb["at_risk_cents"] == 9000
+    # recovered needs the run's attribution (a dash before it); lost to deadlines is the scoreboard's own since Jan 1, 2026,
+    # worked out from the files before any run (the Since line's figure: one definition, review y-6)
+    assert sb["recovered_cents"] is None and sb["lost_cents"] == sb["since"]["lost_cents"] == 0 and sb["at_risk_cents"] == 9000
     paid(store, 1, on="2026-04-20")
     run(store)
     sb = results.scoreboard(store.conn, TODAY)
@@ -694,20 +696,27 @@ def test_the_given_up_figure_and_the_list_it_opens_come_from_one_source(store):
     store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('selfcheck:given_up', ?)", (json.dumps({"cents": 5000, "n": 2}),))
     store.conn.commit()
     sb = results.scoreboard(store.conn, TODAY)
-    entries = results.list_entries(store.conn, "given_up", TODAY)
+    entries = results.list_entries(store.conn, sb["keys"]["given_up"], TODAY)
     assert (sb["given_up_cents"], sb["counts"]["given_up"], sb["given_up_source"]) == (4000, 1, "results")
     assert (sb["given_up_cents"], sb["counts"]["given_up"]) == (sum(c for _f, c in entries), len(entries))
     assert sb["given_up_check"] == {"cents": 5000, "n": 2, "at": None, "source": "selfcheck"}
-    # when it stores the items it counted, its figure is the one shown and opens exactly those items, week by week its own
+    # when it stores the items it counted, the scoreboard's figure is still its own (the year's, since Jan 1, 2026: review
+    # y-6, one definition of each on every page), opening the items it counted; the self-check's reading stays the cross-
+    # check beside it, its items behind the 'given_up' list. A week never shows the self-check's stock in place of what
+    # was written off in it (review y-8): each week's figure adds up to the list it opens
     store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('selfcheck:given_up', ?)",
                        (json.dumps({"cents": 5000, "n": 2, "ids": [["F1", 4000], ["G9", 1000]],
                                     "weeks": [{"week": "2026-06-29", "cents": 5000}]}),))
     store.conn.commit()
     sb = results.scoreboard(store.conn, TODAY)
-    entries = results.list_entries(store.conn, "given_up", TODAY)
-    assert (sb["given_up_cents"], sb["counts"]["given_up"], sb["given_up_source"]) == (5000, 2, "selfcheck")
-    assert entries == [["F1", 4000], ["G9", 1000]] and "given_up_check" not in sb
-    assert next(w for w in sb["weeks"] if w["week"] == "2026-06-29")["given_up_cents"] == 5000
+    entries = results.list_entries(store.conn, sb["keys"]["given_up"], TODAY)
+    assert (sb["given_up_cents"], sb["counts"]["given_up"], sb["given_up_source"]) == (4000, 1, "results")
+    assert entries == [["F1", 4000]] and sb["given_up_check"]["cents"] == 5000
+    assert results.list_entries(store.conn, "given_up", TODAY) == [["F1", 4000], ["G9", 1000]]
+    for w in sb["weeks"]:
+        got = results.list_entries(store.conn, f"given_up:week:{w['week']}", TODAY)
+        assert w["given_up_cents"] == sum(c for _f, c in got), w
+    assert next(w for w in sb["weeks"] if w["week"] == "2026-06-29")["given_up_cents"] == 0
 
 
 def test_the_self_checks_ranking_columns_when_the_run_writes_them_show_what_at_risk_items_are_likely_worth(store):
@@ -1627,7 +1636,9 @@ def test_counts_name_their_items_frozen_weeks_say_so_and_the_open_book_adds_up(r
     assert "Hours saved: 0.7" in rs_page["hours"] and "rs-wide" in rs_page["hours"] and "rs-narrow" in rs_page["hours"]
     assert "–" in rs_page["hours_none"] and "first one after this update" in rs_page["hours_none"]
     assert 'data-key="returned:week:2026-04-20"' in rs_page["score"] and 'data-key="returned:week_now:2026-04-20"' in rs_page["score"]
-    assert "The self-check counts $50.00 on 2 items" in rs_page["score"] and 'data-key="given_up"' in rs_page["score"]
+    # the tiles open the scoreboard's own lists (since Jan 1, 2026); the self-check's reading is a cross-check beside them
+    assert "the self-check counts $50.00 on 2 items" in rs_page["score"] and 'data-key="given_up:since"' in rs_page["score"]
+    assert 'data-key="lost:since"' in rs_page["score"] and 'data-key="given_up"' not in rs_page["score"]
     assert 'data-key="mark_taken_back"' in rs_page["money"] and 'data-key="lift:z"' in rs_page["money"] and 'data-key="lift:z:paid"' in rs_page["money"]
     assert 'data-key="book:open:work_now"' in rs_page["book"] and "since the first run on Apr 10, 2026" in rs_page["book"]
     assert 'data-key="state:work_now"' in rs_page["book_live"]
