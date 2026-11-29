@@ -2074,7 +2074,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                     steps.append("Nothing to bill: press Done to close it yourself (it counts as done, with nothing recovered).")
                     buttons.append("mark_done")
                 elif proof.get("rule") in CLOSE_RECOVERED and (proof.get("cents") or 0) > 0:
-                    steps.append(f"Close it as Paid, recovered {usd(proof.get('cents'))} (the payment of {day(proof.get('date'))}): Log what "
+                    steps.append(f"Close it as Paid with {usd(proof.get('cents'))} (the payment of {day(proof.get('date'))}): Log what "
                                  "happened > The payer paid.")
                 else:
                     steps.append("Close it as Paid with $0.00 recovered: the money came before this item was listed (Log what happened > "

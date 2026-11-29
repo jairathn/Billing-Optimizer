@@ -27,7 +27,7 @@
   <span class="topbar-title" id="pageTitle" aria-hidden="true"></span>
   <div class="search" role="search"><input id="claimFind" type="search" maxlength="200" placeholder="Search" autocomplete="off" aria-label="Find a claim by its claim ID or the payer's claim number" title="A claim ID as EMA shows it, or the payer's claim number: opens every remittance for it, line by line"><kbd>/</kbd></div>
   <label class="small analysis-only">Year <select id="yearSel"><option value="">All</option></select></label>
-  <label class="small analysis-only">Status <select id="statusSel"><option value="open">Open</option><option value="all">All</option><option value="in_progress">In progress</option><option value="appealed">Appealed</option><option value="resolved">Recovered</option><option value="lost">Lost</option><option value="dismissed">Dismissed</option></select></label>
+  <label class="small analysis-only">Status <select id="statusSel"><option value="open">Open</option><option value="all">All</option><option value="in_progress">In progress</option><option value="appealed">Appealed</option><option value="resolved">Paid</option><option value="lost">Lost</option><option value="dismissed">Dismissed</option></select></label>
   <span class="grow"></span>
   <a class="health" id="health" href="#data"><span id="feedChip">Checking the feeds</span></a>
   <button class="icon-btn" id="bellBtn" aria-label="Alerts" title="Alerts"><svg class="i i-lg" aria-hidden="true"><use href="/static/icons.svg#i-bell"/></svg><span class="dot-count" hidden></span></button>
@@ -299,7 +299,7 @@ async function overview(v){
     ${kpi('Downcoded', money(cat.downcoding), 'code or level reduced', 'downcoding')}
     ${kpi('Fees and takebacks', money(cat.fees), 'PLB withholds', 'fees')}
     ${kpi('Due in 30 days', money((dl.due_30d||{}).shortfall_cents), ((dl.due_30d||{}).n||0)+' appeals · expired '+money((dl.expired||{}).shortfall_cents), 'appeals')}
-    ${kpi('Paid on a later remittance', money((s.resolved_by_later_remit||{}).shortfall_cents), ((s.resolved_by_later_remit||{}).n||0)+' lines paid after rework, closed by the rules (Results counts what came back on flagged items)', 'denials')}
+    ${kpi('Paid on a later remittance', money((s.resolved_by_later_remit||{}).shortfall_cents), ((s.resolved_by_later_remit||{}).n||0)+' lines paid on a later remittance, worked or not, closed by the rules (Results counts as recovered only money paid after work in RemitWatch)', 'denials')}
   </div>
   <div class="grid two">
     <div class="panel"><h2>Leakage by month of service</h2><canvas id="cMonth"></canvas></div>

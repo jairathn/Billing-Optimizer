@@ -1470,6 +1470,9 @@ table.calc-fall tr.calc-total td { border-top: 2px solid var(--text); font-weigh
 table.fees td { vertical-align: middle; }
 .rs-top { display: flex; gap: var(--sp-3); align-items: baseline; flex-wrap: wrap; margin: var(--sp-1) 0 2px; }
 .rs-top a { text-decoration: none; color: var(--text); }
+/* the groups' names under an item's dollars in a Results list: they wrap inside the number column, which keeps its figures
+   on one line */
+td.num .rs-split { white-space: normal; min-width: 9em; }
 /* Upload and Setup: pages of their own inside the same shell. Their rules are scoped to their main (class doc), so the
    app's .row and .card are untouched; :where() keeps the scope's weight low, so a page's own class still wins. */
 :where(main.doc) h1 { margin: 0 0 var(--sp-1); }

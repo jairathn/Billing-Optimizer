@@ -178,10 +178,10 @@ def test_each_column_comes_from_its_own_source_week_by_week(store):
     w = weeks_of(sb)
     assert w["2026-01-05"]["week"] == "2026-01-05" and sb["weeks"][0]["week"] == "2025-12-29" and sb["this_week"] == "2026-06-29"
     # money back after the flag (the part) and before it (the payment that closed the item before RemitWatch flagged it)
-    assert (w["2026-04-20"]["back_cents"], w["2026-04-20"]["recovered_cents"]) == (9000, 9000)
-    assert (w["2026-02-09"]["back_cents"], w["2026-02-09"]["recovered_cents"]) == (5000, 0)
+    assert (w["2026-04-20"]["back_cents"], w["2026-04-20"]["after_flag_cents"]) == (9000, 9000)
+    assert (w["2026-02-09"]["back_cents"], w["2026-02-09"]["after_flag_cents"]) == (5000, 0)
     # one payment, one week, once: F10's 9000 on May 4 (F11's closing payment is the same one)
-    assert (w["2026-05-04"]["back_cents"], w["2026-05-04"]["back_n"], w["2026-05-04"]["recovered_cents"]) == (9000, 1, 9000)
+    assert (w["2026-05-04"]["back_cents"], w["2026-05-04"]["back_n"], w["2026-05-04"]["after_flag_cents"]) == (9000, 1, 9000)
     # lost the week the last window closed (F3 on Mar 12); F7 loses only what EMA had not written off; F4 (let go) never
     assert (w["2026-03-09"]["lost_cents"], w["2026-03-09"]["lost_n"]) == (9000, 1)
     assert (w["2026-05-04"]["lost_cents"], w["2026-05-04"]["lost_n"]) == (3000, 1)
@@ -567,7 +567,7 @@ def test_both_hosts_show_the_same_year_and_open_the_same_lists(tmp_path, monkeyp
     # Today's strip reads the scoreboard's own current week, never a second count
     b = c.get("/api/brief").json()
     cw = next(w for w in sb["weeks"] if w["week"] == sb["this_week"])
-    assert b["score_week"] == {"week": cw["week"], "recovered_cents": cw["recovered_cents"], "lost_cents": cw["lost_cents"]}
+    assert b["score_week"] == {"week": cw["week"], "after_flag_cents": cw["after_flag_cents"], "lost_cents": cw["lost_cents"]}
 
 
 # ---------------------------------------------------------------------------------------------- email and page
@@ -815,7 +815,7 @@ def test_results_shows_one_lost_to_deadlines_and_one_given_up(store):
     sb = results.scoreboard(store.conn, TODAY)
     assert (sb["lost_cents"], sb["counts"]["lost"]) == (sb["since"]["lost_cents"], sb["since"]["lost_n"]) == (9000, 1)
     assert (sb["given_up_cents"], sb["counts"]["given_up"]) == (sb["since"]["given_up_cents"], sb["since"]["given_up_n"]) == (2500, 1)
-    assert sb["keys"] == {"lost": "lost:since", "given_up": "given_up:since"} and sb["given_up_source"] == "results"
+    assert sb["keys"] == {"recovered": "returned:a", "lost": "lost:since", "given_up": "given_up:since"} and sb["given_up_source"] == "results"
     assert sb["given_up_check"]["cents"] == 6500
     assert sb["basis"]["lost"].startswith("Since Jan 1, 2026.") and sb["basis"]["given_up"].startswith("Since Jan 1, 2026.")
     # the weekly email names each figure once: the year's lines, never the registry's beside them

@@ -199,7 +199,7 @@ function tdStripHtml(td, b){
         : (due ? '<span class="td-sub">Nothing in it closes within 7 days.</span>' : '')}
     </div>`;
   } else left = `<div class="td-whole"><span class="lbl">Work now</span><span class="fig">–</span><span class="td-sub">${td === undefined ? 'Counting…' : ''}</span></div>`;
-  const back = sw && sw.recovered_cents ? ` · ${money(sw.recovered_cents)} came back after flagging` : '';
+  const back = sw && sw.after_flag_cents ? ` · ${money(sw.after_flag_cents)} came back after flagging` : '';
   const week = `<div><span class="lbl">Sent or paid this week</span><span class="fig">${money(done.week_cents||0)}<small>${esc(pl(done.week_n||0, 'item'))}</small></span>
       <span class="td-sub">${Number(done.today_n||0).toLocaleString()} changed today${back}</span></div>`;
   const lostFig = `<span class="lbl">Lost to deadlines, this week</span><span class="fig">${sw && sw.lost_cents != null ? money(sw.lost_cents) : '–'}</span>`;
@@ -303,7 +303,7 @@ async function tdEmaInto(el){
 // The health checks the blind-spot banner already says, in dollars, while a feed is behind
 const TD_BLIND_KEYS = new Set(['feed', 'ema_ar_stale', 'ema_production_stale']);
 // [figure, label, one-line hint under the number, the longer words on hover]
-const TD_SCORE = [['recovered_cents', 'Recovered', 'came back after flagging', 'Money that came back on items RemitWatch flagged or worked'],
+const TD_SCORE = [['recovered_cents', 'Recovered through RemitWatch', 'after work in RemitWatch', 'Money paid after someone worked the item in RemitWatch; money that came back with no work there is not counted'],
   ['lost_cents', 'Lost to deadlines', 'windows closed, unworked', 'Items whose last window closed while they waited for work'],
   ['at_risk_cents', 'At risk in 14 days', 'windows closing soon', 'Items to work now whose window closes within 14 days'],
   ['given_up_cents', 'Given up without a decision', 'written off, nobody decided', 'Written off with no person deciding and no owner policy covering it']];
@@ -579,7 +579,7 @@ const MORE_PAGES = [
   ['explorer','Who & what','Count any finding by payer, clinician, code, plan or month.'],
   ['payers','Payers & rates','Findings and dollars by payer and by clinician.'],
   ['alerts','Alerts','Payers behaving differently from their own past, new and acknowledged.'],
-  ['progress','Progress','What came back after a fix or appeal, and what is being worked.', 'mid-only'],
+  ['progress','Progress','What came back on listed items, worked or not, and what is being worked.', 'mid-only'],
   ['data','Data','Whether the numbers can be trusted, and who fixes what.', 'mid-only'],
   ['policy','Write-off policy','Denials written off in EMA, by payer, code and reason: pursue or accept each pattern.'],
   ['providers','Providers','What each clinician is doing, behind the owner\'s password where one is set.', 'mid-only'],

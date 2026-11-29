@@ -120,8 +120,9 @@ be compared (`docs/SERVER_RUNBOOK.md`, "Which commit runs").
   reach, or a network error (502). The route is not there on the server, which keeps its own schedule.
 - **The chain's last run.** After a run of the chain has analysed, one more run follows (`tidy`) when the work only a
   run that does not analyse does is due: the archive's pass (at most once a day; at once when the memory regulation asks
-  for the tighter horizon), the provider tables the analysis had no time left for, and the weekly self-audit. It
-  analyses nothing unless new files arrived meanwhile, and the chain ends there.
+  for the tighter horizon), the provider tables and the Results figures the analysis had no time left for (a weekly email
+  due then waits for this run), and the weekly self-audit. It analyses nothing unless new files arrived meanwhile, and
+  the chain ends there.
 - **What a run could not check.** The memory regulation still applies to a pressed run (it hands the analysis to a fresh
   run, sheds optional steps, archives older claims sooner). When a run ends with the analysis still to come, its status
   (`status.json`, `unchecked`) says why it was handed on (memory, time, a large batch, a Production file), how many

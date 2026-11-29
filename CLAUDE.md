@@ -91,7 +91,8 @@ reads the intake folder, TriZetto (only when switched on there) and the Dropbox 
 waits for the server, REMITWATCH_EMA_REPORTS), then detection (or hands it to a fresh invocation), saves the store, then
 the dashboard's copy, mails, writes status.json and releases the lock. A run that has more to do starts the next one
 itself (at most 30 in a row), and once the chain has analysed, one more run does what is due of the archive pass, the
-provider tables and the weekly self-audit (cloud.tidy_due) and analyses nothing.
+provider tables, the weekly self-audit and the Results figures an analysis had no time left for (cloud.tidy_due; the
+weekly email waits for them) and analyses nothing.
 
 Both hosts write the run's logs (remitwatch.runlog), keep the decision log of every automatic change to an item, run
 the self-checks (remitwatch.selfcheck) and the self-repair rules (remitwatch.repair). The software repairs operational

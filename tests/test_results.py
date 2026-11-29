@@ -521,8 +521,10 @@ def test_roi_is_money_returned_over_cost_by_month_with_the_lift_adjusted_return_
                                 base_version="", conn=store.conn)
     r = results.roi(dash(store), rec, TODAY)
     april = next(x for x in r["months"] if x["month"] == "2026-04")
-    assert april["cost_cents"] == 5000 + 100 + 50 and april["returned_cents"] == 20000
-    assert april["roi"] == round(20000 / 5150, 2) and april["fax_pages"] == 10 and april["ai_calls"] == 1
+    # the return counts only the money after work in RemitWatch (the faxed item's $150), never the $50 that came back on the
+    # item nobody worked (the owner, 29 Nov 2026)
+    assert april["cost_cents"] == 5000 + 100 + 50 and april["returned_cents"] == 15000
+    assert april["roi"] == round(15000 / 5150, 2) and april["fax_pages"] == 10 and april["ai_calls"] == 1
     # two items are not enough cases to measure what the work added: no lift-adjusted return is stated
     assert dash(store)["lift"]["enough"] is False and r["costs_set"] is True
     assert (april["conservative_cents"], april["roi_conservative"], r["roi_conservative"], r["conservative_cents"]) == (None, None, None, None)
@@ -681,9 +683,13 @@ def test_the_scoreboard_gives_todays_four_figures_and_dashes_before_the_first_ru
     run(store)
     sb = results.scoreboard(store.conn, TODAY)
     assert set(sb) >= {"recovered_cents", "lost_cents", "at_risk_cents", "given_up_cents", "as_of", "weeks"}
-    assert (sb["recovered_cents"], sb["lost_cents"], sb["at_risk_cents"]) == (9000, 0, 9000)
-    assert {"week", "recovered_cents", "lost_cents", "at_risk_cents", "given_up_cents"} <= set(sb["weeks"][0])
-    assert next(w for w in sb["weeks"] if w["week"] == "2026-04-20")["recovered_cents"] == 9000
+    # the payment came with nobody working the item in RemitWatch: it came back after the flag (the week's "after flag"),
+    # but Recovered counts only money after work in RemitWatch (the owner, 29 Nov 2026)
+    assert (sb["recovered_cents"], sb["lost_cents"], sb["at_risk_cents"]) == (0, 0, 9000)
+    # a week's money after the flag (worked or not) has its own name: Recovered is the money after work in RemitWatch only
+    assert {"week", "after_flag_cents", "lost_cents", "at_risk_cents", "given_up_cents"} <= set(sb["weeks"][0])
+    assert "recovered_cents" not in sb["weeks"][0]
+    assert next(w for w in sb["weeks"] if w["week"] == "2026-04-20")["after_flag_cents"] == 9000
     assert sb["weeks"][-1]["week"] == results.week_of(TODAY) and sb["weeks"][-1]["at_risk_cents"] == 9000
 
 
@@ -998,7 +1004,7 @@ def test_the_server_routes_work_the_figures_out_after_an_analysis_and_counts_equ
     for st, v in d["live"]["states"].items():
         assert tc.get("/api/results/list", params={"key": f"state:{st}"}).json()["total"] == v["n"]
     sb = tc.get("/api/results/scoreboard").json()
-    assert sb["recovered_cents"] == d["money"]["returned_cents"]
+    assert sb["recovered_cents"] == d["money"]["a_cents"] < d["money"]["returned_cents"]      # only the worked money
     assert tc.get("/api/results/list", params={"key": "nope"}).status_code == 404
     csv_text = tc.get("/api/results/list.csv", params={"key": "returned"})
     assert csv_text.headers["content-type"].startswith("text/csv") and "TESTPATIENT" not in csv_text.text
@@ -1080,7 +1086,7 @@ def test_a_serverless_page_reads_what_the_run_stored_and_never_works_money_out_i
     assert d["ready"] is True and d["money"]["returned_cents"] == dash(s)["money"]["returned_cents"]
     for key, n in d["counts"].items():
         assert tc.get("/api/results/list", params={"key": key, "per": 500}).json()["total"] == n, key
-    assert tc.get("/api/results/scoreboard").json()["recovered_cents"] == d["money"]["returned_cents"]
+    assert tc.get("/api/results/scoreboard").json()["recovered_cents"] == d["money"]["a_cents"]
 
 
 def test_a_serverless_page_keeps_spot_checks_and_settings_in_the_state_folder(cloud_api):
@@ -1340,7 +1346,10 @@ def test_with_fewer_than_20_cases_the_email_and_the_lift_adjusted_roi_state_no_m
     rec = results.save_settings({"costs": {"hosting_month": 40}}, who="o", base_version="", conn=store.conn)
     r = results.roi(dash(store), rec, TODAY)
     assert dash(store)["lift"]["enough"] is False
-    assert "% (3 items)" not in joined and "not enough similar items yet" in joined
+    # the email states no measured rate: it never says what "may have come back anyway" (RemitWatch claims only the money
+    # after work in it, and says the rest apart)
+    assert "% (3 items)" not in joined and "may have come back anyway" not in joined
+    assert "with no work in RemitWatch" in joined and "not counted as RemitWatch's" in joined
     assert r["roi_conservative"] is None and r["roi"] is not None
 
 
@@ -1358,7 +1367,7 @@ def test_a_frozen_weeks_figure_opens_the_list_frozen_with_it_and_todays_reading_
     _frozen_week_with_late_money(store)
     week = next(w for w in results.scoreboard(store.conn, "2026-05-20")["weeks"] if w["week"] == "2026-04-20")
     listed = results.list_entries(store.conn, "returned:week:2026-04-20", "2026-05-20")
-    assert week["frozen"] and week["recovered_cents"] == 9000 == sum(c for _f, c in listed) and listed == [["F1", 9000]]
+    assert week["frozen"] and week["after_flag_cents"] == 9000 == sum(c for _f, c in listed) and listed == [["F1", 9000]]
     assert week["now_cents"] == 14000 and week["frozen_at"]
     now = results.list_entries(store.conn, "returned:week_now:2026-04-20", "2026-05-20")
     assert sum(c for _f, c in now) == 14000
@@ -1372,7 +1381,7 @@ def test_a_frozen_week_whose_payment_was_taken_back_still_opens_its_list(store):
           claims=[{"pcn": F.claim_id(1, sub=2), "status": "22", "received": "2026-04-02", "lines": [ln("99213", -150, -90, [("CO", "45", -60)])]}])
     run(store, today="2026-06-30")
     week = next(w for w in results.scoreboard(store.conn, "2026-06-30")["weeks"] if w["week"] == "2026-04-20")
-    assert week["recovered_cents"] == 9000 and week["now_cents"] == 0
+    assert week["after_flag_cents"] == 9000 and week["now_cents"] == 0
     assert results.list_entries(store.conn, "returned:week:2026-04-20", "2026-06-30") == [["F1", 9000]]
 
 
@@ -1424,7 +1433,7 @@ def test_a_serverless_scoreboard_shows_the_frozen_weeks_the_server_shows(cloud_a
     assert [w for w in frozen if sls_weeks.get(w, {}).get("frozen")] == frozen
     for w in frozen:
         listed = tc.get("/api/results/list", params={"key": f"returned:week:{w}", "per": 500}).json()
-        assert sum(r["cents"] for r in listed["items"]) == sls_weeks[w]["recovered_cents"]
+        assert sum(r["cents"] for r in listed["items"]) == sls_weeks[w]["after_flag_cents"]
     assert [x["week"] for x in tc.get("/api/results").json()["snapshots"] if x.get("final")] == frozen
 
 
@@ -1575,7 +1584,7 @@ const out = {};
   out.hours_none = ctx.rsHoursHtml({ hours: { hours: null, rows: [{ key: 'fax', label: 'Faxes sent', n: null, items: null, minutes: 10, hours: null }] }, owner_open: true });
   out.score = ctx.rsScoreHtml({ recovered_cents: 9000, lost_cents: 0, at_risk_cents: 0, given_up_cents: 4000, counts: { recovered: 1, lost: 0, at_risk: 0, given_up: 1 },
     given_up_source: 'results', given_up_check: { cents: 5000, n: 2 }, basis: {},
-    weeks: [{ week: '2026-04-20', recovered_cents: 9000, now_cents: 14000, lost_cents: 0, at_risk_cents: null, given_up_cents: 0, frozen: true, frozen_at: '2026-05-11' }] });
+    weeks: [{ week: '2026-04-20', after_flag_cents: 9000, now_cents: 14000, lost_cents: 0, at_risk_cents: null, given_up_cents: 0, frozen: true, frozen_at: '2026-05-11' }] });
   out.money = ctx.rsMoneyHtml({ money: { returned_cents: 9000, a_cents: 0, b_cents: 0, c_cents: 9000, items: 1, a_items: 0, b_items: 0, c_items: 1,
     taken_back_cents: 0, mark_taken_back_items: 2, first_flag: '2026-04-01', anyway: { cents: 3000, rate: 0.33, n: 24, paid: 8 } } });
   out.book = ctx.rsOutcomesHtml({ outcomes: { book: 4, closed: 1, closed_rate: 0.25, closed_by: [{ key: 'paid', label: 'Paid', n: 1, rate: 0.25 }],
@@ -1639,7 +1648,9 @@ def test_counts_name_their_items_frozen_weeks_say_so_and_the_open_book_adds_up(r
     # the tiles open the scoreboard's own lists (since Jan 1, 2026); the self-check's reading is a cross-check beside them
     assert "the self-check counts $50.00 on 2 items" in rs_page["score"] and 'data-key="given_up:since"' in rs_page["score"]
     assert 'data-key="lost:since"' in rs_page["score"] and 'data-key="given_up"' not in rs_page["score"]
-    assert 'data-key="mark_taken_back"' in rs_page["money"] and 'data-key="lift:z"' in rs_page["money"] and 'data-key="lift:z:paid"' in rs_page["money"]
+    # the money panel names RemitWatch's own money and what came back with no work apart: no "may have come back anyway"
+    # estimate discounts the second (the owner, 29 Nov 2026), so its rate's lists are not linked there
+    assert 'data-key="mark_taken_back"' in rs_page["money"] and 'data-key="lift:z"' not in rs_page["money"]
     assert 'data-key="book:open:work_now"' in rs_page["book"] and "since the first run on Apr 10, 2026" in rs_page["book"]
     assert 'data-key="state:work_now"' in rs_page["book_live"]
     assert "not enough cases yet" in rs_page["roi"] and "Lift-adjusted" not in rs_page["roi"]
