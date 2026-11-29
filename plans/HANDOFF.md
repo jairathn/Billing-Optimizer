@@ -6,7 +6,7 @@ push-2 branch (`git show origin/claude/ecstatic-fermi-orfcgo:CLAUDE.md`; it is n
 push 2's modules, but its rules apply to every change). This file supersedes the "Next, in
 order" section of the README on `wip/plans`.
 
-Last updated: 2026-11-29 (the skin substitute release).
+Last updated: 2026-11-29 (the scoreboard year release).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,6 +22,22 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **"Running now" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
+
+### Released 2026-11-29: the scoreboard counts the year from Jan 1 (session on `claude/ecstatic-fermi-orfcgo`)
+
+- The owner asked (29 Nov): "Make sure the scoreboard already accounts for what was worked and what was given up this
+  year", then "Starting Jan 1. Then it should continue from there". So Results' week by week has a row for every week from
+  the week holding Jan 1, 2026 (`results.SCOREBOARD_FROM`), with no reset at a new year and no week dropped. Each week
+  shows items worked, money back (and the part after RemitWatch flagged it), lost to deadlines and given up without a
+  decision; the "Since Jan 1, 2026" line adds them up (an item once) and every figure opens its list. One definition of
+  each column: `results.year_figures`, with `YEAR_BASIS` saying what it counts (docs/OPERATIONS.md, "The Results
+  scoreboard"). The top tiles' Lost to deadlines and Given up are the same totals since Jan 1; the write-offs standing
+  now with no decision (whenever made, the self-check's reading) moved to a cross-check line under the Given up tile.
+- Weeks before RemitWatch's first run are worked out from the files each time they are read; a week is frozen with its
+  year columns when it ends. Worked is an undercount by design: it reads the store's own evidence (EMA's worked dates and
+  A/R notes, kept per item in `findings.work_days`, the app's marks, faxes sent). A call nobody recorded is not counted.
+- The review's y-1 to y-10 are fixed except y-7 (the week table on a phone scrolls sideways; `plans/progress/scoreboard-year.md`).
+- Private run of the release on the real store: no item moved, no decision row added, every state total unchanged.
 
 ### Released 2026-11-29: skin substitutes stay workable, with a label (session on `claude/ecstatic-fermi-orfcgo`)
 
