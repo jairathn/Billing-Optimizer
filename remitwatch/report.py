@@ -92,15 +92,20 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     # an item that stands for many claims (a routine-rate review, a repricing request: PATTERN_SQL) is counted by its
     # claims' own windows below, never by the single date on its row
     from .detect import PATTERN_SQL, pattern_windows
+    from .insights import _not_skin, skin_held_sql
+    # the owner's skin substitute policy holds some items out of the work (remitwatch.states.SKIN_RULE): never in what is
+    # due or appealable here, counted in a section of their own below
+    skin = _not_skin(store.conn)
+    held = {r["finding_id"] for r in q(f"SELECT finding_id FROM findings WHERE {skin_held_sql(store.conn)}")} if skin else set()
     due = q(f"""SELECT signal, payer_group, patient_control_number, service_date, procedure_code, shortfall_cents, appeal_deadline
                FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit') AND appeal_deadline BETWEEN ? AND ?
-                 AND signal NOT IN {PATTERN_SQL}
+                 AND signal NOT IN {PATTERN_SQL}{skin}
                ORDER BY appeal_deadline, shortfall_cents DESC LIMIT 40""", (today, horizon))
     # one row for each such item, with its claims whose own windows close in the period
     sig_of = {r["finding_id"]: r["signal"] for r in q(f"SELECT finding_id, signal FROM findings WHERE signal IN {PATTERN_SQL}")}
     soon: dict[str, dict] = {}
     for fid, grp, code, d, n, cents in pattern_windows(store.conn):
-        if d and today <= d <= horizon:
+        if d and today <= d <= horizon and fid not in held:
             r = soon.setdefault(fid, {"signal": sig_of.get(fid) or "SECOND_RATE", "payer_group": grp, "patient_control_number": "",
                                       "service_date": "", "procedure_code": code, "shortfall_cents": 0, "appeal_deadline": d, "n": 0})
             r["shortfall_cents"] += cents
@@ -110,7 +115,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         what = "paid on the payer's earlier fee schedule" if r["signal"] == "OLD_FEE_SCHEDULE" else "at the payer's routine lower rate"
         r["patient_control_number"] = f"{r['n']} claim{'s' if r['n'] != 1 else ''} {what}"
     due_n = q(f"""SELECT COUNT(*) n FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit')
-                  AND appeal_deadline BETWEEN ? AND ? AND signal NOT IN {PATTERN_SQL}""", (today, horizon))[0]["n"] + len(soon)
+                  AND appeal_deadline BETWEEN ? AND ? AND signal NOT IN {PATTERN_SQL}{skin}""", (today, horizon))[0]["n"] + len(soon)
     due = sorted([dict(r) for r in due] + list(soon.values()), key=lambda r: (r["appeal_deadline"], -(r["shortfall_cents"] or 0)))
     lines.append("## Appeals due in the next 45 days")
     if due and not detail:
@@ -126,12 +131,12 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines.append("")
     top = [dict(r) for r in q(f"""SELECT payer_group, COUNT(*) n, SUM(shortfall_cents) cents FROM findings
                WHERE status='open' AND COALESCE(stale,0)=0 AND category IN ('downcoding','bundling','denial','underpayment') AND appeal_deadline >= ?
-                 AND signal NOT IN {PATTERN_SQL} GROUP BY 1""", (today,))]
+                 AND signal NOT IN {PATTERN_SQL}{skin} GROUP BY 1""", (today,))]
     # a payer's routine lower rate: the claims whose own windows are still open
     by_payer = {r["payer_group"]: r for r in top}
     counted: set = set()
     for fid, grp, _code, d, _n, cents in pattern_windows(store.conn):
-        if d and d >= today:
+        if d and d >= today and fid not in held:
             r = by_payer.setdefault(grp, {"payer_group": grp, "n": 0, "cents": 0})
             r["cents"] = (r["cents"] or 0) + cents
             if fid not in counted:
@@ -144,11 +149,12 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     for r in top:
         lines.append(f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} |")
     lines.append("")
-    fix = q("""SELECT signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable='correct_and_resubmit' AND appeal_deadline >= ? GROUP BY 1 ORDER BY cents DESC""", (today,))
+    fix = q(f"""SELECT signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable='correct_and_resubmit' AND appeal_deadline >= ?{skin} GROUP BY 1 ORDER BY cents DESC""", (today,))
     lines.append("## Correctable billing errors (resubmit, no appeal needed)")
     for r in fix:
         lines.append(f"- {say_what(r['signal'])}: {say_items(r['n'], 'line', 'lines')}, {money(r['cents'])}")
     lines.append("")
+    lines += skin_section(store, today)
     lines += ema_section(store)
     info = q("SELECT title FROM findings WHERE category='info' AND COALESCE(stale,0)=0 ORDER BY signal, year")
     if info:
@@ -156,6 +162,40 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         for r in info:
             lines.append(f"- {r['title']}")
     return "\n".join(lines)
+
+
+def skin_section(store: Store, today: str) -> list[str]:
+    """The money the owner's skin substitute policy lets go (results.skin_policy_figure, the one figure Today and Results
+    show): by payer and by reason, with what is still inside a window; never counted as given up or as lost."""
+    from .results import skin_policy_figure
+    from .runtime import practice_date
+    sk = skin_policy_figure(store.conn, today)
+    out = ["## Skin substitutes, not pursued (the owner's policy)"]
+    at = str(sk.get("at") or "")
+    when = say_when(at if len(at) <= 10 else practice_date(at))       # the switch's day where the practice is
+    if not sk["on"]:
+        out.append(f"The owner turned the policy off on {when}: skin substitute items are worked like any other from the next analysis.")
+        if sk["n"]:
+            # an item whose last window closed while the policy held it stays let go by it (states.skin_on_at)
+            out.append(f"{say_items(sk['n'])}, {money(sk['cents'])}, whose windows closed while it was on stay let go by it.")
+    elif not sk["n"]:
+        out.append("No skin substitute item is open: nothing is set aside.")
+    else:
+        out.append(f"The owner decided on Nov 28, 2026 not to pursue skin substitutes (in force since {when}): {say_items(sk['n'])}, "
+                   f"{money(sk['cents'])}, of it {money(sk['recoverable_cents'])} still inside a window. They are off the work lists and "
+                   "counted here, never as given up or lost.")
+    if sk.get("other_written_off_cents"):
+        # written off in EMA while the policy was in force on items it does not hold (one whose windows had closed before the
+        # owner decided, one turned back to the work since): the policy's money too, never given up (results.live_sql)
+        out.append(f"EMA wrote off {money(sk['other_written_off_cents'])} on {say_items(sk['other_written_off_n'])} the policy does "
+                   "not hold while it was in force: let go by the owner's policy too, never counted as given up.")
+    if sk["n"]:
+        out += ["| payer | items | dollars | still inside a window |", "|---|---:|---:|---:|"]
+        out += [f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} | {money(r['recoverable_cents'])} |" for r in sk["by_payer"][:10]]
+        out += ["", "| reason | items | dollars |", "|---|---:|---:|"]
+        out += [f"| {r['reason'] or 'none given'}{': ' + r['text'] if r.get('text') else ''} | {r['n']} | {money(r['cents'])} |" for r in sk["by_reason"][:10]]
+    out.append("")
+    return out
 
 
 def _meta(store: Store, key: str):

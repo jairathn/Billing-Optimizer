@@ -2254,7 +2254,9 @@ def _last_day_sql(today: str, cols: set | None = None) -> str:
 
 def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
     """A figure counted on the findings table alone, as one condition over `findings f`: the count and the list it opens
-    run the same condition, so they agree on either host. Raises KeyError for a key that is not one of these."""
+    run the same condition, so they agree on either host. cols: the findings' columns (None names them all), so a store
+    without legal_deadline or closes_on dates by what it has (states.last_day_sql). Raises KeyError for a key that is not
+    one of these."""
     money = ",".join(f"'{c}'" for c in RETURN_CATEGORIES)
     scope = ",".join(f"'{c}'" for c in STATE_CATEGORIES)
     if key.startswith("state:"):
@@ -2267,9 +2269,26 @@ def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
         # the last day the money can be asked for, as Work and Today date it (states.last_day_sql, review e-1)
         return (f"f.category IN ({money}) AND COALESCE(f.stale,0)=0 AND f.work_state='work_now' AND {last} >= ? "
                 f"AND {last} <= ?", [today, _add(today, AT_RISK_DAYS)])
-    if key in ("given_up", "given_up:recoverable", "given_up:past"):
+    if key in ("given_up", "given_up:recoverable", "given_up:past", "given_up:weeks", "given_up:skin"):
+        from .states import SKIN_POLICY, SKIN_RULE
+        # the owner's skin substitute policy: a write-off EMA made on a day the policy was in force carries owner_policy
+        # (states._skin_policy, whatever the item's state and whatever the switch says later): the policy's, never given
+        # up without a decision. One made before the owner decided or while the policy was off stays given up, in its own
+        # week (given_up:weeks: past weeks do not change), even on an item the policy holds now; the live figure leaves out
+        # every item the policy holds (accepted, as every accepted item), whose money skin_policy_figure counts.
+        # given_up:skin is what the policy covers of what would otherwise be given up (skin_policy_figure adds it)
+        # a store or a dashboard's copy older than the policy has neither column: no item is the policy's there
+        op = "COALESCE(f.owner_policy,'')" if cols is None or "owner_policy" in cols else "''"
+        sr = "COALESCE(f.state_rule,'')" if cols is None or "state_rule" in cols else "''"
+        if key == "given_up:weeks":
+            keep = (f"(COALESCE(f.work_state,'') <> 'accepted' OR {sr} = '{SKIN_RULE}') "
+                    f"AND {op} <> '{SKIN_POLICY}' ")
+        elif key == "given_up:skin":
+            keep = f"COALESCE(f.work_state,'') NOT IN ('accepted') AND {op} = '{SKIN_POLICY}' "
+        else:
+            keep = f"COALESCE(f.work_state,'') NOT IN ('accepted') AND {op} <> '{SKIN_POLICY}' "
         cond = (f"f.category IN ({money}) AND COALESCE(f.stale,0)=0 AND COALESCE(f.written_off_cents,0) > 0 AND f.service_date >= ? "
-                f"AND f.status='open' AND COALESCE(f.work_state,'') NOT IN ('accepted') "
+                f"AND f.status='open' AND {keep}"
                 f"AND NOT EXISTS (SELECT 1 FROM finding_events e WHERE e.finding_id=f.finding_id AND e.kind IN ('manual','hidden'))")
         params: list = [GIVEN_UP_FROM]
         if key == "given_up:recoverable":
@@ -2371,7 +2390,7 @@ def _given_up_selfcheck(conn: sqlite3.Connection, today: str) -> dict | None:
 def _given_up_weeks(conn: sqlite3.Connection, today: str) -> list[dict]:
     if not _fx(conn) or not _table(conn, "finding_events") or "written_off_on" not in _cols(conn, "findings"):
         return []
-    w, p = live_sql("given_up", today, _cols(conn, "findings"))
+    w, p = live_sql("given_up:weeks", today, _cols(conn, "findings"))
     agg: dict = defaultdict(lambda: [0, 0])
     for on, cents in conn.execute(f"SELECT f.written_off_on, f.written_off_cents FROM findings f WHERE {w}", p):
         wk = week_of(on)
@@ -2907,6 +2926,8 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
            "given_up_source": gu.get("source")}
     if gu.get("check"):
         out["given_up_check"] = gu["check"]
+    # the money the owner's skin substitute policy lets go, apart from every figure above (one definition: skin_policy_figure)
+    out["skin_policy"] = skin_policy_figure(conn, t)
     if live["at_risk"].get("expected_n"):
         out["at_risk_expected_cents"] = live["at_risk"]["expected_cents"]
         out["counts"]["at_risk_expected"] = live["at_risk"]["expected_n"]
@@ -2945,6 +2966,63 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
     out["weeks"] = [weeks[k] for k in sorted(weeks) if k <= cur][-26:] + [weeks[k] for k in sorted(weeks) if k > cur]
     out["given_up_weeks"] = ("as the self-check counted it each week" if gu.get("source") == "selfcheck"
                              else "written off in that week")
+    return out
+
+
+def skin_policy_figure(conn: sqlite3.Connection, today: Any = None) -> dict:
+    """The money the owner's skin substitute policy lets go (remitwatch.states.SKIN_RULE): the items it holds now (accepted
+    with that rule, live), their dollars, the part still inside a window (its one last day, states.last_day: the item's own
+    date until it passes, then the last day any of its windows stays open, closes_on; an item with no date at all counts as
+    still inside, never lost by default),
+    by payer group and by reason, what EMA wrote off on them, and the policy's record. Today's line, the Work page's flag,
+    Results and the weekly summary show this one figure; it is never in 'given up without a decision', 'lost to deadlines'
+    or 'at risk'. written_off_cents also holds what EMA wrote off while the policy was in force on the items it does not
+    hold (an item that expired before the owner decided, one the owner turned back to the work since: owner_policy), apart
+    as other_written_off_n and other_written_off_cents: given up leaves out exactly those (live_sql's given_up:skin)."""
+    from .codes import CARC
+    from .states import SKIN_BASIS, SKIN_RULE, skin_policy
+    t = _today(today)
+    rec = skin_policy(conn)
+    out = {"on": rec["on"], "by": rec["by"], "at": rec["at"], "default": rec["default"], "basis": SKIN_BASIS, "n": 0, "cents": 0,
+           "recoverable_n": 0, "recoverable_cents": 0, "written_off_cents": 0, "other_written_off_n": 0, "other_written_off_cents": 0,
+           "by_payer": [], "by_reason": [], "today": t}
+    if not _table(conn, "findings"):
+        return out
+    fc = _cols(conn, "findings")
+    if not {"work_state", "state_rule", "stale", "shortfall_cents"} <= fc:
+        return out
+    last = _last_day_sql(t, fc)
+    closes = "f.closes_on" if "closes_on" in fc else "NULL"
+    wo = "COALESCE(f.written_off_cents, 0)" if "written_off_cents" in fc else "0"
+    inside = f"(({last}) >= ? OR COALESCE({closes}, '') >= ? OR (({last}) IS NULL AND {closes} IS NULL))"
+    payers: dict = defaultdict(lambda: {"n": 0, "cents": 0, "recoverable_cents": 0})
+    reasons: dict = defaultdict(lambda: {"n": 0, "cents": 0, "recoverable_cents": 0})
+    # the items it holds, as Work's own list of them reads them (a status a person set since the newest run decides first:
+    # an item a person pressed Started on is theirs again, on every page at once; insights.skin_held_sql)
+    from .insights import skin_held_sql
+    held = skin_held_sql(conn) or f"(f.work_state = 'accepted' AND f.state_rule = '{SKIN_RULE}')"
+    for grp, carc, cents, ok, w in conn.execute(
+            f"""SELECT COALESCE(f.payer_group, 'Unknown'), COALESCE(f.carc, ''), COALESCE(f.shortfall_cents, 0), {inside}, {wo}
+                FROM findings f WHERE COALESCE(f.stale, 0) = 0 AND {held}""", (t, t)):
+        cents = int(cents or 0)
+        out["n"] += 1
+        out["cents"] += cents
+        out["written_off_cents"] += int(w or 0)
+        for agg, key in ((payers, grp), (reasons, carc)):
+            agg[key]["n"] += 1
+            agg[key]["cents"] += cents
+            agg[key]["recoverable_cents"] += cents if ok else 0
+        if ok:
+            out["recoverable_n"] += 1
+            out["recoverable_cents"] += cents
+    if {"owner_policy", "written_off_cents", "written_off_on", "service_date", "status", "category"} <= fc \
+            and _table(conn, "finding_events"):
+        w2, p2 = live_sql("given_up:skin", t, fc)
+        n2, c2 = conn.execute(f"SELECT COUNT(*), COALESCE(SUM(f.written_off_cents), 0) FROM findings f WHERE {w2}", p2).fetchone()
+        out["other_written_off_n"], out["other_written_off_cents"] = int(n2 or 0), int(c2 or 0)
+        out["written_off_cents"] += int(c2 or 0)
+    out["by_payer"] = [dict(v, payer_group=k) for k, v in sorted(payers.items(), key=lambda kv: (-kv[1]["cents"], kv[0]))]
+    out["by_reason"] = [dict(v, reason=k, text=CARC.get(k, "")) for k, v in sorted(reasons.items(), key=lambda kv: (-kv[1]["cents"], kv[0]))]
     return out
 
 
@@ -3288,6 +3366,14 @@ def email_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
                      f"({int(a.get('n') or 0)} of the {MIN_RATE_N} needed).")
     lines.append(f"Lost to deadlines: {usd(d['lost']['cents'])} on {d['lost']['n']} items. At risk in the next {AT_RISK_DAYS} days: "
                  f"{usd(live['at_risk']['cents'])} on {live['at_risk']['n']} items.")
+    sk = skin_policy_figure(conn, today)
+    if sk["n"]:
+        lines.append(f"Skin substitutes, not pursued (the owner's decision of Nov 28, 2026): {usd(sk['cents'])} on {sk['n']} items, "
+                     f"{usd(sk['recoverable_cents'])} of it still inside a window; let go by the owner's policy, never counted as given up.")
+    if sk["other_written_off_cents"]:
+        n = sk["other_written_off_n"]
+        lines.append(f"Skin substitutes written off in EMA while the owner's policy was in force, on {n} item{'' if n == 1 else 's'} it "
+                     f"does not hold: {usd(sk['other_written_off_cents'])}; let go by the owner's policy, never counted as given up.")
     s = spot_summary(spot_rows_all(conn))
     if s["answered"]:
         lines.append(f"Spot checks: people agreed with RemitWatch on {s['agree']} of {s['answered']} items checked.")

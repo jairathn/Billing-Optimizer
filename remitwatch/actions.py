@@ -446,6 +446,35 @@ def apply_alert_ack(conn: sqlite3.Connection, alert_id: str, at: str | None = No
     conn.execute("UPDATE alerts SET status='acknowledged', acknowledged_at=? WHERE alert_id=? AND status='new'", (at or _now(), alert_id))
 
 
+def apply_skin_policy(conn: sqlite3.Connection, a: dict) -> bool:
+    """The owner's switch of the skin substitute policy (remitwatch.states.SKIN_KEY): {'on': true or false, 'actor', 'at'}.
+    Every change is kept with who and when, none ever dropped: which closed items the policy let go reads the switch of
+    their own day (states.skin_on_at), and only the owner can add one. The newest by its own time decides, so a replay, or
+    an older entry read after a newer one, changes nothing but its one line in the history. The items follow at the next
+    run."""
+    from .states import SKIN_KEY
+    on = a.get("on")
+    if not isinstance(on, bool):
+        return True         # nothing a later run could do with it either
+    conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (SKIN_KEY,)).fetchone()
+    try:
+        rec = json.loads(row[0]) if row and row[0] else {}
+    except ValueError as exc:
+        from . import runlog
+        runlog.caught(exc, "actions:skin_policy", level="warning")      # a record that does not read: this switch starts it again
+        rec = {}
+    hist = [h for h in (rec.get("history") if isinstance(rec, dict) else None) or [] if isinstance(h, dict)]
+    entry = {"on": on, "by": str(a.get("actor") or "")[:80], "at": str(a.get("at") or _now())[:40]}
+    if entry not in hist:
+        hist.append(entry)
+    hist = sorted(hist, key=lambda h: str(h.get("at") or ""))
+    top = hist[-1]
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                 (SKIN_KEY, json.dumps({"on": bool(top.get("on")), "by": top.get("by"), "at": top.get("at"), "history": hist})))
+    return True
+
+
 def apply(conn: sqlite3.Connection, action: dict) -> bool:
     """Apply one journal entry. Unknown kinds are ignored so an older deployment can read a newer journal."""
     kind = action.get("kind")
@@ -502,6 +531,8 @@ def apply(conn: sqlite3.Connection, action: dict) -> bool:
         pol[pattern] = {"decision": decision, "by": str(action.get("actor") or "")[:80], "at": at}
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (POLICY_KEY, json.dumps(pol)))
         return True
+    if kind == "skin_policy":
+        return apply_skin_policy(conn, action)
     if kind == "trizetto_hold":
         # the /setup test on a serverless host: a sign-in that worked ends the hold, a refusal starts one (remitwatch.trizetto)
         from . import trizetto

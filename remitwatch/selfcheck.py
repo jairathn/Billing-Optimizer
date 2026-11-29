@@ -3489,13 +3489,21 @@ def given_up(conn: sqlite3.Connection, *, today: Any = None, save: bool = True) 
     closes = "closes_on" if "closes_on" in cols else "NULL"     # the item's last window (states.last_window, detect)
     outcome = "ema_outcome" if "ema_outcome" in cols else "NULL"
     kind = "payer_kind" if "payer_kind" in cols else "NULL"
+    # the owner's skin substitute policy: a write-off EMA made while it was in force (owner_policy, states.SKIN_POLICY, any
+    # state, whatever the switch says later) and every item the policy holds are never given up without a decision; one
+    # made before the owner decided or while the policy was off on an item it does not hold stays given up (the weeks kept
+    # before stay as they were)
+    from .states import SKIN_POLICY, SKIN_RULE
+    skin = (f" AND COALESCE(owner_policy, '') <> '{SKIN_POLICY}'" if "owner_policy" in cols else "") + (
+        f" AND NOT (COALESCE(work_state, '') = 'accepted' AND COALESCE(state_rule, '') = '{SKIN_RULE}')"
+        if {"work_state", "state_rule"} <= cols else "")
     by: dict[tuple, Counter] = defaultdict(Counter)
     tot = Counter()
     for row in conn.execute(f"""SELECT finding_id, payer_group, procedure_code, modifiers, carc, service_date, written_off_cents,
                                        appeal_deadline, {legal}, status, {outcome}, signal, {kind}, payment_date, {closes}
                                 FROM findings WHERE COALESCE(stale, 0) = 0 AND COALESCE(written_off_cents, 0) > 0
                                   AND written_off_when = 'at_posting' AND service_date >= ?
-                                  AND status NOT IN ('dismissed', 'lost')""", (SERVICE_FROM,)):
+                                  AND status NOT IN ('dismissed', 'lost'){skin}""", (SERVICE_FROM,)):
         fid, grp, code, mods, carc, svc, cents, ad, ld, status, oc, sig, pkind, paid_on, cl = row
         if sig == "EMA_DENIAL_AS_CONTRACTUAL":
             continue

@@ -292,6 +292,10 @@ EXTRA_FINDING_COLS = {
     # the worklist's ranking (remitwatch.selfcheck: the item's dollars x its pattern's recovery rate, with the basis), and the
     # rule states.py decided the state by (the self-check and the decision log name it)
     "expected_value_cents": "INTEGER", "recovery_rate": "REAL", "recovery_basis": "TEXT", "state_rule": "TEXT",
+    # the owner's policy that covers the item's money whatever its state ('skin_substitute': states.SKIN_POLICY), and the
+    # later window an item past its own deadline is still open under (states.py res["late_window"]): its last day and what
+    # it is for ('appeal', 'corrected', 'reopening', 'first_filing'), which the Work row's Due column shows
+    "owner_policy": "TEXT", "late_until": "TEXT", "late_kind": "TEXT",
 }
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
 AUTO_NOTE_PREFIX = "Paid on a later remittance"
@@ -12056,6 +12060,9 @@ class Detector:
             r["appeal_block"] = st.get("appeal_block") or self._never_payable_block(r, st)
             r["state_rule"] = st.get("rule")
             r["closes_on"] = (st.get("last_window") or {}).get("date")
+            r["owner_policy"] = st.get("owner_policy")
+            late = st.get("late_window") or {}
+            r["late_until"], r["late_kind"] = (late.get("date"), late.get("process")) if late.get("date") else (None, None)
             getattr(self, "state_rules", {})[r["finding_id"]] = st.get("rule")      # for the decision log
             self._payer_work_size(r, st, states)
             part = st.get("paid_first_partial") or {}
@@ -12986,6 +12993,9 @@ class Detector:
             before = st
             if prev:    # what people recorded about this finding survives every re-run
                 f["appealed_at"], f["status_changed_at"] = prev.get("appealed_at"), prev.get("status_changed_at")
+                # the state it had before this run (never stored from here: not a column): the owner's skin substitute
+                # policy never takes an item that had already expired, lost to its deadline then (states._skin_policy)
+                f["_prev_work_state"] = prev.get("work_state")
             if f.get("auto_status"):
                 if st in ("open", "in_progress", "appealed") and not (prev and prev["finding_id"] in overridden):
                     prev_status, st, auto_note = st, "resolved", f.get("auto_notes")     # remembered so it can be undone exactly

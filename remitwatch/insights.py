@@ -10,6 +10,7 @@ works on both hosts. Amounts are cents.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import defaultdict
 from datetime import date, timedelta
@@ -308,6 +309,36 @@ def _last_day_cols(conn: sqlite3.Connection) -> str:
     return ", ".join(c if c in have else "NULL" for c in ("legal_deadline", "closes_on"))
 
 
+# the newest detection run's start, as api._ANCHOR_RE checks it before it is written into SQL (the store's own timestamp)
+_ANCHOR_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[0-9T:.+Z -]{0,30}")
+
+
+def skin_held_sql(conn: sqlite3.Connection) -> str:
+    """'The owner's skin substitute policy holds this item' as SQL over findings ('' on a store without the columns):
+    accepted with its rule (remitwatch.states.SKIN_RULE), unless a person set the item's status since the newest run
+    started, when their status decides until the next run, as every Work list reads it (api._state_expr): an item a person
+    presses Started on is in Today's plan as it is in Work now."""
+    from .states import SKIN_RULE
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    if not {"work_state", "state_rule"} <= cols:
+        return ""
+    fresh = ""
+    if "status_changed_at" in cols and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='detection_runs'").fetchone():
+        anchor = conn.execute("SELECT MAX(started_at) FROM detection_runs").fetchone()[0]
+        if isinstance(anchor, str) and _ANCHOR_RE.fullmatch(anchor):
+            fresh = f" AND COALESCE(status_changed_at, '') <= '{anchor}'"
+    return f"(COALESCE(work_state, '') = 'accepted' AND COALESCE(state_rule, '') = '{SKIN_RULE}'{fresh})"
+
+
+def _not_skin(conn: sqlite3.Connection) -> str:
+    """' AND <not an item the owner's skin substitute policy holds>' as SQL over findings ('' on a store without the
+    columns): the policy's items are out of the work and Today's plan, as they are out of Work now, and their lists leave
+    them out the same way (api._filters); skin_held_sql says which they are."""
+    held = skin_held_sql(conn)
+    return f" AND NOT {held}" if held else ""
+
+
 def work(conn: sqlite3.Connection, today: str) -> dict:
     """Work still to do (not yet sent to the payer) inside its filing window, by the kind of work it takes, with what
     falls due in 7 and 30 days, and what is sent and waiting on the payer. A routine-rate pattern counts its claims by
@@ -319,10 +350,11 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
     expired_n = expired_cents = small_n = small_cents = 0
     from .states import last_day
     legal = _last_day_cols(conn)
+    skin = _not_skin(conn)
     for fid, sig, act, carc, status, dl0, lg, cl, cents in conn.execute(
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings
                 WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
-                  AND category IN ('denial','bundling','downcoding','underpayment')""", TODO):
+                  AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO):
         dl = last_day(dl0, lg, today, cl)   # inside its window until its last window closes (states.last_day, e-1)
         if fid in wins:
             n_in, c_in = _in(wins[fid], today)
@@ -362,7 +394,7 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
                            AND category IN ('denial','bundling','downcoding','underpayment')""").fetchone()
     undated = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings WHERE status IN ({','.join('?' * len(TODO))})
                                AND COALESCE(stale,0)=0 AND appeal_deadline IS NULL
-                               AND category IN ('denial','bundling','downcoding','underpayment')""", TODO).fetchone()
+                               AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO).fetchone()
     return {"types": types, "total": total, "expired_n": expired_n, "expired_cents": expired_cents, "sent_n": sent[0], "sent_cents": sent[1],
             "undated_n": undated[0], "undated_cents": undated[1], "small_n": small_n, "small_cents": small_cents, "small_under": SMALL_CENTS}
 
@@ -1107,7 +1139,7 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, COALESCE(shortfall_cents,0), COALESCE(payer_group,'Unknown'),
                        COALESCE(claim_key, patient_control_number), procedure_code
                 FROM findings WHERE status IN ({','.join('?' * len(OPEN))}) AND COALESCE(stale,0)=0 AND appeal_deadline >= ?
-                  AND category IN ({','.join('?' * len(MONEY_CATEGORIES))})""", OPEN + (today,) + MONEY_CATEGORIES):
+                  AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}""", OPEN + (today,) + MONEY_CATEGORIES):
         kind = work_type(sig, act, carc)
         b = out.setdefault((kind, payer), {"kind": kind, "payer_group": payer, "n": 0, "cents": 0, "claims": set(), "pattern_claims": 0,
                                            "first_deadline": None, "due7_n": 0, "due14_n": 0, "started_n": 0, "sent_n": 0, "codes": {}})
@@ -1153,7 +1185,7 @@ def to_decide(conn: sqlite3.Connection, newest: str | None, days: int = 120, tod
     groups = _rows(conn, f"""SELECT signal, COALESCE(payer_group,'Unknown') payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents,
                                     MAX(payment_date) last_paid
                              FROM findings WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NULL
-                               AND actionable='review' AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}) AND payment_date >= ?
+                               AND actionable='review' AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}) AND payment_date >= ?{_not_skin(conn)}
                              GROUP BY 1,2 ORDER BY cents DESC""", TODO + MONEY_CATEGORIES + (since,))
     return {"n": sum(g["n"] for g in groups), "cents": sum(g["cents"] for g in groups), "since": since, "days": days, "groups": groups[:30]}
 
@@ -1167,7 +1199,7 @@ def missed(conn: sqlite3.Connection, today: str, days: int = 30) -> dict:
     n = cents = 0
     legal = _last_day_cols(conn)
     for fid, dl0, lg, cl, c in conn.execute(f"""SELECT finding_id, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings WHERE status='open'
-                                       AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND category IN ({','.join('?' * len(MONEY_CATEGORIES))})""",
+                                       AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}""",
                                         MONEY_CATEGORIES):
         dl = last_day(dl0, lg, today, cl)   # a last-chance item closes on its last window (states.last_day, e-1)
         if fid in wins:

@@ -61,11 +61,18 @@ const LOW_CHANCE = 0.35, HIGH_CHANCE = 0.75;
 const OWNER_SIGNALS = new Set(['SECOND_RATE', 'OLD_FEE_SCHEDULE']);
 // the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8)
 function byPayerView(f){ return f.kind === 'chase' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
-const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s policy'],
+const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
   ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
 const QUIET_STATE = {done:'done', accepted:'accepted', st_expired:'expired', cant_check:'cant_check'};
+// the owner's skin substitute policy (28 Nov 2026): its items are a group of their own beside the counts, never in them; a
+// click opens their list (remitwatch.states SKIN_RULE, the API's state skin_policy)
+const SKIN_STATE = 'skin_policy', SKIN_RULE = 'skin_substitute_policy';
+const SKIN_TIP = "Not pursued: the owner's decision for skin substitutes (28 Nov 2026). Off Work now and Today's plan; only the owner can turn it off, on the Write-off policy page.";
+// an item open only under a later window (states.py open_late): the verb of that window's own last day in the Due column
+const LATE_VERB = {reopening: 'Reopen by', corrected: 'Correct by', appeal: 'Dispute by', first_filing: 'File by'};
+// (the owner's skin substitute policy keeps its items apart: in their own list, never in "Accepted" or "Any state", api._skin_aside)
 const WL_STATES = [['todo','Work now and follow-ups due'],['work_now','Work now'],['followup_due','Follow-ups due'],['waiting','Waiting'],['done','Done'],
-  ['accepted','Accepted'],['expired','Expired'],['cant_check','Can\'t be checked'],['','Any state']];
+  ['accepted','Accepted'],['expired','Expired'],['cant_check','Can\'t be checked'],['skin_policy','Skin substitutes, not pursued'],['','Any state but skin substitutes']];
 const WL_EMA = [['','Anything EMA shows'],['auto_written_off','EMA wrote it off when the denial posted'],['written_off','Written off in EMA'],
   ['contractual','Written off as contractual'],['paid_other','Paid by another payer in EMA'],['on_ar','On EMA\'s A/R'],['ema_only','Only in EMA\'s reports'],
   ['worked','Worked in EMA'],['unworked','Nobody has worked these']];
@@ -177,7 +184,7 @@ async function deskTab(v, key){
   };
   const T = dk.tiles, z = {n:0, cents:0}, t = k => T[k] || z;
   const tile = tileOf(f), onTile = k => tile && tile[0] === k && !f.paid;
-  const closed = ['expired','missed'].includes(f.deadline) || ['done','accepted','expired','cant_check'].includes(f.state);
+  const closed = ['expired','missed'].includes(f.deadline) || ['done','accepted','expired','cant_check',SKIN_STATE].includes(f.state);
   const waiting = f.status === 'appealed' || f.state === 'waiting';
   // the segments: the page's one header row with the view's name (DESIGN P2; CRITIQUE_premium change 3). Each is a count
   // that opens its own list (/api/desk counts through the list's own filter); red only on "Closes in 7 days", only when it
@@ -187,6 +194,9 @@ async function deskTab(v, key){
     return `<button class="seg ${on?'on':''} ${red?'is-red':''}" data-tile="${k}" aria-pressed="${on}" title="${esc(TILE_TIPS[k]||'')}">${esc(label)} <b>${k==='todo_week'&&!x.n ? 'None' : num(x.n)}</b>${x.n ? `<span class="wk-c">${short$(x.cents)}</span>` : ''}</button>`; }).join('');
   // the items that need no work, by state: findable under the list, never gone ("Not on the list", DESIGN P2)
   const quiet = DESK_QUIET.filter(([k]) => t(k).n || f.state === QUIET_STATE[k]).map(([k, label, hint]) => `<a href="#" class="see-state ${f.state===QUIET_STATE[k]?'on':''}" data-state="${QUIET_STATE[k]}" title="${esc(hint)}">${esc(label)} ${num(t(k).n)}</a>`);
+  // the owner's skin substitute policy: a group of its own beside the counts (its items are in none of them), opening its list
+  const sk = t(SKIN_STATE), skOn = f.state === SKIN_STATE;
+  const skinSeg = sk.n || skOn ? `<div class="segs wk-segs wk-aside" role="group" aria-label="Set aside by the owner's policy"><button class="seg ${skOn?'on':''}" data-skin="1" aria-pressed="${skOn}" title="${esc(SKIN_TIP)}">Skin substitutes, not pursued <b>${num(sk.n)}</b>${sk.n ? `<span class="wk-c">${short$(sk.cents)}</span>` : ''}</button></div>` : '';
   const all = t('all');
   const allTip = 'Every item to do, whatever its state or filing window (open, started, sent).';
   // what to do, one row per kind of work under the chosen segment: under the list, in a fold
@@ -194,7 +204,8 @@ async function deskTab(v, key){
   const reasons = (why && why.signals || []).filter(x=>x.signal && x.n);
   const showAll = state.allReasons === key + '|' + f.kind;
   const reasonChips = f.kind && reasons.length > 1 ? `<div class="why-chips">${(showAll ? reasons : reasons.slice(0,5)).map(x=>`<button class="sigchip ${f.signal===x.signal?'on':''}" data-sig="${esc(x.signal)}" title="${esc(labelOf(b, x.signal).label)}">${esc(shortOf(b, x.signal))} <span class="muted">${num(x.n)} · ${money(x.cents)}</span></button>`).join('')}${reasons.length>5 && !showAll ? `<button class="ghost small more-why">+${reasons.length-5} more</button>` : ''}</div>` : '';
-  const doText = k => closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
+  // the policy's own list: its items are let go by the owner, some still inside a window (never "Window closed" over them)
+  const doText = k => skOn ? "Not pursued: the owner's policy for skin substitutes." : closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
   const pileRows = k => (k.piles||[]).map(p=>`<div class="pile-row" role="button" tabindex="0" data-kind="${k.key}" data-payer="${esc(p.payer)}"><span>${esc(p.payer)}</span><span class="tr-n"><b>${num(p.n)}</b> · ${money(p.cents)}</span><span></span></div>`).join('');
   const kindRows = kinds.map(k => { const top = (k.piles||[])[0];
     return `<div class="todo-row ${f.kind===k.key?'on':''}" data-kind="${k.key}" role="button" tabindex="0" aria-pressed="${f.kind===k.key}" aria-label="${esc(kindOf(b,k.key).label)}: ${esc(doText(k.key))} ${num(k.n)} items">${kindBadge(b, k.key)}<span class="tr-do ${closed||waiting?'muted':''}">${esc(doText(k.key))}</span>
@@ -256,7 +267,8 @@ async function deskTab(v, key){
   const emaOn = (f.kind || (single && kinds[0] ? kinds[0].key : '')) === 'note' && state.meta && (state.meta.modmed || state.meta.uploads) && !closed;
   const emaBtn = emaOn ? `<button class="ghost" id="emaBatch" title="${esc(state.meta.modmed ? "Reads each item's visit note from EMA and reviews it into a packet, about a minute each." : 'Reviews each visit note uploaded from EMA into a packet, about a minute each (Upload from EMA in the sidebar).')}">${state.meta.modmed ? 'Packets from EMA (next 10)' : 'Packets from uploaded notes (next 10)'}</button>` : '';
   v.innerHTML = `${dataLine(b)}
-    <div class="wk-head"><h1 class="page-title wk-title">${esc(D.title)}</h1><div class="segs wk-segs" role="group" aria-label="Which items">${segs}</div>${emaBtn}</div>
+    <div class="wk-head"><h1 class="page-title wk-title">${esc(D.title)}</h1><div class="segs wk-segs" role="group" aria-label="Which items">${segs}</div>${skinSeg}${emaBtn}</div>
+    ${skOn ? `<div class="note">The owner decided on Nov 28, 2026 not to pursue skin substitutes (HCPCS Q4100 to Q4999 and A2000 to A2999, and their application codes 15271 to 15278 on the same bill and day). These items are off Work now and Today's plan and count as let go by the owner's policy; credits, refunds and items a person decided are not among them. Only the owner can turn this off, on the Write-off policy page.</div>` : ''}
     ${f.deadline === 'followup' && (b.follow_ups||{}).note ? `<div class="note sev-medium">${esc(b.follow_ups.note)}</div>` : ''}
     <div class="list-head wk-bar" id="listHead" tabindex="-1">${tile ? '' : `<span class="lh-count"><b>${pl(res.total, 'item')}</b> · <b>${money(res.shortfall_cents)}</b></span>`}
       <span class="lh-tools">${sel('kind','Kind of work',kopts,f.kind||'')}${sel('payer','Payer',[['','Any payer'],...plist.map(p=>[p,p])],f.payer)}${sel('sort','Order',orders,f.sort)}
@@ -289,6 +301,8 @@ async function deskTab(v, key){
   v.querySelectorAll('[data-tile]').forEach(el=>keyed(el, e=>{ if(e.target.closest && e.target.closest('a')) return;
     const k = el.dataset.tile, s = DESK_TILES.find(x=>x[0]===k)[2];
     set(Object.assign({paid:'', q:''}, s, {sort: k==='todo_decide' ? 'shortfall' : k==='todo_week' ? 'deadline' : k==='followup_due' ? 'payer_money' : 'value'}), `[data-tile="${k}"]`); }));
+  v.querySelectorAll('[data-skin]').forEach(el=>keyed(el, ()=>set(skOn ? {paid:'', q:'', state:'todo', status:'all', deadline:'', sort:'value'}
+    : {paid:'', q:'', state:SKIN_STATE, status:'all', deadline:'', sort:'shortfall'}, '[data-skin]')));
   const link = (sel, patch, focus) => v.querySelectorAll(sel).forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set(Object.assign({paid:'', q:''}, patch), focus); });
   link('.see-followup', {state:'followup_due', status:'all', deadline:'', sort:'payer_money'}, '#listHead');
   link('.see-all', {state:'', deadline:'', status:'open,in_progress', sort:'deadline'}, '#listHead');
@@ -474,6 +488,15 @@ function dueOf(b, r){
     return {l1: `Follow up ${shortDay(r.follow_up_on)}`, l2: n <= 0 ? 'due now' : left(n), cls: n <= 0 ? 'due-now' : '',
             title: 'Waiting on the payer. Follow up on ' + shortDay(r.follow_up_on) + (r.state_basis ? ': ' + r.state_basis : '')}; }
   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
+  // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
+  if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
+    const d = open.length ? open[open.length - 1] : days[days.length - 1];
+    return {l1: d ? `${open.length ? 'Window open until' : 'Window closed'} ${shortDay(d)}` : 'No filing date', l2: 'not pursued', cls: 'muted', title: SKIN_TIP}; }
+  // past its own deadline and the payer's own limit, open under a later window (a Medicare reopening, a corrected claim):
+  // that window's own last day, marked late, the state's basis on hover; never "Window closed" over a window still open
+  if(r.state_rule === 'open_late' && r.late_until){ const m = daysUntil(r.late_until);
+    return {l1: `${LATE_VERB[r.late_kind] || 'Act by'} ${shortDay(r.late_until)}`, l2: 'late, ' + (m < 0 ? 'closed' : m === 0 ? 'last day' : left(m)),
+            cls: m < 7 ? 'due-now' : 'due-soon', last: true, title: r.state_basis || `Past its own deadline; open until ${shortDay(r.late_until)}`}; }
   if(!own) return {l1: 'No filing date', l2: '', cls: 'muted', title: 'No filing date: a person says what the item is'};
   const n = daysUntil(own), limit = legal && legal > own ? `; the payer's own limit is ${shortDay(legal)}` : '';
   if(n >= 0) return {l1: `${verb} ${shortDay(own)}`, l2: left(n), cls: n < 7 ? 'due-now' : '',
@@ -508,7 +531,7 @@ function rowHtml(b, r, o){
   const amt = r.window_cents != null ? `<b>${money(r.window_cents)}</b>` : (r.shortfall_cents ? `<b>${money(r.shortfall_cents)}</b>` : '<span class="muted" title="No usual rate to compare with">not known</span>');
   // under the amount: a person's status, the state of an item that needs no work, else the chance mark when the chance
   // moved the row in the money ranking ("low chance" or "high chance", its basis on hover)
-  const quietState = ws && !['work_now','waiting'].includes(ws) ? STATE_LABEL[ws] || ws : '';
+  const quietState = ws && !['work_now','waiting'].includes(ws) ? (r.state_rule === SKIN_RULE ? 'Not pursued' : STATE_LABEL[ws] || ws) : '';
   const rate = r.recovery_rate == null ? null : Number(r.recovery_rate);
   const chance = live && o.sort === 'value' && rate != null && (rate <= LOW_CHANCE || rate >= HIGH_CHANCE)
     ? `<span class="chance" title="${esc((r.recovery_basis ? r.recovery_basis + '. ' : '') + (r.expected_value_cents != null ? `Worth about ${money(r.expected_value_cents)} of ${money(r.shortfall_cents)}.` : ''))}">${rate <= LOW_CHANCE ? 'low chance' : 'high chance'}</span>` : '';

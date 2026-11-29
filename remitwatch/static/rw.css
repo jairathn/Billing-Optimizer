@@ -1838,7 +1838,7 @@ a.rs-need:hover .grow { text-decoration: underline; text-underline-offset: 3px; 
 /* the rows: a fixed table, two lines a cell, each line cut with an ellipsis */
 table.wl.wk { table-layout: fixed; }
 table.wl.wk th.c-sel { width: 40px; } table.wl.wk th.c-day { width: 188px; } table.wl.wk th.c-who { width: 22%; }
-table.wl.wk th.c-payer { width: 17%; } table.wl.wk th.c-num { width: 104px; text-align: right; }
+table.wl.wk th.c-payer { width: 17%; } table.wl.wk th.c-num { width: 128px; text-align: right; }
 main#view table.wl.wk td, main#view table.wl.wk td.who, main#view table.wl.wk td.what { min-width: 0; }
 table.wl.wk tr.row > td { height: 56px; padding-top: 0; padding-bottom: 0; overflow: hidden; vertical-align: middle; font-size: var(--fs-sm); font-weight: var(--fw-regular); }
 table.wl.wk td .l1, table.wl.wk td .l2 { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -1939,3 +1939,7 @@ table.wl.wk tr.group-row td { height: auto; padding: 7px var(--sp-4); }
 /* a question asked from a table row: its own row under that row, held at the visible left edge of a table that scrolls */
 tr.inline-ask-row > td { padding: 0 var(--sp-2) var(--sp-2); border-top: 0; }
 tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left: 0; }
+
+/* The owner's skin substitute policy (28 Nov 2026): its items are a group of their own beside Work's counts, in a quieter
+   tone than the work (they need none). */
+.wk-aside .seg b, .wk-aside .wk-c { color: var(--text-3); }

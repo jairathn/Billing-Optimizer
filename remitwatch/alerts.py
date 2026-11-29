@@ -642,15 +642,20 @@ class AlertEngine:
         # an item that stands for many claims (a routine-rate review, a repricing request) counts for its claims whose own
         # windows close in the period, never by the single date on its row
         from .detect import PATTERN_SQL, pattern_windows
+        from .insights import _not_skin, skin_held_sql
+        # never the items the owner's skin substitute policy holds (remitwatch.states.SKIN_RULE): nobody works them before
+        # their windows close, as they are out of Work now and Today's plan
+        skin = _not_skin(self.conn)
         rows = [dict(r) for r in self.conn.execute(
             f"""SELECT payer_group, COUNT(*) n, SUM(shortfall_cents) cents, MIN(appeal_deadline) first FROM findings
                WHERE status IN ('open','in_progress') AND COALESCE(stale,0) = 0 AND actionable IN ('appeal','correct_and_resubmit')
-                 AND signal NOT IN {PATTERN_SQL}
+                 AND signal NOT IN {PATTERN_SQL}{skin}
                  AND appeal_deadline >= ? AND appeal_deadline <= ? GROUP BY 1 ORDER BY cents DESC""", (self.today, horizon))]
         by_payer = {r["payer_group"]: r for r in rows}
+        held = {r[0] for r in self.conn.execute(f"SELECT finding_id FROM findings WHERE {skin_held_sql(self.conn)}")} if skin else set()
         counted: set = set()
         for fid, grp, _code, d, _n, cents in pattern_windows(self.conn, ("open", "in_progress")):
-            if d and self.today <= d <= horizon:
+            if d and self.today <= d <= horizon and fid not in held:
                 r = by_payer.setdefault(grp, {"payer_group": grp, "n": 0, "cents": 0, "first": d})
                 r["cents"] = (r["cents"] or 0) + cents
                 r["first"] = min(r["first"] or d, d)

@@ -529,9 +529,9 @@ def ledger_turnaround(store, lg) -> dict | None:
 
 
 def people_changed_since_detection(conn) -> bool:
-    """Whether a person set a status (Sent, Paid, Let go, Lost, a hide) or the owner a write-off policy after the last
-    detection run started (one set while it ran counts too: it may not have seen it): the work states stored by that run
-    are behind it until detection runs again (the review of unit C1: a person's status must take the item off Work
+    """Whether a person set a status (Sent, Paid, Let go, Lost, a hide), or the owner a write-off policy or the skin
+    substitute policy's switch, after the last detection run started (one set while it ran counts too: it may not have
+    seen it): the work states stored by that run are behind it until detection runs again (the review of unit C1: a person's status must take the item off Work
     now). Detection's own status changes are stamped with its start, so they never ask for another run."""
     try:
         row = conn.execute("SELECT started_at FROM detection_runs ORDER BY finished_at DESC, rowid DESC LIMIT 1").fetchone()
@@ -558,6 +558,17 @@ def people_changed_since_detection(conn) -> bool:
                 return True
         except sqlite3.Error:   # a store from before the table: nothing of that kind was set
             continue
+    # the owner's switch of the skin substitute policy (actions.apply_skin_policy keeps every change with its time)
+    from .states import SKIN_KEY
+    try:
+        raw = conn.execute("SELECT value FROM meta WHERE key=?", (SKIN_KEY,)).fetchone()
+        skin = json.loads(raw[0]) if raw and raw[0] else {}
+    except (sqlite3.Error, ValueError, TypeError) as exc:  # none saved, or one that does not read: the policy as decided
+        from . import runlog
+        runlog.caught(exc, "pipeline:skin_policy", level="warning")
+        skin = {}
+    if isinstance(skin, dict) and any(isinstance(h, dict) and str(h.get("at") or "") > last for h in skin.get("history") or []):
+        return True
     from .ema_checks import POLICY_KEY
     try:
         raw = conn.execute("SELECT value FROM meta WHERE key=?", (POLICY_KEY,)).fetchone()
