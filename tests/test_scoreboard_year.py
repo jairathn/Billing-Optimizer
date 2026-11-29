@@ -776,14 +776,28 @@ def test_a_payment_made_before_the_flag_and_posted_after_it_still_counts(store):
 
 
 def test_a_persons_paid_after_the_flag_is_the_attributions_to_count(store):
-    """y-5: a person's Paid dated after the flag is the attribution's (its mark rule), never counted a second time here."""
+    """y-5: a person's Paid dated after the flag is the attribution's (its mark rule), never counted a second time here; and
+    one on money the payer paid after the flag and took back (the attribution counts nothing, its mark rule lists it apart)
+    is never money back here either."""
+    from remitwatch import actions
+    from tests.test_results import remit as remit835
     denial(store, 1)
     store.conn.execute("""UPDATE findings SET status='resolved', work_state='done', recovered_cents=9000, recovered_date='2026-04-15'
                           WHERE finding_id='F1'""")
     store.conn.commit()
+    fid, _ = denial(store, 2)
+    paid(store, 2, on="2026-04-20", amount=90)
+    actions.apply_status(store.conn, fid, "resolved", actor="Biller One", at="2026-04-22T10:00:00+00:00")
+    store.conn.execute("UPDATE findings SET recovered_cents=9000, recovered_date='2026-04-22' WHERE finding_id=?", (fid,))
+    store.conn.commit()
+    remit835(store, trace=F.check_no(250), paid_on="2026-05-20",
+             claims=[{"pcn": F.claim_id(2, sub=2), "status": "22", "received": "2026-04-02", "lines": [ln("99213", -150, -90, [("CO", "45", -60)])]}])
     run(store)
+    m = dash(store)["money"]
+    assert (m["returned_cents"], m["mark_taken_back_items"]) == (9000, 1)
     s = results.scoreboard(store.conn, TODAY)["since"]
-    assert s["back_cents"] == s["returned_cents"] == dash(store)["money"]["returned_cents"] == 9000
+    assert s["back_cents"] == s["returned_cents"] == 9000
+    assert {f for f, _c in results.list_entries(store.conn, "back:since", TODAY)} == {"F1"}
 
 
 def test_results_shows_one_lost_to_deadlines_and_one_given_up(store):
