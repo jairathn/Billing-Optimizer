@@ -13,7 +13,7 @@ const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc
 const ctx = { console, state: { brief: { today: '2026-05-03', labels: {}, work_types: [] }, worklist: ['r1'], wlTotal: 1, filt: {} },
               api: async () => ({}), render: async () => {}, openDetail: () => {}, closeDetail: () => {}, $: () => null };
 vm.createContext(ctx);
-for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js'), read('claim.js')]) vm.runInContext(src, ctx);
+for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js'), read('claim.js'), read('results.js')]) vm.runInContext(src, ctx);
 const BRIEF = { today: '2026-05-03', work_types: [], claim_kinds: {}, labels: { DENIED_MEDICAL_NECESSITY: { label: 'Not medically necessary', work: 'appeal' } } };
 const base = { finding_id: 'r1', signal: 'DENIED_MEDICAL_NECESSITY', actionable: 'appeal', status: 'open', payer_group: 'Plan A', appeal_deadline: '2026-09-01',
                shortfall_cents: 300000, work_state: 'work_now', state_rule: 'open', procedure_code: 'Q4186', billed_code: 'Q4186', carc: '50' };
@@ -35,6 +35,9 @@ const item = { finding_id: 'c1', signal: 'DENIED_MEDICAL_NECESSITY', status: 'op
 const claimItem = ctx.claimItemHtml(BRIEF, Object.assign({}, item, { skin_kind: 'product' }), '');
 const claimPlain = ctx.claimItemHtml(BRIEF, item, '');
 const tb = vm.runInContext("typeof skinTagHtml === 'function' ? skinTagHtml({ skin_kind: 'product' }) : ''", ctx);
+// the policy off with nothing held: Today and Results show no skin figure at all (the choice: no figure, never a zero line)
+const quiet = { on: false, default: true, n: 0, cents: 0, recoverable_n: 0, recoverable_cents: 0, other_written_off_n: 0, other_written_off_cents: 0, by_payer: [], by_reason: [] };
+const resultsOff = ctx.rsSkinHtml(quiet), todayOff = ctx.tdSkinHtml({ skin_policy: quiet });
 const menuOff = vm.runInContext("wlStatesFor(0, { state: '' })", ctx), menuOn = vm.runInContext("wlStatesFor(3, { state: '' })", ctx);
 const out = {
   row_tag_beside_code: /Q4186 <span class="skin-tag"/.test(whatCell(prod)) && />Skin substitute</.test(prod),
@@ -50,6 +53,7 @@ const out = {
   find_a_claim: /Q4186 <span class="skin-tag"/.test(claimItem) && !/skin-tag/.test(claimPlain)
     && claimItem.replace(/ <span class="skin-tag"[\s\S]*?<\/span><\/span>/, '') === claimPlain,
   whole_claim_no_code: tb.includes('title="Skin substitute: a special case. Check it before you work it, and let it go if it is not worth chasing."'),
+  no_figure_while_off: resultsOff === '' && todayOff === '',
   menu_without_a_held_item: !menuOff.some(x => x[0] === 'skin_policy') && menuOff.some(x => x[0] === '' && x[1] === 'Any state')
     && menuOn.some(x => x[0] === 'skin_policy') && menuOn.some(x => x[1] === 'Any state but skin substitutes'),
 };

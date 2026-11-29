@@ -29,11 +29,28 @@ involves a skin substitute carries a label that changes nothing else.
 - Tests: tests/test_skin_subs.py turns the policy on explicitly (`owner_turns_it_on`, the store fixture and the site
   world; `bare_store` has no record); the one test that asserted on by default asserts off by default.
 
+- Tests: tests/test_skin_label.py (68 cases: the rule at every edge, no-line items, every category and state, no decision
+  row, every figure the same with the policy off as with no policy at all and with the label column emptied or gone, then
+  the policy turned on sets aside exactly what it did; the lists, panel, Find a claim and both CSV views on a server and on
+  the dashboard's copy, on a store saved before the column and one with no column at all; Work's counts and Results the
+  same with and without the column on both hosts; the weekly report with no skin section while off; contrast measured
+  from rw.css in both themes; the phone rule). tests/skin_label_check.js (13 checks, run from pytest). tests/test_features.py:
+  the raw export's header now carries "Skin substitute" in place of the store's own column name.
+- Break and restore: 28 breaks (`$S/tk/units/skin-label/breaks.py`, private), each fails its test; `git diff` clean after.
+- Browser (private, invented world, `$S/tk/units/skin-label/label_page.py`): at 1366 and 1400 px skin rows and plain rows
+  are both 56 px high, the payer and amount columns sit at the same x and width on every row, one tag shown per row and
+  never cut; at 390 px a skin card is 83 px (a third line) against 60, the payer and amount boxes unchanged. Contrast of
+  the tag's words on the row: 7.69 to 1 light, 8.4 to 1 dark (rw.css tokens: text-2 on surface, surface-2, surface-3 and
+  bg all at 4.5 or more, held by the test).
+
 ## Half done / next
 
-- tests/test_skin_label.py and tests/skin_label_check.js (the rule at every edge, both store kinds and hosts, API, CSV, no
-  decision row, counts unchanged, off by default), breaks, suites.
+- The full python3 suite (running), then the touched tests in `$S/fix/venv_sqlite340/bin/python`.
 
 ## Numbers
 
-- tests/test_skin_subs.py: 169 passed (python3) after the switch-on helper.
+- tests/test_skin_subs.py 169 passed; tests/test_skin_label.py 68 passed; the touched API, pages and log files (test_api_review,
+  test_cloud, test_ema_pages2, test_features, test_resolution, test_review7, test_review_rates, test_ema_pages, test_desk,
+  test_runlog, test_style) 401 passed, 1 skipped after the export header update.
+- Node: calc_model_check 79 true 0 false; lab_review_check 143 true 0 false; skin_late_row_check, skin_pages_check,
+  skin_label_check exit 0. test_docs with the private words: 41 passed.
