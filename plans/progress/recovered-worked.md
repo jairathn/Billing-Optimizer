@@ -104,3 +104,6 @@ wrong file), and the fault test now runs one more run with nothing new to read, 
 2. Then the Medicare rule (plans/HANDOFF.md, "Start here", item 2).
 3. To offer the owner: Week by week has no per-week Recovered column (each week would read $0 until someone works an
    item in RemitWatch); say if one is wanted.
+4. Small, older than this change: at phone width (390 px) the list a Results figure opens is wider than its window, so
+   the Dollars column sits past the edge (it scrolls sideways). The group names now wrap inside that column; a layout
+   that puts the dollars under each item on a phone belongs to the UI pass.
