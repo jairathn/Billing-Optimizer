@@ -970,6 +970,8 @@ def _skin_held(cols: set[str]) -> str:
     """'The owner's skin substitute policy holds this item' as SQL, as insights.skin_held_sql reads it (Today's line,
     Results, the weekly email): accepted by the newest run with its rule, unless a person set the item's status since."""
     from .states import SKIN_RULE
+    if not {"work_state", "state_rule"} <= cols:
+        return "0"              # a store from before the states: the policy holds nothing there
     fresh = _fresh_sql(cols)
     return (f"(COALESCE(work_state,'') = 'accepted' AND COALESCE(state_rule,'') = '{SKIN_RULE}'"
             + ("" if fresh == "0" else f" AND NOT {fresh}") + ")")
