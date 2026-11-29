@@ -489,14 +489,17 @@ function dueOf(b, r){
             title: 'Waiting on the payer. Follow up on ' + shortDay(r.follow_up_on) + (r.state_basis ? ': ' + r.state_basis : '')}; }
   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
-  if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
+  if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
     const d = open.length ? open[open.length - 1] : days[days.length - 1];
     return {l1: d ? `${open.length ? 'Window open until' : 'Window closed'} ${shortDay(d)}` : 'No filing date', l2: 'not pursued', cls: 'muted', title: SKIN_TIP}; }
   // past its own deadline and the payer's own limit, open under a later window (a Medicare reopening, a corrected claim):
   // that window's own last day, marked late, the state's basis on hover; never "Window closed" over a window still open
-  if(r.state_rule === 'open_late' && r.late_until){ const m = daysUntil(r.late_until);
-    return {l1: `${LATE_VERB[r.late_kind] || 'Act by'} ${shortDay(r.late_until)}`, l2: 'late, ' + (m < 0 ? 'closed' : m === 0 ? 'last day' : left(m)),
-            cls: m < 7 ? 'due-now' : 'due-soon', last: true, title: r.state_basis || `Past its own deadline; open until ${shortDay(r.late_until)}`}; }
+  if(r.state_rule === 'open_late' && (r.late_until || r.closes_on)){
+    // one last day for the row and every count above it (states.last_day: closes_on); a nearer window still ahead beside it
+    const last = r.closes_on || r.late_until, near = r.late_until && r.late_until < last && daysUntil(r.late_until) >= 0 ? r.late_until : null;
+    const m = daysUntil(last), verb = r.late_until === last ? (LATE_VERB[r.late_kind] || 'Act by') : 'Act by';
+    return {l1: `${verb} ${shortDay(last)}`, l2: 'late, ' + (m < 0 ? 'closed' : m === 0 ? 'last day' : left(m)) + (near ? `; ${(LATE_VERB[r.late_kind] || 'Act by').toLowerCase()} ${shortDay(near)} first` : ''),
+            cls: m < 7 ? 'due-now' : 'due-soon', last: true, title: r.state_basis || `Past its own deadline; open until ${shortDay(last)}`}; }
   if(!own) return {l1: 'No filing date', l2: '', cls: 'muted', title: 'No filing date: a person says what the item is'};
   const n = daysUntil(own), limit = legal && legal > own ? `; the payer's own limit is ${shortDay(legal)}` : '';
   if(n >= 0) return {l1: `${verb} ${shortDay(own)}`, l2: left(n), cls: n < 7 ? 'due-now' : '',
@@ -504,7 +507,12 @@ function dueOf(b, r){
   if(legal && daysUntil(legal) >= 0){ const m = daysUntil(legal);
     return {l1: `${verb} ${shortDay(legal)}`, l2: (m === 0 ? 'last day' : `${m} day${m === 1 ? '' : 's'} left`) + ', last chance', cls: m < 7 ? 'due-now' : 'due-soon', last: true,
             title: `Last chance: our target ${shortDay(own)} passed; the payer's own limit is ${shortDay(legal)}${est}`}; }
-  const shut = legal && legal > own ? legal : own;
+  // past its own date and the payer's own limit, open under a later window the run has not named yet (closes_on: the one
+  // last day every count above the row uses, states.last_day): never "Window closed" over it, never left out of a batch
+  if(r.closes_on && r.closes_on > own && daysUntil(r.closes_on) >= 0){ const m = daysUntil(r.closes_on);
+    return {l1: `Act by ${shortDay(r.closes_on)}`, l2: 'late, ' + (m === 0 ? 'last day' : left(m)), cls: m < 7 ? 'due-now' : 'due-soon', last: true,
+            title: `Past its own deadline ${shortDay(own)}; a later window is open until ${shortDay(r.closes_on)}${est}`}; }
+  const shut = [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own;
   return {l1: `Window closed ${shortDay(shut)}`, l2: '', cls: 'muted', closed: true, title: `The last window closed on ${shortDay(shut)}${est}`};
 }
 function rowHtml(b, r, o){

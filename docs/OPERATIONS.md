@@ -260,8 +260,8 @@ as Work now does.
 A row past its own deadline and the payer's own limit but still open under a later window (a Medicare reopening, a corrected
 claim) shows that window's last day in the Due column ("Reopen by Dec 18", marked late). Every count dates it by the last
 day any of its windows stays open: "Closes in 7 days", "Due soonest", at risk in the next 14 days, and never among the
-closed windows before that day passes. With two later windows, the row names the one that closes first, and the counts
-keep the item until the last one closes.
+closed windows before that day passes. With two later windows, the row shows the last day the counts use and names the
+nearer window beside it ("Act by Mar 20, late, in 60 days; correct by Dec 18 first").
 
 ### No appeal on old data
 

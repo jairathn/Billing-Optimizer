@@ -646,11 +646,15 @@ class AlertEngine:
         # never the items the owner's skin substitute policy holds (remitwatch.states.SKIN_RULE): nobody works them before
         # their windows close, as they are out of Work now and Today's plan
         skin = _not_skin(self.conn)
+        # the last day the money can be asked for, as Work and Today date it (states.last_day_sql): a last-chance item is due
+        from .states import last_day_sql
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(findings)")}
+        last = last_day_sql(self.today, has_legal="legal_deadline" in cols, has_closes="closes_on" in cols)
         rows = [dict(r) for r in self.conn.execute(
-            f"""SELECT payer_group, COUNT(*) n, SUM(shortfall_cents) cents, MIN(appeal_deadline) first FROM findings
+            f"""SELECT payer_group, COUNT(*) n, SUM(shortfall_cents) cents, MIN({last}) first FROM findings
                WHERE status IN ('open','in_progress') AND COALESCE(stale,0) = 0 AND actionable IN ('appeal','correct_and_resubmit')
                  AND signal NOT IN {PATTERN_SQL}{skin}
-                 AND appeal_deadline >= ? AND appeal_deadline <= ? GROUP BY 1 ORDER BY cents DESC""", (self.today, horizon))]
+                 AND {last} >= ? AND {last} <= ? GROUP BY 1 ORDER BY cents DESC""", (self.today, horizon))]
         by_payer = {r["payer_group"]: r for r in rows}
         held = {r[0] for r in self.conn.execute(f"SELECT finding_id FROM findings WHERE {skin_held_sql(self.conn)}")} if skin else set()
         counted: set = set()
