@@ -1242,16 +1242,24 @@ function panelFactsHtml(f, x){
 // The Skin substitute label (the owner's decision of 29 Nov 2026; the API's skin_kind, states.skin_kind): a quiet outlined tag
 // on every item that involves a skin substitute, beside its code, so a biller sees the special case before working it and
 // chooses whether to. A label only: it changes no state, count, order or color of the row. The words on hover are its
-// accessible name too (read aloud; the short words are for the eye)
-const SKIN_TAG_WORDS = {product: 'Skin substitute', application: 'Skin sub application'};
+// accessible name too (read aloud; the short words are for the eye). The same short words for a product and an application
+// (review r-3: the longer ones were cut beside the docked panel); the hover words name which, and the code (the API's
+// skin_code: never a visit's code on a whole-claim item). The words follow the work (review r-1, the API's skin_owed and
+// skin_mixed, states.skin_owed and skin_mixed): money the practice owes back or must post is worked as usual, never let go;
+// a bill with other services beside the skin substitute is still worth chasing; any other item has the owner's words.
+const SKIN_TAG_WORDS = {product: 'Skin substitute', application: 'Skin substitute'};
+const SKIN_TAG_SHORT = 'Skin sub';      // the phone card's copy beside the amount (review r-4: the card keeps two lines)
 function skinTagSay(r){
-  const k = r && r.skin_kind, code = r ? (r.billed_code || r.original_procedure_code || r.procedure_code || '') : '';
+  const k = r && r.skin_kind;
   if(!SKIN_TAG_WORDS[k]) return '';
-  return `${k === 'application' ? 'Skin substitute application' : 'Skin substitute'}${code ? ` (${code})` : ''}: a special case. Check it before you work it, and let it go if it is not worth chasing.`;
+  const what = `${k === 'application' ? 'Skin substitute application' : 'Skin substitute'}${r.skin_code ? ` (${r.skin_code})` : ''}`;
+  if(r.skin_owed) return `${what}: money the practice owes back or must post. Work it as usual.`;
+  if(r.skin_mixed) return `${what} on a bill with other services that are still worth chasing. Check the skin substitute part before you work it.`;
+  return `${what}: a special case. Check it before you work it, and let it go if it is not worth chasing.`;
 }
-function skinTagHtml(r){
+function skinTagHtml(r, short){
   const say = skinTagSay(r);
-  return say ? `<span class="skin-tag" title="${esc(say)}"><span aria-hidden="true">${SKIN_TAG_WORDS[r.skin_kind]}</span><span class="sr-only">${esc(say)}</span></span>` : '';
+  return say ? `<span class="skin-tag${short ? ' skin-ph' : ''}" title="${esc(say)}"><span aria-hidden="true">${short ? SKIN_TAG_SHORT : SKIN_TAG_WORDS[r.skin_kind]}</span><span class="sr-only">${esc(say)}</span></span>` : '';
 }
 // the head: where you are with Previous, Next and Close; the title; the patient (names on only), the payer, the date of service,
 // the code and the claim ID (one click, or y, copies it); the state beside the person's status; At stake and Due

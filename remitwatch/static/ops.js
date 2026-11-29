@@ -242,7 +242,7 @@ function opBindReopen(root, body){
 function opArchivedItem(d, r){
   const f = r.finding || {}, events = r.events || [], last = events[events.length - 1] || {};
   const plain = (typeof labelOf === 'function' && state.brief && state.brief.labels) ? (labelOf(state.brief, f.signal).label || f.signal) : (f.title || f.signal || 'An item');
-  d.innerHTML = `<div class="dr-head"><div><h2>${esc(plain)}</h2><div class="small muted">${esc([f.payer_group, f.procedure_code, f.service_date].filter(Boolean).join(' · '))}${f.shortfall_cents ? ' · ' + money(f.shortfall_cents) : ''}</div></div><button id="closeD" aria-label="Close">✕</button></div>
+  d.innerHTML = `<div class="dr-head"><div><h2>${esc(plain)}</h2><div class="small muted">${esc([f.payer_group, f.procedure_code, f.service_date].filter(Boolean).join(' · '))}${f.shortfall_cents ? ' · ' + money(f.shortfall_cents) : ''}${typeof skinTagHtml === 'function' && f.skin_kind ? ' ' + skinTagHtml(f) : ''}</div></div><button id="closeD" aria-label="Close">✕</button></div>
     ${opArchivedHtml(last.kind === 'archived' ? last.note : '', r.archived_at)}
     ${r.bill ? '<div class="small" style="margin:6px 0"><a href="#" id="opArchivedClaim">See the whole claim: every remittance, line and adjustment</a></div>' : ''}
     <details class="dfold"><summary>Its history</summary>${events.map(e => `<div class="small">${opWhen(e.at)} ${esc(String(e.kind || '').replace(/_/g, ' '))}${e.to_status ? ' · ' + esc(e.to_status) : ''}</div>`).join('') || '<div class="small muted">Nothing recorded.</div>'}</details>`;

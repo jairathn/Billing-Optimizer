@@ -220,10 +220,11 @@ def results_list(key: str = Query(..., max_length=200), page: int = Query(0, ge=
     conn = _api().db()
     try:
         try:
-            return JSONResponse(results.list_rows(conn, key, today=_today(), page=page, per=per, show_phi=bool(_api().SHOW_PHI)),
-                                headers={"Cache-Control": "no-store"})
+            out = results.list_rows(conn, key, today=_today(), page=page, per=per, show_phi=bool(_api().SHOW_PHI))
         except KeyError:
             raise HTTPException(404, GONE)
+        _api()._label_skin(out.get("items") or [])      # the Skin substitute label on each item, as on every list (review r-5)
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
     finally:
         conn.close()
 

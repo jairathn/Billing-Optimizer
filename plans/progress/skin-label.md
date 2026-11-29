@@ -61,3 +61,43 @@ involves a skin substitute carries a label that changes nothing else.
 - Python 3.11.1 with SQLite 3.40.0 (`$S/fix/venv_sqlite340`), the touched files (test_skin_label, test_skin_subs, test_features,
   test_style, test_desk, test_ema_pages): 310 passed, 1 failed and 65 errors, each of the 66 the missing
   Connection.serialize of that build (the compact store kind and the store image test).
+
+## The review round (29 Nov 2026, reviewed tip 08fbd5b; private folder `$S/tk/units/skin-label-fix`)
+
+Each finding checked against the branch with the reviewer's own checks and tests (invented data), then fixed worst first.
+
+- r-1 (high, verified: 4 of 6 page checks false, WHOLE had no mixed flag). The label's words follow the work, from one place
+  for both hosts: `states.skin_owed` (a refund owed or a payment to post: SKIN_OWE_RULES, CREDIT_BALANCE, REMIT_NOT_POSTED,
+  a refund item), `states.skin_mixed` (an item with no line that stands for other services beside the skin substitute),
+  `states.skin_code` (the skin code the words name, never a visit's code on a whole-claim item). `api._with_skin` adds
+  `skin_code`, `skin_owed`, `skin_mixed` (`api.SKIN_WORDS`), `_label_skin` copies them (Find a claim, Results, the policy
+  page), the raw CSV leaves them out. features.js `skinTagSay`: owed says "money the practice owes back or must post. Work it
+  as usual."; mixed says "on a bill with other services that are still worth chasing. Check the skin substitute part before
+  you work it."; any other labeled item keeps the owner's words. Takebacks and fees keep the owner's words (disputing one is
+  chasing money); their posting state (credit_unposted_takeback) is owed.
+- r-2 (medium, verified: amount 4 px off on skin rows). The hidden last cell is gone: td.num is the last cell again.
+- r-3 (medium, verified: tag cut beside the docked panel). The tag comes first on the What line, then the code; one short
+  word set ("Skin substitute") for both kinds; the hover and screen-reader words keep "application".
+- r-4 (medium, verified: skin cards 83 px against 60). The phone card keeps two lines: a short copy ("Skin sub", the owner's
+  own words) beside the amount, hidden at every other width; the amount never gives way (the copy does). The reviewer's idea
+  (the tag inside td.what .l1) was measured first: that cell is 79 px at 390 px, narrower than the 94 px tag, so it would be cut.
+- r-5 (medium, verified: Results' list rows had no skin_kind on all 4 hosts; the archived panel drew no tag). `api._label_skin`
+  runs on /api/results/list and /api/ema/policy/items; the tag is drawn in results.js rsOpenList, policy.js polItems (table and
+  phone list), data.js dtItemsOpen (table and phone list; /api/findings already labels them) and ops.js opArchivedItem.
+- r-7 (low, one-line, fixed): `codes.skin_substitute_kind` labels a facility's C5271 to C5278 as applications (the owner's
+  words cover every item that involves a skin substitute). The label only: the policy's scope keeps 15271 to 15278 (a test
+  holds it). If the owner wants them out of the label, revert that one line and its EDGES rows.
+- r-8 (low): `SKIN_OFF_DECIDED` (never read) removed. The rest (Today, Results, the report and the basis naming the switch
+  day instead of 28 Nov) waits: it only shows once the owner turns the policy on, the held item's own evidence already says
+  "on since <switch day>", and it touches four places and their checks.
+- r-6 (low) waits: on a phone the takebacks list's payer cell (65 px) cuts the tag; fixing it needs new markup and phone CSS in
+  a list that has no page check yet (pull out a takebackRowHtml first). The item's panel shows the tag whole.
+
+Tests: tests/test_skin_label.py gains the r-1 rule tests (skin_owed, skin_mixed, skin_code at the edges, JSON and dict evidence),
+the API's words on both hosts with and without the column, Results' lists and the policy items route on both hosts, the C527x
+edges and the policy-scope guard, the phone CSS rule (the old third-line assertion now asserts two lines, as r-4 decided), and
+a browser test (tests/skin_label_layout.js, skipped without Playwright). tests/skin_label_check.js now holds the tag first,
+the phone copy and the last cell, the words by work, and the tag on Results, the policy page, the Data tab and the archived
+panel (23 checks). tests/test_features.py's names-hidden test allows the label's word keys (codes and yes or no).
+Breaks: the reviewer's checks and the new tests fail at 08fbd5b; 13 targeted breaks (`$S/tk/units/skin-label-fix/breaks.py`)
+each fail their test and restore exactly.

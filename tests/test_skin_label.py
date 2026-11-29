@@ -72,7 +72,10 @@ EDGES = [("Q4099", None), ("Q4100", "product"), ("Q4186", "product"), ("Q4999", 
          ("15270", None), ("15271", "application"), ("15275", "application"), ("15278", "application"), ("15279", None),
          ("q4186", "product"), (" Q4186 ", "product"), ("a2001", "product"), ("Q4186-KX", "product"), ("Q4186 KX", "product"),
          ("HC:Q4186:KX", "product"), ("15275-59", "application"), (" 15275 ", "application"), ("Q41000", None), ("Q41", None),
-         ("99213", None), ("", None), (None, None)]
+         ("99213", None), ("", None), (None, None),
+         # a facility's application codes (review r-7): labeled, never in the policy's scope (see below)
+         ("C5270", None), ("C5271", "application"), ("C5275", "application"), ("C5278", "application"), ("C5279", None),
+         ("c5271-59", "application")]
 
 
 @pytest.mark.parametrize("code,kind", EDGES)
@@ -80,6 +83,70 @@ def test_the_label_rule_at_every_edge(code, kind):
     assert codes.skin_substitute_kind(code) == kind
     assert states.skin_kind({"line_key": "LK-1", "billed_code": code}) == kind
     assert states.skin_kind({"line_key": "LK-1", "billed_code": None, "procedure_code": code}) == kind
+
+
+def test_a_facilitys_application_code_is_labeled_but_never_in_the_policys_scope():
+    """Review r-7: a surgery center bills applying a low-cost skin substitute as C5271 to C5278; the label shows it (the owner's
+    decision of 29 Nov 2026: every item that involves a skin substitute). The policy's scope stays as the owner decided it
+    on 28 Nov (15271 to 15278 beside a product), so turning the policy on sets none of these aside."""
+    assert not codes.is_skin_substitute_application("C5271")
+    fx = {"item": {"line_key": "LK-1", "billed_code": "C5271", "service_date": "2026-03-02"},
+          "r835": {"bill_services": [("2026-03-02", "Q4186"), ("2026-03-02", "C5271")]}, "ema": {}, "s837": []}
+    assert states.skin_scope(fx) is None
+    assert states.skin_scope(dict(fx, item=dict(fx["item"], billed_code="15271"))) is not None       # (the control)
+
+
+@pytest.mark.parametrize("it,owed", [
+    ({"signal": "CREDIT_BALANCE", "category": "refund", "state_rule": "credit_refund"}, True),
+    ({"signal": "REMIT_NOT_POSTED", "category": "fees", "state_rule": "post_payment"}, True),
+    ({"signal": "REMIT_NOT_POSTED", "category": "fees", "state_rule": None}, True),
+    ({"signal": "DENIED_AUTH", "category": "denial", "state_rule": "patient_paid_co"}, True),        # refund the patient, or appeal
+    ({"signal": "DENIED_AUTH", "category": "denial", "state_rule": "possible_overpayment"}, True),
+    ({"signal": "TAKEBACK", "category": "fees", "state_rule": "credit_unposted_takeback"}, True),
+    ({"signal": "UNDERPAID_VS_OWN_RATE", "category": "refund", "state_rule": None}, True),
+    ({"signal": "DENIED_AUTH", "category": "denial", "state_rule": "open"}, False),                  # chasing: the owner's words
+    ({"signal": "TAKEBACK", "category": "fees", "state_rule": "open"}, False),                       # disputing it is chasing too
+    ({}, False),
+])
+def test_the_labels_words_never_say_let_it_go_for_money_owed_back_or_to_post(it, owed):
+    """Review r-1: what the practice owes back or must post is never the owner's to let go (the policy never covers it:
+    states.SKIN_OWE_RULES, SKIN_NOT_RECOVERY), so the label's words for it say to work it as usual (states.skin_owed)."""
+    assert states.skin_owed(it) is owed
+
+
+@pytest.mark.parametrize("it,mixed,code", [
+    ({"line_key": None, "evidence": {"codes": ["99213", "Q4186"]}}, True, "Q4186"),          # a visit beside the product
+    ({"line_key": None, "evidence": {"codes": ["15275", "Q4186"]}}, False, "Q4186"),         # the product and its application only
+    ({"line_key": None, "evidence": {"codes": {"99213": 5, "11102": 3, "17000": 4, "Q4186": 1}}}, True, "Q4186"),   # 1 code of 4
+    ({"line_key": None, "evidence": {"codes": ["99213", "15275"]}}, True, "15275"),
+    ({"line_key": None, "procedure_code": "A2001", "billed_code": "A2001",                      # a routine-rate review: its one code
+      "evidence": {"claims": [["C1", "2026-03-02", 21000, "2026-09-24"]]}}, False, "A2001"),
+    ({"line_key": None, "procedure_code": "99213", "billed_code": "99213",                      # a visit's code first on the item
+      "evidence": {"unpaid": [["99213", "2026-03-02"], ["Q4186", "2026-03-02"]]}}, True, "Q4186"),
+    ({"line_key": None, "evidence": {"codes": ["99213", "11102"]}}, False, None),
+    ({"line_key": "LK-1", "billed_code": "Q4186-KX", "procedure_code": "Q4186"}, False, "Q4186-KX"),   # a line: its own code
+    ({"line_key": "LK-1", "billed_code": "99213", "procedure_code": "Q4186"}, False, None),
+])
+def test_an_item_with_other_services_beside_the_skin_substitute_says_so_and_names_the_skin_code(it, mixed, code):
+    """Review r-1: a whole-claim item or a repricing request that stands for other services beside the skin substitute is
+    money still worth chasing (states.skin_scope), so its label says so (states.skin_mixed); the code the words name is the
+    skin substitute's, never a visit's (states.skin_code)."""
+    for ev in (it.get("evidence", {}), json.dumps(it.get("evidence", {}))):
+        x = dict(it, evidence=ev, service_date="2026-03-02")
+        assert (states.skin_mixed(x), states.skin_code(x)) == (mixed, code), x
+
+
+def test_the_api_says_owed_for_a_refund_or_a_posting_and_nothing_for_an_item_with_no_label():
+    """Review r-1, the API's one place for both hosts (api._with_skin): the label's words follow each row's own work."""
+    import remitwatch.api as api
+    rows = api._with_skin([
+        dict(finding_id="R1", line_key="LK-1", billed_code="Q4186", signal="CREDIT_BALANCE", category="refund", state_rule="credit_refund", skin_kind="product"),
+        dict(finding_id="R2", line_key="LK-2", billed_code="A2001", signal="REMIT_NOT_POSTED", category="fees", state_rule="post_payment", skin_kind="product"),
+        dict(finding_id="R3", line_key="LK-3", billed_code="15275", signal="DENIED_AUTH", category="denial", state_rule="open", skin_kind="application"),
+        dict(finding_id="R4", line_key="LK-4", billed_code="99213", signal="CREDIT_BALANCE", category="refund", state_rule="credit_refund", skin_kind="")])
+    got = {r["finding_id"]: tuple(r[k] for k in api.SKIN_WORDS) for r in rows}
+    assert got == {"R1": ("product", "Q4186", True, False), "R2": ("product", "A2001", True, False),
+                   "R3": ("application", "15275", False, False), "R4": (None, None, False, False)}, got
 
 
 def test_a_line_goes_by_its_own_billed_code_with_or_without_a_product_on_the_bill():
@@ -347,6 +414,36 @@ def test_every_list_the_panel_and_find_a_claim_carry_the_label_on_both_hosts(sit
     assert {f.get("skin_kind") for f in view.json()["findings"] if f.get("procedure_code") == "99213"} <= {None}
 
 
+def test_the_labels_words_come_with_it_on_both_hosts(site):
+    """Review r-1, on a server's store and Vercel's dashboard copy, with the column and before it: the whole-claim denial of a
+    visit beside the product (WHOLE) says it is mixed and names the product, never the visit; a line item names its own code
+    and is not mixed; the panel, the lists and Find a claim say the same."""
+    keys = ("skin_kind", "skin_code", "skin_mixed", "skin_owed")
+    whole = site.c.get("/api/findings/WHOLE").json()["finding"]
+    assert tuple(whole.get(k) for k in keys) == ("product", "Q4186", True, False), {k: whole.get(k) for k in keys}
+    rows = _items(site)["items"]
+    q = next(r for r in rows if r["procedure_code"] == "Q4186" and r.get("line_key"))
+    assert tuple(q.get(k) for k in keys) == ("product", "Q4186", False, False), {k: q.get(k) for k in keys}
+    assert tuple(next(r for r in rows if r["finding_id"] == "WHOLE").get(k) for k in keys) == ("product", "Q4186", True, False)
+    assert tuple(next(r for r in rows if r["procedure_code"] == "C9250").get(k) for k in keys) == (None, None, False, False)
+    view = {f["finding_id"]: tuple(f.get(k) for k in keys) for f in site.c.get("/api/claims/view", headers={"X-Claim": F.claim_id(1)}).json()["findings"]}
+    assert view["WHOLE"] == ("product", "Q4186", True, False) and view[q["finding_id"]] == ("product", "Q4186", False, False), view
+
+
+def test_results_item_lists_and_the_policy_pages_items_carry_the_label_on_both_hosts(site):
+    """Review r-5: the lists Results opens from its figures (Next in a panel goes down them) carry the label, as every list
+    does; the Write-off policy page's items route answers with it too (api._label_skin)."""
+    r = site.c.get("/api/results/list", params={"key": "state:work_now", "per": 500})
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    q = [i for i in items if i.get("procedure_code") == "Q4186"]
+    assert q, [i.get("procedure_code") for i in items]
+    assert all((i.get("skin_kind"), i.get("skin_code")) == ("product", "Q4186") for i in q), q
+    assert all(i.get("skin_kind") is None for i in items if i.get("procedure_code") in ("99213", "C9250", "Q4001"))
+    pol = site.c.get("/api/ema/policy/items", params={"pattern": "no-such-pattern"})
+    assert pol.status_code == 200 and pol.json()["rows"] == [], pol.text
+
+
 def test_a_store_with_no_label_column_at_all_is_labeled_by_the_same_rule(label_world, tmp_path, monkeypatch):
     """A copy whose findings table has no skin_kind column at all (a dashboard copy saved by an earlier release): the lists
     read NULL for it (api._finding_cols) and label each row from its own codes, a whole-claim item and a rate pattern by
@@ -433,9 +530,11 @@ def test_the_weekly_report_has_no_skin_section_while_the_policy_is_off(store, mo
 
 # ------------------------------------------------------------------------------------------------------ the pages
 def test_the_pages_show_the_label_and_nothing_else_moves():
-    """tests/skin_label_check.js: the Work row beside the code, the phone card's own line, the panel head, Find a claim's
-    items, the owner's words on hover and as the accessible name; a row without it is unchanged, and taking the tag away
-    gives the same row character for character."""
+    """tests/skin_label_check.js: the Work row (the tag first on its What line, review r-3), the phone card's copy beside the
+    amount (review r-4) with the amount cell last (review r-2), the panel head, Find a claim's items, Results' lists, the
+    Write-off policy page's items, the Data tab's lists and an archived item's panel (review r-5), the words on hover and
+    as the accessible name following the work (review r-1); a row without it is unchanged, and taking the tag away gives
+    the same row character for character."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
@@ -460,10 +559,31 @@ def test_the_label_reads_at_4_5_to_1_on_every_row_and_panel(theme):
     assert not low, low
 
 
-def test_the_label_adds_no_height_and_takes_its_own_line_only_on_a_phone():
+def test_the_label_adds_no_height_and_keeps_the_phone_card_at_two_lines():
+    """Review r-4 (the owner's tag on a third line cost two cards on a phone's first screen): the phone card shows a short
+    copy beside the amount, hidden at every other width, the card keeps its two lines, and the copy gives way before the
+    amount does. tests/skin_label_layout.js measures it in a browser."""
     css = _css()
     rule = re.search(r"\.skin-tag \{([^}]*)\}", css).group(1)
     assert "display: inline" in rule and "border:" not in rule and "white-space: nowrap" in rule       # an outline, never a box
-    assert re.search(r"table\.wl td\.skin-ph \{ display: none; \}", css)
-    phone = re.search(r"@media \(max-width: 640px\) \{\s*table\.wl\.wk tr\.row\.has-skin \{([^}]*)\}\s*table\.wl\.wk tr\.row\.has-skin > td\.skin-ph \{([^}]*)\}", css)
-    assert phone and '"sel who who num" "sel what payer day" "sel skin skin skin"' in phone.group(1) and "grid-area: skin" in phone.group(2)
+    assert re.search(r"\.skin-tag\.skin-ph \{ display: none; \}", css)
+    assert "sel skin skin skin" not in css and "has-skin" not in css and "td.skin-ph" not in css
+    phone = re.search(r"@media \(max-width: 640px\) \{\s*table\.wl\.wk td\.num \.l1 \{([^}]*)\}\s*table\.wl\.wk td\.num \.l1 > \* \{([^}]*)\}"
+                      r"\s*table\.wl\.wk td\.num \.l1 > \.skin-tag\.skin-ph \{([^}]*)\}", css)
+    assert phone and "display: flex" in phone.group(1) and "flex: none" in phone.group(2), phone
+    assert "display: block" in phone.group(3) and "flex: 0 1 auto" in phone.group(3) and "min-width: 0" in phone.group(3)
+
+
+def _browser_ready() -> bool:
+    node = shutil.which("node")
+    return bool(node) and subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode == 0
+
+
+@pytest.mark.skipif(not _browser_ready(), reason="needs node and Playwright for node")
+def test_the_label_in_a_browser_moves_no_amount_and_is_never_cut():
+    """Reviews r-2, r-3 and r-4 in a browser (invented rows drawn by desk.js rowHtml under rw.css, tests/skin_label_layout.js):
+    the amount's right edge is the same on skin and plain rows, wide and beside the docked panel; the tag is whole beside
+    the docked panel; on a phone a skin card is as tall as a plain one, its copy whole, and a large amount is never cut."""
+    r = subprocess.run([shutil.which("node"), os.path.join(ROOT, "tests", "skin_label_layout.js"), STATIC], capture_output=True, text=True,
+                       timeout=180, cwd=ROOT)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]

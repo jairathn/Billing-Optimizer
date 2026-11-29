@@ -531,10 +531,11 @@ function rowHtml(b, r, o){
   const carc = r.carc ? `<span title="${esc(r.carc_text || r.carc)}">${esc(r.carc)}</span>` : '';
   const auto = AUTO_WO[r.ema_outcome] ? `<span title="${esc(r.ema_outcome === 'auto_written_off' ? "EMA's posting rule wrote off the denial the day the remittance posted; nobody worked this line" : r.ema_outcome === 'lost_to_timely_filing' ? 'Written off for late filing after an earlier denial nobody fixed' : 'Written off the day it posted while the payer still asked for something')}">${esc(AUTO_WO[r.ema_outcome])}</span>` : '';
   const wo = r.written_off_cents ? `<span title="${esc(money2(r.written_off_cents))} of the money in dispute is written off (or moved to the patient) in EMA${r.written_off_on ? ', as of ' + esc(shortDay(r.written_off_on)) : ''}">written off in EMA</span>` : '';
-  // the Skin substitute label beside the code (features.js skinTagHtml); on a phone card it takes a line of its own (the
-  // last cell, shown only there: the second lines are hidden at that width)
-  const skin = skinTagHtml(r);
-  const what2 = [[code, skin].filter(Boolean).join(' '), carc, auto, wo].filter(Boolean).join(' · ');
+  // the Skin substitute label (features.js skinTagHtml) first on the What line, before the code, so it is whole beside the
+  // docked panel too (review r-3); a phone card hides the second lines, so it shows a short copy beside the amount, keeping
+  // the card at two lines (review r-4)
+  const skin = skinTagHtml(r), skinPh = skin ? skinTagHtml(r, true) : '';
+  const what2 = [[skin, code].filter(Boolean).join(' '), carc, auto, wo].filter(Boolean).join(' · ');
   const amt = r.window_cents != null ? `<b>${money(r.window_cents)}</b>` : (r.shortfall_cents ? `<b>${money(r.shortfall_cents)}</b>` : '<span class="muted" title="No usual rate to compare with">not known</span>');
   // under the amount: a person's status, the state of an item that needs no work, else the chance mark when the chance
   // moved the row in the money ranking ("low chance" or "high chance", its basis on hover)
@@ -546,12 +547,12 @@ function rowHtml(b, r, o){
     : r.status && r.status !== 'open' ? `<span class="st st-${esc(r.status)}">${esc(STATUS_WORDS[r.status]||r.status)}</span>`
     : quietState ? `<span class="st st-${esc(ws)}" title="${esc(r.state_basis||'')}">${esc(quietState)}</span>` : chance;
   const owner = OWNER_SIGNALS.has(r.signal);
-  return `<tr class="row${skin ? ' has-skin' : ''}" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" data-kind="${esc(kindFor(b, r))}" data-signal="${esc(r.signal)}" ${due.closed && live ? 'data-closed="1"' : ''}${owner ? ' data-owner="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this item"></td>
+  return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" data-kind="${esc(kindFor(b, r))}" data-signal="${esc(r.signal)}" ${due.closed && live ? 'data-closed="1"' : ''}${owner ? ' data-owner="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this item"></td>
     <td class="day" title="${esc(due.title)}"><span class="l1 ${due.cls}">${esc(due.l1)}</span><span class="l2">${esc(due.l2)}</span></td>
     <td class="who"><span class="l1">${who}${o.onePayer ? blind : ''}</span><span class="l2">${[claim, dos, member, o.onePayer ? last : ''].filter(Boolean).join(' · ')}${o.onePayer ? '' : `<span class="who-payer"> · ${esc(r.payer_group || '')}</span>`}</span></td>
     ${o.onePayer ? '' /* one payer: its can't-be-checked mark and "by <name>" ride in the who cell (review e-3) */ : `<td class="payer"><span class="l1">${esc(r.payer_group)}${blind}</span><span class="l2">${last}</span></td>`}
     <td class="what" title="${esc(lb.label + (r.hint ? '. ' + r.hint : ''))}"><span class="l1">${o.oneSignal ? esc(lb.label) : `${o.oneKind ? '' : kindBadge(b, kindFor(b, r))+' '}${esc(shortOf(b, r.signal))}`}</span><span class="l2">${what2}</span></td>
-    <td class="num" title="${esc(amountBasis(r))}"><span class="l1">${amt}</span><span class="l2">${under}</span></td>${skin ? `<td class="skin-ph">${skin}</td>` : ''}</tr>`;
+    <td class="num" title="${esc(amountBasis(r))}"><span class="l1">${skinPh}${amt}</span><span class="l2">${under}</span></td></tr>`;
 }
 // a click on a claim number copies it; "Copy the list for the call" copies one payer's claims shown (claim number, date of
 // service, billed amount; the patient only with names on). Nothing goes to the server: the clipboard is the person's

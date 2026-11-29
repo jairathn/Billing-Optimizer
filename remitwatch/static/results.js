@@ -151,7 +151,7 @@ async function rsOpenList(key, title, page, note, focusId){
     const where = it.listed ? `<a href="#" class="rs-item" data-id="${esc(it.finding_id)}">${esc(it.label || it.signal || 'Item')}</a>`
       : `${esc(it.label || it.signal || 'Item')} <span class="chip">no longer listed</span>`;
     const st = (state.rsData && state.rsData.labels && state.rsData.labels.states[it.work_state]) || it.work_state || '';
-    return `<tr><td>${where}<div class="small muted">${esc(it.payer_group || '')}${it.procedure_code ? ' · ' + esc(it.procedure_code) : ''}${it.service_date ? ' · ' + esc(it.service_date) : ''}${it.claim_id ? ' · claim ' + esc(it.claim_id) : ''}</div>${why}</td>
+    return `<tr><td>${where}<div class="small muted">${esc(it.payer_group || '')}${it.procedure_code ? ' · ' + esc(it.procedure_code) : ''}${typeof skinTagHtml === 'function' && it.skin_kind ? ' ' + skinTagHtml(it) : ''}${it.service_date ? ' · ' + esc(it.service_date) : ''}${it.claim_id ? ' · claim ' + esc(it.claim_id) : ''}</div>${why}</td>
       <td class="small">${esc(st)}${it.first_flagged ? `<div class="muted">flagged ${esc(rsDate(it.first_flagged))}</div>` : ''}</td>
       <td class="num">${it.cents ? rsM(it.cents) : (it.shortfall_cents ? `<span class="muted">${rsM(it.shortfall_cents)}</span>` : '')}${split}${it.returned == null && it.expected_value_cents != null ? `<div class="small muted" title="${esc(it.recovery_basis || 'Its dollars times its pattern\'s recovery rate')}">likely ${rsM(it.expected_value_cents)}</div>` : ''}</td></tr>`;
   }).join('');

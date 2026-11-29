@@ -1189,7 +1189,8 @@ def policy_items(pattern: str = Query(..., max_length=200), page: int = Query(1,
                 r["outcome_text"] = OUTCOME_WORDS.get(r.get("ema_outcome") or "", "")
                 r["state_text"] = STATE_WORDS.get(r.get("work_state") or "", "")
             rows = rows + got
-        return dict(empty, count=n + len(c7), cents=cents, rows=rows, written_off_cents=sum(r["written_off_cents"] for r in c7))
+    _api()._label_skin(rows)        # the Skin substitute label on each item, as on every list (review r-5)
+    return dict(empty, count=n + len(c7), cents=cents, rows=rows, written_off_cents=sum(r["written_off_cents"] for r in c7))
 
 
 # ------------------------------------------------------------------------- the owner's skin substitute policy (28 Nov 2026)

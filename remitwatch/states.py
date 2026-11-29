@@ -148,7 +148,6 @@ SKIN_KEY = "policy:skin_substitutes"
 SKIN_RULE = "skin_substitute_policy"
 SKIN_POLICY = "skin_substitute"
 SKIN_DECIDED = "2026-11-28"
-SKIN_OFF_DECIDED = "2026-11-29"     # the owner's newer decision: off until the owner turns it on, every skin item labeled
 SKIN_BY = "the owner"
 SKIN_BASIS = "Not pursued: the owner's decision for skin substitutes (28 Nov 2026)"
 # the work that is not getting money back: what the practice may owe back or must post in EMA, fees, information, and the
@@ -3147,6 +3146,52 @@ def skin_kind(item: dict) -> str | None:
         return skin_substitute_kind(own)
     found = {skin_substitute_kind(c) for c in _pattern_codes(item) | {str(c) for _s, c in _service_keys(item) if c}}
     return next((k for k in SKIN_KINDS if k in found), None)
+
+
+# The label's words follow the work (review r-1 of 29 Nov 2026). The owner's words ("let it go if it is not worth chasing")
+# are for chasing a skin substitute's money. What the practice owes back or must post is never the owner's to let go (the
+# policy never covers it: SKIN_OWE_RULES, SKIN_NOT_RECOVERY), and a bill with other services beside the skin substitute is
+# money still worth chasing (skin_scope). Words only: no state, count, figure, ranking or decision reads these.
+SKIN_OWED_SIGNALS = frozenset({"CREDIT_BALANCE", "REMIT_NOT_POSTED"})
+
+
+def _skin_label_codes(item: dict) -> list[str]:
+    """The codes the label reads (skin_kind): a line item's own billed code; an item with no line, every code it stands for."""
+    if item.get("line_key"):
+        own = item.get("billed_code") or item.get("original_procedure_code") or item.get("procedure_code")
+        return [str(own)] if own else []
+    return sorted({c for c in _pattern_codes(item) | {str(c) for _s, c in _service_keys(item) if c} if re.search(r"[A-Za-z0-9]", c)})
+
+
+def skin_code(item: dict) -> str | None:
+    """The skin substitute code a labeled item's words name: its own billed code, or for an item with no line the first code
+    it stands for of the kind its label shows (a whole-claim item may list a visit first)."""
+    from .codes import skin_substitute_kind
+    codes = _skin_label_codes(item)
+    for want in SKIN_KINDS:
+        hit = next((c for c in codes if skin_substitute_kind(c) == want), None)
+        if hit:
+            return hit.strip().upper()
+    return None
+
+
+def skin_owed(item: dict) -> bool:
+    """Whether a labeled item's work is money the practice owes back or must post: a refund to a payer or a patient or a
+    payment to post in EMA (its state's rule, SKIN_OWE_RULES), a credit balance, a payment not posted, a refund item. Its
+    label says to work it as usual, never to let it go."""
+    return ((item.get("state_rule") or "") in SKIN_OWE_RULES or (item.get("signal") or "") in SKIN_OWED_SIGNALS
+            or (item.get("category") or "") == "refund")
+
+
+def skin_mixed(item: dict) -> bool:
+    """Whether an item with no line of its own stands for other services beside its skin substitute (a whole-claim denial of
+    a visit and a product, a repricing request over several codes): among the codes skin_kind reads, one is a skin
+    substitute's and one is not. Its label says the other services are still worth chasing. A line item is one code."""
+    from .codes import skin_substitute_kind
+    if item.get("line_key"):
+        return False
+    kinds = [skin_substitute_kind(c) for c in _skin_label_codes(item)]
+    return any(kinds) and not all(kinds)
 
 
 def skin_scope(fx: dict) -> dict | None:

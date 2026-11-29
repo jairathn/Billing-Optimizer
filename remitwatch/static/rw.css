@@ -1947,11 +1947,14 @@ tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left
 /* The Skin substitute label (the owner's decision of 29 Nov 2026): a quiet outlined tag beside the item's code, in the second
    text color on any row or panel (4.5:1 or more on surface, surface-2 and surface-3, light and dark), never a state's fill,
    never red or amber. Inline, with no border box, so it adds no height to a row and moves nothing. On a phone the second
-   lines are hidden, so a Work card shows it on a third line of its own (the last cell, hidden at every other width). */
+   lines are hidden, so a Work card shows a short copy beside the amount (.skin-ph, hidden at every other width): the card
+   keeps its two lines (review r-4), and the amount is never cut (the copy gives way first). */
 .skin-tag { display: inline; padding: 0 5px; border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px var(--border-strong);
   color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap; }
-table.wl td.skin-ph { display: none; }
+.skin-tag.skin-ph { display: none; }
 @media (max-width: 640px) {
-  table.wl.wk tr.row.has-skin { grid-template-areas: "sel who who num" "sel what payer day" "sel skin skin skin"; }
-  table.wl.wk tr.row.has-skin > td.skin-ph { display: block; grid-area: skin; }
+  table.wl.wk td.num .l1 { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+  table.wl.wk td.num .l1 > * { flex: none; }
+  table.wl.wk td.num .l1 > .skin-tag.skin-ph { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    font-weight: var(--fw-medium); line-height: var(--lh-xs); }
 }

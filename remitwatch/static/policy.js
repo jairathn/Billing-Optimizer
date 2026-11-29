@@ -289,7 +289,9 @@ async function polItems(cell, p, page){
   const pages = Math.max(1, Math.ceil((r.count||0) / (r.size||POL_PAGE)));
   const rows = r.rows || [];
   const when = x => x.kind === 'contractual' ? esc(x.year || '') : esc(longDate(x.service_date));
-  const code = x => x.kind === 'contractual' ? esc((x.top_codes || []).join(', ')) : esc(x.procedure_code||'');
+  // the Skin substitute label beside the code (features.js skinTagHtml; review r-5)
+  const code = x => (x.kind === 'contractual' ? esc((x.top_codes || []).join(', ')) : esc(x.procedure_code||''))
+    + (typeof skinTagHtml === 'function' && x.skin_kind ? ' ' + skinTagHtml(x) : '');
   const list = polNarrow() ? rows.map(x=>`<div class="row check" tabindex="0" role="button" data-id="${esc(x.finding_id)}"><div><b>${polAmt(x)}</b> · ${code(x)} · ${when(x)}
       <div class="small">${esc(x.state_text||'')} · ${polWindow(x)} · ${esc(x.outcome_text||'')}</div></div></div>`).join('') : '';
   const head = r.note ? `<div class="small">${esc(r.note)}</div>`

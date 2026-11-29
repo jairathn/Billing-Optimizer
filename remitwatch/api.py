@@ -745,10 +745,14 @@ def _with_skin(items: list[dict]) -> list[dict]:
     kind the newest analysis stored (findings.skin_kind, '' for none); a row saved before that column (NULL, or no column
     at all) is labeled from its own codes by the same rule (states.skin_kind), its evidence read for an item with no line
     of its own, so the label shows on the first page after the deploy, on both hosts. A label only: nothing is counted
-    or ranked by it."""
-    from .states import skin_kind
-    todo = [r for r in items if isinstance(r, dict) and r.get("skin_kind") is None]
-    need = sorted({r["finding_id"] for r in todo if not r.get("line_key") and "evidence" not in r and r.get("finding_id")})
+    or ranked by it. Its words follow the work (review r-1): skin_code is the skin substitute code they name, skin_owed
+    says the work is money the practice owes back or must post (worked as usual, never let go), skin_mixed that an item
+    with no line of its own stands for other services beside the skin substitute (states.skin_code, skin_owed, skin_mixed)."""
+    from .states import skin_code, skin_kind, skin_mixed, skin_owed
+    # an item with no line of its own is read with its evidence: for its kind on a row saved before the column, and for the
+    # codes its words name; a row the newest analysis stored with no label ('') needs nothing
+    need = sorted({r["finding_id"] for r in items if isinstance(r, dict) and r.get("skin_kind") != "" and not r.get("line_key")
+                   and "evidence" not in r and r.get("finding_id")})
     ev: dict = {}
     for i in range(0, len(need), 500):
         part = need[i:i + 500]
@@ -757,10 +761,18 @@ def _with_skin(items: list[dict]) -> list[dict]:
     for r in items:
         if not isinstance(r, dict):
             continue
+        full = dict(r, evidence=r.get("evidence", ev.get(r.get("finding_id"))))
         if r.get("skin_kind") is None:
-            r["skin_kind"] = skin_kind(dict(r, evidence=r.get("evidence", ev.get(r.get("finding_id")))))
+            r["skin_kind"] = skin_kind(full)
         r["skin_kind"] = r["skin_kind"] or None
+        labeled = bool(r["skin_kind"])
+        r["skin_code"] = skin_code(full) if labeled else None
+        r["skin_owed"] = labeled and skin_owed(r)
+        r["skin_mixed"] = labeled and skin_mixed(full)
     return items
+
+
+SKIN_WORDS = ("skin_kind", "skin_code", "skin_owed", "skin_mixed")      # what _with_skin adds to an item
 
 
 def _label_skin(items: list[dict]) -> list[dict]:
@@ -771,7 +783,8 @@ def _label_skin(items: list[dict]) -> list[dict]:
         return items
     have = _columns()
     cols = ", ".join(c if c in have else f"NULL AS {c}" for c in ("finding_id", "line_key", "billed_code", "original_procedure_code",
-                                                                     "procedure_code", "service_date", "evidence", "skin_kind"))
+                                                                     "procedure_code", "service_date", "evidence", "skin_kind",
+                                                                     "signal", "category", "state_rule"))
     got: dict = {}
     for i in range(0, len(ids), 500):
         part = ids[i:i + 500]
@@ -779,7 +792,8 @@ def _label_skin(items: list[dict]) -> list[dict]:
     _with_skin(list(got.values()))
     for f in items:
         if isinstance(f, dict):
-            f["skin_kind"] = (got.get(f.get("finding_id")) or {}).get("skin_kind")
+            mine = got.get(f.get("finding_id")) or {}
+            f.update({k: mine.get(k) for k in SKIN_WORDS})
     return items
 
 
@@ -1344,8 +1358,11 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
     if view == "worklist":
         return _worklist_csv(data, deadline, w, params)
     for r in data:
-        # the label in words a spreadsheet reader keeps: product, application or blank (never a column name of the store)
+        # the label in words a spreadsheet reader keeps: product, application or blank (never a column name of the store);
+        # the page's words for it are no column of the file
         r[SKIN_CSV_COLUMN] = r.pop("skin_kind", None) or ""
+        for k in SKIN_WORDS[1:]:
+            r.pop(k, None)
     # a routine-rate finding is about many claims: list them, each with its own filing deadline
     pattern = {r["finding_id"]: r["evidence"] for r in rows(f"SELECT finding_id, evidence FROM findings WHERE signal IN {PATTERN_SQL}")} \
         if any(r.get("signal") in ("SECOND_RATE", "OLD_FEE_SCHEDULE") for r in data) else {}

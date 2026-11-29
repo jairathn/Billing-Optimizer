@@ -232,15 +232,19 @@ When a payer is known never to pay something (a visit with modifier 57 at some p
 
 ### Skin substitutes (the label, and the owner's policy)
 
-Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: on the Work row (and the
-phone card), in the item's panel, on the items Find a claim lists, and in the Work export (a "Skin substitute" column:
-product, application or blank). "Product" means the item's own code is a skin substitute product (HCPCS Q4100 to Q4999 or
-A2000 to A2999; never Q40xx casting supplies or C9xxx codes). "Application" ("Skin sub application" on the row) means its own
-code is an application code (15271 to 15278), with or without a product on the bill. An item with no line of its own (a
-whole-claim item, a routine-rate review, a repricing request) carries it when any code it stands for is one. The label is
-only a label: a skin substitute item is ordinary work, in Work now while inside its windows, counted and ranked like any
-other. It tells the biller the item is a special case: check it before working it, and let it go (with a reason) if it is
-not worth chasing. The biller chooses.
+Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: first on the Work row's
+second line (a phone card shows "Skin sub" beside the amount and keeps its two lines), in the item's panel, on the items Find
+a claim lists, on Results' item lists, on the Write-off policy page's items, on the Data tab's lists, on an archived item,
+and in the Work export (a "Skin substitute" column: product, application or blank). "Product" means the item's own code is a
+skin substitute product (HCPCS Q4100 to Q4999 or A2000 to A2999; never Q40xx casting supplies or C9xxx codes).
+"Application" means its own code is an application code (15271 to 15278, or a surgery center's C5271 to C5278), with or
+without a product on the bill. An item with no line of its own (a whole-claim item, a routine-rate review, a repricing
+request) carries it when any code it stands for is one. The label is only a label: a skin substitute item is ordinary work,
+in Work now while inside its windows, counted and ranked like any other. Its words on hover (read aloud by a screen reader)
+follow the work. A recovery item says it is a special case: check it before working it, and let it go (with a reason) if it
+is not worth chasing; the biller chooses. A refund owed or a payment to post says to work it as usual: money the practice
+owes back or must post is never let go. A whole-claim item or a repricing request that also stands for other services (a
+visit beside the product) says those are still worth chasing, so check the skin substitute part before working it.
 
 Since Nov 29, 2026 the owner's policy below is off unless the owner turns it on (the owner's decision: "Skin subs should be
 able to be worked if they are within the claim window, but they should have a label attached"). Off, nothing is set aside:

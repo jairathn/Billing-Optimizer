@@ -158,17 +158,21 @@ def is_skin_substitute_application(code: str | None) -> bool:
 # that it is a special case and chooses whether to work it (states.skin_kind decides it per item). One code at a time, as
 # a file may write it: any case, spaces around it, a modifier after it ("Q4186-KX", "15275 59", "HC:Q4186:KX")
 _SKIN_CODE = re.compile(r"^(?:HC:)?([A-Z0-9]{5})(?:[\s:\-,/]+[A-Z0-9]{2})*$")
+# a surgery center's (or hospital outpatient department's) codes for applying a low-cost skin substitute, C5271 to C5278 (the
+# facility twins of 15271 to 15278): labeled as applications too (review r-7). The label only: the policy's scope
+# (is_skin_substitute_application, skin_scope) keeps 15271 to 15278
+SKIN_FACILITY_APPLICATION_CODES = frozenset(f"C{n}" for n in range(5271, 5279))
 
 
 def skin_substitute_kind(code: str | None) -> str | None:
-    """'product' (HCPCS Q4100 to Q4999, A2000 to A2999), 'application' (CPT 15271 to 15278) or None, for one code; the
-    label's rule (never Q40xx, never C9xxx, as the policy's)."""
+    """'product' (HCPCS Q4100 to Q4999, A2000 to A2999), 'application' (CPT 15271 to 15278, or a facility's C5271 to C5278)
+    or None, for one code; the label's rule (never Q40xx, never C9xxx, as the policy's)."""
     m = _SKIN_CODE.match(str(code or "").strip().upper())
     if not m:
         return None
     if is_skin_substitute_product(m.group(1)):
         return "product"
-    return "application" if is_skin_substitute_application(m.group(1)) else None
+    return "application" if is_skin_substitute_application(m.group(1)) or m.group(1) in SKIN_FACILITY_APPLICATION_CODES else None
 
 # Unlisted procedure codes (CPT) and not-otherwise-classified codes (HCPCS): each claim is priced on its own (an
 # unclassified drug, J3490, can be any drug), so the amounts a payer allowed for the code are no rate for another claim

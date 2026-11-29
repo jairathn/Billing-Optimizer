@@ -633,9 +633,12 @@ def test_names_hidden_means_initials_on_screen_and_nothing_else(tmp_path, monkey
     c = TestClient(api_mod.app)
     cols = {k.strip() for k in api_mod.FINDING_COLS.split(",")}
 
-    # every key of every row: the finding and the initials, never a number; the export carries no patient column at all
+    # every key of every row: the finding and the initials, never a number; the export carries no patient column at all.
+    # The Skin substitute label's words (api.SKIN_WORDS: the skin code they name, and two flags) are codes and yes or no
+    words = set(api_mod.SKIN_WORDS[1:])
     items = c.get(URL).json()["items"]
-    assert [set(i) - cols for i in items] == [{"patient"}] * 6
+    assert [set(i) - cols - words for i in items] == [{"patient"}] * 6
+    assert all(i["skin_code"] is None and i["skin_owed"] is False and i["skin_mixed"] is False for i in items if not i["skin_kind"])
     assert sorted(i["patient"] for i in items) == ["A=", "BE", "IY", "KO", "LO", "OY"]
     export = c.get(CSV_URL).text
     # "claims" lists a routine-rate finding's EMA claim IDs (empty on these rows): claim IDs only, as patient_control_number;
