@@ -286,6 +286,51 @@ nearer window beside it ("Act by Mar 20, late, in 60 days; correct by Dec 18 fir
 
 When the remittances reach a day more than `REMITWATCH_STALE_APPEAL_DAYS` days ago (14), Appeal by fax holds every item: it may have been paid since. Get the remittances current (TriZetto direct, or the Dropbox upload) and send again; "Still unpaid in EMA: fax it anyway" in the item, or "Fax them anyway" after a batch, sends them when someone has checked in EMA that they are still unpaid. The follow-ups that say a claim is unpaid (second requests and payment requests) are not sent by the daily run until the remittances are current; the Faxes page lists them, and "Still unpaid in EMA: send it" sends one once someone has checked. Requests to the next level and records the payer asked for still go.
 
+### The Results scoreboard (since Jan 1, 2026)
+
+Results' "Week by week" shows every week from the week holding January 1, 2026 to this week, newest first, in a box that
+scrolls. The first row is the week of Monday December 29, 2025 and counts only January 1 to 4. The weeks go on into 2027
+and every later year with no reset and no week dropped (the owner's decision of November 29, 2026). Above the weeks, the
+"Since Jan 1, 2026" line adds each column up. Every figure opens the items behind it, and the words on hover say what it
+counts. What each column counts, and where it comes from:
+
+- **Worked** (items). An item counts once in each week someone worked it or decided on it, however many times. The days
+  come from: a status a person set in RemitWatch, a call or other work a person logged on the item, a fax that went out
+  through RemitWatch, EMA's claim actions and statuses that show work (dated by the first Production report that showed
+  them), the A/R report's billing notes (by the date the note states, else the first A/R that showed it), follow-up dates
+  set in EMA, decisions recorded in a note, and a bill sent again (the payer's received date on a later remittance, EMA's
+  claim-status export, the 837 files). Each analysis keeps on the item the days it read, so a later A/R that holds only the
+  newest note never erases an earlier day. Work already on the first EMA report has no date of its own and is not counted.
+  It is an undercount: EMA's A/R keeps only the newest note of a line, so work done between two pulls can be missed. Read
+  it as the least that was done, never more.
+- **Money back** (dollars). Money paid on denied or short-paid lines: what came after RemitWatch flagged the item (the
+  money returned at the top of Results; "after flag" in each week and "of it after RemitWatch flagged it" on the Since
+  line), and the payment that closed an item on or before the day RemitWatch flagged it (the item's recovered amount and
+  date). A payment counts in one week only, and never twice on two items of the same line. The money returned and the
+  return on RemitWatch keep their own rule: they never count money paid before RemitWatch flagged an item.
+- **Lost to deadlines** (dollars, items). Items whose last window to appeal or correct closed with money still owed and
+  nobody's decision, in the week that last window closed (the latest of the item's own date, the payer's own limit and
+  the last window it stays open under), each line once. What EMA wrote off on the same item counts as given up, and what
+  came back on it counts as money back, never as lost as well. An item a person let go, one an owner-approved policy
+  accepts, and the skin substitute policy's money are never lost.
+- **At risk** (dollars). Work now items whose last day falls in the next 14 days. It is a reading at a moment, so each
+  past week shows what was at risk when it was measured, and a week nobody measured shows a dash.
+- **Given up without a decision** (dollars, items). What EMA wrote off at posting in that week on items no person decided
+  and no owner-approved policy covers (service from 2025 on).
+
+A week freezes two weeks after it ends: its figures and the items behind them never change again, so a trend never moves
+after the fact. Where something dated in a frozen week came or changed later (a write-off EMA posted late, a billing note
+a later A/R showed with an earlier date), the week shows today's reading beside the frozen figure, opening its own list.
+A week that ended before RemitWatch's first run was never measured while it went: it says "worked out from the files" and
+is worked out again each time it is read. Newer weeks say "still moving". The Since line is today's reading of every
+week, so a dollar is never counted twice in it.
+
+The weekly email and the weekly report give each total in one line ("Since Jan 1, 2026, items worked: ...", money back,
+lost to deadlines, given up without a decision). Both hosts show the same figures from the same rules: the serverless
+site reads them from the dashboard's copy. The part that came after RemitWatch flagged an item needs the Results figures
+an analysis works out; a copy without them counts every closing payment as money back and says the part is worked out by
+the first run.
+
 ### The Providers tab
 
 The same cycle rebuilds the provider tables after detection (`remitwatch/activity.py`; `python -m remitwatch.cli activity` rebuilds them alone). Five things decide how far the tab can be trusted:

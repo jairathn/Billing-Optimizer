@@ -43,9 +43,9 @@ def weeks_of(sb: dict) -> dict:
     return {w["week"]: w for w in sb["weeks"]}
 
 
-def fax_sent(s, fid, day):
+def fax_sent(s, fid, day, status="sent"):
     from remitwatch import actions
-    actions.upsert_fax(s.conn, {"fax_key": f"{fid}-{day}", "direction": "out", "finding_id": fid, "status": "sent",
+    actions.upsert_fax(s.conn, {"fax_key": f"{fid}-{day}", "direction": "out", "finding_id": fid, "status": status,
                                 "sent_at": f"{day}T15:00:00+00:00", "created_at": f"{day}T14:00:00+00:00",
                                 "updated_at": f"{day}T15:00:00+00:00", "pages": 2, "doc": {"actor": "Biller One"},
                                 "payer_group": "Anthem / BCBS", "purpose": "appeal", "level": 1})
@@ -293,6 +293,7 @@ def test_worked_counts_each_item_once_a_week_from_every_dated_source(store):
     denial(store, 3)
     event(store, "F3", "paid_on_later_remit", at="2026-03-03T15:00:00+00:00", actor="system")     # the run's own line
     event(store, "F3", "call", at="2026-03-04T15:00:00+00:00", actor="system")                    # no person's call
+    fax_sent(store, "F3", "2026-03-05", status="failed")                                           # a fax that did not go out
     denial(store, 4, work_days="not a list")                                        # a damaged value counts nothing
     sb = results.scoreboard(store.conn, TODAY)
     w = weeks_of(sb)
@@ -541,3 +542,21 @@ def test_results_shows_every_week_newest_first_and_the_since_line_each_opening_i
     assert t[4] == "Money back after RemitWatch flagged it, since Jan 1, 2026" and t[5].endswith("worked out from the files")
     assert all("_" not in x for x in t)
     assert "\u2014" not in html and 'style="' not in html
+
+
+def test_the_docs_say_what_each_column_counts_in_the_pages_own_words():
+    """README.md and docs/OPERATIONS.md say what each column counts, where it comes from and that items worked is an
+    undercount, quoting only words the page shows."""
+    root = os.path.dirname(os.path.dirname(STATIC))
+    read = lambda name: " ".join(open(os.path.join(root, name), encoding="utf-8").read().split())      # noqa: E731
+    page = read("remitwatch/static/results.js")
+    ops, readme = read("docs/OPERATIONS.md"), read("README.md")
+    for words in ("Week by week", "Since Jan 1, 2026", "worked out from the files", "still moving", "after flag",
+                  "after RemitWatch flagged it", "worked out by the first run"):
+        assert words in page, words
+        assert words in ops, words
+    for column in ("**Worked**", "**Money back**", "**Lost to deadlines**", "**At risk**", "**Given up without a decision**"):
+        assert column in ops, column
+    assert "newest note of a line" in ops and "least that was done" in ops
+    assert "the scoreboard since Jan 1, 2026" in readme and "newest note of a line" in readme
+    assert results.SCOREBOARD_FROM == "2026-01-01" and "the week of Monday December 29, 2025" in ops
