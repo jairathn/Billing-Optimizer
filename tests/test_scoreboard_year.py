@@ -62,9 +62,10 @@ def year_world(s):
     denial(s, 2, flagged="2026-05-01", status="resolved", work_state="done", recovered_cents=5000, recovered_date="2026-02-10")
     # a window that closed with nobody's decision (never seen in Work now by a run): lost the day its last window closed
     denial(s, 3, work_state="expired", appeal_deadline="2026-03-05", closes_on="2026-03-12")
-    # one a person let go before its window closed: never lost
+    # one a person let go before its window closed, and one an owner-approved policy accepts: never lost
     denial(s, 4, work_state="accepted", status="dismissed", appeal_deadline="2026-03-05", closes_on="2026-03-12")
     event(s, "F4", "manual", at="2026-02-20T15:00:00+00:00", frm="open", to="dismissed", actor="Biller One", note="Not worth it")
+    denial(s, 12, work_state="accepted", state_rule="owner_policy", appeal_deadline="2026-03-05", closes_on="2026-03-12")
     # written off at posting with nobody's decision: given up the week EMA wrote it off
     denial(s, 5, written_off_cents=4000, written_off_on="2026-03-03", written_off_when="at_posting", service_date="2026-02-02")
     # written off, but a person worked it: never given up
@@ -197,7 +198,7 @@ def test_every_list_agrees_with_its_figure_and_every_dollar_counts_once(store):
                                                           (fid,)).fetchone()))
         assert sum(cols.values()) <= max(f["short"] or 0, f["wo"] or 0), (fid, cols, f)
     assert per["F7"] == {"lost": 3000, "given_up": 6000}
-    assert "F4" not in per and "F6" not in per and "F11" not in per
+    assert "F4" not in per and "F6" not in per and "F11" not in per and "F12" not in per
     # the lists open on the page (list_rows) as the figures say
     rows = results.list_rows(store.conn, "lost:since", today=TODAY, per=500)
     assert rows["total"] == 2 and {r["finding_id"] for r in rows["items"]} == {"F3", "F7"}
@@ -219,18 +220,26 @@ def test_a_window_a_person_let_go_after_it_closed_is_never_lost_and_one_reopened
 
 
 def test_a_loss_the_registry_counted_is_counted_once_with_its_own_day(store):
-    """An item that expired while it was in Work now: the registry's loss (lost_on, its line once) is the one counted, never
-    a second time as an expired item, and it is netted the same way."""
-    denial(store, 1, appeal_deadline="2026-05-01", closes_on="2026-05-06")
+    """Items that expired while they were in Work now: the registry's loss (dated by the last window, each line once) is the
+    one counted, never a second time as an expired item (W2 has no line of its own: only its own loss names it), and
+    another item on a line the registry counted adds nothing (F3, raised on F1's line after its window closed)."""
+    _f, tk = denial(store, 1, appeal_deadline="2026-05-01", closes_on="2026-05-06")
+    tk2 = remit(store, trace=F.check_no(200), paid_on="2026-03-28",
+                claims=[{"pcn": F.claim_id(2), "received": "2026-03-05", "lines": [ln("99213", 150, 0, [("CO", "197", 150)])]}])
+    item(store, finding_id="W2", line_key=None, claim_key=f"{tk2}-0", transaction_key=tk2, patient_control_number=F.claim_id(2),
+         first_seen="2026-04-01T08:00:00+00:00", work_state="work_now", appeal_deadline="2026-05-01", closes_on="2026-05-06")
     run(store, today="2026-04-20")
-    store.conn.execute("UPDATE findings SET work_state='expired' WHERE finding_id='F1'")
+    store.conn.execute("UPDATE findings SET work_state='expired' WHERE finding_id IN ('F1', 'W2')")
+    item(store, finding_id="F3", signal="DENIED_MEDICAL_NECESSITY", line_key=f"{tk}-0-0", claim_key=f"{tk}-0", transaction_key=tk,
+         patient_control_number=F.claim_id(1), first_seen="2026-05-20T08:00:00+00:00", work_state="expired",
+         appeal_deadline="2026-05-01", closes_on="2026-05-06")
     store.conn.commit()
     run(store, today="2026-06-05")
-    assert dash(store)["lost"]["n"] == 1
+    assert dash(store)["lost"]["n"] == 2
     sb = results.scoreboard(store.conn, "2026-06-05")
-    assert (sb["since"]["lost_cents"], sb["since"]["lost_n"]) == (9000, 1)
-    assert weeks_of(sb)["2026-05-04"]["lost_cents"] == 9000
-    assert results.list_entries(store.conn, "lost:since", "2026-06-05") == [["F1", 9000]]
+    assert (sb["since"]["lost_cents"], sb["since"]["lost_n"]) == (18000, 2)
+    assert weeks_of(sb)["2026-05-04"]["lost_cents"] == 18000
+    assert results.list_entries(store.conn, "lost:since", "2026-06-05") == [["F1", 9000], ["W2", 9000]]
 
 
 # ------------------------------------------------------------------------------------------------------ worked
@@ -283,6 +292,50 @@ def test_an_ema_note_a_bill_sent_again_and_a_status_in_one_week_are_one_item_wor
     sb = results.scoreboard(store.conn, "2026-05-03")
     assert weeks_of(sb)["2026-04-20"]["worked_n"] == 1 and sb["since"]["worked_n"] == 1
     assert results.list_entries(store.conn, "worked:week:2026-04-20", "2026-05-03") == [["F1", 0]]
+
+
+@pytest.mark.parametrize("kind", ["file", "compact"])
+def test_a_later_ar_pull_with_only_the_newest_note_keeps_the_earlier_day_worked(tmp_path, monkeypatch, kind):
+    """The whole detection run, twice, on each store kind: the first A/R holds a note dated Apr 20, the next one only the
+    line's newest note (May 11). The item keeps both days and the scoreboard counts it worked in both weeks."""
+    from remitwatch import ema_ledger as el
+    from remitwatch.store import Store
+    from tests import test_ema_wiring as W
+    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
+    if kind == "file":
+        s = W._new_store(str(tmp_path / "store.sqlite"))
+    else:
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_EMA_REPORTS", "all")
+        s = Store(":memory:", compact=True)
+        W.er.ensure_schema(s.conn)
+        s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (W.SALT_HEX,))
+        s.conn.commit()
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    try:
+        W.remit(s, trace=F.check_no(1), paid_on="2026-03-28",
+                claims=[{"pcn": F.claim_id(1), "lines": [(W.S, "99213", 150, 0, [("CO", "197", 150)])]}])
+        rows = [W.charge(F.link_no(1)), W.pay(F.link_no(1), F.check_no(1), 0),
+                W.charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 3, 20), posted=D(2026, 5, 1), status="Payment Pending")]
+        ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=150, current=150, aging=D(2026, 4, 28),
+                       svc=W.SVC, note="04/20 spoke with rep, reprocessing request, allow 30 days")]
+        W.load(s, lg, tmp_path, rows, ar)
+        W.run(s, today="2026-05-03")
+        first = W.one(s, "signal = 'DENIED_AUTH'")
+        assert json.loads(first["work_days"]) == ["2026-04-20"], first["work_days"]
+        ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=150, current=150, aging=D(2026, 5, 12),
+                       svc=W.SVC, note="05/11 called the payer, sent a corrected claim")]
+        W.load(s, lg, tmp_path, [W.charge(F.link_no(98), cpt="99212", patient=3, svc=D(2026, 3, 21), posted=D(2026, 5, 12),
+                                          status="Payment Pending")], ar)
+        W.run(s, today="2026-05-15")
+        again = W.one(s, "signal = 'DENIED_AUTH'")
+        assert again["finding_id"] == first["finding_id"]
+        assert json.loads(again["work_days"]) == ["2026-04-20", "2026-05-11"], again["work_days"]
+        w = weeks_of(results.scoreboard(s.conn, "2026-05-15"))
+        assert w["2026-04-20"]["worked_n"] == 1 and w["2026-05-11"]["worked_n"] == 1
+    finally:
+        lg.close()
+        s.close()
 
 
 def test_worked_counts_each_item_once_a_week_from_every_dated_source(store):
