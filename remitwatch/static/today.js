@@ -303,7 +303,7 @@ async function tdEmaInto(el){
 // The health checks the blind-spot banner already says, in dollars, while a feed is behind
 const TD_BLIND_KEYS = new Set(['feed', 'ema_ar_stale', 'ema_production_stale']);
 // [figure, label, one-line hint under the number, the longer words on hover]
-const TD_SCORE = [['recovered_cents', 'Recovered', 'came back after flagging', 'Money that came back on items RemitWatch flagged or worked'],
+const TD_SCORE = [['recovered_cents', 'Recovered through RemitWatch', 'after work in RemitWatch', 'Money paid after someone worked the item in RemitWatch; money that came back with no work there is not counted'],
   ['lost_cents', 'Lost to deadlines', 'windows closed, unworked', 'Items whose last window closed while they waited for work'],
   ['at_risk_cents', 'At risk in 14 days', 'windows closing soon', 'Items to work now whose window closes within 14 days'],
   ['given_up_cents', 'Given up without a decision', 'written off, nobody decided', 'Written off with no person deciding and no owner policy covering it']];

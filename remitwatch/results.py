@@ -2,7 +2,13 @@
 Results and ROI: what RemitWatch brings back, worked out by fixed rules, every figure with its rule and the exact list of
 items behind it (unit R).
 
-THE TOP LINE: "Money returned on claims RemitWatch flagged or worked"
+WHAT REMITWATCH CLAIMS: "Recovered through RemitWatch" is bucket (a) below and nothing else: money paid after a person's
+  work in RemitWatch. The owner, 29 Nov 2026: "RemitWatch hasn't saved us any money because nothing has been worked on the
+  platform yet." The Recovered tile, the Results headline, the return on cost, Today's Recovered and the weekly email all
+  read (a). Money that came back with nobody working the item in RemitWatch ((b) and (c)) is shown as what came back after
+  the flag, never as RemitWatch's.
+
+THE MONEY AFTER THE FLAG (the lists "returned", by week, month, payer and reason; the scoreboard's "after flag"):
   Every dollar a payer paid on an item's line (or claim, for a claim-level item) after RemitWatch first flagged that item,
   plus the money RemitWatch found. Never money paid before the item was first flagged. One payment counts once: each
   payment record goes to the earliest-raised item that covers it and was flagged before it (items that share a record, the
@@ -28,9 +34,9 @@ THE TOP LINE: "Money returned on claims RemitWatch flagged or worked"
   own. A person's Paid mark counts only on an item whose line can bring money back, and only when no payment record of
   its group moved after its flag. An item whose bill the archive took keeps the money and work the last refresh saw.
 
-THE QUALIFIER (the owner's decision of 2026-11-22): "About $Y of this may have come back anyway: similar items with no work
-were paid at Z% (n items)." Z is the share of unworked items, in the patterns and age bands of the worked ones, that were
-paid; Y = Z x the dollars flagged on the items of bucket (c), at most bucket (c).
+THE QUALIFIER (the owner's decision of 2026-11-22, kept in the figures as money["anyway"]; the pages and the email no longer
+show it since RemitWatch claims only (a)): Z is the share of unworked items, in the patterns and age bands of the worked
+ones, that were paid; Y = Z x the dollars flagged on the items of bucket (c), at most bucket (c).
 
 LIFT: the share of worked items that brought money against similar unworked items (payer group x code x reason, the same
 age band since the flag), with the counts; the incremental dollars are the worked items' money less what the unworked
@@ -1798,6 +1804,10 @@ def _money(conn: sqlite3.Connection, reg: dict, att: dict, lf: dict, today: str)
         lists[f"returned:week:{k}"] = v
     for k, v in lm.items():
         lists[f"returned:month:{k}"] = v
+    # the money after work in RemitWatch by month (bucket a): what the return on cost counts, each month opening its own list
+    _ma, lma = _by_event(att, reg, lambda f, e: str(e["date"])[:7] if e["bucket"] == "a" else None)
+    for k, v in lma.items():
+        lists[f"returned:a_month:{k}"] = v
     gaps = [_days(e["work_date"], e["date"]) for it in items.values() for e in it["events"]
             if e.get("bucket") == "a" and e.get("work_date") and (e.get("counted_cents") or 0) > 0]
     first_flag = min((r["F"] for r in reg.values() if r["F"]), default=None)
@@ -3196,8 +3206,11 @@ def hours_saved(counts: dict | None, settings: dict, week: str | None = None) ->
 
 def roi(payload: dict, settings: dict, today: Any = None) -> dict:
     """Cost and ROI by month with the owner's costs: hosting and other costs, fax pages at their price, AI calls at theirs.
-    ROI = the month's money returned over its cost (the headline); beside it the lift-adjusted ROI: (a) scaled by the share
-    of the worked items' money that the unworked rate does not explain, plus (b), over the cost."""
+    ROI = the month's money recovered through RemitWatch (bucket a: paid after a person's work in RemitWatch) over its cost
+    (the headline); beside it the lift-adjusted ROI: (a) scaled by the share of the worked items' money that the unworked
+    rate does not explain, over the cost. Money paid after the flag with nobody working it in RemitWatch (b, c) is never
+    RemitWatch's return (the owner, 29 Nov 2026: "RemitWatch hasn't saved us any money because nothing has been worked on
+    the platform yet")."""
     t = _today(today)
     costs = (settings or {}).get("values", {}).get("costs") or DEFAULT_SETTINGS["costs"]
     money = payload.get("money") or {}
@@ -3220,8 +3233,8 @@ def roi(payload: dict, settings: dict, today: Any = None) -> dict:
     for m in months[-24:]:
         r = by_month.get(m) or {}
         cost = fixed + round(pages.get(m, 0) * float(costs.get("fax_page") or 0) * 100) + round(ai.get(m, 0) * float(costs.get("ai_call") or 0) * 100)
-        top = int(r.get("cents") or 0)
-        cons = int(round((r.get("a") or 0) * factor + (r.get("b") or 0))) if enough else None
+        top = int(r.get("a") or 0)
+        cons = int(round((r.get("a") or 0) * factor)) if enough else None
         rows.append({"month": m, "returned_cents": top, "conservative_cents": cons, "cost_cents": cost, "fax_pages": pages.get(m, 0),
                      "ai_calls": ai.get(m, 0), "roi": round(top / cost, 2) if cost > 0 else None,
                      "roi_conservative": round(cons / cost, 2) if cost > 0 and cons is not None else None})
@@ -3232,9 +3245,10 @@ def roi(payload: dict, settings: dict, today: Any = None) -> dict:
             "roi": round(tot / tot_cost, 2) if tot_cost > 0 else None,
             "roi_conservative": round(tot_cons / tot_cost, 2) if tot_cost > 0 and tot_cons is not None else None,
             "factor": round(factor, 3) if enough else None, "costs_set": tot_cost > 0, "enough": enough,
-            "basis": ("The return is the money returned over what RemitWatch cost that month. The return counting only what the work "
-                      "added takes the share of the money after RemitWatch work that similar unworked items do not explain, plus the "
-                      "money found" + ("." if enough else f"; it needs {MIN_RATE_N} worked and {MIN_RATE_N} unworked items: not enough cases yet."))}
+            "basis": ("The return is the money recovered through RemitWatch (paid after someone worked the item in RemitWatch) over "
+                      "what RemitWatch cost that month; money that came back with nobody working it in RemitWatch is not counted. The "
+                      "return counting only what the work added takes the share of that money that similar unworked items do not "
+                      "explain" + ("." if enough else f"; it needs {MIN_RATE_N} worked and {MIN_RATE_N} unworked items: not enough cases yet."))}
 
 
 # ------------------------------------------------------------------------------------------------------------- lists
@@ -3400,16 +3414,21 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
     # (one definition of each: tests/test_one_definition.py); a frozen week keeps what it froze
     yr = year_figures(conn, t, d=d)
     since = year_summary(year_since(yr))
-    out = {"recovered_cents": d["money"]["returned_cents"] if d else None, "lost_cents": since["lost_cents"],
+    # Recovered is what RemitWatch can claim: money paid after a person's work in RemitWatch (bucket a). Money that came
+    # back after the flag with nobody working it there stays in Money back, never here (the owner, 29 Nov 2026)
+    out = {"recovered_cents": d["money"].get("a_cents", 0) if d else None, "lost_cents": since["lost_cents"],
            "at_risk_cents": live["at_risk"]["cents"], "given_up_cents": since["given_up_cents"], "as_of": (d or {}).get("at"),
-           "today": t, "counts": {"recovered": d["money"]["items"] if d else None, "lost": since["lost_n"],
+           "today": t, "counts": {"recovered": d["money"].get("a_items", 0) if d else None, "lost": since["lost_n"],
                                   "at_risk": live["at_risk"]["n"], "given_up": since["given_up_n"]},
-           "basis": {"recovered": "Money paid on items after RemitWatch first flagged them, plus money it found (some may have come back anyway: see Results).",
+           "basis": {"recovered": ("Money paid after someone worked the item in RemitWatch (a fax, an appeal or claim marked Sent, a "
+                                   "call or portal check logged, a payment marked posted, a bill to the patient or a second payer), "
+                                   "inside the payer's usual answer time. Money that came back after the flag with nobody working it "
+                                   "in RemitWatch is not counted: it is in Money back."),
                      "lost": f"{SINCE_LABEL}. {YEAR_BASIS['lost']}",
                      "at_risk": f"Work now items whose filing date is in the next {AT_RISK_DAYS} days (a routine-rate review: "
                                 "its claims still inside their windows).",
                      "given_up": f"{SINCE_LABEL}. {YEAR_BASIS['given_up']}"},
-           "given_up_source": "results", "keys": {"lost": "lost:since", "given_up": "given_up:since"}}
+           "given_up_source": "results", "keys": {"recovered": "returned:a", "lost": "lost:since", "given_up": "given_up:since"}}
     # the self-check's own reading of money given up (every write-off standing now, whenever it was made), beside the figure
     # as a cross-check that opens nothing: never a second figure under the same name
     g = live.get("given_up_selfcheck")
@@ -3885,7 +3904,8 @@ def spot_check_cases(conn: sqlite3.Connection, days: int = 90, today: Any = None
 
 # ------------------------------------------------------------------------------------------------------------- email
 def email_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
-    """A few plain lines for the weekly email: the top line with its split and qualifier, at risk, how the spot checks
+    """A few plain lines for the weekly email: what RemitWatch recovered (money after work in it) and, apart, what came back
+    with no work in it, at risk, how the spot checks
     agree, and the scoreboard's totals since Jan 1, 2026 (year_lines: items worked, money back, lost to deadlines, given
     up without a decision)."""
     d = dashboard(conn)
@@ -3893,16 +3913,13 @@ def email_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
         return []
     m = d["money"]
     live = live_figures(conn, today)
-    lines = [f"Money returned on claims RemitWatch flagged or worked: {usd(m['returned_cents'])} on {m['items']} items "
-             f"(after RemitWatch work {usd(m['a_cents'])}, found by RemitWatch {usd(m['b_cents'])}, flagged with no recorded work "
-             f"{usd(m['c_cents'])})."]
-    a = m.get("anyway") or {}
-    if a.get("cents") is not None and int(a.get("n") or 0) >= MIN_RATE_N:
-        lines.append(f"About {usd(a['cents'])} of this may have come back anyway: similar items with no work were paid "
-                     f"at {round((a['rate'] or 0) * 100)}% ({a['n']} items).")
-    elif m.get("c_cents"):
-        lines.append(f"Some of this may have come back anyway; there are not enough similar items yet to say how much "
-                     f"({int(a.get('n') or 0)} of the {MIN_RATE_N} needed).")
+    # what RemitWatch can claim is the money after work in it (bucket a); what came back with nobody working it there is
+    # said apart and never counted as RemitWatch's (the owner, 29 Nov 2026)
+    lines = [f"Recovered through work in RemitWatch: {usd(m.get('a_cents', 0))} on {int(m.get('a_items', 0))} items."]
+    other_c = int(m.get("b_cents", 0)) + int(m.get("c_cents", 0))
+    if other_c:
+        lines.append(f"Came back on flagged items with no work in RemitWatch: {usd(other_c)} on "
+                     f"{int(m.get('b_items', 0)) + int(m.get('c_items', 0))} items (not counted as RemitWatch's).")
     # lost to deadlines and given up are the scoreboard's own (year_lines, below): one definition of each in the email too
     lines.append(f"At risk in the next {AT_RISK_DAYS} days: {usd(live['at_risk']['cents'])} on {live['at_risk']['n']} items.")
     sk = skin_policy_figure(conn, today)
