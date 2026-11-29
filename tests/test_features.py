@@ -329,7 +329,8 @@ def test_cycle_ingests_detects_alerts_and_releases_the_lock(tmp_path, monkeypatc
     assert store.conn.execute("SELECT value FROM meta WHERE key=?", (LOCK_KEY,)).fetchone() is None
     assert json.loads(store.conn.execute("SELECT value FROM meta WHERE key=?", (LAST_KEY,)).fetchone()[0])["finished"]
     report = open(out["report"]).read()
-    assert "## Alerts" in report and "## Scoreboard" in report
+    # the status table is "Items by status" ("scoreboard" means Results' and Today's figures only)
+    assert "## Alerts" in report and "## Items by status" in report
     # nothing new: no second detection run, and a cycle cannot start while another holds the lock
     again = run_cycle(db, sync=False, local=str(inbox), email=False, report=False)
     assert "detect" not in again and again["ingest"]["remits"] == 0

@@ -2652,9 +2652,10 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
             except Exception as exc:       # noqa: BLE001
                 runlog.caught(exc, "housekeeping")
             # (R) the Results figures: the serverless pages only read what a run stored (the dashboard's copy carries them), so
-            # the run that settles works them out, after detection and before the weekly report reads them; nothing is
-            # worked out when nothing they rest on changed, and a run with no time left leaves them to the next ('tidy')
-            if budget - (time.time() - t0) > RESULTS_MIN_LEFT_S:
+            # the run that settles works them out, after detection and before the weekly report reads them. Only when what
+            # they rest on changed (results.stale: the store's own rows and the day, no state folder read), so an idle run
+            # reads nothing more; a run with no time left leaves them to the next ('tidy')
+            if budget - (time.time() - t0) > RESULTS_MIN_LEFT_S and results_mod.stale(conn, today):
                 try:
                     with rl.step("results"):
                         got = results_mod.refresh(conn, today=today, run_id=rl.run_id, host="serverless", state=state, log=log)

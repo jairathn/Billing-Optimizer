@@ -38,7 +38,7 @@ const ctx = { console, state: {}, $: () => null, document: { querySelector: () =
   api: async p => { calls.push(p); const k = p.split('?')[0]; if (!(k in answers)) throw Object.assign(new Error('Not Found'), { status: 404 }); return answers[k]; } };
 vm.createContext(ctx);
 vm.runInContext(helpers + read('results.js'), ctx);
-const week = (w, rec, extra) => Object.assign({ week: w, recovered_cents: rec, lost_cents: 0, at_risk_cents: null, given_up_cents: 0 }, extra || {});
+const week = (w, rec, extra) => Object.assign({ week: w, after_flag_cents: rec, lost_cents: 0, at_risk_cents: null, given_up_cents: 0 }, extra || {});
 const score = { recovered_cents: 104300, lost_cents: 97900, at_risk_cents: 56700, given_up_cents: 390800,
   counts: { recovered: 14, lost: 3, at_risk: 5, given_up: 39 }, basis: { recovered: 'r', lost: 'l', at_risk: 'a', given_up: 'g' },
   given_up_weeks: 'written off in that week',
