@@ -162,7 +162,7 @@ async function rsOpenList(key, title, page, note, focusId){
     box.querySelector('#rsClose').onclick = () => rsCloseList(); box.querySelector('#rsClose').focus(); return; }
   const pages = Math.max(1, Math.ceil(r.total / r.per));
   const rows = r.items.map(it => {
-    const split = it.returned != null ? `<div class="small muted">${['a','b','c'].filter(b => it[b]).map(b => ({a:'after work', b:'found', c:'no recorded work'}[b] + ' ' + rsM(it[b]))).join(' · ')}${it.taken_back ? ' · taken back ' + rsM(it.taken_back) : ''}</div>` : '';
+    const split = it.returned != null ? `<div class="small muted">${['a','b','c'].filter(b => it[b]).map(b => (RS_GROUP[b] + ' ' + rsM(it[b]))).join(' · ')}${it.taken_back ? ' · taken back ' + rsM(it.taken_back) : ''}</div>` : '';
     const why = (it.events || []).filter(e => e.rule).slice(0, 2).map(e => `<div class="small">${esc(e.rule)}</div>`).join('');
     const where = it.listed ? `<a href="#" class="rs-item" data-id="${esc(it.finding_id)}">${esc(it.label || it.signal || 'Item')}</a>`
       : `${esc(it.label || it.signal || 'Item')} <span class="chip">no longer listed</span>`;
@@ -228,7 +228,7 @@ function rsMoneyHtml(d){
       ${rsTile(RS_GROUP.c, rsBig(m.c_cents), rsPl(m.c_items, 'item') + '; no work in RemitWatch inside the payer\'s answer time: not counted as RemitWatch\'s', 'returned:c', '', '', m.c_cents)}
       ${m.taken_back_cents ? rsTile('Taken back after the flag', rsBig(m.taken_back_cents), rsPl(m.taken_back_items, 'item') + ' not paid back since', 'taken_back', '', '', m.taken_back_cents) : ''}
     </div>
-    ${m.above_flagged_cents ? `<div class="small mt-2">${rsLink('above_flagged', rsPl(m.above_flagged_items, 'item'))} paid ${rsM(m.above_flagged_cents)} more than the amount flagged: counted above. Each item's own recovered figure stops at the amount flagged.</div>` : ''}
+    ${m.above_flagged_cents ? `<div class="small mt-2">${rsLink('above_flagged', rsPl(m.above_flagged_items, 'item'))} paid ${rsM(m.above_flagged_cents)} more than the amount flagged: counted above. Each item's own Paid amount stops at the amount flagged.</div>` : ''}
     ${m.mark_taken_back_items ? `<div class="small mt-2">${rsLink('mark_taken_back', rsPl(m.mark_taken_back_items, 'item'))} marked Paid by a person, but the payer took the payment back: not counted.</div>` : ''}
     <details class="small mt-2"><summary>How this is counted</summary>
       <p>RemitWatch counts as its own only the money paid after someone worked the item in RemitWatch. The three groups below are every dollar a payer paid on an item's line after RemitWatch first flagged the item, plus money the practice's own systems had missed. Money paid before the flag never counts, and money the payer paid before the flag and took back after it is paid back first by any later payment: only what comes beyond it counts. One payment counts once, on the earliest item of its line.</p>
@@ -275,7 +275,9 @@ function rsScoreHtml(s){
   const cell = (r) => {
     const frozen = r.frozen ? ` title="${esc('Frozen' + (r.frozen_at ? ' on ' + rsDate(r.frozen_at) : '') + ': this figure never changes')}"` : '';
     const main = r.after_flag_cents ? `<span${frozen}>${rsLink('returned:week:' + r.week, rsM(r.after_flag_cents))}</span>` : rsM(0);
-    const now = r.now_cents != null ? ` <span class="small muted">(now ${r.now_cents ? rsLink('returned:week_now:' + r.week, rsM(r.now_cents), 'This week\'s money as read today: money dated in it that came or was taken back after it was frozen') : rsM(0)})</span>` : '';
+    const why = r.older_rules ? 'This week\'s money as read today, under the counting rules in use now: the week was frozen under earlier rules, so the two can differ with nothing new since'
+      : 'This week\'s money as read today: money dated in it that came or was taken back after it was frozen';
+    const now = r.now_cents != null ? ` <span class="small muted">(now ${r.now_cents ? rsLink('returned:week_now:' + r.week, rsM(r.now_cents), why) : rsM(0)})</span>` : '';
     return main + now;
   };
   const sb = (s.since && s.since.basis) || {}, from = s.scoreboard_from || '2026-01-01';
@@ -287,7 +289,7 @@ function rsScoreHtml(s){
       : r.frozen ? '' : r.settled ? ' <span class="small muted" title="This week ended more than two weeks ago and no analysis has run since: the next one freezes it, and its figures never change after that">freezes at the next run</span>'
       : ' <span class="small muted">still moving</span>');
   // today's reading beside a frozen figure where something moved since, opening its own list
-  const nowOf = (r, k, col, fmt) => r.now && r.now[k] != null ? ` <span class="small muted">(now ${r.now[k] ? rsLink(col + ':week_now:' + r.week, fmt(r.now[k]), 'As read today') : fmt(0)})</span>` : '';
+  const nowOf = (r, k, col, fmt) => r.now && r.now[k] != null ? ` <span class="small muted">(now ${r.now[k] ? rsLink(col + ':week_now:' + r.week, fmt(r.now[k]), r.older_rules ? 'As read today, under the counting rules in use now (the week was frozen under earlier rules)' : 'As read today') : fmt(0)})</span>` : '';
   return `<div class="panel" id="rs-score"><h2>Week by week</h2>
     <div class="grid kpis">
       ${rsTile('Recovered through RemitWatch', s.recovered_cents == null ? '–' : rsBig(s.recovered_cents), s.counts.recovered == null ? 'after the first run' : rsPl(s.counts.recovered, 'item') + ' paid after work in RemitWatch', (s.keys && s.keys.recovered) || RS_KEY_OF.recovered, '', (s.basis && s.basis.recovered) || RS_BASIS['returned:a'], s.recovered_cents)}

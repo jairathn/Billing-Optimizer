@@ -177,7 +177,8 @@ def year_section(store: Store) -> list[str]:
     from . import runlog, runtime
     from .results import recovered_lines, year_lines
     try:
-        got = recovered_lines(store.conn) + year_lines(store.conn, runtime.practice_today())
+        today = runtime.practice_today()
+        got = recovered_lines(store.conn, today) + year_lines(store.conn, today)
     except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
         runlog.caught(exc, "report.year_section")
         return []

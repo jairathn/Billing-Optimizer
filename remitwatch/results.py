@@ -149,8 +149,13 @@ STATE_LABELS = {"work_now": "Work now", "waiting": "Waiting", "done": "Done", "a
 AGE_BANDS = ((30, "0 to 30 days"), (90, "31 to 90 days"), (180, "91 to 180 days"), (None, "over 180 days"))
 BUCKETS = ("a", "b", "c")
 # what each counted dollar carries into the figures split by it (results._by_event, the gaps from work to money)
-MONEY_EVENT_KEYS = ("date", "bucket", "counted_cents", "work_kind", "work_who", "work_date", "restored")
+MONEY_EVENT_KEYS = ("date", "bucket", "counted_cents", "work_kind", "work_who", "work_date", "restored", "paid_on", "older_build")
 BUCKET_LABELS = {"a": "After work in RemitWatch", "b": "Missed by your systems, not worked in time", "c": "Flagged, not worked in time"}
+# money the payer took back and paid again counts in the weaker of the two payments' groups (review rv3-money-1): RemitWatch's
+# own (a) only when both were, and money your systems missed (b) before money that came with nothing found (c)
+STRENGTH = {"a": 3, "b": 2, "c": 1}
+# what a money record carries only while it is matched (attribute's settle): never kept in an item's events
+MATCH_KEYS = ("id", "covers", "reverses", "before_flag", "read")
 
 # What counts as a person's work on an item in RemitWatch, and how long the payer is given to answer each kind
 # (states.response_days: the payer's 90th percentile from the archive, at least its appeal decision time for an appeal)
@@ -1181,11 +1186,18 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
             taken.add(pid)
         unseen[rid] = pid
 
-    def took_back(first: str, rid: tuple, x: dict, took: int, why: str) -> None:
+    def took_back(first: str, rid: tuple, x: dict, took: int, why: str, reverses: Any = None, before_flag: bool = False) -> None:
+        # 'reverses': the payment record it takes back (settle takes that payment's money first, review rv3-money-1);
+        # 'before_flag': it takes back money paid before the flag, never counted (no counted money is taken for it)
         d = str(x.get("date") or "")[:10]
-        out[first].append({"id": ("835r", rid[1]), "date": d, "cents": took, "kind": "takeback", "source": "835", "payer": x.get("payer") or "",
-                           "group": _row_payer(x), "covers": order(claim_of.get(rid) or []),
-                           "text": f"{x.get('payer') or 'The payer'} took back {usd(-took)}{_line_words(x)} on {d} ({why})"})
+        ev = {"id": ("835r", rid[1]), "date": d, "cents": took, "kind": "takeback", "source": "835", "payer": x.get("payer") or "",
+              "group": _row_payer(x), "covers": order(claim_of.get(rid) or []),
+              "text": f"{x.get('payer') or 'The payer'} took back {usd(-took)}{_line_words(x)} on {d} ({why})"}
+        if reverses is not None:
+            ev["reverses"] = reverses
+        if before_flag:
+            ev["before_flag"] = True
+        out[first].append(ev)
     # the 835 payments after the flag a later reversal cancels, and the item each goes to (the payment's own: its earliest
     # item flagged before it, never one it raised), by the reversal's key: the pair is given to that one item together
     paid_back: dict = {}
@@ -1206,7 +1218,7 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
             o = rows[paid_back[key][1]]
             amt = _amount(x)
             took_back(paid_back[key][0], rid, x, amt if amt < 0 else -_amount(o),
-                      f"it reverses the payment of {str(o.get('date') or '')[:10]}")
+                      f"it reverses the payment of {str(o.get('date') or '')[:10]}", reverses=paid_back[key][1])
             continue
         if x.get("status") == "22":
             first = cl[0]
@@ -1215,7 +1227,7 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
                 continue
             if rid in unseen:
                 if unseen[rid] is None:
-                    took_back(first, rid, x, _amount(x), "paid before the flag; no 835 here shows that payment")
+                    took_back(first, rid, x, _amount(x), "paid before the flag; no 835 here shows that payment", before_flag=True)
                 continue        # with EMA's posting of that check: settled with the posting below
             o = by_key.get(x.get("reverses")) if x.get("reverses") else None
             if o is None:
@@ -1224,7 +1236,7 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
             amt = _amount(x)
             took = amt if amt < 0 else -_amount(o)
             if od and od <= F0 and took < 0:
-                took_back(first, rid, x, took, "paid before the flag")
+                took_back(first, rid, x, took, "paid before the flag", before_flag=True)
             continue
         amt = _amount(x)
         if amt <= 0:
@@ -1234,14 +1246,14 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
             if pair is None or pair[1] != rid:
                 continue        # a payment on or before the flag: its reversal takes back money paid before the flag
             out[pair[0]].append({"id": rid, "date": d, "cents": amt, "kind": "payment", "source": "835", "payer": x.get("payer") or "",
-                                 "group": _row_payer(x), "covers": cl, "reversed": True,
+                                 "group": _row_payer(x), "covers": cl, "reversed": True, "read": x.get("read"),
                                  "text": f"{x.get('payer') or 'The payer'} paid {usd(amt)}{_line_words(x)} on {d} (835 remittance, "
                                          f"reversed on {str(by_key[x['reversed_by']].get('date') or '')[:10]})"})
             continue
         elig = [m for m in cl if d > items[m]["F"] and not _own(items[m]["item"], x)]
         if elig:
             out[elig[0]].append({"id": rid, "date": d, "cents": amt, "kind": "payment", "source": "835", "payer": x.get("payer") or "",
-                                 "group": _row_payer(x), "covers": cl,
+                                 "group": _row_payer(x), "covers": cl, "read": x.get("read"),
                                  "text": f"{x.get('payer') or 'The payer'} paid {usd(amt)}{_line_words(x)} on {d} (835 remittance)"})
     rev_of = {pid: rid for rid, pid in unseen.items() if pid is not None}
     for pid, p in sorted(pays.items(), key=lambda kv: (str(kv[1].get("posted") or ""), str(kv[0]))):
@@ -1262,17 +1274,22 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
             # EMA posted that check on or before the flag: money paid before the flag, taken back after it
             first = order(claim_of.get(rid) or [])[0]
             if str(rows[rid].get("date") or "")[:10] > items[first]["F"]:
-                took_back(first, rid, rows[rid], _amount(rows[rid]), "paid before the flag")
+                took_back(first, rid, rows[rid], _amount(rows[rid]), "paid before the flag", before_flag=True)
             continue
         if winner is None:
             continue
         who = p.get("payer") or p.get("group") or "the payer"
-        out[winner].append({"id": pid, "date": posted, "cents": cents, "kind": "payment" if cents > 0 else "takeback", "source": "production",
-                            "payer": who, "group": p.get("group") or None, "covers": cl,
-                            "text": (f"EMA posted {usd(cents)} from {who}{_line_words(p)} on {posted} (a check no 835 carries)"
-                                     if cents > 0 else f"EMA posted a takeback of {usd(-cents)} from {who}{_line_words(p)} on {posted}")})
+        back_on = str(rows[rid].get("date") or "")[:10] if rid is not None else ""
+        ev = {"id": pid, "date": posted, "cents": cents, "kind": "payment" if cents > 0 else "takeback", "source": "production",
+              "payer": who, "group": p.get("group") or None, "covers": cl,
+              "text": (f"EMA posted {usd(cents)} from {who}{_line_words(p)} on {posted} (a check no 835 carries"
+                       + (f", reversed on {back_on})" if back_on else ")")
+                       if cents > 0 else f"EMA posted a takeback of {usd(-cents)} from {who}{_line_words(p)} on {posted}")}
+        if rid is not None and cents > 0:
+            ev["reversed"] = True       # an 835 reversal takes this check back: no answer won, like an 835 payment reversed
+        out[winner].append(ev)
         if rid is not None:
-            took_back(winner, rid, rows[rid], _amount(rows[rid]), f"the check EMA posted on {posted}")
+            took_back(winner, rid, rows[rid], _amount(rows[rid]), f"the check EMA posted on {posted}", reverses=pid)
     for evs in out.values():
         evs.sort(key=lambda e: (e["date"], str(e["id"])))
     return out
@@ -1353,37 +1370,62 @@ def _known_payer(group: Any) -> bool:
     return group not in (None, "", "Unknown")
 
 
+def _before_answer(w: dict, read: datetime | None, read_day: str) -> bool:
+    """Whether work came before RemitWatch read the payment's remittance (the payer's answer on file): by the moments when
+    both are known, else by the practice's days."""
+    from .states import _moment
+    at = _moment(w.get("at"))
+    if read is not None and at is not None:
+        return at < read
+    return not read_day or w["date"] < read_day
+
+
 def _bucket(conn: sqlite3.Connection, ev: dict, cover: list[str], reg: dict, work: dict,
-            cache: dict) -> tuple[str, dict | None, int | None, str | None]:
+            cache: dict) -> tuple[str, dict | None, int | None, str | None, dict | None]:
     """(a) when a person's work in RemitWatch on an item that covers this payment's own record (its line, or the claim for
     a claim-level item) came before the payment, and the payment came inside the payer's answer time for that kind of work
     (the most recent such work is credited). Bookkeeping (a payment marked posted) is never work that brings money, as the
-    lift reads it too (real_work). Else (b) when the money is money the practice's own systems missed (_found_why); else
-    (c). Returns (bucket, the work credited with the item that holds it ('item'), the answer time, why it was found)."""
+    lift reads it too (real_work). Work after RemitWatch read the payment's remittance never brought it, whatever date the
+    payment carries: an 835 often comes days before its payment date, and a call made after the answer was on file did not
+    bring the answer (review rv3-money-3). Else (b) when the money is money the practice's own systems missed (_found_why);
+    else (c). Returns (bucket, the work credited with the item that holds it ('item'), the answer time, why it was found,
+    the newest work left out only because it came after the remittance was on file (for the proof), or None)."""
+    from .runtime import practice_date
+    from .states import _moment
+    read = _moment(ev.get("read"))
+    read_day = practice_date(str(ev.get("read") or "")) if ev.get("read") else ""
     works = sorted(((w, m) for m in cover for w in real_work(work.get(m))), key=lambda wm: wm[0]["at"], reverse=True)
+    late = None
     for w, m in works:
         if w["date"] >= ev["date"]:
+            continue
+        if not _before_answer(w, read, read_day):
+            late = late or dict(w, item=m, read_day=read_day)
             continue
         r = reg.get(m) or {}
         win = _window(conn, r.get("payer_group"), r.get("payer_kind"), w["kind"], cache)
         gap = _days(w["date"], ev["date"])
         if gap is not None and gap <= win:
-            return "a", dict(w, item=m), win, None
+            return "a", dict(w, item=m), win, None, None
     why = _found_why(ev, cover, reg)
-    return ("b", None, None, why) if why else ("c", None, None, None)
+    return ("b", None, None, why, late) if why else ("c", None, None, None, late)
 
 
-def _rule_text(bucket: str, ev: dict, credit: dict | None, win: int | None, F: str, why: str | None, own: str | None = None) -> str:
+def _rule_text(bucket: str, ev: dict, credit: dict | None, win: int | None, F: str, why: str | None, own: str | None = None,
+               late: dict | None = None) -> str:
     """Why a payment counts where it does, in words a person checks by hand. Work on another item of the same service is
-    named with that item, so the list opens an item and its proof says where the work is (review rv2-12)."""
+    named with that item, so the list opens an item and its proof says where the work is (review rv2-12); work left out
+    because the payer's remittance was on file before it is named with the day it was on file (review rv3-money-3)."""
     if bucket == "a" and credit:
         where = f" on item {credit['item']}, another item for this service" if credit.get("item") and own and credit["item"] != own else ""
         return (f"{ev['text']}: {_days(credit['date'], ev['date'])} days after the {WORK_PHRASES.get(credit['kind'], 'work')} of "
                 f"{credit['date']} by {credit['who']}{where}, inside the payer's {win}-day answer time")
+    after = (f" before its remittance was on file on {late['read_day']} (the {WORK_PHRASES.get(late['kind'], 'work')} of "
+             f"{late['date']} came after it)" if late and late.get("read_day") else "")
     if bucket == "b":
         return (f"{ev['text']}: money on {FOUND_WHY.get(why or '', 'something your own systems missed')}, flagged by RemitWatch on {F}, "
-                "with no work in RemitWatch inside the payer's answer time")
-    return f"{ev['text']}: after RemitWatch flagged it on {F}, with no work recorded in RemitWatch inside the payer's answer time"
+                f"with no work in RemitWatch inside the payer's answer time{after}")
+    return f"{ev['text']}: after RemitWatch flagged it on {F}, with no work recorded in RemitWatch inside the payer's answer time{after}"
 
 
 # --------------------------------------------------------------------------- what the figures keep for archived bills
@@ -1522,70 +1564,107 @@ def attribute(conn: sqlite3.Connection, today: Any = None, *, registry: dict | N
 
     def settle(fid: str, evs: list[dict]) -> None:
         r = items.get(fid) or regx[fid]
-        stack: list[list] = []          # [record, cents still counted], newest on top
+        stack: list[list] = []          # [record, cents still counted, id of the payment that holds it], newest on top
         took = 0                        # money paid before the flag, taken back after it, not paid back yet (never counted)
         owed: list[list] = []           # [record, cents]: counted money the payer took back on a later day, not paid back yet
         kept: list[dict] = []
-        # on one day, money in before money out: a reprocessing reverses the old payment and pays the new one together, so
-        # the pair nets on that day and leaves the older money where it was
-        for e in sorted(evs, key=lambda e: (e["date"], e["cents"] < 0, str(e["id"]))):
-            rec = {k: v for k, v in e.items() if k not in ("id", "covers")}
+        paid_day = {e["id"]: e["date"] for e in evs if e["cents"] > 0}
+
+        def phase(e: dict) -> int:
+            # on one day, first what the payer takes back of money it paid on an earlier day (a reversal of that payment, or
+            # of money paid before the flag), then its payments, then what else it takes back. A reprocessing (the old payment
+            # reversed and a new one paid on one remittance) so has the new payment pay the old money back, in the weaker of
+            # the two payments' groups, and the reversed payment is never what stands (review rv3-money-2); money taken back
+            # with no payment named nets with the same day's payments (review rv2-5)
+            if e["cents"] > 0:
+                return 1
+            if e.get("before_flag") or paid_day.get(e.get("reverses"), e["date"]) < e["date"]:
+                return 0
+            return 2
+
+        def take(i: int, need: int, day: str) -> int:
+            entry = stack[i]
+            use = min(need, entry[1])
+            entry[1] -= use
+            if entry[0]["date"] < day:
+                owed.append([entry[0], use])        # counted on an earlier day: owed until a later payment pays it back
+            if entry[1] == 0:
+                del stack[i]
+            return use
+        for e in sorted(evs, key=lambda e: (e["date"], phase(e), str(e["id"]))):
+            rec = {k: v for k, v in e.items() if k not in MATCH_KEYS}
             if e["cents"] > 0:
                 cover = [m for m in (e.get("covers") or [fid]) if m in regx] or [fid]
-                b, credit, win, why = _bucket(conn, e, cover, regx, work, cache)
+                b, credit, win, why, late = _bucket(conn, e, cover, regx, work, cache)
+                mine = {"bucket": b, "work_kind": credit["kind"] if credit else None, "work_who": credit["who"] if credit else None,
+                        "work_date": credit["date"] if credit else None}
                 # money paid before the flag that the payer took back earlier: a later payment first pays that back, and only
                 # what it brings beyond it is new money (a reprocessing split over two remittances counts as one on the same day)
                 repay = min(took, e["cents"])
                 took -= repay
                 rest = e["cents"] - repay
-                # then money counted after the flag that the payer took back on an earlier day, newest taken first, in the group
-                # it was counted in: a reprocessing never turns money the payer paid before anyone worked the item into money
-                # the work brought, however the payer splits it (review rv2-5)
+                # then money counted after the flag that the payer took back on an earlier day, the weakest group's first, in the
+                # weaker of the two payments' groups: a reprocessing never turns money the payer paid before anyone worked the
+                # item into money the work brought (review rv2-5), and money paid again after the payer's answer time is never
+                # RemitWatch's because the money it pays back once was (review rv3-money-1)
                 back = 0
                 while rest > 0 and owed:
-                    src, amt = owed[-1]
+                    j = min(range(len(owed)), key=lambda k: (STRENGTH.get(owed[k][0].get("bucket"), 0), -k))
+                    src, amt = owed[j]
                     use = min(rest, amt)
-                    part = dict(src, date=e["date"], cents=use, repaid_cents=0, restored=True,
-                                rule=f"{e['text']}: {usd(use)} of it pays back money the payer had paid on {src['date']} and "
-                                     f"taken back, counted as that money was ({BUCKET_LABELS.get(src.get('bucket'), '')})")
+                    first_paid = src.get("paid_on") or src["date"]
+                    was = src.get("bucket")
+                    if STRENGTH.get(b, 0) < STRENGTH.get(was, 0):
+                        credit_of, how = mine, (f"counted as this payment is ({BUCKET_LABELS.get(b, '')}), not as that money was "
+                                                f"({BUCKET_LABELS.get(was, '')})")
+                    else:
+                        credit_of = {k: src.get(k) for k in mine}
+                        how = f"counted as that money was ({BUCKET_LABELS.get(was, '')})"
+                    part = dict(rec, **credit_of, cents=use, repaid_cents=0, restored=True, paid_on=first_paid,
+                                rule=f"{e['text']}: {usd(use)} of it pays back money the payer had first paid on {first_paid} and "
+                                     f"taken back, {how}")
                     kept.append(part)
-                    stack.append([part, use])
+                    stack.append([part, use, e["id"]])
                     rest -= use
                     back += use
-                    owed[-1][1] -= use
-                    if owed[-1][1] == 0:
-                        owed.pop()
-                rule = _rule_text(b, e, credit, win, r["F"], why, own=fid)
+                    owed[j][1] -= use
+                    if owed[j][1] == 0:
+                        del owed[j]
+                rule = _rule_text(b, e, credit, win, r["F"], why, own=fid, late=late)
                 if repay:
                     rule += f"; {usd(repay)} of it only paid back money the payer had paid before the flag and taken back"
                 if back:
-                    rule += f"; {usd(back)} of it paid back money the payer had paid after the flag and taken back, counted as that money was"
-                rec.update(bucket=b, rule=rule, repaid_cents=repay, work_kind=credit["kind"] if credit else None,
-                           work_who=credit["who"] if credit else None, work_date=credit["date"] if credit else None)
+                    rule += f"; {usd(back)} of it paid back money the payer had paid after the flag and taken back"
+                rec.update(mine, rule=rule, repaid_cents=repay)
                 kept.append(rec)
                 if rest > 0:
-                    stack.append([rec, rest])
+                    stack.append([rec, rest, e["id"]])
             else:
                 need = -e["cents"]
+                if e.get("before_flag"):
+                    took += need        # money paid before the flag: never counted, so nothing counted is taken for it
+                    need = 0
+                target = e.get("reverses")
+                # the payment it reverses first, newest part first (review rv3-money-1), then the newest money
+                i = len(stack) - 1
+                while need > 0 and target is not None and i >= 0:
+                    if stack[i][2] == target:
+                        need -= take(i, need, e["date"])
+                    i -= 1
                 while need > 0 and stack:
-                    top = stack[-1]
-                    use = min(need, top[1])
-                    top[1] -= use
-                    need -= use
-                    if top[0]["date"] < e["date"]:
-                        owed.append([top[0], use])      # counted on an earlier day: owed until a later payment pays it back
-                    if top[1] == 0:
-                        stack.pop()
+                    need -= take(len(stack) - 1, need, e["date"])
                 took += need
                 rec.update(bucket=None, rule=e["text"])
                 kept.append(rec)
-        left = {id(rec): cents for rec, cents in stack}
+        left = {id(entry[0]): entry[1] for entry in stack}
         split = {b: 0 for b in BUCKETS}
         for rec in kept:
             if rec["cents"] > 0:
                 rec["counted_cents"] = left.get(id(rec), 0)
                 split[rec["bucket"]] += rec["counted_cents"]
-        firsts = [rec["date"] for rec in kept if (rec.get("counted_cents") or 0) > 0]
+        # the day each counted dollar was first paid (a payment that pays back money taken back carries that money's day):
+        # what the lift asks of the work, which never brought money paid before it (review rv3-money-4)
+        firsts = [rec.get("paid_on") or rec["date"] for rec in kept if (rec.get("counted_cents") or 0) > 0]
         rep = group_of.get(fid, fid)
         # every counted dollar with what the figures split it by (week, month, work, person): the events kept for display
         # stop at keep_events, the figures never do (review rv2-6)
@@ -1822,10 +1901,26 @@ def _sum_rows(rows: list[tuple], key: Callable) -> list[dict]:
 
 
 def _money_events(it: dict) -> list[dict]:
-    """Every counted dollar of an item (attribute's money_events); the events kept for display only for an item an older
-    build saved (an archived bill's money), which kept no other record of them."""
+    """Every counted dollar of an item (attribute's money_events). An item an older build saved (an archived bill's money)
+    kept only the events it showed, the first twelve by day: what its split counts beyond them is dated on the last day
+    those events show (the dollars left out were paid on it or later), in its own group with the last credit of that group,
+    and marked an older build's, so every figure split by day, work or person still adds up to the item's own split (owner's
+    rule 1; review rv3-money-5)."""
     evs = it.get("money_events")
-    return list(evs) if evs is not None else [e for e in it.get("events") or [] if int(e.get("counted_cents") or 0) > 0]
+    if evs is not None:
+        return list(evs)
+    shown = list(it.get("events") or [])
+    out = [e for e in shown if int(e.get("counted_cents") or 0) > 0]
+    last_day = max((str(e.get("date") or "") for e in shown), default="")
+    for b in BUCKETS:
+        left = int(it.get(b) or 0) - sum(int(e.get("counted_cents") or 0) for e in out if e.get("bucket") == b)
+        if left <= 0 or not last_day:
+            continue
+        like = max((e for e in out if e.get("bucket") == b), key=lambda e: str(e.get("date") or ""), default={})
+        out.append({"date": last_day, "bucket": b, "counted_cents": left, "work_kind": like.get("work_kind"),
+                    "work_who": like.get("work_who"), "work_date": like.get("work_date"), "restored": None, "paid_on": None,
+                    "older_build": True})
+    return out
 
 
 def _by_event(att: dict, reg: dict, key: Callable) -> tuple[list[dict], dict]:
@@ -1876,7 +1971,7 @@ def _money(conn: sqlite3.Connection, reg: dict, att: dict, lf: dict, today: str)
     for r in by_signal:
         lists[f"returned:signal:{r['key']}"] = [[f, it["returned"]] for f, it in rows if (reg.get(f) or {}).get("signal") == r["key"]]
     by_action, la = _by_event(att, reg, lambda f, e: e.get("work_kind") or ("found" if e["bucket"] == "b" else "none"))
-    by_person, lp = _by_event(att, reg, lambda f, e: e.get("work_who") if e["bucket"] == "a" else None)
+    by_person, lp = _by_event(att, reg, lambda f, e: (e.get("work_who") or "Not recorded") if e["bucket"] == "a" else None)
     by_week, lw = _by_event(att, reg, lambda f, e: week_of(e["date"]))
     by_month, lm = _by_event(att, reg, lambda f, e: str(e["date"])[:7])
     for k, v in la.items():
@@ -1893,7 +1988,8 @@ def _money(conn: sqlite3.Connection, reg: dict, att: dict, lf: dict, today: str)
         lists[f"returned:a_month:{k}"] = v
     # from the work to the money: the payments the work brought (a payment that only paid back money taken back is not one)
     gaps = [_days(e["work_date"], e["date"]) for it in items.values() for e in _money_events(it)
-            if e.get("bucket") == "a" and e.get("work_date") and not e.get("restored") and (e.get("counted_cents") or 0) > 0]
+            if e.get("bucket") == "a" and e.get("work_date") and not e.get("restored") and not e.get("older_build")
+            and (e.get("counted_cents") or 0) > 0]
     first_flag = min((r["F"] for r in reg.values() if r["F"]), default=None)
     # what payers paid beyond the amount flagged (the owner's decision, 2026-11-28): counted in the money returned, shown
     # apart, while each item's own recovered figure stops at the amount flagged
@@ -3588,6 +3684,10 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
             w["frozen_at"] = str(sn.get("frozen_at") or "")[:10] or None
             if now != w["after_flag_cents"]:
                 w["now_cents"] = now
+            # frozen under an older build's counting rules: today's reading beside it can differ with nothing new since, and
+            # the page says the rules changed, never that money came or was taken back (review rv3-version-1)
+            if str(sn.get("rules_version") or "") != VERSION:
+                w["older_rules"] = True
             reading = {k: w[k] for k in keys}
             if isinstance(sn.get("year"), dict):
                 w.update({k: sn["year"][k] for k in keys if k in sn["year"]})
@@ -4016,16 +4116,19 @@ def _items(n: Any) -> str:
     return f"{n:,} item" if n == 1 else f"{n:,} items"
 
 
-def recovered_lines(conn: sqlite3.Connection) -> list[str]:
+def recovered_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
     """What RemitWatch recovered (money after work in it, bucket a) and, apart, what came back on flagged items with no work
     in it inside the payer's answer time: the weekly email's first lines, in the email both hosts send (report.year_section)
     and in email_lines. Empty before the first run that worked the figures out. The owner, 29 Nov 2026: "RemitWatch hasn't
-    saved us any money because nothing has been worked on the platform yet"."""
+    saved us any money because nothing has been worked on the platform yet". Figures worked out on an earlier day say that
+    day, so an email never gives old figures as today's (review rv3-hosts-3)."""
     d = dashboard(conn)
     if not d:
         return []
     m = d["money"]
-    lines = [f"Recovered through work in RemitWatch: {usd(m.get('a_cents', 0))} on {_items(m.get('a_items', 0))}."]
+    made = _d(d.get("today"))
+    when = f" (as worked out on {made:%b} {made.day}, {made.year})" if made and made.isoformat() < _today(today) else ""
+    lines = [f"Recovered through work in RemitWatch: {usd(m.get('a_cents', 0))} on {_items(m.get('a_items', 0))}{when}."]
     other_c = int(m.get("b_cents", 0)) + int(m.get("c_cents", 0))
     if other_c:
         n = m.get("bc_items", int(m.get("b_items", 0)) + int(m.get("c_items", 0)))      # each item once (figures before rv2)
@@ -4038,7 +4141,7 @@ def email_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
     """A few plain lines for the weekly email: what RemitWatch recovered and, apart, what came back with no work in it
     (recovered_lines), at risk, how the spot checks agree, and the scoreboard's totals since Jan 1, 2026 (year_lines: items
     worked, money back, lost to deadlines, given up without a decision)."""
-    lines = recovered_lines(conn)
+    lines = recovered_lines(conn, today)
     if not lines:
         return []
     live = live_figures(conn, today)

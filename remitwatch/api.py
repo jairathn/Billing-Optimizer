@@ -1789,7 +1789,7 @@ NO_AMOUNT = "Type the amount the payer paid, from the remittance or EMA. If you 
 PAID_ZERO = "Paid needs an amount above $0. If the payer paid nothing, mark it Lost or Let go instead."
 BULK_PAID = "Paid is recorded one item at a time, with the amount the payer paid: open each item and press Paid there."
 # A line the payer paid after the item was listed: its Paid carries that payment, never $0 (and never Lost or Let go)
-PAID_LATER = "The payer paid {amount} for this on {day} (the remittance on file): type that amount. It counts as recovered."
+PAID_LATER = "The payer paid {amount} for this on {day} (the remittance on file): type that amount as what was paid."
 # Items closed as Paid with $0.00 recovered, by their work (remitwatch.states: the appeal_block and the rule the run stored):
 # a payment the 835 made that EMA never posted ('post', REMIT_NOT_POSTED, rule post_payment: "Mark posted in EMA", whoever
 # started it), a credit that is only a takeback EMA never posted ('credit', rule credit_unposted_takeback), and a line the

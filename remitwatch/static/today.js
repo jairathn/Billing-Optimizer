@@ -579,7 +579,7 @@ const MORE_PAGES = [
   ['explorer','Who & what','Count any finding by payer, clinician, code, plan or month.'],
   ['payers','Payers & rates','Findings and dollars by payer and by clinician.'],
   ['alerts','Alerts','Payers behaving differently from their own past, new and acknowledged.'],
-  ['progress','Progress','What came back after a fix or appeal, and what is being worked.', 'mid-only'],
+  ['progress','Progress','What came back on listed items, worked or not, and what is being worked.', 'mid-only'],
   ['data','Data','Whether the numbers can be trusted, and who fixes what.', 'mid-only'],
   ['policy','Write-off policy','Denials written off in EMA, by payer, code and reason: pursue or accept each pattern.'],
   ['providers','Providers','What each clinician is doing, behind the owner\'s password where one is set.', 'mid-only'],

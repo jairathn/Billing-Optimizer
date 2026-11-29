@@ -554,7 +554,8 @@ def test_a_server_page_answers_the_return_on_costs_month_list_with_figures_store
 def test_a_serverless_run_works_out_the_results_figures_the_pages_read(tmp_path, monkeypatch):
     """rv2-11. results.py said "The daily run calls refresh() on the full store (both hosts)", and the serverless page only
     reads what the run stored, but neither cycle called results.refresh: on the serverless host a full run left no
-    figures, so Recovered through RemitWatch, the return and every Results list stayed empty there."""
+    figures, so Recovered through RemitWatch, the return and every Results list stayed empty there. The chain is followed
+    to its last run: a run that analyses leaves the figures to it (review rv3-hosts-1)."""
     import datetime as dt
 
     from remitwatch import cloud, ema_reports as er
@@ -573,9 +574,10 @@ def test_a_serverless_run_works_out_the_results_figures_the_pages_read(tmp_path,
     outs = []
     for _ in range(8):
         outs.append(cloud.run_cloud_cycle(state, client, budget_s=600, email=False, log=lambda *a: None))
-        if not outs[-1].get("more"):
+        if not (outs[-1].get("more") or outs[-1].get("tidy")):
             break
     assert any("detect" in o for o in outs), outs
+    assert any("results" in o and "detect" not in o for o in outs), outs
     store, existed = cloud.load_raw(state)
     try:
         assert existed and store.conn.execute("SELECT COUNT(*) FROM detection_runs").fetchone()[0] >= 1

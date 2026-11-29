@@ -904,11 +904,11 @@ def test_held_and_batch_notes_say_a_person_picks_or_attaches_the_note(note_steps
 
 def test_a_claim_ema_shows_partly_paid_names_the_codes_not_paid_in_its_panel(note_steps):
     """A whole-claim item that EMA shows paid for some codes only stays open (detect.py). Its panel, where the status
-    buttons are, names the codes paid and the codes not paid, and says to mark it recovered only if the rest was paid too:
-    "this line paid" would send the biller to mark the whole claim recovered. One line EMA shows paid keeps its words."""
+    buttons are, names the codes paid and the codes not paid, and says to mark it Paid only if the rest was paid too:
+    "this line paid" would send the biller to mark the whole claim Paid. One line EMA shows paid keeps its words."""
     got = note_steps["EMA shows part of a claim paid"]["got"]
     assert got["part"] == ("EMA shows part of this claim paid. Insurance paid 99214 ($117.60 on 2026-11-02, Encounter & Charge Lines.xlsx) "
-                           "but not 11102, 11103. The item stays open until every code is paid. Check EMA, and mark it recovered only if "
+                           "but not 11102, 11103. The item stays open until every code is paid. Check EMA, and mark it Paid only if "
                            "the rest was paid too.")
     assert got["line"].startswith("EMA shows this line paid. $117.60 from insurance (Encounter & Charge Lines.xlsx), but no remittance")
 
