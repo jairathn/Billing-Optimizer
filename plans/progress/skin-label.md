@@ -101,3 +101,17 @@ the phone copy and the last cell, the words by work, and the tag on Results, the
 panel (23 checks). tests/test_features.py's names-hidden test allows the label's word keys (codes and yes or no).
 Breaks: the reviewer's checks and the new tests fail at 08fbd5b; 13 targeted breaks (`$S/tk/units/skin-label-fix/breaks.py`)
 each fail their test and restore exactly.
+
+Numbers for the review round (at 439eb02, the same code as the tip below):
+- python3 (3.13): tests/test_skin_label.py 104 passed. The touched files (test_api_review, test_claims, test_ema_pages,
+  test_ema_pages2, test_ema_wiring, test_hooks, test_last_day, test_last_window, test_practice_day, test_repair,
+  test_workable, test_features, test_skin_subs, test_results, test_desk): 997 passed, 1 skipped. The page tests that load the
+  changed pages in a browser (test_panel, test_shell, test_hotfix2_pages, test_hook_review, test_ask_page, test_routes):
+  128 passed. test_docs with the private words and test_style: 53 passed (no new style attribute).
+- Python 3.11.1 with SQLite 3.40.0, the touched files (test_skin_label, test_skin_subs, test_features, test_style, test_desk,
+  test_ema_pages, test_results): 537 passed, 1 failed and 65 errors, each of the 66 the missing Connection.serialize of
+  that build (every [compact] case and the store image test), the allowed failure there.
+- Node: calc_model_check 0 false, lab_review_check 143 true 0 false; skin_label_check (23 checks), skin_late_row_check,
+  skin_pages_check, one_payer_row_check exit 0; skin_label_layout (a browser) exit 0.
+- Not run in this unit: the newest-libraries venv and Python 3.12 with SQLite 3.45, and the full suite (the orchestrator's,
+  on the final tip).
