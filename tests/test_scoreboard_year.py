@@ -815,7 +815,7 @@ def test_results_shows_one_lost_to_deadlines_and_one_given_up(store):
     sb = results.scoreboard(store.conn, TODAY)
     assert (sb["lost_cents"], sb["counts"]["lost"]) == (sb["since"]["lost_cents"], sb["since"]["lost_n"]) == (9000, 1)
     assert (sb["given_up_cents"], sb["counts"]["given_up"]) == (sb["since"]["given_up_cents"], sb["since"]["given_up_n"]) == (2500, 1)
-    assert sb["keys"] == {"lost": "lost:since", "given_up": "given_up:since"} and sb["given_up_source"] == "results"
+    assert sb["keys"] == {"recovered": "returned:a", "lost": "lost:since", "given_up": "given_up:since"} and sb["given_up_source"] == "results"
     assert sb["given_up_check"]["cents"] == 6500
     assert sb["basis"]["lost"].startswith("Since Jan 1, 2026.") and sb["basis"]["given_up"].startswith("Since Jan 1, 2026.")
     # the weekly email names each figure once: the year's lines, never the registry's beside them

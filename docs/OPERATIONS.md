@@ -306,15 +306,19 @@ report. What each column counts, and where it comes from:
   newest note never erases an earlier day. Work already on the first EMA report has no date of its own and is not counted.
   It is an undercount: EMA's A/R keeps only the newest note of a line, so work done between two pulls can be missed. Read
   it as the least that was done, never more.
-- **Money back** (dollars). Money paid on denied or short-paid lines: what came after RemitWatch flagged the item (the
-  money returned at the top of Results; "after flag" in each week and "of it after RemitWatch flagged it" on the Since
+- **Money back** (dollars). Money paid on denied or short-paid lines: what came after RemitWatch flagged the item ("after
+  flag" in each week and "of it after RemitWatch flagged it" on the Since
   line), and the payment that closed an item that the money after the flag does not hold: one paid before RemitWatch
   flagged the item, or paid before the flag and posted in EMA after it (the item's recovered amount and date). A payment
   the money after the flag counted within 45 days of the closure's date, on the same item or on another item of the same
   line, is that same payment (EMA's posting day and the 835's own date can fall on two sides of the flag): a payment
   counts in one week only, and never twice. A person's Paid dated after the flag is counted by the money after the flag's
-  own rule. The money returned and the return on RemitWatch keep their own rule: they never count money paid before
-  RemitWatch flagged an item.
+  own rule. Money back is what came back, worked or not. **Recovered** (the tile at the top of Results, Today's Recovered,
+  the return on cost and the weekly email) is only the part paid after someone worked the item in RemitWatch: a fax, an
+  appeal or claim marked Sent, a call or portal check logged, a payment marked posted, a bill to the patient or a second
+  payer, inside the payer's usual answer time. Money that came back after the flag with nobody working the item in
+  RemitWatch is never counted as RemitWatch's (the owner's decision of November 29, 2026: "RemitWatch hasn't saved us any
+  money because nothing has been worked on the platform yet"). Neither counts money paid before RemitWatch flagged an item.
 - **Lost to deadlines** (dollars, items). Items whose last window to appeal or correct closed with money still owed and
   no person's decision made before it closed, in the week that last window closed (the latest of the item's own date,
   the payer's own limit and the last window it stays open under), each line once: denied and short-paid lines, payment

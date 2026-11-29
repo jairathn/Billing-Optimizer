@@ -99,7 +99,8 @@ def test_the_pages_say_recovered_through_remitwatch_from_the_worked_money():
     page = open(os.path.join(STATIC, "results.js"), encoding="utf-8").read()
     today = open(os.path.join(STATIC, "today.js"), encoding="utf-8").read()
     money = page[page.index("function rsMoneyHtml"):page.index("function", page.index("function rsMoneyHtml") + 10)]
-    assert "Recovered through RemitWatch" in money and "rsBig(m.a_cents)" in money
+    # the big number at the top of the panel is the worked money (the three groups below it are a breakdown)
+    assert "Recovered through RemitWatch" in money and '<span class="rs-big">${rsBig(m.a_cents)}</span>' in money
     assert "Money returned on claims RemitWatch flagged or worked" not in page
     assert "may have come back anyway: similar items" not in money
     assert re.search(r"recovered through RemitWatch for \$\{rsBig\(r\.cost_cents\)\}", page)

@@ -47,7 +47,9 @@ def test_results_tiles_lost_to_deadlines_and_given_up_are_the_scoreboards_since_
     s = sb["since"]
     assert (sb["lost_cents"], sb["counts"]["lost"]) == (s["lost_cents"], s["lost_n"])
     assert (sb["given_up_cents"], sb["counts"]["given_up"]) == (s["given_up_cents"], s["given_up_n"])
-    assert sb["keys"] == {"lost": s["keys"]["lost"], "given_up": s["keys"]["given_up"]} == {"lost": "lost:since", "given_up": "given_up:since"}
+    assert {k: sb["keys"][k] for k in ("lost", "given_up")} == {"lost": s["keys"]["lost"], "given_up": s["keys"]["given_up"]} \
+        == {"lost": "lost:since", "given_up": "given_up:since"}
+    assert sb["keys"]["recovered"] == "returned:a"        # Recovered opens the money after work in RemitWatch (29 Nov 2026)
     for col in ("lost", "given_up"):
         got = site.c.get("/api/results/list", params={"key": sb["keys"][col], "per": 500}).json()
         assert got["total"] == sb["counts"][col] and sum(r["cents"] for r in got["items"]) == sb[f"{col}_cents"], col
