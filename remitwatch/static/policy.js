@@ -43,13 +43,14 @@ function polTotalsHtml(t, pats){
     + (c7.patterns ? ` · ${esc(pl(c7.patterns, 'reason'))} EMA posts as contractual, ${money(c7.written_off_cents)} written off that way (in no total)` : '');
 }
 
-// the owner's skin substitute policy (28 Nov 2026): on until the owner turns it off. The switch is the owner's alone (the
+// the owner's skin substitute policy (28 Nov 2026): off until the owner turns it on (the owner's newer decision of 29 Nov 2026:
+// skin substitutes are worked inside their windows, each with a Skin substitute label). The switch is the owner's alone (the
 // owner's password, as the Providers tab asks it; with none set on the site, nobody can switch it); every change is kept with
 // who and when, and the next analysis applies it (on a serverless host, when someone presses Run the analysis now)
 function polSkinHtml(sk){
   if(!sk) return '';
   const it = sk.items || {}, last = (sk.history || []).slice(-3).reverse();
-  const said = sk.default ? "On since this release: the owner's decision of Nov 28, 2026."
+  const said = sk.default ? "Off: the owner's decision of Nov 29, 2026. It has never been turned on."
     : last.map(h => `${h.on ? 'Turned on' : 'Turned off'} by ${esc(h.by || 'someone')} on ${esc(longDate(practiceDate(h.at)))}`).join('; ') + '.';
   // turned off and not analysed since (pending): the items it holds whose windows are open go back to Work now at the next
   // analysis; only the others, whose windows closed while it was on, stay let go by it. One link opens the policy's list
@@ -57,8 +58,13 @@ function polSkinHtml(sk){
   const goneCents = Math.max(0, (it.cents || 0) - (back ? (it.recoverable_cents || 0) : 0));
   const link = (n, cents) => `<a href="#" id="polSkinList">${esc(pl(n, 'item'))}, ${money(cents)} (est.)</a>`;
   const plain = (n, cents) => `${esc(pl(n, 'item'))}, ${money(cents)} (est.)`;
+  // never turned on (the owner's decision of 29 Nov 2026): what the billers see, and what turning it on would do
+  const never = sk.default && !sk.on ? " Every item that involves a skin substitute carries a Skin substitute label, so a biller "
+    + "sees the special case and chooses whether to work it. Turning the policy on (the owner's password) sets aside the skin "
+    + "substitute items nobody has worked as Not pursued at the next analysis: off Work now and Today's plan, counted apart as "
+    + "let go by the owner's policy, never as given up." : '';
   const now = sk.on ? (it.n ? `${link(it.n, it.cents)} ${it.n === 1 ? 'is' : 'are'} set aside, ${money(it.recoverable_cents)} of it still inside a window.` : 'No open item is set aside now.')
-    : 'Off: skin substitute items are worked like any other.'
+    : 'Off: skin substitute items are worked like any other, in Work now while inside their windows, with their label.' + never
       + (back ? ` The next analysis puts ${link(back, it.recoverable_cents || 0)} back in Work now.` : '')
       + (gone ? ` ${back ? plain(gone, goneCents) : link(gone, goneCents)} whose windows closed while it was on ${gone === 1 ? 'stays' : 'stay'} let go by it.` : '');
   const press = state.meta && state.meta.mode === 'serverless' ? ' Press Run the analysis now on the Data tab to apply it.' : '';
@@ -68,7 +74,7 @@ function polSkinHtml(sk){
   return `<div class="panel" id="polSkin"><div class="panel-head"><h2>Skin substitutes: ${sk.on ? 'not pursued' : 'pursued'}</h2></div>
     <div>${now}${sk.pending ? ' The next analysis applies the change.' + press : ''}</div>
     <div class="small muted mt-1">${esc(sk.scope || '')} ${said}</div>
-    <div class="mt-2"><button class="ghost" id="polSkinSwitch"${sk.owner_set === false ? ' disabled' : ''}>${sk.on ? 'Turn it off' : 'Turn it on again'}</button> <span class="small muted">${esc(who)}</span></div>
+    <div class="mt-2"><button class="ghost" id="polSkinSwitch"${sk.owner_set === false ? ' disabled' : ''}>${sk.on ? 'Turn it off' : (sk.history || []).length ? 'Turn it on again' : 'Turn it on'}</button> <span class="small muted">${esc(who)}</span></div>
     <div class="small mt-1" id="polSkinAsk"></div>
     <div class="todo-err sev-high small" id="polSkinErr" role="alert"></div></div>`;
 }
@@ -105,7 +111,8 @@ function polBindSkin(v, sk){
   if(!b || !sk) return;
   b.onclick = async () => {
     const on = !sk.on;
-    const ok = typeof RWShell === 'undefined' || await RWShell.ask(b, on ? 'Turn the skin substitute policy on again? Its items leave Work now at the next analysis.'
+    const again = (sk.history || []).length ? ' again' : '';
+    const ok = typeof RWShell === 'undefined' || await RWShell.ask(b, on ? `Turn the skin substitute policy on${again}? The skin substitute items nobody has worked leave Work now at the next analysis.`
       : 'Turn the skin substitute policy off? Its items go back to their ordinary rules, and to Work now, at the next analysis.', {yes: on ? 'Turn it on' : 'Turn it off'});
     if(!ok) return;
     b.disabled = true; err.textContent = '';

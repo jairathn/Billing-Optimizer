@@ -57,14 +57,7 @@ async function openClaim(id, backTo){
   const itemsOnLine = {};
   c.findings.forEach(f => (f.line_key ? [f.line_key] : (f.line_keys||[])).forEach(k => { (itemsOnLine[k] = itemsOnLine[k] || []).push(f); }));
   const open = c.findings.filter(f => ['open','in_progress'].includes(f.status) && !f.stale).length;
-  const due = f => f.via === 'pattern' ? f.claim_deadline : f.appeal_deadline;
-  const itemRow = f => { const d0 = due(f), ct = closesText(d0), live = ['open','in_progress'].includes(f.status);
-    const where = f.via === 'takeback' ? `taken back ${f.remit_date ? longDate(f.remit_date) : ''}${f.remit_payer ? ' by '+f.remit_payer : ''}`
-      : f.via === 'pattern' ? `this claim's ${pl((f.line_keys||[]).length, 'line')} in the payer's routine lower rate`
-      : `${f.remit_date ? 'on the remittance of '+longDate(f.remit_date) : ''}${f.remit_payer ? ' from '+f.remit_payer : ''}`;
-    return `<tr class="row ${f.finding_id===backTo?'picked':''}" tabindex="0" data-fid="${esc(f.finding_id)}"><td>${esc(labelOf(b, f.signal).label || f.signal)}<div class="small muted">${esc([f.procedure_code, where].filter(Boolean).join(' · '))}${f.stale?' · no longer found by the current rules':''}</div></td>
-      <td class="day">${live && d0 ? `<span class="${ct.cls}">${esc(ct.text)}</span>` : (d0 ? `<span class="muted">${esc(longDate(d0))}</span>` : '<span class="muted">no date</span>')}</td>
-      <td><span class="st st-${esc(f.status)}">${esc(STATUS_WORDS[f.status]||f.status)}</span>${f.work_state && typeof XP_STATE !== 'undefined' && XP_STATE[f.work_state] ? ` <span class="xs ${XP_STATE[f.work_state][1]}">${XP_STATE[f.work_state][0]}</span>` : ''}</td><td class="num">${(f.via==='pattern'?f.claim_cents:f.shortfall_cents) ? money2(f.via==='pattern'?f.claim_cents:f.shortfall_cents) : '–'}</td></tr>`; };
+  const itemRow = f => claimItemHtml(b, f, backTo);
   const remitHtml = (r, i) => `<details class="dfold" ${i===c.remits.length-1?'open':''}><summary>${esc(longDate(r.payment_date))} · ${esc(r.payer_name||'')} · <b>${esc(r.status_words)}</b> · charged ${money2(r.charge_cents)} · paid ${money2(r.paid_cents)} · ${esc(r.patient_control_number)}</summary>
       <div class="small muted cl-facts">${claimFacts(r)}</div>
       <div class="small muted cl-ids">Payer claim number ${esc(r.payer_claim_control_number||'–')} · ${esc(r.payment_method||'')} ${r.trace_number?'trace '+esc(r.trace_number):''} · patient owes ${money2(r.patient_responsibility_cents)}${r.rendering_provider_npi?' · NPI '+esc(r.rendering_provider_npi):''} · file ${esc(r.source_name||'')}</div>
@@ -102,6 +95,19 @@ async function openClaim(id, backTo){
 }
 // the line under the claim's title: who it is about, how many remittances, its submissions. A bill no payer has answered
 // can have a member ID from EMA's rows and no name (names shown): each part is left out when it is blank
+// one item found on the bill: what happened, its code with the Skin substitute label where it involves one (features.js
+// skinTagHtml), where it was found, its date, status and state, its amount
+function claimItemHtml(b, f, backTo){
+  const d0 = f.via === 'pattern' ? f.claim_deadline : f.appeal_deadline, ct = closesText(d0), live = ['open','in_progress'].includes(f.status);
+  const where = f.via === 'takeback' ? `taken back ${f.remit_date ? longDate(f.remit_date) : ''}${f.remit_payer ? ' by '+f.remit_payer : ''}`
+    : f.via === 'pattern' ? `this claim's ${pl((f.line_keys||[]).length, 'line')} in the payer's routine lower rate`
+    : `${f.remit_date ? 'on the remittance of '+longDate(f.remit_date) : ''}${f.remit_payer ? ' from '+f.remit_payer : ''}`;
+  const skin = typeof skinTagHtml === 'function' ? skinTagHtml(f) : '';
+  const code = [f.procedure_code ? esc(f.procedure_code) : '', skin].filter(Boolean).join(' ');
+  return `<tr class="row ${f.finding_id===backTo?'picked':''}" tabindex="0" data-fid="${esc(f.finding_id)}"><td>${esc(labelOf(b, f.signal).label || f.signal)}<div class="small muted">${[code, where ? esc(where) : ''].filter(Boolean).join(' · ')}${f.stale?' · no longer found by the current rules':''}</div></td>
+      <td class="day">${live && d0 ? `<span class="${ct.cls}">${esc(ct.text)}</span>` : (d0 ? `<span class="muted">${esc(longDate(d0))}</span>` : '<span class="muted">no date</span>')}</td>
+      <td><span class="st st-${esc(f.status)}">${esc(STATUS_WORDS[f.status]||f.status)}</span>${f.work_state && typeof XP_STATE !== 'undefined' && XP_STATE[f.work_state] ? ` <span class="xs ${XP_STATE[f.work_state][1]}">${XP_STATE[f.work_state][0]}</span>` : ''}</td><td class="num">${(f.via==='pattern'?f.claim_cents:f.shortfall_cents) ? money2(f.via==='pattern'?f.claim_cents:f.shortfall_cents) : '–'}</td></tr>`;
+}
 function claimSub(c){
   return [esc(c.patient||''), c.member_id ? 'member ID ' + esc(c.member_id) : '', pl((c.remits||[]).length, 'remittance'),
     (c.claim_ids||[]).length > 1 ? 'submissions ' + c.claim_ids.map(esc).join(', ') : ''].filter(Boolean).join(' · ');

@@ -650,7 +650,9 @@ FINDING_COLS = ("finding_id, signal, category, severity, actionable, title, pati
                 "expected_value_cents, recovery_rate, recovery_basis, "
                 # the rule that decided its state, the owner's policy that covers its money (the skin substitute policy), and the
                 # later window an item past its own deadline is open under: its last day and kind (the row's Due column)
-                "state_rule, owner_policy, late_until, late_kind")
+                "state_rule, owner_policy, late_until, late_kind, "
+                # the Skin substitute label (the owner's decision of 29 Nov 2026): product, application or none (_with_skin)
+                "skin_kind")
 
 
 def _day(offset: int) -> str:
@@ -736,6 +738,49 @@ def _finding_cols() -> str:
         for name, expr in zip(("work_state", "follow_up_on", "state_basis"), _state_cols(have)):
             cols[at[name]] = expr
     return ", ".join(cols)
+
+
+def _with_skin(items: list[dict]) -> list[dict]:
+    """The Skin substitute label on each item (the owner's decision of 29 Nov 2026): 'product', 'application' or None. The
+    kind the newest analysis stored (findings.skin_kind, '' for none); a row saved before that column (NULL, or no column
+    at all) is labeled from its own codes by the same rule (states.skin_kind), its evidence read for an item with no line
+    of its own, so the label shows on the first page after the deploy, on both hosts. A label only: nothing is counted
+    or ranked by it."""
+    from .states import skin_kind
+    todo = [r for r in items if isinstance(r, dict) and r.get("skin_kind") is None]
+    need = sorted({r["finding_id"] for r in todo if not r.get("line_key") and "evidence" not in r and r.get("finding_id")})
+    ev: dict = {}
+    for i in range(0, len(need), 500):
+        part = need[i:i + 500]
+        ev.update({x["finding_id"]: x["evidence"] for x in rows(
+            f"SELECT finding_id, evidence FROM findings WHERE finding_id IN ({','.join('?' * len(part))})", tuple(part))})
+    for r in items:
+        if not isinstance(r, dict):
+            continue
+        if r.get("skin_kind") is None:
+            r["skin_kind"] = skin_kind(dict(r, evidence=r.get("evidence", ev.get(r.get("finding_id")))))
+        r["skin_kind"] = r["skin_kind"] or None
+    return items
+
+
+def _label_skin(items: list[dict]) -> list[dict]:
+    """The Skin substitute label on items a page lists with a few of their columns (Find a claim's items on a bill): each
+    item's own row read by its id, labeled by _with_skin's rule."""
+    ids = sorted({f["finding_id"] for f in items if isinstance(f, dict) and f.get("finding_id")})
+    if not ids:
+        return items
+    have = _columns()
+    cols = ", ".join(c if c in have else f"NULL AS {c}" for c in ("finding_id", "line_key", "billed_code", "original_procedure_code",
+                                                                     "procedure_code", "service_date", "evidence", "skin_kind"))
+    got: dict = {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        got.update({r["finding_id"]: r for r in rows(f"SELECT {cols} FROM findings WHERE finding_id IN ({','.join('?' * len(part))})", tuple(part))})
+    _with_skin(list(got.values()))
+    for f in items:
+        if isinstance(f, dict):
+            f["skin_kind"] = (got.get(f.get("finding_id")) or {}).get("skin_kind")
+    return items
 
 
 def _value_sql(cols: set[str] | None = None) -> str:
@@ -1250,8 +1295,8 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
         order = f"(COALESCE(signal,'') IN {PATTERN_SQL}), " + order
     order_params = (due_params * 2 + [_day(0)] + due_params) if by_due in order else []
     total = one(f"SELECT COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings{w}", tuple(params))
-    data = _with_patient(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY {order} NULLS LAST LIMIT ? OFFSET ?",
-                              tuple(params) + tuple(order_params) + (limit, offset)))
+    data = _with_skin(_with_patient(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY {order} NULLS LAST LIMIT ? OFFSET ?",
+                                         tuple(params) + tuple(order_params) + (limit, offset))))
     _with_worked_by(data)               # "Sent by <name>": who set each status, where a person did (ui-words)
     for r in data:
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
@@ -1267,6 +1312,9 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
                   f"COALESCE(signal,'') IN {PATTERN_SQL}", tuple(params))
         out["owner_work"] = {"n": got["n"] or 0, "cents": got["cents"] or 0}
     return out
+
+
+SKIN_CSV_COLUMN = "Skin substitute"         # the Skin substitute label's column in both exports: product, application or blank
 
 
 def _csv_cell(v: Any) -> Any:
@@ -1292,9 +1340,12 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
                          source=source)
-    data = rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params))
+    data = _with_skin(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
     if view == "worklist":
         return _worklist_csv(data, deadline, w, params)
+    for r in data:
+        # the label in words a spreadsheet reader keeps: product, application or blank (never a column name of the store)
+        r[SKIN_CSV_COLUMN] = r.pop("skin_kind", None) or ""
     # a routine-rate finding is about many claims: list them, each with its own filing deadline
     pattern = {r["finding_id"]: r["evidence"] for r in rows(f"SELECT finding_id, evidence FROM findings WHERE signal IN {PATTERN_SQL}")} \
         if any(r.get("signal") in ("SECOND_RATE", "OLD_FEE_SCHEDULE") for r in data) else {}
@@ -1340,7 +1391,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
         _with_patient(data)
     data.sort(key=lambda r: ((each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")) is None,
                              each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline") or "", -(r.get("shortfall_cents") or 0)))
-    cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", "Date of service", "Claim ID"] \
+    cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", SKIN_CSV_COLUMN, "Date of service", "Claim ID"] \
         + (["Patient", "Member ID"] if SHOW_PHI else []) + ["Amount ($)", "Status", "Payer's reason", "Filing window"]
 
     def chunks():
@@ -1352,7 +1403,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
             row = [due or r.get("appeal_deadline") or "", kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc")), ""), label,
-                   next_step(r) or nxt, r.get("payer_group"), code, r.get("service_date"), r.get("patient_control_number")] \
+                   next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
                    " ".join(x for x in (r.get("carc"), r.get("carc_text") if "carc_text" in r else None, r.get("rarc")) if x), r.get("deadline_basis")]
@@ -1446,6 +1497,7 @@ def finding_detail(finding_id: str, _: str = "ok"):
     if not f:
         _not_found(finding_id)
     f["evidence"] = json.loads(f["evidence"]) if f.get("evidence") else {}
+    _with_skin([f])                 # the Skin substitute label (a row saved before its column is labeled by the same rule)
     from .appeals import next_step
     f["next_step"] = next_step(f)
     out: dict[str, Any] = {"finding": f}
@@ -1533,6 +1585,8 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
         got = api_ops.archived_finding(finding_id) if exc.status_code == 404 and re.fullmatch(r"[0-9a-f]{8,64}", finding_id) else None
         if got is None:
             raise
+        if isinstance(got.get("finding"), dict):
+            _with_skin([got["finding"]])        # an archived item keeps its Skin substitute label (its own codes)
         return got
     f = out["finding"]
     anchor = _run_anchor()
@@ -2515,6 +2569,7 @@ def _claim_view(bill: str) -> dict | None:
     # the claim's story (every remittance and EMA posting on its lines, the balance) and EMA's block for the whole bill
     newest = (pcns or ema_ids or [bill])[-1]
     told = _explained({"patient_control_number": newest}, claim_key=newest, bill=bill)
+    _label_skin(findings + takebacks + patterns)
     return dict(who, bill=bill, claim_ids=ids, answered=pcns, remits=remits, findings=findings + takebacks + patterns, taken_back=plb, ema=ema,
                 story=told.get("claim_story"), ema_block=told.get("ema_block"),
                 **({"story_error": told["explain_error"]} if told.get("explain_error") else {}))

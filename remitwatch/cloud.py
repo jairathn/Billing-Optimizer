@@ -60,7 +60,8 @@ SERVING_BUILD = "13"                # bump when SERVING_TABLES changes: a copy m
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
                                     # self-check's lists and the archive's index; 11: what the payers' recoupments took from
                                     # each payment, ledger_taken; 12: the 837 sends of the items' bills; 13: the findings'
-                                    # owner_policy, late_until and late_kind: the skin substitute policy and the late window)
+                                    # owner_policy, late_until, late_kind and skin_kind: the skin substitute policy, the late
+                                    # window and the Skin substitute label, one release)
 MARKS = "notified.json"             # which alerts have been mailed, and when the last report went out
 PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                     # fingerprint), so a second press before the run has taken its lock starts nothing

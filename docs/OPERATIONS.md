@@ -230,10 +230,25 @@ changes.
 
 When a payer is known never to pay something (a visit with modifier 57 at some payers), open one such item and click "Hide ... for (payer)", or pick the reason and the payer on a list and click "Hide ... for (payer)". Its open items go to Let go with the note typed, and so do new ones after each analysis. An item someone has started, sent or reopened stays as they left it. "Hidden" beside the list's count lists the rules, each with the number of items the rule itself let go (what "Show again" brings back; items a person let go by hand are not counted). "Show again" brings back what a rule hid. A rule removed this way is kept, with the day it was removed, so applying the journal again later changes nothing. Claims the payer never answered, and claims rejected before reaching it, are never hidden this way (`actions.NEVER_HIDDEN`).
 
-### Skin substitutes (the owner's policy of Nov 28, 2026)
+### Skin substitutes (the label, and the owner's policy)
 
-The owner decided that skin substitutes are not pursued: "We aren't going to get those back." The rules apply it at every
-analysis. An item is set aside when its money is a skin substitute product's (HCPCS Q4100 to Q4999 or A2000 to A2999; never
+Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: on the Work row (and the
+phone card), in the item's panel, on the items Find a claim lists, and in the Work export (a "Skin substitute" column:
+product, application or blank). "Product" means the item's own code is a skin substitute product (HCPCS Q4100 to Q4999 or
+A2000 to A2999; never Q40xx casting supplies or C9xxx codes). "Application" ("Skin sub application" on the row) means its own
+code is an application code (15271 to 15278), with or without a product on the bill. An item with no line of its own (a
+whole-claim item, a routine-rate review, a repricing request) carries it when any code it stands for is one. The label is
+only a label: a skin substitute item is ordinary work, in Work now while inside its windows, counted and ranked like any
+other. It tells the biller the item is a special case: check it before working it, and let it go (with a reason) if it is
+not worth chasing. The biller chooses.
+
+Since Nov 29, 2026 the owner's policy below is off unless the owner turns it on (the owner's decision: "Skin subs should be
+able to be worked if they are within the claim window, but they should have a label attached"). Off, nothing is set aside:
+no group on the Work page, no line on Today, no figure in Results or the weekly report. The Write-off policy page says it is
+off and what turning it on does. Turned on, it works as below.
+
+The owner's policy of Nov 28, 2026, when turned on: skin substitutes are not pursued ("We aren't going to get those back").
+The rules apply it at every analysis. An item is set aside when its money is a skin substitute product's (HCPCS Q4100 to Q4999 or A2000 to A2999; never
 Q40xx casting supplies or C9xxx codes), or an application code's (15271 to 15278) on a bill that carries a product on the
 same day, and its work is getting money back: a denial, a short payment, a rate pattern on products only. These stay where
 they are: a credit, a refund, a takeback, a payment to post, a denial the patient already paid (appeal it or refund the
@@ -246,11 +261,11 @@ pursued", with the count and dollars; a click lists them. Each item's panel says
 claim and the item's own link still open it. Today shows the total in one line, and Results and the weekly email count it as
 let go by the owner's policy, by payer and reason, with what is still inside a window, never as given up without a decision
 or lost to deadlines. A skin substitute write-off EMA made on a day the policy was in force counts under the policy too, on
-any item, and stays so if the policy is turned off later; one made before Nov 28, 2026 or while the policy was off stays in
-its week as given up, so past weeks never change. Every change an analysis makes to an item is in its "Why did this change?".
+any item, and stays so if the policy is turned off later; one made before the owner turned it on, or while it was off, stays
+in its week as given up, so past weeks never change. Every change an analysis makes to an item is in its "Why did this change?".
 
-The switch is the owner's alone: on the Write-off policy page, "Turn it off" (or "Turn it on again") asks for the owner's
-password (`REMITWATCH_OWNER_PASSWORD`; with none set, nobody can switch it and the page says so), and keeps who and when
+The switch is the owner's alone: on the Write-off policy page, "Turn it on" (later "Turn it off" or "Turn it on again") asks
+for the owner's password (`REMITWATCH_OWNER_PASSWORD`; with none set, nobody can switch it and the page says so), and keeps who and when
 with each change. The next analysis applies it (on Vercel, press "Run the analysis now" on the Data tab): turned off, the
 items go back to their ordinary rules. An item whose last window closed while the policy held it stays let go by the
 policy, even after it is turned off: the owner let it go, so it never counts as lost to a deadline. To work one item

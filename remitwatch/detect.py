@@ -296,6 +296,10 @@ EXTRA_FINDING_COLS = {
     # later window an item past its own deadline is still open under (states.py res["late_window"]): its last day and what
     # it is for ('appeal', 'corrected', 'reopening', 'first_filing'), which the Work row's Due column shows
     "owner_policy": "TEXT", "late_until": "TEXT", "late_kind": "TEXT",
+    # the Skin substitute label (the owner's decision of 29 Nov 2026, states.skin_kind): 'product', 'application', or ''
+    # for an item that involves none (NULL: a row saved before this column, which the API labels by the same rule). A
+    # label only: no state, count, figure or ranking reads it, and the decision log does not track it (runlog.TRACKED)
+    "skin_kind": "TEXT",
 }
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
 AUTO_NOTE_PREFIX = "Paid on a later remittance"
@@ -12052,6 +12056,8 @@ class Detector:
                 self.ema_counts["state_person_reopened"] += 1
         got = self._ema_step("states", states.states_of, self.conn, items, outcomes=outcomes, today=self.today) or {}
         for r in items:
+            # every item's Skin substitute label, whatever its category and state (a label only: nothing below reads it)
+            r["skin_kind"] = states.skin_kind(r) or ""
             st = got.get(r["finding_id"])
             if not st:
                 continue

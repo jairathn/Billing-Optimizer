@@ -136,15 +136,19 @@ PATIENT_PERSON_RULES = frozenset({"billed_patient", "patient_unpaid", "patient_p
 # owner-approved policy decided by rules alone (_skin_policy): an item whose money is a skin substitute's (skin_scope) and
 # whose work is getting money back from a payer or the patient, that no person decided and that is neither done, accepted
 # nor expired, is accepted with SKIN_RULE: out of Work now, Today's plan and the money ranking, listed on its own. The record
-# (meta SKIN_KEY) is the owner's switch on the Write-off policy page, every change with who and when; with none saved the
-# policy is on, as the owner decided it (skin_policy). An item the policy covers whose write-off in EMA was made on a day
-# the policy was in force carries owner_policy (SKIN_POLICY), whatever its state and whatever the switch says later: that
-# write-off is the policy's, never given up without a decision (results, selfcheck); one made before the owner decided, or
-# while the policy was off, stays where it was counted then (past weeks do not change)
+# (meta SKIN_KEY) is the owner's switch on the Write-off policy page, every change with who and when. The owner's newer
+# decision of 29 Nov 2026 ("Skin subs should be able to be worked if they are within the claim window, but they should
+# have a label"): with no switch saved the policy is off (skin_policy), skin substitute items are ordinary work inside their
+# windows, and every item that involves one carries a label (skin_kind), a label only. The owner's switch still turns the
+# policy on, and then it works as built. An item the policy covers whose write-off in EMA was made on a day the policy was
+# in force carries owner_policy (SKIN_POLICY), whatever its state and whatever the switch says later: that write-off is
+# the policy's, never given up without a decision (results, selfcheck); one made before the owner turned it on, or while
+# it was off, stays where it was counted then (past weeks do not change)
 SKIN_KEY = "policy:skin_substitutes"
 SKIN_RULE = "skin_substitute_policy"
 SKIN_POLICY = "skin_substitute"
 SKIN_DECIDED = "2026-11-28"
+SKIN_OFF_DECIDED = "2026-11-29"     # the owner's newer decision: off until the owner turns it on, every skin item labeled
 SKIN_BY = "the owner"
 SKIN_BASIS = "Not pursued: the owner's decision for skin substitutes (28 Nov 2026)"
 # the work that is not getting money back: what the practice may owe back or must post in EMA, fees, information, and the
@@ -3088,22 +3092,24 @@ def decide(fx: dict, today: str, conn: sqlite3.Connection | None = None) -> dict
 # ------------------------------------------------------------------------------- the owner's skin substitute policy
 def skin_policy(conn: sqlite3.Connection) -> dict:
     """The owner's skin substitute policy as it stands: {'on', 'by', 'at', 'default', 'history': [{'on', 'by', 'at'}, ...]}
-    (oldest change first). With no record saved it is on, as the owner decided it on 28 Nov 2026 ('default': True)."""
+    (oldest change first). With no record saved it is off, as the owner decided on 29 Nov 2026 ('default': True): skin
+    substitute items are worked like any other, with their label (skin_kind), until the owner turns the policy on."""
     rec = _meta(conn, SKIN_KEY, None)
     if not isinstance(rec, dict) or not isinstance(rec.get("on"), bool):
-        return {"on": True, "by": SKIN_BY, "at": SKIN_DECIDED, "default": True, "history": []}
+        return {"on": False, "by": "", "at": "", "default": True, "history": []}
     hist = [h for h in rec.get("history") or [] if isinstance(h, dict)]
     return {"on": rec["on"], "by": str(rec.get("by") or ""), "at": str(rec.get("at") or ""), "default": False, "history": hist}
 
 
 def skin_on_at(pol: dict, d: Any) -> bool:
     """Whether the owner's skin substitute policy was in force on the practice's day `d`: never before the owner decided it
-    (SKIN_DECIDED), then as the newest switch made on or before that day left it (a switch counts on the practice's own
-    calendar: one made at 10 PM Eastern is that day's), on while no switch was made yet."""
+    (SKIN_DECIDED), and off until the owner switches it on (the owner's decision of 29 Nov 2026), then as the newest switch
+    made on or before that day left it (a switch counts on the practice's own calendar: one made at 10 PM Eastern is that
+    day's)."""
     d = str(d or "")[:10]
     if not d or d < SKIN_DECIDED:
         return False
-    on = True
+    on = False
     for h in sorted((h for h in pol.get("history") or [] if isinstance(h, dict)), key=lambda h: str(h.get("at") or "")):
         if _pday(h.get("at")) <= d:
             on = bool(h.get("on"))
@@ -3122,6 +3128,25 @@ def _pattern_codes(item: dict) -> set[str]:
         if isinstance(row, (list, tuple)) and len(row) >= 6 and isinstance(row[2], str) and row[2].strip():
             out.add(row[2])
     return out
+
+
+SKIN_KINDS = ("product", "application")
+
+
+def skin_kind(item: dict) -> str | None:
+    """The Skin substitute label (the owner's decision of 29 Nov 2026), the one rule every host and page uses: 'product'
+    when the item's own billed code is a skin substitute product (codes.skin_substitute_kind), 'application' when it is an
+    application code (15271 to 15278), with or without a product on the bill; an item with no line of its own (a whole-claim
+    item, a routine-rate review, a repricing request) when any code it stands for is one (_pattern_codes, its services),
+    'product' first. Every category and every state: a label only, it decides nothing (no state, count, figure, ranking or
+    decision reads it). detect stores it as findings.skin_kind ('' for none); the API derives it the same way for a row
+    saved before that column."""
+    from .codes import skin_substitute_kind
+    if item.get("line_key"):
+        own = item.get("billed_code") or item.get("original_procedure_code") or item.get("procedure_code")
+        return skin_substitute_kind(own)
+    found = {skin_substitute_kind(c) for c in _pattern_codes(item) | {str(c) for _s, c in _service_keys(item) if c}}
+    return next((k for k in SKIN_KINDS if k in found), None)
 
 
 def skin_scope(fx: dict) -> dict | None:

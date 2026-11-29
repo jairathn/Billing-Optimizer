@@ -1943,3 +1943,15 @@ tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left
 /* The owner's skin substitute policy (28 Nov 2026): its items are a group of their own beside Work's counts, in a quieter
    tone than the work (they need none). */
 .wk-aside .seg b, .wk-aside .wk-c { color: var(--text-3); }
+
+/* The Skin substitute label (the owner's decision of 29 Nov 2026): a quiet outlined tag beside the item's code, in the second
+   text color on any row or panel (4.5:1 or more on surface, surface-2 and surface-3, light and dark), never a state's fill,
+   never red or amber. Inline, with no border box, so it adds no height to a row and moves nothing. On a phone the second
+   lines are hidden, so a Work card shows it on a third line of its own (the last cell, hidden at every other width). */
+.skin-tag { display: inline; padding: 0 5px; border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap; }
+table.wl td.skin-ph { display: none; }
+@media (max-width: 640px) {
+  table.wl.wk tr.row.has-skin { grid-template-areas: "sel who who num" "sel what payer day" "sel skin skin skin"; }
+  table.wl.wk tr.row.has-skin > td.skin-ph { display: block; grid-area: skin; }
+}

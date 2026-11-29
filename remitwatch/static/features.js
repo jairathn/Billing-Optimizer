@@ -1239,6 +1239,20 @@ function panelFactsHtml(f, x){
   return `<div><dt>At stake</dt><dd class="money">${stake != null ? money2(stake) : 'Not known'}</dd></div>
     <div><dt>${esc(due.label)}</dt><dd${due.now ? ' class="now"' : ''}>${due.day ? esc(longDate(due.day)) + ' ' : ''}<span>${esc(due.words)}</span></dd></div>`;
 }
+// The Skin substitute label (the owner's decision of 29 Nov 2026; the API's skin_kind, states.skin_kind): a quiet outlined tag
+// on every item that involves a skin substitute, beside its code, so a biller sees the special case before working it and
+// chooses whether to. A label only: it changes no state, count, order or color of the row. The words on hover are its
+// accessible name too (read aloud; the short words are for the eye)
+const SKIN_TAG_WORDS = {product: 'Skin substitute', application: 'Skin sub application'};
+function skinTagSay(r){
+  const k = r && r.skin_kind, code = r ? (r.billed_code || r.original_procedure_code || r.procedure_code || '') : '';
+  if(!SKIN_TAG_WORDS[k]) return '';
+  return `${k === 'application' ? 'Skin substitute application' : 'Skin substitute'}${code ? ` (${code})` : ''}: a special case. Check it before you work it, and let it go if it is not worth chasing.`;
+}
+function skinTagHtml(r){
+  const say = skinTagSay(r);
+  return say ? `<span class="skin-tag" title="${esc(say)}"><span aria-hidden="true">${SKIN_TAG_WORDS[r.skin_kind]}</span><span class="sr-only">${esc(say)}</span></span>` : '';
+}
 // the head: where you are with Previous, Next and Close; the title; the patient (names on only), the payer, the date of service,
 // the code and the claim ID (one click, or y, copies it); the state beside the person's status; At stake and Due
 function panelHeadHtml(f, r, x){
@@ -1251,6 +1265,7 @@ function panelHeadHtml(f, r, x){
     f.payer_group ? `<span>${esc(f.payer_group)}</span>` : '',
     f.service_date ? `<span title="Date of service">${esc(longDate(String(f.service_date).slice(0, 10)))}</span>` : '',
     f.procedure_code ? `<span title="Code">${esc(f.procedure_code)}</span>` : '',
+    skinTagHtml(f),
     claimNo ? `<button type="button" class="copy-inline" id="copyClaim" data-copy="${esc(claimNo)}" title="Copy the claim ID (y)">${esc(claimNo)}</button>` : ''].filter(Boolean);
   return `<div class="dr-head">
     <div class="dr-top"><span class="crumb">${panelCrumb(f.finding_id)}</span>${panelNavHtml(panelPlace(f.finding_id))}</div>

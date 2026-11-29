@@ -170,6 +170,10 @@ def skin_section(store: Store, today: str) -> list[str]:
     from .results import skin_policy_figure
     from .runtime import practice_date
     sk = skin_policy_figure(store.conn, today)
+    if sk.get("default") and not sk["n"] and not sk.get("other_written_off_cents"):
+        # off as the owner decided on 29 Nov 2026 and never switched on: nothing is set aside, so no section (skin
+        # substitute items are in the work above, each with its label)
+        return []
     out = ["## Skin substitutes, not pursued (the owner's policy)"]
     at = str(sk.get("at") or "")
     when = say_when(at if len(at) <= 10 else practice_date(at))       # the switch's day where the practice is

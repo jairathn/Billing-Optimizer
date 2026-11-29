@@ -21,7 +21,10 @@ const none = ctx.tdSkinHtml({ skin_policy: Object.assign({}, fig, { n: 0, cents:
 const view = (on, n, extra) => Object.assign({ on, by: 'the owner', at: '2026-11-28', default: !extra, history: extra || [], pending: false,
   basis: BASIS, scope: 'Skin substitute products and their application codes on the same bill and day.',
   items: { n, cents: n ? 525000 : 0, recoverable_n: n ? 1 : 0, recoverable_cents: n ? 25000 : 0, written_off_cents: 0 } });
-const onPanel = ctx.polSkinHtml(view(true, 3));
+// on: the owner's switch on file (off by default since the owner's decision of 29 Nov 2026, the default panel below)
+const turnedOn = [{ on: true, by: 'the owner', at: '2026-11-28T15:00:00+00:00' }];
+const onPanel = ctx.polSkinHtml(view(true, 3, turnedOn));
+const offDefault = ctx.polSkinHtml(view(false, 0));
 const switched = [{ on: false, by: 'Owner Test', at: '2027-03-01T20:00:00+00:00' }];
 const offPanel = ctx.polSkinHtml(view(false, 2, switched));
 const offEmpty = ctx.polSkinHtml(view(false, 0, switched));
@@ -37,7 +40,7 @@ ctx.state.meta = { mode: 'serverless' };
 const pendingVercel = text(ctx.polSkinHtml(pending));
 ctx.state.meta = undefined;
 // with no owner's password set on the site, nobody can switch it, and the panel says so (review b-7)
-const noOwner = ctx.polSkinHtml(Object.assign(view(true, 3), { owner_set: false }));
+const noOwner = ctx.polSkinHtml(Object.assign(view(true, 3, turnedOn), { owner_set: false }));
 const out = {
   pending_puts_back: /The next analysis puts 3 items, \$1,271 \(est\.\) back in Work now/.test(pendingPanel)
     && !/whose windows closed while it was on/.test(pendingPanel) && /The next analysis applies the change\./.test(pendingPanel),
@@ -52,7 +55,12 @@ const out = {
   today_basis_on_hover: line.includes(`title="${BASIS.replace(/'/g, '&#39;')}"`) || line.includes(`title="${BASIS}"`),
   today_quiet_when_none: none === '',
   policy_on: /not pursued/.test(onPanel) && /Turn it off/.test(onPanel) && /3 items, \$5,250 \(est\.\)/.test(text(onPanel))
-    && /\$250 of it still inside a window/.test(text(onPanel)) && /the owner's decision of Nov 28, 2026/.test(text(onPanel)),
+    && /\$250 of it still inside a window/.test(text(onPanel)) && /Turned on by the owner on Nov 28, 2026/.test(text(onPanel)),
+  // never switched on (the owner's decision of 29 Nov 2026): off, the label, what turning it on does, the owner's password
+  policy_off_by_default: /Skin substitutes: pursued/.test(offDefault) && /Off: skin substitute items are worked like any other, in Work now while inside their windows/.test(text(offDefault))
+    && /Skin substitute label/.test(text(offDefault)) && /Turning the policy on \(the owner's password\) sets aside/.test(text(offDefault))
+    && /never as given up/.test(text(offDefault)) && /the owner's decision of Nov 29, 2026/.test(text(offDefault))
+    && />Turn it on</.test(offDefault) && !/Turn it on again/.test(offDefault) && !/polSkinList/.test(offDefault),
   policy_off_keeps_closed: /Turn it on again/.test(offPanel) && /worked like any other/.test(offPanel)
     && /2 items, \$5,250 \(est\.\) whose windows closed while it was on stay let go by it/.test(text(offPanel)) && /id="polSkinList"/.test(offPanel),
   policy_off_who_when: /Turned off by Owner Test on Mar 1, 2027/.test(text(offPanel)),

@@ -10,8 +10,11 @@ an owner-approved policy, by rules only (remitwatch.states, rule skin_substitute
     or expired keep their state;
   - the items leave Work now, Today's plan and the money ranking for the accepted state with their own rule and basis,
     findable in a list of their own, every change in the decision log;
-  - the record lives in meta (policy:skin_substitutes), ON from this release ("the owner, 28 Nov 2026"); the owner's switch
-    on the Write-off policy page turns it off and on again, through the journal on Vercel, each change with who and when;
+  - the record lives in meta (policy:skin_substitutes); the owner's switch on the Write-off policy page turns it on and off,
+    through the journal on Vercel, each change with who and when. Since the owner's newer decision of 29 Nov 2026 it is OFF
+    until the owner turns it on (no record: off; tests/test_skin_label.py holds that and the label), so every test of the
+    policy here turns it on explicitly first: owner_turns_it_on, the owner's switch on at the decision day, 2026-11-28,
+    before the detection runs (the store fixture, the site world; bare_store has no record);
   - the money counts as let go by the owner's policy (by payer and reason, with what is still recoverable), never as given
     up without a decision and never as lost to deadlines;
   - and the late-date label: a row open only under a later window shows that window's own last day, never "Window closed".
@@ -66,11 +69,26 @@ def compact_store() -> Store:
     return _schema(Store.from_bytes(image))
 
 
+def owner_turns_it_on(conn, at: str = "2026-11-28T15:00:00+00:00", by: str = states.SKIN_BY) -> None:
+    """The owner's switch on, at the decision day (28 Nov 2026, 10 AM Eastern), before the detection runs: since the owner's
+    decision of 29 Nov 2026 the policy is off until the owner turns it on, so every test of the policy turns it on first."""
+    assert actions.apply(conn, {"kind": "skin_policy", "on": True, "actor": by, "at": at}) is True
+    conn.commit()
+
+
 @pytest.fixture(params=["file", "compact"])
-def store(request, tmp_path):
+def bare_store(request, tmp_path):
+    """Both store kinds with no switch on file: the policy as the owner left it on 29 Nov 2026 (off)."""
     s = _schema(Store(str(tmp_path / "store.sqlite"))) if request.param == "file" else compact_store()
     yield s
     s.close()
+
+
+@pytest.fixture
+def store(bare_store):
+    """Both store kinds with the owner's switch on at the decision day (owner_turns_it_on)."""
+    owner_turns_it_on(bare_store.conn)
+    return bare_store
 
 
 def state(store, fid="F1", today=TODAY) -> dict:
@@ -260,11 +278,18 @@ def test_done_and_expired_items_keep_their_state(store):
     assert st["work_state"] == "expired" and st["rule"] == "expired"
 
 
-def test_the_switch_turns_the_policy_off_and_on_again_with_who_and_when(store):
+def test_the_switch_turns_the_policy_off_and_on_again_with_who_and_when(bare_store):
+    """Off by default since the owner's decision of 29 Nov 2026 (it asserted on by default before that decision): with no
+    switch on file nothing is held; the owner's switch turns it on, off and on again, each change with who and when."""
+    store = bare_store
     tk = skin_claim(store)
     skin_item(store, tk)
     rec = states.skin_policy(store.conn)
-    assert rec["on"] is True and rec["default"] is True and rec["by"] == "the owner" and rec["at"] == "2026-11-28"
+    assert rec["on"] is False and rec["default"] is True and rec["by"] == "" and rec["at"] == "" and rec["history"] == []
+    st = state(store)
+    assert (st["work_state"], st["rule"]) == ("work_now", "open") and st.get("owner_policy") is None
+    set_policy(store.conn, True, at="2026-11-28T15:00:00+00:00")
+    assert state(store)["rule"] == SKIN
     set_policy(store.conn, False, at="2026-11-29T15:00:00+00:00")
     st = state(store)
     assert (st["work_state"], st["rule"]) == ("work_now", "open") and st.get("owner_policy") is None
@@ -272,15 +297,15 @@ def test_the_switch_turns_the_policy_off_and_on_again_with_who_and_when(store):
     assert state(store)["rule"] == SKIN
     rec = states.skin_policy(store.conn)
     assert rec["on"] is True and rec["by"] == "Owner Two" and rec["at"] == "2026-11-30T15:00:00+00:00" and not rec["default"]
-    assert [(h["on"], h["by"]) for h in rec["history"]] == [(False, "Owner Test"), (True, "Owner Two")]
+    assert [(h["on"], h["by"]) for h in rec["history"]] == [(True, "Owner Test"), (False, "Owner Test"), (True, "Owner Two")]
     # a replay, or an older entry read after a newer one, changes nothing but the history it already holds
     set_policy(store.conn, False, at="2026-11-29T15:00:00+00:00")
     rec = states.skin_policy(store.conn)
-    assert rec["on"] is True and len(rec["history"]) == 2
+    assert rec["on"] is True and len(rec["history"]) == 3
     set_policy(store.conn, False, by="Owner Three", at="2026-11-29T18:00:00+00:00")     # older than the newest, read last
     rec = states.skin_policy(store.conn)
-    assert rec["on"] is True and rec["by"] == "Owner Two" and len(rec["history"]) == 3
-    assert [h["by"] for h in rec["history"]] == ["Owner Test", "Owner Three", "Owner Two"]
+    assert rec["on"] is True and rec["by"] == "Owner Two" and len(rec["history"]) == 4
+    assert [h["by"] for h in rec["history"]] == ["Owner Test", "Owner Test", "Owner Three", "Owner Two"]
 
 
 def _caught(monkeypatch) -> list:
@@ -368,7 +393,10 @@ def test_an_item_whose_window_closed_while_the_policy_was_off_is_expired(store):
 
 
 def test_the_policy_on_a_day_follows_the_switches_on_the_practices_calendar():
-    pol = {"on": True, "history": [{"on": False, "by": "Owner Test", "at": "2027-01-01T03:00:00+00:00"},   # 10 PM Dec 31, Eastern
+    """Off until the owner switches it on (the owner's decision of 29 Nov 2026: it was on while no switch was made before),
+    then as the newest switch on or before the day left it."""
+    pol = {"on": True, "history": [{"on": True, "by": "the owner", "at": "2026-11-28T15:00:00+00:00"},
+                                   {"on": False, "by": "Owner Test", "at": "2027-01-01T03:00:00+00:00"},   # 10 PM Dec 31, Eastern
                                    {"on": True, "by": "Owner Test", "at": "2027-02-01T15:00:00+00:00"}]}
     assert states.skin_on_at(pol, "2026-11-27") is False          # before the owner decided
     assert states.skin_on_at(pol, "2026-11-28") is True
@@ -376,8 +404,14 @@ def test_the_policy_on_a_day_follows_the_switches_on_the_practices_calendar():
     assert states.skin_on_at(pol, "2026-12-31") is False          # switched off that evening, the practice's day
     assert states.skin_on_at(pol, "2027-01-31") is False
     assert states.skin_on_at(pol, "2027-02-01") is True
-    assert states.skin_on_at({"on": True, "history": []}, "2030-01-01") is True
     assert states.skin_on_at(pol, None) is False and states.skin_on_at(pol, "") is False
+    # no switch on file: off on every day (the record as skin_policy gives it, and one that says on with no switch in it)
+    for d in ("2026-11-28", "2026-11-29", "2027-06-01", "2030-01-01"):
+        assert states.skin_on_at({"on": False, "history": []}, d) is False
+        assert states.skin_on_at({"on": True, "history": []}, d) is False
+    # turned on later than the decision day: off before that day, on from it (the practice's day of the switch)
+    late = {"on": True, "history": [{"on": True, "by": "the owner", "at": "2026-12-15T04:00:00+00:00"}]}     # 11 PM Dec 14
+    assert states.skin_on_at(late, "2026-12-13") is False and states.skin_on_at(late, "2026-12-14") is True
 
 
 def test_every_switch_is_kept_so_a_closed_window_reads_the_policy_of_its_own_day(store):
@@ -386,7 +420,7 @@ def test_every_switch_is_kept_so_a_closed_window_reads_the_policy_of_its_own_day
     for i in range(120):
         set_policy(store.conn, i % 2 == 1, at=(base + dt.timedelta(days=i)).isoformat(timespec="seconds"))
     rec = states.skin_policy(store.conn)
-    assert len(rec["history"]) == 120 and rec["on"] is True
+    assert len(rec["history"]) == 121 and rec["on"] is True         # the owner's switch on at the decision day, and these
     assert states.skin_on_at(rec, "2026-12-31") is True and states.skin_on_at(rec, "2027-01-01") is False
     assert states.skin_on_at(rec, "2027-01-02") is True and states.skin_on_at(rec, "2027-04-30") is True
 
@@ -437,7 +471,8 @@ def _by_code(conn) -> dict:
         "SELECT patient_control_number, procedure_code, work_state, state_rule FROM findings WHERE COALESCE(stale,0)=0")}
 
 
-def test_the_run_moves_the_items_and_logs_each_change_with_its_rule(store):
+def test_the_run_moves_the_items_and_logs_each_change_with_its_rule(bare_store):
+    store = bare_store              # (its switches are dated before the decision day: no switch of the fixture's in the way)
     skin_world(store)
     set_policy(store.conn, False, at="2026-04-01T12:00:00+00:00")
     Detector(store, run_id="r1", today=TODAY).run()
@@ -476,6 +511,7 @@ def test_a_switch_saved_after_a_run_asks_for_the_next_one(tmp_path):
     from remitwatch import pipeline
     s = _schema(Store(str(tmp_path / "store.sqlite")))
     try:
+        owner_turns_it_on(s.conn)
         skin_world(s)
         Detector(s, run_id="r1", today=TODAY).run()
         assert not pipeline.people_changed_since_detection(s.conn)
@@ -490,6 +526,7 @@ def test_a_switch_record_that_does_not_read_asks_no_run_and_is_logged(tmp_path, 
     from remitwatch import pipeline
     s = _schema(Store(str(tmp_path / "store.sqlite")))
     try:
+        owner_turns_it_on(s.conn)
         skin_world(s)
         Detector(s, run_id="r1", today=TODAY).run()
         seen = _caught(monkeypatch)
@@ -651,6 +688,7 @@ TODAY_SITE = TODAY
 def build_site_world(path: str) -> None:
     s = _schema(Store(path))
     try:
+        owner_turns_it_on(s.conn)
         money_world(s)
         c = s.conn
         # a row open only under a later window, as the run stores it (late_until, late_kind; and closes_on, the last day any
@@ -756,7 +794,9 @@ def test_the_late_window_rides_on_the_row_on_both_hosts(site):
 
 def test_the_policy_page_shows_the_record_and_only_the_owner_switches_it(site, monkeypatch):
     pol = site.c.get("/api/ema/policy").json()["skin"]
-    assert pol["on"] is True and pol["by"] == "the owner" and pol["at"] == "2026-11-28" and pol["default"] is True
+    # the owner's switch on at the decision day (the site world's; off by default since the owner's decision of 29 Nov 2026)
+    assert pol["on"] is True and pol["by"] == "the owner" and pol["at"].startswith("2026-11-28") and pol["default"] is False
+    assert len(pol["history"]) == 1 and pol["pending"] is False
     assert (pol["items"]["n"], pol["items"]["cents"]) == (3, 525000)
     r = site.c.post("/api/ema/policy/skin", json={"on": False})
     assert r.status_code == 400                                           # no X-Requested-With: a cross-site form
@@ -772,7 +812,7 @@ def test_the_policy_page_shows_the_record_and_only_the_owner_switches_it(site, m
     assert r.status_code == 200, r.text
     assert r.json()["on"] is False and r.json()["applies"] == "next run" and "Owner Test" in r.json()["by"]
     pol = site.c.get("/api/ema/policy", headers={"X-Owner-Password": "owner-pass-for-tests-2026"}).json()["skin"]
-    assert pol["on"] is False and "Owner Test" in pol["by"] and pol["pending"] is True and len(pol["history"]) == 1
+    assert pol["on"] is False and "Owner Test" in pol["by"] and pol["pending"] is True and len(pol["history"]) == 2
     if site.mode == "serverless":
         st = os.path.join(str(site.tmp), "state", "actions")
         kinds = [json.load(open(os.path.join(st, n))).get("kind") for n in os.listdir(st)]
@@ -972,6 +1012,7 @@ def test_a_routine_rate_review_the_detector_makes_on_a_product_is_not_pursued(tm
         w = World(tmp_path / kind, kind)
         w.remit(medicare_em(1, 25, DOC, "127.80", "1*DOCTOR*ONE"), "20261001", payer="KY MEDICARE", payer_id="15102")
         w.remit(clean(100, 25, code, "3000.00", "1176.00") + clean(200, 6, code, "3000.00", "1000.00"), "20261101")
+        owner_turns_it_on(w.store.conn)
         w.run("2026-12-01")
         got = [dict(r) for r in w.store.query("SELECT * FROM findings WHERE COALESCE(stale,0)=0 AND signal='SECOND_RATE'")]
         assert got and got[0]["procedure_code"] == code and got[0]["line_key"] is None and got[0]["service_date"] is None
@@ -1200,7 +1241,7 @@ def test_without_an_owners_password_nobody_can_turn_the_owners_decision_off(site
     r = site.c.post("/api/ema/policy/skin", json={"on": False, "name": "Biller One"}, headers=XHR)
     assert r.status_code == 403 and "REMITWATCH_OWNER_PASSWORD" in r.json()["detail"], r.text
     pol = site.c.get("/api/ema/policy").json()["skin"]
-    assert pol["owner_set"] is False and pol["on"] is True and not pol["history"]
+    assert pol["owner_set"] is False and pol["on"] is True and len(pol["history"]) == 1        # the owner's switch on, alone
 
 
 def test_the_pages_keep_the_policys_items_apart_and_word_the_switch():
