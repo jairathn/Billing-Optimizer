@@ -651,6 +651,9 @@ FINDING_COLS = ("finding_id, signal, category, severity, actionable, title, pati
                 # the rule that decided its state, the owner's policy that covers its money (the skin substitute policy), and the
                 # later window an item past its own deadline is open under: its last day and kind (the row's Due column)
                 "state_rule, owner_policy, late_until, late_kind, "
+                # the last day any of its windows stays open (states.last_day: the row's Due cell dates it by the same day
+                # every count does, merge review m-1)
+                "closes_on, "
                 # the Skin substitute label (the owner's decision of 29 Nov 2026): product, application or none (_with_skin)
                 "skin_kind")
 
@@ -943,9 +946,7 @@ def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, lis
             params += [today] if due != "0" else []
         elif x == "skin_policy" and "state_rule" in cols:
             # the items the owner's skin substitute policy holds: accepted with its rule (a person's newer status decides first)
-            from .states import SKIN_RULE
-            parts.append(f"({ws} = 'accepted' AND COALESCE(state_rule,'') = ?)")
-            params.append(SKIN_RULE)
+            parts.append(_skin_held(cols))
         else:
             parts.append("0")
     return "(" + " OR ".join(parts) + ")", params
@@ -962,8 +963,16 @@ def _skin_aside(state: str | None) -> str | None:
     cols = _columns()
     if "state_rule" not in cols:
         return None
+    return f"NOT {_skin_held(cols)}"
+
+
+def _skin_held(cols: set[str]) -> str:
+    """'The owner's skin substitute policy holds this item' as SQL, as insights.skin_held_sql reads it (Today's line,
+    Results, the weekly email): accepted by the newest run with its rule, unless a person set the item's status since."""
     from .states import SKIN_RULE
-    return f"NOT ({_state_expr(cols)} = 'accepted' AND COALESCE(state_rule,'') = '{SKIN_RULE}')"
+    fresh = _fresh_sql(cols)
+    return (f"(COALESCE(work_state,'') = 'accepted' AND COALESCE(state_rule,'') = '{SKIN_RULE}'"
+            + ("" if fresh == "0" else f" AND NOT {fresh}") + ")")
 
 
 def _ema_sql(ema: str | None, cols: set[str]) -> tuple[str, list] | None:

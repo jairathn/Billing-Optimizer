@@ -2995,26 +2995,35 @@ def skin_policy_figure(conn: sqlite3.Connection, today: Any = None) -> dict:
     closes = "f.closes_on" if "closes_on" in fc else "NULL"
     wo = "COALESCE(f.written_off_cents, 0)" if "written_off_cents" in fc else "0"
     inside = f"(({last}) >= ? OR COALESCE({closes}, '') >= ? OR (({last}) IS NULL AND {closes} IS NULL))"
+    # a routine-rate review or a clinician's rate gap stands for claims, each with its own window (evidence 'deadlines':
+    # [day, claims, cents]): only those still inside are recoverable, as Work, Today and at risk count it (live_cents)
+    sigs = ",".join(f"'{s}'" for s in WINDOWED_SIGNALS)
+    inside_cents = ("(CASE WHEN f.signal IN (" + sigs + ") AND json_valid(f.evidence) AND json_type(f.evidence, '$.deadlines') = 'array' "
+                    "THEN MIN(COALESCE(f.shortfall_cents, 0), (SELECT COALESCE(SUM(CAST(json_extract(d.value, '$[2]') AS INTEGER)), 0) "
+                    "FROM json_each(f.evidence, '$.deadlines') d WHERE COALESCE(json_extract(d.value, '$[0]'), '9999-12-31') >= ?)) "
+                    f"WHEN {inside} THEN COALESCE(f.shortfall_cents, 0) ELSE 0 END)") if "evidence" in fc and "signal" in fc else \
+        f"(CASE WHEN {inside} THEN COALESCE(f.shortfall_cents, 0) ELSE 0 END)"
+    n_args = 3 if "evidence" in fc and "signal" in fc else 2
     payers: dict = defaultdict(lambda: {"n": 0, "cents": 0, "recoverable_cents": 0})
     reasons: dict = defaultdict(lambda: {"n": 0, "cents": 0, "recoverable_cents": 0})
     # the items it holds, as Work's own list of them reads them (a status a person set since the newest run decides first:
     # an item a person pressed Started on is theirs again, on every page at once; insights.skin_held_sql)
     from .insights import skin_held_sql
     held = skin_held_sql(conn) or f"(f.work_state = 'accepted' AND f.state_rule = '{SKIN_RULE}')"
-    for grp, carc, cents, ok, w in conn.execute(
-            f"""SELECT COALESCE(f.payer_group, 'Unknown'), COALESCE(f.carc, ''), COALESCE(f.shortfall_cents, 0), {inside}, {wo}
-                FROM findings f WHERE COALESCE(f.stale, 0) = 0 AND {held}""", (t, t)):
-        cents = int(cents or 0)
+    for grp, carc, cents, rc, w in conn.execute(
+            f"""SELECT COALESCE(f.payer_group, 'Unknown'), COALESCE(f.carc, ''), COALESCE(f.shortfall_cents, 0), {inside_cents}, {wo}
+                FROM findings f WHERE COALESCE(f.stale, 0) = 0 AND {held}""", (t,) * n_args):
+        cents, rc = int(cents or 0), int(rc or 0)
         out["n"] += 1
         out["cents"] += cents
         out["written_off_cents"] += int(w or 0)
         for agg, key in ((payers, grp), (reasons, carc)):
             agg[key]["n"] += 1
             agg[key]["cents"] += cents
-            agg[key]["recoverable_cents"] += cents if ok else 0
-        if ok:
+            agg[key]["recoverable_cents"] += rc
+        if rc:
             out["recoverable_n"] += 1
-            out["recoverable_cents"] += cents
+            out["recoverable_cents"] += rc
     if {"owner_policy", "written_off_cents", "written_off_on", "service_date", "status", "category"} <= fc \
             and _table(conn, "finding_events"):
         w2, p2 = live_sql("given_up:skin", t, fc)

@@ -97,10 +97,13 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     # due or appealable here, counted in a section of their own below
     skin = _not_skin(store.conn)
     held = {r["finding_id"] for r in q(f"SELECT finding_id FROM findings WHERE {skin_held_sql(store.conn)}")} if skin else set()
-    due = q(f"""SELECT signal, payer_group, patient_control_number, service_date, procedure_code, shortfall_cents, appeal_deadline
-               FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit') AND appeal_deadline BETWEEN ? AND ?
+    from .states import last_day_sql
+    fcols = {r[1] for r in store.conn.execute("PRAGMA table_info(findings)")}
+    last = last_day_sql(today, has_legal="legal_deadline" in fcols, has_closes="closes_on" in fcols)
+    due = q(f"""SELECT signal, payer_group, patient_control_number, service_date, procedure_code, shortfall_cents, {last} AS appeal_deadline
+               FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit') AND {last} BETWEEN ? AND ?
                  AND signal NOT IN {PATTERN_SQL}{skin}
-               ORDER BY appeal_deadline, shortfall_cents DESC LIMIT 40""", (today, horizon))
+               ORDER BY {last}, shortfall_cents DESC LIMIT 40""", (today, horizon))
     # one row for each such item, with its claims whose own windows close in the period
     sig_of = {r["finding_id"]: r["signal"] for r in q(f"SELECT finding_id, signal FROM findings WHERE signal IN {PATTERN_SQL}")}
     soon: dict[str, dict] = {}
@@ -115,7 +118,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         what = "paid on the payer's earlier fee schedule" if r["signal"] == "OLD_FEE_SCHEDULE" else "at the payer's routine lower rate"
         r["patient_control_number"] = f"{r['n']} claim{'s' if r['n'] != 1 else ''} {what}"
     due_n = q(f"""SELECT COUNT(*) n FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit')
-                  AND appeal_deadline BETWEEN ? AND ? AND signal NOT IN {PATTERN_SQL}{skin}""", (today, horizon))[0]["n"] + len(soon)
+                  AND {last} BETWEEN ? AND ? AND signal NOT IN {PATTERN_SQL}{skin}""", (today, horizon))[0]["n"] + len(soon)
     due = sorted([dict(r) for r in due] + list(soon.values()), key=lambda r: (r["appeal_deadline"], -(r["shortfall_cents"] or 0)))
     lines.append("## Appeals due in the next 45 days")
     if due and not detail:
