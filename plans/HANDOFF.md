@@ -6,7 +6,7 @@ push-2 branch (`git show origin/claude/ecstatic-fermi-orfcgo:CLAUDE.md`; it is n
 push 2's modules, but its rules apply to every change). This file supersedes the "Next, in
 order" section of the README on `wip/plans`.
 
-Last updated: 2026-11-29 (the scoreboard year release).
+Last updated: 2026-11-29 evening (the owner's three decisions after the scoreboard release; what runs now).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -19,9 +19,45 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   milestone, at least every 45 minutes, and keeps its exact state in `plans/progress/<unit>.md` on that branch: what is
   done, what is half done (file and function), the next command to run, and the numbers measured so far. A unit that
   stopped mid-way is resumed by checking out its branch and reading that file.
-- **"Running now" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
+- **"Start here" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
+
+### Start here (2026-11-29 evening, session on `claude/ecstatic-fermi-orfcgo`)
+
+State: main and the server run 787cae3 (the scoreboard year release; four environments passed, CI green, live on the
+server since 17:25 UTC). The working branch is ahead of main by plans-only commits (the reverted lost-ahead attempt and
+its notes): its code equals main's. Nothing runs in the background. No unit is half done.
+
+The owner's decisions of 29 Nov evening, in the order to build them:
+
+1. **"RemitWatch hasn't saved us any money because nothing has been worked on the platform yet."** The Recovered tile,
+   the scoreboard's money column, the Results top line, the return on RemitWatch and the weekly email count every payment
+   made after RemitWatch flagged an item, worked or not (results._money's buckets a, b and c). On the private copy all of
+   it ($2,021 on 24 items) is bucket (c), flagged with no work in RemitWatch, and the "may have come back anyway" estimate
+   says only $4.54 of it (similar unworked items were paid at 0.17%), so the page credits RemitWatch with the rest. Fix:
+   what RemitWatch claims (Recovered, the money column, the top line, the return, the email) is bucket (a) only, money
+   paid after a person's work in RemitWatch inside the payer's answer time. Buckets (b) and (c) stay visible as paid
+   after the flag with no work in RemitWatch, never as RemitWatch's. One definition (tests/test_one_definition.py), both
+   hosts, docs (README, OPERATIONS "The Results scoreboard" and Results' wording). Status: being built on
+   `wip/recovered-worked` (see its progress file `plans/progress/recovered-worked.md` if it exists).
+2. **Medicare rule (states C60): "Yes."** A claim Medicare denied, then rebilled to Medicaid (or another payer) as the
+   payer that pays first, stays open while Medicare's own appeal window is open, even after the other payer answered and
+   its window closed. C60 (states._follow, near line 4000: `other or (lastw and today > lastw)`) closes it today. Keep
+   C60's shortcut for a first payer whose denial says it is the wrong payer (the hospice case of
+   tests/test_states.py::test_rebilled_to_the_right_payer_whose_denial_window_closed_is_expired), not for a Medicare
+   denial that still stands. The state's words and next step then point to Medicare's appeal. On the private copy 4
+   items match; 2 were inside Medicare's window on 24 Nov. Ask the owner before widening it beyond Medicare.
+3. **"I'm not worried about the small bug."** The loss dated in a week still to come (`plans/progress/lost-ahead.md`)
+   is low priority. Its older findings (the weekly report and the due alert list an item the rules closed as still
+   appealable, rv-readers-5/6/8) are small and can wait too.
+
+Then: the UI units after ui-a (`wip/ui-signin` paused), and the ModMed sandbox test of visit notes (later).
+
+The private word list for `tests/test_docs.py::test_private_words_stay_out_of_the_repository` (REMITWATCH_PRIVATE_WORDS)
+lives only in the session that built it (`$S/docs_private/all_words.txt`: practice names, staff names, the Site ID, the tax
+ID, the live addresses). A new session without it sees that test skip; rebuild it from the store and the EMA reports
+(practice and clinician names, payee tax IDs from the 835s) or ask the owner where a private copy is kept.
 
 ### Released 2026-11-29: the scoreboard counts the year from Jan 1 (session on `claude/ecstatic-fermi-orfcgo`)
 
@@ -65,7 +101,7 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - Vercel's site stopped answering from this container on 2026-11-28 (between about 19:00 and 23:00 UTC its name no longer
   connected). The billers work on the server.
 
-### Running now (updated 2026-11-28, session on `claude/ecstatic-fermi-orfcgo`)
+### Was running on 2026-11-28 (history: all of it merged and released since)
 
 The owner asked (2026-11-28): accept the vanished items "in line with the new code"; look into the 33 closures with no
 payment named; keep the recovery cap and show money above it; replay the data month by month; route each request to the
