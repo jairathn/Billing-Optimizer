@@ -45,7 +45,10 @@ involves a skin substitute carries a label that changes nothing else.
 
 ## Half done / next
 
-- The full python3 suite (running), then the touched tests in `$S/fix/venv_sqlite340/bin/python`.
+- Nothing in this unit's scope. For the orchestrator: the four environments on the final tip, the merge to main with the
+  merge commit 72b76e7 as one release, and both sites' /api/health. With no switch on file the live sites hold nothing and
+  label every skin substitute item at the first page after the deploy (derived from the row's codes) and in the store from
+  the first analysis.
 
 ## Numbers
 
@@ -54,3 +57,7 @@ involves a skin substitute carries a label that changes nothing else.
   test_runlog, test_style) 401 passed, 1 skipped after the export header update.
 - Node: calc_model_check 79 true 0 false; lab_review_check 143 true 0 false; skin_late_row_check, skin_pages_check,
   skin_label_check exit 0. test_docs with the private words: 41 passed.
+- Full suite, python3 (3.13, SQLite 3.5x), at 32fda49: 5538 passed, 29 skipped, 1 xfailed in 30:54.
+- Python 3.11.1 with SQLite 3.40.0 (`$S/fix/venv_sqlite340`), the touched files (test_skin_label, test_skin_subs, test_features,
+  test_style, test_desk, test_ema_pages): 310 passed, 1 failed and 65 errors, each of the 66 the missing
+  Connection.serialize of that build (the compact store kind and the store image test).
