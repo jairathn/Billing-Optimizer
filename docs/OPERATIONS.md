@@ -324,10 +324,7 @@ report. What each column counts, and where it comes from:
   An item never counts for more than the most it was ever short: what EMA wrote off on it (on any day, before Jan 1 too)
   counts as given up and what came back on it counts as money back, never as lost as well, and a remainder left after a
   part payment is lost at what was left. An item an owner-approved policy accepts and the skin substitute policy's money
-  are never lost. The rules can close an item before its own last day: the claim was rebilled to another payer,
-  which answered, and that payer's window to dispute the answer closed. Such an item counts in the week RemitWatch
-  first saw it closed (the run that saw it leave Work now, or the day it was first flagged). A loss is never
-  dated in a week still to come.
+  are never lost.
 - **At risk** (dollars). Work now items whose last day falls in the next 14 days. It is a reading at a moment, so each
   past week shows what was at risk when it was measured, and a week nobody measured shows a dash.
 - **Given up without a decision** (dollars, items). What EMA wrote off at posting in that week on items no person decided
