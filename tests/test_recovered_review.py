@@ -204,6 +204,7 @@ def test_money_paid_late_on_an_item_worked_in_remitwatch_is_never_said_to_have_h
     got = _page(tmp_path, results.scoreboard(store.conn, TODAY), {"money": m})
     panel = html.unescape(re.sub(r"<[^>]+>", " ", got["money"].split("<details", 1)[0]))
     assert not [x.group(0) for x in no_work.finditer(panel)], panel
+    assert "Nothing worked in RemitWatch has been paid" not in panel, panel      # it was worked, and it was paid (late)
     assert not [x for x in results.email_lines(store.conn, TODAY) if no_work.search(x)]
 
 
@@ -475,11 +476,13 @@ def test_the_return_counts_money_after_work_dated_ahead_as_the_list_it_opens_and
 def test_the_return_counts_every_month_from_the_first_flag_however_long_ago():
     """roi() added at most 36 months counted from the first flag and showed the last 24 of those: three years after the
     first flag, the month money came after work was never in the return."""
-    payload = {"money": {"first_flag": "2022-01-15", "by_month": [{"key": "2026-06", "a": 9000, "b": 0, "c": 0, "cents": 9000}]},
+    payload = {"money": {"first_flag": "2022-01-15", "by_month": [{"key": "2022-03", "a": 5000, "b": 0, "c": 0, "cents": 5000},
+                                                                  {"key": "2026-06", "a": 9000, "b": 0, "c": 0, "cents": 9000}]},
                "lift": {}, "work": {}, "ai_calls_by_month": {}}
     r = results.roi(payload, {"values": {"costs": {"hosting_month": 40}}}, "2026-06-30")
-    assert r["returned_cents"] == 9000
-    assert r["months"][-1]["month"] == "2026-06" and r["months"][-1]["returned_cents"] == 9000
+    # every month counts in the return (the page shows the newest 24 of them)
+    assert r["returned_cents"] == 14000 and r["months_all"] == 54 and r["cost_cents"] == 54 * 4000
+    assert len(r["months"]) == results.MONTHS_SHOWN and r["months"][-1]["month"] == "2026-06" and r["months"][-1]["returned_cents"] == 9000
 
 
 # ===================================================================================== figures stored by an older build
