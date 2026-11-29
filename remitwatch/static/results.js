@@ -164,7 +164,7 @@ async function rsOpenList(key, title, page, note, focusId){
   const rows = r.items.map(it => {
     // the groups' own names are long: they wrap inside the number column (which keeps its figures on one line), so a phone
     // still shows the dollars beside each item
-    const split = it.returned != null ? `<div class="small muted" style="white-space:normal;min-width:9em">${['a','b','c'].filter(b => it[b]).map(b => (RS_GROUP[b] + ' ' + rsM(it[b]))).join(' · ')}${it.taken_back ? ' · taken back ' + rsM(it.taken_back) : ''}</div>` : '';
+    const split = it.returned != null ? `<div class="small muted rs-split">${['a','b','c'].filter(b => it[b]).map(b => (RS_GROUP[b] + ' ' + rsM(it[b]))).join(' · ')}${it.taken_back ? ' · taken back ' + rsM(it.taken_back) : ''}</div>` : '';
     const why = (it.events || []).filter(e => e.rule).slice(0, 2).map(e => `<div class="small">${esc(e.rule)}</div>`).join('');
     const where = it.listed ? `<a href="#" class="rs-item" data-id="${esc(it.finding_id)}">${esc(it.label || it.signal || 'Item')}</a>`
       : `${esc(it.label || it.signal || 'Item')} <span class="chip">no longer listed</span>`;
