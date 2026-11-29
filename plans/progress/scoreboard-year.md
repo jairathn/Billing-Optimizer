@@ -78,6 +78,18 @@ kinds) and by reading the code paths: all ten verified.
 - Tests: tests/test_scoreboard_year.py (13 new, one flipped, one sharpened), tests/test_one_definition.py (3 new),
   expectations moved to the one definition in tests/test_results.py (2), tests/test_merge_skin_rows.py (1),
   tests/test_ui_pages.py (1).
+- [x] break and restore: 17 breaks, one per fix, each fails its test, restored byte for byte (git diff clean): ALL OK
+      (the unit's private folder, breaks.py)
+- [x] python3 (3.13, SQLite 3.5x), the 38 test files that touch the scoreboard, states, results, lists, email, report or
+      the dashboard copy: 2709 passed, exit 0. Python 3.12.3 with SQLite 3.45.1 and the newest-libraries venv
+      (FastAPI 0.165, Starlette 1.10) on the six scoreboard and Results files: 302 passed each.
+- [x] Python 3.11.1 with SQLite 3.40.0, the same 38 files: 2535 passed, 42 skipped, 36 failed, 79 errors; every one of
+      the 115 is the build's missing Connection.serialize (store-image tests in test_cloud, test_skin_subs,
+      test_skin_label, test_fx_people, test_archive, test_runlog, test_payer_code_rules, test_decisions and the
+      serverless case of test_merge_skin_rows), the allowed case; every scoreboard test passes there
+- [x] speed, the builder's bench (50k invented items, 200k history lines), same machine: year 0.54 s against 0.50 s on
+      46efe57, the whole scoreboard 0.78 s against 0.74 s; reads leave no transaction open
+- [x] node checks (calc_model_check, lab_review_check) exit 0; tests/test_docs.py with the private words: 41 passed
 
 ## Next command
 
