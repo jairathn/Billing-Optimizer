@@ -77,6 +77,7 @@ def year_world(s):
     # worked: two days the states read in one week, a status the same week and a fax: one item that week
     denial(s, 8, work_days=json.dumps(["2026-01-02", "2026-01-03"]))
     event(s, "F8", "manual", at="2026-01-02T15:00:00+00:00", frm="open", to="in_progress", actor="Biller One")
+    event(s, "F8", "manual", at="2026-01-02T15:00:30+00:00", frm="in_progress", to="appealed", actor="Biller Two")    # two at once
     fax_sent(s, "F8", "2026-01-03")
     # a call a person logged (a work line of the item's buttons): worked that week; a system line is no work
     denial(s, 9)
@@ -105,6 +106,32 @@ def test_the_weeks_start_with_the_week_holding_jan_1_2026_and_go_on_without_a_ca
     # a leap day sits in its own Monday's week (Feb 28, 2028), and a day before the start still shows the first week
     assert results.week_of("2028-02-29") == "2028-02-28" and "2028-02-28" in results.scoreboard_weeks("2028-03-01")
     assert results.scoreboard_weeks("2025-12-15") == ["2025-12-15"]
+
+
+@pytest.mark.parametrize("zone", ["America/New_York", "America/Los_Angeles", "Pacific/Honolulu", "Asia/Kolkata", "Asia/Kathmandu"])
+def test_the_fast_day_of_a_moment_is_exactly_the_practices_day(monkeypatch, zone):
+    """results._Days (the scoreboard reads every status and fax of the year on each page) gives each stored moment the very
+    day _from_start gives it: around midnight, across both clock changes, at the year's end, with a fraction of a second,
+    'Z' or another offset, a plain date, and nothing for a day before Jan 1, 2026 or a value that is no day."""
+    import datetime as dtm
+    import random
+    monkeypatch.setenv("REMITWATCH_TZ", zone)
+    rnd = random.Random(29)
+    days = results._Days("2027-01-10")
+    base = dtm.datetime(2025, 12, 30, tzinfo=dtm.timezone.utc)
+    moments = []
+    for d in ("2025-12-31", "2026-01-01", "2026-03-08", "2026-03-09", "2026-11-01", "2026-11-02", "2026-12-31", "2027-01-01"):
+        for h in range(24):
+            for m in (0, 14, 29, 30, 44, 45, 59):
+                moments.append(f"{d}T{h:02d}:{m:02d}:00+00:00")
+    for _ in range(3000):
+        t = base + dtm.timedelta(seconds=rnd.randint(0, 400 * 86400))
+        moments += [t.isoformat(timespec="seconds"), t.isoformat(timespec="microseconds"),
+                    t.strftime("%Y-%m-%dT%H:%M:%SZ"), t.astimezone(dtm.timezone(dtm.timedelta(hours=-5))).isoformat()]
+    moments += ["2026-03-03", "2025-12-31", "2026-02-30", "not a day", "", "2031-06-01T12:00:00+00:00", None]
+    for m in moments:
+        assert days(m) == results._from_start(m), (zone, m)
+    assert days.week("2026-03-04") == "2026-03-02" and days.week("2026-01-01") == "2025-12-29"
 
 
 def test_the_first_week_counts_from_jan_1_on_only(store):
@@ -202,6 +229,17 @@ def test_every_list_agrees_with_its_figure_and_every_dollar_counts_once(store):
     # the lists open on the page (list_rows) as the figures say
     rows = results.list_rows(store.conn, "lost:since", today=TODAY, per=500)
     assert rows["total"] == 2 and {r["finding_id"] for r in rows["items"]} == {"F3", "F7"}
+
+
+def test_zero_and_negative_amounts_count_nowhere(store):
+    """An item expired with nothing short, a closing payment that is a takeback, a write-off EMA reversed: no dollar and no
+    item in any column, and the lists open nothing."""
+    denial(store, 1, work_state="expired", appeal_deadline="2026-03-05", closes_on="2026-03-12", shortfall_cents=0)
+    denial(store, 2, flagged="2026-05-01", status="resolved", work_state="done", recovered_cents=-500, recovered_date="2026-02-10")
+    denial(store, 3, written_off_cents=-700, written_off_on="2026-03-03", written_off_when="at_posting", service_date="2026-02-02")
+    s = results.scoreboard(store.conn, TODAY)["since"]
+    assert (s["lost_cents"], s["lost_n"], s["back_cents"], s["back_n"], s["given_up_cents"], s["given_up_n"]) == (0, 0, 0, 0, 0, 0)
+    assert all(results.list_entries(store.conn, f"{c}:since", TODAY) == [] for c in ("lost", "back", "given_up", "worked"))
 
 
 def test_a_window_a_person_let_go_after_it_closed_is_never_lost_and_one_reopened_is(store):

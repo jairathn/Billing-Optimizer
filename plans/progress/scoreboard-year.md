@@ -35,14 +35,18 @@ Branch wip/scoreboard-year, worktree scratchpad/tk/wt/scoreboard-year, from main
 
 ## Status
 
-- [x] states.work_days + detect column/carry
+- [x] states.work_days + detect column/carry (two detection runs on both store kinds keep both days)
 - [x] results year computation, scoreboard, list_entries, snapshot freeze, email lines
 - [x] report.py line, results.js page, rw.css (today.js unchanged: it reads the current week)
-- [ ] docs README + OPERATIONS
-- [x] tests/test_scoreboard_year.py (35 pass in python3), touched suites 242 pass
-- [ ] break-and-restore
-- [ ] suites: touched in venv_sqlite340, full python3, node checks, test_docs private words
+- [x] docs README + OPERATIONS (test holds them to the page's words)
+- [x] tests/test_scoreboard_year.py (45 pass in python3)
+- [x] break-and-restore: 28 breaks, each fails its test and is restored (tools in the unit's private folder)
+- [x] speed: the practice's day of each moment found by bisecting the days' UTC starts (results._Days); 50k items and
+      200k history lines: year 0.71 s to 0.46 s, the whole scoreboard 0.65 s
+- [x] venv_sqlite340 touched suites: only Connection.serialize failures (67, the image tests)
+- [x] node checks, test_docs with the private words (41 pass)
+- [ ] full suite once in python3 on the final code
 
 ## Next command
 
-Docs, then break-and-restore, then the suites.
+The full suite in python3 (private TMPDIR), then the report.

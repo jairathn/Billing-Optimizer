@@ -2454,6 +2454,46 @@ def _from_start(day: Any) -> str | None:
     return s if s and s >= SCOREBOARD_FROM else None
 
 
+_UTC_MOMENT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:\+00:00|Z)")
+
+
+class _Days:
+    """The practice's day of many stored dates and moments, exactly as _from_start gives each, fast: the scoreboard reads
+    every status, fax and write-off of the year on each page that shows it. A moment written in UTC (as the store writes
+    them) is placed between the UTC instants the practice's days begin, worked out once for the days around the year; a
+    plain date is read once; anything else goes through _from_start. week(day) is the Monday of a day it gave."""
+
+    def __init__(self, today: str):
+        from bisect import bisect_right
+        from .runtime import practice_day_start
+        self._bisect = bisect_right
+        first, last = date.fromisoformat(_add(SCOREBOARD_FROM, -2)), date.fromisoformat(_add(today, 45))
+        self._days = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 2)]
+        self._starts = [practice_day_start(x)[:19] for x in self._days]
+        self._plain: dict[str, str | None] = {}
+        self._weeks: dict[str, str | None] = {}
+
+    def __call__(self, v: Any) -> str | None:
+        if v is None:
+            return None
+        s = str(v)
+        if len(s) <= 10:
+            if s not in self._plain:
+                self._plain[s] = _from_start(s)
+            return self._plain[s]
+        if _UTC_MOMENT.fullmatch(s):
+            i = self._bisect(self._starts, s[:19]) - 1
+            if 0 <= i < len(self._days) - 1:
+                x = self._days[i]
+                return x if x >= SCOREBOARD_FROM else None
+        return _from_start(s)
+
+    def week(self, day: str) -> str | None:
+        if day not in self._weeks:
+            self._weeks[day] = week_of(day)
+        return self._weeks[day]
+
+
 def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict) -> dict:
     """What the run's attribution and registry give the scoreboard's weeks, kept in the figures so both hosts read it
     without the lists: the money after RemitWatch flagged an item, week by week and item by item ('returned'), the losses
@@ -2556,6 +2596,7 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
     money = ",".join(f"'{c}'" for c in RETURN_CATEGORIES)
     start_week = week_of(SCOREBOARD_FROM)
     lo = _add(SCOREBOARD_FROM, -1)              # a moment stored in UTC on Jan 1 can be Dec 31 where the practice is
+    day_of = _Days(t)                           # the practice's day of each date and moment below, from Jan 1, 2026 on
     # ---------------------------------------------------------------------------------------------------- worked
     if "work_days" in fc:
         # the days the states read a person's work or decision on the item (states.work_days), kept by every run
@@ -2565,9 +2606,9 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
             except (TypeError, ValueError):
                 continue
             for day in days if isinstance(days, list) else ():
-                s = _from_start(day)
+                s = day_of(day)
                 if s:
-                    weeks[week_of(s)]["worked"][fid] = 0
+                    weeks[day_of.week(s)]["worked"][fid] = 0
     if _table(conn, "finding_events"):
         note = "e.note" if "note" in _cols(conn, "finding_events") else "NULL"
         kinds = ",".join(f"'{k}'" for k in sorted(set(EVENT_WORK) | {"manual"}))
@@ -2578,16 +2619,16 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
             # a person (work_of's own rule), on the practice's day, as soon as they are made (the next analysis adds nothing)
             if kind != "manual" and not _work_kind(kind, to, actor, text):
                 continue
-            s = _from_start(at)
+            s = day_of(at)
             if s:
-                weeks[week_of(s)]["worked"][fid] = 0
+                weeks[day_of.week(s)]["worked"][fid] = 0
     if _table(conn, "faxes") and {"finding_id", "direction", "status", "sent_at", "created_at"} <= _cols(conn, "faxes"):
         from .states import fax_day
         for fid, sent_at, created_at in conn.execute("""SELECT x.finding_id, x.sent_at, x.created_at FROM faxes x WHERE x.direction='out'
                                                         AND x.status='sent' AND x.finding_id IS NOT NULL"""):
-            s = _from_start(fax_day(sent_at, created_at))
+            s = day_of(fax_day(sent_at, created_at))
             if s:
-                weeks[week_of(s)]["worked"][fid] = 0
+                weeks[day_of.week(s)]["worked"][fid] = 0
     # ------------------------------------------------------------------------------------------------ money back
     paid_days = (parts or {}).get("paid_days") or {}
     # the run's own week by week figures (the money after the flag by payment week, the registry's losses by deadline week):
@@ -2612,7 +2653,7 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
                 f"""SELECT finding_id, recovered_cents, recovered_date, first_seen FROM findings WHERE status='resolved'
                     AND COALESCE(stale,0)=0 AND COALESCE(recovered_cents,0) > 0 AND category IN ({money})
                     AND recovered_date >= ?""", (lo,)):
-            s = _from_start(paid_on)
+            s = day_of(paid_on)
             if not s:
                 continue
             if flag_known:
@@ -2622,13 +2663,13 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
                 flag = _d(first)
                 if (flag and s > flag.isoformat()) or s in (paid_days.get(fid) or ()):
                     continue
-            weeks[week_of(s)]["back"][fid] = weeks[week_of(s)]["back"].get(fid, 0) + int(cents)
+            weeks[day_of.week(s)]["back"][fid] = weeks[day_of.week(s)]["back"].get(fid, 0) + int(cents)
     # -------------------------------------------------------------------------------------------------- given up
     gu_of: dict[str, int] = defaultdict(int)
     for fid, on, cents in _given_up_items(conn, t):
-        s = _from_start(on)
+        s = day_of(on)
         if s and cents:
-            weeks[week_of(s)]["given_up"][fid] = weeks[week_of(s)]["given_up"].get(fid, 0) + cents
+            weeks[day_of.week(s)]["given_up"][fid] = weeks[day_of.week(s)]["given_up"].get(fid, 0) + cents
             gu_of[fid] += cents
     back_of: dict[str, int] = defaultdict(int)
     for wk in list(weeks.values()):
@@ -2678,13 +2719,13 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
                 if got is not None:
                     # a routine-rate review stands for claims: each lost in the week its own window closed, each line once
                     for k, due, cents in got:
-                        s = _from_start(due)
+                        s = day_of(due)
                         if s and cents > 0 and not (k and k in taken):
                             losses[fid].append([s, int(cents)])
                             if k:
                                 taken.add(k)
                     continue
-            s = _from_start(day)
+            s = day_of(day)
             if not s or int(short or 0) <= 0 or (lk and lk in taken):
                 continue
             losses[fid].append([s, int(short)])
@@ -2698,7 +2739,7 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
             take = min(cut, cents)
             cut -= take
             if cents - take > 0:
-                w = week_of(day)
+                w = day_of.week(day)
                 weeks[w]["lost"][fid] = weeks[w]["lost"].get(fid, 0) + cents - take
     return {"weeks": dict(weeks), "flag_known": flag_known}
 
