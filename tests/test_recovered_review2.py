@@ -465,7 +465,10 @@ def test_a_fault_in_the_results_steps_own_check_never_costs_the_run_its_analysis
     put a gate in front of it, `results_mod.stale(conn, today)` (data_rev: queries on six tables), outside that try. A
     fault there (here an sqlite error in data_rev) now ends the run after its analysis and before its saves: the run's
     analysis is lost, its status says the cycle failed, and every press dies at the same point. Before 073ebbc the same
-    data_rev ran inside refresh, inside the try: the step failed alone and the run saved its analysis."""
+    data_rev ran inside refresh, inside the try: the step failed alone and the run saved its analysis.
+
+    Added with the fix: a run that analyses no longer works the figures out (the chain's last run does), so the check runs
+    in a run that did not analyse; one more run with nothing new to read keeps the fault in the step too."""
     import sqlite3
 
     from remitwatch import cloud
@@ -501,6 +504,11 @@ def test_a_fault_in_the_results_steps_own_check_never_costs_the_run_its_analysis
     outs = press()                                   # the next press analyses again; the figures' check fails
     assert not [o for o in outs if o.get("raised") or o.get("error")], [{k: o.get(k) for k in ("raised", "error", "detect")} for o in outs]
     assert analyses() == before + 1, "the press's analysis was saved"
+    try:                                             # a run with nothing new to read: it does not analyse, it checks the figures
+        idle = cloud.run_cloud_cycle(state, client, budget_s=600, email=False, log=lambda *a: None)
+    except sqlite3.Error as exc:
+        raise AssertionError(f"the run ended with the figures' fault: {type(exc).__name__}") from exc
+    assert "detect" not in idle and not idle.get("error") and (idle.get("results") or {}).get("error") == "OperationalError", idle
 
 
 # ============================================================================== figures an older build stored (VERSION 2)

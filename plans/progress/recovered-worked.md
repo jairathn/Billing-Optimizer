@@ -57,6 +57,46 @@ bytecode cache, since two edits in one second can leave a stale cached module th
   items (not counted as RemitWatch's)."
 - Screenshots of the invented-data demo at 1400 and 390 px: no overflow, no page errors.
 
+## The second review and its fixes (2026-11-29, late evening)
+
+The second review (workflow wf_d4247f79-d1a, two lenses: money, and hosts, pages and words) found two serious money
+problems and eleven smaller ones. All are fixed with tests/test_recovered_review2.py (44 tests: the reviewers' own, three
+changed where the fix took another road and said so in their docstrings, and nine of my own; both store kinds where a
+store is used). 42 of them failed on 073ebbc; the other 2 are a control (a call made before the remittance was read
+counts, before and after). Break-and-restore: the session's scratchpad tk/rv2fix/break_restore3.py --all runs the first
+round's 27 breaks and this round's 28 (tk/rv2fix/breaks_rv3.py): all 55 caught and restored. Two were missed at first and
+fixed: the same-day order of a reprocessing is guarded by the first round's reprocessing test (the break pointed at the
+wrong file), and the fault test now runs one more run with nothing new to read, the only kind that checks the figures.
+
+- Money (results.settle, _assign_events, _bucket, _money_events):
+  - A reversal takes back the payment it names (`reverses`), never the newest money: before, a reversal of a payment
+    after the work took the money of a later unworked payment instead and left the reversed one counted (rv3-money-2).
+  - On one day, reversals of money paid on an earlier day come first, then payments, then other takebacks: a
+    reprocessing (old payment reversed, new one paid on one remittance) has the new payment pay the old money back.
+  - Money taken back and paid again counts in the weaker of the two payments' groups (STRENGTH a > b > c), the weakest
+    owed money first: money paid again after the payer's answer time, or first paid before anyone worked the item, is
+    never Recovered (rv3-money-1). The part carries the day the money was first paid (`paid_on`): the proof names it
+    (rv3-money-6) and the lift reads it, so the work is never credited with money paid before it (rv3-money-4).
+  - Work after RemitWatch read the payment's remittance never brought it (files.ingested_at, states' row 'read', compared
+    by the moment when both are known): an 835 often comes days before the payment date it carries (rv3-money-3). The
+    proof says the day the remittance was on file and the work that came after it.
+  - A reversal of money paid before the flag (`before_flag`) never takes money paid after it.
+  - EMA's check an 835 reversal took back is marked reversed (no answer won) and its row says so (rv3-money-7).
+  - An archived item an older build saved (no money_events) gets balancing events dated on the last day it showed, so
+    every split by day, work or person adds up to its own split (rv3-money-5).
+- Hosts: the serverless run that analyses never works the Results figures out; the chain's last run does (cloud.tidy_due
+  'results', a fresh invocation away from detection's peak), and a weekly email due in the run that analysed waits for
+  it (`report_waits`). The figures' check (results.stale) is inside the step's own try, under deadline_guard (hard=False)
+  (rv3-hosts-1, 2). An email whose figures were worked out on an earlier day says that day (rv3-hosts-3). The server is
+  unchanged (it works the figures out in the cycle that analyses). tests/test_cloud.py follows the chain to its last run
+  where a test then expects an idle run.
+- Pages and words: a week frozen under earlier counting rules (rules_version != VERSION) says so beside today's reading
+  (rv3-version-1); the list behind a figure names each part with the groups' own names; the Overview KPI, the Analysis
+  page's Progress card, the Progress tab's chart and the item's panel (mark it Paid, api.PAID_LATER, story's next step,
+  OPERATIONS step 5, README) say Paid, never recovered, for money nobody worked (rv3-words-1..4).
+- Private copy (24 Nov store): no item's split moved: $2,021.29 after the flag on 24 items, all with no work in
+  RemitWatch, Recovered $0, taken back $77.92; the figures take 4.7 s and 117 MB.
+
 ## Next
 
 1. Four-environment suite on the branch tip, then merge into claude/ecstatic-fermi-orfcgo, push it and main, check
