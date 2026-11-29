@@ -103,6 +103,9 @@ WORK_WORDS = {"appeal": "the appeal", "corrected": "the corrected claim", "recor
 WORK_WHEN = {"call": "made", "follow_up": "set", "note": "written", "started": "started", "no_appeal": "written", "write_off": "written"}
 # work that holds an item (it waits for the payer's answer to it, or a person must read it first)
 WORK_KINDS = ("sent", "fax", "appeal", "corrected", "records", "reprocess", "secondary", "call", "resubmitted", "billed", "note", "follow_up")
+# a person's work or decision on an item, the days of which the scoreboard counts as the item worked (work_days, results'
+# Worked column): the work above, a person's Started, and a decision recorded in a billing note (no appeal, a write-off)
+WORKED_KINDS = frozenset(WORK_KINDS) | {"started", "no_appeal"}
 # denials whose route can be a corrected claim (an authorization number, a modifier, a code): its clock counts too
 CORRECTABLE_SIGNALS = ("DENIED_AUTH", "DENIED_MISSING_MODIFIER", "DENIED_CODING", "EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR",
                        "DENIED_MISSING_INFO", "DENIED_REFERRAL")
@@ -1536,6 +1539,26 @@ def work_evidence(conn: sqlite3.Connection, item: dict, *, outcome: dict | None 
     or new claim the payer received (the 835's received date), and a later submission in EMA's claim-status export."""
     fx = facts_of(conn, [item], outcomes={item.get("finding_id"): outcome} if outcome else None, today=today)
     return _evidence(fx[item["finding_id"]]) if item.get("finding_id") in fx else []
+
+
+def work_days(ev: list[dict]) -> list[str]:
+    """The days a person worked or decided the item, oldest first, from its dated work (_evidence, the rows the state is
+    decided on): a status a person set in RemitWatch and a fax that went out through it, EMA's claim actions, the A/R's
+    billing notes, follow-up dates and decisions, a bill sent again (the payer's received date, EMA's claim-status export,
+    the 837s). Work already on the first report EMA sent has no day of its own (dated_by 'first_report') and a fax that did
+    not go out is no work: neither gives a day. The detection run keeps these days on the item from every run (detect's
+    work_days column), because the A/R holds only a line's newest note: the scoreboard counts the items worked week by
+    week from them (results.year_figures)."""
+    out = set()
+    for e in ev:
+        if e.get("kind") not in WORKED_KINDS or e.get("dated_by") == "first_report":
+            continue
+        if e.get("kind") == "fax" and not e.get("confirmed"):
+            continue
+        d = str(e.get("date") or "")[:10]
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+            out.add(d)
+    return sorted(out)
 
 
 # ------------------------------------------------------------------------------------------------- reading the facts
@@ -3310,7 +3333,7 @@ def _decide(fx: dict, today: str) -> dict:
     res: dict = {"work_state": None, "follow_up_on": None, "state_basis": None, "evidence": [], "rule": None, "person": False,
                  "proof": None, "deadline": None, "deadline_basis": None, "work": None, "answered": None, "appeal_block": None,
                  "credit_cents": 0, "closed_on": None, "closed_basis": None, "last_window": None, "late_window": None,
-                 "route": None, "takeback": None, "settled": None}
+                 "route": None, "takeback": None, "settled": None, "work_days": work_days(ev)}
     deadline, dbasis = _deadline(f)
     res["deadline"], res["deadline_basis"] = deadline, dbasis
     wins = windows(f, deadline, dbasis, fx)

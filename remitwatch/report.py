@@ -72,6 +72,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         if st in by:
             lines.append(f"| {STATUS_WORDS[st]} | {by[st]['n']:,} | {money(by[st]['rec'] if st == 'resolved' else by[st]['cents'])} |")
     lines.append("")
+    lines += year_section(store)
     # stale rows (worked findings the rules no longer produce, kept for their notes) are left out of every count here
     new = q("""SELECT category, signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings
                WHERE first_seen = (SELECT MAX(first_seen) FROM findings WHERE COALESCE(stale,0)=0) AND COALESCE(stale,0)=0
@@ -165,6 +166,20 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         for r in info:
             lines.append(f"- {r['title']}")
     return "\n".join(lines)
+
+
+def year_section(store: Store) -> list[str]:
+    """The scoreboard's totals from Jan 1, 2026 (the owner's decision of 29 Nov 2026), one line each: items worked, money
+    back with its part after RemitWatch flagged it, lost to deadlines, given up without a decision. The Since line Results
+    shows, as read today (results.year_lines: one definition); nothing when it cannot be read."""
+    from . import runlog, runtime
+    from .results import year_lines
+    try:
+        got = year_lines(store.conn, runtime.practice_today())
+    except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
+        runlog.caught(exc, "report.year_section")
+        return []
+    return [f"- {x}" for x in got] + [""] if got else []
 
 
 def skin_section(store: Store, today: str) -> list[str]:

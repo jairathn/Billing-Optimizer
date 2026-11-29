@@ -300,7 +300,12 @@ EXTRA_FINDING_COLS = {
     # for an item that involves none (NULL: a row saved before this column, which the API labels by the same rule). A
     # label only: no state, count, figure or ranking reads it, and the decision log does not track it (runlog.TRACKED)
     "skin_kind": "TEXT",
+    # the days a person worked or decided the item (states.work_days: a JSON list of days), kept from every run, so an
+    # A/R pull that holds only a line's newest note never erases the day an earlier note was seen: the scoreboard's Worked
+    # column counts the items worked week by week from them (results.year_figures)
+    "work_days": "TEXT",
 }
+WORK_DAYS_KEEP = 400            # the newest days kept on one item (a year of daily work and more)
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
 AUTO_NOTE_PREFIX = "Paid on a later remittance"
 # items from EMA's reports alone, or carrying their own facts: the line outcome (ema_checks.line_outcomes) is worked out
@@ -325,6 +330,24 @@ UNSEEN_REASONS = ("no_ema_reports", "payer_remittances_stop", "ambiguous", "befo
 PAYER_POLICY_KEY = "ema:payer_policy"       # meta: codes a payer never pays, folded out of the work (835 and EMA-only items)
 POLICY_SUMMARY_KEY = "ema:policy_summary"   # meta: the write-off pattern table for the owner's policy (O11), from the run
 PAYMENT_OUTCOMES = ("paid_after", "paid_after_other")   # the line outcomes an EMA closure (C6, rebilled) rests on
+
+
+def merge_work_days(old: object, new: object) -> str | None:
+    """The days a person worked an item, as the findings column keeps them (a JSON list of days, oldest first): the days kept
+    before (old, the column's text or a list) with this run's (new, states.work_days), never one lost, the newest
+    WORK_DAYS_KEEP kept. None when there is none. A value that does not read as a list adds nothing."""
+    days: set[str] = set()
+    for v in (old, new):
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except ValueError:
+                v = None
+        for d in v if isinstance(v, list) else ():
+            d = str(d or "")[:10]
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+                days.add(d)
+    return json.dumps(sorted(days)[-WORK_DAYS_KEEP:], separators=(",", ":")) if days else None
 
 
 def _usd(cents) -> str:
@@ -12061,6 +12084,7 @@ class Detector:
             st = got.get(r["finding_id"])
             if not st:
                 continue
+            r["work_days"] = merge_work_days(r.get("work_days"), st.get("work_days"))
             r["work_state"], r["follow_up_on"] = st.get("work_state"), st.get("follow_up_on")
             r["state_basis"] = (st.get("state_basis") or "")[:300] or None
             r["appeal_block"] = st.get("appeal_block") or self._never_payable_block(r, st)
@@ -13002,6 +13026,8 @@ class Detector:
                 # the state it had before this run (never stored from here: not a column): the owner's skin substitute
                 # policy never takes an item that had already expired, lost to its deadline then (states._skin_policy)
                 f["_prev_work_state"] = prev.get("work_state")
+                # the days a person worked it, seen by earlier runs (an heir's come with it): the states add this run's
+                f["work_days"] = prev.get("work_days")
             if f.get("auto_status"):
                 if st in ("open", "in_progress", "appealed") and not (prev and prev["finding_id"] in overridden):
                     prev_status, st, auto_note = st, "resolved", f.get("auto_notes")     # remembered so it can be undone exactly

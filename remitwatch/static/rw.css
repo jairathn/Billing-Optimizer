@@ -838,6 +838,8 @@ td.row { cursor: pointer; }
 .panel > .scroll > table th:last-child, .panel > .scroll > table td:last-child,
 .panel > table th:last-child, .panel > table td:last-child { padding-right: var(--sp-5); }
 .scroll.na-list { max-height: 60vh; }
+/* Results' week by week: every week since Jan 1, 2026 in a box that scrolls, the current week on top, the heads kept */
+.scroll.rs-weeks { max-height: 60vh; }
 table.mini td, table.mini th { padding: 6px 8px; }
 table.dense td { padding-top: 7px; padding-bottom: 7px; }
 table.plain th { position: static; background: none; }
