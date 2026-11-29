@@ -707,7 +707,10 @@ def test_idle_serverless_runs_carry_the_self_regulation_to_the_next_run(box):
     from remitwatch import cloud, selfcheck
     root, client, state = box
     write_remits(root / DATA, visits_with_downcodes()[:30])
-    assert _cloud(state, client)["plan"]["level"] == 0
+    first = _cloud(state, client)
+    assert first["plan"]["level"] == 0
+    if first.get("tidy"):
+        _cloud(state, client)           # the chain's last run (the Results figures a run that analyses leaves to it)
 
     hour = iter(range(1, 24))
 
