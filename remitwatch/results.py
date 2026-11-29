@@ -109,7 +109,9 @@ YEAR_BASIS = {
              "made before it closed (denied and short-paid lines, payment fees and refunds), at their dollars short, each line "
              "once, never more than the item was ever short less what EMA wrote off on it (counted as given up) and what came "
              "back on it. An item a person let go, sent or marked done before its window closed, or that an owner-approved "
-             "policy accepts, is never lost; a decision made after the window closed does not take the loss back."),
+             "policy accepts, is never lost; a decision made after the window closed does not take the loss back. An item the "
+             "rules close before its own last day (the claim went to another payer, whose window to dispute its answer "
+             "closed) counts in the week RemitWatch first saw it closed, never in a week still to come."),
     "given_up": ("What EMA wrote off that week at posting on items no person decided and no owner-approved policy covers "
                  "(service from 2025 on)."),
 }
@@ -474,6 +476,24 @@ def _deadline_of(f: dict) -> str | None:
     return max(vals) if vals else None
 
 
+def _lost_day(f: dict, today: str) -> str:
+    """The day an item a run saw expire was lost: its last day (_deadline_of) once that day has passed, else the run's own
+    day. The rules can call an item expired before its own last day (the claim was rebilled to another payer, which
+    answered, and that payer's window to dispute the answer closed: states C60); its loss is never dated in a week still
+    to come."""
+    d = _deadline_of(f)
+    return d if d and d < today else today
+
+
+def _registry_lost_on(r: dict) -> Any:
+    """A registry loss's day: lost_on, never later than the day the run saw the item expire (expired_on). A row an older
+    build wrote with the item's own later last day (_lost_day) reads as the day the run saw it."""
+    lo, ex = r.get("lost_on"), r.get("expired_on")
+    if lo and ex and str(lo)[:10] > str(ex)[:10]:
+        return ex
+    return lo or ex
+
+
 def _pattern_refs(signal: Any, code: Any, ev: dict, left: bool = True) -> list[list]:
     """The claims a routine-rate review names, [claim id, date of service, code, line key or None]: those it lists
     ('claims', their lines in 'line_keys'; a repricing request's claims carry their own code), and with `left` those that
@@ -670,7 +690,7 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
                 if counted is None:
                     counted = _counted_lost(conn)
                 lost_cents, mine, elsewhere = _lost_of(f, first, counted)
-                expired_on, lost_on = t, _deadline_of(f) or t
+                expired_on, lost_on = t, _lost_day(f, t)
                 for k in mine:
                     counted.setdefault(k, fid)
                 if elsewhere or (f.get("signal") in WINDOWED_SIGNALS and mine):
@@ -686,7 +706,7 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
                     counted = _counted_lost(conn)
                 more, mine, _elsewhere = _lost_of(f, first, counted)
                 if more > 0:
-                    day = _deadline_of(f) or t
+                    day = _lost_day(f, t)
                     fi = _json(info)
                     parts = [[str(p[0]), int(p[1])] for p in _lost_parts_of(fi, lost_on or expired_on, lost_cents)] + [[day, more]]
                     for k in mine:
@@ -2105,8 +2125,8 @@ def _lost(reg: dict) -> tuple[dict, dict]:
     for fid, r in rows:
         # a routine-rate review that expired twice (listed again for new claims) has two losses, each in its own week
         fi = r.get("flag_info") or {}
-        parts = _lost_parts_of(fi, r.get("lost_on") or r.get("expired_on"), r.get("lost_cents")) if fi.get("lost_parts") else \
-            [(r.get("lost_on") or r.get("expired_on"), int(r.get("lost_cents") or 0))]
+        parts = _lost_parts_of(fi, _registry_lost_on(r), r.get("lost_cents")) if fi.get("lost_parts") else \
+            [(_registry_lost_on(r), int(r.get("lost_cents") or 0))]
         for day, cents in parts:
             w = week_of(day)
             weeks[w][0] += 1
@@ -2735,7 +2755,9 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         # one scope for the column, whichever run saw the item first
         scope = ",".join(f"'{c}'" for c in REGISTER_CATEGORIES)
         sigs = ",".join(f"'{c}'" for c in REGISTER_SIGNALS)
-        rows = conn.execute(f"""SELECT f.finding_id, f.signal, f.shortfall_cents, {last}, {lk_col}, {ev}, f.work_state, f.status
+        first_col = "f.first_seen" if "first_seen" in fc else "NULL"
+        rows = conn.execute(f"""SELECT f.finding_id, f.signal, f.shortfall_cents, {last}, {lk_col}, {ev}, f.work_state, f.status,
+                                       {first_col}
                                 FROM findings f WHERE (f.category IN ({scope}) OR f.signal IN ({sigs})) AND COALESCE(f.stale,0)=0
                                   AND {op} <> '{SKIN_POLICY}'
                                   AND ((f.work_state='expired' AND f.status IN ('open','in_progress'))
@@ -2783,6 +2805,12 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
                     continue
                 if before and not (day and str(day)[:10] < before):
                     continue
+            if before is None and day and str(day)[:10] >= t:
+                # the rules called it expired before its own last day (the claim was rebilled to another payer, which
+                # answered, and that payer's window to dispute the answer closed: states C60), and no run saw it leave
+                # Work now (the registry would hold it): lost by the day RemitWatch first flagged it, never in a week
+                # still to come (the same rule as the registry's, _lost_day)
+                day = r[8] or t
             s = day_of(day)
             if not s or int(short or 0) <= 0 or (lk and lk in taken):
                 continue
