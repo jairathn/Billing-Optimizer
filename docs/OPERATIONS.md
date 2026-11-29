@@ -323,9 +323,10 @@ report. What each column counts, and where it comes from:
   reprocessing), the new payment first pays back what was taken, counted in the weaker of the two payments' groups: money
   paid before anyone worked the item, or paid again after the payer's answer time, never becomes Recovered. Work done after
   RemitWatch read the payer's remittance (an 835 often arrives days before the payment date it carries) never counts for
-  that payment. Recovered never counts money paid before RemitWatch flagged an item. The server works the Results figures
-  out in each cycle that analyses; the serverless site in the run that follows the analysis (the chain's last run), and
-  the weekly email waits for them. An email whose figures were worked out on an earlier day says that day.
+  that payment. Recovered never counts money paid before RemitWatch flagged an item. Each analysis works the Results
+  figures out on both hosts, before the weekly email reads them; a serverless run with no time left for them leaves them
+  to the chain's last run, and its weekly email waits for that run. An email whose figures were worked out on an earlier
+  day says that day.
 - **Lost to deadlines** (dollars, items). Items whose last window to appeal or correct closed with money still owed and
   no person's decision made before it closed, in the week that last window closed (the latest of the item's own date,
   the payer's own limit and the last window it stays open under), each line once: denied and short-paid lines, payment

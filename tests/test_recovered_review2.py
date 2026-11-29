@@ -387,17 +387,12 @@ def _newest_report(state) -> str:
     return state.get(names[-1]).decode() if names else ""
 
 
-def test_the_weekly_email_never_gives_figures_the_run_had_no_time_to_work_out(tmp_path, monkeypatch):
-    """The serverless run that analyses worked the Results figures out only with RESULTS_MIN_LEFT_S (45 s) left; with less,
-    it left them to the chain's next run ('tidy', cloud.tidy_due), but sent the weekly email when it was due, after its
-    saves, from whatever figures the store held: the ones of the press before. Biller One marked the appeal Sent on the
-    item's third day and the payer paid $90 eight days later: the email said "Recovered through work in RemitWatch: $0.00
-    on 0 items." while the tidy run, a moment later, stored "$90.00 on 1 item" (and sent nothing).
-
-    Changed with the fix (the reviewer read the report of the run that analysed): a run that analyses never works the
-    figures out (they wait for the chain's next run, a fresh invocation with its own time) and its weekly email waits for
-    them; the chain's next run works them out and sends the email. The store's clock follows the test's, so the 835 is read
-    on the run's day, after the appeal (one read before it would rightly not count for it)."""
+def _press_after_an_appeal(tmp_path, monkeypatch, room: int | None) -> tuple:
+    """tests/test_cycle_converges.py's practice on the serverless host: a first press's chain, then Biller One marks an item's
+    appeal Sent on its third day and the payer pays $90 eight days later; the second press comes when the weekly email is
+    due, its run that analyses having `room` seconds of RESULTS_MIN_LEFT_S (None: as the code has it). The store's clock
+    follows the test's, so the 835 is read on the run's day, after the appeal (one read before it would rightly not count for
+    it). Returns (the second press's runs, the newest weekly report, the figures' Recovered line)."""
     from remitwatch import cloud
     from remitwatch import store as store_mod
     from tests import ema_fixtures as EF
@@ -432,31 +427,60 @@ def test_the_weekly_email_never_gives_figures_the_run_had_no_time_to_work_out(tm
     monkeypatch.setattr(store_mod, "utcnow", lambda: moment.isoformat(timespec="seconds"))
     marks = cloud._read_json(state, cloud.MARKS)            # the last weekly email went out eight days ago: it is due
     cloud._write_json(state, cloud.MARKS, dict(marks, last_report=(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=8)).isoformat()))
+    if room is not None:
+        monkeypatch.setattr(cloud, "RESULTS_MIN_LEFT_S", room)
     hop, trigger, force, outs = 0, "press", True, []
     while True:
         out = cloud.run_cloud_cycle(state, client, budget_s=600, trigger=trigger, force_detect=force, email=False, log=lambda *a: None)
         outs.append(out)
+        if "detect" in out:
+            monkeypatch.setattr(cloud, "RESULTS_MIN_LEFT_S", 45)    # the chain's next run has its time
         nxt = cloud.next_run(out, hop)
         if not nxt.get("trigger"):
             break
         hop, trigger, force = hop + 1, nxt["trigger"], False
-    analysed = [o for o in outs if "detect" in o]
-    assert analysed, outs
-    for o in analysed:                                      # with all the time it wants: no figures, no email
-        assert "results" not in o and "report_emailed" not in o, o
-    assert analysed[-1].get("report_waits") == "results" and "results" in (analysed[-1].get("tidy") or []), analysed[-1]
-    mailed_by = [o for o in outs if "report_emailed" in o]
-    assert len(mailed_by) == 1 and "detect" not in mailed_by[0] and (mailed_by[0].get("results") or {}).get("items") == 1, mailed_by
-    mailed = _newest_report(state)
     store, _ = cloud.load_raw(state)
     try:
         assert results.dashboard(store.conn)["money"]["a_cents"] == 9000
         recovered = results.recovered_lines(store.conn)[0]
     finally:
         store.close()
+    return outs, _newest_report(state), recovered
+
+
+def test_the_weekly_email_never_gives_figures_the_run_had_no_time_to_work_out(tmp_path, monkeypatch):
+    """The serverless run that analyses works the Results figures out only with RESULTS_MIN_LEFT_S (45 s) left; with less,
+    it leaves them to the chain's next run ('tidy', cloud.tidy_due). But the same run sent the weekly email when it was
+    due, after its saves, from whatever figures the store held: the ones of the press before. Biller One marked the appeal
+    Sent on the item's third day and the payer paid $90 eight days later: the email said "Recovered through work in
+    RemitWatch: $0.00 on 0 items." while the tidy run, a moment later, stored "$90.00 on 1 item" (and sent nothing). The
+    email is the owner's weekly word on what RemitWatch recovered; it carries no date and nothing said it was old.
+
+    Changed with the fix (the reviewer read the report of the run that analysed): that run's email now waits for the chain's
+    next run, which works the figures out and sends it."""
+    outs, mailed, recovered = _press_after_an_appeal(tmp_path, monkeypatch, room=10 ** 6)
+    analysed = [o for o in outs if "detect" in o]
+    assert analysed, outs
+    assert "results" not in analysed[-1] and "results" in (analysed[-1].get("tidy") or []), analysed[-1]
+    assert analysed[-1].get("report_waits") == "results" and "report_emailed" not in analysed[-1], analysed[-1]
+    mailed_by = [o for o in outs if "report_emailed" in o]
+    assert len(mailed_by) == 1 and "detect" not in mailed_by[0] and (mailed_by[0].get("results") or {}).get("items") == 1, mailed_by
     assert recovered == "Recovered through work in RemitWatch: $90.00 on 1 item."
     said = [x for x in mailed.splitlines() if "Recovered through work in RemitWatch" in x]
     assert said and recovered in said[0], (said, recovered)
+
+
+def test_a_run_with_time_left_works_the_figures_out_and_its_email_carries_them(tmp_path, monkeypatch):
+    """Added with the fix. The common case (a press's analysis leaves the run time to spare): the run that analyses works
+    the Results figures out itself, sends the weekly email with them, and leaves nothing for a further run to do for the
+    figures (a press stays one run unless something else is due)."""
+    outs, mailed, recovered = _press_after_an_appeal(tmp_path, monkeypatch, room=None)
+    analysed = [o for o in outs if "detect" in o]
+    assert analysed and (analysed[-1].get("results") or {}).get("items") == 1, analysed
+    assert "report_emailed" in analysed[-1] and not analysed[-1].get("report_waits"), analysed[-1]
+    assert "results" not in (analysed[-1].get("tidy") or []), analysed[-1]
+    said = [x for x in mailed.splitlines() if "Recovered through work in RemitWatch" in x]
+    assert said and recovered in said[0] and "$90.00 on 1 item" in recovered, (said, recovered)
 
 
 def test_a_fault_in_the_results_steps_own_check_never_costs_the_run_its_analysis(tmp_path, monkeypatch):
@@ -467,8 +491,7 @@ def test_a_fault_in_the_results_steps_own_check_never_costs_the_run_its_analysis
     analysis is lost, its status says the cycle failed, and every press dies at the same point. Before 073ebbc the same
     data_rev ran inside refresh, inside the try: the step failed alone and the run saved its analysis.
 
-    Added with the fix: a run that analyses no longer works the figures out (the chain's last run does), so the check runs
-    in a run that did not analyse; one more run with nothing new to read keeps the fault in the step too."""
+    Added with the fix: one more run with nothing new to read (it analyses nothing) keeps the fault in the step too."""
     import sqlite3
 
     from remitwatch import cloud

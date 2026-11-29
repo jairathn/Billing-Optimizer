@@ -84,12 +84,14 @@ wrong file), and the fault test now runs one more run with nothing new to read, 
   - EMA's check an 835 reversal took back is marked reversed (no answer won) and its row says so (rv3-money-7).
   - An archived item an older build saved (no money_events) gets balancing events dated on the last day it showed, so
     every split by day, work or person adds up to its own split (rv3-money-5).
-- Hosts: the serverless run that analyses never works the Results figures out; the chain's last run does (cloud.tidy_due
-  'results', a fresh invocation away from detection's peak), and a weekly email due in the run that analysed waits for
-  it (`report_waits`). The figures' check (results.stale) is inside the step's own try, under deadline_guard (hard=False)
-  (rv3-hosts-1, 2). An email whose figures were worked out on an earlier day says that day (rv3-hosts-3). The server is
-  unchanged (it works the figures out in the cycle that analyses). tests/test_cloud.py follows the chain to its last run
-  where a test then expects an idle run.
+- Hosts: a serverless run works the Results figures out after its analysis when it has RESULTS_MIN_LEFT_S (45 s) left;
+  with less it leaves them to the chain's last run (cloud.tidy_due 'results'), and a weekly email due in that run waits
+  for them (`report_waits`), so an email never carries the figures of the press before (rv3-hosts-1). The figures' check
+  (results.stale) is inside the step's own try, under deadline_guard (hard=False) (rv3-hosts-2). An email whose figures
+  were worked out on an earlier day says that day (rv3-hosts-3). The server is unchanged (it works the figures out in the
+  cycle that analyses). A first try had the run that analyses never work the figures out: every press then cost a second
+  run, which tests/test_hook_review.py's "a press stays one run unless something else is due" caught (the owner's
+  decision to run Vercel only on a press is about cost); dropped for this.
 - Pages and words: a week frozen under earlier counting rules (rules_version != VERSION) says so beside today's reading
   (rv3-version-1); the list behind a figure names each part with the groups' own names; the Overview KPI, the Analysis
   page's Progress card, the Progress tab's chart and the item's panel (mark it Paid, api.PAID_LATER, story's next step,

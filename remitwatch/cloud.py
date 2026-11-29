@@ -56,7 +56,7 @@ STATUS = "status.json"
 LOCK = "lock.json"
 CURSOR = "cursor.json"
 SERVING_MARK = "serving.json"       # which version of the store the dashboard's copy was built from, and by which build
-RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run that did not analyse, with this much time left
+RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run with at least this much time left
 SERVING_BUILD = "13"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
                                     # release's heirs, or push 2's EMA reports; 8: what the A/R's billing notes say, and the
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
@@ -2230,7 +2230,7 @@ def tidy_due(conn, plan: dict | None, *, today: str | None = None) -> list[str]:
     """What only a run that does not analyse does on this host, now due: the archive's pass ('archive': none for
     TIDY_ARCHIVE_HOURS, or the self-regulation has since asked for the tighter horizon), the provider tables an analysis
     left behind ('activity'), the weekly self-audit ('audit'), each unless the self-regulation leaves it for a calmer
-    run, and the Results figures, which a run that analyses leaves to this run ('results'; the weekly report waits for them).
+    run, and the Results figures the run that analysed had no time left for ('results'; its weekly report waits for them).
     Since the owner's decision 1 every run here is a press or a run of its chain, and a press analyses: a run that analysed
     hands these to one more run of the chain ('tidy', next_run), which analyses nothing unless files arrived."""
     from . import archive
@@ -2252,7 +2252,7 @@ def tidy_due(conn, plan: dict | None, *, today: str | None = None) -> list[str]:
         if "audit" not in skip and sc.audit_due(conn, today):
             due.append("audit")
         if results_mod.stale(conn, today):
-            due.append("results")       # a run that analyses leaves the Results figures to the chain's next run
+            due.append("results")       # the run that analysed had no time left to work the Results figures out
     except sqlite3.Error as exc:        # the next press asks again
         from . import runlog
         runlog.caught(exc, "tidy_due", level="warning")
@@ -2652,13 +2652,13 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
                                                       archive_result=out.get("archive_compact"), uploads=False)
             except Exception as exc:       # noqa: BLE001
                 runlog.caught(exc, "housekeeping")
-            # (R) the Results figures: the serverless pages only read what a run stored (the dashboard's copy carries them). A
-            # run that did not analyse works them out when what they rest on changed (results.stale: the store's own rows and
-            # the day, no state folder read), before the weekly report reads them. A run that analysed leaves them to one more
-            # run of the chain ('tidy': a fresh invocation, away from detection's peak and with its own time), and its weekly
-            # report waits for that run (review rv3-hosts-1). A fault in the figures or in their check stays in this step: the
-            # figures stay as they were and the run saves its own work (review rv3-hosts-2)
-            if not ran_detect and budget - (time.time() - t0) > RESULTS_MIN_LEFT_S:
+            # (R) the Results figures: the serverless pages only read what a run stored (the dashboard's copy carries them), so
+            # the run that settles works them out, after detection and before the weekly report reads them, when what they rest
+            # on changed (results.stale: the store's own rows and the day, no state folder read). A run with no time left leaves
+            # them to the chain's next run ('tidy'), and its weekly report waits for that run (review rv3-hosts-1). A fault in
+            # the figures or in their check stays in this step: the figures stay as they were and the run saves its own work
+            # (review rv3-hosts-2)
+            if budget - (time.time() - t0) > RESULTS_MIN_LEFT_S:
                 try:
                     if results_mod.stale(conn, today):
                         with rl.step("results"), deadline_guard(conn, t0 + budget, "The Results figures", hard=False):
@@ -2696,9 +2696,10 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
         report_due = bool(settled and (not last_report or _age_seconds(last_report) >= every * 86400) and "report" not in plan["skip"]
                           and conn.execute("SELECT 1 FROM detection_runs LIMIT 1").fetchone())
         if report_due and ran_detect:
-            # the report reads the Results figures (Recovered through work in RemitWatch), which a run that analysed leaves to
-            # the chain's next run: the report goes out with that run, after them (review rv3-hosts-1). A check that fails
-            # holds nothing back: the report says the day its figures were worked out (results.recovered_lines)
+            # the report reads the Results figures (Recovered through work in RemitWatch): when this run had no time left to
+            # work them out after its analysis, they wait for the chain's next run and the report goes out with that run, after
+            # them (review rv3-hosts-1). A check that fails holds nothing back: the report says the day its figures were
+            # worked out (results.recovered_lines)
             try:
                 if results_mod.stale(conn, sc.today_of()):
                     report_due = False

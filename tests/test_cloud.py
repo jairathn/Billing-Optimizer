@@ -97,11 +97,6 @@ def test_first_load_then_nothing_new_then_one_new_file(box):
     # would double what has to be held in memory
     assert [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL AND name LIKE 'ix_%' AND tbl_name='lines'")] == ["ix_lines_claim"]
 
-    # the chain's last run: a run that analyses leaves the Results figures to it (cloud.tidy_due, review rv3-hosts-1)
-    assert "results" in out["tidy"]
-    tidy = cycle(state, client)
-    assert "detect" not in tidy and "results" in tidy and not tidy.get("tidy")
-
     # nothing new: no download of data, no detection, and neither the store nor the dashboard's copy is uploaded again
     revs = (state.meta(cloud.RAW)["rev"], state.meta(cloud.SERVING)["rev"], state.get(cloud.CURSOR))
     paths: list = []
@@ -115,7 +110,7 @@ def test_first_load_then_nothing_new_then_one_new_file(box):
     assert (state.meta(cloud.RAW)["rev"], state.meta(cloud.SERVING)["rev"], state.get(cloud.CURSOR)) == revs
     assert len([p for p in paths if "/logs/" not in p]) == 2 and paths     # the lock and the status (and the run's own logs)
     status = json.loads(state.get(cloud.STATUS))
-    assert status["started"] == again["started"] and status["last_change"] == tidy["finished"]
+    assert status["started"] == again["started"] and status["last_change"] == out["finished"]
     assert status["totals"] == {"remit_files": 6, "findings": out["detect"]["findings"], "newest_payment": "2026-04-15"}
 
     # a release that changed the rules re-analyses once with nothing new, and saves what it found for the dashboard
@@ -405,8 +400,6 @@ def test_provider_tables_are_built_by_the_run_served_from_the_copy_and_rebuilt_a
     assert tc.get("/api/activity/trend", headers=auth).json()["ready"] is True
     assert tc.get("/api/activity/recent", headers=auth).json()["providers"] == []
     assert tc.get("/api/activity/overview").status_code == 401
-    # the chain's last run works out the Results figures the run that analysed left to it (cloud.tidy_due)
-    assert "results" in (first.get("tidy") or []) and "activity" not in cycle(state, client)
     # nothing new in Dropbox: the tables are not rebuilt and nothing is uploaded again
     idle = cycle(state, client)
     assert "activity" not in idle and idle["changed"] is False
@@ -661,12 +654,9 @@ def test_the_store_is_saved_before_the_dashboard_copy_and_a_copy_left_behind_is_
     assert state.meta(cloud.SERVING)["rev"] == rev and json.loads(state.get(cloud.STATUS))["error"].startswith("RuntimeError")
     assert state.meta(cloud.LOCK) is None
     monkeypatch.setattr(cloud, "save_serving", real)
-    # nothing new to read, but the copy is behind the store: it is rebuilt. The run that died had analysed and left the
-    # Results figures to the chain's next run (cloud.tidy_due): this run works them out, so the store is saved again for
-    # them alone, and the copy carries the store's newest data_rev
-    out = cycle(state, client)
-    assert out["ingest"]["remits"] == 0 and "detect" not in out and "serving" in out and "results" in out
-    assert state.meta(cloud.SERVING)["rev"] != rev and json.loads(state.get(cloud.SERVING_MARK))["data_rev"] == "3"
+    out = cycle(state, client)      # nothing new to read, but the copy is behind the store: it is rebuilt
+    assert out["ingest"]["remits"] == 0 and "detect" not in out and "serving" in out and "store" not in out
+    assert state.meta(cloud.SERVING)["rev"] != rev and json.loads(state.get(cloud.SERVING_MARK))["data_rev"] == "2"
     monkeypatch.setenv("REMITWATCH_STATE_DIR", str(root / "RemitWatch-state"))
     assert cloud.ServingCopy().connection().execute("SELECT COUNT(*) FROM findings WHERE signal='DOWNCODE_LEVEL_REDUCED'").fetchone()[0] == 4
     assert "serving" not in cycle(state, client)        # and not rebuilt again after that
@@ -707,11 +697,6 @@ def test_alert_mail_and_the_weekly_report_go_out_once(box, monkeypatch):
     run = lambda: cloud.run_cloud_cycle(state, client, budget_s=600, email=True, log=lambda *a: None)      # noqa: E731
     first = run()
     assert first["alerts"]["new"] >= 1 and first["notified"]["sent"] == 0 and sent == []
-    # the weekly report waits for the Results figures the chain's last run works out, and goes out with that run (mail is
-    # not set up yet: nothing is sent)
-    assert first["report_waits"] == "results" and "results" in first["tidy"]
-    last = run()
-    assert "results" in last and "report_emailed" in last and sent == []
     working["on"] = True                                             # mail is set up a day later
     second = run()
     assert second["notified"]["sent"] >= 1 and len(sent) == 1 and sent[0].startswith("RemitWatch alert")
@@ -836,8 +821,6 @@ def test_follow_up_review_points(box, monkeypatch):
     out = run()
     assert out["actions_folded"] == 0 and out["actions_waiting"] == 1 and "store" in out and "serving" in out
     assert raw_conn(state).execute("SELECT COUNT(*) FROM findings WHERE status='dismissed'").fetchone()[0] == len(fids)
-    if out.get("tidy"):
-        run()                   # the chain's last run (the Results figures the run that analysed left to it)
     idle = run()
     assert idle["actions_waiting"] == 1 and "store" not in idle and "serving" not in idle
 
