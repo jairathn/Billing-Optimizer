@@ -4,6 +4,12 @@ These build and run private copies of the real store. Everything they touch is p
 scratch folder (mode 700), with `python3 -I -B`, print aggregates only, never copy their outputs into the repository.
 Each script still names the old session's scratch folder in a constant near its top; point it at your own.
 
+What a world is and is not: it is the serverless site's store image (`/RemitWatch-state/store.sqlite.gz`) with EMA's
+reports read in, so it holds every 835, export and report the hosts read, and the detection a cycle runs on them. It does
+not hold the billers' work: they work on the server, whose store (statuses, calls, faxes, notes) is on the server's disk,
+and no route from a Claude session to it or to its backups is set up. Measure only what rests on the files on a world; for
+anything that depends on people's actions, ask the owner for a copy of the server's store first.
+
 - `world_ingest.py`: reads EMA's four reports (A/R and Production, 2025 and 2026) into a copy of the store image with the
   branch's own readers, then refreshes the posting ledger. The result is the "world" (store + `world_ema_ledger.sqlite`).
   The reports are in Dropbox under `/Trizetto Data/Trizetto/AR and Collections Reports from EMA`; the store image is

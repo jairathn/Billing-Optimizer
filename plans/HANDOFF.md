@@ -1,10 +1,8 @@
 # Handoff: where the work stands and what comes next
 
-Keep this file current. Whoever works on RemitWatch next (any Claude session, on either account) starts here, then reads
-`wip/plans:plans/README.md` (the original plan, briefs and research) and the owner's rules in `CLAUDE.md`, which lives on the
-push-2 branch (`git show origin/claude/ecstatic-fermi-orfcgo:CLAUDE.md`; it is not on main yet, and its code map describes
-push 2's modules, but its rules apply to every change). This file supersedes the "Next, in
-order" section of the README on `wip/plans`.
+Keep this file current. Whoever works on RemitWatch next (any Claude session, on either account) reads the owner's rules
+in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
+"Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
 Last updated: 2026-11-29 evening (the owner's three decisions after the scoreboard release; what runs now).
 
@@ -13,7 +11,8 @@ Last updated: 2026-11-29 evening (the owner's three decisions after the scoreboa
 The owner alternates two Claude sessions as their usage limits run out. Either can stop at any moment, so:
 
 - **One integration commit, two names.** `claude/ecstatic-fermi-orfcgo` and `claude/epic-davinci-imb6tj` always point at
-  the same integration commit. On resume: `git fetch origin`, then fast-forward your branch to whichever of the two is
+  the same integration commit. (On 29 Nov `claude/epic-davinci-imb6tj` is behind, at 7b2aeb0: the session that owns it
+  fast-forwards it when it resumes.) On resume: `git fetch origin`, then fast-forward your branch to whichever of the two is
   newer (they never diverge; if they ever do, merge, never force-push). After every merge, push the result to both names.
 - **Every unit works on its own `wip/<unit>` branch** (its own worktree), commits and pushes a WIP commit at each
   milestone, at least every 45 minutes, and keeps its exact state in `plans/progress/<unit>.md` on that branch: what is
@@ -25,9 +24,17 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 
 ### Start here (2026-11-29 evening, session on `claude/ecstatic-fermi-orfcgo`)
 
-State: main and the server run 787cae3 (the scoreboard year release; four environments passed, CI green, live on the
-server since 17:25 UTC). The working branch is ahead of main by plans-only commits (the reverted lost-ahead attempt and
-its notes): its code equals main's. Nothing runs in the background. No unit is half done.
+State: the code that runs is the scoreboard year release (787cae3: four environments passed, python3 1,773 + 1,977 +
+1,928 passed in three shards, CI green, live on the server since 17:25 UTC). main and the working branch are at 966c1a7,
+which adds plans files only (its code equals 787cae3's); the server rebuilt for it at 20:20 UTC (`/api/health` gives the
+commit). The server's automatic deploy skips a push that changes only `docs/` and `*.md` files; any other file, `plans/`
+scripts included, rebuilds it. One unit is in progress: `wip/recovered-worked` (decision 1 below).
+
+Private paths in these notes: `$S` is the session's own private scratch folder (never in the repository). The private
+world (a copy of the real store with EMA's reports, `plans/tools/world/README.md`) is built from the serverless site's
+store image in Dropbox. The billers work on the server, whose store (and every person's action) is on the server's disk:
+the private world does not hold their work, and no session here has a route to the server's store or its backups. Ask the
+owner for one before measuring anything that depends on people's actions.
 
 The owner's decisions of 29 Nov evening, in the order to build them:
 
@@ -39,25 +46,41 @@ The owner's decisions of 29 Nov evening, in the order to build them:
    what RemitWatch claims (Recovered, the money column, the top line, the return, the email) is bucket (a) only, money
    paid after a person's work in RemitWatch inside the payer's answer time. Buckets (b) and (c) stay visible as paid
    after the flag with no work in RemitWatch, never as RemitWatch's. One definition (tests/test_one_definition.py), both
-   hosts, docs (README, OPERATIONS "The Results scoreboard" and Results' wording). Status: being built on
-   `wip/recovered-worked` (see its progress file `plans/progress/recovered-worked.md` if it exists).
+   hosts, docs (README, OPERATIONS "The Results scoreboard" and Results' wording). Status (21:40 UTC): built on
+   `wip/recovered-worked` (db81d94, then its progress file `plans/progress/recovered-worked.md` on that branch): 11 new
+   tests on both store kinds, seven old tests moved to the new rule, related suites and node checks pass; the four
+   environments and an independent review were running. Money back and the weeks' "after flag" keep their meaning (what
+   came back after the flag, worked or not); the lift section is unchanged; the "may have come back anyway" line is no
+   longer shown. Not on main yet.
 2. **Medicare rule (states C60): "Yes."** A claim Medicare denied, then rebilled to Medicaid (or another payer) as the
    payer that pays first, stays open while Medicare's own appeal window is open, even after the other payer answered and
    its window closed. C60 (states._follow, near line 4000: `other or (lastw and today > lastw)`) closes it today. Keep
    C60's shortcut for a first payer whose denial says it is the wrong payer (the hospice case of
-   tests/test_states.py::test_rebilled_to_the_right_payer_whose_denial_window_closed_is_expired), not for a Medicare
-   denial that still stands. The state's words and next step then point to Medicare's appeal. On the private copy 4
-   items match; 2 were inside Medicare's window on 24 Nov. Ask the owner before widening it beyond Medicare.
+   tests/test_states.py::test_rebilled_to_the_right_payer_whose_denial_window_closed_is_expired, where the first payer
+   is a Medicare Advantage plan), not for a denial by traditional Medicare (payer_kind "medicare") that still stands. The
+   two wrong-payer code lists differ (states.OTHER_PAYER_CARCS has B9; archive_rules.WRONG_PAYER_CARCS has 24, 32 and
+   33): use one list for this rule, the union, and say so in a test. The state's words and next step then point to
+   Medicare's appeal. On the private copy 4 items match; 2 were inside Medicare's window on 24 Nov. The owner's "Yes"
+   answered: "Should the app keep claims like these open while Medicare's window is open?" Ask before widening it to
+   Medicare Advantage or other payers.
 3. **"I'm not worried about the small bug."** The loss dated in a week still to come (`plans/progress/lost-ahead.md`)
    is low priority. Its older findings (the weekly report and the due alert list an item the rules closed as still
    appealable, rv-readers-5/6/8) are small and can wait too.
 
-Then: the UI units after ui-a (`wip/ui-signin` paused), and the ModMed sandbox test of visit notes (later).
+Then: `wip/ui-signin` (the branded sign-in page, paused: it needs finishing and two security reviews; every other UI unit
+is merged and live), and the ModMed sandbox test of visit notes (later).
 
 The private word list for `tests/test_docs.py::test_private_words_stay_out_of_the_repository` (REMITWATCH_PRIVATE_WORDS)
 lives only in the session that built it (`$S/docs_private/all_words.txt`: practice names, staff names, the Site ID, the tax
 ID, the live addresses). A new session without it sees that test skip; rebuild it from the store and the EMA reports
-(practice and clinician names, payee tax IDs from the 835s) or ask the owner where a private copy is kept.
+(practice and clinician names, payee tax IDs from the 835s) or ask the owner where a private copy is kept. Run it on its
+own, never through `plans/tools/shard.sh` or `four_envs.sh` (they unset every REMITWATCH_ variable, so the test skips
+there): `REMITWATCH_PRIVATE_WORDS=<the list> python3 -m pytest -q tests/test_docs.py tests/test_style.py`.
+
+The four environments: `plans/tools/four_envs.sh <tree> <tag>` with `PY_NEWEST`, `PY312` and `PY311` naming the three
+interpreters. Build them with `uv venv -p <python> <dir>` and `uv pip install -p <dir>/bin/python --upgrade -r
+requirements-dev.txt` (Python 3.12 with SQLite 3.45: `/usr/bin/python3.12`; Python 3.11.1 with SQLite 3.40.0: `uv python
+install 3.11.1`). A full python3 run takes about 15 minutes in three shards and about 3 GB of temporary space.
 
 ### Released 2026-11-29: the scoreboard counts the year from Jan 1 (session on `claude/ecstatic-fermi-orfcgo`)
 
