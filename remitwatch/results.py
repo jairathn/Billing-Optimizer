@@ -2742,16 +2742,17 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
                                        OR f.status IN ('dismissed','lost','appealed')
                                        OR (f.status='resolved' AND {sr}='person_done'))""").fetchall()
         # the first day a person decided each item (a status that decides it, or a hide rule), on the practice's calendar: a
-        # Started is no decision, so one Started in time and let go after the window closed stays lost
+        # Started is no decision, so one Started in time and let go after the window closed stays lost. A decision made
+        # before Jan 1, 2026 needs no day: its item's window closed after it (decided in time) or before 2026 (no week here)
         decided: dict[str, str] = {}
         late = [r[0] for r in rows if not (r[6] == "expired" and r[7] in ("open", "in_progress"))]
         if late and _table(conn, "finding_events"):
             for fid, at in _in_rows(conn, "SELECT finding_id, MIN(at) FROM finding_events WHERE kind IN ('manual','hidden') "
                                           "AND to_status IN ('dismissed','lost','appealed','resolved') AND finding_id IN ({ids}) "
                                           "GROUP BY finding_id", late):
-                x = _d(at)
+                x = day_of(at)
                 if x:
-                    decided[fid] = x.isoformat()
+                    decided[fid] = x
         keep: list[tuple] = []
         for r in rows:
             fid, sig, day, ws, st = r[0], r[1], str(r[3] or "")[:10], r[6], r[7]

@@ -690,10 +690,12 @@ def test_a_loss_stays_a_loss_when_a_person_lets_the_item_go_after_its_window_clo
 def test_the_first_decision_a_person_made_decides_whether_a_closed_window_is_lost(store):
     """y-1: Sent before the window closed and let go after it (F1) was decided in time: never lost. Started in time and let
     go after it (F2): a Started is no decision, lost. A hide rule (F3) or a person's Done (F4) after the window closed keep
-    the loss; a Done on the window's last day (F5) is in time."""
-    for n in range(1, 6):
+    the loss; a Done on the window's last day (F5) is in time, and so is a let go of Dec 31, 2025 at 10 PM Eastern (F6, a
+    moment stored on UTC's Jan 1)."""
+    for n in range(1, 7):
         denial(store, n, appeal_deadline="2026-03-05", closes_on="2026-03-12")
-    store.conn.execute("UPDATE findings SET status='dismissed', work_state='accepted' WHERE finding_id IN ('F1','F2','F3')")
+    store.conn.execute("UPDATE findings SET status='dismissed', work_state='accepted' WHERE finding_id IN ('F1','F2','F3','F6')")
+    event(store, "F6", "manual", at="2026-01-01T03:00:00+00:00", frm="open", to="dismissed", actor="Biller One")
     store.conn.execute("""UPDATE findings SET status='resolved', work_state='done', state_rule='person_done', recovered_cents=0
                           WHERE finding_id IN ('F4','F5')""")
     event(store, "F1", "manual", at="2026-03-02T15:00:00+00:00", frm="open", to="appealed", actor="Biller One")
