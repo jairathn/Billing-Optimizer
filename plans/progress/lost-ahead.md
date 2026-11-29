@@ -1,0 +1,71 @@
+# lost-ahead: a loss the rules close early, dated in a week still to come
+
+Status (2026-11-29): open. A first fix (9ab2ebc) was reverted (0231b35) after two independent reviews. The released code
+(787cae3, the scoreboard year release) keeps the original behaviour described below. Nothing here changes a state, a
+count or a total: it is about which week a loss sits in, and a few readers that disagree about items the rules closed.
+
+## The problem
+
+- states.py rule C60 (in states._follow, near line 4000): when a claim was rebilled to another payer, that payer answered,
+  and its window to dispute the answer closed, the item is Expired even while its own date (appeal_deadline, closes_on)
+  is still ahead.
+- results.year_figures (its second path, items no run saw leave Work now) dates the loss by the item's own last day
+  (MAX of appeal_deadline, legal_deadline, closes_on). results.update_registry does the same when a run sees the item
+  leave Work now (`lost_on = _deadline_of(f) or t`). So the week rows can show a loss in a week still to come.
+- Totals are right and each loss is counted once. Only the week is wrong, and the row for a week still to come looks odd.
+- On a private copy of the real store (24 Nov): 5 Expired items had their own last day ahead. 4 of them have an EMA
+  write-off, so they count as given up, not lost. 1 showed as lost in the week after the current one.
+
+## Why 9ab2ebc was reverted
+
+It dated such a loss by comparing the item's own last day with the day the figures are read (`day >= t` gave first_seen).
+The reviews (wf_f20ce2c6-e35, lenses money and readers) showed, each with a failing test:
+
+- rv-money-2 / rv-readers-1 (high): the same loss sat in the week of its first flag while its own day was ahead, then in
+  the week of its own day after it. Both weeks froze with it, so the week rows added up to twice the Since line.
+- rv-money-1 / rv-readers-3 (medium): an item first flagged before Jan 1, 2026 (or on UTC's Jan 1 before 5 AM, Dec 31 in
+  the practice's time) dropped out of 2026's totals while its own day was ahead.
+- rv-money-3 / rv-readers-2 (medium): an item Waiting when flagged and closed later was put in its first-flag week, which
+  had frozen without it.
+- rv-money-4 (medium): the record of losses kept an early loss after the item came back to Work now and expired again.
+- rv-money-3b, rv-money-6, rv-money-7, rv-readers-9 (low): a stored row moved into a frozen week, a missing first_seen
+  wandering week to week, stored figures not worked out again, and docs that promised more than the code did.
+
+## Older problems the reviews found (not caused by 9ab2ebc)
+
+- rv-money-5 / rv-readers-8: a person's let go made after the rules closed the item, but before its own day, takes the
+  loss back on year_figures' second path, while the record of losses keeps it. One rule should decide both.
+- rv-readers-5: selfcheck.given_up and results.live_sql ('given_up:recoverable', 'given_up:past') call an item the rules
+  closed "still appealable" because they look at its own last day only, never at work_state.
+- rv-readers-6: report.build_report's due list and "Open, still appealable, by payer", and the due alert in alerts.py,
+  include items the rules closed (work_state expired). The weekly email can send a biller to a closed item.
+- rv-readers-4 / rv-money-7: after a deploy that changes a figure's rule, stored figures are not worked out again until a
+  new analysis (results.needs_compute compares detect_run only). Bump results.VERSION and compare it there.
+- rv-readers-7: insights.missed (Today's "Window closed in the last 30 days") dates a closing by the item's own last day.
+
+## The design both reviewers arrived at
+
+1. results.update_registry records once, in the row's flag_info, the day a run first saw the item Expired
+   (expired_seen), and whether a run had seen it open before. It is dropped when the item is seen open again.
+2. results._year_parts carries {finding id: expired_seen} in year_parts, so both hosts read the same day.
+3. year_figures' second path dates the loss by min(own last day, expired_seen). first_seen is a fallback only for an item
+   no run saw open, and never a day before Jan 1, 2026 that would drop a 2026 loss.
+4. The decided check (a person's let go, Sent or Done) compares the decision with that same closing day.
+5. An early loss in the record of losses is taken back when the item comes back to Work now, unless its week is frozen.
+6. results.VERSION bumped and compared in needs_compute; one press of Run the analysis now on the serverless site.
+7. docs/OPERATIONS.md (the Lost bullet) and results.YEAR_BASIS['lost'] say exactly what the code then does.
+
+## The reviewers' tests
+
+- plans/progress/lost-ahead_needs_tests_money.py (rv1 to rv7) and plans/progress/lost-ahead_needs_tests_readers.py (rv1
+  to rv8), invented data only, written against 9ab2ebc. Port them into tests/ for the next unit. On 787cae3 some fail for
+  the original reason (a week still to come) and some pass (they guard against 9ab2ebc's regressions): both kinds must
+  pass after the real fix.
+
+## A question for the owner (not a code bug)
+
+C60 counts a claim as closed when it was rebilled to another payer as the payer that pays first, that payer answered and
+its window closed, whatever the first payer's own window says. On the private copy, 4 Medicare denials had been sent to a
+state Medicaid plan as the first payer; Medicaid paid nothing and its window closed. On 24 Nov two of them were still
+inside Medicare's own appeal window. If the billers meant Medicaid as the second payer, Medicare's denial still matters and
+those could still be appealed. Asked on 29 Nov.

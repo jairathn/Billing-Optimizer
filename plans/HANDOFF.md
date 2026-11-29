@@ -38,6 +38,10 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   A/R notes, kept per item in `findings.work_days`, the app's marks, faxes sent). A call nobody recorded is not counted.
 - The review's y-1 to y-10 are fixed except y-7 (the week table on a phone scrolls sideways; `plans/progress/scoreboard-year.md`).
 - Private run of the release on the real store: no item moved, no decision row added, every state total unchanged.
+- Known, open: an item the rules close early (states C60: rebilled to another payer whose window closed) while its
+  own date is still ahead has its loss dated by that own date, so a week still to come can show it. Totals are right.
+  A first fix was reverted after review (it moved losses between weeks); the findings, three older problems the
+  reviews found and the design for the real fix are in `plans/progress/lost-ahead.md`.
 
 ### Released 2026-11-29: skin substitutes stay workable, with a label (session on `claude/ecstatic-fermi-orfcgo`)
 
