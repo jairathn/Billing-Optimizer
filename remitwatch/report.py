@@ -65,7 +65,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     prog = q("""SELECT status, COUNT(*) n, SUM(shortfall_cents) cents, SUM(recovered_cents) rec FROM findings
                 WHERE category IN ('downcoding','bundling','denial','underpayment') AND COALESCE(stale,0)=0 GROUP BY 1""")
     by = {r["status"]: r for r in prog}
-    lines.append("## Scoreboard")
+    lines.append("## Items by status")
     lines.append("| status | items | dollars |")
     lines.append("|---|---:|---:|")
     for st in ("open", "in_progress", "appealed", "resolved", "lost", "dismissed"):
@@ -169,13 +169,15 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
 
 
 def year_section(store: Store) -> list[str]:
-    """The scoreboard's totals from Jan 1, 2026 (the owner's decision of 29 Nov 2026), one line each: items worked, money
-    back with its part after RemitWatch flagged it, lost to deadlines, given up without a decision. The Since line Results
-    shows, as read today (results.year_lines: one definition); nothing when it cannot be read."""
+    """What RemitWatch recovered (money after work in it) and, apart, what came back with no work in it inside the payer's
+    answer time (results.recovered_lines, the owner's decision of 29 Nov 2026: "RemitWatch hasn't saved us any money
+    because nothing has been worked on the platform yet"), then the scoreboard's totals from Jan 1, 2026, one line each:
+    items worked, money back with its part after RemitWatch flagged it, lost to deadlines, given up without a decision.
+    The figures Results shows, as read today (one definition each); nothing when they cannot be read."""
     from . import runlog, runtime
-    from .results import year_lines
+    from .results import recovered_lines, year_lines
     try:
-        got = year_lines(store.conn, runtime.practice_today())
+        got = recovered_lines(store.conn) + year_lines(store.conn, runtime.practice_today())
     except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
         runlog.caught(exc, "report.year_section")
         return []

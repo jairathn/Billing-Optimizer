@@ -48,8 +48,9 @@ def test_todays_strip_is_results_this_week(world, tmp_path, monkeypatch, mode, b
         site = _site_from_db(site, tmp_path, monkeypatch)
     sw = site.c.get("/api/brief").json()["score_week"]
     cw = site.c.get("/api/results/scoreboard").json()["weeks"][-1]
-    assert sw == {"week": week, "recovered_cents": back, "lost_cents": lost}, sw
-    assert (cw["week"], cw["recovered_cents"], cw["lost_cents"]) == (week, back, lost), cw
+    # figures an older build stored name the week's money after the flag recovered_cents: read as the money after the flag
+    assert sw == {"week": week, "after_flag_cents": back, "lost_cents": lost}, sw
+    assert (cw["week"], cw["after_flag_cents"], cw["lost_cents"]) == (week, back, lost), cw
 
 
 @pytest.mark.parametrize("mode", ["server", "serverless"])
@@ -92,7 +93,7 @@ def test_this_week_is_the_practices_week_when_a_payment_is_dated_next_monday(wor
         from tests.test_last_day import _site_from_db
         site = _site_from_db(site, tmp_path, monkeypatch)
     sw = site.c.get("/api/brief").json()["score_week"]
-    assert sw == {"week": week, "recovered_cents": 0, "lost_cents": 7300}, sw
+    assert sw == {"week": week, "after_flag_cents": 0, "lost_cents": 7300}, sw
 
 
 # ----------------------------------------------------------------------------------------------- an empty store (held)
@@ -141,9 +142,9 @@ def test_todays_strip_says_the_money_in_results_own_words():
     static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remitwatch", "static")
     today = open(os.path.join(static, "today.js"), encoding="utf-8").read()
     results = open(os.path.join(static, "results.js"), encoding="utf-8").read()
-    strip_back = re.search(r"recovered_cents\)\}\s*([^`']+)`", today)
+    strip_back = re.search(r"after_flag_cents\)\}\s*([^`']+)`", today)
     strip_lost = re.search(r'Lost to deadlines, this week.*?<span class="td-sub">([^<]+)</span>', today, re.S)
-    tile_back = re.search(r"fig\('Back', cw\.recovered_cents, [^,]+, '[^']*', '([^']+)'", results)
+    tile_back = re.search(r"fig\('Back', cw\.after_flag_cents, [^,]+, '[^']*', '([^']+)'", results)
     tile_lost = re.search(r"fig\('Lost to deadlines', cw\.lost_cents, [^,]+, '[^']*', '([^']+)'", results)
     assert strip_back and strip_lost and tile_back and tile_lost, "the strip's or the tiles' words moved: point this test at them"
     assert strip_back.group(1).strip() == tile_back.group(1), (strip_back.group(1), tile_back.group(1))

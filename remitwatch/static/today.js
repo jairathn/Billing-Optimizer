@@ -199,7 +199,7 @@ function tdStripHtml(td, b){
         : (due ? '<span class="td-sub">Nothing in it closes within 7 days.</span>' : '')}
     </div>`;
   } else left = `<div class="td-whole"><span class="lbl">Work now</span><span class="fig">–</span><span class="td-sub">${td === undefined ? 'Counting…' : ''}</span></div>`;
-  const back = sw && sw.recovered_cents ? ` · ${money(sw.recovered_cents)} came back after flagging` : '';
+  const back = sw && sw.after_flag_cents ? ` · ${money(sw.after_flag_cents)} came back after flagging` : '';
   const week = `<div><span class="lbl">Sent or paid this week</span><span class="fig">${money(done.week_cents||0)}<small>${esc(pl(done.week_n||0, 'item'))}</small></span>
       <span class="td-sub">${Number(done.today_n||0).toLocaleString()} changed today${back}</span></div>`;
   const lostFig = `<span class="lbl">Lost to deadlines, this week</span><span class="fig">${sw && sw.lost_cents != null ? money(sw.lost_cents) : '–'}</span>`;

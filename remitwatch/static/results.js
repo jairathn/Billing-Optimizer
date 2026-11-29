@@ -8,6 +8,9 @@
 // the scoreboard's figures open their own lists: lost to deadlines and given up are the year's, since Jan 1, 2026 (one
 // definition of each on every page, GET /api/results/scoreboard)
 const RS_KEY_OF = {recovered: 'returned:a', lost: 'lost:since', at_risk: 'at_risk', given_up: 'given_up:since', spot: 'spot'};
+// the three groups of the money after the flag, named as results.BUCKET_LABELS names them (the tiles, "How this is counted",
+// the CSV): only the first is RemitWatch's (the owner, 29 Nov 2026)
+const RS_GROUP = {a: 'After work in RemitWatch', b: 'Missed by your systems, not worked in time', c: 'Flagged, not worked in time'};
 const RS_NAME_KEY = 'rw:results:name';
 const RS_PER = 50;
 
@@ -36,8 +39,8 @@ function rsLoad(){ return api('/api/results?' + qs({day: rsDay()}), {headers: rs
 const RS_BASIS = {
   returned: 'Everything paid after RemitWatch first flagged the item, worked or not (only the part after work in RemitWatch counts as RemitWatch\'s): 835 remittances and EMA postings dated after the flag, plus money your own systems had missed; a person\'s Paid mark only where no payment record after the flag shows anything',
   'returned:a': '835 remittances and EMA postings after a person\'s work in RemitWatch on the same service, inside the payer\'s answer time for that work',
-  'returned:b': 'Money your own systems missed: a second payer never billed (paid by that other payer), an 835 payment EMA never posted, a claim that never left EMA',
-  'returned:c': '835 remittances and EMA postings after the flag with no work recorded in RemitWatch; it may have come back anyway',
+  'returned:b': 'Money your own systems missed: a second payer never billed (paid by that other payer), an 835 payment EMA never posted, a claim that never left EMA; no work in RemitWatch inside the payer\'s answer time: not counted as RemitWatch\'s',
+  'returned:c': '835 remittances and EMA postings after the flag with no work recorded in RemitWatch inside the payer\'s answer time: not counted as RemitWatch\'s',
   taken_back: '835 reversals and EMA takebacks dated after the flag that later money has not paid back',
   lost: 'The items\' own dollars when they expired in Work now (the registry since the first run)',
   at_risk: 'Work now items whose filing date is in the next 14 days, at their dollars at stake',
@@ -66,7 +69,7 @@ async function rsSend(path, method, body){
 function rsTitle(key){
   const d = state.rsData || {}, L = d.labels || {}, ST = L.states || {}, CL = L.closures || {}, WK = L.work || {}, SG = L.signals || {};
   const fixed = {returned: 'Paid after RemitWatch flagged the item, worked or not', 'returned:a': 'Recovered through RemitWatch: paid after work in RemitWatch',
-    'returned:b': 'Money your own systems had missed, not worked in RemitWatch', 'returned:c': 'Paid after the flag with no work in RemitWatch', taken_back: 'Taken back after the flag',
+    'returned:b': 'Money your own systems had missed, not worked in RemitWatch in time', 'returned:c': 'Paid after the flag with no work in RemitWatch in time', taken_back: 'Taken back after the flag',
     mark_taken_back: 'Marked Paid, but the payer took the payment back', lost: 'Expired while in Work now, since the first run', at_risk: 'At risk in the next 14 days',
     given_up: 'Write-offs nobody decided, standing now', 'given_up:recoverable': 'Write-offs nobody decided, still inside a window',
     'given_up:past': 'Write-offs nobody decided, past every window', book: 'The open book: every item that was ever in Work now or Waiting',
@@ -95,7 +98,7 @@ function rsTitle(key){
   if(a === 'returned' && b === 'a_month') return `Recovered through RemitWatch in ${rsMonth(c)}`;
   if(a === 'returned' && b === 'payer') return `Paid after the flag by ${c}`;
   if(a === 'returned' && b === 'signal') return `Paid after the flag on ${SG[c] || c}`;
-  if(a === 'returned' && b === 'action') return c === 'found' ? 'Money your own systems had missed, not worked in RemitWatch' : c === 'none' ? 'Paid with no work in RemitWatch' : `Recovered after ${(WK[c] || c).toLowerCase()}`;
+  if(a === 'returned' && b === 'action') return c === 'found' ? 'Money your own systems had missed, not worked in RemitWatch in time' : c === 'none' ? 'Paid with no work in RemitWatch in time' : `Recovered after ${(WK[c] || c).toLowerCase()}`;
   if(a === 'returned' && b === 'person') return `Recovered after work by ${c}`;
   // the scoreboard's columns from Jan 1, 2026: a week's own list (as frozen, or as read today) and the Since line's
   const since = (state.rsScore && state.rsScore.since && state.rsScore.since.label) || 'Since Jan 1, 2026';
@@ -210,26 +213,26 @@ function rsMoneyHtml(d){
   // RemitWatch claims only the money paid after someone worked the item in it (the owner, 29 Nov 2026: "RemitWatch hasn't
   // saved us any money because nothing has been worked on the platform yet"); what came back with no work there is said
   // apart and never added to it
-  const other = (m.b_cents || 0) + (m.c_cents || 0), otherN = (m.b_items || 0) + (m.c_items || 0);
+  // an item can hold money of both groups: counted once (bc_items; figures stored before it add the two)
+  const other = (m.b_cents || 0) + (m.c_cents || 0), otherN = m.bc_items != null ? m.bc_items : (m.b_items || 0) + (m.c_items || 0);
   const said = !m.returned_cents ? 'Nothing has come back on flagged items yet.'
-    : `${m.a_cents ? '' : 'Nothing worked in RemitWatch has been paid yet. '}${other ? `${rsLink('returned', rsM(m.returned_cents), RS_BASIS.returned)} in all was paid on flagged items after the flag; ${rsM(other)} of it on ${rsPl(otherN, 'item')} came back with no work in RemitWatch, so it is not counted as RemitWatch's.` : ''}`;
+    : `${m.a_cents ? '' : 'Nothing has been paid yet after work in RemitWatch, inside the payer\'s answer time. '}${other ? `${rsLink('returned', rsM(m.returned_cents), RS_BASIS.returned)} in all was paid on flagged items after the flag; ${rsM(other)} of it on ${rsPl(otherN, 'item')} came back with no work in RemitWatch inside the payer's answer time, so it is not counted as RemitWatch's.` : ''}`;
   return `<div class="panel" id="rs-money">
     <div class="panel-head"><h2>Recovered through RemitWatch</h2><span class="small muted">since ${esc(rsDate(m.first_flag) || 'the first flag')}</span></div>
     <div class="rs-top">${rsLink('returned:a', `<span class="rs-big">${rsBig(m.a_cents)}</span>`, RS_BASIS['returned:a'] + '. Exactly ' + rsM(m.a_cents))}
       <span class="muted">on ${rsPl(m.a_items, 'item')}, paid after someone worked them in RemitWatch</span></div>
     <div class="note">${said}</div>
-    <div class="rs-chart" id="rsChart" hidden></div>
     <div class="grid kpis">
-      ${rsTile('After work in RemitWatch', rsBig(m.a_cents), rsPl(m.a_items, 'item') + ' paid inside the payer\'s answer time after the work: counted', 'returned:a', '', '', m.a_cents)}
-      ${rsTile('Missed by your systems, not worked', rsBig(m.b_cents), rsPl(m.b_items, 'item') + '; not counted as RemitWatch\'s', 'returned:b', '', '', m.b_cents)}
-      ${rsTile('Flagged, not worked', rsBig(m.c_cents), rsPl(m.c_items, 'item') + '; came back on its own, not counted as RemitWatch\'s', 'returned:c', '', '', m.c_cents)}
+      ${rsTile(RS_GROUP.a, rsBig(m.a_cents), rsPl(m.a_items, 'item') + ' paid inside the payer\'s answer time after the work: counted', 'returned:a', '', '', m.a_cents)}
+      ${rsTile(RS_GROUP.b, rsBig(m.b_cents), rsPl(m.b_items, 'item') + '; not counted as RemitWatch\'s', 'returned:b', '', '', m.b_cents)}
+      ${rsTile(RS_GROUP.c, rsBig(m.c_cents), rsPl(m.c_items, 'item') + '; no work in RemitWatch inside the payer\'s answer time: not counted as RemitWatch\'s', 'returned:c', '', '', m.c_cents)}
       ${m.taken_back_cents ? rsTile('Taken back after the flag', rsBig(m.taken_back_cents), rsPl(m.taken_back_items, 'item') + ' not paid back since', 'taken_back', '', '', m.taken_back_cents) : ''}
     </div>
     ${m.above_flagged_cents ? `<div class="small mt-2">${rsLink('above_flagged', rsPl(m.above_flagged_items, 'item'))} paid ${rsM(m.above_flagged_cents)} more than the amount flagged: counted above. Each item's own recovered figure stops at the amount flagged.</div>` : ''}
     ${m.mark_taken_back_items ? `<div class="small mt-2">${rsLink('mark_taken_back', rsPl(m.mark_taken_back_items, 'item'))} marked Paid by a person, but the payer took the payment back: not counted.</div>` : ''}
     <details class="small mt-2"><summary>How this is counted</summary>
       <p>RemitWatch counts as its own only the money paid after someone worked the item in RemitWatch. The three groups below are every dollar a payer paid on an item's line after RemitWatch first flagged the item, plus money the practice's own systems had missed. Money paid before the flag never counts, and money the payer paid before the flag and took back after it is paid back first by any later payment: only what comes beyond it counts. One payment counts once, on the earliest item of its line.</p>
-      <p><b>After RemitWatch work</b>: paid after a fax, a claim or appeal marked Sent, a call or portal check, a payment marked posted or a bill to the patient or second payer recorded in RemitWatch on the same service, and inside that payer's usual answer time. <b>Found by RemitWatch</b>: money from a second payer nobody had billed, an 835 payment EMA never posted, a claim that never left EMA. <b>Flagged, no recorded work</b>: everything else paid after the flag. A payment the payer later took back is not counted, and a refund, fee or unposted-payment item marked Paid never is.</p>
+      <p><b>${RS_GROUP.a}</b>: paid after a fax, a claim or appeal marked Sent, a call or portal check, or a bill to the patient or second payer recorded in RemitWatch on the same service, and inside that payer's usual answer time (marking a payment posted in EMA is bookkeeping, never this work). <b>${RS_GROUP.b}</b>: money from a second payer nobody had billed, an 835 payment EMA never posted, a claim that never left EMA, with no work in RemitWatch inside the payer's answer time. <b>${RS_GROUP.c}</b>: everything else paid after the flag, with no work in RemitWatch or paid after the payer's answer time. A payment the payer later took back is not counted, and money the payer took back and paid again is counted in the group it was first counted in (a payer reprocessing a claim after the work never makes money it had paid before the work RemitWatch's). A refund, fee or unposted-payment item marked Paid never counts.</p>
       ${m.median_days_work_to_money != null ? `<p>From the work to the money: ${Math.round(m.median_days_work_to_money)} days at the middle.</p>` : ''}
     </details></div>`;
 }
@@ -271,7 +274,7 @@ function rsScoreHtml(s){
   const gu = s.given_up_check ? `<div class="small muted mt-1">A cross-check: the self-check counts ${rsM(s.given_up_check.cents)} on ${rsPl(s.given_up_check.n, 'item')} by its own rule (every write-off standing now, whenever EMA made it, any kind of item).</div>` : '';
   const cell = (r) => {
     const frozen = r.frozen ? ` title="${esc('Frozen' + (r.frozen_at ? ' on ' + rsDate(r.frozen_at) : '') + ': this figure never changes')}"` : '';
-    const main = r.recovered_cents ? `<span${frozen}>${rsLink('returned:week:' + r.week, rsM(r.recovered_cents))}</span>` : rsM(0);
+    const main = r.after_flag_cents ? `<span${frozen}>${rsLink('returned:week:' + r.week, rsM(r.after_flag_cents))}</span>` : rsM(0);
     const now = r.now_cents != null ? ` <span class="small muted">(now ${r.now_cents ? rsLink('returned:week_now:' + r.week, rsM(r.now_cents), 'This week\'s money as read today: money dated in it that came or was taken back after it was frozen') : rsM(0)})</span>` : '';
     return main + now;
   };
@@ -287,14 +290,15 @@ function rsScoreHtml(s){
   const nowOf = (r, k, col, fmt) => r.now && r.now[k] != null ? ` <span class="small muted">(now ${r.now[k] ? rsLink(col + ':week_now:' + r.week, fmt(r.now[k]), 'As read today') : fmt(0)})</span>` : '';
   return `<div class="panel" id="rs-score"><h2>Week by week</h2>
     <div class="grid kpis">
-      ${rsTile('Recovered', s.recovered_cents == null ? '–' : rsBig(s.recovered_cents), s.counts.recovered == null ? 'after the first run' : rsPl(s.counts.recovered, 'item'), 'returned', '', '', s.recovered_cents)}
+      ${rsTile('Recovered through RemitWatch', s.recovered_cents == null ? '–' : rsBig(s.recovered_cents), s.counts.recovered == null ? 'after the first run' : rsPl(s.counts.recovered, 'item') + ' paid after work in RemitWatch', (s.keys && s.keys.recovered) || RS_KEY_OF.recovered, '', (s.basis && s.basis.recovered) || RS_BASIS['returned:a'], s.recovered_cents)}
       ${rsTile('Lost to deadlines', s.lost_cents == null ? '–' : rsBig(s.lost_cents), (s.counts.lost == null ? '' : rsPl(s.counts.lost, 'item') + ', ') + 'since Jan 1, 2026', (s.keys && s.keys.lost) || 'lost:since', '', (s.basis && s.basis.lost) || '', s.lost_cents)}
       ${rsTile('At risk in 14 days', rsBig(s.at_risk_cents), rsPl(s.counts.at_risk, 'item') + ' in Work now' + (s.at_risk_expected_cents != null ? `; about ${rsM(s.at_risk_expected_cents)} likely to come back if worked` : ''), 'at_risk', '', s.at_risk_expected_cents != null ? RS_BASIS.at_risk + '. Likely: ' + ((s.basis && s.basis.at_risk_expected) || '') : '', s.at_risk_cents)}
       ${rsTile('Given up without a decision', s.given_up_cents == null ? '–' : rsBig(s.given_up_cents), (s.counts.given_up == null ? '' : rsPl(s.counts.given_up, 'item') + ', ') + 'since Jan 1, 2026', (s.keys && s.keys.given_up) || 'given_up:since', '', (s.basis && s.basis.given_up) || '', s.given_up_cents)}
     </div>${gu}${rsSkinHtml(s.skin_policy)}${rsSinceHtml(s)}
+    <div class="rs-chart mt-2" id="rsChart" hidden></div>
     ${w.length ? `<div class="scroll rs-weeks"><table><thead><tr><th>Week of</th><th class="num" title="${esc(sb.worked || '')}">Worked</th><th class="num" title="${esc(sb.back || '')}">Money back</th><th class="num" title="${esc(sb.lost || '')}">Lost</th><th class="num">At risk</th><th class="num" title="${esc('Given up: ' + (s.given_up_weeks || ''))}">Given up</th></tr></thead><tbody>
       ${w.map(r => `<tr><td>${esc(rsDate(r.week))}${weekWords(r)}</td><td class="num">${r.worked_n ? rsLink('worked:week:' + r.week, rsNum(r.worked_n)) : '0'}${nowOf(r, 'worked_n', 'worked', rsNum)}</td>
-        <td class="num">${r.back_cents ? rsLink('back:week:' + r.week, rsM(r.back_cents)) : rsM(0)}${nowOf(r, 'back_cents', 'back', rsM)}${r.recovered_cents || r.now_cents ? `<div class="small muted">after flag ${cell(r)}</div>` : ''}</td>
+        <td class="num">${r.back_cents ? rsLink('back:week:' + r.week, rsM(r.back_cents)) : rsM(0)}${nowOf(r, 'back_cents', 'back', rsM)}${r.after_flag_cents || r.now_cents ? `<div class="small muted">after flag ${cell(r)}</div>` : ''}</td>
         <td class="num">${r.lost_cents ? rsLink('lost:week:' + r.week, rsM(r.lost_cents)) : rsM(0)}${nowOf(r, 'lost_cents', 'lost', rsM)}</td><td class="num">${r.at_risk_cents == null ? '–' : rsM(r.at_risk_cents)}</td>
         <td class="num">${r.given_up_cents ? rsLink('given_up:week:' + r.week, rsM(r.given_up_cents)) : rsM(0)}${nowOf(r, 'given_up_cents', 'given_up', rsM)}</td></tr>`).join('')}
     </tbody></table></div>` : ''}
@@ -475,7 +479,7 @@ function rsSumFigsHtml(s){
     const body = `<span class="rs-fig-l">${label}</span><span class="rs-fig-v">${cents == null ? '–' : money(cents)}</span><span class="rs-fig-s">${sub}</span>`;
     const cls = 'rs-fig' + (cents && tone ? ' is-' + tone : '');
     return key && cents ? `<a href="#" class="${cls} rs-open" data-key="${esc(key)}" title="${esc(hover)}">${body}</a>` : `<div class="${cls}" title="${esc(hover)}">${body}</div>`; };
-  return fig('Back', cw.recovered_cents, 'returned:week:' + cw.week, '', 'came back after flagging', b.recovered || RS_BASIS.returned)
+  return fig('Back', cw.after_flag_cents, 'returned:week:' + cw.week, '', 'came back after flagging', RS_BASIS.returned)
     + fig('Lost to deadlines', cw.lost_cents, 'lost:week:' + cw.week, 'bad', 'windows closed, unworked', b.lost || '')
     + fig('At risk in 14 days', s.at_risk_cents, 'at_risk', 'warn', c.at_risk == null ? 'windows closing soon' : rsPl(c.at_risk, 'item') + ' to work', b.at_risk || '')
     + fig('Given up, no decision', cw.given_up_cents, '', 'bad', 'written off, nobody decided', (b.given_up || '') + (s.given_up_weeks ? ' This week: ' + s.given_up_weeks + '.' : ''));
@@ -527,7 +531,9 @@ function rsSumFill(v, s){
   rsTeamFill(v.querySelector('#rsTeam'));
 }
 
-// ---------------------------------------------------------------- the chart: money back by week (CRITIQUE_premium change 11)
+// ---------------------------------------------------------------- the chart: money after the flag by week (CRITIQUE_premium change 11)
+// It stands in Week by week, beside the weeks' own after-flag figures, never under "Recovered through RemitWatch": the money
+// it draws came after the flag, worked or not, and its key says so (review rv2-3)
 // One series by week: the last complete week in the accent, the weeks before it in gray, the current week outlined and
 // labeled "so far" (it is still moving, so it never reads as a drop), and a line for the money back since the first flag
 // that ends on the to-date figure. Colors are the stylesheet's --viz-* tokens through classes, so both themes follow; the
@@ -535,25 +541,25 @@ function rsSumFill(v, s){
 function rsChartDraw(box, s, m){
   if(!box) return;
   const all = ((s && s.weeks) || []).filter(w => w && w.week);
-  if(all.length < 2 || !all.some(w => w.recovered_cents)){ box.hidden = true; box.innerHTML = ''; return; }
+  if(all.length < 2 || !all.some(w => w.after_flag_cents)){ box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
   const W = Math.max(280, Math.round(box.clientWidth || 640)), narrow = W < 560;
   // every week from the one before the first money came back to the current week, a week with nothing at zero, so the
   // bars stand at even steps of time (the scoreboard lists only the weeks that have a figure)
   const by = {}; all.forEach(w => { by[w.week] = w; });
   const day = k => Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10)), iso = t => new Date(t).toISOString().slice(0, 10);
-  const firstMoney = all.find(w => w.recovered_cents || w.now_cents), endT = day(all[all.length - 1].week);
+  const firstMoney = all.find(w => w.after_flag_cents || w.now_cents), endT = day(all[all.length - 1].week);
   const span = [];
-  for(let t = day(firstMoney.week) - 7 * 864e5; t <= endT && span.length < 400; t += 7 * 864e5){ const k = iso(t); span.push(by[k] || {week: k, recovered_cents: 0}); }
+  for(let t = day(firstMoney.week) - 7 * 864e5; t <= endT && span.length < 400; t += 7 * 864e5){ const k = iso(t); span.push(by[k] || {week: k, after_flag_cents: 0}); }
   const weeks = span.slice(narrow ? -12 : -26), n = weeks.length;
   const H = narrow ? 176 : 208, top = 30, bottom = 24, left = 44, right = narrow ? 8 : 96, plotW = W - right - left, plotH = H - top - bottom;
-  const val = weeks.map(w => Math.max(0, w.recovered_cents || 0));
+  const val = weeks.map(w => Math.max(0, w.after_flag_cents || 0));
   const step = (mx => { const raw = mx / 3, p = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1)))); return [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= raw) || raw; })(Math.max(100, ...val));
   const yMax = step * 3, y = c => top + plotH - (c / yMax) * plotH, slot = plotW / n, bw = Math.max(4, Math.min(24, slot * 0.62));
   const x = i => left + i * slot + (slot - bw) / 2;
   // the line: today's reading of each week, from what came before the first week shown, so it ends on the to-date figure
-  const read = weeks.map(w => Math.max(0, w.now_cents != null ? w.now_cents : (w.recovered_cents || 0)));
-  const inWin = read.reduce((a, c) => a + c, 0), total = m && m.returned_cents != null ? m.returned_cents : (s && s.recovered_cents);
+  const read = weeks.map(w => Math.max(0, w.now_cents != null ? w.now_cents : (w.after_flag_cents || 0)));
+  const inWin = read.reduce((a, c) => a + c, 0), total = m && m.returned_cents != null ? m.returned_cents : null;
   const whole = total != null && total >= inWin, base = whole ? total - inWin : 0;
   const cum = []; read.reduce((a, c, i) => (cum[i] = a + c), base);
   const cMax = Math.max(1, ...cum), cy = c => top + plotH - (c / cMax) * plotH * 0.92;
@@ -573,7 +579,7 @@ function rsChartDraw(box, s, m){
   box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="rsChartT"><title id="rsChartT">${esc(said)}</title>
       ${grid}${bars}<polyline class="cum" points="${pts}"/><circle class="cum-dot" cx="${(x(last) + bw / 2).toFixed(1)}" cy="${cy(cum[last]).toFixed(1)}" r="3"/>${end}
       ${done >= 0 && val[done] ? lab(done, money(val[done])) : ''}${months}</svg>
-    <div class="rs-key"><span><i class="k-bar"></i>Last complete week${done >= 0 ? ': ' + esc(money(val[done])) : ''}</span><span><i class="k-now"></i>This week so far: ${esc(money(val[last]))}</span><span><i class="k-cum"></i>${esc(endWords)}</span></div>`;
+    <div class="rs-key"><span>Paid after RemitWatch flagged the item, worked or not:</span><span><i class="k-bar"></i>Last complete week${done >= 0 ? ': ' + esc(money(val[done])) : ''}</span><span><i class="k-now"></i>This week so far: ${esc(money(val[last]))}</span><span><i class="k-cum"></i>${esc(endWords)}</span></div>`;
   box.querySelectorAll('rect[data-key]').forEach(r => r.addEventListener('click', () => { if(r.getAttribute('height') !== '0.0') rsOpenList(r.dataset.key, rsTitle(r.dataset.key)); }));
 }
 function rsChartWatch(){

@@ -25,7 +25,7 @@ def test_todays_money_back_and_lost_are_the_scoreboards_own_figures(world, tmp_p
     sb = site.c.get("/api/results/scoreboard").json()
     assert sb["weeks"], sb
     cw = sb["weeks"][-1]
-    assert b["score_week"] == {"week": cw["week"], "recovered_cents": cw["recovered_cents"], "lost_cents": cw["lost_cents"]}
+    assert b["score_week"] == {"week": cw["week"], "after_flag_cents": cw["after_flag_cents"], "lost_cents": cw["lost_cents"]}
 
 
 def test_todays_strip_reads_no_second_count_of_lost_or_money_back():

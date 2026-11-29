@@ -130,7 +130,7 @@ function drill(ex, k1, k2){
 function listHtml(res, ex){
   const max = Math.max(1, ...res.rows.map(r=>r.cents));
   const hasRate = res.denominator_for >= 1;
-  return `<table><thead><tr><th>${DIM_LABELS[ex.dim]}</th><th class="num">Findings</th>${hasRate?'<th class="num">Lines billed</th><th class="num">Per 100</th>':''}<th class="num">Dollars</th><th style="width:16%"></th><th class="num">Open</th><th class="num">Still appealable</th><th class="num">Recovered</th><th class="num">Lost</th></tr></thead>
+  return `<table><thead><tr><th>${DIM_LABELS[ex.dim]}</th><th class="num">Findings</th>${hasRate?'<th class="num">Lines billed</th><th class="num">Per 100</th>':''}<th class="num">Dollars</th><th style="width:16%"></th><th class="num">Open</th><th class="num">Still appealable</th><th class="num">Paid back</th><th class="num">Lost</th></tr></thead>
     <tbody>${res.rows.map(r=>`<tr class="row" data-k1="${esc(r.k1==null?'':r.k1)}"><td>${blank(keyLabel(r,1))}${ex.dim==='provider'&&r.k1?` <span class="muted small">${esc(r.k1)}</span>`:''}</td><td class="num">${r.n.toLocaleString()}</td>
       ${hasRate?`<td class="num">${r.lines==null?'–':r.lines.toLocaleString()}</td><td class="num"><b>${per100(r.rate)}</b></td>`:''}
       <td class="num">${money(r.cents)}</td><td><div class="bar"><i style="width:${Math.round(100*r.cents/max)}%"></i></div></td>
@@ -177,20 +177,20 @@ async function progressTab(v){
   const st = Object.fromEntries(p.pipeline.map(r=>[r.status, r]));
   const g = k => st[k] || {n:0, cents:0, recovered_cents:0};
   const identified = p.pipeline.filter(r=>r.status!=='dismissed').reduce((a,r)=>a+r.cents,0);
-  v.innerHTML = `<div class="page-head"><h1 class="page-title">Progress</h1><span class="muted small">What came back after a fix or appeal, what is being worked, and what is still open.</span></div>
+  v.innerHTML = `<div class="page-head"><h1 class="page-title">Progress</h1><span class="muted small">What came back on listed items, worked or not, what is being worked, and what is still open. Results counts what RemitWatch recovered.</span></div>
     <div class="grid kpis">
-    ${kpi('Paid back', money(g('resolved').recovered_cents), g('resolved').n.toLocaleString()+' items paid after rework', '')}
+    ${kpi('Paid back', money(g('resolved').recovered_cents), g('resolved').n.toLocaleString()+' items marked Paid, by a person or by the rules, worked or not', '')}
     ${kpi('Being worked', money(g('appealed').cents+g('in_progress').cents), (g('appealed').n+g('in_progress').n).toLocaleString()+' sent or started', 'working')}
     ${kpi('Window open', money(p.live.cents), p.live.n.toLocaleString()+' items you can still get back', 'open')}
     ${kpi('Window closed', money(p.expired.cents), p.expired.n.toLocaleString()+' items (filing rules partly estimated)', 'closed')}
     ${g('lost').n ? kpi('Lost', money(g('lost').cents), g('lost').n.toLocaleString()+' upheld by the payer', '') : ''}
     ${g('done').n ? kpi('Marked done', money(g('done').cents), g('done').n.toLocaleString()+' closed by a person with nothing from the payer (the patient billed, or given up)', '') : ''}</div>
     <div class="grid two">
-      <div class="panel"><h2>Recovered by month</h2><div class="note">Money paid on a later remittance for lines that were first denied, bundled or cut. Counted automatically when the payment arrives.</div><canvas id="cRec"></canvas></div>
-      <div class="panel"><h2>Share recovered, by month of the first payment</h2><div class="note">Of what went wrong in each month, how much has been won back so far. Recent months are still in play.</div><canvas id="cCoh"></canvas></div>
+      <div class="panel"><h2>Paid back by month</h2><div class="note">Money paid on a later remittance for lines that were first denied, bundled or cut. Counted automatically when the payment arrives.</div><canvas id="cRec"></canvas></div>
+      <div class="panel"><h2>Share paid back, by month of the first payment</h2><div class="note">Of what went wrong in each month, how much has been paid back so far, worked or not. Recent months are still in play.</div><canvas id="cCoh"></canvas></div>
     </div>
     <div class="panel"><h2>Downcoded visits per 100, by payer</h2><div class="note">The fight in one chart. A payer's line going to zero means it stopped; a line coming back is what the alerts watch for.</div><canvas id="cDcRate"></canvas></div>
-    <div class="panel"><h2>By payer</h2><table><thead><tr><th>Payer</th><th class="num">Findings</th><th class="num">Identified</th><th class="num">Recovered</th><th class="num">Paid later</th><th class="num">Avg days to payment</th><th class="num">Being worked</th><th class="num">Lost</th><th class="num">Open</th><th class="num">Still appealable</th></tr></thead>
+    <div class="panel"><h2>By payer</h2><table><thead><tr><th>Payer</th><th class="num">Findings</th><th class="num">Identified</th><th class="num">Paid back</th><th class="num">Paid later</th><th class="num">Avg days to payment</th><th class="num">Being worked</th><th class="num">Lost</th><th class="num">Open</th><th class="num">Still appealable</th></tr></thead>
       <tbody>${p.by_payer.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="num">${r.n.toLocaleString()}</td><td class="num">${money(r.cents)}</td><td class="num">${money(r.recovered_cents)}</td><td class="num">${pct(r.resolved_n/r.n,0)}</td><td class="num">${r.avg_days==null?'–':r.avg_days}</td><td class="num">${r.working_n}</td><td class="num">${r.lost_n}</td><td class="num">${money(r.open_cents)}</td><td class="num">${money(r.live_cents)}</td></tr>`).join('')}</tbody></table></div>
     <div class="panel"><h2>Activity</h2><table class="small"><thead><tr><th>When</th><th>What</th><th>Payer</th><th>Finding</th><th class="num">Amount</th><th>By</th></tr></thead>
       <tbody>${p.events.map(e=>`<tr class="row" data-id="${esc(e.finding_id)}"><td>${esc(atTime(e.at))}</td><td>${eventWhat(e)}${e.kind==='paid_on_later_remit'?' (paid on a later remit)':''}</td><td>${esc(e.payer_group||'')}</td><td>${esc(e.signal||'')} ${esc(e.procedure_code||'')}</td><td class="num">${money2(e.amount_cents)}</td><td>${esc(e.actor||'')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No status changes yet. Mark findings appealed, resolved or lost from their detail panel and they show up here.</td></tr>'}</tbody></table></div>`;
@@ -253,7 +253,7 @@ function drawerExtras(f, r){
     return `<div class="note"><b>EMA shows this line paid.</b> ${money2(e.paid_cents)} from insurance${e.date?' on '+esc(e.date):''} (${esc(e.source||'EMA')}), but no remittance in the files shows that payment. Check the payment in EMA; if it is real, mark this recovered. If the remittance for it is missing, put it in the Dropbox folder.</div>`;
   };
   const facts = [['Billed code', f.billed_code], ['Billed → paid', f.code_pair], ['Plan on the remit', f.plan], ['Place of service', f.pos_class], ['Location', f.location], ['Diagnosis', f.diagnosis],
-    ['Modifier', f.modifier_class], ['Recovered', f.recovered_cents!=null ? money2(f.recovered_cents)+' on '+(f.recovered_date||'') : null], ['Appealed', f.appealed_at ? (typeof practiceDate === 'function' ? practiceDate(f.appealed_at) : String(f.appealed_at).slice(0,10)) : null]].filter(x=>x[1]!=null && x[1]!=='');
+    ['Modifier', f.modifier_class], ['Paid', f.recovered_cents!=null ? money2(f.recovered_cents)+' on '+(f.recovered_date||'') : null], ['Appealed', f.appealed_at ? (typeof practiceDate === 'function' ? practiceDate(f.appealed_at) : String(f.appealed_at).slice(0,10)) : null]].filter(x=>x[1]!=null && x[1]!=='');
   const ev = f.evidence || {};
   const why = f.signal==='SECOND_RATE' && ev.note ? `<div class="note"><b>Likely reason.</b> ${esc(ev.note)}</div>` : '';
   // today as the lists count it (siteDay: the practice's day, from the brief), else the reader's own: a window open until

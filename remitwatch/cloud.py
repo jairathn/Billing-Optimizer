@@ -47,6 +47,7 @@ from typing import Any, Iterable, Iterator
 from . import actions as actions_mod
 from . import trizetto
 from . import activity, runtime
+from . import results as results_mod
 from .state import Conflict, state_from_env
 
 RAW = "store.sqlite.gz"
@@ -55,6 +56,7 @@ STATUS = "status.json"
 LOCK = "lock.json"
 CURSOR = "cursor.json"
 SERVING_MARK = "serving.json"       # which version of the store the dashboard's copy was built from, and by which build
+RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run with at least this much time left
 SERVING_BUILD = "13"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
                                     # release's heirs, or push 2's EMA reports; 8: what the A/R's billing notes say, and the
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
@@ -2227,8 +2229,8 @@ TIDY_ARCHIVE_HOURS = 20         # the archive's pass on this host comes once a d
 def tidy_due(conn, plan: dict | None, *, today: str | None = None) -> list[str]:
     """What only a run that does not analyse does on this host, now due: the archive's pass ('archive': none for
     TIDY_ARCHIVE_HOURS, or the self-regulation has since asked for the tighter horizon), the provider tables an analysis
-    left behind ('activity') and the weekly self-audit ('audit'), each unless the self-regulation leaves it for a calmer
-    run. Since the owner's decision 1 every run here is a press or a run of its chain, and a press analyses: a run that
+    left behind ('activity'), the weekly self-audit ('audit'), each unless the self-regulation leaves it for a calmer
+    run, and the Results figures the run that analysed had no time left for ('results'). Since the owner's decision 1 every run here is a press or a run of its chain, and a press analyses: a run that
     analysed hands these to one more run of the chain ('tidy', next_run), which analyses nothing unless files arrived."""
     from . import archive
     from . import selfcheck as sc
@@ -2248,6 +2250,8 @@ def tidy_due(conn, plan: dict | None, *, today: str | None = None) -> list[str]:
             due.append("activity")
         if "audit" not in skip and sc.audit_due(conn, today):
             due.append("audit")
+        if results_mod.stale(conn, today):
+            due.append("results")       # the run that analysed had no time left to work the Results figures out
     except sqlite3.Error as exc:        # the next press asks again
         from . import runlog
         runlog.caught(exc, "tidy_due", level="warning")
@@ -2647,6 +2651,20 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
                                                       archive_result=out.get("archive_compact"), uploads=False)
             except Exception as exc:       # noqa: BLE001
                 runlog.caught(exc, "housekeeping")
+            # (R) the Results figures: the serverless pages only read what a run stored (the dashboard's copy carries them), so
+            # the run that settles works them out, after detection and before the weekly report reads them; nothing is
+            # worked out when nothing they rest on changed, and a run with no time left leaves them to the next ('tidy')
+            if budget - (time.time() - t0) > RESULTS_MIN_LEFT_S:
+                try:
+                    with rl.step("results"):
+                        got = results_mod.refresh(conn, today=today, run_id=rl.run_id, host="serverless", state=state, log=log)
+                    if got.get("changed"):
+                        out["results"] = {k: got.get(k) for k in ("seconds", "items", "candidates")}
+                        ema_dirty = True        # saved with the store, and the dashboard's copy made again
+                    mem["results"] = peak_mb()
+                except Exception as exc:       # noqa: BLE001  (the figures stay as they were; the next run works them out)
+                    runlog.caught(exc, "results")
+                    out["results"] = {"error": type(exc).__name__}
             with rl.step("alerts"):
                 out["alerts"] = run_alerts(conn, run_id=rl.run_id, today=runtime.practice_today())   # deadlines close at midnight where the practice is
             # What was mailed is recorded outside the store (the store is not saved on an idle run): put it back. The

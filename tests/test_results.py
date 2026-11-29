@@ -686,8 +686,10 @@ def test_the_scoreboard_gives_todays_four_figures_and_dashes_before_the_first_ru
     # the payment came with nobody working the item in RemitWatch: it came back after the flag (the week's "after flag"),
     # but Recovered counts only money after work in RemitWatch (the owner, 29 Nov 2026)
     assert (sb["recovered_cents"], sb["lost_cents"], sb["at_risk_cents"]) == (0, 0, 9000)
-    assert {"week", "recovered_cents", "lost_cents", "at_risk_cents", "given_up_cents"} <= set(sb["weeks"][0])
-    assert next(w for w in sb["weeks"] if w["week"] == "2026-04-20")["recovered_cents"] == 9000
+    # a week's money after the flag (worked or not) has its own name: Recovered is the money after work in RemitWatch only
+    assert {"week", "after_flag_cents", "lost_cents", "at_risk_cents", "given_up_cents"} <= set(sb["weeks"][0])
+    assert "recovered_cents" not in sb["weeks"][0]
+    assert next(w for w in sb["weeks"] if w["week"] == "2026-04-20")["after_flag_cents"] == 9000
     assert sb["weeks"][-1]["week"] == results.week_of(TODAY) and sb["weeks"][-1]["at_risk_cents"] == 9000
 
 
@@ -1365,7 +1367,7 @@ def test_a_frozen_weeks_figure_opens_the_list_frozen_with_it_and_todays_reading_
     _frozen_week_with_late_money(store)
     week = next(w for w in results.scoreboard(store.conn, "2026-05-20")["weeks"] if w["week"] == "2026-04-20")
     listed = results.list_entries(store.conn, "returned:week:2026-04-20", "2026-05-20")
-    assert week["frozen"] and week["recovered_cents"] == 9000 == sum(c for _f, c in listed) and listed == [["F1", 9000]]
+    assert week["frozen"] and week["after_flag_cents"] == 9000 == sum(c for _f, c in listed) and listed == [["F1", 9000]]
     assert week["now_cents"] == 14000 and week["frozen_at"]
     now = results.list_entries(store.conn, "returned:week_now:2026-04-20", "2026-05-20")
     assert sum(c for _f, c in now) == 14000
@@ -1379,7 +1381,7 @@ def test_a_frozen_week_whose_payment_was_taken_back_still_opens_its_list(store):
           claims=[{"pcn": F.claim_id(1, sub=2), "status": "22", "received": "2026-04-02", "lines": [ln("99213", -150, -90, [("CO", "45", -60)])]}])
     run(store, today="2026-06-30")
     week = next(w for w in results.scoreboard(store.conn, "2026-06-30")["weeks"] if w["week"] == "2026-04-20")
-    assert week["recovered_cents"] == 9000 and week["now_cents"] == 0
+    assert week["after_flag_cents"] == 9000 and week["now_cents"] == 0
     assert results.list_entries(store.conn, "returned:week:2026-04-20", "2026-06-30") == [["F1", 9000]]
 
 
@@ -1431,7 +1433,7 @@ def test_a_serverless_scoreboard_shows_the_frozen_weeks_the_server_shows(cloud_a
     assert [w for w in frozen if sls_weeks.get(w, {}).get("frozen")] == frozen
     for w in frozen:
         listed = tc.get("/api/results/list", params={"key": f"returned:week:{w}", "per": 500}).json()
-        assert sum(r["cents"] for r in listed["items"]) == sls_weeks[w]["recovered_cents"]
+        assert sum(r["cents"] for r in listed["items"]) == sls_weeks[w]["after_flag_cents"]
     assert [x["week"] for x in tc.get("/api/results").json()["snapshots"] if x.get("final")] == frozen
 
 
@@ -1582,7 +1584,7 @@ const out = {};
   out.hours_none = ctx.rsHoursHtml({ hours: { hours: null, rows: [{ key: 'fax', label: 'Faxes sent', n: null, items: null, minutes: 10, hours: null }] }, owner_open: true });
   out.score = ctx.rsScoreHtml({ recovered_cents: 9000, lost_cents: 0, at_risk_cents: 0, given_up_cents: 4000, counts: { recovered: 1, lost: 0, at_risk: 0, given_up: 1 },
     given_up_source: 'results', given_up_check: { cents: 5000, n: 2 }, basis: {},
-    weeks: [{ week: '2026-04-20', recovered_cents: 9000, now_cents: 14000, lost_cents: 0, at_risk_cents: null, given_up_cents: 0, frozen: true, frozen_at: '2026-05-11' }] });
+    weeks: [{ week: '2026-04-20', after_flag_cents: 9000, now_cents: 14000, lost_cents: 0, at_risk_cents: null, given_up_cents: 0, frozen: true, frozen_at: '2026-05-11' }] });
   out.money = ctx.rsMoneyHtml({ money: { returned_cents: 9000, a_cents: 0, b_cents: 0, c_cents: 9000, items: 1, a_items: 0, b_items: 0, c_items: 1,
     taken_back_cents: 0, mark_taken_back_items: 2, first_flag: '2026-04-01', anyway: { cents: 3000, rate: 0.33, n: 24, paid: 8 } } });
   out.book = ctx.rsOutcomesHtml({ outcomes: { book: 4, closed: 1, closed_rate: 0.25, closed_by: [{ key: 'paid', label: 'Paid', n: 1, rate: 0.25 }],

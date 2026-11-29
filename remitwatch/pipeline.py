@@ -936,6 +936,14 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
         out["housekeeping"] = _ema_step(out, "housekeeping_error", sc.housekeeping, mode="server", db_path=db_path,
                                         conn=store.conn, archive_result=out.get("archive_compact"), uploads=False)
         store.conn.commit()
+        # (R) the Results figures (money recovered through RemitWatch, the return, every list behind them), worked out after
+        # the analysis and before the weekly report reads them; nothing is worked out when nothing they rest on changed
+        # (results.data_rev). Before, only a person opening Results did (review rv2-11)
+        from . import results
+        with rl.step("results"):
+            got = _ema_step(out, "results_error", results.refresh, store.conn, today=today, run_id=rl.run_id, host="server")
+        if got and got.get("changed"):
+            out["results"] = {k: got.get(k) for k in ("seconds", "items", "candidates")}
         from .runtime import practice_today
         with rl.step("alerts"):
             out["alerts"] = run_alerts(store.conn, run_id=rl.run_id, today=practice_today())   # deadlines close at midnight where the practice is

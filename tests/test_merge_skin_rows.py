@@ -222,7 +222,7 @@ def test_the_policys_items_are_in_no_count_and_the_ordinary_ones_in_each_once_by
     assert (sb["skin_policy"]["n"], sb["skin_policy"]["recoverable_cents"]) == (4, 70000)
     # this week on Today's strip is Results' this_week row (review uiv-m-2), the policy's money in neither
     row = next(x for x in sb["weeks"] if x["week"] == sb["this_week"])
-    assert b["score_week"] == {"week": row["week"], "recovered_cents": row["recovered_cents"], "lost_cents": row["lost_cents"]}, (b["score_week"], row)
+    assert b["score_week"] == {"week": row["week"], "after_flag_cents": row["after_flag_cents"], "lost_cents": row["lost_cents"]}, (b["score_week"], row)
 
 
 @pytest.mark.parametrize("mode", ["server", "serverless"])

@@ -313,12 +313,16 @@ report. What each column counts, and where it comes from:
   the money after the flag counted within 45 days of the closure's date, on the same item or on another item of the same
   line, is that same payment (EMA's posting day and the 835's own date can fall on two sides of the flag): a payment
   counts in one week only, and never twice. A person's Paid dated after the flag is counted by the money after the flag's
-  own rule. Money back is what came back, worked or not. **Recovered** (the tile at the top of Results, Today's Recovered,
-  the return on cost and the weekly email) is only the part paid after someone worked the item in RemitWatch: a fax, an
-  appeal or claim marked Sent, a call or portal check logged, a payment marked posted, a bill to the patient or a second
-  payer, inside the payer's usual answer time. Money that came back after the flag with nobody working the item in
-  RemitWatch is never counted as RemitWatch's (the owner's decision of November 29, 2026: "RemitWatch hasn't saved us any
-  money because nothing has been worked on the platform yet"). Neither counts money paid before RemitWatch flagged an item.
+  own rule. Money back is what came back, worked or not. **Recovered** (the tile at the top of Results and in Week by week,
+  Today's Recovered, the return on cost and the weekly email) is only the part paid after someone worked the item in
+  RemitWatch: a fax, an appeal or claim marked Sent, a call or portal check logged, a bill to the patient or a second
+  payer, inside the payer's usual answer time. Marking a payment posted in EMA is bookkeeping, never such work. Money that
+  came back after the flag with no work in RemitWatch inside the payer's answer time is never counted as RemitWatch's (the
+  owner's decision of November 29, 2026: "RemitWatch hasn't saved us any money because nothing has been worked on the
+  platform yet"). When a payer takes money back and pays it again (a reprocessing), the payment first pays back what was
+  taken, counted as that money was: money paid before anyone worked the item never becomes Recovered. Recovered never
+  counts money paid before RemitWatch flagged an item. Each analysis works the Results figures out on both hosts, before
+  the weekly email reads them.
 - **Lost to deadlines** (dollars, items). Items whose last window to appeal or correct closed with money still owed and
   no person's decision made before it closed, in the week that last window closed (the latest of the item's own date,
   the payer's own limit and the last window it stays open under), each line once: denied and short-paid lines, payment
@@ -585,7 +589,8 @@ The steps below describe the same work in more detail. The earlier Appeals queue
 3. Correctable errors (modifier 25 missing, 57 used on a 0 or 10 day global, missing modifier remarks): submit corrected claims from EMA, then mark the finding "appealed" so the later payment is credited to the fix.
 4. Appeals: open the finding, build the packet from the visit note, send it through the payer portal or fax, mark "appealed".
 5. When a payer upholds its decision, mark "lost" with a short note. When a payment arrives the finding is marked recovered automatically: on the same claim, on a corrected claim under a new bill number, or from another payer, for the same patient, date, code and units. The Status menu at the top shows what was resolved, and the finding says how. When the match is close but not certain (a different member number, a code that is often paid twice in a day such as a Mohs stage, fewer units, a payment made before the denial, the service processed to the patient's deductible, or a payment EMA shows but no remittance does), the finding stays open with a yellow note under its title, for example "Possibly paid on claim ...". Check that claim; if it paid this service, mark the finding recovered. If the site closed something it should not have, set it back: once you change a finding the site closed, it stays as you set it. A payment the site finds on a finding you marked lost or dismissed shows as a yellow note and does not change your status. A payment the payer took back no longer counts. A payment only counts once its remittance is in the Dropbox folder (or the EMA exports are): when the newest remittance there is more than ten days old, every findings table says so, because anything paid since then still shows as open. For what is still unpaid today, the A/R report in EMA is the record; this site's value is the money A/R does not show (underpayments, downcodes, bundling, and denials that were written off).
-6. Progress tab: recovered dollars by month, the share recovered by payer, and the downcoding rate per payer over time.
+6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
+   share paid back by payer, and the downcoding rate per payer over time.
 
 Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers.
 

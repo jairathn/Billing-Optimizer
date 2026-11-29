@@ -2942,7 +2942,7 @@ def _score_week() -> dict | None:
     cw = next((w for w in sb.get("weeks") or [] if w.get("week") == sb.get("this_week")), None)
     if cw is None:
         return None
-    return {"week": cw.get("week"), "recovered_cents": cw.get("recovered_cents"), "lost_cents": cw.get("lost_cents")}
+    return {"week": cw.get("week"), "after_flag_cents": cw.get("after_flag_cents"), "lost_cents": cw.get("lost_cents")}
 
 
 def _skin_policy_figure() -> dict | None:
