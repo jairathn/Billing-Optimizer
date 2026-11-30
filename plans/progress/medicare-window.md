@@ -69,7 +69,35 @@ whatever the item's own windows say. `closed_on` is always the other payer's win
   words changed (20 crossovers named as Medicare's). Work now 4,447/$1,816,476.09 -> 4,451/$1,816,801.53; Expired
   4,821/$679,823.95 -> 4,817/$679,498.51. The four reopened items have no loss in Results' registry (expired_on empty),
   so the year's Lost drops them while they are open.
-- [ ] break-and-restore; review workflow; four environments; merge; release.
+- [x] review workflow wf_d990aa15-62d (rules, words, money; each finding verified by a second agent with its own test):
+  13 real findings, 4 refuted. Fixed, each with its test in tests/test_medicare_window_review.py (both store kinds):
+  - sr-2, person-2: a crossover is Medicare's own act, never the item's work: the item's own work (an EMA note of a
+    redetermination, dated or not) comes first, so it waits on Medicare's answer instead of asking for a second appeal.
+  - sr-3: Medicare's own newer answer (a reversal, a reprocessing) is the answer that stands, never the other payer's.
+  - sr-4: a payment Medicare made short says "Medicare's payment of $X still stands", never a denial (kept open: narrowing
+    the rule to $0 lines would bring back the wrong closure).
+  - sr-5, person-4: the words name the window to act by first (the item's own date while it is open, else the later window
+    it is open under), by what it is for (an appeal, a reopening of a clerical error, a new claim), then Medicare's last.
+  - sr-6: a later submission is the practice's own claim (a rebill); claim status 19 counts only for the carrier named.
+  - person-1 (high): in Medicare's reopening phase, while the other payer's window is open, the step names that payer's
+    answer and its date instead of Let go "window closed", and is dated by the nearer window.
+  - person-3: the expired words keep "Medicare's last window closed on <date>, with no work pending" whole (_fit).
+  - person-5 (older): the step that works another payer's answer names that payer, says "the claim Medicare sent on (a
+    crossover)" for a crossover, and the route card asks that payer about its own claim (answers keep claim_key).
+  - person-6: a state stored by another rule is shown as stored (with the newest data's words), never its words over the
+    new rule's step.
+  - person-7: the verdict cites Medicare's own remittance row.
+  - person-9: docs say the next step is the one Medicare's answer takes for its reason, a short payment, the other window.
+  - money-3: the weekly self-audit reads closes_on, so an item a later window keeps open (medicare_open, open_late) is
+    never "possible wasted work: expired" (on the private copy 39 open_late items, $137,312, were listed so).
+  - sr-1 (refuted: no live item reaches it): hardening, a second payer's own item never takes the Medicare branch.
+  Not changed, by the reviews' verdicts: person-8 and money-4 (the decision log never tracked a rule move inside one state;
+  that is its documented scope), money-2 (the track record logs each expiry as it happened). money-1 (low): Results keeps
+  a loss its registry recorded when a run saw the item go from Work now to Expired under the old rule; on the private copy
+  none of the reopened items has one (expired_on empty). Release check, on the server after its first run with the rule:
+  SELECT r.finding_id FROM results_items r JOIN findings f USING (finding_id) WHERE r.expired_on IS NOT NULL AND
+  f.work_state IN ('work_now','waiting','cant_check') should return nothing (the lost-ahead unit's step 5 is the fix).
+- [ ] break-and-restore; second review; four environments; merge; release.
 
 Not changed on purpose: selfcheck's past_window watch reads the item's own dates (appeal_deadline, legal_deadline), not
 closes_on, so adding `medicare_open` there would flag every item in its reopening phase. desk.js shows the late window's

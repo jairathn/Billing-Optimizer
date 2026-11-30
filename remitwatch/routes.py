@@ -1264,6 +1264,12 @@ def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = No
     if request is None:
         return None
     route = nx.get("route") or st.get("route") or ""
+    a = st.get("answered") or {}
+    if st.get("rule") == "work_answered" and a.get("group") and a.get("claim_key") and a["group"] != f.get("payer_group"):
+        # another payer answered the claim it received (a rebill, Medicare's crossover): the card asks that payer, about the
+        # claim it answered (its own claim number and remittance)
+        f = dict(f, payer_group=a["group"], payer_kind=a.get("kind") or "", payer_name=a.get("payer") or "", payer_id=None,
+                 claim_key=a["claim_key"])
     if f.get("claim_key"):
         claim = _one(conn, "SELECT * FROM claims WHERE claim_key=?", (f["claim_key"],))
     else:

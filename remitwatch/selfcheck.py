@@ -1277,7 +1277,7 @@ def _work_now_money(conn: sqlite3.Connection, where: str = "", args: Sequence = 
     want = ["finding_id", "signal", "category", "status", "patient_control_number", "service_date", "procedure_code",
             "original_procedure_code", "billed_code", "payment_date", "payer_group", "shortfall_cents", "expected_cents",
             "paid_cents", "transaction_key", "line_key", "ema_link", "work_state", "appeal_deadline", "legal_deadline",
-            "state_basis", "carc", "claim_key", "evidence", "payer_kind", "first_seen", "appeal_block", "modifiers"]
+            "state_basis", "carc", "claim_key", "evidence", "payer_kind", "first_seen", "appeal_block", "modifiers", "closes_on"]
     sel = ", ".join(c if c in cols else f"NULL AS {c}" for c in want)
     cur = conn.execute(f"""SELECT {sel} FROM findings WHERE COALESCE(stale, 0) = 0 AND status = 'open'
                            AND work_state = 'work_now' AND category IN ('denial','bundling','downcoding','underpayment') {where}""",
@@ -4579,7 +4579,8 @@ def _precision(conn: sqlite3.Connection, today: str) -> list[dict]:
         reason = None
         lp = later.get(fid) or {}
         bp = before.get(fid) or {}
-        last = max([str(x)[:10] for x in (it.get("appeal_deadline"), it.get("legal_deadline")) if x] or [""])
+        # the item's last day as every figure reads it (states.last_day): a later window (a Medicare reopening) keeps it open
+        last = max([str(x)[:10] for x in (it.get("appeal_deadline"), it.get("legal_deadline"), it.get("closes_on")) if x] or [""])
         if target > 0 and lp.get("total", 0) >= SETTLED_SHARE * target and lp.get("total", 0) > 0:
             reason = "paid_after" if lp.get("same_payer", 0) > 0 else "paid_other_payer"
         elif target > 0 and bp.get("paid", 0) >= SETTLED_SHARE * target and bp.get("balance_ok"):

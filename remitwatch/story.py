@@ -1082,7 +1082,7 @@ def _state_of(conn: sqlite3.Connection, fx: dict, today: str | None) -> dict:
         # overrides. A status of the run's own second counts as newer: the run read the statuses after it started, so the
         # state of the person's action is the newest either way. Any other status (a reopen) keeps the stored state
         return dict(live, by_person=True)
-    if stored["work_state"] == live["work_state"]:
+    if stored["work_state"] == live["work_state"] and (not f.get("state_rule") or f.get("state_rule") == live.get("rule")):
         return dict(live, stored=True, follow_up_on=stored.get("follow_up_on") or live.get("follow_up_on"),
                     state_basis=stored.get("state_basis") or live.get("state_basis"))
     srule = f.get("state_rule")
@@ -1311,6 +1311,13 @@ def _short_check(conn: sqlite3.Connection, fx: dict) -> dict | None:
     return S.short_check(conn, fx)
 
 
+def _open_answer(st: dict, today: str | None) -> dict | None:
+    """The other payer's answer window of a medicare_open item while it is still open (states._medicare_open), else None."""
+    aw = st.get("answer_window") or {}
+    t = S._today(today)
+    return aw if st.get("rule") == "medicare_open" and aw.get("date") and aw["date"] >= t else None
+
+
 # the rules whose item may be open only under a later window (states' late_window): its next step is that window's work
 # and is dated by it. medicare_open: traditional Medicare's own denial another payer answered (states._medicare_open)
 LATE_RULES = ("open_late", "medicare_open")
@@ -1398,7 +1405,8 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
         ns = _mark(rows, "rw:manual", limit=1) + _mark(rows, "pay_no835", "pay_835", limit=2)
         return done(f"{st.get('state_basis')} {_refs(ns)}.", ns)
     if rule in ("work_answered", "work_stale", "follow_up_due", "medicare_open"):
-        ns = _mark(rows, "work", "fax", "ar_note", "rw:manual", limit=2)
+        # Medicare's own answer still stands: its remittance is the row that proves it
+        ns = (_mark(rows, "own_remit") if rule == "medicare_open" else []) + _mark(rows, "work", "fax", "ar_note", "rw:manual", limit=2)
         if st.get("answered"):
             ns += [r["n"] for r in rows if r["date"] == st["answered"].get("date") and r["source"] in ("835", "production")]
         _decide_rows(rows, ns)
@@ -2312,7 +2320,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         who = "Biller"
         buttons += ["build_packet", "copy_instructions", "mark_sent"]
     elif route == "decide":
-        action, steps, who, extra = _decide_step(conn, f, fx, st)
+        action, steps, who, extra = _decide_step(conn, f, fx, st, t)
         buttons += extra
     else:
         needs, argument = _appeal_needs(conn, f, fx)
@@ -2373,6 +2381,9 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                 action = f"Only {left} day{'s' if left != 1 else ''} left (by {day(deadline)}): do it today. " + action
         if late:
             deadline, basis = late["date"], late["basis"]
+            other = _open_answer(st, t)
+            if other and other["date"] < deadline:
+                deadline, basis = other["date"], other.get("basis")     # the other payer's window closes first
     for p in _plb_unbooked(fx):
         if rule == "credit_unposted_takeback":
             break
@@ -2808,7 +2819,10 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
     rule = st.get("rule") or ""
     a = st.get("answered") or {}
     work = st.get("work") or {}
-    wkind = S.WORK_WORDS.get(work.get("kind") or "", "the work")
+    if rule == "work_answered" and a.get("group") and not S._same_payer(a.get("group"), f.get("payer_group")):
+        grp = a["group"]                # another payer answered (a rebill, Medicare's crossover): that payer is the one to work
+    wkind = ("the claim Medicare sent on (a crossover)" if work.get("crossover") else
+             S.WORK_WORDS.get(work.get("kind") or "", "the work"))
     verb = S.WORK_WHEN.get(work.get("kind") or "", "sent")
     when = day(work.get("date")) if work.get("dated_by") not in ("first_report",) and work.get("date") else "on a date nobody recorded"
     fallback = _work_fallback(conn, f, fx, st)
@@ -3024,11 +3038,11 @@ def _no_appeal_words(text: str) -> str:
     return text
 
 
-def _decide_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict) -> tuple[str, list[str], str, list[str]]:
+def _decide_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str | None = None) -> tuple[str, list[str], str, list[str]]:
     """A decision before any work: what to check, and the choices it leads to. Returns (action, steps, who, buttons). A
     payer that takes no appeal of an ordinary claim denial is never offered one: its choices are a corrected or new claim or
     letting it go, and the step says why (states.no_appeal_step)."""
-    action, steps, who, buttons = _decide_choices(conn, f, fx, st)
+    action, steps, who, buttons = _decide_choices(conn, f, fx, st, today)
     na = S.no_appeal_step(f)
     if na:
         action = _no_appeal_words(action)
@@ -3036,7 +3050,7 @@ def _decide_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict) -> tuple
     return action, steps, who, buttons
 
 
-def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict) -> tuple[str, list[str], str, list[str]]:
+def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str | None = None) -> tuple[str, list[str], str, list[str]]:
     """_decide_step's choices in the words for a payer that takes appeals."""
     sig = f.get("signal") or ""
     carc = str(f.get("carc") or "")
@@ -3075,9 +3089,18 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict) -> tu
                 f"Let go with that reason; otherwise {what}.", [], "Biller", ["open_in_ema", "log_outcome", "let_go", "copy_instructions"])
     late = st.get("late_window") if rule in LATE_RULES else None
     if late and late.get("process") == "reopening":
+        other = _open_answer(st, today)
+        if other:
+            # traditional Medicare's own denial another payer answered (states._medicare_open): that payer's answer can still
+            # be disputed, so nothing is closed and it is the other choice
+            a = st.get("answered") or {}
+            then = (f"if not, work {_poss(a.get('group') or 'the other payer')} answer of {day(a.get('date'))}: its window to dispute it is "
+                    f"open until {day(other['date'])}.")
+        else:
+            then = "if not, Let go with the reason \"window closed\"."
         return (f"{_late_words(st)} A reopening fixes a clerical error only (a wrong code, modifier or diagnosis): if that is what went wrong, "
-                f"ask the Medicare contractor for it on {_mac_portal(f)} or by phone, with the correction; if not, Let go with the "
-                "reason \"window closed\".", ["Write the reopening's reference number in Mark sent."], "Coder, then the biller",
+                f"ask the Medicare contractor for it on {_mac_portal(f)} or by phone, with the correction; {then}",
+                ["Write the reopening's reference number in Mark sent."], "Coder, then the biller",
                 ["copy_instructions", "mark_sent", "log_outcome", "let_go"])
     if o.get("outcome") == "lost_to_timely_filing":
         return ("Written off for late filing: appeal only with proof the claim reached the payer in time (the clearinghouse acceptance report or "
