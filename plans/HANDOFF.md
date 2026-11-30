@@ -86,6 +86,20 @@ interpreters. Build them with `uv venv -p <python> <dir>` and `uv pip install -p
 requirements-dev.txt` (Python 3.12 with SQLite 3.45: `/usr/bin/python3.12`; Python 3.11.1 with SQLite 3.40.0: `uv python
 install 3.11.1`). A full python3 run takes about 15 minutes in three shards and about 3 GB of temporary space.
 
+### Released 2026-11-30: the Rates tab (owner's request: what each insurer actually pays per code)
+
+- remitwatch/ratebook.py builds `rate_book` and `rate_book_recon` with the provider tables (activity.refresh; activity.stale
+  is true while the rate book is behind, so the first run after a deploy rebuilds both). Both tables are in the dashboard's
+  copy (SERVING_BUILD 14). Route `/api/ratebook` (the older `/api/rates` is the Payers & rates page's; do not reuse it).
+  Page: static/rates.js, sidebar under Insights.
+- Per code, payer name and plan type (the claim's filing indicator): allowed per unit, collected per unit (insurer's
+  payment plus every PR adjustment), this year's median allowed and its share of Medicare Part B's, and the gap between
+  allowed and collected by reason (CARC 253/144 "law", other named reductions, or none given, shown in red). Lines paid
+  above allowed are not counted as short. Every line lands in exactly one reconciliation bucket; the build raises (and
+  saves nothing) unless the buckets add up to the store's lines and paid cents.
+- On the live store copy it ran in about 5 seconds and 200 MB. Open ideas the owner may ask for: merging payer name
+  variants into groups, a CSV download, a contract fee schedule upload to compare allowed against the contract.
+
 ### Released 2026-11-30: a Medicare denial another payer answered stays open while Medicare's window is open (session on `claude/ecstatic-fermi-orfcgo`)
 
 - The owner's decision 2 of 29 Nov: "Yes". When traditional Medicare (a Medicare contractor or Railroad Medicare; never
