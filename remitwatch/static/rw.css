@@ -1963,3 +1963,17 @@ tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left
   table.wl.wk td.num .l1 > .skin-tag.skin-ph { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
     font-weight: var(--fw-medium); line-height: var(--lh-xs); }
 }
+
+/* the Rates tab (static/rates.js) */
+.rb-head h2 { margin: 0 0 .3em; }
+.rb-head p { margin: 0; }
+.rb-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.rb-bar label { flex: 1 1 180px; min-width: 0; }
+.rb-bar input { width: 100%; box-sizing: border-box; }
+.rb-wrap { overflow-x: auto; }
+.rb-code td { background: var(--surface-2); font-weight: 600; }
+.rb-code td .muted { font-weight: 400; }
+.rb-big { font-size: var(--fs-big); font-weight: 600; margin: .2em 0; font-variant-numeric: tabular-nums; }
+.rb-big .muted { font-size: var(--fs-md); font-weight: 400; }
+.rb-low { color: var(--danger); }
+.rb-high { color: var(--success); }

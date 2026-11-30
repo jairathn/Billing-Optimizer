@@ -28,11 +28,11 @@ function rbDraw(){
   const want = (val, s) => !val || String(s).toUpperCase().includes(val.toUpperCase());
   const rs = d.rows.filter(r => (!rb.code || String(r[C('code')]).toUpperCase().startsWith(rb.code.toUpperCase())) && want(rb.payer, r[C('payer')]) && want(rb.plan, r[C('plan')]));
   const pct = r => { const m = med[r[C('code')]], y = r[C('year_allowed_median_cents')]; if(!m || y == null) return '';
-    const p = Math.round(100 * y / m); return `<span style="color:${p < 90 ? 'var(--bad, #b3261e)' : p > 110 ? 'var(--good, #1d7a4a)' : 'inherit'}">${p}%</span>`; };
+    const p = Math.round(100 * y / m); return `<span class="${p < 90 ? 'rb-low' : p > 110 ? 'rb-high' : ''}">${p}%</span>`; };
   const gap = r => {
     const n = r[C('lines')], law = r[C('law_gap_cents')], named = r[C('named_gap_cents')], ul = r[C('unexplained_lines')], uc = r[C('unexplained_cents')];
     const parts = [];
-    if(ul) parts.push(`<b style="color:var(--bad, #b3261e)">${ul.toLocaleString()} line${ul === 1 ? '' : 's'}, ${money2(uc)} with no reason given</b>`);
+    if(ul) parts.push(`<b class="rb-low">${ul.toLocaleString()} line${ul === 1 ? '' : 's'}, ${money2(uc)} with no reason given</b>`);
     if(named) parts.push(`${money2(named)} named reductions`);
     if(law > 0) parts.push(`${money2(law)} Medicare sequestration and quality adjustments`);
     if(law < 0) parts.push(`${money2(-law)} added by quality-program bonuses, net of sequestration`);
@@ -42,7 +42,7 @@ function rbDraw(){
   for(const r of rs.slice(0, RB_CAP)){
     if(!rb.payer && !rb.plan && r[C('code')] !== last){
       last = r[C('code')];
-      body += `<tr><td colspan="8" style="background:var(--soft, rgba(127,127,127,.08));font-weight:600">${esc(last)}${med[last] ? ` <span class="small muted" style="font-weight:400">Medicare Part B allowed ${money2(med[last])} in ${esc(info.year || '')}</span>` : ''}</td></tr>`;
+      body += `<tr class="rb-code"><td colspan="8">${esc(last)}${med[last] ? ` <span class="small muted">Medicare Part B allowed ${money2(med[last])} in ${esc(info.year || '')}</span>` : ''}</td></tr>`;
     }
     body += `<tr><td>${esc(r[C('code')])}</td><td>${esc(r[C('payer')])}</td><td>${esc(r[C('plan')])}</td>
       <td class="num">${r[C('lines')].toLocaleString()}</td>
@@ -56,20 +56,20 @@ function rbDraw(){
     const ul = rs.reduce((s, r) => s + r[C('unexplained_lines')], 0), uc = rs.reduce((s, r) => s + r[C('unexplained_cents')], 0);
     const codes = [...new Set(rs.map(r => r[C('code')]))];
     answer = `<div class="panel"><div class="small muted">${esc(codes.join(', '))} · ${esc(rb.payer || 'any insurer')}${rb.plan ? ' · ' + esc(rb.plan) : ''} · ${n.toLocaleString()} paid lines</div>
-      <div style="font-size:1.9em;font-weight:600;margin:.2em 0">${money2(w('collected_avg_cents'))} <span class="muted" style="font-size:.55em;font-weight:400">(${money2(w('allowed_avg_cents'))} allowed)</span></div>
+      <div class="rb-big">${money2(w('collected_avg_cents'))} <span class="muted">(${money2(w('allowed_avg_cents'))} allowed)</span></div>
       <div class="small">Insurer paid ${money2(w('paid_avg_cents'))}, the patient owed ${money2(w('patient_avg_cents'))}.
-      ${ul ? `<b style="color:var(--bad, #b3261e)">${ul.toLocaleString()} line${ul === 1 ? '' : 's'} came up ${money2(uc)} short with no reason on the remittance.</b>` : 'Every line adds up to the allowed amount or carries the reason it does not.'}
+      ${ul ? `<b class="rb-low">${ul.toLocaleString()} line${ul === 1 ? '' : 's'} came up ${money2(uc)} short with no reason on the remittance.</b>` : 'Every line adds up to the allowed amount or carries the reason it does not.'}
       ${codes.length === 1 && med[codes[0]] ? ` Medicare Part B allowed ${money2(med[codes[0]])} for this code in ${esc(info.year || '')}.` : ''}</div></div>`;
   }
   const recon = (d.recon || []).map(([b, n, c]) => `<tr><td>${esc(b)}</td><td class="num">${n.toLocaleString()}</td><td class="num">${money2(c)}</td></tr>`).join('');
   const focus = document.activeElement && document.activeElement.id;
   v.innerHTML = `
-    <div class="panel"><h2 style="margin:0 0 .3em">Rates</h2>
-      <p class="small muted" style="margin:0">What each insurer allows per unit of each code, and what you actually collect, by payer and plan type. From every line a primary payer paid at its full rate${info.last_payment ? `, payments through ${esc(info.last_payment)}` : ''}.</p></div>
-    <div class="panel" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">
-      <label class="small" style="flex:1 1 180px">Code<br><input id="rbCode" list="rbCodes" value="${esc(rb.code)}" placeholder="99214" autocomplete="off" style="width:100%"></label>
-      <label class="small" style="flex:1 1 220px">Insurer<br><input id="rbPayer" list="rbPayers" value="${esc(rb.payer)}" placeholder="Humana" autocomplete="off" style="width:100%"></label>
-      <label class="small" style="flex:1 1 180px">Plan type<br><input id="rbPlan" list="rbPlans" value="${esc(rb.plan)}" placeholder="Any" autocomplete="off" style="width:100%"></label>
+    <div class="panel rb-head"><h2>Rates</h2>
+      <p class="small muted">What each insurer allows per unit of each code, and what you actually collect, by payer and plan type. From every line a primary payer paid at its full rate${info.last_payment ? `, payments through ${esc(info.last_payment)}` : ''}.</p></div>
+    <div class="panel rb-bar">
+      <label class="small">Code<br><input id="rbCode" list="rbCodes" value="${esc(rb.code)}" placeholder="99214" autocomplete="off"></label>
+      <label class="small">Insurer<br><input id="rbPayer" list="rbPayers" value="${esc(rb.payer)}" placeholder="Humana" autocomplete="off"></label>
+      <label class="small">Plan type<br><input id="rbPlan" list="rbPlans" value="${esc(rb.plan)}" placeholder="Any" autocomplete="off"></label>
       <button id="rbClear" type="button">Clear</button>
       <button id="rbHelp" type="button" aria-expanded="${rb.help}" title="What these numbers mean">i</button>
     </div>
@@ -83,7 +83,7 @@ function rbDraw(){
       <p><b>What this cannot show.</b> Whether the allowed amount matches your contract. The remittance only carries the payer's own figure. Compare this year's median with the fee schedule in the contract.</p>
     </div>
     ${answer}
-    <div class="panel" style="overflow-x:auto"><table class="tbl"><thead><tr><th>Code</th><th>Payer</th><th>Plan</th><th class="num">Lines</th>
+    <div class="panel rb-wrap"><table class="tbl"><thead><tr><th>Code</th><th>Payer</th><th>Plan</th><th class="num">Lines</th>
       <th class="num">Collected (allowed) per unit</th><th class="num">This year's median allowed</th><th class="num">vs Medicare</th><th>Short of allowed, all lines</th></tr></thead>
       <tbody>${body || '<tr><td colspan="8" class="muted">Nothing matches. Clear a box to see more.</td></tr>'}</tbody></table>
       <div class="small muted">${rs.length > RB_CAP ? `Showing the first ${RB_CAP.toLocaleString()} of ${rs.length.toLocaleString()} rows. Type a code or insurer to narrow it.` : `${rs.length.toLocaleString()} rows.`}</div></div>
