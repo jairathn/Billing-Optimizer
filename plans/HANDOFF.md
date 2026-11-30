@@ -23,17 +23,32 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Running now (2026-11-30 19:55 UTC, session on `claude/epic-davinci-imb6tj`): an independent catch-up review
+### Running now (2026-11-30 21:00 UTC, session on `claude/epic-davinci-imb6tj`): an independent catch-up review
 
 The other session resumed and is checking everything since its last touch (4a4ea05). It changes no code until its
-findings are verified; it will say here what it found and fixed. Running:
-- the four environments on 1d958e5 (`four_envs.sh`, tag c1);
-- 1d958e5 on its private copy of the real store: three cycles, identical (15,935 items each), scored by A16 and A17;
-- an eight-area review with a skeptic per area (workflow wf_c424a5d9-a72): answers, money, rates and the Rates tab,
-  states and the Medicare rule, results, hosts, people and UI and routes, privacy.
+findings are verified; it will say here what it found and fixed.
 
-The private-word docs test passes on 1d958e5 with a word list rebuilt from that copy. This branch is one plans commit
-ahead of `claude/ecstatic-fermi-orfcgo` (this note); fast-forward to it on resume.
+Done:
+- **The four environments on 1d958e5** (the Rates tab with b0499ff; `four_envs.sh`, tag c1). python3 (3.13, SQLite 3.53),
+  the newest libraries and 3.12 (SQLite 3.45): 6,070 passed, 2 skipped, 1 xfailed each, 0 failures. 3.11.1 (SQLite
+  3.40.0): only the missing-serialize failures (checked line by line; `test_self_test_passes_when_many_requests_ask_at_once`
+  and `test_aws.py::test_the_vercel_sites_data_moves_to_the_server_once` fail there for that reason only). Node checks
+  79/143 true. This is the `rates2` rerun the Rates tab block asks for: b0499ff passes everywhere.
+- **The private-word docs test** passes on 1d958e5 with a word list rebuilt from the private copy of the real store.
+- **1d958e5 on the private copy of the real store** (without the 837 reread): three cycles, no error, about 275 s each,
+  identical (15,935 items each; release gate 4 holds). Scored on Work now, services since 2026-01-01, against the 11-25
+  measure (m9) in brackets. A16: correct 1,300 (1,305), already done 150 (146; 75 of them moved to the patient, as the
+  owner's "bill the patient" asks), already worked 22 (21), duplicate 4 (5), wrong amount 163 (144), undecided 27 (29),
+  closed wrongly 3 (1). A17: correct 1,279, already done 148, wrong amount 187 (75 within 5%), closed wrongly 3. The two
+  new closed-wrongly items are -26 rebills of a global the same payer already paid on another claim: the app is right,
+  and the auditor lacks the patient link the 837 reread gives.
+
+Running:
+- an eight-area review with a skeptic per area (workflow wf_c424a5d9-a72): answers, money, rates and the Rates tab,
+  states and the Medicare rule, results, hosts, people and UI and routes, privacy. Areas A to D have reported 28
+  findings, each with a failing test on both store kinds; the skeptics have not run yet. Nothing is fixed until they do.
+
+This branch holds this note and a merge of main (6851169); fast-forward to it on resume.
 
 ### Start here (2026-11-30, session on `claude/ecstatic-fermi-orfcgo`)
 
