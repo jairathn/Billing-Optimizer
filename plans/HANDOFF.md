@@ -4,7 +4,8 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-11-29 evening (the owner's three decisions after the scoreboard release; what runs now).
+Last updated: 2026-11-30 (decision 1 released: Recovered counts only money after work in RemitWatch; decision 2, the Medicare
+rule, built on `wip/medicare-window` and in review).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,13 +23,14 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Start here (2026-11-29 evening, session on `claude/ecstatic-fermi-orfcgo`)
+### Start here (2026-11-30, session on `claude/ecstatic-fermi-orfcgo`)
 
-State: the code that runs is the scoreboard year release (787cae3: four environments passed, python3 1,773 + 1,977 +
-1,928 passed in three shards, CI green, live on the server since 17:25 UTC). main and the working branch are at 966c1a7,
-which adds plans files only (its code equals 787cae3's); the server rebuilt for it at 20:20 UTC (`/api/health` gives the
-commit). The server's automatic deploy skips a push that changes only `docs/` and `*.md` files; any other file, `plans/`
-scripts included, rebuilds it. One unit is in progress: `wip/recovered-worked` (decision 1 below).
+State: the code that runs is decision 1's release (the merge def6d5f of `wip/recovered-worked`; main carries it with this
+handoff on top). Four environments passed on def6d5f: python3 1,941 + 2,170 + 1,675 passed in three shards, the newest
+libraries 1,943 + 2,170 + 1,700, Python 3.12 1,943 + 2,170 + 1,700, Python 3.11.1 only the tests that make a store image (no Connection.serialize in that build; Vercel has it); the node checks pass.
+`/api/health` on the server gives the commit it runs. The server's automatic deploy skips a push that changes only
+`docs/` and `*.md` files; any other file, `plans/` scripts included, rebuilds it. One unit is in progress:
+`wip/medicare-window` (decision 2 below; its state is `plans/progress/medicare-window.md` on that branch).
 
 Private paths in these notes: `$S` is the session's own private scratch folder (never in the repository). The private
 world (a copy of the real store with EMA's reports, `plans/tools/world/README.md`) is built from the serverless site's
@@ -38,20 +40,11 @@ owner for one before measuring anything that depends on people's actions.
 
 The owner's decisions of 29 Nov evening, in the order to build them:
 
-1. **"RemitWatch hasn't saved us any money because nothing has been worked on the platform yet."** The Recovered tile,
-   the scoreboard's money column, the Results top line, the return on RemitWatch and the weekly email count every payment
-   made after RemitWatch flagged an item, worked or not (results._money's buckets a, b and c). On the private copy all of
-   it ($2,021 on 24 items) is bucket (c), flagged with no work in RemitWatch, and the "may have come back anyway" estimate
-   says only $4.54 of it (similar unworked items were paid at 0.17%), so the page credits RemitWatch with the rest. Fix:
-   what RemitWatch claims (Recovered, the money column, the top line, the return, the email) is bucket (a) only, money
-   paid after a person's work in RemitWatch inside the payer's answer time. Buckets (b) and (c) stay visible as paid
-   after the flag with no work in RemitWatch, never as RemitWatch's. One definition (tests/test_one_definition.py), both
-   hosts, docs (README, OPERATIONS "The Results scoreboard" and Results' wording). Status (21:40 UTC): built on
-   `wip/recovered-worked` (db81d94, then its progress file `plans/progress/recovered-worked.md` on that branch): 11 new
-   tests on both store kinds, seven old tests moved to the new rule, related suites and node checks pass; the four
-   environments and an independent review were running. Money back and the weeks' "after flag" keep their meaning (what
-   came back after the flag, worked or not); the lift section is unchanged; the "may have come back anyway" line is no
-   longer shown. Not on main yet.
+1. **Released 2026-11-30** (the block below): "RemitWatch hasn't saved us any money because nothing has been worked on
+   the platform yet." What RemitWatch claims as its own (Recovered, the Results top line, the return, Today, the weekly
+   email) is money paid after a person's work in RemitWatch, inside the payer's answer time (results' bucket a). Money
+   that came back after a flag with no such work stays visible, never as RemitWatch's. On the private copy: $2,021.29 came
+   back after a flag on 24 items, none of it after work in RemitWatch; Recovered $0.
 2. **Medicare rule (states C60): "Yes."** A claim Medicare denied, then rebilled to Medicaid (or another payer) as the
    payer that pays first, stays open while Medicare's own appeal window is open, even after the other payer answered and
    its window closed. C60 (states._follow, near line 4000: `other or (lastw and today > lastw)`) closes it today. Keep
@@ -60,9 +53,13 @@ The owner's decisions of 29 Nov evening, in the order to build them:
    is a Medicare Advantage plan), not for a denial by traditional Medicare (payer_kind "medicare") that still stands. The
    two wrong-payer code lists differ (states.OTHER_PAYER_CARCS has B9; archive_rules.WRONG_PAYER_CARCS has 24, 32 and
    33): use one list for this rule, the union, and say so in a test. The state's words and next step then point to
-   Medicare's appeal. On the private copy 4 items match; 2 were inside Medicare's window on 24 Nov. The owner's "Yes"
-   answered: "Should the app keep claims like these open while Medicare's window is open?" Ask before widening it to
-   Medicare Advantage or other payers.
+   Medicare's appeal. The owner's "Yes" answered: "Should the app keep claims like these open while Medicare's window is
+   open?" Ask before widening it to Medicare Advantage or other payers. Status (30 Nov): built on `wip/medicare-window`
+   (3d5669a; its progress file has the design, the tests and the private copy's before and after), in an independent
+   review. On the private copy the four items are Medicare's own crossovers to Indiana Medicaid (Medicare's remittance
+   names the crossover), which Medicaid denied for its own reason: nobody rebilled them, though the old words said
+   "Rebilled to". 4 expired items reopen ($325.44) and 5 open ones ($36,419.17, two of them over $15,000 each)
+   move from "work Anthem's answer" to Medicare's own reopening or appeal.
 3. **"I'm not worried about the small bug."** The loss dated in a week still to come (`plans/progress/lost-ahead.md`)
    is low priority. Its older findings (the weekly report and the due alert list an item the rules closed as still
    appealable, rv-readers-5/6/8) are small and can wait too.
@@ -81,6 +78,28 @@ The four environments: `plans/tools/four_envs.sh <tree> <tag>` with `PY_NEWEST`,
 interpreters. Build them with `uv venv -p <python> <dir>` and `uv pip install -p <dir>/bin/python --upgrade -r
 requirements-dev.txt` (Python 3.12 with SQLite 3.45: `/usr/bin/python3.12`; Python 3.11.1 with SQLite 3.40.0: `uv python
 install 3.11.1`). A full python3 run takes about 15 minutes in three shards and about 3 GB of temporary space.
+
+### Released 2026-11-30: Recovered counts only money after work in RemitWatch (session on `claude/ecstatic-fermi-orfcgo`)
+
+- The owner, 29 Nov: "RemitWatch hasn't saved us any money because nothing has been worked on the platform yet." So
+  Recovered through RemitWatch (Results' headline and Week by week tile, Today's Recovered, the return on cost and the
+  weekly email's first line) is results' bucket (a) and nothing else: money paid after a person's work in RemitWatch (a
+  fax, an appeal or claim marked Sent, a call or portal check logged, a bill to the patient or a second payer), inside the
+  payer's answer time. Money that came back after the flag with no such work stays visible as "Missed by your systems,
+  not worked in time" (b) or "Flagged, not worked in time" (c), never as RemitWatch's. Marking a payment posted is
+  bookkeeping, never such work. Money back and the weeks' "after flag" keep their meaning (worked or not).
+- Two independent reviews (wf_efd1bcae-da9, wf_d4247f79-d1a) and their fixes: `plans/progress/recovered-worked.md`
+  (the rules, the tests: tests/test_recovered_worked.py, test_recovered_review.py, test_recovered_review2.py). The money
+  rules a person can hand-check: a reversal takes back the payment it names; money taken back and paid again counts in
+  the weaker of the two payments' groups and names the day it was first paid; work after RemitWatch read the payment's
+  remittance never brought it; a reprocessing never turns money paid before the work into money the work brought.
+- Serverless: a run works the Results figures out when it has more than 45 s left (`cloud.RESULTS_MIN_LEFT_S`), the run
+  that analyses included, so a press stays one run; a run without the time leaves them to the chain's last run
+  (`cloud.tidy_due` 'results') and its weekly email waits for them. The server works them out in each cycle that analyses.
+- Private copy (24 Nov store): $2,021.29 came back after a flag on 24 items, all of it with no work in RemitWatch;
+  Recovered $0. The figures take about 5 s and 117 MB.
+- Open, for the owner: Week by week has no per-week Recovered column (each week would read $0 until someone works an
+  item in RemitWatch). Small and older: the list a Results figure opens is wider than a phone screen (it scrolls sideways).
 
 ### Released 2026-11-29: the scoreboard counts the year from Jan 1 (session on `claude/ecstatic-fermi-orfcgo`)
 
