@@ -45,6 +45,11 @@ store image in Dropbox. The billers work on the server, whose store (and every p
 the private world does not hold their work, and no session here has a route to the server's store or its backups. Ask the
 owner for one before measuring anything that depends on people's actions.
 
+**Latest (30 Nov, evening): the Rates tab is live (b0499ff)**, the owner's request to see what each insurer actually
+pays per code and plan, with insurer plus patient against allowed. Its block below ("Released 2026-11-30: the Rates
+tab") has the state, what is still unconfirmed (the full four-environment run on b0499ff) and the owner's likely next
+asks (payer groups, CSV, a contract fee schedule upload to compare allowed against the contract).
+
 The owner's decisions of 29 Nov evening, in the order to build them:
 
 1. **Released 2026-11-30** (the block below): "RemitWatch hasn't saved us any money because nothing has been worked on
@@ -86,19 +91,40 @@ interpreters. Build them with `uv venv -p <python> <dir>` and `uv pip install -p
 requirements-dev.txt` (Python 3.12 with SQLite 3.45: `/usr/bin/python3.12`; Python 3.11.1 with SQLite 3.40.0: `uv python
 install 3.11.1`). A full python3 run takes about 15 minutes in three shards and about 3 GB of temporary space.
 
-### Released 2026-11-30: the Rates tab (owner's request: what each insurer actually pays per code)
+### Released 2026-11-30: the Rates tab (owner's request: what each insurer actually pays per code) — live at b0499ff
+
+State: on main and live on both sites (/api/health showed b0499ff on both). Commits 3a5280b, ad6cd65, b0499ff (code),
+bd724aa (this note's first version).
 
 - remitwatch/ratebook.py builds `rate_book` and `rate_book_recon` with the provider tables (activity.refresh; activity.stale
   is true while the rate book is behind, so the first run after a deploy rebuilds both). Both tables are in the dashboard's
   copy (SERVING_BUILD 14). Route `/api/ratebook` (the older `/api/rates` is the Payers & rates page's; do not reuse it).
-  Page: static/rates.js, sidebar under Insights.
+  Page: static/rates.js, sidebar under Insights; its look is in rw.css (.rb-*), no inline styles (test_style caps them).
 - Per code, payer name and plan type (the claim's filing indicator): allowed per unit, collected per unit (insurer's
-  payment plus every PR adjustment), this year's median allowed and its share of Medicare Part B's, and the gap between
-  allowed and collected by reason (CARC 253/144 "law", other named reductions, or none given, shown in red). Lines paid
-  above allowed are not counted as short. Every line lands in exactly one reconciliation bucket; the build raises (and
-  saves nothing) unless the buckets add up to the store's lines and paid cents.
-- On the live store copy it ran in about 5 seconds and 200 MB. Open ideas the owner may ask for: merging payer name
-  variants into groups, a CSV download, a contract fee schedule upload to compare allowed against the contract.
+  payment plus every PR adjustment, i.e. deductible, coinsurance, copay), this year's median allowed and its share of
+  Medicare Part B's, and the gap between allowed and collected by reason: CARC 253/144 ("law"), other named reductions,
+  or none given (red). Lines paid above allowed are not counted as short.
+- Left out of the rates (VERSION 2), each counted in a reconciliation bucket: second payer / reversed / denied, paid
+  nothing, no allowed amount, fewer than 3 lines per code+payer+plan, and reduced-share lines: modifiers 50-56, 62, 73,
+  74, 78, 80-82, AS, or any line carrying CARC 59 (the payer's own multiple-procedure cut, with or without a modifier).
+  The build raises (and saves nothing) unless the buckets add up to the store's lines and paid cents.
+- tests/test_ratebook.py: both store kinds, route + auth, dashboard copy, empty copy, reconciliation, the reduced-share
+  rules (break-and-restore done for collected = paid + PR, the recon sum and the CARC 59 rule).
+- Tests run before the push: the touched suites (ratebook, activity, docs, style, cloud) passed on python3, the newest
+  libraries and 3.12/SQLite 3.45; on 3.11.1 only the allowed missing-serialize failures. Docs with the private words
+  passed. Node checks 79/143 true. NOT yet confirmed: the full four-environment run (plans/tools/four_envs.sh, tag
+  `rates`, logs in /tmp/rw-runs/rates_*; it was still running at push time and does not include b0499ff). Next session:
+  rerun `four_envs.sh <tree> rates2` on main and fix anything it finds.
+- Findings on the live store copy (24 Nov image, payments to 27 Nov), told to the owner: insurer + patient equals allowed
+  (or the remittance names why) on nearly every line; only about 1,600 lines / about $12,000 came up short with no reason,
+  mostly small supplemental plans, one of which sends remittances with its payer name left as a placeholder. The money
+  is in the allowed amount itself: the largest commercial PPO allows about half of Medicare Part B for the most common
+  visit code. Comparing allowed with the contract needs the contract fee schedules, which the store does not have.
+- Owner's published page (private claude.ai artifact, not in the repo): same figures as the tab; rebuilt from the live
+  store copy in the session's scratchpad (rates/page/). It goes stale; the tab does not.
+- Open ideas the owner may ask for: merge payer name variants into groups, a CSV download, upload a contract fee schedule
+  to compare allowed against the contract (that is what finds the real underpayment), owner-only gate if billers should
+  not see rates (today any signed-in user sees the tab).
 
 ### Released 2026-11-30: a Medicare denial another payer answered stays open while Medicare's window is open (session on `claude/ecstatic-fermi-orfcgo`)
 
