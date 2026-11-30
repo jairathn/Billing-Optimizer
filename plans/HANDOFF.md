@@ -47,7 +47,7 @@ owner for one before measuring anything that depends on people's actions.
 
 **Latest (30 Nov, evening): the Rates tab is live (b0499ff)**, the owner's request to see what each insurer actually
 pays per code and plan, with insurer plus patient against allowed. Its block below ("Released 2026-11-30: the Rates
-tab") has the state, what is still unconfirmed (the full four-environment run on b0499ff) and the owner's likely next
+tab") has the state, the test results and the owner's likely next
 asks (payer groups, CSV, a contract fee schedule upload to compare allowed against the contract).
 
 The owner's decisions of 29 Nov evening, in the order to build them:
@@ -112,9 +112,11 @@ bd724aa (this note's first version).
   rules (break-and-restore done for collected = paid + PR, the recon sum and the CARC 59 rule).
 - Tests run before the push: the touched suites (ratebook, activity, docs, style, cloud) passed on python3, the newest
   libraries and 3.12/SQLite 3.45; on 3.11.1 only the allowed missing-serialize failures. Docs with the private words
-  passed. Node checks 79/143 true. NOT yet confirmed: the full four-environment run (plans/tools/four_envs.sh, tag
-  `rates`, logs in /tmp/rw-runs/rates_*; it was still running at push time and does not include b0499ff). Next session:
-  rerun `four_envs.sh <tree> rates2` on main and fix anything it finds.
+  passed. Node checks 79/143 true. The full four-environment run (tag `rates`, started on
+  3a5280b, finished after the push): python3, newest libraries and 3.12 with 0 failures; 3.11.1 only the missing-serialize
+  failures plus tests/test_aws.py::test_setup_on_a_server_checks_what_a_server_needs, which passes on its own there and
+  on 09ff52b (order-dependent in a shard, not this change). Node checks 79/143 true. b0499ff (the reduced-share rule) was
+  checked with the touched suites only; a rerun of `four_envs.sh <tree> rates2` on main is still worth doing.
 - Findings on the live store copy (24 Nov image, payments to 27 Nov), told to the owner: insurer + patient equals allowed
   (or the remittance names why) on nearly every line; only about 1,600 lines / about $12,000 came up short with no reason,
   mostly small supplemental plans, one of which sends remittances with its payer name left as a placeholder. The money
