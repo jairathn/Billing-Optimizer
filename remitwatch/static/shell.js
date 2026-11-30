@@ -28,6 +28,7 @@
     {label: 'Insights', items: [
       {tab: 'wins', label: 'Bigger wins', icon: 'wins'},
       {tab: 'progress', label: 'Progress', icon: 'health'},
+      {tab: 'rates', label: 'Rates', icon: 'results'},
       {tab: 'more', label: 'Analysis', icon: 'grid'}]},
     {label: 'Settings', items: [
       {tab: 'data', label: 'Data', icon: 'database', dot: true},
@@ -42,7 +43,7 @@
   const PARENT = {overview: 'more', alerts: 'more', explorer: 'more', payers: 'more'};
   const NAMES = {today: 'Today', worklist: 'Work', denials: 'Denials', bundling: 'Bundling and modifiers', downcoding: 'Downcoding',
     contracts: 'Contracts and underpayment', fees: 'Fees and takebacks', faxes: 'Faxes', results: 'Results', wins: 'Bigger wins',
-    progress: 'Progress', more: 'Analysis', data: 'Data', policy: 'Write-off policy', providers: 'Providers', calculator: 'Calculator',
+    progress: 'Progress', more: 'Analysis', data: 'Data', policy: 'Write-off policy', providers: 'Providers', calculator: 'Calculator', rates: 'Rates',
     overview: 'Overview', alerts: 'Alerts', explorer: 'Who and what', payers: 'Payers and rates', upload: 'Upload from EMA', setup: 'Setup'};
   const WORK_VIEWS = new Set(['denials', 'bundling', 'downcoding', 'contracts', 'fees']);
   const TABBAR = [{tab: 'today', label: 'Today', icon: 'today'}, {tab: 'worklist', label: 'Work', icon: 'work', count: 'work'},

@@ -371,7 +371,8 @@ def stale(conn: sqlite3.Connection) -> bool:
             return True
     except sqlite3.Error:
         return False
-    return info(conn).get("version") != ACTIVITY_VERSION
+    from . import ratebook      # the rate book is rebuilt with the provider tables (the Rates tab)
+    return info(conn).get("version") != ACTIVITY_VERSION or ratebook.stale(conn)
 
 
 def status(conn: sqlite3.Connection) -> dict:
@@ -389,6 +390,8 @@ def refresh(store, log=print) -> dict:
     """Rebuild the provider tables without ever failing the run that asked for it. An error is kept where the dashboard
     can show it and cleared by the next good build."""
     conn = store.conn if hasattr(store, "conn") else store
+    from . import ratebook      # its own refresh never raises and keeps its own error for the Rates tab
+    ratebook.refresh(conn, log=log)
     try:
         out = build_activity(store, log=log)
         conn.execute("DELETE FROM meta WHERE key IN (?, ?)", (ERROR_KEY, PENDING_KEY))

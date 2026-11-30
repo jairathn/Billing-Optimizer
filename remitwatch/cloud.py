@@ -57,7 +57,7 @@ LOCK = "lock.json"
 CURSOR = "cursor.json"
 SERVING_MARK = "serving.json"       # which version of the store the dashboard's copy was built from, and by which build
 RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run with at least this much time left
-SERVING_BUILD = "13"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
+SERVING_BUILD = "14"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
                                     # release's heirs, or push 2's EMA reports; 8: what the A/R's billing notes say, and the
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
                                     # self-check's lists and the archive's index; 11: what the payers' recoupments took from
@@ -1613,6 +1613,8 @@ SERVING_TABLES: list[tuple[str, str | None, str | None]] = [
     # reasons hidden for a payer (actions.apply_hide_rule)
     ("hide_rules", None, None),
     ("provider_ema_days", None, None), ("provider_ema_lag", None, None),
+    # what each payer allows and what is collected, per code and plan (remitwatch.ratebook): aggregates only
+    ("rate_book", None, None), ("rate_book_recon", None, None),
     # when each EMA export and report was pulled (the claim view's "as of" day): names, times and counts, no patient data
     ("ema_sources", None, None),
     # what the runs logged (remitwatch.runlog, repair): the Data tab's panel and the drawer's "Why did this change?"
@@ -1640,6 +1642,8 @@ def empty_serving(path: str) -> None:
     from . import x12_837
     x12_837.ensure_schema(c)            # the 837 sends of the items' bills (SERVING_TABLES, F3a)
     activity.ensure_schema(c)
+    from . import ratebook
+    ratebook.ensure_schema(c)           # the Rates tab (SERVING_TABLES)
     actions_mod.ensure_fax_tables(c)
     actions_mod.ensure_hide_rules(c)
     from . import archive, selfcheck

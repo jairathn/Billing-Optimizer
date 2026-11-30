@@ -2243,6 +2243,17 @@ def providers(_: str = Depends(require_auth)):
                    GROUP BY f.rendering_provider_npi ORDER BY shortfall_cents DESC""")
 
 
+@app.get("/api/ratebook")
+def ratebook_tab(_: str = Depends(require_auth)):
+    """The Rates tab: what each payer allows and what is collected per unit of each code (remitwatch.ratebook)."""
+    from . import ratebook
+    conn = db()
+    try:
+        return ratebook.read(conn)
+    finally:
+        conn.close()
+
+
 @app.get("/api/codes")
 def codes_ref(_: str = Depends(require_auth)):
     return {"carc": CARC, "rarc": RARC}
