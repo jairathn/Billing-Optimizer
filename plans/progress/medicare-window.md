@@ -156,6 +156,8 @@ whatever the item's own windows say. `closed_on` is always the other payer's win
 - [x] break-and-restore of the second round: 33 breaks, all caught once three more tests were added (the likely payment
   checked first after a crossover, the other payer's own claim number in the step, Medicare's reversal after its crossover).
 - [x] full python3 suite on 1ec6bb2: 2,119 + 2,144 + 1,748 passed, none failed.
+- The owner, 30 Nov: "Release when environments pass." The release steps, for any session: plans/HANDOFF.md on
+  `claude/ecstatic-fermi-orfcgo` (and main), "Do this first".
 - [ ] stopped to save usage (30 Nov): the adversarial check of the second round (wf_d8f775b4-382, lenses "fixes complete"
   and "nothing else broke" for every payer); rerun it before or after release. Then: four environments on the final
   commit (plans/tools/four_envs.sh), merge into claude/ecstatic-fermi-orfcgo, HANDOFF (draft block in the session's
