@@ -1243,6 +1243,22 @@ def _facts_card(head: str, facts: list[dict]) -> str:
     return "\n".join([head] + [f"{x['label']}: {x['value']}" for x in facts if x.get("value")])
 
 
+def _answer_line(conn: sqlite3.Connection, claim_key: str, f: dict) -> dict:
+    """The line of another payer's claim (claim_key) for the item's service: the same code (as billed or as paid) on the
+    same date of service when the line gives one; the claim's only line when it has one; else nothing."""
+    try:
+        lines = [dict(r) for r in conn.execute("SELECT line_key, procedure_code, original_procedure_code, service_date, paid_cents "
+                                                "FROM lines WHERE claim_key=?", (claim_key,))]
+    except sqlite3.Error as exc:
+        runlog.caught(exc, "routes.answer_line", level="warning")      # a copy with no lines table: the card asks with less
+        return {}
+    want = {str(c) for c in (f.get("procedure_code"), f.get("billed_code"), f.get("original_procedure_code")) if c}
+    svc = str(f.get("service_date") or "")[:10]
+    same = [r for r in lines if {str(r.get("procedure_code") or ""), str(r.get("original_procedure_code") or "")} & want
+            and (not r.get("service_date") or not svc or str(r["service_date"])[:10] == svc)]
+    return same[0] if len(same) == 1 else (lines[0] if len(lines) == 1 else (same[0] if same else {}))
+
+
 def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = None, today: str | None = None,
          show_names: bool = False) -> dict | None:
     """The drawer's route card for one item, or None when its work goes to no payer (or the item is not on this copy).
@@ -1264,6 +1280,17 @@ def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = No
     if request is None:
         return None
     route = nx.get("route") or st.get("route") or ""
+    a = st.get("answered") or {}
+    from . import states as S_
+    if st.get("rule") == "work_answered" and a.get("group") and a.get("claim_key") and not S_._same_payer(a["group"], f.get("payer_group")):
+        # another payer answered the claim it received (a rebill, Medicare's crossover): the card asks that payer, about the
+        # claim it answered: its own claim number, remittance, line, reasons and payment, never the first payer's (review 2,
+        # beyond-4)
+        ln_ = _answer_line(conn, a["claim_key"], f)
+        first = next((str(c).split("-", 1)[-1] for c in a.get("codes") or []), None)
+        f = dict(f, payer_group=a["group"], payer_kind=a.get("kind") or "", payer_name=a.get("payer") or "", payer_id=None,
+                 claim_key=a["claim_key"], line_key=ln_.get("line_key"), carc=first, rarc=None,
+                 paid_cents=ln_["paid_cents"] if ln_.get("paid_cents") is not None else int(a.get("paid") or 0))
     if f.get("claim_key"):
         claim = _one(conn, "SELECT * FROM claims WHERE claim_key=?", (f["claim_key"],))
     else:

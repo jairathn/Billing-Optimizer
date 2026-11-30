@@ -332,10 +332,13 @@ POLICY_SUMMARY_KEY = "ema:policy_summary"   # meta: the write-off pattern table 
 PAYMENT_OUTCOMES = ("paid_after", "paid_after_other")   # the line outcomes an EMA closure (C6, rebilled) rests on
 
 
-def merge_work_days(old: object, new: object) -> str | None:
+def merge_work_days(old: object, new: object, drop: object = ()) -> str | None:
     """The days a person worked an item, as the findings column keeps them (a JSON list of days, oldest first): the days kept
     before (old, the column's text or a list) with this run's (new, states.work_days), never one lost, the newest
-    WORK_DAYS_KEEP kept. None when there is none. A value that does not read as a list adds nothing."""
+    WORK_DAYS_KEEP kept. None when there is none. A value that does not read as a list adds nothing. drop: days that were
+    never work (states.crossover_days: traditional Medicare's own crossover, which an earlier run read as a bill sent
+    again), taken out unless this run's work has them; a person's work on that very day an earlier run kept goes with it,
+    the scoreboard's Worked being an undercount by design (review 2, saved-4)."""
     days: set[str] = set()
     for v in (old, new):
         if isinstance(v, str):
@@ -347,6 +350,8 @@ def merge_work_days(old: object, new: object) -> str | None:
             d = str(d or "")[:10]
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
                 days.add(d)
+    keep = {str(d or "")[:10] for d in (new if isinstance(new, list) else [])}
+    days -= {str(d or "")[:10] for d in (drop or ()) if str(d or "")[:10] not in keep}
     return json.dumps(sorted(days)[-WORK_DAYS_KEEP:], separators=(",", ":")) if days else None
 
 
@@ -12084,12 +12089,12 @@ class Detector:
             st = got.get(r["finding_id"])
             if not st:
                 continue
-            r["work_days"] = merge_work_days(r.get("work_days"), st.get("work_days"))
+            r["work_days"] = merge_work_days(r.get("work_days"), st.get("work_days"), st.get("crossover_days"))
             r["work_state"], r["follow_up_on"] = st.get("work_state"), st.get("follow_up_on")
             r["state_basis"] = (st.get("state_basis") or "")[:300] or None
             r["appeal_block"] = st.get("appeal_block") or self._never_payable_block(r, st)
             r["state_rule"] = st.get("rule")
-            r["closes_on"] = (st.get("last_window") or {}).get("date")
+            r["closes_on"] = states.saved_last_day(st)
             r["owner_policy"] = st.get("owner_policy")
             late = st.get("late_window") or {}
             r["late_until"], r["late_kind"] = (late.get("date"), late.get("process")) if late.get("date") else (None, None)
