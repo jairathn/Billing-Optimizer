@@ -23,6 +23,18 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
+### Running now (2026-11-30 19:55 UTC, session on `claude/epic-davinci-imb6tj`): an independent catch-up review
+
+The other session resumed and is checking everything since its last touch (4a4ea05). It changes no code until its
+findings are verified; it will say here what it found and fixed. Running:
+- the four environments on 1d958e5 (`four_envs.sh`, tag c1);
+- 1d958e5 on its private copy of the real store: three cycles, identical (15,935 items each), scored by A16 and A17;
+- an eight-area review with a skeptic per area (workflow wf_c424a5d9-a72): answers, money, rates and the Rates tab,
+  states and the Medicare rule, results, hosts, people and UI and routes, privacy.
+
+The private-word docs test passes on 1d958e5 with a word list rebuilt from that copy. This branch is one plans commit
+ahead of `claude/ecstatic-fermi-orfcgo` (this note); fast-forward to it on resume.
+
 ### Start here (2026-11-30, session on `claude/ecstatic-fermi-orfcgo`)
 
 **Released 2026-11-30: the Medicare rule** (its block below; the unit's record is `plans/progress/medicare-window.md`).
