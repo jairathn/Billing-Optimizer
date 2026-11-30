@@ -1618,12 +1618,14 @@ def own_rows(fx: dict) -> list[dict]:
 
 
 def saved_last_day(st: dict) -> str | None:
-    """The last day detection saves (findings.closes_on, every figure's last_day): the item's last window, or another
-    payer's answer window when that keeps it open later (work its answer, or traditional Medicare's own denial with the
-    other payer's window after Medicare's), or the later day it closed on (review 2, saved-3). An item C60 closed early
-    (before its own last window) keeps its last window, as before (plans/progress/lost-ahead.md)."""
+    """The last day detection saves (findings.closes_on, every figure's last_day): the item's last window, or the answer
+    window of the answer it works when that keeps it open later (work_answered: after Medicare's own windows, the other
+    payer's), or the later day it closed on (review 2, saved-3). While traditional Medicare's own window is the one to act
+    by (medicare_open) it is the last day, even when the other payer's window runs later: the Work page's due date, at
+    risk and the deadline alerts must show Medicare's day (a reopening closing in days, behind a dispute window of two
+    years). An item C60 closed early (before its own last window) keeps its last window, as before (lost-ahead unit)."""
     days = [(st.get("last_window") or {}).get("date")]
-    if st.get("rule") in ("work_answered", "medicare_open"):
+    if st.get("rule") == "work_answered":
         days.append((st.get("answer_window") or {}).get("date"))
     if st.get("work_state") == "expired":
         days.append(st.get("closed_on"))
