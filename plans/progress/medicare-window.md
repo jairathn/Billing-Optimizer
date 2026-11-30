@@ -64,7 +64,7 @@ whatever the item's own windows say. `closed_on` is always the other payer's win
 - [x] private copy (r7 world, 24 Nov, old code def6d5f vs this branch, every live item's state): 10,537 items; 9 moved:
   4 expired -> Work now (medicare_open, $325.44: the four crossovers to Indiana Medicaid), 5 Work now "work its answer" ->
   Work now medicare_open ($36,419.17: Medicare's CO-50 and CO-97 denials crossed over to Anthem, which answered OA-23; two
-  are $20,491.78 and $15,604.16; the next step moves from calling Anthem to Medicare's reopening or appeal). 5 expired
+  are over $15,000 each; the next step moves from calling Anthem to Medicare's reopening or appeal). 5 expired
   items keep their state with `closed_on` on Medicare's later window (58 or 109 days later, all long past). 21 items'
   words changed (20 crossovers named as Medicare's). Work now 4,447/$1,816,476.09 -> 4,451/$1,816,801.53; Expired
   4,821/$679,823.95 -> 4,817/$679,498.51. The four reopened items have no loss in Results' registry (expired_on empty),
