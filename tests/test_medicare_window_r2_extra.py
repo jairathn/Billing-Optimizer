@@ -167,3 +167,42 @@ def test_the_step_for_an_answer_to_medicares_crossover_never_speaks_of_an_appeal
     assert out["state"]["rule"] == "work_answered", out["state"]["state_basis"]
     steps = " ".join(out["next_step"]["steps"])
     assert "Upheld after an appeal" not in steps and "Nobody appealed or sent this claim" in steps, steps
+
+
+# ----------------------------------------------------------------------------- the likely payment comes first after a crossover
+def test_a_likely_payment_is_checked_first_when_the_only_work_is_medicares_crossover(store):
+    """The archive found a payment the line probably had; Medicare then sent the claim on to Medicaid itself, which denied it.
+    The crossover is nobody's work, so the item is what it was before it: check first, never an appeal."""
+    medicare_denial(store, reason=("CO", "50"), signal="DENIED_MEDICAL_NECESSITY")
+    store.conn.execute("UPDATE findings SET evidence=?, hint=? WHERE finding_id='F1'", (json.dumps({"archive_rule": LIKELY}), LIKELY["hint"]))
+    store.conn.commit()
+    medicaid_answer(store)
+    st = state(store, "2026-06-15")
+    assert (st["rule"], st["appeal_block"]) == ("check_first", "likely_paid"), (st["rule"], st["state_basis"])
+
+
+# ----------------------------------------------------------------------------- the other payer's own claim number, named
+def test_the_step_for_another_payers_answer_names_that_payers_own_claim_number(store):
+    """The step for Testcare Health's answer hands the biller Testcare's own claim number (OTHERCLAIM-9) and its reason."""
+    tk = denied(store, reason=("CO", "27"), paid_on="2026-03-28", received="2026-03-05")
+    item(store, signal="DENIED_OTHER", carc="27", payment_date="2026-03-28", appeal_deadline="2026-09-24",
+         deadline_basis="the payer's window", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    remit(store, trace="T2", paid_on="2026-04-15", payer="TESTCARE HEALTH", claims=[
+        {"pcn": F.claim_id(1, sub=2), "status": "1", "cfi": "CI", "received": "2026-04-10", "pccn": "OTHERCLAIM-9",
+         "lines": [ln("99213", 150, 0, [("CO", "16", 150)], lcn="1")]}])
+    out = explain(store, "2026-05-01")
+    have = next(s for s in out["next_step"]["steps"] if s.startswith("Have ready"))
+    assert "OTHERCLAIM-9" in have and "CO-16" in have, have
+
+
+# ----------------------------------------------------------------------------- Medicare's reversal after its crossover
+def test_medicares_reversal_after_its_crossover_says_it_is_processing_the_claim_again(store):
+    """Medicare reversed its denial on Apr 1, after its crossover reached Medicaid, and has not answered again: the step says
+    Medicare is processing its claim again, never that it answered without paying."""
+    medicare_denial(store, reason=("CO", "50"), signal="DENIED_MEDICAL_NECESSITY")
+    remit(store, trace="T7", paid_on="2026-04-01", payer=MEDICARE, claims=[
+        {"pcn": F.claim_id(1), "status": "22", "cfi": "MB", "received": "2026-03-05",
+         "lines": [ln("99213", -150, 0, [("CO", "50", -150)], lcn="1")]}])
+    medicaid_answer(store)
+    action = explain(store, "2026-06-15")["next_step"]["action"]
+    assert "reversed its own answer on Apr 1, 2026" in action and "without paying" not in action, action
