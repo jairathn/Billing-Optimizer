@@ -36,7 +36,10 @@ FILES = [
         # short by 10 with no reason: 60 paid + 20 patient against 90 allowed
         + three(200, "99214", "150.00", "60.00", "90.00", "CAS*CO*45*60.00~CAS*PR*2*20.00~")
         # short by 10, and the remittance names why (CARC 59)
-        + three(300, "99212", "150.00", "60.00", "90.00", "CAS*CO*45*60.00~CAS*CO*59*10.00~CAS*PR*2*20.00~")
+        + three(300, "99212", "150.00", "60.00", "90.00", "CAS*CO*45*60.00~CAS*CO*97*10.00~CAS*PR*2*20.00~")
+        # the payer's own multiple-procedure cut (CARC 59) with no modifier, and a return to the operating room (78): left out
+        + three(350, "11105", "150.00", "35.00", "45.00", "CAS*CO*45*60.00~CAS*CO*59*45.00~CAS*PR*2*10.00~")
+        + three(360, "11106:78", "150.00", "35.00", "45.00", "CAS*CO*45*105.00~CAS*PR*2*10.00~")
         # two units: 140 paid + 40 patient = 180 allowed, 90 a unit
         + three(400, "17110", "300.00", "140.00", "180.00", "CAS*CO*45*120.00~CAS*PR*2*40.00~", units=2)
         # paid above allowed: nothing kept from the practice
@@ -98,7 +101,7 @@ def test_collected_allowed_and_the_gap_with_its_reason(store):
     assert (med["plan"], med["collected_avg_cents"], med["allowed_avg_cents"], med["law_gap_cents"], med["unexplained_lines"]) == \
         ("Medicare Part B", 9840, 10000, 480, 0)
     assert d["medicare"] == {"99213": 10000}            # the yardstick: Part B's median allowed this year
-    for code in ("11104", "99215", "11300"):            # reduced share, paid nothing, too few lines
+    for code in ("11104", "11105", "11106", "99215", "11300"):     # reduced share (modifier, CARC 59, 78), paid nothing, too few lines
         assert not [r for r in d["rows"] if r[0] == code], code
 
 
@@ -111,7 +114,7 @@ def test_every_line_and_every_cent_is_accounted_for(store):
     assert by[ratebook.BUCKETS[0]][0] == 18
     assert by[ratebook.BUCKETS[1]] == (3, 4500)         # paid as second payer
     assert by[ratebook.BUCKETS[2]] == (3, 0)            # paid nothing
-    assert by[ratebook.BUCKETS[3]] == (3, 9000)         # modifier 51
+    assert by[ratebook.BUCKETS[3]] == (9, 30000)        # modifier 51, CARC 59, modifier 78
     assert by[ratebook.BUCKETS[4]] == (2, 14000)        # two lines of a code only
     assert d["info"]["lines"] == lines and d["info"]["paid_cents"] == paid
 

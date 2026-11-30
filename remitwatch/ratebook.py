@@ -23,7 +23,7 @@ import sqlite3
 import statistics
 from datetime import datetime, timezone
 
-VERSION = "1"                   # bump when the tables or the way they are filled change; they are then rebuilt
+VERSION = "2"                   # bump when the tables or the way they are filled change; they are then rebuilt
 INFO_KEY = "ratebook:info"
 ERROR_KEY = "ratebook:error"
 MIN_LINES = 3                   # fewer lines for a code, payer and plan say too little to call it the payer's rate
@@ -52,15 +52,16 @@ PLAN = {"11": "Other non-federal", "12": "PPO", "13": "POS", "14": "EPO", "15": 
         "OF": "Other federal", "TV": "Title V", "VA": "VA", "WC": "Workers' comp", "ZZ": "Unknown"}
 MEDICARE_PLAN = PLAN["MB"]      # the yardstick commercial contracts are written against
 # modifiers under which a payer pays a set share of its rate (bilateral, multiple procedure, reduced or stopped service,
-# co-surgeon, assistant): such a line says nothing about the rate itself
-REDUCING = {"50", "51", "52", "53", "62", "73", "74", "80", "81", "82", "AS"}
+# surgical care only, postoperative care only, preoperative care only, return to the operating room, co-surgeon, assistant): such a line says nothing about the rate itself
+REDUCING = {"50", "51", "52", "53", "54", "55", "56", "62", "73", "74", "78", "80", "81", "82", "AS"}
+REDUCING_CARC = {"59"}       # the payer applied its own multiple-procedure or concurrent-care cut, with or without a modifier
 LAW = {"253", "144"}            # CARC 253 sequestration, 144 incentive (quality program) adjustment
 CONTRACTUAL = "45"              # charge above the allowed amount: the write-off, not part of allowed
 
 BUCKETS = ("In the table",
            "Paid as second payer, reversed, or denied",
            "Primary payer paid nothing (denied, or all to the patient)",
-           "Paid at a reduced share (modifier 50, 51, 52, 53, 62, 73, 74, 80 to 82, AS)",
+           "Paid at a reduced share (modifier 50 to 56, 62, 73, 74, 78, 80 to 82, AS, or the payer's own multiple-procedure cut, CARC 59)",
            f"Fewer than {MIN_LINES} lines for that code, payer and plan",
            "Paid, but the remittance gives no allowed amount",
            "No procedure code")
@@ -110,8 +111,11 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
     """Rebuild the rate book from the store. Raises if the reconciliation does not close (nothing is saved then)."""
     ensure_schema(conn)
     adj: dict[str, list[int]] = {}      # line_key -> [patient share, law adjustments, other named reductions]
+    cut: set[str] = set()               # lines the payer cut by its own multiple-procedure rule
     for key, group, reason, cents in conn.execute("SELECT line_key, group_code, reason_code, amount_cents FROM adjustments"):
         a = adj.setdefault(key, [0, 0, 0])
+        if reason in REDUCING_CARC:
+            cut.add(key)
         cents = cents or 0
         if group == "PR":
             a[0] += cents
@@ -139,7 +143,7 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
             bucket = BUCKETS[2]
         elif allowed <= 0:
             bucket = BUCKETS[5]
-        elif _mods(mods) & REDUCING:
+        elif _mods(mods) & REDUCING or key in cut:
             bucket = BUCKETS[3]
         else:
             u = units if units and units > 0 else 1
