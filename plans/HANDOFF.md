@@ -4,8 +4,8 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-11-30 (decision 1 released; decision 2, the Medicare rule, finished on `wip/medicare-window` and approved
-by the owner for release once the four environments pass: "Do this first" below).
+Last updated: 2026-11-30 (decisions 1 and 2 released: Recovered counts only money after work in RemitWatch; the Medicare
+rule).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -25,44 +25,19 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 
 ### Start here (2026-11-30, session on `claude/ecstatic-fermi-orfcgo`)
 
-**Do this first: release the Medicare rule.** The owner, 30 Nov: "Release when environments pass." The work is finished on
-`wip/medicare-window` (tip f98a0fd or a later commit that changes only `plans/`); its `plans/progress/medicare-window.md` holds
-the design, the three review rounds and every number. Done there: two independent reviews (25 findings, each fixed with its
-test: tests/test_medicare_window*.py), break-and-restore (78 fixes broken on purpose, all caught but one guard no data
-reaches), the full python3 suite on 1ec6bb2 (6,011 passed, none failed), a private-copy run (9 items move). A third, lighter
-check was stopped to save usage: rerun it after the release (the progress file says what it covers). The session that wrote
-this started the four environments on f98a0fd and meant to release when they passed; if it ran out first, finish it:
-1. If `git log --oneline -3 origin/main` shows a merge of `wip/medicare-window`, the release is done: go to step 6.
-2. Run the four environments on the branch tip in a clean worktree (`git worktree add /tmp/mw origin/wip/medicare-window`,
-   then `plans/tools/four_envs.sh /tmp/mw mw`; building the interpreters is described below). Pass: python3, the newest
-   libraries and Python 3.12 with no failure; Python 3.11.1 failing only tests that make a store image (no
-   Connection.serialize in that build); `node tests/calc_model_check.js` and `node tests/lab_review_check.js` all true. Any
-   other failure: stop, write a failing test, fix it, rerun.
-3. On `claude/ecstatic-fermi-orfcgo`: `git merge --no-ff origin/wip/medicare-window` (only this file differs between them).
-4. In this file: turn this block into a "Released 2026-11-30" block (its facts are in the progress file) and update the
-   State paragraph.
-5. Run the docs checks (`tests/test_docs.py`, `tests/test_style.py`; the private-words test needs the list described below
-   and skips without it), then push `claude/ecstatic-fermi-orfcgo` and `main`. Pushing main deploys: the server pulls it
-   within minutes, Vercel builds it.
-6. Check `/api/health` on the server shows the merge commit (its address is never written in the repository: ask the owner
-   if you do not have it). Its first cycle analyses the whole archive once, because the rules changed.
-7. Tell the owner, in plain words: (a) four Medicare KY denials (Anthem answered Medicare's crossover) have only Medicare's
-   reopening left, closing within two weeks of 30 Nov; the owner was told on 30 Nov to have them worked, so ask whether they
-   were; (b) the year's Lost to deadlines can rise by up to $2,743: 13 losses dated by their own window in 2025 move to 2026,
-   when the other payer's window that kept them open closed; (c) the release check below (money-1) needs someone with the
-   server's store: `SELECT r.finding_id FROM results_items r JOIN findings f USING (finding_id) WHERE r.expired_on IS NOT NULL
-   AND f.work_state IN ('work_now','waiting','cant_check')` should return nothing after the first run.
-After the release, in order: the stopped third check of the Medicare rule (progress file, last list); the owner's open
-questions in the progress file's "Not changed" lists (a rebill to an appealable payer can put two items for one service on
-the bulk list; the drawer's "bill the patient only where allowed" on a Medicaid crossover, where a dual-eligible patient is
-never billed); then decision 3 below and the paused units.
+**Released 2026-11-30: the Medicare rule** (its block below; the unit's record is `plans/progress/medicare-window.md`).
+Next, in order: the third, lighter check of the Medicare rule that was stopped to save usage (the progress file's last list
+says what it covers); the owner's open questions in the progress file's "Not changed" lists (a rebill to an appealable
+payer can put two items for one service on the bulk list; the drawer's "bill the patient only where allowed" on a Medicaid
+crossover, where a dual-eligible patient is never billed); then decision 3 below and the paused units.
 
-State: the code that runs is decision 1's release (the merge def6d5f of `wip/recovered-worked`; main carries it with this
-handoff on top). Four environments passed on def6d5f: python3 1,941 + 2,170 + 1,675 passed in three shards, the newest
-libraries 1,943 + 2,170 + 1,700, Python 3.12 1,943 + 2,170 + 1,700, Python 3.11.1 only the tests that make a store image (no Connection.serialize in that build; Vercel has it); the node checks pass.
+State: the code that runs is the Medicare rule's release (the merge of `wip/medicare-window`; main carries it with this
+handoff on top). Four environments passed on f98a0fd: python3 2,025 + 2,292 + 1,715 passed in three shards, the newest
+libraries 2,027 + 2,292 + 1,740, Python 3.12 the same, Python 3.11.1 only the tests that make a store image (no
+Connection.serialize in that build; Vercel has it); the node checks pass (79 and 143 true).
 `/api/health` on the server gives the commit it runs. The server's automatic deploy skips a push that changes only
-`docs/` and `*.md` files; any other file, `plans/` scripts included, rebuilds it. One unit is in progress:
-`wip/medicare-window` (decision 2 below; its state is `plans/progress/medicare-window.md` on that branch).
+`docs/` and `*.md` files; any other file, `plans/` scripts included, rebuilds it. No unit is in progress:
+`wip/medicare-window` is merged (`plans/progress/medicare-window.md` stays its record).
 
 Private paths in these notes: `$S` is the session's own private scratch folder (never in the repository). The private
 world (a copy of the real store with EMA's reports, `plans/tools/world/README.md`) is built from the serverless site's
@@ -88,7 +63,7 @@ The owner's decisions of 29 Nov evening, in the order to build them:
    Medicare's appeal. The owner's "Yes" answered: "Should the app keep claims like these open while Medicare's window is
    open?" Ask before widening it to Medicare Advantage or other payers. Status (30 Nov): built on `wip/medicare-window`
    (f98a0fd; its progress file has the design, the tests and the private copy's before and after), reviewed twice,
-   fixed, and approved by the owner for release: see "Do this first" above. On the private copy the four items are Medicare's own crossovers to Indiana Medicaid (Medicare's remittance
+   fixed and released on 30 Nov (its Released block below). On the private copy the four items are Medicare's own crossovers to Indiana Medicaid (Medicare's remittance
    names the crossover), which Medicaid denied for its own reason: nobody rebilled them, though the old words said
    "Rebilled to". 4 expired items reopen ($325.44) and 5 open ones ($36,419.17, two of them over $15,000 each)
    move from "work Anthem's answer" to Medicare's own reopening or appeal.
@@ -110,6 +85,46 @@ The four environments: `plans/tools/four_envs.sh <tree> <tag>` with `PY_NEWEST`,
 interpreters. Build them with `uv venv -p <python> <dir>` and `uv pip install -p <dir>/bin/python --upgrade -r
 requirements-dev.txt` (Python 3.12 with SQLite 3.45: `/usr/bin/python3.12`; Python 3.11.1 with SQLite 3.40.0: `uv python
 install 3.11.1`). A full python3 run takes about 15 minutes in three shards and about 3 GB of temporary space.
+
+### Released 2026-11-30: a Medicare denial another payer answered stays open while Medicare's window is open (session on `claude/ecstatic-fermi-orfcgo`)
+
+- The owner's decision 2 of 29 Nov: "Yes". When traditional Medicare (a Medicare contractor or Railroad Medicare; never
+  Medicare Advantage, nor a plan that only carries Medicare's filing indicator) denied a line for a reason that names no
+  other payer, and another payer answered the claim afterwards (Medicare's own crossover to Medicaid or a supplement, or a
+  claim sent to that payer), the item is Work now under its own rule (`medicare_open`) while Medicare's last window is open,
+  routed like Medicare's own answer (an appeal, a decision, or the reopening of a clerical error once only that is left), and
+  dated by Medicare's window. Once Medicare's window has closed the other payer's answer is worked while its window is open,
+  and the item closes on the later of the two days. A Medicare denial whose reason names another payer (one list: CO-22, 24,
+  26, 27, 31, 32, 33, 109, 177, 200, B9, B11, and the remark N418) and every other first payer keep the old rule (C60). Ask the
+  owner before widening it.
+- Holds stand: a decision not to appeal on file, Medicare's own reversal of the line and the archive's likely payment keep
+  the old rule; such an item is never reopened for Medicare's appeal nor put on Appeal everything appealable.
+- Medicare's crossover is named as Medicare's own act, never "Rebilled to", and is nobody's work: the practice's own work
+  (an EMA note of an appeal, a corrected claim sent through the portal, a person's Sent) comes first, and a crossover is no
+  day of the scoreboard's Worked column (days an earlier run kept for one are taken out).
+- For every payer: the drawer shows the newest data's rule and words when the rule moved since the last analysis; the card and
+  the step for another payer's answer carry that payer's own claim number, line, reasons and payment; a window for a
+  corrected claim (Kentucky Medicaid takes no appeal) is never called a dispute; the last day saved for an item working a
+  payer's answer is that answer's window when later, and an expired item is dated by the day it closed.
+- Two reviews (wf_d990aa15-62d: 13 findings; wf_aaf376e3-814: 12), each finding fixed with its test
+  (tests/test_medicare_window*.py); a third, lighter check was stopped to save usage (rerun it). Break-and-restore: 45 + 33
+  breaks, all caught but one guard no data reaches.
+  The unit's file: `plans/progress/medicare-window.md`.
+- Private copy (24 Nov store): 9 items move. 5 in Work now go from "work Anthem's answer" (or Pekin's) to Medicare's own
+  reopening or appeal ($36,419.17; four, Medicare KY CO-50 crossovers to Anthem, have only the reopening left, closing within
+  two weeks of the release: the owner was told on 30 Nov). 4 expired Indiana Medicaid crossovers ($325.44) reopen as "check where it
+  stands" (each has the practice's own work on file). The last day changes on 160 items: 15 Work now items read as past are
+  workable; 93 expired items are dated by the day they closed, so the scoreboard moves their losses to that week, and 13 of
+  them ($2,743.16 at most) move from 2025 into the year's Lost to deadlines.
+- Release check (money-1, on the server after its first run with this code; nobody here can reach the server's store):
+  `SELECT r.finding_id FROM results_items r JOIN findings f USING (finding_id) WHERE r.expired_on IS NOT NULL AND
+  f.work_state IN ('work_now','waiting','cant_check')` should return nothing. An item it returns had its loss recorded under
+  the old rule: Results still counts that loss until the lost-ahead unit's step 5 lands (`plans/progress/lost-ahead.md`).
+- Open, for the owner: a rebill to an appealable payer lists that payer's own item and the Medicare item, so both can go on
+  the bulk list (which should go is the owner's call). Open, for later: EMA's reason postings that repeat an 835 are read as
+  answers for every payer; a Kentucky Medicaid answer with no corrected-claim rule leaves no closing day; the drawer's
+  "bill the patient only where allowed" on a Medicaid crossover (a dual-eligible patient is never billed for Medicare's cost
+  sharing); Medicare's fax channels for WPS J8 and Railroad Medicare; a reopening card for a short payment.
 
 ### Released 2026-11-30: Recovered counts only money after work in RemitWatch (session on `claude/ecstatic-fermi-orfcgo`)
 
