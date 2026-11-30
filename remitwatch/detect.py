@@ -14126,13 +14126,18 @@ class Detector:
             bill, code, dos = bill_of(p["patient_control_number"]), p.get("procedure_code"), p["service_date"]
             exp, _basis = self.expected_allowed(p, code)
             second = p.get("claim_status_code") in ("2", "3")
+            # the part of the service the payment taken back paid (component_of: '26', 'TC' or '' for the whole): only an
+            # answer toward that part covers it, closes it, answers it again or bills it again. A payment of the technical
+            # part never pays the reading (T-C1, review money-7, left in these calls: review B-2)
+            part = component_of(p.get("modifiers_list"))
+            fits = lambda mods: pays_part(component_of(mods), part)      # noqa: E731
             line_of = {x["line_key"]: x for x in answers.get((bill, code, dos), [])}
             if second:
                 # a second payer's share: the second payers' standing payments of the service pay it again, that payer's own
                 # or another supplement's that paid the same coinsurance, before or after (the recoupment recovers a double
                 # payment: fx-ledger-r2-5); never the primary's payment (money-2). A status-1 answer processed after another
                 # payer's is a second payer's too (fx-ledger-r1-3)
-                cover = [e for e in self.paid_events.get((bill, code, dos), []) if e[8] != lk
+                cover = [e for e in self.paid_events.get((bill, code, dos), []) if e[8] != lk and pays_part(event_part(e), part)
                          and (e[3] in ("2", "3") or (e[3] in ("1", "19") and e[8] in line_of and self._after_other_payer(line_of[e[8]])))]
                 # they pay the share again only by money, as paid_cover counts a secondary: at least half the share taken back.
                 # A few cents from another supplement leave the rest of the coinsurance open (m1-fx-ledger-3)
@@ -14145,20 +14150,22 @@ class Detector:
                 # a primary's payment taken back: a payment processed after another payer's (CARC 22 or 23, a supplement
                 # answering with claim status 1) is a second payer's share, which covers it only as paid_cover counts a
                 # secondary, at half the expected amount (fx-ledger-r1-3)
-                cover = [e for e in self.paid_cover(bill, code, dos, exp)
+                cover = [e for e in self.paid_cover(bill, code, dos, exp, part=part)
                          if not (e[3] in ("1", "19") and e[8] in line_of and self._after_other_payer(line_of[e[8]]))
                          or (exp and (e[2] or 0) >= 0.5 * exp)]
-            # the units the claim's payment of the service paid (its paid lines of the code and date: a payer's restatement of
-            # an earlier payment lists more lines of the code, paid nothing, which are no units of their own), still paid by
-            # what stands
+            # the units the claim's payment of the service paid (its paid lines of the code, date and part: a payer's
+            # restatement of an earlier payment lists more lines of the code, paid nothing, which are no units of their own),
+            # still paid by what stands
             need = sum(abs(x.get("paid_units") or 1) for x in self.lines_by_claim.get(p["claim_key"], [])
-                       if x.get("procedure_code") == code and x.get("service_date") == dos and (x.get("paid_cents") or 0) > 0) or 1
-            if self.units_paid(cover) >= need:
+                       if x.get("procedure_code") == code and x.get("service_date") == dos and (x.get("paid_cents") or 0) > 0
+                       and component_of(x.get("modifiers_list")) == part) or 1
+            if self.units_paid(cover, part) >= need:
                 since = [e for e in cover if e[0] > day]
-                if _fid("TAKEBACK", lk) in prev and since and self.units_paid(since) >= need:
-                    # listed before, and the service paid since the takeback: closed by that payment, its recovery
+                if _fid("TAKEBACK", lk) in prev and since and self.units_paid(since, part) >= need:
+                    # listed before, and the service paid since the takeback: closed by that payment, its recovery (of the
+                    # payment's own part: _recover counts no other part's money)
                     paid = LaterPayment(min(since))
-                    paid.wants = [((bill, code, dos), abs(p.get("original_units") or p.get("paid_units") or 1), since)]
+                    paid.wants = [((bill, code, dos), abs(p.get("original_units") or p.get("paid_units") or 1), since, part)]
                     self._emit_taken_back(p, day, cents, entry, resolved_by=paid)
                 continue
             if entry.get("claim") in listed_alone:
@@ -14169,16 +14176,18 @@ class Detector:
             ours = lambda x: payer(x) == payer(p) or x.get("payer_group") == p.get("payer_group")     # noqa: E731
             # the payer restating this payment (a duplicate denial, B13 or CO-18) on or before the day it took the payment back
             # is not the takeback's work: the takeback is, inside its own window (fx-ledger-r1-1)
-            again = [x for x in answers.get((bill, code, dos), []) if x["line_key"] not in taken_lines
+            again = [x for x in answers.get((bill, code, dos), []) if x["line_key"] not in taken_lines and fits(x.get("modifiers_list"))
                      and (when(x) > paid_on or (when(x) == paid_on and x["patient_control_number"] != p["patient_control_number"]))
                      and (ours(x) or (x.get("claim_status_code") in ("1", "19", "4") and not self._after_other_payer(x))
                           or (second and x.get("claim_status_code") in ("2", "3")))
                      and not (ours(x) and when(x) <= day and self._restates(x))]
             me = who.get(p["claim_key"])
-            rebilled = [x for x in same_svc.get((me, code, dos), []) if me and bill_of(x["patient_control_number"]) != bill and when(x) > paid_on]
+            rebilled = [x for x in same_svc.get((me, code, dos), []) if me and bill_of(x["patient_control_number"]) != bill and when(x) > paid_on
+                        and fits(x.get("modifiers_list"))]
             if again or rebilled:
                 continue            # answered again since the payment, or billed again on another claim: that answer is the work
             mine = [f for f in listed.get((bill, code, dos), []) if (f.get("payer_id") == payer(p) or f.get("payer_group") == p.get("payer_group"))
+                    and fits(f.get("modifiers"))
                     and not ((f.get("payment_date") or "") <= day and (str(f.get("carc") or "") in DUP_CARCS
                                                                        or (f["line_key"] in line_by_key and self._restates(line_by_key[f["line_key"]]))))]
             if mine:
