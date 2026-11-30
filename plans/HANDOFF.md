@@ -50,6 +50,34 @@ Running:
 
 This branch holds this note and a merge of main (6851169); fast-forward to it on resume.
 
+### The trial snapshot for the AAD launch (owner, 30 Nov; built after the catch-up release, on its own branch)
+
+The owner presents RemitWatch at AAD in March (twice). Prospects should be able to upload their own files and see what they
+are missing, then ask to buy. The owner's words and decisions (30 Nov):
+- **A snapshot, not the product.** A prospect uploads their 835s, 837s and EMA's A/R and Production reports for the dates
+  they choose (one upload box per kind, each saying exactly what to ask their billers for), sees the analysis, and the files
+  are deleted within 24 hours. No worklist actions, no Dropbox, fax, mail or AI. Upload limit 2 GB.
+- **Accounts:** email and password, no two-factor. The NPI is checked against the national registry (NPPES), and the
+  uploaded files' billing NPI must match it. One trial per NPI; the owner can reset one by hand.
+- **A separate trial server** (agreed): its own AWS account with AWS's BAA, so prospects' data never touches the practice's
+  server. The same code in a trial mode.
+- **Systems** (agreed): EMA practices get the full analysis. Others get an 835-and-837-only mode with an honest box saying
+  what it cannot see, and a field naming their system so the next report reader is chosen by demand.
+- **Honest and urgent:** what their team already did and what it brought back; what was missed in the uploaded dates,
+  split into still recoverable and past its deadline; the blind spots, each with the data that would close it. Dollars per
+  business day passing their deadlines, from their own files; at risk in the next 14, 30 and 90 days; breakdowns by size,
+  payer, kind and deadline week. Every item with its proof line.
+- **No AI in the analysis.** The owner asked whether Claude should analyse a prospect's files; advised against (about $300
+  of model reading per year of a practice's files at Opus 5.5's price, a one-million-token window that cannot hold the
+  data, and answers that can differ between runs). The rules engine is the only analysis. National tables (every Medicare
+  locality from CMS's public files, each state's Medicaid, payers by payer id) are built as code and tested.
+- **Agreements:** a click-through BAA at sign-up (agreed). The owner wants to keep prospects' data for benchmarks ("other
+  practices estimate $X"). Advised, and pending the owner's answer: delete the files and every patient detail at 24 hours
+  as promised, keep only de-identified totals, and say so plainly at sign-up; a healthcare attorney writes the BAA and the
+  terms. A clause meant not to be noticed was declined (deceptive, and HIPAA limits a business associate's use anyway).
+- **Before AAD:** a beta with 3 to 5 outside practices (other states, ideally another system), their billers checking the
+  results, in January and February.
+
 ### Start here (2026-11-30, session on `claude/ecstatic-fermi-orfcgo`)
 
 **Released 2026-11-30: the Medicare rule** (its block below; the unit's record is `plans/progress/medicare-window.md`).
