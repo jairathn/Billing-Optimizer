@@ -680,11 +680,13 @@ def test_a_takeback_on_an_item_of_its_own_is_not_worked_again_on_another_payers_
 def test_a_recoupment_listed_on_its_own_carries_what_it_took_from_a_claim_in_part(tmp_path, kind, wo, listing):
     """Medicaid denies the whole of claim C017 in April; Medicare, the first payer, pays its 99214 $117.60 and its 11102
     $450.00 in May, then withholds `wo` naming C017 from an August check that pays another patient. The ledger takes the
-    11102's $450.00 and part of the 99214's payment: C017 is a claim the recoupment took from only in part, so there is no
-    TAKEBACK line item, and a recoupment of $500 or more keeps its own listing at its whole amount (match it to the
-    payer's letter). That listing carries what it took: Medicaid's denial still rests on Medicare's payments (done, the
-    takeback named), never the same money worked twice. A recoupment under $500 has no listing of its own: the takeback
-    is on no item, and Medicaid's denial is not done on the payments it took."""
+    11102's $450.00 and part of the 99214's payment: C017 is a claim the recoupment took from only in part, and a
+    recoupment of $500 or more keeps its own listing at its whole amount (match it to the payer's letter), with no TAKEBACK
+    line item beside it. That listing carries what it took: Medicaid's denial still rests on Medicare's payments (done, the
+    takeback named), never the same money worked twice. A recoupment under $500 has no listing of its own: the service it
+    left unpaid (the 11102, taken in full) is a TAKEBACK item of its own instead, whatever the amount (review B-1, the
+    owner's decision 9: it was on no item), and Medicaid's denial rests on Medicare's payments the same way (done, the
+    takeback named). The 99214, taken in part, has no item of its own."""
     w = World(tmp_path, kind)
     w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301", **KY)
     w.remit([clm(f"{BILL}C017", "4", "723.65", "0.00", sv("99214", "223.65", "0.00", 1, "CAS*CO*22*223.65~")
@@ -696,18 +698,20 @@ def test_a_recoupment_listed_on_its_own_carries_what_it_took_from_a_claim_in_par
     w.run("r1", today="2026-09-20")
     rows = w.rows(f"COALESCE(stale, 0) = 0 AND (patient_control_number LIKE '{BILL}%' OR signal = 'TAKEBACK')")
     print(wo, brief(rows), [(r["signal"], r["work_state"], r["state_basis"]) for r in rows])
-    assert not [r for r in rows if r["signal"] == "TAKEBACK" and r["line_key"]], "a claim taken from in part has no TAKEBACK line item"
+    lines = [r for r in rows if r["signal"] == "TAKEBACK" and r["line_key"]]
+    if listing:
+        assert not lines, "a claim taken from in part has no TAKEBACK line item beside the recoupment's own listing"
+    else:
+        assert [(r["procedure_code"], r["shortfall_cents"]) for r in lines] == [("11102", 45000)], brief(lines)
     own = [r for r in rows if r["signal"] == "TAKEBACK" and not r["line_key"]]
     assert bool(own) is listing, brief(own)
-    taken = {r[0] for r in w.store.conn.execute("SELECT listed FROM ledger_taken")}
-    assert taken == ({1} if listing else {0}), taken
+    taken = {code: listed for code, listed in w.store.conn.execute(
+        "SELECT l.procedure_code, t.listed FROM ledger_taken t JOIN lines l ON l.line_key = t.line_key")}
+    assert taken == ({"11102": 1, "99214": 1} if listing else {"11102": 1, "99214": 0}), taken
     mcd = [r for r in rows if r["signal"] != "TAKEBACK" and "Medicaid" in (r["payer_group"] or "")]
     assert mcd, "Medicaid's denial is an item"
-    if listing:
-        assert all(r["work_state"] == "done" for r in mcd), [(r["work_state"], r["state_basis"]) for r in mcd]
-        assert all("worked on its own takeback item" in (r["state_basis"] or "") for r in mcd), [r["state_basis"] for r in mcd]
-    else:
-        assert all(r["work_state"] != "done" for r in mcd), [(r["work_state"], r["state_basis"]) for r in mcd]
+    assert all(r["work_state"] == "done" for r in mcd), [(r["work_state"], r["state_basis"]) for r in mcd]
+    assert all("worked on its own takeback item" in (r["state_basis"] or "") for r in mcd), [r["state_basis"] for r in mcd]
     w.store.close()
 
 

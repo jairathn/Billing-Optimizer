@@ -1074,6 +1074,21 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                                     f"the remittances on file begin (${old_cents / 100:,.2f}): that is expected." if old_n else "")),
                       "who": "Billing lead, with TriZetto: ask for the remittances that paid those claims (the payer's portal shows each "
                              "payment) and put them in the Dropbox folder."})
+    # A recoupment with no listing of its own (a WO under $500, an FB or a J1 naming the claim) took part of a payment and
+    # left the rest standing: a repricing no item lists (review B-1). Counted here with its dollars until the owner says
+    # whether such a repricing is work (detect.TAKEN_IN_PART_META)
+    from .detect import TAKEN_IN_PART_META
+    part = _meta(conn, TAKEN_IN_PART_META) or {}
+    if isinstance(part, dict) and int(part.get("cents") or 0) > 0:
+        n, cents, pays = int(part.get("claims") or 0), int(part.get("cents") or 0), int(part.get("payments") or 0)
+        items.append({"key": "taken_in_part", "ok": False, "claims": n, "payments": pays, "cents": cents,
+                      "title": (f"A payer took back part of a payment and no item lists it (${cents / 100:,.2f})" if pays == 1 else
+                                f"Payers took back part of {pays} payments on {n} {'claim' if n == 1 else 'claims'} and no item lists it "
+                                f"(${cents / 100:,.2f})"),
+                      "detail": ("A recoupment naming the claim (an overpayment under $500, a balance carried forward, or Medicare's "
+                                 "withholding) took part of the payment and left the rest paid: the payer repriced the service. A "
+                                 "service it took in full is on the work list; this part is not."),
+                      "who": "Billing lead: match each recoupment to the payer's letter, and dispute it if the first payment was right."})
     info = _meta(conn, "activity:info") or {}
     gaps = info.get("gaps") or []
     if gaps:

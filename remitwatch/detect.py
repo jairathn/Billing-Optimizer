@@ -566,6 +566,15 @@ EVENTS_SEEN_META = "detect:events_seen"     # the newest finding_events id the l
 # with "older_" for the rest (paid before the remittances on file begin). Each analysis saves it; the Data tab's checks
 # name it (insights.data_health), and the dashboard's copy carries it.
 REVERSALS_NOT_ON_FILE_META = "ledger:reversals_not_on_file"
+# A PLB WO of this much or more is listed on its own (run_aggregate_rules), to match to the payer's overpayment letter. For
+# a claim the recoupment took only in part, that listing is what carries the claim's services; under it, or for an FB or
+# a J1 (never listed on their own), each service the recoupment left unpaid is a TAKEBACK item of its own (review B-1).
+WO_LISTING_CENTS = 50000
+# What the recoupments with no listing of their own (a WO under WO_LISTING_CENTS, an FB, a J1) took of payments they left
+# standing in part, a payer's repricing: on no item, so counted for the Data tab with its dollars, {"claims", "payments",
+# "cents"} (review B-1; whether such a repricing is work is the owner's question). Each analysis saves it; the Data tab's
+# checks name it (insights.data_health), and the dashboard's copy carries it.
+TAKEN_IN_PART_META = "ledger:taken_in_part"
 # The ledger's reversal pairing reads these payer companies (payer_company) as one: UnitedHealthcare's administrator UMR,
 # formerly Wausau Benefits, reverses under the Wausau name (its own group) payments it made as UMR (Detector._build_ledger)
 LEDGER_COMPANIES = {"umr": "uhc"}
@@ -14026,8 +14035,9 @@ class Detector:
           (fx-ledger-r1-1, r1-3);
         - a service of the same patient billed again on another claim since the payment (a claim voided and billed again:
           a global billed again as its two parts): the new claim's answer is the work;
-        - a claim whose recoupment took a payment only in part (a payer's repricing): the recoupment's own listing stands
-          for the claim;
+        - a claim whose recoupment took a payment only in part (a payer's repricing) and is listed on its own (a WO of
+          WO_LISTING_CENTS or more): that listing carries the claim. With no such listing (a smaller WO, an FB, a J1),
+          a service it took in full is judged like any other, whatever the amount (the owner's decision 9; review B-1);
         - a service the practice voided after the payment (_voided_services: a void 837 with no later send, or EMA's charge
           voided): the payer took the money back because the practice withdrew the charge.
         A second payer's share taken back (claim status 2 or 3) is judged against that payer's own standing payments of the
@@ -14045,6 +14055,7 @@ class Detector:
         claim taken from only in part; nothing where they net to nothing: money-6, fx-ledger-r2-1)."""
         took = (getattr(self, "plb_took", None) or []) + (getattr(self, "rev_took", None) or [])
         self.wo_partial_keys: set[tuple] = set()
+        self.taken_in_part: dict = {}
         if not took:
             return self._wo_listing_sizes(set())
         when = lambda l: l.get("payment_date") or l.get("txn_payment_date") or ""      # noqa: E731
@@ -14055,6 +14066,20 @@ class Detector:
             by_line[p["line_key"]].append((p, day, cents, entry))
             if self.standing.get(p["line_key"], 0) > 0 and not entry.get("reversal"):
                 partial.add(entry.get("claim"))
+        # what each WO's own listing will carry, and so the claims taken in part that such a listing stands for: a WO of
+        # WO_LISTING_CENTS or more with something to carry (run_aggregate_rules lists exactly those). A claim taken in part
+        # with no such listing has its services judged one by one, so a service it left unpaid is never on no item
+        sizes = self._wo_listing_sizes(partial)
+        listed_alone = {nb[0] for key, nb in (getattr(self, "plb_wo_by", None) or {}).items()
+                        if nb[0] in partial and key[2] >= WO_LISTING_CENTS and sizes.get(key, 0) > 0}
+        # what such a claim's recoupments took of the payments they left standing (a repricing) is on no item: counted with
+        # its dollars for the Data tab (TAKEN_IN_PART_META), never dropped (the owner's rule 1)
+        repriced = [(p["line_key"], cents, entry.get("claim")) for p, _day, cents, entry in took
+                    if not entry.get("reversal") and entry.get("claim") in partial and entry.get("claim") not in listed_alone
+                    and self.standing.get(p["line_key"], 0) > 0]
+        if repriced:
+            self.taken_in_part = {"claims": len({c for _lk, _cents, c in repriced}), "payments": len({lk for lk, _c, _n in repriced}),
+                                  "cents": sum(cents for _lk, cents, _c in repriced)}
         prev = {r[0] for r in self.conn.execute("SELECT finding_id FROM findings WHERE signal='TAKEBACK' AND line_key IS NOT NULL")}
         bills = {bill_of(p["patient_control_number"]) for p, *_x in took}
         svcs = {(p.get("procedure_code"), p.get("service_date")) for p, *_x in took}
@@ -14136,7 +14161,7 @@ class Detector:
                     paid.wants = [((bill, code, dos), abs(p.get("original_units") or p.get("paid_units") or 1), since)]
                     self._emit_taken_back(p, day, cents, entry, resolved_by=paid)
                 continue
-            if entry.get("claim") in partial:
+            if entry.get("claim") in listed_alone:
                 continue            # the claim's recoupment took another payment only in part: its own listing stands for it
             if (bill, code, dos, p["patient_control_number"]) in voided:
                 continue            # the practice voided the charge since: the takeback answers the void
@@ -14191,7 +14216,7 @@ class Detector:
             from . import once
             self._emit_taken_back(p, day, cents, entry, netted=once.line_netted(self, p) or once.person_net(self, p))
         self.wo_partial_keys = {key for key, (name, _by) in (getattr(self, "plb_wo_by", None) or {}).items() if name in partial}
-        return self._wo_listing_sizes(partial)
+        return sizes
 
     def _wo_listing_sizes(self, partial: set) -> dict:
         """{(remittance, reference, cents) of a WO entry naming a claim on file: what its own listing carries}: of the claim's
@@ -14393,7 +14418,7 @@ class Detector:
                 if r["payment_date"] and (not f["payment_date"] or r["payment_date"] < f["payment_date"]):
                     f["payment_date"] = r["payment_date"]       # the month's first, whatever order the rows come in
             size = judged.get((r["transaction_key"], r["reference"], amt), amt)
-            if r["reason_code"] == "WO" and amt >= 50000 and size > 0:
+            if r["reason_code"] == "WO" and amt >= WO_LISTING_CENTS and size > 0:
                 # a recoupment of $500 or more, unless it names a claim whose every payment it took back was judged service by
                 # service (_taken_back_items: listed when left unpaid, else paid by another payment) and the ledger applied all
                 # of it; what it could not apply stays listed here (money-6); one that withheld nothing of its own (the claim's
@@ -15132,6 +15157,9 @@ class Detector:
             # and the reversals of a payment that is not on file (T-I5): a remittance that is missing
             self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                               (REVERSALS_NOT_ON_FILE_META, json.dumps(getattr(self, "not_on_file", None) or {})))
+            # and what recoupments with no listing of their own took of payments they left standing (review B-1)
+            self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                              (TAKEN_IN_PART_META, json.dumps(getattr(self, "taken_in_part", None) or {}, sort_keys=True)))
             self.conn.commit()
         except sqlite3.Error as exc:
             runlog.caught(exc, "feed_meta", level="warning")
