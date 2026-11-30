@@ -26,9 +26,10 @@ import os
 
 import pytest
 
-from remitwatch import codes, selfcheck, states, story
+from remitwatch import codes, routes, selfcheck, states, story
 from tests import ema_fixtures as F
-from tests.test_medicare_window import MBASIS, MCARE, MEDICAID, MEDICARE, OWN, PAY, REOPEN, medicaid_answer, medicare_denial, state
+from tests.test_medicare_window import (MBASIS, MCARE, MEDICAID, MEDICAID_CLOSES, MEDICARE, OWN, PAY, REOPEN, medicaid_answer,
+                                        medicare_denial, state)
 from tests.test_scoreboard_year import store  # noqa: F401  (the file store and the compact image)
 from tests.test_states import _env, charge, event, item, later, ledger, line_key, ln, load, pay, remit  # noqa: F401
 from tests.test_states import store as file_store  # noqa: F401  (the file store alone, for the EMA reports' readers)
@@ -374,3 +375,69 @@ def test_a_second_payers_own_item_never_takes_the_medicare_rule(store):
     remit(store, trace="T2", paid_on="2026-04-24", payer="TESTCARE HEALTH", claims=[
         {"pcn": F.claim_id(1), "status": "4", "cfi": "CI", "received": "2026-04-20", "lines": [ln("99213", 150, 0, [("CO", "16", 150)], lcn="1")]}])
     assert state(store, "2026-05-01")["rule"] != "medicare_open"
+
+
+# ------------------------------------------------------------------------------------- what break-and-restore found untested
+def test_a_plan_with_medicares_filing_indicator_that_is_not_medicare_itself_keeps_the_old_rule(store):
+    """A plan whose claims carry Medicare's filing indicator (payer kind medicare) but that is no Medicare contractor
+    (codes.NOT_MEDICARE_ITSELF): the owner's "Yes" covers traditional Medicare only."""
+    medicare_denial(store, payer="WELLCARE MEDICARE TEST", group="WellCare Medicare", crossover=None, rmk=())
+    medicaid_answer(store, pcn=F.claim_id(1, sub=2), status="1", received="2026-04-01", paid_on="2026-04-03")
+    st = state(store, "2026-06-15")
+    assert (st["work_state"], st["closed_on"]) == ("expired", MEDICAID_CLOSES), st["state_basis"]
+
+
+def test_a_medicare_advantage_plans_forwarding_marks_never_name_a_crossover(store):
+    """Only traditional Medicare's own crossover is named one: a Medicare Advantage plan's remittance with a carrier and
+    MA18 keeps the old words, and never the Medicare rule."""
+    medicare_denial(store, payer="HUMANA TEST", group="Humana Medicare Advantage", kind="medicare_advantage",
+                    crossover="AARP MEDICARE SUPPLEMENT", rmk=("MA18",))
+    medicaid_answer(store, payer="BLUE CROSS TEST", cfi="12", status="1")
+    st = state(store, "2026-06-15")
+    assert st["rule"] != "medicare_open" and "(a crossover)" not in st["state_basis"], (st["rule"], st["state_basis"])
+
+
+def test_claim_status_19_naming_a_supplement_never_names_medicaids_answer_to_the_same_claim(store):
+    """sr-6b with the same claim number (no later submission): status 19 with the carrier named counts for that carrier
+    only, so Medicaid's answer is not Medicare's crossover."""
+    tk = remit(store, trace=F.check_no(1), paid_on=PAY, payer=MEDICARE, claims=[
+        {"pcn": F.claim_id(1), "cfi": "MB", "received": "2026-03-05", "status": "19", "crossover": "AARP MEDICARE SUPPLEMENT",
+         "lines": [ln("99213", 150, 0, [("CO", "96", 150)], lcn="1", rmk=("MA18",))]}])
+    item(store, signal="DENIED_NONCOVERED", carc="96", rarc="MA18", payer_name=MEDICARE, payer_group=MCARE, payer_kind="medicare",
+         payment_date=PAY, appeal_deadline=OWN, deadline_basis=MBASIS, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    medicaid_answer(store)
+    st = state(store, "2026-06-15")
+    assert st["rule"] == "medicare_open" and "(a crossover)" not in st["state_basis"], st["state_basis"]
+
+
+def test_the_route_card_asks_the_payer_that_answered_about_its_own_claim(store):
+    """person-5: once Medicare's windows have closed, the item works Medicaid's answer, and the card is Medicaid's, for
+    the claim Medicaid answered."""
+    medicare_denial(store, crossover=None, rmk=())
+    medicaid_answer(store, pcn=F.claim_id(1, sub=2), status="1", received="2026-07-15", paid_on="2026-07-20")
+    out = explain(store, "2026-08-05")
+    card = routes.card(store.conn, "F1", explain=out, today="2026-08-05")
+    assert out["state"]["rule"] == "work_answered" and card, (out["state"]["rule"], out["next_step"]["route"])
+    assert card["payer_group"] == "Medicaid IN", card["payer_group"]
+
+
+def test_the_step_that_works_a_crossovers_answer_says_medicare_sent_the_claim_on(store):
+    """person-5: the answer came on Medicare's crossover (MA07 and the carrier), so the step never says somebody sent it."""
+    medicare_denial(store)
+    medicaid_answer(store, received="2026-07-15", paid_on="2026-07-20")
+    out = explain(store, "2026-08-05")
+    assert out["state"]["rule"] == "work_answered", out["state"]["state_basis"]
+    assert "the claim Medicare sent on (a crossover)" in out["next_step"]["action"], out["next_step"]["action"]
+
+
+def test_a_cut_basis_keeps_three_dots_where_a_sentence_ends_after_it():
+    assert story._clean("Medicare KY denied it on Mar 28, 2026 for a reason cut short.... Work now") == \
+        "Medicare KY denied it on Mar 28, 2026 for a reason cut short... Work now"
+    assert story._clean("One sentence.. Two") == "One sentence. Two"
+
+
+def test_words_too_long_in_every_form_are_cut_between_two_words():
+    """_fit's last resort, when even the shortest words are longer than the 300 characters the state keeps."""
+    full, short = "first " * 70, "Medicare KY (CGS J15) denied it on Mar 28, 2026 " * 8
+    got = states._fit(full, short)
+    assert len(got) <= 300 and got.startswith("Medicare KY") and short.startswith(got) and short[len(got)] == " ", got

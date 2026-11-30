@@ -4019,7 +4019,7 @@ def _said(a: dict) -> str:
 
 def _fit(*candidates: str, limit: int = 300) -> str:
     """The first candidate (fullest first) that fits the state's words (state_basis keeps 300 characters); the last one,
-    cut whole at a word, when none does. A cut never lands inside a word or a date."""
+    cut between two words, when none does (the candidates are written so that one fits: the last is the shortest)."""
     for c in candidates:
         if len(c) <= limit:
             return c
