@@ -39,6 +39,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Sequence
 
+from .archive_rules import WRONG_PAYER_CARCS as _ARCHIVE_WRONG_PAYER_CARCS
 from .runtime import practice_date
 
 STATES = ("work_now", "waiting", "done", "accepted", "expired", "cant_check")
@@ -81,6 +82,17 @@ DUP_CARCS = frozenset({"18", "B13"})
 # reasons that say the claim is another payer's to pay (coordination of benefits, not its member, coverage dates, sent on to
 # another carrier; detect.OTHER_PAYER_CARCS): the bill sent to another payer after one is the denial's work
 OTHER_PAYER_CARCS = frozenset({"22", "109", "B11", "31", "26", "27", "200", "177", "B9"})
+# One list of the reasons that say another payer is responsible, for the Medicare rule of _follow (the owner's decision 2 of
+# 29 Nov 2026): this module's list and the 835 archive's (archive_rules.WRONG_PAYER_CARCS adds 24, 32 and 33), and the
+# remark of a misrouted claim. The archive's other remark, N30 (patient ineligible for this service), is left out on
+# purpose: Medicare sends it for a service the patient is not eligible for (a frequency, a coverage limit), which an appeal
+# can still fix, and the eligibility reasons themselves (26, 27, 31, 177, 200) are in the list
+WRONG_PAYER_CARCS = OTHER_PAYER_CARCS | _ARCHIVE_WRONG_PAYER_CARCS
+WRONG_PAYER_RARCS = frozenset({"N418"})
+# Medicare's own remittance shows it sent the claim on to another payer itself (a crossover): the carrier it names
+# (NM1*TT), claim status 19, or a remark: MA07 (to Medicaid), MA18 (to the patient's supplemental insurer), N89 (to more
+# than one other payer)
+MEDICARE_ITSELF = re.compile(r"(Medicare|Railroad Medicare)\b")
 SHORT = ("downcoding", "underpayment")
 PATIENT_SHARE = frozenset({"1", "2", "3"})               # PR deductible, coinsurance, copay: the patient's share
 PAID_STATUS = ("1", "2", "3", "19", "20")                 # claim statuses that carry a payer's processing
@@ -1523,10 +1535,14 @@ def _evidence(fx: dict) -> list[dict]:
             if not same and x["status"] not in ("1", "4", "19"):
                 continue
             who = f.get("payer_group") if same else row_group(x)[0]
+            # traditional Medicare sent the claim on itself (a crossover): nobody rebilled it, and the words never say so
+            xover = not same and _crossover(fx, x)
             out.append({"date": x["received"], "kind": "resubmitted", "source": "835", "dated_by": "payer", "confirmed": True,
-                        "payer_group": row_group(x)[0],
+                        "payer_group": row_group(x)[0], **({"crossover": True} if xover else {}),
                         "text": (f"{who or 'The payer'} received a {'corrected' if x.get('freq') == '7' else 'new'} claim on "
                                  f"{day(x['received'])} (its answer of {day(x['date'])})" if same else
+                                 f"{f.get('payer_group')} itself sent the claim on to {who} (a crossover): it received the claim on "
+                                 f"{day(x['received'])}" if xover else
                                  f"Rebilled to {who}: it received the claim on {day(x['received'])} (its answer of {day(x['date'])})")})
     for x in fx["exports"]:
         if x.get("submitted") and after and x["submitted"] > after and submission_no(x["claim_id"]) > submission_no(f.get("patient_control_number")):
@@ -1591,6 +1607,51 @@ def own_rows(fx: dict) -> list[dict]:
     if f.get("claim_key"):
         return [x for x in rows if x["claim_key"] == f["claim_key"]]
     return []
+
+
+def medicare_itself(f: dict) -> bool:
+    """The item's payer is traditional Medicare (a Medicare contractor, Railroad Medicare), never a plan that only carries
+    Medicare's filing indicator (codes.NOT_MEDICARE_ITSELF) or a Medicare Advantage plan."""
+    return f.get("payer_kind") == "medicare" and bool(MEDICARE_ITSELF.match(str(f.get("payer_group") or "")))
+
+
+def names_other_payer(fx: dict) -> bool:
+    """A reason or remark the item's own payer gave says another payer is responsible (WRONG_PAYER_CARCS,
+    WRONG_PAYER_RARCS): its top reason and remarks, and every adjustment and remark on its own remittance rows, any group."""
+    f = fx["item"]
+    carcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("carc") or "").upper()) if c}
+    rarcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("rarc") or "").upper()) if c}
+    for x in own_rows(fx):
+        carcs |= {str(c).upper() for _g, c, _a in list(x.get("adj") or []) + list(x.get("cadj") or [])}
+        rarcs |= {str(c).upper() for c in list(x.get("rmk") or []) + list(x.get("crmk") or [])}
+    return bool(carcs & WRONG_PAYER_CARCS or rarcs & WRONG_PAYER_RARCS)
+
+
+def _crossover(fx: dict, x: dict) -> bool:
+    """Another payer's answer x came on traditional Medicare's own crossover, not on a bill the practice sent: the item's
+    own remittance names a crossover carrier of x's payer, carries claim status 19, or a remark that fits x's payer (MA07
+    a Medicaid plan, MA18 any other, N89 any), and no 837 sent the claim to x's payer between that remittance and the day
+    x's payer received it."""
+    f = fx["item"]
+    if not medicare_itself(f):
+        return False
+    own = own_rows(fx)
+    grp, kind = row_group(x)
+    marks = {str(c).upper() for r in own for c in list(r.get("rmk") or []) + list(r.get("crmk") or [])}
+    carriers = {_grp_kind(r["crossover"]) for r in own if r.get("crossover")}
+    fits = (any(r.get("status") == "19" for r in own) or "N89" in marks or ("MA07" in marks and kind == "medicaid")
+            or ("MA18" in marks and kind != "medicaid") or any(_same_payer(g, grp) for g, _k in carriers))
+    if not fits:
+        return False
+    from .detect import payer_company
+    company = payer_company(grp)
+    after, until = str(f.get("payment_date") or ""), str(x.get("received") or "")
+    for s in fx.get("s837") or []:
+        if after < str(s.get("date") or "") <= until and s.get("freq") != "8":
+            g, c = _837_payer(s)
+            if (company and c == company) or (g and _same_payer(g, grp)):
+                return False
+    return True
 
 
 def code_once(fx: dict) -> bool:
@@ -3943,6 +4004,26 @@ def _billed_second(res: dict, fx: dict, ev: list, anchor: str | None, who: str, 
                "the claim", rows, follow=follow)
 
 
+def _medicare_open(res: dict, a: dict, ag: str, text: str, closes: str | None, mw: dict, today: str, put, rows: list) -> dict:
+    """Work now as traditional Medicare's own denial (_follow): another payer answered (a, of group ag) after Medicare's
+    crossover or the claim sent to it, and Medicare's last window (mw) is still open. Routed like Medicare's denial
+    (route_of reads no rule of this one), with no appeal block of its own; the other payer's window is named while it is
+    open too."""
+    res["appeal_block"] = None
+    res["medicare_window"] = {"date": mw["date"], "basis": mw.get("basis"), "what": mw.get("what"), "process": mw.get("process")}
+    said = (f"paid {usd(a['paid'])}" if a["paid"] > 0 else
+            (f"answered {', '.join(a['codes'])}" if a.get("codes") else "paid nothing"))
+    when = "a Medicare reopening is open" if mw.get("process") == "reopening" else "its window to appeal is open"
+    parts = [f"{text}; {ag} {said} on {day(a['date'])}", f". Medicare's denial still stands: {when} until {day(mw['date'])}"]
+    tail = f"; {ag}'s answer can be disputed until {day(closes)}" if closes and today <= closes else ""
+    basis = "".join(parts) + tail
+    if len(basis) > 300:
+        basis = "".join(parts)          # the other payer's window is the part to drop: Medicare's is the one to work by
+    if len(basis) > 300:
+        basis = f"{ag} {said} on {day(a['date'])}" + parts[1]
+    return put("work_now", "medicare_open", basis, rows)
+
+
 def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: str, today: str, deadline: str | None, *,
             confirmed: bool, conflict: str, person: bool, put, ev_row: dict | None = None, ema_follow: str | None = None) -> dict:
     """Waiting on work seen on `anchor`: until the payer's answer time has passed (the note's own "allow N days" when
@@ -3999,14 +4080,29 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
             res["answer_window"] = {"date": closes, "basis": label, "what": what_w}
             other = bool(ag) and bool(grp) and not _same_payer(ag, grp)
             lastw = _last_window(f, deadline)
+            answer_row = {"source": a["source"], "kind": "answer", "date": a["date"], "text": f"answer of {day(a['date'])}: {what}"}
+            # traditional Medicare's own denial still stands (the owner's decision 2 of 29 Nov 2026): Medicare denied it for a
+            # reason that names no other payer, and another payer answered since (Medicare's crossover, or the claim sent to
+            # that payer). While Medicare's last window is open (the item's own last_window, the day the store keeps as
+            # closes_on) that answer never closes it: the item is worked as Medicare's denial. Medicare Advantage and every
+            # other first payer keep C60 below (ask the owner before widening it)
+            mw = (res.get("last_window") or {}) if other and not person and medicare_itself(f) and not names_other_payer(fx) else {}
+            mlast = mw.get("date")
+            if mlast and today <= mlast:
+                return _medicare_open(res, a, ag, text, closes, mw, today, put, rows + [answer_row])
             # expired when that window closed and the item's own windows have too, or the answer came from another payer (the
-            # claim was rebilled to the right one: the first denial no longer matters), C60. A person's Sent keeps it.
-            if not person and closes and today > closes and (other or (lastw and today > lastw)):
+            # claim was rebilled to the right one: the first denial no longer matters), C60; Medicare's own denial above once
+            # its last window has closed too, on the later of the two. A person's Sent keeps it.
+            if not person and closes and today > closes and ((other and not mlast) or (lastw and today > lastw) or bool(mlast)):
                 res["appeal_block"] = None
+                if mlast and mlast > closes:
+                    res["closed_on"], res["closed_basis"] = mlast, mw.get("basis") or ar_["label"]
+                    return put("expired", "expired", f"{lead}. {ag or 'The payer'}'s window to dispute that answer closed on {day(closes)}, "
+                                                     f"and Medicare's last window closed on {day(mlast)}, with no work pending",
+                               rows + [answer_row])
                 res["closed_on"], res["closed_basis"] = closes, ar_["label"]
                 return put("expired", "expired", f"{lead}. {ag or 'The payer'}'s window to dispute that answer closed on {day(closes)}, with no "
-                                                 "work pending", rows + [{"source": a["source"], "kind": "answer", "date": a["date"],
-                                                                          "text": f"answer of {day(a['date'])}: {what}"}])
+                                                 "work pending", rows + [answer_row])
         return put("work_now", "work_answered", f"{lead}: work its answer" + (f".{conflict}" if conflict else ""),
                    rows + [{"source": a["source"], "kind": "answer", "date": a["date"], "text": f"answer of {day(a['date'])}: {what}"}])
     follow = _add(anchor, conn_free_wait) if anchor else None

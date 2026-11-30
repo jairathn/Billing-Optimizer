@@ -1259,7 +1259,9 @@ def _clean(s: str) -> str:
     s = re.sub(r"\(\s+", "(", s)
     s = re.sub(r"\s+\)", ")", s)
     s = re.sub(r"\s+\.", ".", s)
-    s = re.sub(r"\.\.(?!\.)", ".", s)
+    # a doubled full stop where two sentences meet becomes one; a cut basis's ellipsis (_short) stays whole
+    s = re.sub(r"(?<!\.)\.\.(?!\.)", ".", s)
+    s = re.sub(r"\.{4,}", "...", s)
     s = s.replace("—", ",").replace("–", "-")
     return re.sub(r"[ \t]{2,}", " ", s).strip()
 
@@ -1307,6 +1309,11 @@ def _same_day_lines(conn: sqlite3.Connection, f: dict) -> list[dict]:
 def _short_check(conn: sqlite3.Connection, fx: dict) -> dict | None:
     """Why a short payment may be right, or why it is not (states.short_check)."""
     return S.short_check(conn, fx)
+
+
+# the rules whose item may be open only under a later window (states' late_window): its next step is that window's work
+# and is dated by it. medicare_open: traditional Medicare's own denial another payer answered (states._medicare_open)
+LATE_RULES = ("open_late", "medicare_open")
 
 
 def _late_words(st: dict) -> str:
@@ -1390,7 +1397,7 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
     if rule in ("person_billed_paid",):
         ns = _mark(rows, "rw:manual", limit=1) + _mark(rows, "pay_no835", "pay_835", limit=2)
         return done(f"{st.get('state_basis')} {_refs(ns)}.", ns)
-    if rule in ("work_answered", "work_stale", "follow_up_due"):
+    if rule in ("work_answered", "work_stale", "follow_up_due", "medicare_open"):
         ns = _mark(rows, "work", "fax", "ar_note", "rw:manual", limit=2)
         if st.get("answered"):
             ns += [r["n"] for r in rows if r["date"] == st["answered"].get("date") and r["source"] in ("835", "production")]
@@ -2057,7 +2064,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
     pattern = None
     if bal.get("credit") and not appeal_block:
         appeal_block = "credit"
-    late = st.get("late_window") if rule == "open_late" else None
+    late = st.get("late_window") if rule in LATE_RULES else None
     # the binding deadline: the earliest clock that is still the item's own (a first denial of the same service counts)
     first = next((c for c in clocks if c["what"] == "first denial of this service"), None)
     if first and deadline and first["date"] < deadline and route in ("appeal", "call", "decide", "rate", "corrected") \
@@ -3066,7 +3073,7 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict) -> tu
         return (f"Read EMA's billing note on this claim first ({_lower(st.get('state_basis') or '')}): if it records an appeal, a call or a "
                 "resubmission, Log what happened > The payer is working on it, with what the note says; if it records a decision not to appeal, "
                 f"Let go with that reason; otherwise {what}.", [], "Biller", ["open_in_ema", "log_outcome", "let_go", "copy_instructions"])
-    late = st.get("late_window") if rule == "open_late" else None
+    late = st.get("late_window") if rule in LATE_RULES else None
     if late and late.get("process") == "reopening":
         return (f"{_late_words(st)} A reopening fixes a clerical error only (a wrong code, modifier or diagnosis): if that is what went wrong, "
                 f"ask the Medicare contractor for it on {_mac_portal(f)} or by phone, with the correction; if not, Let go with the "
