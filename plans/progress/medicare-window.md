@@ -97,7 +97,52 @@ whatever the item's own windows say. `closed_on` is always the other payer's win
   none of the reopened items has one (expired_on empty). Release check, on the server after its first run with the rule:
   SELECT r.finding_id FROM results_items r JOIN findings f USING (finding_id) WHERE r.expired_on IS NOT NULL AND
   f.work_state IN ('work_now','waiting','cant_check') should return nothing (the lost-ahead unit's step 5 is the fix).
-- [ ] break-and-restore; second review; four environments; merge; release.
+- [x] break-and-restore (45 breaks, each fix broken on purpose, then restored exactly): 36 made a test fail at first; 8 more
+  got a test of their own (a plan with Medicare's filing indicator that is not Medicare itself, a Medicare Advantage plan's
+  forwarding marks, claim status 19 naming a supplement on the same claim number, the route card of the payer that answered
+  and the answers' claim_key, the call step's crossover words, a cut basis's three dots, the fit helper's last resort). The
+  45th, the "not person" guard of the Medicare branch, no data reaches: a person's Sent counts only the item's own payer's
+  answers (_payer_answers_after with no rebill payer), so another payer's answer never gets there.
+- [x] private copy again with the review's fixes (24 Nov store, old code def6d5f vs 7fdb609): the same 9 items move. 5 Work now
+  "work its answer" -> Work now medicare_open ($36,419.17); four of them have only Medicare's reopening left, and it closes
+  within two weeks of this release. The 4 Indiana Medicaid crossovers ($325.44) now go expired -> Work now "check where it
+  stands" (work_stale, a call), not medicare_open: each has the practice's own work on file (an EMA billing note of an appeal,
+  or a corrected claim or appeal sent through the portal, dated only by the first report), and nothing came back since, so
+  the step is to check that work, never a second appeal (the review's sr-2). 5 expired items keep their state with closed_on
+  on Medicare's later window. 16 items' evidence names Medicare's crossover.
+- [x] second review (wf_aaf376e3-814: three lenses, each finding verified by an independent agent with its own test): 12
+  findings, all confirmed. Fixed, with the reviewers' tests (tests/test_medicare_window_r2_*.py, r2v_*.py; both store kinds):
+  - beyond-1 (high, a regression of the first round's person-6 fix, every payer): an item whose rule moved with the date
+    inside one state since the last analysis (open to open_late, medicare_open to work_answered) showed the stored rule: a
+    deadline already past, and the appeal held out of bulk. story._state_of now shows the newest data's rule, block and words
+    whenever the rule moved (and always for medicare_open, whose words name windows that close with the date: mw2-3);
+    a block the newest data shows is never lost before the next analysis (saved-2).
+  - saved-1 (high): the rule wiped a hold: a decision not to appeal on file, the archive's likely payment, Medicare's own
+    reversal. states.medicare_held keeps the old path for each; a crossover after a decision never counts as later work;
+    the archive's likely payment is checked first when the only work is Medicare's crossover; the skin policy never reads a
+    crossover as a person's work.
+  - beyond-2, beyond-3: Medicare's own newer answer is an 835 of its own (never EMA's posting of the answer on file), and
+    never replaces the right payer's answer when Medicare's reason names another payer.
+  - beyond-4: the route card and the step for another payer's answer carry that payer's own claim number, line, reasons
+    and payment (routes._answer_line, story._answer_facts), for every payer's rebill.
+  - mw2-1: the other payer's window is named by what it is for (a corrected claim for Kentucky Medicaid, never a dispute),
+    in the open words, the reopening step and the expired words (states.answer_window_words; the old C60 line too).
+  - mw2-2: the other payer's open window is kept before the crossover's sentence when the words must be cut.
+  - mw2-4: Medicare's own later answer answers its own claim, never "the claim Medicare sent on"; no "upheld after an
+    appeal" step for a crossover; a reversal says Medicare is processing the claim again.
+  - saved-3 (older): detection saves the later window as the item's last day (states.saved_last_day: the other payer's
+    answer window while it keeps the item open, the day it closed on when later), so Results' at risk and lost days, Today
+    and the weekly self-audit read it; an item C60 closed early keeps its last window (lost-ahead unit).
+  - saved-4 (older): a crossover is no worked day (states.work_days), and the days an earlier run kept for one are taken
+    out (states.crossover_days, detect.merge_work_days drop).
+  Not changed (noted for the owner or a later unit): a rebill to an appealable payer lists that payer's own item and the
+  Medicare item, so both can go on the bulk list (which item should go is the owner's call); EMA's reason postings that
+  repeat an 835 are read as answers for every payer (pre-existing: the narrow fix above keeps the Medicare rule clear of
+  it); a Kentucky Medicaid answer with no corrected-claim rule leaves no closing day (pre-existing); the drawer's text for
+  a Medicaid crossover still offers "bill the patient only where allowed" (dual-eligible patients are never billed for
+  Medicare cost sharing: a later unit); Medicare's fax channels for WPS J8 and Railroad Medicare; a reopening card for a
+  short payment.
+- [ ] break-and-restore of the second round; private copy again; a check of the fixes; four environments; merge; release.
 
 Not changed on purpose: selfcheck's past_window watch reads the item's own dates (appeal_deadline, legal_deadline), not
 closes_on, so adding `medicare_open` there would flag every item in its reopening phase. desk.js shows the late window's

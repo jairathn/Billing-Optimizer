@@ -1580,14 +1580,22 @@ def work_days(ev: list[dict]) -> list[str]:
     each A/R pull that still shows it."""
     out = set()
     for e in ev:
-        if e.get("kind") not in WORKED_KINDS or e.get("dated_by") == "first_report":
-            continue
+        if e.get("kind") not in WORKED_KINDS or e.get("dated_by") == "first_report" or e.get("crossover"):
+            continue                # Medicare's own crossover is nobody's work (review 2, saved-4)
         if e.get("kind") == "fax" and not e.get("confirmed"):
             continue
         d = str((e.get("set_on") if e.get("kind") == "follow_up" else e.get("date")) or "")[:10]
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
             out.add(d)
     return sorted(out)
+
+
+def crossover_days(ev: list[dict]) -> list[str]:
+    """The days another payer received the claim on traditional Medicare's own crossover that are no day of any work: the
+    detection run takes them out of the days an earlier run kept (detect.merge_work_days), since a crossover is nobody's
+    work (review 2, saved-4)."""
+    worked = set(work_days(ev))
+    return sorted({str(e.get("date") or "")[:10] for e in ev if e.get("crossover") and e.get("date")} - worked)
 
 
 # ------------------------------------------------------------------------------------------------- reading the facts
@@ -1607,6 +1615,20 @@ def own_rows(fx: dict) -> list[dict]:
     if f.get("claim_key"):
         return [x for x in rows if x["claim_key"] == f["claim_key"]]
     return []
+
+
+def saved_last_day(st: dict) -> str | None:
+    """The last day detection saves (findings.closes_on, every figure's last_day): the item's last window, or another
+    payer's answer window when that keeps it open later (work its answer, or traditional Medicare's own denial with the
+    other payer's window after Medicare's), or the later day it closed on (review 2, saved-3). An item C60 closed early
+    (before its own last window) keeps its last window, as before (plans/progress/lost-ahead.md)."""
+    days = [(st.get("last_window") or {}).get("date")]
+    if st.get("rule") in ("work_answered", "medicare_open"):
+        days.append((st.get("answer_window") or {}).get("date"))
+    if st.get("work_state") == "expired":
+        days.append(st.get("closed_on"))
+    days = [str(d)[:10] for d in days if d]
+    return max(days) if days else None
 
 
 def medicare_itself(f: dict) -> bool:
@@ -1936,6 +1958,30 @@ def _last_window(f: dict, deadline: str | None) -> str | None:
     """The last day any window is open (last_window's date)."""
     w = last_window(f, deadline, f.get("deadline_basis"))
     return w["date"] if w else deadline
+
+
+def likely_paid_hint(hint: dict | None) -> bool:
+    """The archive rules found a payment they cannot prove pays this service (a 'likely' done, or a second payer that
+    probably paid): the item is checked first and never appealed in bulk (orchestrator decision 4)."""
+    return bool(hint) and ((hint.get("state_hint") == "done" and hint.get("strength") != "proven")
+                           or hint.get("reclass") == "secondary_paid")
+
+
+def medicare_held(f: dict, fx: dict, ev: list) -> str | None:
+    """Why traditional Medicare's denial is not reopened by the Medicare rule of _follow although another payer answered:
+    'decided' when a decision not to appeal is on file (EMA's billing note, from the remittance on: a person's decision,
+    never overwritten by a rule), 'reprocessed' when Medicare reversed the line since its remittance (the denial no longer
+    stands; amendment 14: a line the payer reprocessed is never appealed), 'likely_paid' when the archive found a payment
+    it probably had (orchestrator decision 4). None when nothing holds it (review 2, saved-1)."""
+    pay_day = f.get("payment_date") or ""
+    grp = f.get("payer_group")
+    if any(e.get("kind") == "no_appeal" and (e.get("date") or "") >= pay_day for e in ev):
+        return "decided"
+    if any(x["status"] == "22" and (x["date"] or "") > pay_day and _same_payer(row_group(x)[0], grp) for x in fx["r835"]["rows"]):
+        return "reprocessed"
+    if likely_paid_hint(_archive_hint(f)):
+        return "likely_paid"
+    return None
 
 
 def _archive_hint(f: dict) -> dict | None:
@@ -3387,8 +3433,8 @@ def _skin_policy(fx: dict, res: dict) -> None:
     # an appeal or a corrected claim sent, a call, a billing note, a follow-up date or a decision a person recorded (in EMA,
     # on the A/R, by a bill sent again): theirs, never the owner's policy's
     work, decided = _work_seen(f, _evidence(fx), manual)
-    if work or decided:
-        return
+    if [e for e in work if not e.get("crossover")] or decided:
+        return                      # Medicare's own crossover is nobody's work (review 2): the policy still holds the item
     when = _pday(pol.get("at")) or SKIN_DECIDED
     if lapsed:
         when = str(res["closed_on"])[:10]
@@ -3411,7 +3457,7 @@ def _decide(fx: dict, today: str) -> dict:
     res: dict = {"work_state": None, "follow_up_on": None, "state_basis": None, "evidence": [], "rule": None, "person": False,
                  "proof": None, "deadline": None, "deadline_basis": None, "work": None, "answered": None, "appeal_block": None,
                  "credit_cents": 0, "closed_on": None, "closed_basis": None, "last_window": None, "late_window": None,
-                 "route": None, "takeback": None, "settled": None, "work_days": work_days(ev)}
+                 "route": None, "takeback": None, "settled": None, "work_days": work_days(ev), "crossover_days": crossover_days(ev)}
     deadline, dbasis = _deadline(f)
     res["deadline"], res["deadline_basis"] = deadline, dbasis
     wins = windows(f, deadline, dbasis, fx)
@@ -3732,7 +3778,9 @@ def _decide(fx: dict, today: str) -> dict:
                    or (e["kind"] == "resubmitted" and second and _same_payer(e.get("payer_group"), second))]
     if decided and (cat in MONEY or sig in EMA_ONLY):
         d = max(decided, key=lambda e: e.get("date") or "")
-        if not [e for e in work_ev if (e.get("date") or "") > (d.get("date") or "") and e["kind"] not in ("note", "follow_up")]:
+        # work after the decision reopens it; Medicare's own crossover is nobody's work, so it never does (review 2)
+        if not [e for e in work_ev if (e.get("date") or "") > (d.get("date") or "") and e["kind"] not in ("note", "follow_up")
+                and not e.get("crossover")]:
             res["appeal_block"] = "decided"
             return put("work_now", "decided_no_appeal", f"EMA's billing note records {WORK_WORDS[d.get('decided') or 'no_appeal']}"
                        + (f" (first on the A/R of {day(d['date'])})" if d.get("date") else ""), [d])
@@ -3746,6 +3794,12 @@ def _decide(fx: dict, today: str) -> dict:
         # often records the same work a payer's received date or a person's mark dates exactly
         # a crossover is Medicare's own act, nobody's work: the item's own work (a note, a call, a redetermination) comes
         # first, and the crossover is the work only when nothing else is known
+        if not past_all and likely_paid_hint(hint) and all(e.get("crossover") for e in known):
+            # the archive found a payment this service probably had already (orchestrator decision 4: a likely payment is
+            # checked first, never appealed in bulk), and the only work is Medicare's own crossover, nobody's: the check comes
+            # first, as with no crossover at all (review 2, saved-1)
+            res["appeal_block"] = "likely_paid"
+            return put("work_now", "check_first", _hint_text(hint) or "The 835 archive shows it was probably paid already")
         mine = [e for e in known if not e.get("crossover")] or known
         dated = [e for e in mine if e.get("dated_by") != "first_report"]
         last = max(dated or mine, key=lambda e: (e.get("date") or "", e["source"]))
@@ -3824,7 +3878,7 @@ def _decide(fx: dict, today: str) -> dict:
         return expired()
     # the archive rules found a payment the archive cannot prove pays this service: check it before anything else
     # (orchestrator decision 4: a 'likely' done never closes an item, and it is never appealed in bulk)
-    if hint and ((hint["state_hint"] == "done" and hint.get("strength") != "proven") or hint.get("reclass") == "secondary_paid"):
+    if likely_paid_hint(hint):
         res["appeal_block"] = "likely_paid"
         return put("work_now", "check_first", _hint_text(hint) or "The 835 archive shows it was probably paid already")
     # no source can show the answer
@@ -4011,6 +4065,16 @@ def _billed_second(res: dict, fx: dict, ev: list, anchor: str | None, who: str, 
                "the claim", rows, follow=follow)
 
 
+def answer_window_words(ag: str | None, aw: dict | None) -> tuple[str, str]:
+    """How another payer's answer window is named (_follow's answer_window): (while open, a clause that ends before its
+    date; once closed, a subject). A payer whose window is for a corrected or new claim (one that takes no appeal of a
+    claim denial, Kentucky Medicaid; an answer a corrected claim fixes) is never said to be disputed (review 2, mw2-1)."""
+    who = ag or "the payer"
+    if "corrected claim" in str((aw or {}).get("what") or ""):
+        return f"a corrected claim can be sent to {who} until", f"the window to send {who} a corrected claim"
+    return f"{who}'s answer can be disputed until", f"{who}'s window to dispute that answer"
+
+
 def _said(a: dict) -> str:
     """What a payer's answer did, in a few words: paid $X, answered its codes, or paid nothing (never "$0.00")."""
     return (f"paid {usd(a['paid'])}" if (a.get("paid") or 0) > 0 else
@@ -4062,9 +4126,12 @@ def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str
     act = f"{WINDOW_ACT[_window_kind(near)]} {day(near['date'])}"
     if mw.get("date") and mw["date"] > near["date"]:
         act += f", then {WINDOW_THEN[_window_kind(mw)]} until {day(mw['date'])}"
-    tail = f"; {ag}'s answer can be disputed until {day(closes)}" if closes and today <= closes else ""
+    open_, _closed = answer_window_words(ag, res.get("answer_window"))
+    tail = f"; {open_} {day(closes)}" if closes and today <= closes else ""
     head, short, core = f"{text}; {ag} {said} on {day(a['date'])}", f"{ag} {said} on {day(a['date'])}", f". {stands}: {act}"
-    return put("work_now", "medicare_open", _fit(head + core + tail, head + core, short + core + tail, short + core), rows)
+    # the other payer's open window comes before the crossover's sentence (that sentence is the evidence row's own words):
+    # a window nothing else in the drawer names is never cut first (review 2, mw2-2)
+    return put("work_now", "medicare_open", _fit(head + core + tail, short + core + tail, head + core, short + core), rows)
 
 
 def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: str, today: str, deadline: str | None, *,
@@ -4090,10 +4157,12 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
             answers = [rep]
     if answers:
         a = answers[-1]
-        if medicare_itself(f) and not person and not _same_payer(a.get("group"), grp):
+        if medicare_itself(f) and not person and not _same_payer(a.get("group"), grp) and not names_other_payer(fx):
             # traditional Medicare answered the claim again itself (a reversal, a reprocessing) before the other payer's
-            # answer came: Medicare's own newest answer is what stands, never the other payer's
-            own_ = [x for x in answers if _same_payer(x.get("group"), grp)]
+            # answer came: Medicare's own newest answer is what stands, never the other payer's. Only a remittance of its own
+            # (an 835) is a new answer: EMA's posting of the answer already on file is none (review 2, beyond-2); and a denial
+            # that names another payer keeps working that payer's answer (design point 5; review 2, beyond-3)
+            own_ = [x for x in answers if _same_payer(x.get("group"), grp) and x.get("source") == "835"]
             a = own_[-1] if own_ else a
         res["answered"] = a
         # the payer answered the work already done: its answer is worked from the item's panel (a second level, the new
@@ -4134,8 +4203,10 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
             # that payer). While Medicare's last window is open (the item's own last_window, the day the store keeps as
             # closes_on) that answer never closes it: the item is worked as Medicare's denial. Medicare Advantage and every
             # other first payer keep C60 below (ask the owner before widening it)
+            # a decision not to appeal, Medicare's reversal or the archive's likely payment keeps the old path (medicare_held)
             mw = (res.get("last_window") or {}) if (other and not person and medicare_itself(f) and not names_other_payer(fx)
-                                                    and str(f.get("signal") or "") not in OWN_RULES) else {}
+                                                    and str(f.get("signal") or "") not in OWN_RULES
+                                                    and not medicare_held(f, fx, ev)) else {}
             mlast = mw.get("date")
             if mlast and today <= mlast:
                 return _medicare_open(res, fx, a, ag, text, closes, mw, today, put, rows + [answer_row])
@@ -4144,17 +4215,18 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
             # its last window has closed too, on the later of the two. A person's Sent keeps it.
             if not person and closes and today > closes and ((other and not mlast) or (lastw and today > lastw) or bool(mlast)):
                 res["appeal_block"] = None
+                _open, shut = answer_window_words(ag, res.get("answer_window"))
+                shut = shut[0].upper() + shut[1:]
                 if mlast and mlast > closes:
                     res["closed_on"], res["closed_basis"] = mlast, mw.get("basis") or ar_["label"]
                     said = _said(a)
                     end = f"Medicare's last window closed on {day(mlast)}, with no work pending"
                     return put("expired", "expired", _fit(
-                        f"{text}; {ag} {said} on {day(a['date'])}. {ag}'s window to dispute that answer closed on {day(closes)}, and {end}",
-                        f"{ag} {said} on {day(a['date'])}. {ag}'s window to dispute that answer closed on {day(closes)}, and {end}",
+                        f"{text}; {ag} {said} on {day(a['date'])}. {shut} closed on {day(closes)}, and {end}",
+                        f"{ag} {said} on {day(a['date'])}. {shut} closed on {day(closes)}, and {end}",
                         f"{ag} {said} on {day(a['date'])}. {end[0].upper()}{end[1:]}"), rows + [answer_row])
                 res["closed_on"], res["closed_basis"] = closes, ar_["label"]
-                return put("expired", "expired", f"{lead}. {ag or 'The payer'}'s window to dispute that answer closed on {day(closes)}, with no "
-                                                 "work pending", rows + [answer_row])
+                return put("expired", "expired", f"{lead}. {shut} closed on {day(closes)}, with no work pending", rows + [answer_row])
         return put("work_now", "work_answered", f"{lead}: work its answer" + (f".{conflict}" if conflict else ""),
                    rows + [{"source": a["source"], "kind": "answer", "date": a["date"], "text": f"answer of {day(a['date'])}: {what}"}])
     follow = _add(anchor, conn_free_wait) if anchor else None
