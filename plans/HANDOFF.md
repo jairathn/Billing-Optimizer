@@ -4,8 +4,8 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-11-30 (decision 1 released: Recovered counts only money after work in RemitWatch; decision 2, the Medicare
-rule, built on `wip/medicare-window` and in review).
+Last updated: 2026-11-30 (decision 1 released; decision 2, the Medicare rule, finished on `wip/medicare-window` and approved
+by the owner for release once the four environments pass: "Do this first" below).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -24,6 +24,38 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
 ### Start here (2026-11-30, session on `claude/ecstatic-fermi-orfcgo`)
+
+**Do this first: release the Medicare rule.** The owner, 30 Nov: "Release when environments pass." The work is finished on
+`wip/medicare-window` (tip f98a0fd or a later commit that changes only `plans/`); its `plans/progress/medicare-window.md` holds
+the design, the three review rounds and every number. Done there: two independent reviews (25 findings, each fixed with its
+test: tests/test_medicare_window*.py), break-and-restore (78 fixes broken on purpose, all caught but one guard no data
+reaches), the full python3 suite on 1ec6bb2 (6,011 passed, none failed), a private-copy run (9 items move). A third, lighter
+check was stopped to save usage: rerun it after the release (the progress file says what it covers). The session that wrote
+this started the four environments on f98a0fd and meant to release when they passed; if it ran out first, finish it:
+1. If `git log --oneline -3 origin/main` shows a merge of `wip/medicare-window`, the release is done: go to step 6.
+2. Run the four environments on the branch tip in a clean worktree (`git worktree add /tmp/mw origin/wip/medicare-window`,
+   then `plans/tools/four_envs.sh /tmp/mw mw`; building the interpreters is described below). Pass: python3, the newest
+   libraries and Python 3.12 with no failure; Python 3.11.1 failing only tests that make a store image (no
+   Connection.serialize in that build); `node tests/calc_model_check.js` and `node tests/lab_review_check.js` all true. Any
+   other failure: stop, write a failing test, fix it, rerun.
+3. On `claude/ecstatic-fermi-orfcgo`: `git merge --no-ff origin/wip/medicare-window` (only this file differs between them).
+4. In this file: turn this block into a "Released 2026-11-30" block (its facts are in the progress file) and update the
+   State paragraph.
+5. Run the docs checks (`tests/test_docs.py`, `tests/test_style.py`; the private-words test needs the list described below
+   and skips without it), then push `claude/ecstatic-fermi-orfcgo` and `main`. Pushing main deploys: the server pulls it
+   within minutes, Vercel builds it.
+6. Check `/api/health` on the server shows the merge commit (its address is never written in the repository: ask the owner
+   if you do not have it). Its first cycle analyses the whole archive once, because the rules changed.
+7. Tell the owner, in plain words: (a) four Medicare KY denials (Anthem answered Medicare's crossover) have only Medicare's
+   reopening left, closing within two weeks of 30 Nov; the owner was told on 30 Nov to have them worked, so ask whether they
+   were; (b) the year's Lost to deadlines can rise by up to $2,743: 13 losses dated by their own window in 2025 move to 2026,
+   when the other payer's window that kept them open closed; (c) the release check below (money-1) needs someone with the
+   server's store: `SELECT r.finding_id FROM results_items r JOIN findings f USING (finding_id) WHERE r.expired_on IS NOT NULL
+   AND f.work_state IN ('work_now','waiting','cant_check')` should return nothing after the first run.
+After the release, in order: the stopped third check of the Medicare rule (progress file, last list); the owner's open
+questions in the progress file's "Not changed" lists (a rebill to an appealable payer can put two items for one service on
+the bulk list; the drawer's "bill the patient only where allowed" on a Medicaid crossover, where a dual-eligible patient is
+never billed); then decision 3 below and the paused units.
 
 State: the code that runs is decision 1's release (the merge def6d5f of `wip/recovered-worked`; main carries it with this
 handoff on top). Four environments passed on def6d5f: python3 1,941 + 2,170 + 1,675 passed in three shards, the newest
@@ -55,8 +87,8 @@ The owner's decisions of 29 Nov evening, in the order to build them:
    33): use one list for this rule, the union, and say so in a test. The state's words and next step then point to
    Medicare's appeal. The owner's "Yes" answered: "Should the app keep claims like these open while Medicare's window is
    open?" Ask before widening it to Medicare Advantage or other payers. Status (30 Nov): built on `wip/medicare-window`
-   (3d5669a; its progress file has the design, the tests and the private copy's before and after), in an independent
-   review. On the private copy the four items are Medicare's own crossovers to Indiana Medicaid (Medicare's remittance
+   (f98a0fd; its progress file has the design, the tests and the private copy's before and after), reviewed twice,
+   fixed, and approved by the owner for release: see "Do this first" above. On the private copy the four items are Medicare's own crossovers to Indiana Medicaid (Medicare's remittance
    names the crossover), which Medicaid denied for its own reason: nobody rebilled them, though the old words said
    "Rebilled to". 4 expired items reopen ($325.44) and 5 open ones ($36,419.17, two of them over $15,000 each)
    move from "work Anthem's answer" to Medicare's own reopening or appeal.
