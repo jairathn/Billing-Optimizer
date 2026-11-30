@@ -142,7 +142,24 @@ whatever the item's own windows say. `closed_on` is always the other payer's win
   a Medicaid crossover still offers "bill the patient only where allowed" (dual-eligible patients are never billed for
   Medicare cost sharing: a later unit); Medicare's fax channels for WPS J8 and Railroad Medicare; a reopening card for a
   short payment.
-- [ ] break-and-restore of the second round; private copy again; a check of the fixes; four environments; merge; release.
+- [x] private copy with the second round (old def6d5f vs cf11e4e, 24 Nov store): the same 9 items move (5 to medicare_open,
+  4 to "check where it stands"); none of them had a hold. The run caught a mistake of the round's saved last day: it took
+  the other payer's answer window for a medicare_open item, so the four Medicare KY items with only a reopening left
+  (closing within two weeks) would have been saved with Anthem's dispute window two years on, hiding Medicare's day from the
+  Work page's due date, at risk and the deadline alerts. Fixed in 847ee25 (the other payer's window counts once the item works
+  that payer's answer, work_answered), with its test. The saved last day then changes on 160 items: 67 Work now items working
+  a payer's answer (work_answered) get that answer's later window (15 of them move from a day already past to one still ahead: they were
+  workable but read as past); 93 expired items are dated by the day they closed, later than their own last window by 15 to
+  501 days (median 38). The scoreboard dates a loss by that day, so those losses move to the week the item closed; 13 of them
+  ($2,743.16 before the scoreboard's every-dollar-once cuts) move from 2025 into the year, which can raise the year's Lost to
+  deadlines by up to that much. 21 items' words change; 29 items' crossover days are taken out of the worked days.
+- [x] break-and-restore of the second round: 33 breaks, all caught once three more tests were added (the likely payment
+  checked first after a crossover, the other payer's own claim number in the step, Medicare's reversal after its crossover).
+- [x] full python3 suite on 1ec6bb2: 2,119 + 2,144 + 1,748 passed, none failed.
+- [ ] stopped to save usage (30 Nov): the adversarial check of the second round (wf_d8f775b4-382, lenses "fixes complete"
+  and "nothing else broke" for every payer); rerun it before or after release. Then: four environments on the final
+  commit (plans/tools/four_envs.sh), merge into claude/ecstatic-fermi-orfcgo, HANDOFF (draft block in the session's
+  scratch: the numbers above), docs checks with the private words, push the branch and main, /api/health on the server.
 
 Not changed on purpose: selfcheck's past_window watch reads the item's own dates (appeal_deadline, legal_deadline), not
 closes_on, so adding `medicare_open` there would flag every item in its reopening phase. desk.js shows the late window's
