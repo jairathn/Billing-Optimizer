@@ -2946,8 +2946,9 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         sigs = ",".join(f"'{c}'" for c in REGISTER_SIGNALS)
         # an item a person reported listed by mistake (remitwatch.mistakes) while the report stands: their word that it was
         # already worked or paid, never a decision made after the deadline, so never a loss (rule 5)
-        rep = ("AND NOT EXISTS (SELECT 1 FROM item_reports r WHERE r.finding_id = f.finding_id AND r.ended_at IS NULL "
-               "AND COALESCE(r.ended_how, '') <> 'kept_out') ") if _table(conn, "item_reports") else ""
+        from .mistakes import in_force_sql
+        rep = (f"AND NOT EXISTS (SELECT 1 FROM item_reports r WHERE r.finding_id = f.finding_id AND {in_force_sql('r.', 'f.')}) "
+               if _table(conn, "item_reports") else "")
         rows = conn.execute(f"""SELECT f.finding_id, f.signal, f.shortfall_cents, {last}, {lk_col}, {ev}, f.work_state, f.status
                                 FROM findings f WHERE (f.category IN ({scope}) OR f.signal IN ({sigs})) AND COALESCE(f.stale,0)=0
                                   AND {op} <> '{SKIN_POLICY}' {rep}

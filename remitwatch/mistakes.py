@@ -1,9 +1,9 @@
 """
 Listed by mistake: a person's one-click report that an item on a list was already worked or paid.
 
-The owner, 1 Dec 2026: "I DO NOT WANT TO SEE ALEX COME BACK TO ME WITH 'THIS HAS ALREADY BEEN WORKED' EVER AGAIN" and
-"learn and encode every single pattern". Rules fix the patterns found so far; this module gives the billers one click to
-say so on any item, takes the item off everyone's list at once as that person's decision, and turns the reports into the
+The owner, 1 Dec 2026: the practice manager must never again come back with "this has already been worked", and "learn
+and encode every single pattern". Rules fix the patterns found so far; this module gives the billers one click to say so
+on any item, takes the item off everyone's list at once as that person's decision, and turns the reports into the
 patterns report that shows what to encode next.
 
 A report. The button "Already worked or paid?" on an item's Work now row and in its panel opens a short choice (REASONS):
@@ -24,7 +24,10 @@ payment after a person's Sent does (detect.save), and that money is counted as m
 The item's state is decided by remitwatch.states like any other (its rule for a report: RULES), and the report writes the
 state it gives at once, so every list and count shows it before the next run. "Put it back on the list" undoes it: the item
 gets back the status and the state it had, and the undo is recorded too. A person's later status (a Started, another
-report) ends the report in force (actions.end_reports): the later decision wins and both stay on record.
+report) ends the report in force (actions.end_reports): the later decision wins and both stay on record. A report is in
+force only while the item stands as the report left it (in_force_sql): a status the run sets by itself (the Paid it finds
+on a payment that came after a waiting report) supersedes it, so "Put it back on the list" never reopens that Paid, and a
+held run that puts the item back as it was brings the report back with it.
 
 Counting (the owner's rules 2 and 5). A report is not a recovery ($0.00 recovered, never a Paid the Results tab counts),
 not a write-off, not money lost and never "given up without a decision" (it is a person's decision). The money accounting
@@ -105,6 +108,48 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     if not _table(conn, "item_reports"):
         for stmt in _ddl():
             conn.execute(stmt)
+
+
+def in_force_sql(r: str = "r.", f: str | None = None) -> str:
+    """'The report is in force' as SQL over item_reports (alias `r`, with its dot): neither undone nor ended by a person's
+    later decision, and the item still stands as the report left it (is_in_force: its newest status change, at the
+    report's moment, to the report's status, with no automatic note). `f`: the alias of the item's own row in the outer
+    query, else it is looked up. A status the run set by itself since (a Paid on the payer's payment, detect.save) leaves
+    the report on record and out of force, with nothing written: a run the self-check holds puts the item's row back as it
+    was, and the report is in force again with it."""
+    status = "CASE " + " ".join(f"WHEN {r}reason = '{k}' THEN '{v}'" for k, v in STATUS_OF.items()) + " ELSE 'resolved' END"
+    same = "{y}status_changed_at = " + r + "reported_at AND {y}status = " + status + " AND {y}auto_note IS NULL"
+    if f:
+        return f"({r}ended_at IS NULL AND {same.format(y=f)})"
+    return (f"({r}ended_at IS NULL AND EXISTS (SELECT 1 FROM findings y WHERE y.finding_id = {r}finding_id "
+            f"AND {same.format(y='y.')}))")
+
+
+def is_in_force(reported_at: Any, reason: Any, item: dict) -> bool:
+    """in_force_sql's rule for an item at hand (a run's items while it decides their states, before they are stored; a
+    journal entry folded into a copy): the report's moment is the item's newest status change, its status the report's,
+    and no automatic note says the run closed it since (a run's Paid can fall in the very second of the report)."""
+    return (bool(reported_at) and reported_at == item.get("status_changed_at") and item.get("status") == status_of(str(reason or ""))
+            and not item.get("auto_note"))
+
+
+def reported_sql(f: str = "findings.") -> str:
+    """'The item stands as a person's report that it was listed by mistake' as SQL over findings (alias `f`, with its dot):
+    its report is in force. Such an item is no money and no work: never Paid back, Being worked or Sent on the Progress
+    page, Today or the weekly report (it is counted apart, as Listed by mistake). '0' where the copy keeps no reports."""
+    return f"EXISTS (SELECT 1 FROM item_reports r WHERE r.finding_id = {f}finding_id AND {in_force_sql('r.', f)})"
+
+
+def report_event_sql(e: str = "e.") -> str:
+    """'This line of an item's history is a report or its undo' as SQL over finding_events (alias `e`, with its dot): the
+    person's status line a report wrote (its words start with REPORT_NOTE) or the one its undo wrote (UNDO_NOTE), each at
+    the moment its record in item_reports keeps. Neither is work done or money moved: Today's "Sent or paid this week"
+    leaves both out."""
+    rep, undo = REPORT_NOTE + ":", UNDO_NOTE + ":"
+    return (f"((substr(COALESCE({e}note, ''), 1, {len(rep)}) = '{rep}' AND EXISTS (SELECT 1 FROM item_reports r "
+            f"WHERE r.finding_id = {e}finding_id AND r.reported_at = {e}at)) "
+            f"OR (substr(COALESCE({e}note, ''), 1, {len(undo)}) = '{undo}' AND EXISTS (SELECT 1 FROM item_reports r "
+            f"WHERE r.finding_id = {e}finding_id AND r.undone_at = {e}at)))")
 
 
 def _table(conn: sqlite3.Connection, name: str) -> bool:
@@ -360,8 +405,8 @@ def apply_report(conn: sqlite3.Connection, a: dict) -> bool:
     snap = snapshot(conn, fid)
     if snap is None:
         return False
-    prior = conn.execute("SELECT status_before, recovered_before, state_before FROM item_reports WHERE finding_id=? AND ended_at IS NULL "
-                         "ORDER BY reported_at DESC, rowid DESC LIMIT 1", (fid,)).fetchone()
+    prior = conn.execute(f"SELECT r.status_before, r.recovered_before, r.state_before FROM item_reports r WHERE r.finding_id=? "
+                         f"AND {in_force_sql()} ORDER BY r.reported_at DESC, r.rowid DESC LIMIT 1", (fid,)).fetchone()
     if prior is not None:
         # a report on top of one in force (two people at once): what the item was before the first, so "Put it back on the
         # list" puts it back on the list whichever report it undoes
@@ -400,8 +445,10 @@ def apply_report(conn: sqlite3.Connection, a: dict) -> bool:
 def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
     """Put a report back ("Put it back on the list"): the item gets back the status and the state it had before the report,
     the report is marked undone (by whom, when) and stays on record, and the item's history and the decision log say so.
-    Nothing to undo (undone already, or a person's later decision ended the report: that one stands) changes nothing. False
-    when the item is not in this copy."""
+    Nothing to undo (undone already, or a person's later decision ended the report: that one stands) changes nothing. A
+    report the run superseded since (its Paid on the payer's payment: in_force_sql) is not undone either: the run's change
+    and its money stand, and a line in the item's history says what was pressed (actions.NOT_APPLIED), as for a status
+    pressed on a page drawn before the run's change. False when the item is not in this copy."""
     from . import actions
     ensure_schema(conn)
     fid = actions.heir_of(conn, str(a.get("finding_id") or ""))
@@ -410,23 +457,37 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
     at = str(a.get("at") or actions._now())
     actor = str(a.get("actor") or "")
     entry = str(a.get("entry") or "") or None
-    if entry and conn.execute("SELECT 1 FROM finding_events WHERE finding_id=? AND kind='manual' AND run_id=?",
+    if entry and conn.execute(f"SELECT 1 FROM finding_events WHERE finding_id=? AND kind IN ('manual', '{actions.NOT_APPLIED}') AND run_id=?",
                               (fid, actions.JOURNAL_RUN + entry)).fetchone():
         return True
-    now_row = conn.execute("SELECT status FROM findings WHERE finding_id=?", (fid,)).fetchone()
+    now_row = conn.execute("SELECT status, auto_note, status_changed_at FROM findings WHERE finding_id=?", (fid,)).fetchone()
     if not now_row:
         return False
+    item = {"status": now_row[0], "auto_note": now_row[1], "status_changed_at": now_row[2]}
     want = str(a.get("report_id") or "")
-    rep = conn.execute("SELECT report_id, reason, status_before, recovered_before, state_before FROM item_reports WHERE finding_id=? "
+    rep = conn.execute("SELECT report_id, reason, status_before, recovered_before, state_before, reported_at FROM item_reports WHERE finding_id=? "
                        "AND ended_at IS NULL" + (" AND report_id=?" if want else "") + " ORDER BY reported_at DESC, rowid DESC LIMIT 1",
                        (fid, want) if want else (fid,)).fetchone()
     if rep is None:
         return True
     rid, reason, before, cents = rep[0], rep[1], rep[2], rep[3]
+    if not is_in_force(rep[5], reason, item):
+        # the item no longer stands as the report left it: a person's later status would have ended it, so the run changed
+        # the item by itself (closed it as Paid on the payer's payment). That stands, with its money: never reopened from a
+        # page drawn before it (on Vercel the press is a journal entry folded in after that run)
+        what = actions._changed_by_run(conn, fid, now_row[0], now_row[1]) or "the run changed it"
+        if entry or not conn.execute("SELECT 1 FROM finding_events WHERE finding_id=? AND at=? AND kind=? AND COALESCE(actor,'')=?",
+                                     (fid, at, actions.NOT_APPLIED, actor)).fetchone():
+            conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note, run_id) "
+                         "VALUES (?,?,?,?,?,NULL,?,?,?)",
+                         (fid, at, actions.NOT_APPLIED, now_row[0], now_row[0], actor,
+                          f"{UNDO_NOTE} (the report \"{label(reason)}\") pressed on a page drawn before {what}: not applied.",
+                          actions.JOURNAL_RUN + entry if entry else None))
+        return True
     before = before if before in actions.STATUSES else "open"
-    shown = now_row[0] if now_row[0] in actions.STATUSES else status_of(reason)
+    # the status the person's panel showed: the one the report set (apply_status keeps a change the run made since)
     if not actions.apply_status(conn, fid, before, f"{UNDO_NOTE}: the report \"{label(reason)}\" was taken back",
-                                cents if before == "resolved" else None, actor, at, shown, entry):
+                                cents if before == "resolved" else None, actor, at, status_of(reason), entry):
         return False
     conn.execute("UPDATE item_reports SET undone_at=?, undone_by=?, ended_at=?, ended_how='undone' WHERE report_id=?", (at, actor, at, rid))
     try:
@@ -437,7 +498,7 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
         was = {}
     if isinstance(was, dict):
         _write_state(conn, fid, dict({c: was.get(c) for c in STATE_COLS}, **({"appealed_at": was.get("appealed_at")} if "appealed_at" in was else {})))
-    _log(conn, fid, at, "report_undone", "person:report_undone", {"status": [shown, before]},
+    _log(conn, fid, at, "report_undone", "person:report_undone", {"status": [status_of(reason), before]},
          [{"source": "person", "reason": reason}])
     return True
 
@@ -449,16 +510,17 @@ _REPORT_COLS = ("report_id", "finding_id", "reported_at", "who", "reason", "note
 
 
 def in_force(conn: sqlite3.Connection, fids: Iterable[str]) -> dict[str, dict]:
-    """The report in force of each item named (neither undone nor ended by a later decision): {finding id: report}."""
+    """The report in force of each item named (in_force_sql: neither undone nor ended by a later decision, and the item
+    still stands as the report left it): {finding id: report}."""
     ids = sorted({str(x) for x in fids if x})
     out: dict[str, dict] = {}
     if not ids or not _table(conn, "item_reports"):
         return out
-    cols = ", ".join(_REPORT_COLS)
+    cols = ", ".join("r." + c for c in _REPORT_COLS)
     for i in range(0, len(ids), 500):
         part = ids[i:i + 500]
-        for r in conn.execute(f"SELECT {cols} FROM item_reports WHERE ended_at IS NULL AND finding_id IN ({','.join('?' * len(part))}) "
-                              "ORDER BY reported_at, rowid", part):
+        for r in conn.execute(f"SELECT {cols} FROM item_reports r WHERE r.finding_id IN ({','.join('?' * len(part))}) AND {in_force_sql()} "
+                              "ORDER BY r.reported_at, r.rowid", part):
             out[r[1]] = dict(zip(_REPORT_COLS, tuple(r)))
     return out
 
@@ -608,11 +670,12 @@ def list_entries(conn: sqlite3.Connection, key: str, spot_rows: Iterable[dict] |
     return [[r["finding_id"], int(r.get("cents") or 0)] for r in sorted(keep, key=lambda r: str(r.get("reported_at") or ""), reverse=True)]
 
 
-def similar_index(conn: sqlite3.Connection) -> dict[tuple, dict]:
+def similar_index(conn: sqlite3.Connection, spot_rows: Iterable[dict] | None = None) -> dict[tuple, dict]:
     """The newest counted report of each pattern: {(signal, payer group, code, CARC group): report}, for the notice on
-    still-listed items like it."""
+    still-listed items like it. spot_rows: the spot checks where the host keeps them (counted: a serverless page passes the
+    state folder's, which its dashboard copy does not hold), so both hosts give the notice on the same answers."""
     out: dict[tuple, dict] = {}
-    for r in counted(conn):
+    for r in counted(conn, spot_rows):
         out[tuple(pattern_key(r.get("signal"), r.get("payer_group"), r.get("procedure_code"), r.get("carc_group")))] = r
     return out
 

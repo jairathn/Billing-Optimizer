@@ -20,7 +20,8 @@ def money(c) -> str:
 
 # The words of the weekly summary (DESIGN 2.2 and P14, unit ui-words): a status as the pages say it, what an item is in
 # words (never its rule's code name), counts with their noun, and one date format. Every figure is the one it was.
-STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go"}
+STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go",
+                "reported": "Listed by mistake"}
 
 
 def say_what(signal: str | None) -> str:
@@ -62,13 +63,16 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines.append("## Alerts")
     lines += [f"- [{a['severity']}] {a['title']}" for a in alerts] or ["No active alerts."]
     lines.append("")
-    prog = q("""SELECT status, COUNT(*) n, SUM(shortfall_cents) cents, SUM(recovered_cents) rec FROM findings
-                WHERE category IN ('downcoding','bundling','denial','underpayment') AND COALESCE(stale,0)=0 GROUP BY 1""")
+    # a person's report that an item was listed by mistake is a row of its own, never Paid or Sent (remitwatch.mistakes)
+    reported = mistakes_sql(store)
+    prog = q(f"""SELECT CASE WHEN {reported} THEN 'reported' ELSE status END status, COUNT(*) n, SUM(shortfall_cents) cents,
+                        SUM(recovered_cents) rec FROM findings
+                 WHERE category IN ('downcoding','bundling','denial','underpayment') AND COALESCE(stale,0)=0 GROUP BY 1""")
     by = {r["status"]: r for r in prog}
     lines.append("## Items by status")
     lines.append("| status | items | dollars |")
     lines.append("|---|---:|---:|")
-    for st in ("open", "in_progress", "appealed", "resolved", "lost", "dismissed"):
+    for st in ("open", "in_progress", "appealed", "resolved", "lost", "dismissed", "reported"):
         if st in by:
             lines.append(f"| {STATUS_WORDS[st]} | {by[st]['n']:,} | {money(by[st]['rec'] if st == 'resolved' else by[st]['cents'])} |")
     lines.append("")
@@ -184,6 +188,14 @@ def year_section(store: Store) -> list[str]:
         runlog.caught(exc, "report.year_section")
         return []
     return [f"- {x}" for x in got] + [""] if got else []
+
+
+def mistakes_sql(store: Store) -> str:
+    """'The item stands as a person's report that it was listed by mistake' (remitwatch.mistakes.reported_sql), or '0'
+    for a store that keeps no reports."""
+    from . import mistakes
+    has = store.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_reports'").fetchone()
+    return mistakes.reported_sql("findings.") if has else "0"
 
 
 def mistakes_section(store: Store) -> list[str]:

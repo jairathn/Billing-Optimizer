@@ -142,7 +142,12 @@ A report goes through the status machinery every person's decision goes through:
 recovered; Sent for "waiting on the payer", so the self-check's rule that nothing is both open and closed holds), a
 `manual` line in `finding_events` (so `actions.LAST_DECISION` and `detect.save` keep it), and a row of `item_decisions`
 with the reason (`runlog.record_changes`, inside the request's own transaction). A person's later status ends the report in
-force (`actions.end_reports`): the later decision wins and both stay on record. The state is a rule of `states._decide`
+force (`actions.end_reports`): the later decision wins and both stay on record. A report is in force only while the item
+stands as it left it (`mistakes.in_force_sql`, and `is_in_force` for the items a run is deciding): its newest status change,
+at the report's moment, to the report's status, with no automatic note. The run's own Paid on a payment that came after a
+waiting report supersedes it with nothing written, so a self-check that holds the run and puts the item back brings the
+report back too; from then on no panel offers "Put it back on the list", the API refuses one (409), and an undo folded from
+the journal after that run is kept out (an `actions.NOT_APPLIED` line in the item's history). The state is a rule of `states._decide`
 (`_reported`): done; or waiting until the follow-up day, then Work now that day unless a payer answer dated after the
 report has come (a reversal alone is no answer). Each report writes the state it gives at once, so every list and count
 shows it before the next run (`api._fresh_state` reads it while the report is the item's newest change). When detection
@@ -156,7 +161,15 @@ an item on a list can be reported. `GET /api/results/mistakes` counts the report
 (`api.similar_listed`, the `pattern` filter of `api._filters`), so the count is the list its link opens. The lists behind
 each number are the `mistake:*` keys of `/api/results/list`. `results` counts a report as listed by mistake in the open
 book, never as work in RemitWatch, a recovery or a loss made late; `selfcheck.track_record` keeps it apart from
-RemitWatch's own waits. The weekly report has one line (`mistakes.week_line`) and the diagnostic bundle has
+RemitWatch's own waits. A report is no money and no work anywhere else either: Today's "Sent or paid this week"
+(`insights.done`) leaves out a report's status line and its undo's (`mistakes.report_event_sql`), and the Progress page
+(`api.progress`) and the weekly report's items by status count an item whose report is in force on a row of its own,
+`reported` (`mistakes.reported_sql`), never as Paid back, paid later or being worked. The hint on similar items reads the
+spot checks where the host keeps them (`api._spot_rows_here`): a server's store, or on Vercel the state folder's files
+(the dashboard's copy holds none), read again by an instance every `api.SPOT_HINT_SECONDS` (as often as it looks for the
+journal) and at once after an answer there. The Worklist row's button sits beside the second What line, never in it,
+and shows only where the What column has room for it whole (a CSS container query on the cell, rw.css); the panel always
+has it. The weekly report has one line (`mistakes.week_line`) and the diagnostic bundle has
 `listed_by_mistake.json` (`mistakes.bundle_counts`: counts, dollars and finding ids by pattern; never a note or a person).
 
 ## Serving

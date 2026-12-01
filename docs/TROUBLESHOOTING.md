@@ -233,7 +233,10 @@ feed stopped (EMA's reports, the 835s) or a rule changed with the last release: 
 the release. Each report is in the store's `item_reports`, the item's history and the decision log (`item_decisions`,
 kind `reported` or `report_undone`). An item that comes back on its follow-up day is a waiting report whose payer has not
 answered; a report a person's later status ended shows `ended_how` 'changed'. A report pressed on a page drawn before the
-run closed the item by itself is kept out (`ended_how` 'kept_out') and the item keeps the run's decision.
+run closed the item by itself is kept out (`ended_how` 'kept_out') and the item keeps the run's decision. A waiting report
+the payer then paid shows no "Put it back on the list": the run closed it as Paid on that payment and the Paid stands
+(the report stays on record, out of force, with `ended_at` empty: `mistakes.in_force_sql`). A "Put it back on the list"
+folded from Vercel's journal after that run is a `not_applied` line in the item's history, and nothing changes.
 
 **A feed is stale.** STALE_FEED (no new 835 file for more than ten days) and EMA_STALE (a report more than eight days old)
 alerts, and the pages say in dollars what cannot be checked. To do: the weekly EMA routine (docs/OPERATIONS.md), the

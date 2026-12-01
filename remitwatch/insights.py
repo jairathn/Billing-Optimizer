@@ -1212,17 +1212,25 @@ def missed(conn: sqlite3.Connection, today: str, days: int = 30) -> dict:
 
 
 def done(conn: sqlite3.Connection, today: str) -> dict:
-    """What people moved today and this week (Monday on): items, and the dollars of those sent or recorded paid."""
+    """What people moved today and this week (Monday on): items, and the dollars of those sent or recorded paid. A report
+    that an item was listed by mistake, and its undo, are neither (remitwatch.mistakes.report_event_sql): its Paid is
+    $0.00 by a person's word and its Sent waits on work done elsewhere; the Results tab counts reports apart."""
     from .runtime import practice_date
     week = (date.fromisoformat(today) - timedelta(days=date.fromisoformat(today).weekday())).isoformat()
-    if "finding_events" not in _tables(conn):
+    tables = _tables(conn)
+    if "finding_events" not in tables:
         return {"today_n": 0, "week_n": 0, "week_cents": 0}
+    if "item_reports" in tables:
+        from .mistakes import report_event_sql
+        no_report = f"AND NOT {report_event_sql('e.')}"
+    else:
+        no_report = ""
     last: dict[str, tuple] = {}          # each item's last change by a person this week: an undo leaves nothing done
     # each change counts on the practice's day it was made (the history keeps UTC times, a day ahead from 7 PM Eastern)
     since = (date.fromisoformat(week) - timedelta(days=1)).isoformat()
-    for fid, at, to, cents, sig, payer in conn.execute("""SELECT e.finding_id, e.at, e.to_status, COALESCE(e.amount_cents,0), f.signal, f.payer_name
-                                                         FROM finding_events e LEFT JOIN findings f ON f.finding_id = e.finding_id
-                                                         WHERE e.kind='manual' AND substr(e.at,1,10) >= ? ORDER BY e.at, e.id""", (since,)):
+    for fid, at, to, cents, sig, payer in conn.execute(f"""SELECT e.finding_id, e.at, e.to_status, COALESCE(e.amount_cents,0), f.signal, f.payer_name
+                                                          FROM finding_events e LEFT JOIN findings f ON f.finding_id = e.finding_id
+                                                          WHERE e.kind='manual' AND substr(e.at,1,10) >= ? {no_report} ORDER BY e.at, e.id""", (since,)):
         day = practice_date(at)
         if day < week:
             continue

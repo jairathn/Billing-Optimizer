@@ -389,19 +389,55 @@ def _with_worked_by(items: list[dict]) -> list[dict]:
 
 # the states of an item still on a list: the ones the notice of a similar report is for
 LISTED_STATES = ("work_now", "waiting", "cant_check")
+# how long a serverless instance keeps the state folder's spot checks for the hint before it reads them again: as often as
+# it looks for the actions other instances recorded (cloud.JOURNAL_SECONDS), so an answer reaches every instance's lists as
+# a status does. The instance that kept an answer reads them again at once (forget_spot_hints)
+SPOT_HINT_SECONDS = 15
+_SPOT_HINTS: dict = {"at": 0.0, "state": None, "rows": None}
+
+
+def forget_spot_hints() -> None:
+    """A spot check was answered here: the next list reads the answers again (the hint is the answer's at once)."""
+    _SPOT_HINTS.update(at=0.0, state=None, rows=None)
+
+
+def _spot_rows_here() -> list[dict] | None:
+    """The spot checks' answers for the hint, where this host keeps them: None on a server (the store's own table, which
+    remitwatch.mistakes reads itself); on a serverless host the state folder's files (its dashboard copy holds none: the
+    page records them there), read at most every SPOT_HINT_SECONDS by this instance. Storage that does not answer gives
+    the hint from the reports alone this time (the error logged), never a slow or failed list."""
+    if not runtime.serverless():
+        return None
+    import time
+    from . import cloud, results
+    st = cloud.SERVING_COPY.state(fast=True)
+    if st is None:
+        return []
+    hit = _SPOT_HINTS
+    if hit["rows"] is not None and hit["state"] is st and time.time() - hit["at"] < SPOT_HINT_SECONDS:
+        return hit["rows"]
+    try:
+        got = results.spot_rows_all(None, st, _day(0))
+    except Exception as exc:        # noqa: BLE001  (a hint never fails a list)
+        runlog.caught(exc, "hint:spot_checks", level="warning")
+        return hit["rows"] if hit["state"] is st and hit["rows"] is not None else []
+    hit.update(at=time.time(), state=st, rows=got)
+    return got
 
 
 def _with_similar_reports(items: list[dict]) -> list[dict]:
     """The hint on an item still on a list that is like one a person reported listed by mistake (remitwatch.mistakes: the
     same signal, payer group, procedure code and CARC group): similar_report {'on', 'reason', 'label', 'text'}, the newest
-    such report on another item. A hint only: it changes no state, rank or amount (rules alone decide those). Nothing is
-    asked of a copy that keeps no reports, and one query reads the CARC groups of the items shown."""
+    such report on another item, a spot check's answer included wherever the host keeps it (_spot_rows_here). A hint
+    only: it changes no state, rank or amount (rules alone decide those). Nothing is asked of a copy that keeps no
+    reports, and one query reads the CARC groups of the items shown."""
     from . import mistakes
     if not items or not _reports_here():
         return items
+    spots = _spot_rows_here()
     conn = db()
     try:
-        index = mistakes.similar_index(conn)
+        index = mistakes.similar_index(conn, spots)
         if not index:
             return items
         ids = [r["finding_id"] for r in items if isinstance(r, dict) and r.get("finding_id")
@@ -942,9 +978,9 @@ def _report_col(col: str, alias: str = "") -> str:
     report's moment is the status's), as SQL; NULL otherwise. The report's own row says the state it gives, so the lists
     read it from there until the next run decides the state again, whatever the item's row says meanwhile (a held run puts
     the row back as it was before the run)."""
+    from .mistakes import in_force_sql
     a = alias or "findings."        # the outer row named in full: inside the subquery a bare finding_id is the report's own
-    return (f"(SELECT r.{col} FROM item_reports r WHERE r.finding_id = {a}finding_id AND r.ended_at IS NULL "
-            f"AND r.reported_at = {a}status_changed_at LIMIT 1)")
+    return f"(SELECT r.{col} FROM item_reports r WHERE r.finding_id = {a}finding_id AND {in_force_sql('r.', a)} LIMIT 1)"
 
 
 def _reports_here() -> bool:
@@ -2369,6 +2405,13 @@ def _person_report_undo(finding_id: str, report_id: str | None, actor: str) -> d
             _not_found(finding_id, conn)
         got = mistakes.in_force(conn, [finding_id]).get(finding_id)
         if got is None or (report_id and got["report_id"] != report_id):
+            now = _status_now(conn, [finding_id]).get(finding_id) or {}
+            left = conn.execute("SELECT 1 FROM item_reports WHERE finding_id=? AND ended_at IS NULL" + (" AND report_id=?" if report_id else ""),
+                                (finding_id, report_id) if report_id else (finding_id,)).fetchone()
+            if left and now.get("by_run"):
+                # the run changed it by itself since the page showed the report (a Paid on the payer's payment): that stands
+                raise Refused(409, "changed", f"This item changed since your page loaded: it is now "
+                                              f"{STATUS_LABELS.get(now['status'], now['status'])}. It was not changed.", status=now["status"])
             raise Refused(409, "changed", REPORT_NOTHING)
 
     action = {"kind": "report_undo", "finding_id": finding_id, "actor": actor, **({"report_id": report_id} if report_id else {})}
@@ -3871,12 +3914,29 @@ DONE_SQL = "(status='resolved' AND COALESCE(recovered_cents,0)=0 AND substr(COAL
 PAID_SQL = f"(status='resolved' AND NOT {DONE_SQL})"
 
 
+def _progress_sql() -> tuple[str, str, str]:
+    """(reported, paid, working) as SQL over findings for the Progress page. A person's report that the item was listed by
+    mistake (remitwatch.mistakes.reported_sql: its report in force) is its own row ('reported'), never Paid back, paid
+    later or Being worked: its Paid is $0.00 by a person's word and its Sent waits on work done elsewhere. A copy that
+    keeps no reports has none."""
+    rep = f"({_reported_sql()})"
+    return rep, f"({PAID_SQL} AND NOT {rep})", f"(status IN ('appealed','in_progress') AND NOT {rep})"
+
+
+def _reported_sql() -> str:
+    from . import mistakes
+    return mistakes.reported_sql("findings.") if _reports_here() else "0"
+
+
 @app.get("/api/progress")
 def progress(_: str = Depends(require_auth)):
     out: dict[str, Any] = {}
-    # a person's Done is its own row ('done'): "Paid back" counts what the payers paid, never a service the patient was billed for
-    out["pipeline"] = rows(f"SELECT CASE WHEN {DONE_SQL} THEN 'done' ELSE status END status, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, "
-                           f"COALESCE(SUM(recovered_cents),0) recovered_cents FROM findings WHERE {MONEY} GROUP BY 1")
+    reported, paid, working = _progress_sql()
+    # a person's Done is its own row ('done'): "Paid back" counts what the payers paid, never a service the patient was billed
+    # for; and a report that the item was listed by mistake is its own row ('reported'), never paid or worked
+    out["pipeline"] = rows(f"SELECT CASE WHEN {DONE_SQL} THEN 'done' WHEN {reported} THEN 'reported' ELSE status END status, COUNT(*) n, "
+                           f"COALESCE(SUM(shortfall_cents),0) cents, COALESCE(SUM(recovered_cents),0) recovered_cents FROM findings "
+                           f"WHERE {MONEY} GROUP BY 1")
     # window open and window closed, counted as the Worklist's tiles count them (a routine-rate pattern is open while one
     # of its claims is, with those claims' cents), so the figures here are the ones a click on those tiles lists
     token = _WINDOWS_MEMO.set({})
@@ -3886,22 +3946,22 @@ def progress(_: str = Depends(require_auth)):
     finally:
         _WINDOWS_MEMO.reset(token)
     out["recovered_by_month"] = rows(f"""SELECT substr(recovered_date,1,7) month, category, COUNT(*) n, COALESCE(SUM(recovered_cents),0) cents
-                                         FROM findings WHERE {MONEY} AND {PAID_SQL} AND recovered_date >= '2023-01' GROUP BY 1,2 ORDER BY 1""")
-    out["cohorts"] = rows(f"""SELECT month, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, SUM({PAID_SQL}) resolved_n,
-                                     COALESCE(SUM(CASE WHEN {PAID_SQL} THEN recovered_cents END),0) recovered_cents,
-                                     SUM(status IN ('appealed','in_progress')) working_n, SUM(status='lost') lost_n
+                                         FROM findings WHERE {MONEY} AND {paid} AND recovered_date >= '2023-01' GROUP BY 1,2 ORDER BY 1""")
+    out["cohorts"] = rows(f"""SELECT month, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, SUM({paid}) resolved_n,
+                                     COALESCE(SUM(CASE WHEN {paid} THEN recovered_cents END),0) recovered_cents,
+                                     SUM({working}) working_n, SUM(status='lost') lost_n
                               FROM findings WHERE {MONEY} AND status != 'dismissed' AND line_key IS NOT NULL AND month >= '2024-01' GROUP BY 1 ORDER BY 1""")
-    out["by_payer"] = rows(f"""SELECT payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, SUM({PAID_SQL}) resolved_n,
-                                      COALESCE(SUM(CASE WHEN {PAID_SQL} THEN recovered_cents END),0) recovered_cents,
-                                      SUM(status='lost') lost_n, SUM(status IN ('appealed','in_progress')) working_n,
+    out["by_payer"] = rows(f"""SELECT payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, SUM({paid}) resolved_n,
+                                      COALESCE(SUM(CASE WHEN {paid} THEN recovered_cents END),0) recovered_cents,
+                                      SUM(status='lost') lost_n, SUM({working}) working_n,
                                       COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') THEN shortfall_cents END),0) open_cents,
                                       COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? THEN shortfall_cents END),0) live_cents,
-                                      ROUND(AVG(CASE WHEN {PAID_SQL} AND recovered_date IS NOT NULL THEN julianday(recovered_date) - julianday(payment_date) END)) avg_days
+                                      ROUND(AVG(CASE WHEN {paid} AND recovered_date IS NOT NULL THEN julianday(recovered_date) - julianday(payment_date) END)) avg_days
                                FROM findings WHERE {MONEY} AND status != 'dismissed' AND line_key IS NOT NULL
                                GROUP BY 1 HAVING n >= 25 ORDER BY cents DESC LIMIT 30""", (_day(0),))
     out["downcode_trend"] = rows(f"SELECT month, payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE {FAMILY['downcoding'][0]} AND status != 'dismissed' AND COALESCE(stale,0)=0 AND month >= '2024-01' GROUP BY 1,2 ORDER BY 1")
     out["visit_lines"] = rows(f"SELECT month, payer_group, SUM(lines) lines FROM exposure WHERE code IN ({EM_LIST}) AND month >= '2024-01' GROUP BY 1,2") if has_table("exposure") else []
-    out["family_trend"] = rows(f"""SELECT month, category, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, SUM({PAID_SQL}) resolved_n
+    out["family_trend"] = rows(f"""SELECT month, category, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, SUM({paid}) resolved_n
                                    FROM findings WHERE {MONEY} AND status != 'dismissed' AND line_key IS NOT NULL AND month >= '2024-01' GROUP BY 1,2 ORDER BY 1""")
     out["all_lines"] = rows("SELECT month, SUM(lines) lines FROM exposure WHERE month >= '2024-01' GROUP BY 1 ORDER BY 1") if has_table("exposure") else []
     out["snapshots"] = rows("SELECT at, status, SUM(n) n, SUM(cents) cents FROM progress_snapshots WHERE category IN ('downcoding','bundling','denial','underpayment') GROUP BY run_id, status ORDER BY at") if has_table("progress_snapshots") else []

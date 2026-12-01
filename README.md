@@ -186,23 +186,28 @@ tests/            synthetic-fixture tests (no patient data); stand-ins: fakes.py
 
 ## Already worked or paid?
 
-Every item on a list has the button "Already worked or paid?", on its row in Work and in its panel. One click on a
-choice says why it should not be there: already worked with nothing more to do; already worked and waiting on the payer
-(with a follow-up day, 30 days unless you pick another); already paid (by this payer, another payer or the patient);
-paid right, nothing is owed; the patient's to pay (billed to the patient); not owed for another reason; or something
-else (say what in the note). A note is optional for the others. The item leaves everyone's list at once, as your
-decision, under your name: Paid with $0.00 recovered, or Sent for "waiting on the payer". No later run overwrites it. A
-waiting item comes back to Work now on its follow-up day unless the payer has answered since; a payment from the payer
-after it closes it as Paid, as for any item a person marked Sent. "Put it back on the list" in the item's panel undoes
-it, and both stay in the item's history.
+Every item on a list has the button "Already worked or paid?" in its panel, and on its row in Work wherever the list
+has room for it whole beside the item's code (on a desk with no panel open). Beside the docked panel, on a narrow laptop
+and on a phone the row keeps its words and the Skin substitute tag whole, and a phone's card keeps its two lines: open
+the item and press the button in its panel. One click on a choice says why it should not be there: already worked with
+nothing more to do; already worked and waiting on the payer (with a follow-up day, 30 days unless you pick another);
+already paid (by this payer, another payer or the patient); paid right, nothing is owed; the patient's to pay (billed
+to the patient); not owed for another reason; or something else (say what in the note). A note is optional for the
+others. The item leaves everyone's list at once, as your decision, under your name: Paid with $0.00 recovered, or Sent
+for "waiting on the payer". No later run overwrites it. A waiting item comes back to Work now on its follow-up day unless
+the payer has answered since; a payment from the payer after it closes it as Paid, as for any item a person marked Sent,
+and from then on the payer's Paid stands ("Put it back on the list" is no longer offered for it). "Put it back on the
+list" in the item's panel undoes a report while it stands, and both stay in the item's history.
 
-A report is never money recovered, written off, lost or given up: the Results tab counts it apart under "Listed by
-mistake", by reason, week by week and by pattern, with the items like it still on Work now. An item like one a person
-reported (the same reason, payer group, code and group of the payer's reason) carries a hint under its row and in its
-panel: "A person said a similar item was already worked or paid on (day) (what they said). Check EMA first." The hint
-changes no state, rank or amount. A spot check answered "already worked" or "already paid" reports its item the same way.
-The note stays in the store with the item's history: never in a log, a run manifest, the weekly email or a diagnostic
-bundle.
+A report is never money recovered, written off, lost or given up, and never work sent or paid: the Results tab counts it
+apart under "Listed by mistake", by reason, week by week and by pattern, with the items like it still on Work now. Today's
+"Sent or paid this week", the Progress page and the weekly email's items by status leave it out of what was sent and paid
+(Progress and the email show it on a line of its own). An item like one a person reported (the same reason, payer group,
+code and group of the payer's reason) carries a hint under its row and in its panel: "A person said a similar item was
+already worked or paid on (day) (what they said). Check EMA first." The hint changes no state, rank or amount. A spot
+check answered "already worked" or "already paid" reports its item the same way, and an answer that reported nothing (the
+item was on no list by then) still counts and still gives the hint, on both sites. The note stays in the store with the
+item's history: never in a log, a run manifest, the weekly email or a diagnostic bundle.
 
 ## Who is working
 

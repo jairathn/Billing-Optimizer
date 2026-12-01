@@ -233,8 +233,11 @@ When a payer is known never to pay something (a visit with modifier 57 at some p
 ### Listed by mistake: turning a pattern into a rule
 
 When a biller opens an item that was already worked or paid, they press "Already worked or paid?" on its row or in its
-panel and pick what happened. It leaves everyone's list at once as their decision, and "Put it back on the list" in the
-item's panel undoes it. A spot check answered "already worked" or "already paid" does the same.
+panel and pick what happened. (The row has the button where the list has room for it whole; beside the docked panel and
+on a phone it is in the item's panel.) It leaves everyone's list at once as their decision, and "Put it back on the
+list" in the item's panel undoes it while the report stands. A payment the payer makes later closes a waiting report as
+Paid, and that Paid stands. A spot check answered "already worked" or "already paid" does the same. Today, Progress and
+the weekly email never count a report as sent or paid.
 
 The owner reads the reports on the Results tab, in the panel "Listed by mistake":
 

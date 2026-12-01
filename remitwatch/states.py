@@ -1119,13 +1119,18 @@ def _rw(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                 out[d["finding_id"]]["faxes"].append(d)
         _drop(conn, "st_fx")
     if _table(conn, "item_reports"):
-        # a person's report that the item was listed by mistake, while it is in force (remitwatch.mistakes)
+        # a person's report that the item was listed by mistake, while it is in force (remitwatch.mistakes.is_in_force), on
+        # the item as it is being decided: a run's own status change (a Paid on the payer's payment) is not in the stored
+        # row yet while the run decides the states
+        from .mistakes import is_in_force
+        item = {f["finding_id"]: f for f in items}
         for part in _chunks(fids):
             _temp(conn, "st_rp", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
             for fid, rid, at, who, reason, follow in conn.execute(
                     """SELECT r.finding_id, r.report_id, r.reported_at, r.who, r.reason, r.follow_up_on FROM item_reports r
                        WHERE r.ended_at IS NULL AND r.finding_id IN (SELECT fid FROM temp.st_rp) ORDER BY r.reported_at, r.rowid"""):
-                out[fid]["report"] = {"report_id": rid, "at": at, "who": who or "", "reason": reason, "follow_up_on": follow}
+                if is_in_force(at, reason, item.get(fid) or {}):
+                    out[fid]["report"] = {"report_id": rid, "at": at, "who": who or "", "reason": reason, "follow_up_on": follow}
             _drop(conn, "st_rp")
     for f in items:
         if f.get("status") == "in_progress" and not person_started(out[f["finding_id"]]["events"]):

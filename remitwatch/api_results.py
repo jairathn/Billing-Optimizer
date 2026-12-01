@@ -365,6 +365,8 @@ def results_spot_answer(body: dict = Body(default={}), user: str = Depends(_user
                 out["reported"] = why is None
                 if why:
                     out["report_note"] = why
+                # the hint on the items like it reads the answers again at once on this instance (api._spot_rows_here)
+                _api().forget_spot_hints()
             # the agreement rates as they are now, so the page redraws them in place (it never reloads for an answer)
             files = results.StateFiles(st, day) if st is not None else None
             out["summary"] = results.spot_summary(results.spot_rows_all(conn if st is None else None, st, day, files=files))

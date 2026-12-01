@@ -3,7 +3,7 @@
 // [<folder for screenshots>]. ids: {alike: [three items alike], differ: [four items that differ in one part each]}.
 // Prints one JSON line {checks: {...}, fails: [...]}; exit 1 when a check fails. It reports and puts back items on the
 // store it runs on (a test's own). Screenshots, when a folder is given, are for a person's own look: never committed.
-//   button    every row on the Worklist has the button "Already worked or paid?"
+//   button    every row on the Worklist at a desk's width has the button "Already worked or paid?", whole
 //   note      "Something else" with no note says why and sends nothing
 //   choice    the button's "Already paid" takes the row off the list at once, and says so
 //   hint      the other two alike carry the hint under their rows; the four that differ do not
@@ -12,7 +12,10 @@
 //   waiting   "waiting on the payer" with its day takes the row off Work now
 //   panel     Results shows Listed by mistake with the pattern and its similar items still listed
 //   similar   the similar items' link opens the Worklist with exactly those rows and its filter named
-//   phone     at a phone's width the choice and the Results panel fit (no sideways scroll)
+//   docked    with the item's panel docked beside the list, no row shows a cut button (the What column is narrow: the
+//             panel has the button), and the panel's button opens the choice
+//   phone     at a phone's width the cards keep their two lines (the button is in the item's sheet), and the sheet's
+//             button, the choice and the Results panel fit (no sideways scroll)
 // Every patient, payer and reason is invented.
 const { chromium } = require('playwright');
 const [port, user, pass, idsJson, shots] = process.argv.slice(2);
@@ -39,8 +42,15 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
   try {
     await work();
     const shown = await rowIds();
-    const withBtn = await page.$$eval('#view table.wl tbody tr.row', trs => trs.filter(t => t.querySelector('button.wk-rep')).length);
-    check('button', shown.includes(a1) && withBtn === shown.length, `${withBtn} of ${shown.length} rows have the button`);
+    // shown and whole on every row: never cut by its cell, its words never cut short
+    const whole = () => page.$$eval('#view table.wl tbody tr.row', trs => trs.map(t => {
+      const b = t.querySelector('button.wk-rep');
+      if (!b || getComputedStyle(b).display === 'none') return 'none';
+      const td = t.querySelector('td.what'), r = b.getBoundingClientRect();
+      return b.scrollWidth <= b.clientWidth + 1 && r.right <= td.getBoundingClientRect().right + 0.5 && r.width > 0 ? 'whole' : 'cut';
+    }));
+    const wide = await whole();
+    check('button', shown.includes(a1) && wide.length === shown.length && wide.every(x => x === 'whole'), JSON.stringify(wide));
     await shot('1-worklist');
 
     // "Something else" with no note: said, nothing sent
@@ -118,6 +128,17 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
     check('similar', only.length === 1 && only[0] === a2 && /Like items reported as already worked or paid/.test(chip), `${JSON.stringify(only)} ${chip}`);
     await shot('6-similar');
 
+    // the item's panel docked beside the list: the What column is narrow, so no row shows a cut button; the panel has it
+    await page.click(`tr.row[data-id="${a2}"] td.who`);
+    await page.waitForSelector('#drawer.open #repOpen');
+    await sleep(500);
+    const docked = await whole();
+    await shot('6b-docked');
+    await page.click('#drawer.open #repOpen');
+    await page.waitForSelector('#modal.open .rep-pick');
+    check('docked', docked.length > 0 && docked.every(x => x !== 'cut'), JSON.stringify(docked));
+    await page.click('#closeM');
+
     // a phone's width: the choice and the Results panel fit
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(base + '#worklist'); await page.reload(); await page.waitForSelector('#view table.wl tbody tr.row'); await sleep(300);
@@ -126,16 +147,26 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
       && [...document.querySelectorAll('#view tr.wk-hint td')].every(td => td.getBoundingClientRect().width >= 0.8 * document.querySelector('#view table.wl').getBoundingClientRect().width)
       && document.querySelectorAll('#view tr.wk-hint td').length > 0);
     await shot('7-phone-list');
-    await page.click(`tr.row[data-id="${a2}"] button.wk-rep`);
+    // the cards keep their two lines (the owner's review r-4): no card shows the button, and what happened is one line
+    const cards = await page.$$eval('#view table.wl tbody tr.row', trs => ({ buttons: trs.filter(t => { const b = t.querySelector('button.wk-rep');
+      return b && getComputedStyle(b).display !== 'none'; }).length,
+      what: Math.max(...trs.map(t => Math.round(t.querySelector('td.what').getBoundingClientRect().height))) }));
+    // the item's sheet has the button, and its choice fits
+    await page.click(`tr.row[data-id="${a2}"] td.who`);
+    await page.waitForSelector('#drawer.open #repOpen');
+    await page.click('#drawer.open #repOpen');
     await page.waitForSelector('#modal.open .rep-pick');
     const fitsChoice = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
     await shot('8-phone-choice');
     await page.click('#closeM');
+    await page.click('#drawer.open #closeD');
+    await page.waitForSelector('#drawer.open', { state: 'detached' }).catch(() => {});
     await page.goto(base + '#results'); await page.waitForSelector('#rs-mistakes table'); await sleep(300);
     const fitsPanel = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
     await page.$eval('#rs-mistakes', el => el.scrollIntoView());
     await shot('9-phone-results');
-    check('phone', fitsList && fitsChoice && fitsPanel, `list fits ${fitsList}, choice fits ${fitsChoice}, panel fits ${fitsPanel}`);
+    check('phone', fitsList && fitsChoice && fitsPanel && cards.buttons === 0 && cards.what <= 20,
+      `list fits ${fitsList}, choice fits ${fitsChoice}, panel fits ${fitsPanel}, cards ${JSON.stringify(cards)}`);
   } catch (e) {
     fails.push('error: ' + (e && e.message || String(e)));
   }

@@ -693,7 +693,8 @@ def test_one_definition_of_the_report_rules():
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 def test_the_pages_report_put_back_hint_and_patterns(world, tmp_path):
     """The button on each row, the choice, the item leaving the list, the hint, the panel's Put it back on the list, the
-    Results tab's Listed by mistake and its similar items' link, at a desk's width and a phone's (tests/report_page.js,
+    Results tab's Listed by mistake and its similar items' link, beside the docked panel (no row's button cut: the panel
+    has it), at a desk's width and a phone's (the cards keep two lines; the sheet has the button) (tests/report_page.js,
     Playwright through node, on a server over a copy of the invented world)."""
     import socket
     import subprocess
@@ -740,7 +741,7 @@ def test_the_pages_report_put_back_hint_and_patterns(world, tmp_path):
         srv.terminate()
         srv.wait(timeout=10)
     assert run.returncode == 0 and out.get("fails") == [], (out, run.stderr[-2000:])
-    assert set(out["checks"]) == {"button", "note", "choice", "hint", "drawer", "undo", "waiting", "panel", "similar", "phone"}
+    assert set(out["checks"]) == {"button", "note", "choice", "hint", "drawer", "undo", "waiting", "panel", "similar", "docked", "phone"}
 
 
 def test_a_waiting_report_is_no_work_in_remitwatch_and_no_loss_made_late(world, tmp_path):
@@ -836,3 +837,212 @@ def test_a_report_counts_in_the_practices_week_not_utcs(world, tmp_path, monkeyp
         assert [x[0] for x in mistakes.list_entries(c, f"mistake:week:{fig['weeks'][0]['week']}")] == [fid]
     finally:
         store.close()
+
+
+# ============================================================ the mend of guard-F (an independent check's findings)
+def _run_now(site, *, paid: int | None = None, today: str = "2026-06-05", run_id: str = "m8") -> None:
+    """The site's next run, as its host runs it: a server's cycle on its store; on Vercel the run folds the journal of
+    people's actions into the store image, analyses, saves the dashboard's copy and drops the entries it folded (the copy
+    every instance then loads). `paid`: the payer's later answer on claim 12 (May 20), in dollars (0: denied again)."""
+    store = Store(site.db)
+    try:
+        st = LocalState(str(site.tmp / "state")) if site.mode == "serverless" else None
+        if st is not None:
+            done, left, _wrote = cloud.apply_actions(store.conn, cloud.read_actions(st))
+            assert not left
+            store.conn.row_factory = None
+            st.delete_many(done)
+        if paid is not None:
+            adj = [("CO", "45", 150 - paid)] if paid else [("CO", "197", 150)]
+            _remit(store, trace=F.check_no(612), paid_on="2026-05-20", claims=[{"pcn": F.claim_id(12), "lines": [(S, "99213", 150, paid, adj)]}])
+            store.conn.execute("UPDATE lines SET allowed_cents=paid_cents WHERE paid_cents > 0 AND allowed_cents IS NULL")
+            store.conn.commit()
+        Detector(store, run_id=run_id, today=today).run()
+        store.conn.row_factory = None
+        if st is not None:
+            cloud.save_serving(st, store.conn)
+            cloud.SERVING_COPY.ensure(force=True)
+    finally:
+        store.close()
+
+
+def test_a_payment_that_closes_a_waiting_report_ends_it_and_nothing_puts_the_paid_item_back(site):
+    """The payer pays after "Already worked, waiting on the payer": the run closes the report's Sent as Paid on that
+    payment (detect.save), as it closes any person's Sent. The report is no longer in force from then on: the panel offers
+    no Put it back on the list, the API refuses one, and the Paid, the payer's $80.00 and the run's proof stand on both
+    hosts, run after run. The report still counts as listed by mistake: the person's word when they made it."""
+    fid = ids_of(site)["alike"][1]                          # claim 12
+    assert _report(site, fid, "worked_waiting", follow_up_on="2026-06-02", note="corrected claim sent in EMA").status_code == 200
+    rid = site.c.get(f"/api/findings/{fid}").json()["report"]["report_id"]
+    _run_now(site, paid=80)
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert (d["finding"]["status"], d["finding"]["recovered_cents"], d["finding"]["state_rule"]) == ("resolved", 8000, "auto_closed")
+    assert d["report"] is None and d["reportable"] is False
+    for body in ({"report_id": rid}, {}):
+        r = site.c.post(f"/api/findings/{fid}/report/undo", json=body, headers=as_person(OTHER))
+        assert r.status_code == 409 and r.json()["detail"] == "This item changed since your page loaded: it is now Paid. It was not changed.", r.text
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert (d["finding"]["status"], d["finding"]["recovered_cents"]) == ("resolved", 8000)
+    assert [e["to_status"] for e in d["events"] if e["kind"] == "manual"] == ["appealed"]      # the report's alone: no reopening
+    if site.mode == "serverless":
+        assert not [a for a in _journal(site) if a.get("kind") == "report_undo"]
+    _run_now(site, today="2026-06-06", run_id="m9")
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert (d["finding"]["status"], d["finding"]["recovered_cents"], d["finding"]["state_rule"]) == ("resolved", 8000, "auto_closed")
+    conn = _copy_or_store(site)
+    try:
+        assert not conn.execute("SELECT 1 FROM item_decisions WHERE finding_id=? AND kind='report_undone'", (fid,)).fetchone()
+        assert [r["finding_id"] for r in mistakes.counted(conn)] == [fid]
+    finally:
+        conn.close()
+
+
+def test_put_back_pressed_before_the_run_closed_the_item_as_paid_is_kept_out(kind, world, tmp_path):
+    """On Vercel a Put it back on the list pressed on a page drawn before the run closed the report's Sent as Paid is
+    folded in after that run: the run's Paid and the payer's money stand, the press is a line in the item's history (as a
+    status pressed on a page drawn before the run's change is: actions.NOT_APPLIED), and nothing is recorded as undone."""
+    store = store_of(kind, world, tmp_path)
+    try:
+        c = store.conn
+        wait = _fid(c, 12)
+        assert actions.apply(c, {"kind": "report", "finding_id": wait, "reason": "worked_waiting", "follow_up_on": "2026-06-02", "actor": STAFF,
+                                 "at": REPORT_AT, "seen": "open", "entry": "w1"})
+        c.commit()
+        _remit(store, trace=F.check_no(612), paid_on="2026-05-20", claims=[{"pcn": F.claim_id(12), "lines": [(S, "99213", 150, 80, [("CO", "45", 70)])]}])
+        c.execute("UPDATE lines SET allowed_cents=paid_cents WHERE paid_cents > 0 AND allowed_cents IS NULL")
+        c.commit()
+        Detector(store, run_id="m6", today="2026-06-05").run()
+        c.row_factory = None
+        assert (_row(c, wait)["status"], _row(c, wait)["recovered_cents"]) == ("resolved", 8000)
+        assert actions.apply(c, {"kind": "report_undo", "finding_id": wait, "report_id": "w1", "actor": OTHER,
+                                 "at": "2026-06-05T18:00:00+00:00", "entry": "u1"})
+        c.commit()
+        c.row_factory = None
+        w = _row(c, wait)
+        assert (w["status"], w["recovered_cents"], w["work_state"], w["state_rule"]) == ("resolved", 8000, "done", "auto_closed")
+        assert mistakes.in_force(c, [wait]) == {}                   # the run's Paid ended it: nothing to put back
+        last = c.execute("SELECT kind, actor, note FROM finding_events WHERE finding_id=? ORDER BY id DESC LIMIT 1", (wait,)).fetchone()
+        assert last[0] == actions.NOT_APPLIED and last[1] == OTHER and "before the run closed it as Paid: not applied" in last[2]
+        assert c.execute("SELECT undone_at, undone_by FROM item_reports WHERE report_id='w1'").fetchone() == (None, None)
+        assert not c.execute("SELECT 1 FROM item_decisions WHERE finding_id=? AND kind='report_undone'", (wait,)).fetchone()
+        # read again (the same journal entry): nothing more
+        assert actions.apply(c, {"kind": "report_undo", "finding_id": wait, "report_id": "w1", "actor": OTHER,
+                                 "at": "2026-06-05T18:00:00+00:00", "entry": "u1"})
+        c.row_factory = None
+        assert c.execute("SELECT COUNT(*) FROM finding_events WHERE finding_id=? AND kind=?", (wait, actions.NOT_APPLIED)).fetchone()[0] == 1
+        Detector(store, run_id="m7", today="2026-06-06").run()
+        c.row_factory = None
+        w = _row(c, wait)
+        assert (w["status"], w["recovered_cents"], w["state_rule"]) == ("resolved", 8000, "auto_closed")
+        # the run's Paid in the very second of the report (its moment is the run's start): still the run's, never the report's
+        c.execute("UPDATE item_reports SET reported_at=(SELECT status_changed_at FROM findings WHERE finding_id=?) WHERE report_id='w1'", (wait,))
+        c.commit()
+        assert mistakes.in_force(c, [wait]) == {}
+        assert c.execute(f"SELECT COUNT(*) FROM findings WHERE {mistakes.reported_sql()}").fetchone()[0] == 0
+        Detector(store, run_id="m10", today="2026-06-07").run()
+        c.row_factory = None
+        assert (_row(c, wait)["status"], _row(c, wait)["state_rule"]) == ("resolved", "auto_closed")
+    finally:
+        store.close()
+
+
+def test_a_report_is_never_sent_or_paid_on_today_the_progress_page_or_the_weekly_report(site):
+    """A report is no money and no work: Today's "Sent or paid this week" and the Progress page (Paid back, Being worked,
+    Paid back by month, the share paid back, by payer) leave it out, on both hosts; the Progress page counts it apart, as
+    Listed by mistake. A person's own Sent still counts, and a report put back is no change of the week either."""
+    from remitwatch import report
+    a1, a2, a3 = ids_of(site)["alike"]
+    done0 = site.c.get("/api/brief").json()["done"]
+    prog0 = site.c.get("/api/progress").json()
+    assert _report(site, a1, "paid", note="EMA shows the check").status_code == 200
+    assert _report(site, a2, "worked_waiting").status_code == 200
+    done = site.c.get("/api/brief").json()["done"]
+    assert (done["week_n"], done["week_cents"], done["today_n"]) == (done0["week_n"], done0["week_cents"], done0["today_n"])
+    prog = site.c.get("/api/progress").json()
+    pipe = {r["status"]: r for r in prog["pipeline"]}
+    pipe0 = {r["status"]: r for r in prog0["pipeline"]}
+    for st in ("resolved", "appealed"):
+        assert (pipe.get(st) or {}).get("n", 0) == (pipe0.get(st) or {}).get("n", 0), st
+    assert (pipe["reported"]["n"], pipe["reported"]["cents"], pipe["reported"]["recovered_cents"]) == (2, 16000, 0)
+    assert prog["recovered_by_month"] == prog0["recovered_by_month"]
+    for k in ("resolved_n", "working_n", "recovered_cents"):
+        assert sum(r[k] or 0 for r in prog["cohorts"]) == sum(r[k] or 0 for r in prog0["cohorts"]), k
+    assert sum(r["resolved_n"] or 0 for r in prog["family_trend"]) == sum(r["resolved_n"] or 0 for r in prog0["family_trend"])
+    # a person's own Sent counts as it always did: the report's exclusion is the report's alone
+    assert site.c.post(f"/api/findings/{a3}/status", json={"status": "appealed", "seen_status": "open"}, headers=XHR).status_code == 200
+    done = site.c.get("/api/brief").json()["done"]
+    assert (done["week_n"], done["week_cents"]) == (done0["week_n"] + 1, done0["week_cents"] + 8000)
+    assert {r["status"]: r for r in site.c.get("/api/progress").json()["pipeline"]}["appealed"]["n"] == (pipe0.get("appealed") or {}).get("n", 0) + 1
+    # put back: back on the list, and neither the report nor its undo is a change of the week
+    assert site.c.post(f"/api/findings/{a2}/report/undo", json={}, headers=XHR).status_code == 200
+    done = site.c.get("/api/brief").json()["done"]
+    assert (done["week_n"], done["week_cents"]) == (done0["week_n"] + 1, done0["week_cents"] + 8000)
+    pipe = {r["status"]: r for r in site.c.get("/api/progress").json()["pipeline"]}
+    assert (pipe["reported"]["n"], pipe["reported"]["cents"]) == (1, 8000)
+    if site.mode == "server":
+        # the weekly report's items by status: a report is listed by mistake, never Paid or Sent
+        store = Store(site.db)
+        try:
+            text = report.build_report(store)
+        finally:
+            store.close()
+        table = text.split("## Items by status", 1)[1].split("\n\n", 1)[0]
+        assert "| Listed by mistake | 1 | $80 |" in table, table
+        assert "| Paid |" not in table and "| Sent | 1 | $80 |" in table, table
+
+
+def _older_spot_answer(site, fid: str, reason: str = "already_paid") -> None:
+    """A spot check's disagree answer with no report of its own (given before the button existed, or on an item no longer
+    on a list when it was answered), kept where the host keeps spot checks: a server's store, or Vercel's state folder."""
+    pick = {"finding_id": fid, "stratum": "work_now", "picked_at": "2026-05-03T13:00:00+00:00", "state": "work_now", "signal": "DENIED_AUTH",
+            "payer_group": "Anthem / BCBS", "cents": 8000, "basis": "invented"}
+    ans = {"answer": "disagree", "reason": reason, "note": None, "who": STAFF, "answered_at": "2026-05-03T15:00:00+00:00"}
+    if site.mode == "server":
+        conn = sqlite3.connect(site.db)
+        try:
+            results.ensure_schema(conn)
+            results._upsert_spot(conn, "2026-05-03", pick, ans)
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        st = LocalState(str(site.tmp / "state"))
+        st.put("results/spot_checks_2026.json", json.dumps({"days": {"2026-05-03": {"picks": [pick], "answers": {fid: ans}}}}).encode())
+
+
+def test_a_spot_check_answer_that_reported_nothing_gives_the_hint_on_both_hosts(site):
+    """Counted as listed by mistake on both hosts, so the items like it still listed carry the hint on both: a server's
+    spot checks are in its store, Vercel's in the state folder (never in the dashboard's copy), and the lists read them
+    where the host keeps them, as the Results tab does."""
+    a1, a2, a3 = ids_of(site)["alike"]
+    _older_spot_answer(site, a1)
+    fig = site.c.get("/api/results/mistakes").json()
+    assert fig["n"] == 1 and fig["patterns"][0]["similar"]["n"] == 3
+    rows = {i["finding_id"]: i for i in _items(site, category=CATS, live=1, state="todo")}
+    want = "A person said a similar item was already worked or paid on May 3, 2026 (already paid). Check EMA first."
+    for fid in (a2, a3):
+        assert (rows[fid].get("similar_report") or {}).get("text") == want, (site.mode, fid)
+        assert site.c.get(f"/api/findings/{fid}").json()["finding"]["similar_report"]["text"] == want
+    assert "similar_report" not in rows[a1]                 # its own answer is no hint on itself
+    assert not [k for k, v in ids_of(site).items() if k != "alike" and "similar_report" in rows.get(v, {})]
+
+
+def test_an_answer_on_an_item_no_longer_listed_gives_the_hint_at_once_on_both_hosts(site, monkeypatch):
+    """Picked from Work now in the morning, let go before the checker answered: the answer reports nothing (the item is
+    on no list), is counted as listed by mistake, and the items like it carry the hint at once, on both hosts (on Vercel
+    the instance that kept the answer reads it again at once; the others within the journal's few seconds)."""
+    a1, a2, a3 = ids_of(site)["alike"]
+    pick = {"finding_id": a1, "state": "work_now", "signal": "DENIED_AUTH", "payer_group": "Anthem / BCBS", "cents": 8000, "basis": "invented"}
+    monkeypatch.setattr(results, "pick_spot_checks", lambda conn, day, salt, recent: [dict(pick, stratum="work_now", picked_at="2026-05-03T13:00:00+00:00")])
+    got = site.c.get("/api/results/spot").json()
+    assert [p["finding_id"] for p in got["items"]] == [a1]
+    rows = {i["finding_id"]: i for i in _items(site, category=CATS, live=1, state="todo")}
+    assert "similar_report" not in rows[a2]
+    assert site.c.post(f"/api/findings/{a1}/status", json={"status": "dismissed", "seen_status": "open", "notes": "settled at the front desk"},
+                       headers=XHR).status_code == 200
+    r = site.c.post("/api/results/spot", json={"day": got["day"], "finding_id": a1, "answer": "disagree", "reason": "already_paid"},
+                    headers=as_person(OTHER))
+    assert r.status_code == 200 and r.json()["reported"] is False, r.text
+    rows = {i["finding_id"]: i for i in _items(site, category=CATS, live=1, state="todo")}
+    for fid in (a2, a3):
+        assert (rows[fid].get("similar_report") or {}).get("reason") == "paid", (site.mode, fid)
