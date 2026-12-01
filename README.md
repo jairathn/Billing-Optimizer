@@ -140,6 +140,7 @@ remitwatch/
   rarely_paid.py  codes a payer almost never pays: why this payer does not pay this code (the run's evidence from the store, and the payer's published rule researched by hand in data/payer_code_rules.json, public facts only) and what the note or the claim must show
   routes.py       how each item's request reaches its payer, easiest accepted way first (payer_routes.json: the researched table of each payer's portal, fax, mail and phone routes per request type, with sources, checked 2026-11-28): the drawer's route card, its fields filled from the store and the PRACTICE_ settings, never invented
   insights.py     what Today and Bigger wins say: kinds of work, the plan, the data checks (the TriZetto feed's among them)
+  mistakes.py     "Already worked or paid?": a person's report that an item was listed by mistake (item_reports), its state rule, its undo, the Results tab's Listed by mistake with its patterns and similar items, the hint on items like it, the weekly line and the bundle's counts
   results.py      the Results tab's figures, by fixed rules and each with the exact items behind it: money recovered through RemitWatch (paid after someone worked the item in RemitWatch; money that came back with no work there is shown apart and never counted as RemitWatch's), lift against similar unworked items, ROI, work done, spot checks, and the scoreboard's weeks since Jan 1, 2026 (items worked, money back, lost to deadlines, given up)
   ratebook.py     the Rates tab's rate book: allowed and collected per unit by code, payer and plan, the gap's reason, every line reconciled
   activity.py     what each clinician did: who rendered each visit, patients per clinic day, panels, levels, allowed per patient
@@ -182,6 +183,26 @@ docs/             operations, the server runbook, AWS and Vercel setup, the TriZ
 deploy/           container entrypoint, Caddyfile, cron example (only for a host that does not keep the dashboard running), the AWS template and settings script, auto-deploy (script, installer, systemd timer)
 tests/            synthetic-fixture tests (no patient data); stand-ins: fakes.py (Dropbox), fake_sftp.py (TriZetto), fake_fax.py (SRFax), fake_modmed.py (ModMed's sign-in and FHIR API)
 ```
+
+## Already worked or paid?
+
+Every item on a list has the button "Already worked or paid?", on its row in Work and in its panel. One click on a
+choice says why it should not be there: already worked with nothing more to do; already worked and waiting on the payer
+(with a follow-up day, 30 days unless you pick another); already paid (by this payer, another payer or the patient);
+paid right, nothing is owed; the patient's to pay (billed to the patient); not owed for another reason; or something
+else (say what in the note). A note is optional for the others. The item leaves everyone's list at once, as your
+decision, under your name: Paid with $0.00 recovered, or Sent for "waiting on the payer". No later run overwrites it. A
+waiting item comes back to Work now on its follow-up day unless the payer has answered since; a payment from the payer
+after it closes it as Paid, as for any item a person marked Sent. "Put it back on the list" in the item's panel undoes
+it, and both stay in the item's history.
+
+A report is never money recovered, written off, lost or given up: the Results tab counts it apart under "Listed by
+mistake", by reason, week by week and by pattern, with the items like it still on Work now. An item like one a person
+reported (the same reason, payer group, code and group of the payer's reason) carries a hint under its row and in its
+panel: "A person said a similar item was already worked or paid on (day) (what they said). Check EMA first." The hint
+changes no state, rank or amount. A spot check answered "already worked" or "already paid" reports its item the same way.
+The note stays in the store with the item's history: never in a log, a run manifest, the weekly email or a diagnostic
+bundle.
 
 ## Who is working
 

@@ -230,6 +230,28 @@ changes.
 
 When a payer is known never to pay something (a visit with modifier 57 at some payers), open one such item and click "Hide ... for (payer)", or pick the reason and the payer on a list and click "Hide ... for (payer)". Its open items go to Let go with the note typed, and so do new ones after each analysis. An item someone has started, sent or reopened stays as they left it. "Hidden" beside the list's count lists the rules, each with the number of items the rule itself let go (what "Show again" brings back; items a person let go by hand are not counted). "Show again" brings back what a rule hid. A rule removed this way is kept, with the day it was removed, so applying the journal again later changes nothing. Claims the payer never answered, and claims rejected before reaching it, are never hidden this way (`actions.NEVER_HIDDEN`).
 
+### Listed by mistake: turning a pattern into a rule
+
+When a biller opens an item that was already worked or paid, they press "Already worked or paid?" on its row or in its
+panel and pick what happened. It leaves everyone's list at once as their decision, and "Put it back on the list" in the
+item's panel undoes it. A spot check answered "already worked" or "already paid" does the same.
+
+The owner reads the reports on the Results tab, in the panel "Listed by mistake":
+
+1. The totals by reason and week by week say how often the list is wrong, and why. Every number opens the items behind it.
+2. "By pattern: what to turn into a rule next" groups the reports by the reason RemitWatch listed them, the payer group,
+   the code, the group of the payer's reason (CO, PR, OA) and what the person said. The rows with the most reports and
+   dollars come first. "The rule that listed them" names the detection rule and its version.
+3. "N similar items still listed" opens the Worklist with exactly the items of that pattern still on Work now. Each of
+   them carries the hint "Check EMA first" until someone looks.
+
+To turn a pattern into a rule: open two or three of its reports and their items, and find in EMA or on the remittance
+what showed the work or the payment (a note on the A/R, a posting, a second payer's answer, a corrected claim sent). Write
+down that fact and where it is found, and hand it to whoever changes the rules, with the finding ids from the lists. A
+rule is changed in the code with a test (CLAUDE.md, "Working on a problem"); the people's reports are never turned into a
+rule by themselves. When the new rule is out, the pattern's similar items leave Work now at the next analysis, and new
+reports of that pattern stop. A report is never counted as money recovered, written off, lost or given up.
+
 ### Skin substitutes (the label, and the owner's policy)
 
 Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: first on the Work row's

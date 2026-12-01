@@ -223,6 +223,18 @@ closed (the first loss keeps its week); while it is listed again, 'at risk in th
 still inside their windows. A person's Started or Sent keeps it listed. The self-check past_window names one still Work
 now past its last window.
 
+**Reports of "listed by mistake" pile up.** The billers press "Already worked or paid?" on many items: the rules list
+work that was already done. Where to look: the Results tab's "Listed by mistake" panel (by reason, week by week and by
+pattern, each with the rule that listed the items), and `listed_by_mistake.json` in the diagnostic bundle (the same
+counts by pattern, with finding ids; never a note or a person). A pattern with many reports and many similar items still
+listed is the next rule to fix: reproduce one of its items on a copy, find the fact that shows the work (an A/R note, a
+posting, a second payer's answer) and write the failing test. A sudden jump in one week, all one pattern, usually means a
+feed stopped (EMA's reports, the 835s) or a rule changed with the last release: compare the rule version in the panel with
+the release. Each report is in the store's `item_reports`, the item's history and the decision log (`item_decisions`,
+kind `reported` or `report_undone`). An item that comes back on its follow-up day is a waiting report whose payer has not
+answered; a report a person's later status ended shows `ended_how` 'changed'. A report pressed on a page drawn before the
+run closed the item by itself is kept out (`ended_how` 'kept_out') and the item keeps the run's decision.
+
 **A feed is stale.** STALE_FEED (no new 835 file for more than ten days) and EMA_STALE (a report more than eight days old)
 alerts, and the pages say in dollars what cannot be checked. To do: the weekly EMA routine (docs/OPERATIONS.md), the
 TriZetto download, the Dropbox folder.
