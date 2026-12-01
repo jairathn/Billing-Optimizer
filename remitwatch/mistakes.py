@@ -524,10 +524,10 @@ def counted(conn: sqlite3.Connection, spot_rows: Iterable[dict] | None = None) -
 
 
 def _week(iso: Any) -> str | None:
-    """The week of a report on the practice's calendar (a report pressed at 9 PM on a Sunday where the practice is belongs
-    to that week, whatever day it is in UTC), as results.week_of names weeks."""
+    """The week of a report, as results.week_of names weeks: it dates a moment on the practice's calendar (a report
+    pressed at 9 PM on a Sunday where the practice is belongs to that week, whatever day it is in UTC)."""
     from .results import week_of
-    return week_of(practice_day(iso) or None)
+    return week_of(iso)
 
 
 def _group(r: dict) -> list[str]:
