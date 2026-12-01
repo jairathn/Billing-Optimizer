@@ -377,6 +377,14 @@ def build_bundle(*, conn: sqlite3.Connection | None = None, db_path: str | None 
                 parts[f"examples/{re.sub(r'[^a-z0-9_]+', '_', name.lower())[:60]}.json"] = {"check": runlog.scrub(name, "rule"),
                                                                                          "items": _examples(conn, ids)}
             parts["store.json"] = runlog.scrub(store_layout(conn), cap=None)
+            try:
+                # people's reports that an item was listed by mistake (remitwatch.mistakes), by pattern: signal, payer group,
+                # code, CARC group, reason, counts, dollars and finding ids; never a note, a person or one item's day
+                from . import mistakes
+                parts["listed_by_mistake.json"] = runlog.coarse_dates(runlog.scrub(mistakes.bundle_counts(conn), cap=None))
+            except Exception as exc:        # noqa: BLE001  (the part is named in the bundle with its error)
+                runlog.caught(exc, "diagnose:listed_by_mistake", level="warning")
+                parts["listed_by_mistake.json"] = {"error": runlog.error_info(exc)}
             for name, fn in PARTS.items():
                 try:
                     parts[f"{re.sub(r'[^a-z0-9_]+', '_', name.lower())}.json"] = runlog.coarse_dates(runlog.scrub(fn(conn), cap=None))

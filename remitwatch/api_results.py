@@ -6,6 +6,8 @@ The Results tab: what RemitWatch brings back (remitwatch.results does the work; 
                                           checks with the agreement rates, the owner's minutes and costs
     GET  /api/results/scoreboard          Today's money row: recovered, lost to deadlines, at risk in 14 days, given up
                                           without a decision, week by week (unit C2 shows it)
+    GET  /api/results/mistakes            "Listed by mistake": people's reports that an item was already worked or paid,
+                                          by reason, week by week and by pattern, with the items like each still on Work now
     GET  /api/results/list?key=&page=&per=    the exact items behind one figure (its count is the list's length)
     GET  /api/results/list.csv?key=       the same list as CSV (no patient details; the claim id only with names on)
     GET  /api/results/settings            the owner's minutes and costs, with every earlier version
@@ -39,6 +41,11 @@ _COMPUTE = threading.Lock()
 def _api():
     from . import api
     return api
+
+
+def _mistakes():
+    from . import mistakes
+    return mistakes
 
 
 def _user(request: Request, credentials: Optional[HTTPBasicCredentials] = Depends(_security)) -> str:
@@ -214,13 +221,42 @@ GONE = ("That list is not in the figures any more: the figures were worked out a
         "that came or was taken back since moves items between lists). Reload the page to see the figures as they are now.")
 
 
+def _spots_for(key: str) -> list[dict] | None:
+    """The spot checks "Listed by mistake"'s lists read on a serverless page (the state folder keeps them; a server's and a
+    run's are the store's own, read by remitwatch.mistakes itself): None for any other list."""
+    st = _state() if key.startswith("mistake:") else None
+    return results.spot_rows_all(None, st, _today()) if st is not None else None
+
+
+@router.get("/api/results/mistakes")
+def results_mistakes(_: str = Depends(_user)):
+    """"Listed by mistake" (remitwatch.mistakes.figures): the items people reported as already worked or paid, and the spot
+    checks that said so, by reason, week by week and by pattern (signal, payer group, code, CARC group, reason), each
+    number with the key of the list behind it (/api/results/list); each pattern with the items like it still on Work now
+    ('similar': counted through the Worklist's own filter, api.similar_listed, the list its link opens). Counted on the
+    reports at the moment of asking, on both hosts: no patient, claim or note in it."""
+    from . import mistakes
+    st = _state()
+    api = _api()
+    conn = api.db()
+    try:
+        t = _today()
+        fig = mistakes.figures(conn, t, results.spot_rows_all(None, st, t) if st is not None else None)
+    finally:
+        conn.close()
+    for p in fig["patterns"]:
+        p["similar"] = api.similar_listed(p["pattern"])
+    return JSONResponse(fig, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/results/list")
 def results_list(key: str = Query(..., max_length=200), page: int = Query(0, ge=0, le=100000), per: int = Query(50, ge=1, le=500),
                  _: str = Depends(_user)):
+    spots = _spots_for(key)
     conn = _api().db()
     try:
         try:
-            out = results.list_rows(conn, key, today=_today(), page=page, per=per, show_phi=bool(_api().SHOW_PHI))
+            out = results.list_rows(conn, key, today=_today(), page=page, per=per, show_phi=bool(_api().SHOW_PHI), spot_rows=spots)
         except KeyError:
             raise HTTPException(404, GONE)
         _api()._label_skin(out.get("items") or [])      # the Skin substitute label on each item, as on every list (review r-5)
@@ -231,10 +267,11 @@ def results_list(key: str = Query(..., max_length=200), page: int = Query(0, ge=
 
 @router.get("/api/results/list.csv")
 def results_list_csv(key: str = Query(..., max_length=200), _: str = Depends(_user)):
+    spots = _spots_for(key)
     conn = _api().db()
     try:
         try:
-            text = results.list_csv(conn, key, today=_today(), show_phi=bool(_api().SHOW_PHI))
+            text = results.list_csv(conn, key, today=_today(), show_phi=bool(_api().SHOW_PHI), spot_rows=spots)
         except KeyError:
             raise HTTPException(404, GONE)
     finally:
@@ -319,6 +356,15 @@ def results_spot_answer(body: dict = Body(default={}), user: str = Depends(_user
                 out = results.record_spot_check_state(st, day, fid, body.get("answer"), body.get("reason"), body.get("note"), who)
             else:
                 out = results.record_spot_check(conn, day, fid, body.get("answer"), body.get("reason"), body.get("note"), who)
+            # a "disagree" that says the item was already worked or paid (remitwatch.mistakes.SPOT_REASONS) reports it as
+            # listed by mistake while it is still on a list, as the button does, under the checker's name: it leaves the
+            # lists at once as their decision. The answer is kept whatever comes of that, and counted either way
+            if out.get("ok") and body.get("answer") == "disagree" and body.get("reason") in _mistakes().SPOT_REASONS:
+                from .actions import person_name
+                why = _api()._report_from_spot(fid, body.get("reason"), body.get("note"), person_name(who) or _api().acting(request, user), day)
+                out["reported"] = why is None
+                if why:
+                    out["report_note"] = why
             # the agreement rates as they are now, so the page redraws them in place (it never reloads for an answer)
             files = results.StateFiles(st, day) if st is not None else None
             out["summary"] = results.spot_summary(results.spot_rows_all(conn if st is None else None, st, day, files=files))

@@ -158,7 +158,8 @@ def test_each_choice_takes_the_item_off_work_now_at_once_as_a_persons_decision(s
     assert fid not in _todo(site)
     want = "waiting" if reason == mistakes.WAITING else "done"
     row = next(i for i in _items(site, category=CATS, live=1, state=want) if i["finding_id"] == fid)
-    assert row["work_state"] == want and row["status"] == "resolved"
+    # every choice that says nothing more is to be done is Paid with $0.00 recovered; waiting on the payer is Sent
+    assert row["work_state"] == want and row["status"] == mistakes.status_of(reason) == ("appealed" if reason == mistakes.WAITING else "resolved")
     if reason == mistakes.WAITING:
         assert row["follow_up_on"] == (dt.date.fromisoformat(TODAY) + dt.timedelta(days=30)).isoformat()      # 30 days unless picked
     assert row["state_basis"].startswith(f"Listed by mistake: {STAFF} said on ")
@@ -167,11 +168,12 @@ def test_each_choice_takes_the_item_off_work_now_at_once_as_a_persons_decision(s
     d = site.c.get(f"/api/findings/{fid}").json()
     assert d["report"]["reason"] == reason and d["report"]["who"] == STAFF and d["report"]["note"] == note and d["reportable"] is False
     e = next(x for x in d["events"] if x["kind"] == "manual")
-    assert (e["actor"], e["to_status"], e["by"]) == (STAFF, "resolved", STAFF)
+    assert (e["actor"], e["to_status"], e["by"]) == (STAFF, mistakes.status_of(reason), STAFF)
     assert e["note"].startswith(f"Listed by mistake: {mistakes.REASONS[reason]}") and note in e["note"]
     if reason == "patient":
         assert "billed to the patient" in e["note"]
-    assert d["finding"]["recovered_cents"] == 0          # nothing recovered: a report is never a Paid with money
+    # nothing recovered: a report is never a Paid with money (a Sent has no recovery at all)
+    assert d["finding"]["recovered_cents"] == (None if reason == mistakes.WAITING else 0)
     # the decision log has the person's decision with its reason (the drawer's "Why did this change?")
     conn = _copy_or_store(site)
     try:
@@ -392,13 +394,13 @@ def test_a_later_run_keeps_the_persons_decision_and_a_waiting_report_returns_wit
         c.row_factory = None
         d, w = _row(c, done), _row(c, wait)
         assert (d["status"], d["work_state"], d["state_rule"], d["recovered_cents"]) == ("resolved", "done", "person_reported", 0)
-        assert (w["status"], w["work_state"], w["follow_up_on"], w["state_rule"]) == ("resolved", "waiting", "2026-06-02", "person_reported_waiting")
+        assert (w["status"], w["work_state"], w["follow_up_on"], w["state_rule"]) == ("appealed", "waiting", "2026-06-02", "person_reported_waiting")
         assert "corrected claim" not in (w["state_basis"] or "")
         # the follow-up day comes with no answer from the payer: back on Work now, as a follow-up
         Detector(store, run_id="m3", today="2026-06-02").run()
         c.row_factory = None
         w = _row(c, wait)
-        assert (w["status"], w["work_state"], w["state_rule"], w["follow_up_on"]) == ("resolved", "work_now", "person_reported_follow_up", "2026-06-02")
+        assert (w["status"], w["work_state"], w["state_rule"], w["follow_up_on"]) == ("appealed", "work_now", "person_reported_follow_up", "2026-06-02")
         assert w["state_basis"].endswith("no answer from the payer by Jun 2, 2026: follow up")
         assert _row(c, done)["work_state"] == "done"            # the person's decision stands, run after run
         # the person's decision is never an automatic change in the decision log, and no run wrote its status
@@ -425,9 +427,16 @@ def test_a_waiting_report_stays_away_when_a_payer_answer_dated_after_it_comes(ki
         Detector(store, run_id="m4", today="2026-06-05").run()
         c.row_factory = None
         w = _row(c, wait)
-        # past the follow-up day, and it stays off the lists: the payer answered the work
-        assert (w["status"], w["work_state"], w["state_rule"]) == ("resolved", "done", "person_reported_answered"), w
-        assert "the payer answered on May 20, 2026" in w["state_basis"]
+        # past the follow-up day, and it stays off the lists: the payer answered the work. A payment closes the report's
+        # Sent as Paid, as it closes any person's Sent (detect.save): that money is the payer's, counted after the flag
+        if paid:
+            assert (w["status"], w["work_state"], w["state_rule"]) == ("resolved", "done", "auto_closed"), w
+            assert w["recovered_cents"] == 8000
+        else:
+            assert (w["status"], w["work_state"], w["state_rule"]) == ("appealed", "done", "person_reported_answered"), w
+            assert "the payer answered on May 20, 2026 (answered CO-197)" in w["state_basis"]
+        # either way it is still counted as listed by mistake: the person's word when they made it
+        assert [r["finding_id"] for r in mistakes.counted(c)] == [wait]
         if not paid:
             # the new denial is listed as an item of its own: nothing it says is lost
             new = c.execute("""SELECT work_state FROM findings WHERE patient_control_number=? AND finding_id <> ? AND COALESCE(stale,0)=0
@@ -467,6 +476,7 @@ def test_a_report_is_counted_apart_never_recovered_written_off_lost_or_given_up(
         c.commit()
         live = results.live_figures(c, "2026-05-10")
         assert live["given_up"]["n"] == 2
+        results.refresh(c, today="2026-05-03", force=True)          # the run of the day: the items were on Work now
         assert actions.apply(c, {"kind": "report", "finding_id": a1, "reason": "paid", "actor": STAFF, "at": REPORT_AT, "seen": "open"})
         assert actions.apply(c, {"kind": "report", "finding_id": other_payer, "reason": "worked_done", "actor": STAFF, "at": REPORT_AT,
                                  "seen": "open"})

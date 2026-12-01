@@ -1528,7 +1528,8 @@ ROW_COLS = ("finding_id", "signal", "category", "status", "work_state", "follow_
             "transaction_key", "payment_date", "stale", "evidence", "hint", "appeal_deadline", "recovered_cents", "ema_link",
             "first_seen", "original_procedure_code", "paid_cents",     # the code billed and what was paid, as
                                                                         # detect.fold_payer_policy read them (_owner_accepted)
-            "run_id")                                                   # the run that last wrote it (RELEASE_ACCEPTANCES)
+            "run_id",                                                   # the run that last wrote it (RELEASE_ACCEPTANCES)
+            "state_rule")                                               # a person's report waits apart (_update_track)
 
 
 def begin_detection(conn: sqlite3.Connection, *, run_id: str | None = None, today: Any = None) -> dict:
@@ -2642,8 +2643,10 @@ def _update_track(conn: sqlite3.Connection, before: dict[str, dict], after: dict
         ws_a = a.get("work_state")
         closed_a = a.get("status") == "resolved" and a.get("auto_note")
         closed_b = b is not None and b.get("status") == "resolved" and b.get("auto_note")
-        # waits
-        if ws_a == "waiting" and fid not in open_waits:
+        # waits. A person's report "Already worked, waiting on the payer" (remitwatch.mistakes) is their wait, never
+        # RemitWatch's: it is counted apart as listed by mistake (track_record), so its answer is never read as a wait paid
+        reported = str(a.get("state_rule") or "").startswith("person_reported")
+        if ws_a == "waiting" and fid not in open_waits and not reported:
             conn.execute("INSERT OR IGNORE INTO selfcheck_track (finding_id, kind, started, payer_group, cents, run_id) VALUES (?,?,?,?,?,?)",
                          (fid, "waiting", today, a.get("payer_group"), a.get("shortfall_cents"), run_id))
             n["wait_started"] += 1
@@ -2730,6 +2733,14 @@ def track_record(conn: sqlite3.Connection, *, today: Any = None, save: bool = Tr
            "waits": dict(waits), "waiting_now": open_waits, "answer_days": answer,
            "let_go_paid": {"n": let_go[0], "cents": let_go[1]},
            "weeks": [weeks[k] for k in sorted(weeks)][-12:]}
+    try:
+        # items a person said were listed by mistake (remitwatch.mistakes): counted apart from RemitWatch's own waits and
+        # closures, by reason and week by week, never as a wait that ended or a closure
+        from . import mistakes
+        out["listed_by_mistake"] = mistakes.summary(conn, t)
+    except Exception as exc:        # noqa: BLE001  (the record stands without it; the Results tab counts the reports itself)
+        from . import runlog
+        runlog.caught(exc, "selfcheck:listed_by_mistake", level="warning")
     if save:
         meta_set(conn, K_TRACK, out)
         meta_set(conn, K_ANSWER, {g: v for g, v in answer.items() if v["n"] >= 20})

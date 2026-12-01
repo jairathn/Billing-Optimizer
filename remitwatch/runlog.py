@@ -544,7 +544,7 @@ for _k in ("ts", "at", "started", "finished", "started_at", "finished_at", "firs
     KEY_SHAPES[_k] = _TS
 for _k in ("run_id", "previous_run", "killed_run"):
     KEY_SHAPES[_k] = re.compile(_RUN_ID)
-for _k in ("finding_id", "item", "fid", "alert_id", "upload_id", "carrier", "folded_into", "old_id", "new_id"):
+for _k in ("finding_id", "item", "fid", "alert_id", "upload_id", "carrier", "folded_into", "old_id", "new_id", "finding_ids"):
     KEY_SHAPES[_k] = _FID
 for _k in ("line_key", "claim_key", "transaction_key"):
     KEY_SHAPES[_k] = re.compile(_KEY)

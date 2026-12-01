@@ -3513,8 +3513,9 @@ def _decide(fx: dict, today: str) -> dict:
     when = (last_manual or {}).get("at") or f.get("status_changed_at")
     conflict = f" {proof['text']}: mark it Paid." if proof and proof.get("rule") not in ("moved_to_patient_open",) else ""
     rep = fx["rw"].get("report")
-    if rep and st == "resolved" and not f.get("auto_note"):
-        # a person's report that it was listed by mistake ("Already worked or paid?"): their decision, as a Paid is
+    if rep and st in ("resolved", "appealed") and not f.get("auto_note"):
+        # a person's report that it was listed by mistake ("Already worked or paid?"): their decision, as a Paid or a Sent
+        # is (the report set one of the two; a payment the run closed it on since is the run's Paid, decided below)
         return _reported(res, fx, rep, today, put, past_all, expired)
     if st == "resolved":
         res["person"] = not f.get("auto_note")
@@ -3921,12 +3922,12 @@ def _reported(res: dict, fx: dict, rep: dict, today: str, put, past_all: bool, e
     row = {"source": "remitwatch", "kind": "status", "date": rday, "text": base}
     if reason != m.WAITING:
         return put("done", m.RULE_DONE, base, [row])
-    answers = _payer_answers_after(fx, rday)
+    # a reversal alone is the payer taking its answer back, not an answer to the work: the follow-up day still decides
+    answers = [a for a in _payer_answers_after(fx, rday) if a.get("status") != "22"]
     if answers:
         a = answers[-1]
         res["answered"] = a
-        what = (f"paid {usd(a['paid'])}" if (a["paid"] or 0) > 0 else
-                ("reversed its answer" if a.get("status") == "22" else ("answered " + (", ".join(a["codes"]) if a["codes"] else "with $0.00"))))
+        what = f"paid {usd(a['paid'])}" if (a["paid"] or 0) > 0 else "answered " + (", ".join(a["codes"]) if a["codes"] else "with $0.00")
         text = f"{base}; the payer answered on {day(a['date'])} ({what})"
         return put("done", m.RULE_ANSWERED, text, [row, {"source": a["source"], "kind": "answer", "date": a["date"],
                                                           "text": f"answer of {day(a['date'])}: {what}"}])

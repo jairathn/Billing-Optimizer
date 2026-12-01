@@ -2237,6 +2237,23 @@ REPORT_NOT_LISTED = "Only an item on a list can be reported as already worked or
 REPORT_NOTHING = "Nothing to put back: this item has no report in force. Reload the page to see it as it is now."
 
 
+def _listed_now(conn: sqlite3.Connection, finding_id: str) -> bool:
+    """Whether the item is on a list as every list reads it now (_state_expr: Work now, Waiting or Can't be checked, and
+    not stale): only such an item can be reported as listed by mistake (remitwatch.mistakes.LISTED)."""
+    from . import mistakes
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    got = conn.execute(f"SELECT {_state_expr(cols)}, COALESCE(stale, 0) FROM findings WHERE finding_id=?", (finding_id,)).fetchone()
+    return bool(got) and not got[1] and got[0] in mistakes.LISTED
+
+
+def similar_listed(pattern: Any) -> dict:
+    """Items and dollars of one pattern still on Work now (remitwatch.mistakes: the same signal, payer group, procedure
+    code and CARC group), counted through the Worklist's own filter: the four claim pages, live, Work now and the
+    follow-ups due, the pattern. The count is the list a click on it opens (desk.js, the Worklist with its pattern)."""
+    return _bucket(CLAIM_CATEGORIES, None, None, None, 0, None, None, None, None, None, "todo",
+                   pattern=pattern if isinstance(pattern, str) else json.dumps(pattern))
+
+
 def _report_fields(body: dict) -> tuple[str, str, str | None, str | None]:
     """The choice, the note, the follow-up day (a waiting report's: the day sent, else 30 days from today) and the status
     the person's page showed, each checked for what it must be."""
@@ -2288,6 +2305,10 @@ def _person_report(finding_id: str, reason: str, note: str, follow: str | None, 
         if finding_id in _sending_now(conn, [finding_id]):
             raise Refused(409, "in_flight", IN_FLIGHT)
         if (seen if seen is not None else now["status"]) not in mistakes.REPORTABLE:
+            raise Refused(400, "not_listed", REPORT_NOT_LISTED)
+        if (seen is None or seen == now["status"]) and not _listed_now(conn, finding_id):
+            # on no list as every list reads it now (done or expired by the rules, can't be reported): only a person's
+            # change since the page was drawn (another report, a status) is no refusal, as the later decision wins
             raise Refused(400, "not_listed", REPORT_NOT_LISTED)
         if (seen is not None and seen != now["status"] or seen is None) and now["by_run"]:
             raise Refused(409, "changed", f"This item changed since your page loaded: it is now "
@@ -2393,8 +2414,7 @@ def _report_from_spot(finding_id: str, spot_reason: str, note: str | None, actor
     conn = db()
     try:
         now = _status_now(conn, [finding_id]).get(finding_id)
-        listed = now is not None and now["status"] in mistakes.REPORTABLE and not now["by_run"] and not \
-            conn.execute("SELECT 1 FROM findings WHERE finding_id=? AND COALESCE(stale,0)=1", (finding_id,)).fetchone()
+        listed = now is not None and now["status"] in mistakes.REPORTABLE and not now["by_run"] and _listed_now(conn, finding_id)
     finally:
         conn.close()
     if not listed:

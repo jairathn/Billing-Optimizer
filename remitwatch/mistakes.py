@@ -8,17 +8,19 @@ patterns report that shows what to encode next.
 
 A report. The button "Already worked or paid?" on an item's Work now row and in its panel opens a short choice (REASONS):
     worked_done     Already worked, nothing more to do         done
-    worked_waiting  Already worked, waiting on the payer        waiting until the follow-up day (FOLLOW_UP_DAYS unless the
-                                                                person picks another); back on Work now that day unless a
-                                                                payer answer dated after the report has come (then done)
+    worked_waiting  Already worked, waiting on the payer        Sent, waiting until the follow-up day (FOLLOW_UP_DAYS unless
+                                                                the person picks another); back on Work now that day unless
+                                                                a payer answer dated after the report has come (then done)
     paid            Already paid (this payer, another, the patient)  done
     paid_right      Paid right, nothing is owed                done
     patient         The patient's to pay: billed to the patient  done (the patient's side is a list of its own)
     not_owed        Not owed for another reason                 done
     other           Something else: a short note says what      done
 with an optional note on any choice. It is a person's decision and goes through the machinery every person's status goes
-through (actions.apply_status: Paid with $0.00 recovered, a 'manual' line in the item's history, so actions.LAST_DECISION
-and detect.save keep it; and a row of the decision log, item_decisions, with the reason), so no later run overwrites it.
+through (actions.apply_status: Paid with $0.00 recovered, or Sent for the waiting choice (STATUS_OF); a 'manual' line in the
+item's history, so actions.LAST_DECISION and detect.save keep it; and a row of the decision log, item_decisions, with the
+reason), so no later run overwrites it. A payment the payer makes after a waiting report closes its Sent as Paid, as any
+payment after a person's Sent does (detect.save), and that money is counted as money after the flag, never as a report.
 The item's state is decided by remitwatch.states like any other (its rule for a report: RULES), and the report writes the
 state it gives at once, so every list and count shows it before the next run. "Put it back on the list" undoes it: the item
 gets back the status and the state it had, and the undo is recorded too. A person's later status (a Started, another
@@ -75,6 +77,13 @@ REPORT_NOTE = "Listed by mistake"
 UNDO_NOTE = "Put back on the list"
 # the statuses of an item on a list: a report is taken only where the person's page showed one of these
 REPORTABLE = ("open", "in_progress", "appealed")
+# the states of an item on a list (Work now, Waiting, Can't be checked): only such an item can be reported (api)
+LISTED = ("work_now", "waiting", "cant_check")
+# The status a report sets, through actions.apply_status like any person's status. Every choice that says nothing more is
+# to be done is Paid with $0.00 recovered (the owner's Done of decision 2 is the same: a person's decision, never money).
+# "Already worked, waiting on the payer" is Sent: the item is open and waits on the payer, so the self-check's rule that
+# nothing is both open and closed (selfcheck.check_open_and_closed) holds when it comes back on its follow-up day.
+STATUS_OF = {"worked_waiting": "appealed"}
 # the state rules of a report (remitwatch.states): done; waiting for the follow-up day; back on Work now that day; done
 # because the payer answered after the report
 RULE_DONE, RULE_WAITING, RULE_DUE, RULE_ANSWERED = ("person_reported", "person_reported_waiting", "person_reported_follow_up",
@@ -195,6 +204,11 @@ def basis_text(who: Any, at: Any, reason: str) -> str:
     return f"{REPORT_NOTE}: {str(who or '').strip() or 'a person'} said on {_day(at)} {_SAID.get(reason, _SAID['other'])}"
 
 
+def status_of(reason: str) -> str:
+    """The status a report sets (STATUS_OF): Sent for a waiting report, else Paid with $0.00 recovered."""
+    return STATUS_OF.get(reason, "resolved")
+
+
 def state_of_report(reason: str) -> tuple[str, str]:
     """(state, rule) a report gives when it is made: done, or waiting with its follow-up day. The day is compared with
     today by whoever reads it (the lists, from the follow-up day on: api._fresh_state; each run: states._reported, which
@@ -247,7 +261,8 @@ def snapshot(conn: sqlite3.Connection, fid: str) -> dict | None:
     """The item when it was reported: its pattern (signal, payer group, procedure code, CARC group), its dollars, the rule
     and rule version that listed it, and its status and state (what the undo puts back). None when the item is not here."""
     fc = _cols(conn, "findings")
-    want = ("signal", "payer_group", "procedure_code", "shortfall_cents", "status", "recovered_cents", "run_id", "evidence") + STATE_COLS
+    want = ("signal", "payer_group", "procedure_code", "shortfall_cents", "status", "recovered_cents", "run_id", "evidence",
+            "appealed_at") + STATE_COLS
     sel = ", ".join(f"f.{c}" if c in fc else f"NULL AS {c}" for c in want)
     cg = carc_group_sql("f.", adjustments=_table(conn, "adjustments"))
     r = conn.execute(f"SELECT {sel}, {cg} FROM findings f WHERE f.finding_id=?", (fid,)).fetchone()
@@ -258,7 +273,8 @@ def snapshot(conn: sqlite3.Connection, fid: str) -> dict | None:
     return {"signal": d["signal"], "payer_group": d["payer_group"], "procedure_code": d["procedure_code"],
             "carc_group": str(tuple(r)[-1] or ""), "cents": int(d["shortfall_cents"] or 0), "rule": rule, "rule_version": version,
             "status": d["status"], "recovered": d["recovered_cents"],
-            "state": {c: d[c] for c in STATE_COLS}}
+            # (appealed_at rides with the state: a waiting report's Sent sets it, and its undo puts the one before back)
+            "state": dict({c: d[c] for c in STATE_COLS}, appealed_at=d["appealed_at"])}
 
 
 def _report_id(fid: str, at: str, actor: str, reason: str) -> str:
@@ -368,7 +384,8 @@ def apply_report(conn: sqlite3.Connection, a: dict) -> bool:
                       f"{REPORT_NOTE} ({label(reason)}) pressed on a page drawn before {what}: not applied.",
                       actions.JOURNAL_RUN + entry if entry else None))
         return True
-    if not actions.apply_status(conn, fid, "resolved", history_text(reason, note, follow), 0, actor, at, seen, entry):
+    to = status_of(reason)
+    if not actions.apply_status(conn, fid, to, history_text(reason, note, follow), 0 if to == "resolved" else None, actor, at, seen, entry):
         return False
     actions.end_reports(conn, fid, at)          # one in force per item: the newest (also where its status line was a repeat)
     state, rule = state_of_report(reason)
@@ -378,7 +395,7 @@ def apply_report(conn: sqlite3.Connection, a: dict) -> bool:
     _write_state(conn, fid, {"work_state": state, "follow_up_on": follow if reason == WAITING else None, "state_basis": basis[:300],
                              "state_rule": rule, "appeal_block": "waiting" if state == "waiting" else None})
     _log(conn, fid, at, "reported", f"person:report:{reason}",
-         {"status": [snap["status"], "resolved"], "work_state": [snap["state"].get("work_state"), state],
+         {"status": [snap["status"], to], "work_state": [snap["state"].get("work_state"), state],
           **({"follow_up_on": [snap["state"].get("follow_up_on"), follow]} if follow else {})},
          [{"source": "person", "reason": reason, "rule": rule, "listed_by": snap["rule"]}])
     return True
@@ -400,7 +417,8 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
     if entry and conn.execute("SELECT 1 FROM finding_events WHERE finding_id=? AND kind='manual' AND run_id=?",
                               (fid, actions.JOURNAL_RUN + entry)).fetchone():
         return True
-    if not conn.execute("SELECT 1 FROM findings WHERE finding_id=?", (fid,)).fetchone():
+    now_row = conn.execute("SELECT status FROM findings WHERE finding_id=?", (fid,)).fetchone()
+    if not now_row:
         return False
     want = str(a.get("report_id") or "")
     rep = conn.execute("SELECT report_id, reason, status_before, recovered_before, state_before FROM item_reports WHERE finding_id=? "
@@ -410,8 +428,9 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
         return True
     rid, reason, before, cents = rep[0], rep[1], rep[2], rep[3]
     before = before if before in actions.STATUSES else "open"
+    shown = now_row[0] if now_row[0] in actions.STATUSES else status_of(reason)
     if not actions.apply_status(conn, fid, before, f"{UNDO_NOTE}: the report \"{label(reason)}\" was taken back",
-                                cents if before == "resolved" else None, actor, at, "resolved", entry):
+                                cents if before == "resolved" else None, actor, at, shown, entry):
         return False
     conn.execute("UPDATE item_reports SET undone_at=?, undone_by=?, ended_at=?, ended_how='undone' WHERE report_id=?", (at, actor, at, rid))
     try:
@@ -421,8 +440,8 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
         runlog.caught(exc, "mistakes:state_before", level="warning")    # the next run decides the state again
         was = {}
     if isinstance(was, dict):
-        _write_state(conn, fid, {c: was.get(c) for c in STATE_COLS})
-    _log(conn, fid, at, "report_undone", "person:report_undone", {"status": ["resolved", before]},
+        _write_state(conn, fid, dict({c: was.get(c) for c in STATE_COLS}, **({"appealed_at": was.get("appealed_at")} if "appealed_at" in was else {})))
+    _log(conn, fid, at, "report_undone", "person:report_undone", {"status": [shown, before]},
          [{"source": "person", "reason": reason}])
     return True
 
@@ -471,6 +490,11 @@ def counted(conn: sqlite3.Connection, spot_rows: Iterable[dict] | None = None) -
     has no report of its own (a new answer reports the item through apply_report, so its record decides). Oldest first."""
     out: dict[str, dict] = {}
     known: set[str] = set()
+    if spot_rows is None:
+        # the store's own spot checks (a server; a serverless run after results.merge_state): a serverless page passes the
+        # state folder's
+        from .results import spot_rows_all
+        spot_rows = spot_rows_all(conn)
     if _table(conn, "item_reports"):
         cols = ", ".join(_REPORT_COLS)
         for r in conn.execute(f"SELECT {cols} FROM item_reports ORDER BY reported_at, rowid"):
@@ -622,10 +646,11 @@ def bundle_counts(conn: sqlite3.Connection) -> dict:
         g = _group(r)
         k = json.dumps(g)
         p = groups.setdefault(k, {"signal": g[0], "payer_group": g[1], "procedure_code": g[2], "carc_group": g[3], "reason": g[4],
-                                  "n": 0, "cents": 0, "last_month": "", "rule": r.get("rule"), "finding_ids": []})
+                                  "n": 0, "cents": 0, "month": "", "rule": r.get("rule"), "rule_version": r.get("rule_version"),
+                                  "finding_ids": []})
         p["n"] += 1
         p["cents"] += int(r.get("cents") or 0)
-        p["last_month"] = max(p["last_month"], practice_day(r.get("reported_at"))[:7])
+        p["month"] = max(p["month"], practice_day(r.get("reported_at"))[:7])      # the newest report's month, never its day
         p["finding_ids"].append(r["finding_id"])
     undone = conn.execute("SELECT COUNT(*) FROM item_reports WHERE undone_at IS NOT NULL").fetchone()[0] if _table(conn, "item_reports") else 0
     return {"version": VERSION, "items": len(reps), "cents": sum(int(r.get("cents") or 0) for r in reps), "undone": undone,

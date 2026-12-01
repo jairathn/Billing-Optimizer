@@ -765,6 +765,7 @@ def load_registry(conn: sqlite3.Connection) -> dict[str, dict]:
 # ...", Mark billed writes "Billed: ..." beside its own 'billed' line, Billed the patient writes "Billed the patient..." (the
 # owner's decision 2), Log what happened writes "Call or portal check: ...".
 STATUS_NOTE_KINDS = (("Faxed to", "fax"), ("Billed:", "billed"), ("Billed the patient", "billed"), ("Call or portal check:", "call"))
+REPORT_PREFIX = "Listed by mistake"     # the history line of a person's report (mistakes.REPORT_NOTE): no work, no decision
 FOLD_DAYS = 3               # a status line within this many days of the fax or 'billed' line it repeats is that same work
 BOOKKEEPING_KINDS = frozenset({"posted"})   # done after the money came (a payment marked posted): never what makes an item
                                             # "worked" in the comparison with similar unworked items
@@ -776,6 +777,10 @@ def _work_kind(kind: Any, to_status: Any, actor: Any, note: Any = None) -> str |
         if to_status != "appealed":
             return None
         text = str(note or "")
+        if text.startswith(REPORT_PREFIX):
+            # "Already worked, waiting on the payer" (remitwatch.mistakes) is Sent by a person's report that the work was
+            # done elsewhere: never work in RemitWatch, so money after it is never claimed as RemitWatch's (bucket a)
+            return None
         return next((k for prefix, k in STATUS_NOTE_KINDS if text.startswith(prefix)), "sent")
     if str(actor or "").strip().lower() in SYSTEM_ACTORS or not str(actor or "").strip():
         return None
@@ -2085,6 +2090,10 @@ def _closure(r: dict, f: dict | None, money: int) -> str | None:
         if f.get("stale"):
             return "paid" if money > 0 else "gone"
         return None
+    if str(f.get("state_rule") or "") in REPORT_RULES:
+        # a person said it was listed by mistake (remitwatch.mistakes): counted apart, never paid, let go or lost. A payment
+        # that came after a waiting report closed it as Paid on the run's own proof (auto_closed): that one is paid
+        return "reported"
     if st == "resolved" and not money and basis.startswith("marked done by"):
         return "done"           # a person's Done on a patient-group denial (the owner's decision 2): no money, never a payment
     if basis.startswith("paid by the patient") and not money:
@@ -2102,7 +2111,11 @@ def _closure(r: dict, f: dict | None, money: int) -> str | None:
     return "other"
 
 
-CLOSURE_LABELS = {"paid": "Paid", "patient": "Moved to the patient", "patient_paid": "Paid by the patient after billing",
+# the state rules of a person's report that an item was listed by mistake (remitwatch.mistakes.RULES, written out here so
+# this module reads them without importing the API's side)
+REPORT_RULES = ("person_reported", "person_reported_waiting", "person_reported_follow_up", "person_reported_answered")
+CLOSURE_LABELS = {"reported": "Listed by mistake (a person said it was already worked or paid)",
+                  "paid": "Paid", "patient": "Moved to the patient", "patient_paid": "Paid by the patient after billing",
                   "done": "Marked done by a person", "secondary": "Settled by another payer", "policy": "Owner policy or hide rule",
                   "let_go": "Let go by a person", "expired": "Expired",
                   "other": "Otherwise settled (paid before the flag, or the same service listed twice)",
@@ -2117,7 +2130,7 @@ def _outcomes(conn: sqlite3.Connection, reg: dict, att: dict, today: str) -> tup
     cur: dict[str, dict] = {}
     if book and _fx(conn):
         fc = _cols(conn, "findings")
-        sel = [c for c in ("finding_id", "work_state", "status", "state_basis", "ema_outcome", "follow_up_on", "stale") if c in fc]
+        sel = [c for c in ("finding_id", "work_state", "status", "state_basis", "ema_outcome", "follow_up_on", "stale", "state_rule") if c in fc]
         for part in _chunks(sorted(book)):
             _temp_ids(conn, "rs_o", part)
             for r in conn.execute(f"SELECT {', '.join(sel)} FROM findings WHERE finding_id IN (SELECT id FROM temp.rs_o)"):
@@ -2931,9 +2944,13 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         # one scope for the column, whichever run saw the item first
         scope = ",".join(f"'{c}'" for c in REGISTER_CATEGORIES)
         sigs = ",".join(f"'{c}'" for c in REGISTER_SIGNALS)
+        # an item a person reported listed by mistake (remitwatch.mistakes) while the report stands: their word that it was
+        # already worked or paid, never a decision made after the deadline, so never a loss (rule 5)
+        rep = ("AND NOT EXISTS (SELECT 1 FROM item_reports r WHERE r.finding_id = f.finding_id AND r.ended_at IS NULL "
+               "AND COALESCE(r.ended_how, '') <> 'kept_out') ") if _table(conn, "item_reports") else ""
         rows = conn.execute(f"""SELECT f.finding_id, f.signal, f.shortfall_cents, {last}, {lk_col}, {ev}, f.work_state, f.status
                                 FROM findings f WHERE (f.category IN ({scope}) OR f.signal IN ({sigs})) AND COALESCE(f.stale,0)=0
-                                  AND {op} <> '{SKIN_POLICY}'
+                                  AND {op} <> '{SKIN_POLICY}' {rep}
                                   AND ((f.work_state='expired' AND f.status IN ('open','in_progress'))
                                        OR f.status IN ('dismissed','lost','appealed')
                                        OR (f.status='resolved' AND {sr}='person_done'))""").fetchall()
@@ -3451,13 +3468,18 @@ def roi(payload: dict, settings: dict, today: Any = None) -> dict:
 FROZEN_RE = re.compile(r"(returned|lost):week:(\d{4}-\d{2}-\d{2})")
 
 
-def list_entries(conn: sqlite3.Connection, key: str, today: Any = None, lists: dict | None = None) -> list[list]:
+def list_entries(conn: sqlite3.Connection, key: str, today: Any = None, lists: dict | None = None,
+                 spot_rows: list[dict] | None = None) -> list[list]:
     """The items behind one figure: [[finding id, cents], ...] in the order shown. Live keys are counted on the findings
     table now ('given_up', every write-off standing now: the self-check's own items when it stores them); the scoreboard's
     columns from Jan 1, 2026 ('<column>:since', '<column>:week:<week>') are year_figures'; a frozen week's figure opens the
     list frozen with it ('returned:week_now:<week>' opens that week's money as read today); every other key is the run's
     own list, from the same run as the figure."""
     t = _today(today)
+    if key.startswith("mistake:"):
+        # "Listed by mistake" (remitwatch.mistakes): counted on the reports at the moment of asking, on both hosts
+        from . import mistakes
+        return mistakes.list_entries(conn, key, spot_rows)
     if key == "given_up":
         g = _given_up_selfcheck(conn, t)
         if g and g.get("ids") is not None:
@@ -3505,12 +3527,14 @@ def list_entries(conn: sqlite3.Connection, key: str, today: Any = None, lists: d
     return got["lists"][key]
 
 
-def list_rows(conn: sqlite3.Connection, key: str, *, today: Any = None, page: int = 0, per: int = 50, show_phi: bool = False) -> dict:
+def list_rows(conn: sqlite3.Connection, key: str, *, today: Any = None, page: int = 0, per: int = 50, show_phi: bool = False,
+              spot_rows: list[dict] | None = None) -> dict:
     """One page of the items behind a figure, with what each brought back and why: {'key', 'total', 'items': [...]}.
-    Items no longer listed show what the registry kept of them."""
+    Items no longer listed show what the registry kept of them. spot_rows: the spot checks as the page reads them (a
+    serverless page's are in the state folder), for "Listed by mistake"'s lists."""
     t = _today(today)
     stored = _meta(conn, LISTS_KEY, {}) or {}
-    entries = list_entries(conn, key, t, stored)
+    entries = list_entries(conn, key, t, stored, spot_rows)
     # an item worked counts once, with no dollars of its own in the figure: its list shows each item's dollars short
     worked = key.startswith("worked:") and bool(YEAR_KEY_RE.fullmatch(key))
     total = len(entries)
@@ -3573,7 +3597,7 @@ def _dollars(cents: Any) -> str:
     return f"{'-' if c < 0 else ''}{abs(c) // 100}.{abs(c) % 100:02d}"
 
 
-def list_csv(conn: sqlite3.Connection, key: str, *, today: Any = None, show_phi: bool = False) -> str:
+def list_csv(conn: sqlite3.Connection, key: str, *, today: Any = None, show_phi: bool = False, spot_rows: list[dict] | None = None) -> str:
     """Every item behind a figure as CSV, dollars with two decimals under plain headers (no patient details; the claim ID
     only when the names switch is on)."""
     import csv
@@ -3582,10 +3606,10 @@ def list_csv(conn: sqlite3.Connection, key: str, *, today: Any = None, show_phi:
     cols = list(CSV_COLUMNS) + ([("claim_id", "Claim ID")] if show_phi else [])
     w = csv.writer(buf)
     w.writerow([h for _k, h in cols])
-    got = list_rows(conn, key, today=today, page=0, per=500, show_phi=show_phi)
+    got = list_rows(conn, key, today=today, page=0, per=500, show_phi=show_phi, spot_rows=spot_rows)
     pages = (got["total"] + 499) // 500
     for pg in range(max(pages, 1)):
-        part = got if pg == 0 else list_rows(conn, key, today=today, page=pg, per=500, show_phi=show_phi)
+        part = got if pg == 0 else list_rows(conn, key, today=today, page=pg, per=500, show_phi=show_phi, spot_rows=spot_rows)
         for r in part["items"]:
             rule = "; ".join(e.get("rule") or "" for e in (r.get("events") or [])[:3])
             vals = dict(r, rule=rule, work_state=STATE_LABELS.get(r.get("work_state") or "", r.get("work_state")),

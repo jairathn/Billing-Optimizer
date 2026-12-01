@@ -73,6 +73,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
             lines.append(f"| {STATUS_WORDS[st]} | {by[st]['n']:,} | {money(by[st]['rec'] if st == 'resolved' else by[st]['cents'])} |")
     lines.append("")
     lines += year_section(store)
+    lines += mistakes_section(store)
     # stale rows (worked findings the rules no longer produce, kept for their notes) are left out of every count here
     new = q("""SELECT category, signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings
                WHERE first_seen = (SELECT MAX(first_seen) FROM findings WHERE COALESCE(stale,0)=0) AND COALESCE(stale,0)=0
@@ -183,6 +184,18 @@ def year_section(store: Store) -> list[str]:
         runlog.caught(exc, "report.year_section")
         return []
     return [f"- {x}" for x in got] + [""] if got else []
+
+
+def mistakes_section(store: Store) -> list[str]:
+    """One line: the items people reported as listed by mistake this week ("Already worked or paid?"), by reason, and the
+    top patterns, in counts and dollars (remitwatch.mistakes.week_line: no patient, claim, person or note). Nothing when
+    it cannot be read."""
+    from . import mistakes, runlog, runtime
+    try:
+        return [f"- {mistakes.week_line(store.conn, runtime.practice_today())}", ""]
+    except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
+        runlog.caught(exc, "report.mistakes_section")
+        return []
 
 
 def skin_section(store: Store, today: str) -> list[str]:
