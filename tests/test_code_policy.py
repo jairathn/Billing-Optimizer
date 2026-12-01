@@ -160,7 +160,10 @@ def test_the_rule_for_every_payer_lets_go_every_whole_77600_item_of_three_payers
     again = _by_pcn(w)
     for k in whole + ["CB0000460C017|DENIED_MEDICAL_NECESSITY"]:
         assert again[k]["status"] == "dismissed" and again[k]["work_state"] == "accepted", (k, again[k]["status"], again[k]["work_state"])
-        assert "every payer" in (again[k]["state_basis"] or "") and CODE in again[k]["state_basis"], again[k]["state_basis"]
+        # the state names the owner's rule, never the item's own payer (a payer's hide says "the rule for <payer>")
+        basis = again[k]["state_basis"] or ""
+        assert basis == f"Hidden by the rule for every payer: Not pursued, the owner's rule for code {CODE} from every payer: {WORDS}", basis
+        assert again[k]["payer_group"] not in basis, basis
     assert again["CB0000460C017|DENIED_MEDICAL_NECESSITY"]["payer_group"] == "Cigna"
     for k in kept:
         assert again[k]["status"] == "open" and again[k]["work_state"] == "work_now", k
