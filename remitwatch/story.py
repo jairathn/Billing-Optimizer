@@ -1454,6 +1454,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
         paid = f.get("paid_cents") or f.get("shortfall_cents")
         return done(f"The 835 reported {usd(paid)} paid on an informational remittance {_refs(ns)}, and no money came with it or after "
                     "it.", ns, "proven" if ns else "one_source")
+    if rule in ("overpaid_wait", "overpaid_refund"):
+        # C04: money the payment's claims show paid too much; its own remittance is the proof
+        ns = _mark(rows, "own_remit", "pay_835", "pay_no835", limit=3)
+        return done(f"Overpaid: {st['state_basis']} {_refs(ns)}.", ns, "proven" if ns else "one_source")
     if sig == "REMIT_NOT_POSTED" or rule == "post_payment":
         ns = _mark(rows, "own_remit")
         paid = f.get("paid_cents") or f.get("shortfall_cents")

@@ -172,7 +172,12 @@ SKIN_NOT_RECOVERY = (frozenset({"CREDIT_BALANCE", "TAKEBACK", "FEE_SKIM", "REMIT
 # the states whose next step is a refund to a payer or a patient, or a posting in EMA: what the practice may owe back is
 # never the policy's (patient_paid_co: the patient paid a denial the payer put on the practice, so it is appealed or the
 # patient is refunded; not pursuing the appeal leaves the refund owed)
-SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment", "patient_paid_co"})
+SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment", "patient_paid_co",
+                            "overpaid_wait", "overpaid_refund"})
+# C04 of the review of 2026-12-01: money a payment's claims show paid too much (paid twice, or backed out of EMA by a person)
+# waits this long from the day it was known for the payer to take it back, then is listed as a refund to decide. The owner's
+# question (whether a person's backing out always means a refund is sent) is open: this is the default until answered
+OVERPAID_WAIT_DAYS = 60
 SKIN_OPEN_STATES = ("work_now", "waiting", "cant_check")
 
 
@@ -2940,6 +2945,31 @@ def _owed(f: dict, fx: dict) -> int:
     return int(f.get("charge_cents") or 0)
 
 
+def overpaid_state(f: dict, today: str) -> tuple | None:
+    """C04 of the review of 2026-12-01: a REMIT_NOT_POSTED item whose payment EMA holds, less money its claims show paid too
+    much (ema_checks._overpaid_proto: the same lines paid twice with EMA holding the other payment, or a payment a person
+    backed out of EMA with nothing open on the claim). It waits OVERPAID_WAIT_DAYS from the day that was known for the payer
+    to take the money back (a takeback on a later remittance changes the judgement, and the item leaves), then is listed as a
+    refund to decide. (state, rule, basis, rows, follow day) for put(), or None for any other item."""
+    e = _ev(f)
+    if not e.get("overpaid"):
+        return None
+    cents = int(e.get("overpaid_cents") or f.get("shortfall_cents") or 0)
+    payer = f.get("payer_name") or f.get("payer_group") or "the payer"
+    how = [h for h in (e.get("overpaid_how") or []) if h in ("twice", "backed_out")]
+    words = "; ".join({"twice": "it paid the same lines twice and EMA holds the other payment",
+                       "backed_out": "a person backed it out of EMA and nothing is left open on the claim"}[h] for h in how)
+    lead = f"Overpaid {usd(cents)} by {payer}" + (f": {words}" if words else "")
+    on = str(e.get("overpaid_on") or f.get("payment_date") or "")[:10]
+    follow = _add(on, OVERPAID_WAIT_DAYS) if on else None
+    row = [{"source": "835", "kind": "proof", "date": on or None, "text": lead}]
+    if follow and today < follow:
+        return ("waiting", "overpaid_wait", f"{lead}. Nothing to post: it waits until {day(follow)} for {payer} to take it back",
+                row, follow)
+    return ("work_now", "overpaid_refund", f"{lead}, and {payer} has not taken it back in {OVERPAID_WAIT_DAYS} days: refund it, "
+            "or post it again if it was owed (owner)", row, None)
+
+
 def settled_in_ema(fx: dict) -> dict | None:
     """A denial that EMA shows settled with money on the line, while the denying payer paid nothing on its 835 and no rule
     proves who paid: {'kind': 'insurer' (insurance money: find which payer paid), 'patient_pr' (the patient paid a share
@@ -3171,7 +3201,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "call"
     if rule == "credit_unposted_takeback":
         return "post"
-    if rule in ("credit_refund", "possible_overpayment") or sig == "CREDIT_BALANCE" or cat == "refund":
+    if rule in ("credit_refund", "possible_overpayment", "overpaid_refund") or sig == "CREDIT_BALANCE" or cat == "refund":
         return "refund"
     if rule in ("bill_patient", "bill_patient_denial", "patient_unpaid"):
         return "bill_patient"
@@ -3670,6 +3700,12 @@ def _decide(fx: dict, today: str) -> dict:
             res["appeal_block"] = "call"
             return put("work_now", "payment_never_arrived", "The payer's informational remittance reported this paid, but no payment "
                        f"came with it or after it: ask {f.get('payer_group') or 'the payer'} for it")
+        op = overpaid_state(f, today)
+        if op:
+            # C04: what is left is money paid too much (twice, or backed out of EMA by a person): wait for the payer to take
+            # it back, then decide the refund. Never "post it"
+            res["appeal_block"] = "credit"
+            return put(*op)
         res["appeal_block"] = "post"
         return put("work_now", "post_payment", "The 835 paid this and EMA never posted it")
     if sig == "CREDIT_BALANCE":

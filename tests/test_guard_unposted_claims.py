@@ -281,7 +281,8 @@ def test_a_later_answer_that_values_the_claim_lower_and_says_it_was_paid_before_
 def test_a_payment_made_twice_with_ema_holding_one_is_not_money_to_post(world, tmp_path):
     """Pattern 4. A paper check paid two claims $135.41 each; a week later the same payer paid both again by ACH, line for
     line. EMA posted the ACH and nothing under the paper check: the claims are paid once in EMA. The second payment is a
-    possible refund, never money to post; it is counted on its own."""
+    possible refund, never money to post; it is counted on its own, and (C04 of the review of 2026-12-01) its item says it
+    was paid too much and waits for the payer to take it back, never "post it"."""
     store, lg = world
     tk = remit(store, trace="PAPER7777", paid_on="2026-03-20", method="CHK", payer="TPA TEST ADMINISTRATORS",
                claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]},
@@ -294,9 +295,12 @@ def test_a_payment_made_twice_with_ema_holding_one_is_not_money_to_post(world, t
             pay(F.link_no(2), "880000031", 135.41, cpt="99214", patient=1, posted=D(2026, 3, 29)), later()]
     load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
     run(store)
-    assert unposted(store, tk) == [], [(f["title"], f["shortfall_cents"]) for f in unposted(store, tk)]
+    got = unposted(store, tk)
+    assert [(f["state_rule"], f["work_state"], f["shortfall_cents"]) for f in got] == [("overpaid_wait", "waiting", 27082)], \
+        [(f["title"], f["state_rule"]) for f in got]
+    assert json.loads(got[0]["evidence"])["overpaid_how"] == ["twice"] and got[0]["title"].startswith("Overpaid $270.82")
     s = summary(store)
-    assert s["twice_n"] == 1 and s["twice_cents"] == 27082
+    assert s["twice_n"] == 1 and s["twice_cents"] == 27082 and s["overpaid_n"] == 1 and s["n"] == 0 and s["short_n"] == 0
 
 
 def test_a_supplements_payment_ema_posted_from_its_own_paper_is_not_money_to_post(world, tmp_path):

@@ -11296,8 +11296,13 @@ class Detector:
         for rows in (getattr(self, "took", None) or {}).values():
             for p, day, cents in rows:
                 taken[p["line_key"]].append((day or "", int(cents or 0)))
+        gone: dict[str, str] = {}
         self._emit_protos("unposted_remits", self._ema_step("unposted_remits", ec.unposted_remits, self.conn, today=self.today,
-                                                            taken=taken))
+                                                            taken=taken, gone=gone))
+        # the payments C4 judged and no longer lists (their claims explain the difference, counted in meta ema:unposted):
+        # retired on purpose, so the self-check does not keep their old items as vanished
+        for tk, why in gone.items():
+            self._retire(_fid("REMIT_NOT_POSTED", tk), why)
 
     def run_ema_writeoffs(self) -> None:
         """Step 11: what EMA wrote off on each item's line (C2; the larger of the ERA-lines figure and EMA's own, never a
