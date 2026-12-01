@@ -4491,9 +4491,10 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
     if not person:
         lw = (res.get("last_window") or {}).get("date")
         legal = res.get("legal_deadline")
-        if lw and today > lw and (not legal or today > legal) and not _pending_action(fx):
-            # P: no answer came to the work, every window has closed and EMA shows nothing still at the payer: lost to the
-            # deadline (counted with the expired items), never a follow-up years on
+        if lw and today > lw and (not legal or today > legal) and not _pending_action(fx) and work not in ("appeal", "records", "sent", "fax"):
+            # P: no answer came to a resend, a corrected claim or a call, every window has closed and EMA shows nothing still
+            # at the payer: lost to the deadline (counted with the expired items), never a follow-up years on. An appeal or
+            # records filed in time still wait for their answer whatever the filing windows say
             res["appeal_block"] = None
             res["closed_on"], res["closed_basis"] = lw, (res.get("last_window") or {}).get("basis")
             return put("expired", "work_unanswered_expired", f"{text}; no answer from the payer is on file, and the last window closed on "

@@ -138,7 +138,7 @@ STAFF_RULES = ("staff_writeoff", "patient_share_written_off", "charge_removed")
 
 
 def _usd(c: Any) -> str:
-    return S.usd(c)
+    return "$0" if not c else S.usd(c)
 
 
 def _day(d: Any) -> str:
@@ -255,14 +255,18 @@ def applied_to_share(fx: dict, put) -> dict | None:
         return put("done", "applied_to_patient_share", text, rows)
     # D2: a second payer's denial of what the first payer left on the patient
     tot = S._ema_line_totals(fx)
-    if tot["n"] and not tot["several"] and tot["pat_paid"] + 100 >= share > 0 and tot["balance"] <= 0:
+    if tot["n"] and not tot["several"] and tot["pat_paid"] > 0 and tot["pat_paid"] + tot["pat_adj"] + 100 >= share > 0 \
+            and tot["balance"] <= 0:
+        off = f" and {_usd(tot['pat_adj'])} taken off the patient's balance" if tot["pat_adj"] > 0 else ""
         text = (f"{grp} allowed the service and put all {_usd(share)} on the patient ({_share_words(first)}); {mine or 'this payer'} "
-                f"then denied it ({S._carcs_text(fx)}), and EMA shows {_usd(tot['pat_paid'])} paid by the patient and the line "
+                f"then denied it ({S._carcs_text(fx)}), and EMA shows {_usd(tot['pat_paid'])} paid by the patient{off} and the line "
                 "closed: settled by the patient")
         return put("done", "paid_by_patient_after_first_payer", text, rows + [_reconcile(tot)])
     if f.get("payer_kind") == "medicaid" or S.medicaid_member(fx) == "yes":
         return None             # a Medicaid plan's member owes nothing: the denial stays the plan's to work
-    left = max(share - max(tot["pat_paid"], 0), 0) if tot["n"] and not tot["several"] else share
+    if not tot["n"] or tot["several"]:
+        return None             # the patient's side shows only on EMA's line of the service: never a bill on a guess
+    left = max(share - max(tot["pat_paid"], 0) - max(tot["pat_adj"], 0), 0)
     if left <= 100:
         return None
     paid = f" (EMA shows {_usd(tot['pat_paid'])} paid by the patient)" if tot["n"] and tot["pat_paid"] > 0 else ""
@@ -365,8 +369,12 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
     late = [z for z in ema["reasons"] if z.get("grp") not in ("", "PR", None) and (z.get("contr") or 0) + (z.get("nonc") or 0) > 0
             and z.get("first") and z["first"] not in remit and z["first"] > last and (z["first"], z["grp"], z["code"]) not in batch]
     cents = sum((z.get("contr") or 0) + (z.get("nonc") or 0) for z in late)
+    # the write-off is what closed the line: at least half of what the line carried after the insurance and patient money
+    # (the item's own size when smaller), never a clean-up of cents beside an automatic write-off
     owed = S._owed(f, fx)
-    if cents < SMALL_BALANCE_CENTS or (owed and cents * 2 < owed):
+    rest = max(tot["charges"] - tot["ins_paid"] - tot["pat_paid"], 0)
+    base = min(x for x in (owed, rest) if x > 0) if (owed > 0 or rest > 0) else 0
+    if cents < SMALL_BALANCE_CENTS or (base and cents * 2 < base):
         return None
     when = max(z["first"] for z in late)
     work = [e for e in work_ev if e.get("dated_by") != "first_report" and not e.get("crossover") and e.get("date")]
@@ -388,6 +396,10 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
 
 
 # ---------------------------------------------------------------------------------------------- the patient's side
+# reasons that leave the service on the practice whatever the patient paid: medical necessity (no notice to the patient on
+# file), no authorization or referral, late filing; what the patient paid for it may be owed back
+PRACTICE_LIABLE = frozenset(S.AUTH_CARCS | {"50", "210", "29"})
+
 def settled_by_patient(fx: dict, put) -> dict | None:
     """E and C05: EMA shows the patient paid the whole charge of the service (or paid most of it and the rest was taken
     off the patient's balance), no insurance money, the line closed at $0, after a payer's denial or with no answer from
@@ -400,15 +412,17 @@ def settled_by_patient(fx: dict, put) -> dict | None:
         return None
     if f.get("payer_kind") == "medicaid" or S.medicaid_member(fx) == "yes":
         return None
+    if str(f.get("carc") or "") in PRACTICE_LIABLE:
+        return None             # the patient's payment may be owed back: appeal it, or refund the patient (patient_paid_co)
     tot = S._ema_line_totals(fx)
     if not tot["n"] or tot["several"] or tot["balance"] > 0 or tot["ins_paid"] > 0 or tot["charges"] <= 0 or tot["pat_paid"] <= 0:
         return None
     full = tot["pat_paid"] + 100 >= tot["charges"]
-    mostly = tot["pat_paid"] + tot["pat_adj"] + 100 >= tot["charges"] and tot["pat_paid"] * 2 >= tot["charges"]
+    mostly = tot["pat_paid"] + tot["pat_adj"] + 100 >= tot["charges"]
     if not (full or mostly):
         return None
     what = "a missing answer" if f.get("signal") in S.CLAIM_SIGNALS or not f.get("payment_date") else f"the payer's denial ({S._carcs_text(fx)})"
-    adj = (f"; {_usd(tot['pat_adj'])} was taken off the patient's balance, a write-off counted on the owner's report"
+    adj = (f"; {_usd(tot['pat_adj'])} of it was taken off the patient's balance in EMA, a write-off with no reason on file"
            if not full and tot["pat_adj"] > 0 else "")
     text = (f"Settled by the patient: EMA shows the patient paid {_usd(tot['pat_paid'])} of the {_usd(tot['charges'])} charge and the "
             f"line closed, with no insurance money; {what} leaves nothing to collect{adj}")
@@ -419,10 +433,15 @@ def patient_share_written_off(fx: dict, share: int, put) -> dict | None:
     """S2: a patient-group denial whose whole patient amount a person took off the patient's balance in EMA (no patient
     payment, the line closed): a person's decision, done, on the owner's report of staff write-offs."""
     tot = S._ema_line_totals(fx)
-    if not tot["n"] or tot["several"] or tot["balance"] > 0 or tot["pat_paid"] > 0 or tot["ins_paid"] > 0:
+    if not tot["n"] or tot["several"] or tot["balance"] > 0 or tot["ins_paid"] > 0:
         return None
-    if share <= 0 or tot["pat_adj"] + 100 < share:
+    if share <= 0 or tot["pat_paid"] + tot["pat_adj"] + 100 < share or tot["pat_adj"] <= 0:
         return None
+    if tot["pat_paid"] > 0:
+        # the patient paid part and the rest was taken off the patient's balance: the patient's side closed
+        text = (f"Paid by the patient: EMA shows {_usd(tot['pat_paid'])} paid by the patient and {_usd(tot['pat_adj'])} taken off the "
+                "patient's balance, and the line closed")
+        return put("done", "patient_paid", text, [{"source": "production", "kind": "proof", "text": text}, _reconcile(tot)])
     text = (f"A person took the patient's {_usd(tot['pat_adj'])} off the patient's balance in EMA and the line closed: a person's "
             "decision not to bill the patient, on the owner's report of staff write-offs")
     return put("done", "patient_share_written_off", text, [{"source": "production", "kind": "write_off", "text": text}, _reconcile(tot)])
@@ -449,8 +468,8 @@ def patient_answer(fx: dict, a: dict, text: str, rows: list, put) -> dict | None
                        rows + [answer, _reconcile(tot)])
         return put("done", "patient_share_written_off", f"{lead}: a person took {_usd(tot['pat_adj'])} off the patient's balance in EMA "
                    "and closed the line, a person's decision on the owner's report of staff write-offs", rows + [answer, _reconcile(tot)])
-    if f.get("payer_kind") == "medicaid" or S.medicaid_member(fx) == "yes":
-        return None
+    if f.get("payer_kind") == "medicaid" or S.medicaid_member(fx) == "yes" or not tot["n"] or tot["several"]:
+        return None             # a Medicaid member owes nothing; with no EMA line the patient's side cannot be seen
     left = max((share or int(f.get("charge_cents") or 0)) - max(tot["pat_paid"], 0), 0)
     return put("work_now", "bill_patient_denial", f"{lead}: bill the patient {_usd(left)}", rows + [answer])
 
@@ -503,7 +522,7 @@ def paper_answer(fx: dict, put) -> dict | None:
     if f.get("signal") != "NO_ANSWER":
         return None
     lines = fx["ema"]["lines"]
-    if not lines or not all((ln.get("allowed") or 0) > 0 and (ln.get("contractual") or 0) > 0 for ln in lines):
+    if not lines or not all((ln.get("contractual") or 0) > 0 for ln in lines):
         return None
     mine = f.get("payer_group")
 

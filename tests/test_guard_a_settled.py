@@ -135,7 +135,7 @@ def test_k1_a_write_off_a_person_posted_after_the_answer_leaves_the_billers_list
     wo = next(r for r in x["evidence"] if r["kind"] == "write_off")
     assert wo["date"] == "2026-09-01" and "$150.00" in wo["text"]
     rec = next(r for r in x["evidence"] if r["kind"] == "reconcile")
-    assert "charge $150.00" in rec["text"] and "open $0.00" in rec["text"]
+    assert "charge $150.00" in rec["text"] and rec["text"].endswith("open $0")
 
 
 def test_k1_the_owners_pursue_and_the_owners_switch_bring_it_back(store, ledger, tmp_path):
@@ -207,7 +207,7 @@ def test_k1_the_owners_figure_counts_staff_write_offs_by_payer_and_reason(store)
 
 
 # ================================================================================================ the patient's side
-def first_payer_share(s, *, paid_by_patient=0.0, second_kind="supplement", ledger=None, tmp_path=None):
+def first_payer_share(s, *, paid_by_patient=0.0, second_kind="supplement", ledger=None, tmp_path=None, extra=()):
     """Medicare allowed 99214 at $127.80, all of it the patient's deductible (PR-1); the supplement then denied it CO-96."""
     remit(s, trace=F.check_no(1), paid_on="2026-03-20", payer=MEDICARE, claims=[
         {"pcn": F.claim_id(1), "cfi": "MB", "received": "2026-03-05",
@@ -220,7 +220,7 @@ def first_payer_share(s, *, paid_by_patient=0.0, second_kind="supplement", ledge
                                                                posted=D(2026, 3, 25), payer=P["medicare"])]
     if paid_by_patient:
         rows.append(patient_pay(paid_by_patient, cpt="99214", posted=D(2026, 5, 1)))
-    load(s, ledger, tmp_path, rows + [later(posted=D(2026, 6, 1))])
+    load(s, ledger, tmp_path, rows + list(extra) + [later(posted=D(2026, 6, 1))])
 
 
 def test_d2_a_second_payers_denial_of_the_share_the_patient_paid_is_done(store, ledger, tmp_path):
@@ -527,3 +527,116 @@ def test_c21_a_spending_accounts_offset_leaves_no_share_for_a_second_payer(tmp_p
         lg.close()
     assert found[True] == [], [(f["shortfall_cents"], f["work_state"]) for f in found[True]]
     assert len(found[False]) == 1 and found[False][0]["shortfall_cents"] == 7163
+
+
+# ====================================================================================== the words a person reads
+def test_the_story_of_a_staff_write_off_and_of_a_patients_payment_reads_plainly(store, ledger, tmp_path):
+    """The drawer's story, verdict and next step of the new states keep the wording rules (no em dashes, no ISO dates,
+    zero as $0, no code word for the analysis) and never offer an appeal for an item that is settled."""
+    from remitwatch import story
+    from tests.test_story import plain
+    staff_world(store, ledger, tmp_path)
+    out = story.explain(store.conn, "F1", ledger=None, today="2026-10-05")
+    plain(out)
+    assert out["next_step"]["route"] == "nothing", out["next_step"]
+
+
+def test_the_story_of_a_whole_charge_the_patient_paid_reads_plainly(store, ledger, tmp_path):
+    from remitwatch import story
+    from tests.test_story import plain
+    denial(store, code="96904", reason=("CO", "96"), amount=56, signal="DENIED_NONCOVERED", cat="denial", rarc="N640")
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="96904", amount=56),
+                                   pay(F.link_no(1), F.check_no(1), 0, cpt="96904", posted=D(2026, 3, 31)),
+                                   patient_pay(56, cpt="96904", posted=D(2026, 4, 20)), later()])
+    out = story.explain(store.conn, "F1", ledger=None, today="2026-06-01")
+    plain(out)
+    assert out["next_step"]["route"] == "nothing", out["next_step"]
+
+
+def test_k4_a_call_note_first_shown_after_the_resends_holds_the_item_from_that_report(store, ledger, tmp_path):
+    """60ef9a93: the resends (837s) were answered only by duplicate rejections; months later the first A/R shows a note
+    that a person called. That call is newer work than the resends: the item waits from the report that first showed it,
+    the later of the app's follow-up and the person's. A note of the same family as the dated work (a note about the
+    resubmitted claim after the resend, 368a24c8, judged right) is that same work and holds nothing more."""
+    from tests.test_guard_a import ar_line
+    denial(store, reason=("PI", "B10"), appeal_deadline="2027-03-28")
+    send_837(store, day="2026-04-25", payer="BLUE CROSS TEST", payer_id="BCBS1")
+    ar_line(store, ledger, tmp_path, note="called payer, rep says claim in process", aging=D(2026, 9, 10))
+    x = st(store, "2026-09-15")
+    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), x["state_basis"]
+    assert x["follow_up_on"] > "2026-09-15"
+
+
+def test_k10_an_undated_call_note_of_the_request_the_payer_answered_does_not_hold_the_new_decision(store, ledger, tmp_path):
+    """46d6ea96 (judged right, stays listed): the payer re-decided on the practice's request (a call or portal request,
+    dated by the payer's receipt) and upheld its denial; a call note first shown on a later A/R, its own date unknown, is
+    most likely that same request: the new decision is worked while its window is open."""
+    from tests.test_guard_a import ar_line
+    remit(store, trace=F.check_no(1), paid_on="2026-06-10", claims=[{"pcn": F.claim_id(1), "pccn": "PCN2", "received": "2026-06-01",
+                                                                    "lines": [ln("99213", 150, 0, [("CO", "97", 150)], rmk=("M144",))]}])
+    tk = remit(store, trace=F.check_no(2), paid_on="2026-07-23", claims=[
+        {"pcn": F.claim_id(1), "pccn": "PCN2", "status": "22", "received": "2026-06-01", "lines": [ln("99213", -150, 0, [("CO", "97", -150)])]},
+        {"pcn": F.claim_id(1), "pccn": "PCN1", "received": "2026-07-03", "lines": [ln("99213", 150, 0, [("CO", "97", 150)], rmk=("M144",))]}])
+    item(store, signal="EM_BUNDLED_MOD25", category="bundling", carc="97", procedure_code="99213", billed_code="99213", charge_cents=15000,
+         payment_date="2026-07-23", line_key=line_key(store, tk, i=1), claim_key=f"{tk}-1", transaction_key=tk, appeal_deadline="2027-01-19")
+    send_837(store, day="2026-06-01", payer="BLUE CROSS TEST", payer_id="BCBS1")
+    ar_line(store, ledger, tmp_path, note="called payer about the denial", aging=D(2026, 9, 10))
+    x = st(store, "2026-09-15")
+    assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), x["state_basis"]
+
+
+# ============================================================================== second pass: the measured edge cases
+def test_d2_the_patients_payment_and_a_small_adjustment_settle_the_share(store, ledger, tmp_path):
+    """acb5c620: the patient paid $60.00 of the $63.89 deductible and EMA took the $3.89 left off the patient's balance;
+    the line closed. Settled by the patient, never 'bill the patient $3.89'."""
+    first_payer_share(store, ledger=ledger, tmp_path=tmp_path, paid_by_patient=120,
+                      extra=[F.production_row(payer="Patient", link=None, cpt="99214", pat_adj=7.80, posted=D(2026, 5, 2))])
+    x = st(store, "2026-06-05")
+    assert (x["work_state"], x["rule"]) == ("done", "paid_by_patient_after_first_payer"), x["state_basis"]
+
+
+def test_k1_a_write_off_that_closed_the_line_counts_whatever_the_items_own_size(store, ledger, tmp_path):
+    """8cce8aa1: a claim-level item sized above the line EMA holds (its other lines elsewhere): the person's write-off that
+    closed the line is still the decision; half of what the line carried after any money is the measure."""
+    staff_world(store, ledger, tmp_path)
+    store.conn.execute("UPDATE findings SET shortfall_cents=45000, expected_cents=45000")
+    store.conn.commit()
+    x = st(store, "2026-10-05")
+    assert (x["work_state"], x["rule"]) == ("accepted", "staff_writeoff"), x["state_basis"]
+
+
+def test_c05_the_patient_paid_part_and_the_rest_was_taken_off_the_patients_balance(store, ledger, tmp_path):
+    """52ffa070: no payer answer; the patient paid $43.84 and EMA took the other $161.96 off the patient's balance: the
+    line closed on the patient's side, nothing to ask the payer for under the switch; the adjustment is named."""
+    item(store, signal="NO_ANSWER", category="denial", carc=None, line_key=None, claim_key=None, transaction_key=None, payment_date=None,
+         procedure_code="99214", billed_code="99214", charge_cents=20580, evidence={"sent": "2026-03-04", "answer_due": "2026-04-03",
+                                                                                     "lines": [["99214", S]], "ema_link": F.link_no(1)})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99214", amount=205.80), patient_pay(43.84, cpt="99214", posted=D(2026, 3, 10)),
+                                   F.production_row(payer="Patient", link=None, cpt="99214", pat_adj=161.96, posted=D(2026, 3, 11)), later()])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", "settled_by_patient"), x["state_basis"]
+    assert "taken off the patient's balance" in x["state_basis"]
+
+
+def test_c07_a_paper_answer_with_no_allowed_amount_on_file_is_read_from_the_contracts_reduction(store, ledger, tmp_path):
+    """b9ccf60c: EMA holds the payer's contractual reduction (CO-45) on every line, posted under the payer's own name, and
+    no allowed amount: the payer answered on paper; what is left is the patient's."""
+    item(store, signal="NO_ANSWER", category="denial", carc=None, line_key=None, claim_key=None, transaction_key=None, payment_date=None,
+         procedure_code="11102", billed_code="11102", charge_cents=8666, evidence={"sent": "2026-03-04", "answer_due": "2026-04-03",
+                                                                                   "lines": [["11102", S]], "ema_link": F.link_no(1)})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="11102", amount=86.66),
+                                   adj(F.link_no(1), "CO-45", 6.93, cpt="11102", contractual=True, posted=D(2026, 5, 18)),
+                                   F.production_row(payer="Patient", link=None, cpt="11102", pat_adj=79.73, posted=D(2026, 5, 20)),
+                                   later(posted=D(2026, 6, 1))])
+    x = st(store, "2026-06-05")
+    assert (x["work_state"], x["rule"]) == ("done", "paper_answer"), x["state_basis"]
+
+
+def test_p_an_appeal_filed_is_not_lost_when_the_windows_to_file_close(store, ledger, tmp_path):
+    """A filed appeal with no answer yet keeps waiting on the payer whatever the filing windows say: past its follow-up it
+    is a follow-up call, never expired (the no-answer expiry is for resends, corrected claims and calls)."""
+    from tests.test_guard_a import ar_line
+    denial(store, appeal_deadline="2026-06-30")
+    ar_line(store, ledger, tmp_path, note="05/10 appeal sent to payer with records", aging=D(2026, 5, 12))
+    x = st(store, "2028-06-01")
+    assert x["work_state"] != "expired" and x["rule"] in ("follow_up_due", "work_waiting"), (x["rule"], x["state_basis"])
