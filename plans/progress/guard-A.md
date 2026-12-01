@@ -2,7 +2,7 @@
 
 Branch wip/guard-A (from 52cf5eb). Commits: f66525b (K6), b7f16df (K7, K11 failing tests), 32fe696 (the rules),
 d406309 (tests, the owner's switches, the weekly count), 8491d9b (C21), 7fa6c93 (the second pass the measurement asked
-for), 5693f14 (the third pass the regression set asked for), and this file.
+for), 5693f14 (the third pass the regression set asked for), 961e329 (README's layout), and this file.
 
 Where the code is: `remitwatch/settled.py` holds the new rules; `states._decide` calls them at fixed, commented points
 (the hook after the owner's write-off policy, the patient-group branch, the SECONDARY_NOT_BILLED work filter, the fee
@@ -115,4 +115,5 @@ Tests: tests/test_guard_a.py and tests/test_guard_a_settled.py, 119 cases with t
 (SQLite 3.53), the newest libraries, 3.12 (SQLite 3.45) and 3.11.1 (SQLite 3.40.0); the node checks pass (policy.js
 changed). The regression set (every test file that reads the states, the story or the policy page) was run on 32fe696
 (12 failures, each traced to these rules and fixed or updated with the reason in 7fa6c93 and 5693f14) and again on
-5693f14 (see the result below).
+5693f14: 4,789 passed, 1 skipped (as before), 1 failed (the README layout did not name remitwatch/settled.py; named in
+961e329, tests/test_docs.py then 40 passed, 1 skipped).
