@@ -4334,7 +4334,7 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
         rep = _repeat_answer(fx, anchor)
         if rep and not _pending_action(fx):
             answers = [rep]
-    if answers and not person:
+    if answers and not person and not (ev_row or {}).get("crossover"):
         # K7: the payer paid the item's own service since the work (a corrected claim with fewer units, a rebill): done
         got = G.paid_on_work(fx, anchor, text, rows, put)
         if got:

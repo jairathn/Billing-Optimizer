@@ -570,8 +570,10 @@ def test_the_payers_answer_after_the_work_is_work_now(store):
 
 
 def test_undated_work_the_payer_answered_again_the_same_way_reads_as_upheld(store, ledger, tmp_path):
-    """C26: EMA's claim action 'Appeal In Process' was already on the first report; the payer answered the same claim
-    again with the same reason before it: the appeal was most likely upheld."""
+    """C26: EMA's claim action showing an appeal was already on the first report; the payer answered the same claim again
+    with the same reason before it: the appeal was most likely upheld. Since K7 (the review of 1 Dec 2026) this holds only
+    once EMA's claim action no longer shows the work at the payer: while it still says 'Appeal In Process' the person's own
+    record outranks the inference, and the item waits for the payer's answer to the appeal (tests/test_guard_a.py K7-b)."""
     remit(store, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-05",
                                                                     "lines": [ln("17311", 600, 0, [("CO", "97", 600)], lcn="1")]}])
     tk = remit(store, trace=F.check_no(2), paid_on="2026-04-20", claims=[{"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-05",
@@ -581,7 +583,13 @@ def test_undated_work_the_payer_answered_again_the_same_way_reads_as_upheld(stor
     load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="17311", amount=600, action="Appeal In Process", status="Denied"),
                                    pay(F.link_no(1), F.check_no(1), 0, cpt="17311"), later()])
     st = state(store)
-    assert (st["work_state"], st["rule"]) == ("work_now", "work_answered")
+    assert (st["work_state"], st["rule"]) == ("waiting", "work_waiting"), st["state_basis"]     # K7: still in process at the payer
+    # EMA's current action no longer shows the appeal at the payer (its history keeps the appeal as work): the earlier repeat
+    # of the same answer reads as the appeal upheld, as C26 says
+    store.conn.execute("UPDATE ema_lines SET action='Pending Patient'")
+    store.conn.commit()
+    st = state(store)
+    assert (st["work_state"], st["rule"]) == ("work_now", "work_answered"), st["state_basis"]
     assert st["answered"]["inferred"] and "most likely its answer to that work, upheld" in st["state_basis"]
 
 

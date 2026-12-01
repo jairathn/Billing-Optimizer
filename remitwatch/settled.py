@@ -389,10 +389,12 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
     if newest:
         rows.insert(0, newest)
     rows.append(_reconcile(tot, f" (this write-off {_usd(cents)})"))
-    after ="after the work on file was answered" if newest else "after the payer's answer"
+    # the story's own words for a write-off a person made later (a person reads the same sentence in the drawer and here)
+    after = ("while the payer had paid nothing" if tot["ins_paid"] <= 0 else f"after the payer's answer of {_day(last)}") + (
+        " and after the work on file was answered" if newest else "")
     still = f"; recoverable until {_day(lastw)} if the owner says Pursue" if lastw and lastw >= today else ""
-    return put("accepted", "staff_writeoff", f"Written off by staff in EMA on {_day(when)} ({_usd(cents)}, {codes}), {after} of "
-               f"{_day(last)}: a person's decision, on the owner's list of staff write-offs{still}", rows)
+    return put("accepted", "staff_writeoff", f"A person wrote this off in EMA on {_day(when)} ({codes}, {_usd(cents)}), on a day with "
+               f"no remittance posted, {after}: that person's decision, on the owner's list of staff write-offs{still}", rows)
 
 
 # ---------------------------------------------------------------------------------------------- the patient's side
@@ -414,6 +416,9 @@ def settled_by_patient(fx: dict, put) -> dict | None:
         return None
     if str(f.get("carc") or "") in PRACTICE_LIABLE:
         return None             # the patient's payment may be owed back: appeal it, or refund the patient (patient_paid_co)
+    se = S.settled_in_ema(fx)
+    if se and se.get("kind") != "patient_co":
+        return None             # the payer's answer put nothing on the practice: settled_in_ema's own words (moved_to_patient)
     tot = S._ema_line_totals(fx)
     if not tot["n"] or tot["several"] or tot["balance"] > 0 or tot["ins_paid"] > 0 or tot["charges"] <= 0 or tot["pat_paid"] <= 0:
         return None
@@ -480,13 +485,15 @@ def paid_on_work(fx: dict, anchor: str | None, text: str, rows: list, put) -> di
     Done, that payment as proof (what it paid against what was expected is the underpayment rules' to judge)."""
     f = fx["item"]
     keys = _keys(f)
-    if not anchor or not keys:
-        return None
+    if not anchor or not keys or f.get("category") not in ("denial", "bundling"):
+        return None             # a short payment's own answer is the underpayment rules' (a payment does not settle it)
+    floor = S._threshold(f)     # what closes a denial as paid (the detection run's own rule): never a payment below it
     rows835 = fx["r835"]["rows"]
     standing = S.standing_rows(rows835)
 
     def ours(x: dict) -> bool:
         return (str(x.get("date") or "") > anchor and x.get("line_key") != f.get("line_key") and (x.get("paid") or 0) > 0
+                and (x.get("paid") or 0) >= floor
                 and (x.get("status") in ("1", "19") or same_company(S.row_group(x)[0], f.get("payer_group"))))
     paid = [x for x in standing if _of_service(x, keys) and ours(x)]
     recode = ""

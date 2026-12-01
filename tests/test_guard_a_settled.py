@@ -640,3 +640,14 @@ def test_p_an_appeal_filed_is_not_lost_when_the_windows_to_file_close(store, led
     ar_line(store, ledger, tmp_path, note="05/10 appeal sent to payer with records", aging=D(2026, 5, 12))
     x = st(store, "2028-06-01")
     assert x["work_state"] != "expired" and x["rule"] in ("follow_up_due", "work_waiting"), (x["rule"], x["state_basis"])
+
+
+def test_e_a_denial_that_leaves_the_service_on_the_practice_keeps_what_the_patient_paid_as_owed_back_liable(store, ledger, tmp_path):
+    """Review s-1's rule kept: no authorization (CO-197), and the patient paid the whole charge: the practice may owe it
+    back, so it stays 'appeal it, or refund the patient' whatever the owner's switch says."""
+    denial(store, code="17311", reason=("CO", "197"), amount=600, signal="DENIED_AUTH", cat="denial")
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="17311", amount=600),
+                                   pay(F.link_no(1), F.check_no(1), 0, cpt="17311", posted=D(2026, 3, 31)),
+                                   patient_pay(600, cpt="17311", posted=D(2026, 4, 20)), later()])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("work_now", "patient_paid_co"), x["state_basis"]
