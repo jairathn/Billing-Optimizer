@@ -415,33 +415,45 @@ def test_results_and_the_scoreboard_leave_the_owners_work_out_and_give_it_one_li
 
 
 # ------------------------------------------------------------------------ the owner's loss on an item no longer listed
-GONE_DAY = "2026-06-06"                 # the run after the rules stopped finding the vendor's fees
+# When the two items' last windows close, and the days of the three runs: the run that flags both in Work now, the run
+# after the windows closed that counts each lost, and the run after the rules stopped finding the vendor's fees (the day
+# the pages are read)
+GONE_WEEKS = {
+    # the windows closed on Wednesday May 6: that week settled and was frozen by the run of June 5 (SETTLE_DAYS)
+    "past_week": {"deadline": "2026-05-01", "closes": "2026-05-06", "runs": ("2026-04-20", "2026-06-05", "2026-06-06")},
+    # the windows closed on Monday June 1, the week the pages are read (Wednesday June 3): Today's strip shows the week's
+    # loss (api._score_week: the scoreboard's current week)
+    "this_week": {"deadline": "2026-05-27", "closes": "2026-06-01", "runs": ("2026-05-20", "2026-06-02", "2026-06-03")},
+}
+GONE_KEYS = ("lost:since", "owner_lost:since")
 
 
-def _gone_owner_store(kind: str, path: str, figures: str):
+def _gone_owner_store(kind: str, path: str, figures: str, when: dict):
     """A biller's takeback and a payment vendor's fees ($90 each: tests/test_results.py's 835 denials, invented), both in
-    Work now, whose last windows closed on May 6 with nobody's work: the run of June 5 counts each lost. Then the rules stop
-    finding the vendor's fees: it is gone from the findings, and the Results registry keeps it with its loss. kind: the
-    server's file store or the compact image a serverless run works on. figures: the Results figures the pages read then:
-    'this_build' (the run of June 6 worked them out again), 'the_build_before' (the same, as the build before this one
+    Work now, whose last windows closed with nobody's work: the run after counts each lost. Then the rules stop finding the
+    vendor's fees: it is gone from the findings, and the Results registry keeps it with its loss. kind: the server's file
+    store or the compact image a serverless run works on. when: GONE_WEEKS' dates. figures: the Results figures the pages
+    read then: 'this_build' (the last run worked them out again), 'the_build_before' (the same, as the build before this one
     stored them: its year_parts named the items lost without their signals; a site shows them until its next run), or
     'no_refresh_since' (the run that stopped finding the item had no time left for the figures, as a serverless run that
-    analysed leaves them to the next run of its chain: the figures and the registry are June 5's, which still list it)."""
+    analysed leaves them to the next run of its chain: the figures and the registry are the run before's, which still list
+    it)."""
     from remitwatch import actions, results
     from tests.test_results import compact_store, denial, run
     from tests.test_states import new_store
+    flag_day, lost_day, gone_day = when["runs"]
     s = new_store(path) if kind == "file" else compact_store()
     actions.ensure_fax_tables(s.conn)
     for n, sig in ((2, "TAKEBACK"), (4, "FEE_SKIM")):
-        denial(s, n, signal=sig, category="fees", appeal_deadline="2026-05-01", closes_on="2026-05-06")
-    run(s, today="2026-04-20")
+        denial(s, n, signal=sig, category="fees", appeal_deadline=when["deadline"], closes_on=when["closes"])
+    run(s, today=flag_day)
     s.conn.execute("UPDATE findings SET work_state='expired' WHERE finding_id IN ('F2','F4')")
     s.conn.commit()
-    run(s, today="2026-06-05")
+    run(s, today=lost_day)
     s.conn.execute("DELETE FROM findings WHERE finding_id='F4'")
     s.conn.commit()
     if figures != "no_refresh_since":
-        run(s, today=GONE_DAY)
+        run(s, today=gone_day)
     if figures == "the_build_before":
         d = results.dashboard(s.conn)
         d["year_parts"].pop("lost_signals", None)
@@ -450,71 +462,96 @@ def _gone_owner_store(kind: str, path: str, figures: str):
     return s
 
 
-def _lost_reading(sb: dict, lists: dict, week: str) -> dict:
-    """What a host says of the money lost to deadlines: the billers' figure, the owner's line, the lists each opens and the
-    row of the week the windows closed (frozen by the run of June 5, with today's reading beside it where it moved)."""
+def _lost_reading(sb: dict, lists: dict, week: str, today: dict | None) -> dict:
+    """What a host says of the money lost to deadlines: the billers' figure, the owner's line, the lists each opens, the row
+    of the week the windows closed (a settled week frozen by a run, with today's reading beside it where it moved), and
+    Today's strip (its week and that week's lost to deadlines)."""
     row = next((w for w in sb["weeks"] if w["week"] == week), {})
     return {"lost": (sb["lost_cents"], sb["counts"]["lost"]), "owner_lost": (sb["owner_work"]["lost_cents"], sb["owner_work"]["lost_n"]),
-            "lists": lists, "week": (row.get("lost_cents"), row.get("lost_n"), row.get("now"))}
+            "lists": lists, "week": (row.get("lost_cents"), row.get("lost_n"), row.get("now")),
+            "today": (today or {}).get("week"), "today_lost": (today or {}).get("lost_cents")}
 
 
-@pytest.mark.parametrize("figures", ["this_build", "the_build_before", "no_refresh_since"])
-def test_the_owners_loss_on_an_item_no_longer_listed_is_the_owners_on_every_host(tmp_path, monkeypatch, figures):
+def _pages_reading(c, week: str) -> dict:
+    """The same reading through a host's pages (the routes): Results' scoreboard and the lists its figures open, and Today's
+    strip (/api/brief's score_week)."""
+    from remitwatch import states
+    states._RESPONSE_CACHE.clear()
+    lists = {k: [[r["finding_id"], r["cents"]] for r in c.get("/api/results/list", params={"key": k, "per": 500}).json()["items"]]
+             for k in GONE_KEYS}
+    return _lost_reading(c.get("/api/results/scoreboard").json(), lists, week, c.get("/api/brief").json().get("score_week"))
+
+
+@pytest.mark.parametrize("figures,when", [("this_build", "past_week"), ("the_build_before", "past_week"),
+                                          ("no_refresh_since", "past_week"), ("this_build", "this_week")])
+def test_the_owners_loss_on_an_item_no_longer_listed_is_the_owners_on_every_host(tmp_path, monkeypatch, figures, when):
     """A payment vendor's fees whose window closed with nobody's work is the owner's loss, never a biller's. Once the rules
     stop finding it (gone from the findings; the Results registry keeps it and its loss, and the dashboard's copy holds no
     registry), every host still puts its $90 on the owner's line, and the billers' Lost to deadlines holds the takeback's $90
-    alone: the server's store (its pages), the compact image a serverless run works on (its weekly email) and the dashboard's
-    copy each one makes (the serverless pages, read by the same routes). The same with the figures the build before stored,
-    which a site shows until its next run, and with the figures of the run before, when the run that stopped finding it had
-    no time left to work them out again (its registry still lists the item)."""
+    alone, on Results, its lists, the week's row and Today's strip: the server's pages over its store, the compact image a
+    serverless run works on (its weekly email) and the dashboard's copy each one makes (the serverless pages, read by the
+    same routes). The same with the figures the build before stored, which a site shows until its next run, and with the
+    figures of the run before, when the run that stopped finding it had no time left to work them out again (its registry
+    still lists the item). The loss in a week that settled and froze, and in the week the pages are read."""
     from fastapi.testclient import TestClient
 
     import remitwatch.api as api
     from remitwatch import cloud, results, states
     from remitwatch.state import LocalState
+    dates = GONE_WEEKS[when]
+    day = dates["runs"][-1]
     monkeypatch.setenv("REMITWATCH_TZ", "America/New_York")
     states._RESPONSE_CACHE.clear()
     states._RECOVERY_CACHE.clear()
-    monkeypatch.setattr(results, "_today", lambda today=None: str(today)[:10] if today else GONE_DAY)
+    monkeypatch.setattr(results, "_today", lambda today=None: str(today)[:10] if today else day)
     monkeypatch.setattr(api, "PASSWORD", "")
-    week = results.week_of("2026-05-06")
-    keys = ("lost:since", "owner_lost:since")
-    got, emails = {}, {}
+    week = results.week_of(dates["closes"])
+    got, emails, signals = {}, {}, {}
     for kind in ("file", "compact"):
-        s = _gone_owner_store(kind, str(tmp_path / f"{kind}.sqlite"), figures)
+        path = str(tmp_path / f"{kind}.sqlite")
+        s = _gone_owner_store(kind, path, figures, dates)
         try:
             reg = s.conn.execute("SELECT gone_on, lost_cents, signal FROM results_items WHERE finding_id='F4'").fetchone()
-            gone_on = None if figures == "no_refresh_since" else GONE_DAY
+            gone_on = None if figures == "no_refresh_since" else day
             assert tuple(reg) == (gone_on, 9000, "FEE_SKIM"), (kind, reg)        # no longer listed; the registry keeps its loss
             assert not s.conn.execute("SELECT 1 FROM findings WHERE finding_id='F4'").fetchone(), kind
-            if figures == "this_build":
-                # the run's figures name the signal of each item they count lost: no page needs the lists (large) or the
-                # registry (not on the dashboard's copy) to tell the owner's loss from a biller's
-                assert results.dashboard(s.conn)["year_parts"]["lost_signals"] == {"F2": "TAKEBACK", "F4": "FEE_SKIM"}, kind
-            got[kind] = _lost_reading(results.scoreboard(s.conn, GONE_DAY), {k: results.list_entries(s.conn, k, GONE_DAY) for k in keys}, week)
-            emails[kind] = [x for x in results.email_lines(s.conn, GONE_DAY) if "lost to deadlines" in x or "for the owner" in x]
+            signals[kind] = (results.dashboard(s.conn).get("year_parts") or {}).get("lost_signals")
+            if kind == "compact":
+                # the image has no pages: its own figures, and Today's strip as api._score_week reads it (the current week)
+                sb = results.scoreboard(s.conn, day)
+                cw = next((w for w in sb["weeks"] if w["week"] == sb["this_week"]), {})
+                got[kind] = _lost_reading(sb, {k: results.list_entries(s.conn, k, day) for k in GONE_KEYS}, week,
+                                          {"week": cw.get("week"), "lost_cents": cw.get("lost_cents")})
+            emails[kind] = [x for x in results.email_lines(s.conn, day) if "lost to deadlines" in x or "for the owner" in x]
             # the dashboard's copy, made as the run makes it, in this test's own folders
             monkeypatch.setenv("REMITWATCH_TMP", str(tmp_path / kind / "scratch"))
             cloud.save_serving(LocalState(str(tmp_path / kind / "state")), s.conn)
         finally:
             s.close()
+        if kind == "file":
+            # the server's pages: the routes over its store
+            monkeypatch.setenv("REMITWATCH_MODE", "server")
+            monkeypatch.setattr(api, "DB_PATH", path)
+            api.ensure_server_schema(path)
+            got[kind] = _pages_reading(TestClient(api.app), week)
         # the serverless pages: the same routes, over the dashboard's copy (api.db() through a fresh ServingCopy)
         monkeypatch.setenv("REMITWATCH_STATE_DIR", str(tmp_path / kind / "state"))
         monkeypatch.setenv("REMITWATCH_MODE", "serverless")
         monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
-        c = TestClient(api.app)
-        lists = {k: [[r["finding_id"], r["cents"]] for r in c.get("/api/results/list", params={"key": k, "per": 500}).json()["items"]]
-                 for k in keys}
-        got[f"{kind} copy"] = _lost_reading(c.get("/api/results/scoreboard").json(), lists, week)
+        got[f"{kind} copy"] = _pages_reading(TestClient(api.app), week)
         monkeypatch.setenv("REMITWATCH_MODE", "server")
     want = {"lost": (9000, 1), "owner_lost": (9000, 1), "lists": {"lost:since": [["F2", 9000]], "owner_lost:since": [["F4", 9000]]},
-            "week": (9000, 1, None)}
+            "week": (9000, 1, None), "today": results.week_of(day), "today_lost": 9000 if when == "this_week" else 0}
     assert got == {where: want for where in got}
     for kind, lines in emails.items():
         lost = [x for x in lines if "lost to deadlines" in x]
         owner = [x for x in lines if "for the owner" in x]
         assert len(lost) == 1 and "$90.00 on 1 item" in lost[0], (kind, lines)
         assert len(owner) == 1 and "$90.00 of their money passed its filing windows" in owner[0], (kind, lines)
+    # how: the run's figures name the signal of each item they count lost, so no page needs the lists (large) or the
+    # registry (not on the dashboard's copy) to tell the owner's loss from a biller's
+    if figures == "this_build":
+        assert signals == {k: {"F2": "TAKEBACK", "F4": "FEE_SKIM"} for k in signals}, signals
 
 
 # ------------------------------------------------------------------------------------------------------ the alert
