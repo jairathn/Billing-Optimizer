@@ -444,6 +444,23 @@ def test_the_report_checks_claims_and_emas_denials_leave_77600_out(tmp_path, kin
     got = det._owner_split([(CODE, "2026-09-14", 40000), ("99024", "2026-09-14", 0)], lambda x: x[0],
                            lambda x: (x[0], x[1], 15000), money=lambda x, _v: x[2] >= 100)
     assert got == ([(CODE, "2026-09-14", 40000)], None), got
+    # the analysis wires it: each report check's claim goes through the split on its way to an item (_emit_proto), and C7 is
+    # asked for its reasons without the rule's codes (run_ema_contractual)
+    seen: dict = {}
+    det._emit = lambda *a, **k: seen.update(args=a, kw=k)        # noqa: E731  (what the item would be made of)
+    det._emit_proto(dict(denied, category="denial", severity="medium", actionable="review", key_parts=("CB0000Y01C017", "2026-09-14"),
+                         carc="50", source="ema"))
+    assert seen["args"][6:8] == (50000, 50000) and seen["args"][10]["not_pursued"]["codes"] == [CODE], seen["args"][6:11]
+    from remitwatch import ema_checks as ec
+    asked: dict = {}
+    real = ec.denial_as_contractual
+    try:
+        ec.denial_as_contractual = lambda conn, **kw: asked.update(kw) or []      # noqa: E731
+        det.ema_on = True
+        det.run_ema_contractual()
+    finally:
+        ec.denial_as_contractual = real
+    assert asked["skip_codes"] == frozenset({CODE}), asked
     store.close()
 
 
@@ -696,6 +713,65 @@ def test_today_and_the_scoreboard_say_what_the_rule_lets_go(site):
     assert b["owner_rule"]["words"].startswith("Not pursued by the owner's rule: 6 items, $900.00")
 
 
+def test_the_write_off_policy_page_shows_the_rule_and_the_preview_counts_the_claims_kept(site):
+    """What the owner reads before and after: the preview counts the claims that stay listed for their other codes (the three
+    claims of 77600 and 17311); the Write-off policy page lists the rule with the owner's words and what it lets go."""
+    p = site.c.get("/api/hide/preview", params={"payer_group": "*", "code": CODE}).json()
+    assert (p["n"], p["claims"], p["every_payer"], p["owner"]) == (6, 3, True, True), p
+    before = site.c.get("/api/ema/policy").json()["codes"]
+    assert before["rules"] == [] and before["owner_set"] is True and before["figure"]["n"] == 0, before
+    assert _every_payer(site).status_code == 200
+    k = site.c.get("/api/ema/policy").json()["codes"]
+    assert [(r["code"], r["note"]) for r in k["rules"]] == [(CODE, WORDS)] and "(owner's password)" in k["rules"][0]["actor"]
+    assert [(x["code"], x["n"], x["cents"]) for x in k["by_code"]] == [(CODE, 6, 90000)], k["by_code"]
+    assert k["figure"]["words"].startswith("Not pursued by the owner's rule: 6 items, $900.00"), k["figure"]
+
+
+def test_the_rule_is_said_in_the_story_the_decision_log_the_weekly_summary_and_the_email(tmp_path, kind, monkeypatch):
+    """Each item the rule lets go says so in its history, with the owner's words; a claim kept for its 17311 says in its
+    story what was left out of its amount, so the amount reconciles with the claim; the decision log names the rule for an
+    item a run let go; the weekly summary and the email count it on its own line."""
+    from remitwatch import report, story
+    w = World(tmp_path, kind)
+    for payer, pid, day, claims in _files():
+        w.remit(claims, day, payer=payer, payer_id=pid)
+    # and a whole claim of a 77600 beside a G2211 (nothing to appeal on its own): the rule covers it only once the next run
+    # lists its 77600 alone, so that run's hide pass lets it go, and its decision log names the rule
+    w.remit([clm("CB0000160C017", "4", "430.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*16*400.00~", DOS)
+                 + sv("G2211", "30.00", "0.00", 1, "CAS*CO*16*30.00~", DOS), dos=DOS)], "20260421", payer="ANTHEM", payer_id="ANTHM")
+    w.run("r1", today="2026-05-01")
+    conn = w.store.conn
+    _add_rule(conn, "2026-05-02T15:00:00+00:00")
+    w.remit([clm("CB0000460C017", "1", "400.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*50*400.00~", DOS), dos=DOS)],
+            "20260425", payer="CIGNA", payer_id="CIGNA")
+    w.run("r2", today="2026-05-03")
+    rows = _by_pcn(w)
+    g2211 = rows["CB0000160C017|CLAIM_DENIED_UNPAID"]
+    assert g2211["status"] == "dismissed" and _ev(g2211)["codes"] == [CODE], (g2211["status"], _ev(g2211))
+    got = [tuple(r) for r in conn.execute("SELECT kind, rule FROM item_decisions WHERE finding_id=? AND run_id='r2' AND kind='hidden'",
+                                          (g2211["finding_id"],))]
+    assert got == [("hidden", "hide_rule:every payer|the owner's code rule")], got
+    new = rows["CB0000460C017|DENIED_MEDICAL_NECESSITY"]
+    assert new["status"] == "dismissed" and new["work_state"] == "accepted"
+    said = f"Let go: Not pursued, the owner's rule for code {CODE} from every payer: {WORDS}"
+    for k in ("CB0000460C017|DENIED_MEDICAL_NECESSITY", "CB0000150C017|DENIED_MEDICAL_NECESSITY"):
+        ex = story.explain(conn, rows[k]["finding_id"], today="2026-05-03")
+        assert said in [r.get("text") for r in ex["story"]["rows"]], (k, [r.get("text") for r in ex["story"]["rows"]])
+        assert (ex["state"]["work_state"], ex["state"]["rule"]) == ("accepted", "hidden_rule"), ex["state"]
+    mixed = rows["CB0000151C017|CLAIM_DENIED_UNPAID"]
+    ex = story.explain(conn, mixed["finding_id"], today="2026-05-03")
+    note = f"Code {CODE} ($150.00) is left out of this item's amount: it is not pursued from any payer, the owner's rule."
+    assert any(n.startswith(note) for n in ex["story"]["notes"]), ex["story"]["notes"]
+    text = report.build_report(w.store)
+    words = (f"Not pursued by the owner's rule: 8 items, $1,200.00, and $450.00 left out of 3 items kept for their other codes "
+             f"(code {CODE} from every payer).")
+    assert "## Not pursued by the owner's rule" in text and words in text, text
+    monkeypatch.setattr(results, "recovered_lines", lambda *_a, **_k: ["Recovered through work in RemitWatch: $0.00 on 0 items."])
+    lines = results.email_lines(conn, "2026-05-03")
+    assert words[:-1] + "; let go by the owner's rule, never counted as given up or lost." in lines, lines
+    w.store.close()
+
+
 # ------------------------------------------------------------------------- the serverless host: journal, then the run
 def test_the_journal_carries_the_rule_to_the_serverless_run(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
@@ -733,15 +809,24 @@ def test_the_journal_carries_the_rule_to_the_serverless_run(tmp_path, monkeypatc
                headers=dict(h, **{api.OWNER_HEADER: OWNER_PW}))
     assert r.status_code == 200 and r.json()["hidden"] == 6, r.text
     assert len(state.list(cloud.ACTIONS)) == 1                        # journaled: it lasts, and reaches the next run
+    # a biller takes one of them back (Started) on this host after the rule: journaled too, and the run that folds both
+    # keeps the person's decision (the rule never lets go again an item a person changed)
+    let_go = sorted(i["finding_id"] for i in c.get("/api/findings", params={"status": "all", "limit": 100}, headers=h).json()["items"]
+                    if i["status"] == "dismissed")
+    assert len(let_go) == 6
+    r = c.post(f"/api/findings/{let_go[0]}/status", json={"status": "in_progress", "seen_status": "dismissed"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert len(state.list(cloud.ACTIONS)) == 2
     time.sleep(1.05)
     out = cycle(state, client)
-    assert "error" not in out and out["actions_folded"] == 1 and "detect" in out, out
+    assert "error" not in out and out["actions_folded"] == 2 and "detect" in out, out
     conn = raw_conn(state)
     assert [tuple(r) for r in conn.execute("SELECT payer_group, code, note FROM hide_rules WHERE removed_at IS NULL")] == [("*", CODE, WORDS)]
     st = dict(conn.execute("SELECT status, COUNT(*) FROM findings WHERE COALESCE(stale,0)=0 GROUP BY status").fetchall())
-    assert st == {"dismissed": 6, "open": 6}, st
+    assert st == {"dismissed": 5, "in_progress": 1, "open": 6}, st
+    assert conn.execute("SELECT status FROM findings WHERE finding_id=?", (let_go[0],)).fetchone()[0] == "in_progress"
     mixed = conn.execute("SELECT shortfall_cents, evidence FROM findings WHERE signal='CLAIM_DENIED_UNPAID' AND status='open'").fetchall()
     assert len(mixed) == 3 and all(s == 50000 and json.loads(e)["not_pursued"]["codes"] == [CODE] for s, e in mixed)
     fresh = cloud.ServingCopy().connection()        # the dashboard's copy, on an instance that starts now
-    assert fresh.execute("SELECT COUNT(*) FROM findings WHERE status='dismissed'").fetchone()[0] == 6
+    assert dict(fresh.execute("SELECT status, COUNT(*) FROM findings WHERE COALESCE(stale,0)=0 GROUP BY status").fetchall()) == st
     fresh.close()

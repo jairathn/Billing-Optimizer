@@ -606,8 +606,10 @@ def _rows_remitwatch(fx: dict) -> list[dict]:
             text = "Reopened automatically: the payment it was closed on no longer stands"
         elif k == "hidden":
             said = str(e.get("note") or "")
-            # the owner's rule for a code from every payer writes its own line (actions.rule_event_note): it is the owner's
-            text = f"Let go: {said}" if said.startswith(S.OWNER_RULE_NOTE) else f"Let go by a hide rule: {said}".rstrip(": ")
+            # the owner's rule for a code from every payer writes its own line (actions.rule_event_note): it is the owner's.
+            # The owner's words usually end a sentence already, and the row adds the full stop below
+            text = (f"Let go: {said.rstrip('. ')}" if said.startswith(S.OWNER_RULE_NOTE) else
+                    f"Let go by a hide rule: {said}".rstrip(": "))
         elif k == "unhidden":
             text = "Brought back: the hide rule was removed"
         elif k == "signal_changed":
