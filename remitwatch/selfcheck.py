@@ -3990,6 +3990,7 @@ LEVEL_WORDS = {"gcrm": "payer group x code x reason x modifier", "gcr": "payer g
                "gr": "payer group x reason", "r": "reason", "all": "all denials", "facts": "payer group x code, all answers"}
 NO_HISTORY_WORDS = ("No recovery history for this kind of item (a short payment, an unanswered claim or a contract question): "
                     "ranked by its full dollars")
+NO_REASON_WORDS = "EMA shows no reason for this denial"
 
 
 def _from_ema_words(v: dict) -> str:
@@ -4052,6 +4053,8 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
          payer group x code, then the facts' count of its answers to the code where it holds RATE_MIN_CASES answers;
       3. only when the payer's own record is too thin: every payer's denials for the reason, then all denials, the words
          saying how few cases the payer has.
+    A denial EMA shows with no reason posted (an "A/R Denied" item) takes the levels that need no reason: the payer's own
+    record for the code, then all denials, the words saying EMA shows no reason.
     Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake are worth 0 to recover; kinds
     of item no denial history speaks for (short payments, unanswered claims, contract questions) keep their full
     dollars, and say so."""
@@ -4075,17 +4078,22 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     carc = str(item.get("carc") or "").strip()
     m = re.match(r"^(?:CO|OA|PI|PR|CR)?-?([A-Z0-9]{1,4})$", carc.upper()) if carc else None
     carc = m.group(1) if m else carc
-    if not carc or carc in ROUTINE_CARCS:
+    # a denial EMA's A/R shows with no reason posted (ema_checks.ema_denials' "A/R Denied"): still the payer's denial of the
+    # code, so its own record for the code speaks for it, never its full dollars as if it were sure to be paid
+    no_reason = not carc and sig == "EMA_DENIED" and bool(code)
+    if (not carc and not no_reason) or carc in ROUTINE_CARCS:
         return dollars, None, NO_HISTORY_WORDS
     mod = str(item.get("modifiers") or "").split(",")[0].strip()
     lv = (rates or {}).get("levels") or {}
     tried: list[str] = []
+    note = f"; {NO_REASON_WORDS}" if no_reason else ""
 
     def fell_back() -> str:
-        return f"; {' and '.join(tried)} had fewer than {RATE_MIN_CASES} cases" if tried else ""
+        return (f"; {' and '.join(tried)} had fewer than {RATE_MIN_CASES} cases" if tried else "") + note
     for level, key in (("gcrm", (grp, code, carc, mod)), ("gcr", (grp, code, carc)), ("gr", (grp, carc)), ("gc", (grp, code)),
                        ("facts", None)):
-        if (level == "gcrm" and not mod) or (level in ("gcrm", "gcr", "gc") and not code):
+        if (level == "gcrm" and not mod) or (level in ("gcrm", "gcr", "gc") and not code) \
+                or (no_reason and level in ("gcrm", "gcr", "gr")):
             continue
         if level == "facts":
             # the payer's own answers to the code, paid or not: its own record still, before any payer's but its own
@@ -4105,10 +4113,15 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     else:
         k = int(((lv.get("gr") or {}).get(f"{grp}|{carc}") or {}).get("n") or 0)
         own = f"{who} has {k:,} denial{'' if k == 1 else 's'} for reason {carc} on file, fewer than {RATE_MIN_CASES}"
+    a = (rates or {}).get("all")
+    if no_reason:
+        # no reason to look up every payer's denials by: all of them
+        if a and a.get("n"):
+            return int(round(dollars * a["rate"])), a["rate"], f"{_level_words('all', a, grp, code, carc, mod)}; {NO_REASON_WORDS}, and {own}"
+        return dollars, None, "No denial history on file yet: ranked by its full dollars"
     v = (lv.get("r") or {}).get(carc)
     if v and v["n"] >= RATE_MIN_CASES:
         return int(round(dollars * v["rate"])), v["rate"], f"{_level_words('r', v, grp, code, carc, mod)}; {own}"
-    a = (rates or {}).get("all")
     if a and a.get("n"):
         r_n = int((v or {}).get("n") or 0)
         return int(round(dollars * a["rate"])), a["rate"], (f"{_level_words('all', a, grp, code, carc, mod)}; {own}, and every "
