@@ -3035,11 +3035,30 @@ def _policy_words(key: str) -> str:
     return f"{who} {what} " + (f"of {code}{('-' + mod) if mod else ''}" if code else "on every code")
 
 
+def _same_patient_rows(conn: sqlite3.Connection, claim_key: Any, sql: str, params: tuple) -> list[tuple]:
+    """The rows `sql` gives for the patient of the 835 claim `claim_key`, by detection's own rule for "this patient"
+    (detect.patient_keys: the member id by its core, codes.member_core, so one written with the payer's plan prefix and one
+    without are one id; and the last and first name, so a family on one subscriber id is not one patient). `sql` takes the
+    member id's core as its last parameter (compared as rw_member_core(c.patient_id) = ?, which narrows the rows first) and
+    ends its columns with c.patient_id, c.patient_last, c.patient_first, which are checked and left off. [] when the claim
+    names no patient a key can be made of (no member id, one too short to tell people apart, or no name)."""
+    from .codes import member_core, register_member_core
+    from .detect import patient_keys
+    if not claim_key or not {"patient_id", "patient_last", "patient_first"} <= _cols(conn, "claims"):
+        return []
+    me = conn.execute("SELECT patient_id, patient_last, patient_first FROM claims WHERE claim_key = ?", (claim_key,)).fetchone()
+    key = patient_keys(*me)[0] if me else None
+    if not key:
+        return []
+    register_member_core(conn)
+    return [r[:-3] for r in conn.execute(sql, params + (member_core(me[0]),)) if patient_keys(*r[-3:])[0] == key]
+
+
 def same_day_lines(conn: sqlite3.Connection, f: dict) -> list[dict]:
     """The other procedures of the item's patient on its date of service, as the 835s answered them (the item's bill, and
-    the patient's other claims that day by the payer's member record; standing answers, the best allowed amount of each
-    code): what a multiple-procedure reduction ranks the item's code against. The member record is only matched, never
-    shown."""
+    the patient's other claims that day, the same person as detection tells one (_same_patient_rows: the member record by
+    its core, and the name); standing answers, the best allowed amount of each code): what a multiple-procedure reduction
+    ranks the item's code against. The member record is only matched, never shown."""
     svc, code = f.get("service_date"), f.get("procedure_code")
     if not svc or not _table(conn, "claims") or not _table(conn, "lines"):
         return []
@@ -3054,12 +3073,12 @@ def same_day_lines(conn: sqlite3.Connection, f: dict) -> list[dict]:
                 WHERE c.patient_control_number >= ? AND c.patient_control_number < ? AND COALESCE(l.service_date, c.statement_from) = ?
                   AND COALESCE(t.superseded, 0) = 0""", (b, b + "~", svc)).fetchall()
     if "patient_id" in ccols and f.get("claim_key") and "service_date" in lcols:
-        pid = conn.execute("SELECT patient_id FROM claims WHERE claim_key = ?", (f["claim_key"],)).fetchone()
-        if pid and pid[0]:
-            rows += conn.execute(
-                f"""SELECT c.patient_control_number, c.claim_status_code, l.procedure_code, {allowed}, l.paid_cents, l.charge_cents, 0
-                    FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = c.transaction_key
-                    WHERE l.service_date = ? AND c.patient_id = ? AND COALESCE(t.superseded, 0) = 0""", (svc, pid[0])).fetchall()
+        rows += _same_patient_rows(
+            conn, f["claim_key"],
+            f"""SELECT c.patient_control_number, c.claim_status_code, l.procedure_code, {allowed}, l.paid_cents, l.charge_cents, 0,
+                       c.patient_id, c.patient_last, c.patient_first
+                FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = c.transaction_key
+                WHERE l.service_date = ? AND COALESCE(t.superseded, 0) = 0 AND rw_member_core(c.patient_id) = ?""", (svc,))
     best: dict[str, dict] = {}
     for pcn, st_, cd, al, paid, chg, same_bill in rows:
         if (same_bill and bill_of(pcn) != b) or str(st_) == "22" or not cd or cd == code:

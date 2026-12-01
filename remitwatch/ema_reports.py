@@ -1140,6 +1140,8 @@ def register_functions(conn: sqlite3.Connection, salt: bytes | None = None, *, c
         conn.create_function("rw_name_key", 2, lambda last, first: None, deterministic=True)
     else:
         conn.create_function("rw_name_key", 2, lambda last, first: name_key_parts(salt, last, first), deterministic=True)
+    # a payer's member id as every rule compares it (codes.member_core: with or without the payer's plan prefix, one id)
+    codes.register_member_core(conn)
     conn.create_function("rw_status_class", 1, lambda s: status_class(s), deterministic=True)
     conn.create_function("rw_status_class", 2, lambda s, a: status_class(s, None if a is None else bool(a)), deterministic=True)
     conn.create_function("rw_bill", 1, bill_of_claim, deterministic=True)

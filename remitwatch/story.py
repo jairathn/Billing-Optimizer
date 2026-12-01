@@ -1902,15 +1902,16 @@ def _payer_paid_like(conn: sqlite3.Connection, f: dict) -> dict | None:
                WHERE c.patient_control_number >= ? AND c.patient_control_number < ? AND l.procedure_code = ? AND COALESCE(t.superseded, 0) = 0
                  AND COALESCE(l.paid_cents, 0) > 0""", (b, b + "~", code)).fetchall()
     if "patient_id" in S._cols(conn, "claims") and f.get("claim_key"):
-        pid = conn.execute("SELECT patient_id FROM claims WHERE claim_key = ?", (f["claim_key"],)).fetchone()
-        if pid and pid[0]:
-            # the patient's other claims of a course (each fraction or visit its own claim), within 120 days either side
-            rows += conn.execute(
-                """SELECT c.patient_control_number, c.claim_status_code, COALESCE(l.service_date, c.statement_from), l.paid_cents, c.payer_name,
-                          c.claim_filing_indicator, 0
-                   FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = c.transaction_key
-                   WHERE l.procedure_code = ? AND c.patient_id = ? AND COALESCE(t.superseded, 0) = 0 AND COALESCE(l.paid_cents, 0) > 0
-                     AND l.service_date BETWEEN ? AND ?""", (code, pid[0], S._add(svc0, -120), S._add(svc0, 120))).fetchall()
+        # the patient's other claims of a course (each fraction or visit its own claim), within 120 days either side: the same
+        # person as detection tells one (states._same_patient_rows: the member id by its core, with or without the payer's
+        # plan prefix, and the name, so a family member's paid claim is no evidence for this patient)
+        rows += S._same_patient_rows(
+            conn, f["claim_key"],
+            """SELECT c.patient_control_number, c.claim_status_code, COALESCE(l.service_date, c.statement_from), l.paid_cents, c.payer_name,
+                      c.claim_filing_indicator, 0, c.patient_id, c.patient_last, c.patient_first
+               FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = c.transaction_key
+               WHERE l.procedure_code = ? AND COALESCE(t.superseded, 0) = 0 AND COALESCE(l.paid_cents, 0) > 0
+                 AND l.service_date BETWEEN ? AND ? AND rw_member_core(c.patient_id) = ?""", (code, S._add(svc0, -120), S._add(svc0, 120)))
     hits = {}
     for pcn, st, svc, paid, payer, cfi, same_bill in rows:
         if (same_bill and S.bill_of(pcn) != b) or str(st) == "22" or svc == svc0:

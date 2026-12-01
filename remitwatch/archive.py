@@ -550,8 +550,8 @@ _PATIENT_KEYS: Any = None
 
 def _pday_fn(pid: Any, last: Any, first: Any, day: Any) -> str | None:
     """The key of one patient's service day: detection's own key for "this patient" across claims (detect.patient_keys:
-    the member number with the name, else the name alone; its rules that weigh two claims of a day together compare
-    exactly this) with the line's service day. Hashed: the index names no patient."""
+    the member number, by its core, with the name, else the name alone; its rules that weigh two claims of a day together
+    compare exactly this) with the line's service day. Hashed: the index names no patient."""
     global _PATIENT_KEYS
     if _PATIENT_KEYS is None:
         from .detect import patient_keys
@@ -562,6 +562,20 @@ def _pday_fn(pid: Any, last: Any, first: Any, day: Any) -> str | None:
     if not k:
         return None
     return hashlib.sha256(f"{k}#{str(day or '')[:10]}".encode("utf-8")).hexdigest()[:24]
+
+
+def _pday_whole_fn(pid: Any, last: Any, first: Any, day: Any) -> str | None:
+    """The key archives made of a patient's service day before detection compared member ids by their core
+    (codes.member_core), with the whole member id: None where it is _pday_fn's own key (every id but one of twelve or more
+    letters and digits whose first three hold a letter, a payer's plan prefix). A day archived then keeps that key in
+    archive_days, and only this key meets it: a bill archives both (_day_rows), and the store's claims are looked up by
+    both (_day_touched), so such a day is still found and comes back whole."""
+    from .codes import MEMBER_CORE_MIN, member_core
+    norm = lambda v: "".join(ch for ch in str(v or "").upper() if ch.isalnum())     # noqa: E731
+    p = norm(pid)
+    if len(p) < MEMBER_CORE_MIN or member_core(p) == p or not (norm(last) and norm(first)):
+        return None
+    return hashlib.sha256(f"P:{p}|{norm(last)}|{norm(first)}#{str(day or '')[:10]}".encode("utf-8")).hexdigest()[:24]
 
 
 # the date detection gives a line (detect.Detector.load): its own date, else its one-day service period, else its claim's
@@ -586,7 +600,8 @@ def _line_day(line: dict, claim: dict) -> Any:
 
 
 def _register(conn: sqlite3.Connection) -> None:
-    for name, n, fn in (("rw_arc_bill", 2, _bill_fn), ("rw_arc_ebill", 1, _ebill_fn), ("rw_arc_pday", 4, _pday_fn)):
+    for name, n, fn in (("rw_arc_bill", 2, _bill_fn), ("rw_arc_ebill", 1, _ebill_fn), ("rw_arc_pday", 4, _pday_fn),
+                        ("rw_arc_pday_whole", 4, _pday_whole_fn)):
         try:
             conn.create_function(name, n, fn, deterministic=True)
         except (TypeError, sqlite3.NotSupportedError):        # an SQLite without deterministic functions
@@ -1289,10 +1304,13 @@ def _day_rows(rec: dict) -> list[tuple]:
     for r in ln["rows"]:
         claim = claims.get(r[li["claim_key"]])
         if claim is not None:
-            k = _pday_fn(claim.get("patient_id"), claim.get("patient_last"), claim.get("patient_first"),
-                         _line_day(dict(zip(ln["cols"], r)), claim))
-            if k:
-                keys.add(k)
+            # the day's key, and the key archives made of it before member ids were compared by their core: a day archived
+            # then (that key alone) and this bill still meet (_day_mates)
+            for fn in (_pday_fn, _pday_whole_fn):
+                k = fn(claim.get("patient_id"), claim.get("patient_last"), claim.get("patient_first"),
+                       _line_day(dict(zip(ln["cols"], r)), claim))
+                if k:
+                    keys.add(k)
     return [(k, rec["bill"]) for k in sorted(keys)]
 
 
@@ -2655,12 +2673,15 @@ def _day_touched(conn: sqlite3.Connection) -> set[str]:
         return set()
     _register(conn)
     hi = str(conn.execute("SELECT MAX(svc_hi) FROM archive_bills").fetchone()[0] or "")[:10]
+    # each day by its key and by the key archives made of it before member ids were compared by their core (_pday_whole_fn:
+    # a day archived then holds that key alone)
     return {b for (b,) in conn.execute(
-        f"""SELECT DISTINCT a.bill FROM (SELECT DISTINCT rw_arc_pday(d.patient_id, d.patient_last, d.patient_first, d.day) AS k
+        f"""SELECT DISTINCT a.bill FROM (SELECT DISTINCT rw_arc_pday(d.patient_id, d.patient_last, d.patient_first, d.day) AS k,
+                                                 rw_arc_pday_whole(d.patient_id, d.patient_last, d.patient_first, d.day) AS k0
                 FROM (SELECT DISTINCT cl.patient_id, cl.patient_last, cl.patient_first, {LINE_DAY_SQL} AS day
                       FROM lines l JOIN claims cl ON cl.claim_key = l.claim_key) d
                 WHERE d.day IS NULL OR d.day <= ?) h
-            JOIN archive_days a ON a.k = h.k""", (hi,))}
+            JOIN archive_days a ON a.k IN (h.k, h.k0)""", (hi,))}
 
 
 def restore_touched(conn: sqlite3.Connection, *, sink: Any, today: Any = None, run_id: str | None = None, limit: int = 500,

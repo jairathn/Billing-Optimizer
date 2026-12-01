@@ -44,6 +44,8 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from .codes import member_core
+
 SRFAX_URL = "https://www.srfax.com/SRF_SecWebSvc.php"
 TIMEOUT = (10, 120)
 # days a payer has to answer an appeal before a second request is sent: Medicare and Medicare Advantage decide a
@@ -837,7 +839,9 @@ def match_inbound(conn: sqlite3.Connection, cls: dict, caller: str | None = None
     if "findings" not in have or "claims" not in have:
         return out
     nums = {_norm(n) for n in cls.get("claim_numbers") or [] if isinstance(n, str) and len(_norm(n)) >= 5}
-    members = {_norm(m) for m in cls.get("member_ids") or [] if isinstance(m, str) and len(_norm(m)) >= 5}
+    # member ids by their core (codes.member_core): a letter may print the payer's plan prefix the remittance left off, or
+    # the other way round; an id too short to tell people apart names no one
+    members = {member_core(m) for m in cls.get("member_ids") or [] if isinstance(m, str)} - {None}
     days = {d[:10] for d in cls.get("service_dates") or [] if isinstance(d, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d[:10])}
     codes = {_norm(c)[:5] for c in cls.get("procedure_codes") or [] if isinstance(c, str) and len(_norm(c)) >= 5}
     last, first = _norm(cls.get("patient_last")), _norm(cls.get("patient_first"))
@@ -859,7 +863,7 @@ def match_inbound(conn: sqlite3.Connection, cls: dict, caller: str | None = None
             how = "payer_claim"
         elif bill and last and rlast == last:
             how = "bill_and_name"           # the bill names one patient's visit: before the member ID, which a family can share
-        elif members and same_day and members & {_norm(r[k]) for k in ("patient_id", "insured_id", "member_id_ref") if r[k]}:
+        elif members and same_day and members & {member_core(r[k]) for k in ("patient_id", "insured_id", "member_id_ref")}:
             rfirst = _norm(r["patient_first"])
             if (last and rlast and rlast != last) or (first and rfirst and not _first_agrees(first, rfirst)):
                 # the family's member ID, the day of the visit, and another patient's name: a letter about a relative

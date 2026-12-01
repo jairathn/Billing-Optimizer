@@ -41,7 +41,7 @@ from contextvars import ContextVar
 
 from . import __version__, runlog, runtime
 from .actions import STATUSES, apply_alert_ack, apply_status
-from .codes import CARC, RARC, member_number
+from .codes import CARC, RARC, member_core, member_number
 from .detect import DOWNCODE_SIGNALS, EM_SQL, PATTERN_SQL, ensure_schema, pattern_windows
 
 DB_PATH = os.environ.get("REMITWATCH_DB", "data/remitwatch.sqlite")
@@ -1024,6 +1024,31 @@ def _list_sql(column: str, value: str | None, cols: set[str]) -> tuple[str, list
     return f"{column} IN ({','.join('?' * len(vals))})", vals
 
 
+def _same_patient_claims(claim_key: str) -> list[str]:
+    """The 835 claims of the patient on this claim, for "this patient's items": the same last and first name as written,
+    and the same member number (the patient's, else the insured's), compared by its core (codes.member_core: one number
+    written with the payer's plan prefix on one remittance and without it on another is one number), or exactly where it
+    is too short to have one (a blank too: the name decides, as before). The claim itself when it is on file."""
+    me = one("SELECT patient_last, patient_first, COALESCE(NULLIF(patient_id,''), insured_id) AS ident FROM claims WHERE claim_key=?",
+             (claim_key,))
+    if me is None:
+        return []
+    ident = lambda v: member_core(v) or v       # noqa: E731
+    want = ident(me["ident"])
+    return [r["claim_key"] for r in rows("SELECT claim_key, COALESCE(NULLIF(patient_id,''), insured_id) AS ident FROM claims "
+                                         "WHERE patient_last IS ? AND patient_first IS ?", (me["patient_last"], me["patient_first"]))
+            if ident(r["ident"]) == want]
+
+
+def _member_search_forms(number: str) -> list[str]:
+    """What a member number typed in a search box is looked for as: what was typed, and, when it was typed with the payer's
+    plan prefix, its core too (codes.member_core): a card or a letter prints the prefix that a remittance may leave off, and
+    the core is the part both forms hold, so a search that matches any part of the number finds both."""
+    core = member_core(number)
+    whole = "".join(ch for ch in number.upper() if ch.isalnum())
+    return [number] + ([core] if core and core != whole else [])
+
+
 def _filters(signal, category, payer, year, status, severity, actionable, q, provider, code, deadline, handling=None, extra: dict | None = None,
              patient_of: str | None = None, kind: str | None = None, live: bool = False, paid_days: int = 0, min_dollars: int = 0, *,
              ema: str | None = None, state: str | None = None, ema_outcome: str | None = None, source: str | None = None,
@@ -1052,12 +1077,11 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
         params.append(f"-{int(paid_days)} days")
     if patient_of:
         if SHOW_PHI:
-            # everything for the patient on this claim: same name and same member number, exactly. A search on the number
-            # would also bring in the rest of a family on one policy.
-            ident = "COALESCE(NULLIF({a}.patient_id,''), {a}.insured_id)"
-            where.append("claim_key IN (SELECT c.claim_key FROM claims c, claims k WHERE k.claim_key=? AND c.patient_last IS k.patient_last "
-                         f"AND c.patient_first IS k.patient_first AND {ident.format(a='c')} IS {ident.format(a='k')})")
-            params.append(patient_of)
+            # everything for the patient on this claim: same name and same member number. A search on the number would also
+            # bring in the rest of a family on one policy.
+            mine = _same_patient_claims(patient_of)
+            where.append(f"claim_key IN ({','.join('?' * len(mine))})" if mine else "0")
+            params += mine
         else:
             where.append("0")       # with names hidden nothing says which findings belong to one person
     for k, v in (extra or {}).items():
@@ -1165,11 +1189,12 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
             has_digit = bool(re.search(r"\d", number))
             if has_digit:
                 # or part of a member number, typed with or without the spaces and dashes a card prints, whichever way
-                # the payer wrote it
+                # the payer wrote it, with or without its plan prefix (_member_search_forms)
                 bare = "REPLACE(REPLACE(c.{k}_id,'-',''),' ','')"
-                who += (f" OR ({bare.format(k='patient')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='patient')})"
-                        f" OR ({bare.format(k='insured')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='insured')})")
-                who_params += [f"%{number}%"] * 2
+                for n in _member_search_forms(number):
+                    who += (f" OR ({bare.format(k='patient')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='patient')})"
+                            f" OR ({bare.format(k='insured')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='insured')})")
+                    who_params += [f"%{n}%"] * 2
             clause += f" OR claim_key IN (SELECT c.claim_key FROM claims c WHERE {who})"
             params += who_params
             if has_table("ema_rows"):
@@ -1182,9 +1207,10 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
                        f"SELECT c.patient_control_number FROM claims c WHERE {name_only})))")
                 ema_params = name_params
                 if has_digit:
-                    ema += (f" OR patient_control_number IN (SELECT e.claim_id FROM ema_rows e WHERE e.claim_id IN ({mine}) "
-                            "AND REPLACE(REPLACE(e.policy_number,'-',''),' ','') LIKE ?)")
-                    ema_params = ema_params + [f"%{number}%"]
+                    for n in _member_search_forms(number):
+                        ema += (f" OR patient_control_number IN (SELECT e.claim_id FROM ema_rows e WHERE e.claim_id IN ({mine}) "
+                                "AND REPLACE(REPLACE(e.policy_number,'-',''),' ','') LIKE ?)")
+                        ema_params = ema_params + [f"%{n}%"]
                 clause += f" OR (claim_key IS NULL AND ({ema}))"
                 params += ema_params
         where.append(f"({clause})")
@@ -2457,9 +2483,10 @@ def claims_search(q: Optional[str] = None, request: Request = None, _: str = Dep
         number = re.sub(r"[\s\-]", "", text)
         if re.search(r"\d", number) and len(number) >= 4:
             bare = "REPLACE(REPLACE(c.{k}_id,'-',''),' ','')"
-            clause += (f" OR ({bare.format(k='patient')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='patient')})"
-                       f" OR ({bare.format(k='insured')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='insured')})")
-            params += [f"%{number}%"] * 2
+            for n in _member_search_forms(number):      # with or without the payer's plan prefix
+                clause += (f" OR ({bare.format(k='patient')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='patient')})"
+                           f" OR ({bare.format(k='insured')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='insured')})")
+                params += [f"%{n}%"] * 2
         found += rows(f"SELECT c.patient_control_number pcn FROM claims c WHERE {clause} LIMIT 500", tuple(params))
     # and claims EMA holds that no payer has answered yet
     if has_table("ema_rows"):
