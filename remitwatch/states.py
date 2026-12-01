@@ -40,6 +40,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Sequence
 
 from .archive_rules import WRONG_PAYER_CARCS as _ARCHIVE_WRONG_PAYER_CARCS
+from .actions import OWNER_RULE_NOTE
 from .runtime import practice_date
 
 STATES = ("work_now", "waiting", "done", "accepted", "expired", "cant_check")
@@ -3520,6 +3521,12 @@ def _decide(fx: dict, today: str) -> dict:
         res["person"] = True
         hidden = next((e for e in reversed(events) if e["kind"] in ("hidden", "unhidden", "manual")), None)
         if hidden and hidden["kind"] == "hidden":
+            said = str(hidden.get("note") or "")
+            if said.startswith(OWNER_RULE_NOTE):
+                # the owner's rule for a code from every payer (actions.rule_event_note): its line says what the rule is and
+                # the owner's words, never one payer's name
+                return put("accepted", "hidden_rule", f"Hidden by the rule for every payer: {said}",
+                           [{"source": "remitwatch", "kind": "hidden", "text": said}])
             return put("accepted", "hidden_rule", f"Hidden by the rule for {grp or 'this payer'}: {hidden.get('note') or 'not expected to pay these'}",
                        [{"source": "remitwatch", "kind": "hidden", "text": hidden.get("note") or "hidden by a rule"}])
         word = "Marked Lost" if st == "lost" else "Let go"

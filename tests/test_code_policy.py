@@ -193,6 +193,84 @@ def test_a_claim_with_77600_and_17311_leaves_77600_out_and_keeps_17311s_money(tm
     assert all(rows[k]["shortfall_cents"] == 65000 and "not_pursued" not in _ev(rows[k]) for k in mixed)
 
 
+def test_a_claim_no_payer_answered_with_77600_and_17311_is_chased_for_17311_alone(tmp_path, kind):
+    """The never-answered pass (EMA's weekly exports, the 837s): a claim to Anthem with a 77600 ($400) and a 17311 ($900)
+    that no payer answered is sized at Anthem's usual $150 + $500 before the rule; after it, at the 17311's $500, its
+    evidence saying the 77600 was left out. A claim of a 77600 alone is let go whole."""
+    from tests.test_837_sends import _remits
+    from tests.test_features import claim, svc as svc_
+    from tests.test_workable import ema
+    store = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
+    rates = [claim(500 + i, svc_(CODE, "400.00", "150.00", "150.00", "CAS*CO*45*250.00~")) for i in range(25)]
+    rates += [claim(600 + i, svc_("17311", "900.00", "500.00", "500.00", "CAS*CO*45*400.00~")) for i in range(25)]
+    _remits(store, tmp_path, rates, "20261110")
+    ema(store.conn, "CB0000Z01C017", cpt=CODE, charges_cents=40000)
+    ema(store.conn, "CB0000Z01C017", cpt="17311", charges_cents=90000)
+    ema(store.conn, "CB0000Z02C017", cpt=CODE, charges_cents=40000)
+    store.conn.commit()
+
+    def chased(run: str) -> dict:
+        from remitwatch.detect import Detector
+        Detector(store, run_id=run).run()
+        return {r["patient_control_number"]: dict(r) for r in store.query(
+            "SELECT * FROM findings WHERE signal IN ('NO_ANSWER','REJECTED_PRE_PAYER') AND COALESCE(stale,0)=0")}
+    before = chased("t1")
+    assert (before["CB0000Z01C017"]["shortfall_cents"], before["CB0000Z02C017"]["shortfall_cents"]) == (65000, 15000)
+    _add_rule(store.conn, "2026-11-30T15:00:00+00:00")
+    assert store.query("SELECT status FROM findings WHERE patient_control_number='CB0000Z02C017'")[0]["status"] == "dismissed"
+    after = chased("t2")
+    z1, z2 = after["CB0000Z01C017"], after["CB0000Z02C017"]
+    ev = _ev(z1)
+    assert (z1["shortfall_cents"], z1["procedure_code"], ev["codes"]) == (50000, "17311", ["17311"]), (z1["shortfall_cents"], ev)
+    assert [ln[0] for ln in ev["lines"]] == ["17311"] and CODE not in z1["title"]
+    assert ev["not_pursued"] == {"codes": [CODE], "cents": 15000, "lines": [[CODE, "2026-09-14", 15000]]}
+    assert z1["status"] == "open" and z2["status"] == "dismissed" and z2["shortfall_cents"] == 15000
+    store.close()
+
+
+def test_the_report_checks_claims_and_emas_denials_leave_77600_out(tmp_path, kind):
+    """EMA's report checks (a claim EMA shows never sent or rejected, one Production shows no payer answered) and the
+    denials only EMA saw carry their lines in their evidence: the lines of the owner's codes leave a claim that holds other
+    money, with their own amounts; a claim wholly on them, or whose other lines are nothing (a token charge), is kept whole
+    (the rule lets it go after the save)."""
+    from remitwatch.detect import Detector
+    store = _store(tmp_path, kind)
+    _add_rule(store.conn, "2026-11-30T15:00:00+00:00")
+    det = Detector(store, run_id="u1", today="2026-12-01")
+    assert det.owner_codes == frozenset({CODE})
+    claim = {"patient_control_number": "CB0000Y01C017", "payer_group": "Aetna", "payer_kind": "commercial", "procedure_code": "17311",
+             "charge_cents": 130000, "service_date": "2026-09-14"}
+    denied = {"signal": "EMA_DENIED", "title": "Denied in EMA (CO-50: medical necessity), no remittance on file: 17311, 77600 on 2026-09-14",
+              "claim": claim, "expected_cents": 65000, "shortfall_cents": 65000,
+              "evidence": {"lines": [[CODE, "2026-09-14", 40000, "CO-50", "2026-10-01", 0], ["17311", "2026-09-14", 90000, "CO-50", "2026-10-01", 0]],
+                           "line_expected": [15000, 50000]}}
+    got = det._owner_split_proto(denied)
+    assert (got["expected_cents"], got["shortfall_cents"]) == (50000, 50000)
+    assert got["evidence"]["lines"] == [["17311", "2026-09-14", 90000, "CO-50", "2026-10-01", 0]]
+    assert got["evidence"]["line_expected"] == [50000]
+    assert got["evidence"]["not_pursued"] == {"codes": [CODE], "cents": 15000, "lines": [[CODE, "2026-09-14", 15000]]}
+    assert got["claim"]["charge_cents"] == 90000 and got["claim"]["procedure_code"] == "17311"
+    assert got["title"].endswith("no remittance on file: 17311 on 2026-09-14"), got["title"]
+    unsent = {"signal": "NOT_SENT", "title": "Never left EMA: Batched for Printing since 2026-09-15: 17311, 77600", "claim": dict(claim),
+              "expected_cents": None, "shortfall_cents": None,
+              "evidence": {"codes": ["17311", CODE], "lines": [["17311", "2026-09-14", 90000], [CODE, "2026-09-14", 40000]],
+                           "balance_cents": 130000}}
+    got = det._owner_split_proto(unsent)
+    assert got["evidence"]["codes"] == ["17311"] and got["evidence"]["lines"] == [["17311", "2026-09-14", 90000]]
+    assert got["evidence"]["balance_cents"] == 90000 and got["title"].endswith(": 17311")
+    assert got["evidence"]["not_pursued"]["codes"] == [CODE]
+    whole = dict(unsent, evidence={"codes": [CODE], "lines": [[CODE, "2026-09-14", 40000]], "balance_cents": 40000})
+    assert det._owner_split_proto(whole) is whole
+    token = dict(unsent, evidence={"codes": ["99024", CODE], "lines": [["99024", "2026-09-14", 1], [CODE, "2026-09-14", 40000]]})
+    assert det._owner_split_proto(token) is token
+    # the generic split: a dict of services or a list, the lines of the owner's codes out with their own amounts
+    kept, left = det._owner_split({(CODE, "2026-09-14"): [1, 15000], ("17311", "2026-09-14"): [1, 50000]}, lambda k: k[0],
+                                  lambda k, v: (k[0], k[1], v[1]))
+    assert kept == {("17311", "2026-09-14"): [1, 50000]} and left["cents"] == 15000
+    assert det._owner_split([(CODE, 1)], lambda x: x[0], lambda x: (x[0], None, 0)) == ([(CODE, 1)], None)
+    store.close()
+
+
 # ------------------------------------------------------------------------------------------- items set out by hand
 def _store(tmp_path, kind: str) -> Store:
     store = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
@@ -298,7 +376,9 @@ def test_what_the_rule_lets_go_is_counted_on_its_own_line_never_given_up_lost_or
     assert sb["owner_rule"]["n"] == 3 and sb["owner_rule"]["cents"] == 65000
     # Show again: the line is empty, and what it held is counted where it was before
     actions.apply(c, dict(RULE, op="remove", at="2026-12-01T17:00:00+00:00"))
-    c.execute("UPDATE findings SET work_state=CASE WHEN finding_id='lostx' THEN 'expired' ELSE 'work_now' END WHERE status='open'")
+    # (the next run restates what came back: in Work now, and the one whose window closed in October, expired)
+    c.execute("UPDATE findings SET work_state=CASE WHEN finding_id='lostx' THEN 'expired' ELSE 'work_now' END "
+              "WHERE finding_id IN ('riskx', 'wox', 'lostx')")
     c.commit()
     assert results.owner_rule_figure(c, t)["n"] == 0
     assert results.scoreboard(c, t)["lost_cents"] == 60000
@@ -450,6 +530,7 @@ def test_the_journal_carries_the_rule_to_the_serverless_run(tmp_path, monkeypatc
     import base64
     h = dict(XHR, Authorization="Basic " + base64.b64encode(f"oda:{PW}".encode()).decode())
     c = TestClient(api.app)
+    time.sleep(1.05)                # the owner acts after the run's second (a rule's time is compared with the run's start)
     p = c.get("/api/hide/preview", params={"payer_group": "*", "code": CODE}, headers=h).json()
     assert p["n"] == 6, p
     r = c.post("/api/hide", json={"payer_group": "*", "code": CODE, "note": WORDS, "confirm": p["n"]},
@@ -460,7 +541,7 @@ def test_the_journal_carries_the_rule_to_the_serverless_run(tmp_path, monkeypatc
     out = cycle(state, client)
     assert "error" not in out and out["actions_folded"] == 1 and "detect" in out, out
     conn = raw_conn(state)
-    assert conn.execute("SELECT payer_group, code, note FROM hide_rules WHERE removed_at IS NULL").fetchall() == [("*", CODE, WORDS)]
+    assert [tuple(r) for r in conn.execute("SELECT payer_group, code, note FROM hide_rules WHERE removed_at IS NULL")] == [("*", CODE, WORDS)]
     st = dict(conn.execute("SELECT status, COUNT(*) FROM findings WHERE COALESCE(stale,0)=0 GROUP BY status").fetchall())
     assert st == {"dismissed": 6, "open": 6}, st
     mixed = conn.execute("SELECT shortfall_cents, evidence FROM findings WHERE signal='CLAIM_DENIED_UNPAID' AND status='open'").fetchall()

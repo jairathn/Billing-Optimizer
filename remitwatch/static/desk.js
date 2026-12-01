@@ -870,16 +870,23 @@ async function hiddenLine(el){
   el.querySelector('#hiddenMgr').onclick = e => { e.preventDefault(); hiddenManage(rules); };
 }
 function hiddenManage(rules){
+  // the owner's rule for a code from every payer (api.hide_list's every_payer) is one line across the payer and the reason:
+  // "Every payer: code 77600 (not pursued, the owner's rule)"
+  const who = r => r.every_payer ? `<td colspan="2">${esc(r.label)}</td>` : `<td>${esc(r.payer_group)}</td><td>${esc(r.label)}</td>`;
   $('#modalBox').innerHTML = `<div style="display:flex;justify-content:space-between"><h2 style="margin:0">Hidden for a payer</h2><button id="closeM" aria-label="Close">✕</button></div>
-    <div class="note">Each line keeps one reason off the lists for one payer: its items are under Let go with the note. Show again puts the ones it hid back on the lists.</div>
+    <div class="note">Each line keeps one reason off the lists for one payer, or one code for every payer (the owner's rule, made on the Write-off policy page): its items are under Let go with the note. Show again puts the ones it hid back on the lists.</div>
     <table class="small"><thead><tr><th>Payer</th><th>Reason</th><th>Why</th><th class="num">Items</th><th></th></tr></thead><tbody>
-    ${rules.map((r, i)=>`<tr><td>${esc(r.payer_group)}</td><td>${esc(r.label)}</td><td class="muted">${esc(r.note||'')}<div>${esc(r.actor||'')} · ${esc(practiceDate(r.at))}</div></td><td class="num">${num(r.n)} · ${money(r.cents)}</td><td><button data-unhide="${i}">Show again</button></td></tr>`).join('')}</tbody></table>`;
+    ${rules.map((r, i)=>`<tr>${who(r)}<td class="muted">${esc(r.note||'')}<div>${esc(r.actor||'')} · ${esc(practiceDate(r.at))}</div></td><td class="num">${num(r.n)} · ${money(r.cents)}</td><td><button data-unhide="${i}">Show again</button></td></tr>`).join('')}</tbody></table>
+    <div id="hdShowMsg" class="small"></div>`;
   $('#modal').classList.add('open');
   $('#closeM').onclick = () => $('#modal').classList.remove('open');
   $('#modalBox').querySelectorAll('[data-unhide]').forEach(b => b.onclick = async () => {
     const r = rules[+b.dataset.unhide];
     // the rule as the list shows it, at its own grain (code, modifier, the payer's reason code): never only payer and reason
-    try { await post('/api/hide', {payer_group: r.payer_group, signal: r.signal, code: r.code || '*', modifier: r.modifier || '*', reason: r.reason || '*', remove: true}); }
+    const body = {payer_group: r.payer_group, signal: r.signal, code: r.code || '*', modifier: r.modifier || '*', reason: r.reason || '*', remove: true};
+    // the owner's rule is the owner's to take back: the owner's password where the site has one (faxes.js faxOwnerPost asks it)
+    try { if(r.every_payer && typeof faxOwnerPost === 'function') await faxOwnerPost('/api/hide', body, $('#modalBox').querySelector('#hdShowMsg'));
+          else await post('/api/hide', body); }
     catch(e){ RWShell.say('Not saved: ' + e.message, {error: true, stay: true}); return; }
     $('#modal').classList.remove('open'); state.brief = null; state.dirty = true; render();
   });

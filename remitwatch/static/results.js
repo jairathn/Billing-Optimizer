@@ -251,6 +251,13 @@ function rsSkinHtml(k){
     : "<b>Let go by the owner's policy: skin substitutes.</b> No item is set aside now.";
   return `<div class="note mt-2" id="rs-skin" title="${esc(k.basis || '')}">${held}${other}</div>`;
 }
+// what the owner's rule for a code from every payer lets go (results.owner_rule_figure, the figure Today and the weekly
+// summary show): an owner-approved policy, on its own line, in none of the four figures above
+function rsOwnerRuleHtml(k){
+  if(!k || !(k.n || k.parts_n)) return '';
+  const top = (k.by_payer || []).slice(0, 3).map(p => `${esc(p.payer_group)} ${rsM(p.cents)}`).join(', ');
+  return `<div class="note mt-2" id="rs-owner-rule"><b>${esc(k.words || '')}</b> The owner decided these are not pursued: they are in none of the four figures above.${top ? ` By payer: ${top}.` : ''}</div>`;
+}
 // The Since line: each column's total from Jan 1, 2026 (the owner's decision of 29 Nov 2026), as read today, every figure
 // opening the list behind it and saying on hover what it counts (GET /api/results/scoreboard, its 'since')
 function rsSinceHtml(s){
@@ -298,7 +305,7 @@ function rsScoreHtml(s){
       ${rsTile('Lost to deadlines', s.lost_cents == null ? '–' : rsBig(s.lost_cents), (s.counts.lost == null ? '' : rsPl(s.counts.lost, 'item') + ', ') + 'since Jan 1, 2026', (s.keys && s.keys.lost) || 'lost:since', '', (s.basis && s.basis.lost) || '', s.lost_cents)}
       ${rsTile('At risk in 14 days', rsBig(s.at_risk_cents), rsPl(s.counts.at_risk, 'item') + ' in Work now' + (s.at_risk_expected_cents != null ? `; about ${rsM(s.at_risk_expected_cents)} likely to come back if worked` : ''), 'at_risk', '', s.at_risk_expected_cents != null ? RS_BASIS.at_risk + '. Likely: ' + ((s.basis && s.basis.at_risk_expected) || '') : '', s.at_risk_cents)}
       ${rsTile('Given up without a decision', s.given_up_cents == null ? '–' : rsBig(s.given_up_cents), (s.counts.given_up == null ? '' : rsPl(s.counts.given_up, 'item') + ', ') + 'since Jan 1, 2026', (s.keys && s.keys.given_up) || 'given_up:since', '', (s.basis && s.basis.given_up) || '', s.given_up_cents)}
-    </div>${gu}${rsSkinHtml(s.skin_policy)}${rsSinceHtml(s)}
+    </div>${gu}${rsSkinHtml(s.skin_policy)}${rsOwnerRuleHtml(s.owner_rule)}${rsSinceHtml(s)}
     <div class="rs-chart mt-2" id="rsChart" hidden></div>
     ${w.length ? `<div class="scroll rs-weeks"><table><thead><tr><th>Week of</th><th class="num" title="${esc(sb.worked || '')}">Worked</th><th class="num" title="${esc(sb.back || '')}">Money back</th><th class="num" title="${esc(sb.lost || '')}">Lost</th><th class="num">At risk</th><th class="num" title="${esc('Given up: ' + (s.given_up_weeks || ''))}">Given up</th></tr></thead><tbody>
       ${w.map(r => `<tr><td>${esc(rsDate(r.week))}${weekWords(r)}</td><td class="num">${r.worked_n ? rsLink('worked:week:' + r.week, rsNum(r.worked_n)) : '0'}${nowOf(r, 'worked_n', 'worked', rsNum)}</td>

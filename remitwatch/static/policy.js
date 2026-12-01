@@ -78,6 +78,64 @@ function polSkinHtml(sk){
     <div class="small mt-1" id="polSkinAsk"></div>
     <div class="todo-err sev-high small" id="polSkinErr" role="alert"></div></div>`;
 }
+// The owner's rule for a code from every payer (the owner's decision of 1 Dec 2026: 77600 is never pursued, from any payer):
+// the codes not pursued, each with the owner's words and what it lets go, and the form that adds one. The owner's alone (the
+// owner's password where the site has one, asked as the skin switch asks it); a typed reason and the number of items typed
+// back, as a hide for one payer asks them (POST /api/hide, payer '*')
+function polCodesHtml(k){
+  if(!k) return '';
+  const fig = k.figure || {}, by = {};
+  (k.by_code || []).forEach(x => { by[x.code] = x; });
+  const rows = (k.rules || []).map((r, i) => { const x = by[r.code] || {n: 0, cents: 0};
+    return `<div class="mt-1"><b>Code ${esc(r.code)}</b>: not pursued from any payer since ${esc(longDate(practiceDate(r.at)))}${r.actor ? ` (${esc(r.actor)})` : ''}. <span class="muted">${esc(r.note || '')}</span>
+      <div class="small">${esc(pl(x.n, 'item'))} let go, ${money(x.cents)}. <button class="ghost" data-code-again="${i}">Pursue it again</button></div></div>`; }).join('');
+  const who = k.owner_set ? "Only the owner: the owner's password is asked." : "This site has no owner's password set: anyone signed in can make it.";
+  return `<div class="panel" id="polCodes"><div class="panel-head"><h2>Codes not pursued from any payer</h2></div>
+    ${rows || '<div class="small muted">None. A code entered here is never pursued, from any payer.</div>'}
+    ${fig.n || fig.parts_n ? `<div class="small mt-1">${esc(fig.words || '')}</div>` : ''}
+    <div class="small mt-2">Every open item on the code goes to Let go with your words, and so does every future one. A claim that also holds other codes stays listed for them, without this code. Money owed back (a credit balance, a refund) stays listed. ${esc(who)}</div>
+    <div class="mt-1"><label class="small">Code <input id="polCode" maxlength="60" placeholder="77600" style="width:8rem" aria-label="The code not to pursue"></label>
+      <label class="small">Why (your words, kept with the rule) <input id="polCodeWhy" maxlength="300" style="min-width:16rem" aria-label="Why this code is not pursued"></label>
+      <button class="ghost" id="polCodeLook">See what it lets go</button></div>
+    <div class="small mt-1" id="polCodeAsk"></div><div class="todo-err sev-high small" id="polCodeErr" role="alert"></div></div>`;
+}
+function polBindCodes(v, k){
+  const look = v.querySelector('#polCodeLook'), ask = v.querySelector('#polCodeAsk'), err = v.querySelector('#polCodeErr');
+  if(!look || !k) return;
+  look.onclick = async () => {
+    const code = String(v.querySelector('#polCode').value || '').replace(/\s+/g, '').toUpperCase();
+    const why = String(v.querySelector('#polCodeWhy').value || '').trim();
+    err.textContent = ''; ask.innerHTML = '';
+    if(!/^[A-Z0-9]{3,7}(,[A-Z0-9]{3,7})*$/.test(code)){ err.textContent = 'Type a code, such as 77600 (or several, with commas).'; return; }
+    if(!why){ err.textContent = 'Type why this code is not pursued: it is shown on each item.'; return; }
+    let p;
+    try { p = await api('/api/hide/preview?' + qs({payer_group: '*', code})); }
+    catch(e){ err.textContent = 'Could not count them: ' + e.message; return; }
+    ask.innerHTML = `It lets go <b>${esc(pl(p.n, 'open item'))}</b> now, worth <b>${money2(p.cents)}</b>; ${esc(pl(p.in_window_n, 'item'))} (${money2(p.in_window_cents)}) still inside a filing window. ${p.claims ? `${esc(pl(p.claims, 'claim'))} with other codes too stay listed for them: the next analysis leaves code ${esc(code)} out of their amounts. ` : ''}Every future item on it is let go too.
+      <div class="mt-1"><label>Type the number of items it lets go (${esc(String(p.n))}) to confirm <input id="polCodeCount" inputmode="numeric" autocomplete="off" style="width:6rem"></label>
+        <button class="primary" id="polCodeGo">Stop pursuing code ${esc(code)}</button></div><div id="polCodeOwner" class="small"></div>`;
+    const go = ask.querySelector('#polCodeGo');
+    go.onclick = async () => {
+      if(go.disabled) return;
+      if(String(ask.querySelector('#polCodeCount').value || '').trim() !== String(p.n)){ err.textContent = `Type ${p.n}, the number of items it lets go, to confirm.`; return; }
+      go.disabled = true; err.textContent = '';
+      try { await polOwnerPost('/api/hide', {payer_group: '*', code, note: why, confirm: p.n}, ask.querySelector('#polCodeOwner')); }
+      catch(e){ go.disabled = false; err.textContent = 'Not saved: ' + (e.message || 'no answer'); return; }
+      state.brief = null; state.dirty = true;
+      await policyTab(v);
+    };
+  };
+  v.querySelectorAll('[data-code-again]').forEach(b => b.onclick = async () => {
+    const r = (k.rules || [])[Number(b.dataset.codeAgain)]; if(!r) return;
+    const ok = typeof RWShell === 'undefined' || await RWShell.ask(b, `Pursue code ${r.code} again? What the rule let go goes back to the lists, and the next analysis gives the claims their ${r.code} lines back.`, {yes: 'Pursue it again'});
+    if(!ok) return;
+    b.disabled = true; err.textContent = '';
+    try { await polOwnerPost('/api/hide', {payer_group: '*', signal: '*', code: r.code, modifier: '*', reason: '*', remove: true}, ask); }
+    catch(e){ b.disabled = false; err.textContent = 'Not changed: ' + (e.message || 'no answer'); return; }
+    state.brief = null; state.dirty = true;
+    await policyTab(v);
+  });
+}
 function polAskOwner(where, why){
   return new Promise(resolve => {
     where.innerHTML = `<div>${esc(why || "This is the owner's decision: type the owner's password.")}</div>
@@ -130,6 +188,7 @@ async function policyTab(v){
   const pats = t.patterns || [];
   v.innerHTML = `<div class="page-head"><h1 class="page-title">Write-off policy</h1><span class="muted small">What EMA writes off, by payer, code and reason: denials written off by its posting rules or later by a person, codes a payer almost never pays, and reasons EMA posts as contractual. Pursue keeps them in the work queue (or sends them there). Accept takes them off at the next run; they stay findable.</span></div>
     ${polSkinHtml(t.skin)}
+    ${polCodesHtml(t.codes)}
     ${pats.length ? `<div class="panel" style="margin-top:0">
       <div class="wl-bar"><span class="small" id="polTotals">${polTotalsHtml(t, pats)}</span>
         <input id="polFind" data-f="q" type="search" maxlength="80" placeholder="Filter by payer, code or reason" aria-label="Filter the patterns by payer, code or reason" style="min-width:14rem">
@@ -142,6 +201,7 @@ async function policyTab(v){
       <div class="todo-err sev-high small" id="polErr" role="alert"></div></div>`
     : `<div class="panel"><div class="empty">No denial written off in EMA is on file${t.run_at ? '' : ' yet: the run that reads EMA\'s Production report fills this page'}.</div></div>`}`;
   polBindSkin(v, t.skin);
+  polBindCodes(v, t.codes);
   polBind(v, pats, t);
 }
 

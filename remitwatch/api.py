@@ -2970,6 +2970,20 @@ def _skin_policy_figure() -> dict | None:
         conn.close()
 
 
+def _owner_rule_figure() -> dict | None:
+    """What the owner's rule for a code from every payer lets go, as Results and the weekly summary count it
+    (results.owner_rule_figure): Today's one quiet line. None when it cannot be read (Today then says nothing of it)."""
+    from . import results
+    conn = db()
+    try:
+        return results.owner_rule_figure(conn, _day(0))
+    except Exception as exc:
+        runlog.caught(exc, "brief:owner_rule", level="warning")
+        return None
+    finally:
+        conn.close()
+
+
 @app.get("/api/brief")
 def brief(_: str = Depends(require_auth)):
     """Everything the home screen shows in one call: the open work still inside its filing window by the kind of work it
@@ -2987,6 +3001,7 @@ def brief(_: str = Depends(require_auth)):
         out["no_answer"] = _no_answer_summary()
         out["score_week"] = _score_week()
         out["skin_policy"] = _skin_policy_figure()
+        out["owner_rule"] = _owner_rule_figure()
         fu = out.get("follow_ups") or {}
         behind = _data_behind_days()
         if fu.get("n") and behind is not None and behind > STALE_APPEAL_DAYS:
@@ -6371,10 +6386,11 @@ def finding_event(finding_id: str, request: Request, body: dict = Body(default={
 def hide_list(patterns: int = Query(0, ge=0, le=1), _: str = Depends(require_auth)):
     """The reasons hidden for a payer (payer x reason x code x modifier x payer's reason code, remitwatch.archive_rules'
     grain), with how many items each hides now: the items the rule itself let go and that Show again brings back, not the
-    ones a person let go by hand. patterns=1 adds the patterns a person can decide on at that grain, with the share the
+    ones a person let go by hand. The owner's rule for a code from every payer is listed as 'Every payer: code 77600 (not
+    pursued, the owner's rule)'. patterns=1 adds the patterns a person can decide on at that grain, with the share the
     archive saw paid later (archive_rules.hide_patterns: the column to read before hiding one)."""
-    from .actions import LAST_DECISION, hide_rule_of
-    from .archive_rules import hide_patterns, hide_sql
+    from .actions import LAST_DECISION, code_rule_rows, hide_rule_of
+    from .archive_rules import every_payer, hide_patterns, hide_sql
     from .insights import SHORT_LABELS
     out: dict[str, Any] = {"rules": []}
     if has_table("hide_rules"):
@@ -6384,6 +6400,18 @@ def hide_list(patterns: int = Query(0, ge=0, le=1), _: str = Depends(require_aut
         for r in rows(f"SELECT payer_group, signal, {''.join(c + ', ' for c in grain)}actor, at, note FROM hide_rules "
                       f"WHERE {_rules_in_force()} ORDER BY at DESC"):
             rule = hide_rule_of(r)
+            if every_payer(rule):
+                # the owner's rule for a code: what it let go, read item by item (a claim's evidence decides, never SQL alone)
+                last = LAST_DECISION if events else "'hidden'"
+                conn = db()
+                try:
+                    got = code_rule_rows(conn, rule, f"f.status='dismissed' AND COALESCE(f.stale,0)=0 AND {last}='hidden'")
+                finally:
+                    conn.close()
+                out["rules"].append(dict(r, **{k: rule[k] for k in ("signal", "code", "modifier", "reason")}, every_payer=True,
+                                         label=f"Every payer: code {rule['code']} (not pursued, the owner's rule)",
+                                         n=len(got), cents=sum(int(x.get("shortfall_cents") or 0) for x in got)))
+                continue
             cond, params = hide_sql(rule, alias="f")
             n = one(f"""SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings f WHERE {cond}
                         AND f.status='dismissed' AND COALESCE(f.stale,0)=0 AND {LAST_DECISION if events else "'hidden'"}='hidden'""",
@@ -6447,22 +6475,61 @@ def _hide_size(pg: str, sig: str, skip: list | None = None, rule: dict | None = 
         conn.close()
 
 
+# what a rule for every payer may be (archive_rules.code_rule_ok): said where one that is not is refused
+EVERY_PAYER_WORDS = ("A rule for every payer names a code, or a comma list of codes, and nothing else: no reason, no modifier, no "
+                     "payer's reason code and no code family.")
+
+
 @app.get("/api/hide/preview")
-def hide_preview(payer_group: str = Query(..., max_length=200), signal: str = Query(..., max_length=60),
+def hide_preview(payer_group: str = Query(..., max_length=200), signal: str = Query("*", max_length=60),
                  code: str = Query("*", max_length=200), modifier: str = Query("*", max_length=10), reason: str = Query("*", max_length=12),
                  _: str = Depends(require_auth)):
     """Before a reason is hidden for a payer (at payer x reason, and where given x code x modifier x the payer's reason
     code, as POST /api/hide takes them): how many open items it lets go now, their dollars, how many of them are still
-    inside their filing window, and that every future item of that kind for that payer will be let go too."""
+    inside their filing window, and that every future item of that kind for that payer will be let go too. payer_group '*'
+    is the owner's rule for a code from every payer: it names its codes and nothing else (EVERY_PAYER_WORDS); `claims` is
+    then how many claims still listed hold its codes among other lines (the next analysis leaves those lines out of them)."""
     from .actions import NEVER_HIDDEN, hide_rule_of
+    from .archive_rules import code_rule_ok, every_payer
     sig = (signal or "").strip() or "*"
     raw = {"code": code.strip() or "*", "modifier": modifier.strip() or "*", "reason": reason.strip() or "*"}
     if not (sig == "*" or re.fullmatch(r"[A-Z0-9_]{2,60}", sig)) or sig in NEVER_HIDDEN or not _hide_grain_ok(raw):
         raise HTTPException(400, "That reason is not hidden for a payer.")
     rule = hide_rule_of(dict(raw, payer_group=payer_group.strip(), signal=sig))
+    if every_payer(rule):
+        if not code_rule_ok(rule):
+            raise HTTPException(400, EVERY_PAYER_WORDS)
+        return dict(_hide_size("*", "*", rule=rule), future=True, owner=bool(OWNER_PASSWORD), every_payer=True,
+                    claims=_claims_holding(rule))
     if rule["signal"] == "*" and rule["code"] == "*" and rule["reason"] == "*":
         raise HTTPException(400, "Name a reason, a code or the payer's reason code: a whole payer is never hidden.")
     return dict(_hide_size(payer_group.strip(), rule["signal"], rule=rule), future=True, owner=bool(OWNER_PASSWORD))
+
+
+def _claims_holding(rule: dict) -> int:
+    """How many open items list the owner's rule's codes among other codes (a claim of 77600 and 17311): the next analysis
+    leaves the rule's lines out of their amounts and they stay listed for the rest. Money owed back is never the rule's."""
+    from .archive_rules import OWED_BACK_RULES, OWED_BACK_SIGNALS, listed_codes, rule_codes
+    codes = rule_codes(rule)
+    conn = db()
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+        if not codes or not {"evidence", "line_key", "signal"} <= cols:
+            return 0
+        sr = "state_rule" if "state_rule" in cols else "NULL"
+        likes = " OR ".join("evidence LIKE ?" for _c in codes)
+        n = 0
+        for ev, sig, st_rule in conn.execute(f"""SELECT evidence, signal, {sr} FROM findings WHERE line_key IS NULL
+                                                 AND status IN ('open','in_progress','appealed') AND COALESCE(stale,0)=0
+                                                 AND ({likes})""", tuple(f'%"{c}"%' for c in sorted(codes))):
+            if sig in OWED_BACK_SIGNALS or str(st_rule or "") in OWED_BACK_RULES:
+                continue
+            got = listed_codes({"evidence": ev})
+            if got & codes and not got <= codes:
+                n += 1
+        return n
+    finally:
+        conn.close()
 
 
 @app.post("/api/hide", dependencies=[Depends(require_xhr)])
@@ -6473,9 +6540,11 @@ def hide_add(request: Request, body: dict = Body(default={}), user: str = Depend
     tab does), a typed reason, and `confirm`: the number of items the person was shown (GET /api/hide/preview), which
     must be what it lets go now (409 changed when not). remove: true (JSON true) takes the rule away and reopens what it
     hid (what another rule still covers stays hidden). A rule for any reason needs a code or a reason code: a whole payer
-    is never hidden."""
-    from .actions import HIDE_GRAIN, NEVER_HIDDEN, hide_rule_of
-    from .archive_rules import hide_sql
+    is never hidden. payer_group '*' is the owner's rule for a code from every payer (the owner's decision of 1 Dec 2026):
+    it names its codes and nothing else (EVERY_PAYER_WORDS), and both adding it and Show again are the owner's (403, never
+    401, where an owner's password is set)."""
+    from .actions import HIDE_GRAIN, NEVER_HIDDEN, code_rule_rows, hide_rule_of
+    from .archive_rules import code_rule_ok, every_payer, hide_sql
     user = acting(request, user)            # who hid it or showed it again, kept with the rule
     pg = str(body.get("payer_group") or "").strip()
     sig = str(body.get("signal") or "").strip() or "*"
@@ -6488,6 +6557,9 @@ def hide_add(request: Request, body: dict = Body(default={}), user: str = Depend
     if body.get("remove") is not None and body.get("remove") is not True:
         raise HTTPException(400, "remove must be true or left out.")
     rule = hide_rule_of(dict(raw, payer_group=pg, signal=sig))
+    every = every_payer(rule)
+    if every and not code_rule_ok(rule):
+        raise HTTPException(400, EVERY_PAYER_WORDS)
     entry = {"kind": "hide_rule", "payer_group": pg, "signal": rule["signal"], "code": rule["code"], "modifier": rule["modifier"],
              "reason": rule["reason"], "actor": user}
     if body.get("remove") is True:
@@ -6514,6 +6586,10 @@ def hide_add(request: Request, body: dict = Body(default={}), user: str = Depend
                 raise HTTPException(404, "No such rule.")
         if not (have and one(f"SELECT 1 FROM hide_rules WHERE {' AND '.join(conds)} AND {_rules_in_force()}", tuple(params))):
             raise HTTPException(404, "No such rule.")
+        if every:
+            # the owner's rule is the owner's to take back, as it was the owner's to make
+            _owner_or_refuse(request, "Showing again what the owner's rule lets go needs the owner's password.")
+            entry["actor"] = _owner_actor(user)
         _record_action(dict(entry, op="remove"))
         return {"ok": True}
     if rule["signal"] == "*" and rule["code"] == "*" and rule["reason"] == "*":
@@ -6521,20 +6597,25 @@ def hide_add(request: Request, body: dict = Body(default={}), user: str = Depend
     if sig in NEVER_HIDDEN:
         raise HTTPException(400, "Claims the payer never answered are not hidden for a payer: each one is money nobody has "
                                  "asked for yet. Let them go one at a time, with a note.")
-    cond, params = hide_sql(rule, alias="f")
-    if not one(f"SELECT 1 FROM findings f WHERE {cond} LIMIT 1", tuple(params)):
-        raise HTTPException(404, "Nothing of that kind for that payer.")
+    if every:
+        conn = db()
+        try:
+            found = bool(code_rule_rows(conn, rule))
+        finally:
+            conn.close()
+        if not found:
+            raise HTTPException(404, "No item is on that code.")
+    else:
+        cond, params = hide_sql(rule, alias="f")
+        if not one(f"SELECT 1 FROM findings f WHERE {cond} LIMIT 1", tuple(params)):
+            raise HTTPException(404, "Nothing of that kind for that payer.")
     # a policy decision for a payer: the owner's, as the Providers tab asks for it (wrong tries counted the same way)
-    st = owner_state(request)
-    if st == "unusable":
-        raise HTTPException(503, "Hiding is switched off: the owner's password cannot be used as it is set. The setup page says why.")
-    if st == "blocked":
-        raise HTTPException(429, "Too many wrong tries at the owner's password from this address. Wait ten minutes.")
-    if st != "open":
-        raise HTTPException(403, "That is not the owner's password." if st == "wrong" else "Hiding a reason for a payer needs the owner's password.")
+    _owner_or_refuse(request, "Hiding a reason for a payer needs the owner's password." if not every else
+                     "Not pursuing a code from every payer is the owner's decision: it needs the owner's password.")
     note = body.get("note")
     if not isinstance(note, str) or not note.strip():
-        raise HTTPException(400, "Type why this payer does not pay these (shown on each item).")
+        raise HTTPException(400, "Type why this payer does not pay these (shown on each item)." if not every else
+                                 "Type why this code is not pursued (shown on each item).")
     if len(note) > 300:
         raise HTTPException(400, "Keep the reason to 300 characters.")
     confirm = _whole_cents(body.get("confirm"))
@@ -6544,11 +6625,36 @@ def hide_add(request: Request, body: dict = Body(default={}), user: str = Depend
     size = _hide_size(pg, rule["signal"], skip, rule)
     if confirm != size["n"]:
         raise Refused(409, "changed", f"The count changed: it lets go {size['n']} items now, not {confirm}. Look at the numbers again.", **size)
-    count = f"SELECT COUNT(*) n FROM findings f WHERE {cond} AND f.status='open'"
-    before = (one(count, tuple(params)) or {}).get("n") or 0
+    before = _rule_open_count(rule)
     _record_action(dict(entry, op="add", actor=_owner_actor(user), note=note.strip(), **({"skip": skip} if skip else {})))
-    after = (one(count, tuple(params)) or {}).get("n") or 0
+    after = _rule_open_count(rule)
     return {"ok": True, "hidden": before - after, **({"left_out": len(skip)} if skip else {})}
+
+
+def _owner_or_refuse(request: Request, missing: str) -> None:
+    """The owner's password where one is set, as the Providers tab asks for it (wrong tries counted the same way): 403,
+    never 401, so the browser keeps its sign-in."""
+    st = owner_state(request)
+    if st == "unusable":
+        raise HTTPException(503, "Hiding is switched off: the owner's password cannot be used as it is set. The setup page says why.")
+    if st == "blocked":
+        raise HTTPException(429, "Too many wrong tries at the owner's password from this address. Wait ten minutes.")
+    if st != "open":
+        raise HTTPException(403, "That is not the owner's password." if st == "wrong" else missing)
+
+
+def _rule_open_count(rule: dict) -> int:
+    """The open items a rule covers now (to say how many an add let go)."""
+    from .actions import code_rule_rows
+    from .archive_rules import every_payer, hide_sql
+    if every_payer(rule):
+        conn = db()
+        try:
+            return len(code_rule_rows(conn, rule, "f.status='open'"))
+        finally:
+            conn.close()
+    cond, params = hide_sql(rule, alias="f")
+    return (one(f"SELECT COUNT(*) n FROM findings f WHERE {cond} AND f.status='open'", tuple(params)) or {}).get("n") or 0
 
 
 # --------------------------------------------------------------------------- suggested templates (remitwatch.lessons)

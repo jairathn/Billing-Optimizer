@@ -2127,6 +2127,19 @@ def _hidden_now(conn: sqlite3.Connection, since: str) -> set[str]:
         return set()
 
 
+def _owner_rule_hidden(conn: sqlite3.Connection, since: str) -> set[str]:
+    """The items the owner's rule for a code from every payer let go since `since` (its line in their history,
+    actions.rule_event_note): the decision log names that rule, never the item's own payer and reason."""
+    from .actions import OWNER_RULE_NOTE
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        return {r[0] for r in cur.execute("SELECT DISTINCT finding_id FROM finding_events WHERE kind='hidden' AND at >= ? AND "
+                                          "substr(COALESCE(note, ''), 1, ?) = ?", (since, len(OWNER_RULE_NOTE), OWNER_RULE_NOTE))}
+    except sqlite3.Error:
+        return set()
+
+
 def _latest_version(conn: sqlite3.Connection) -> str | None:
     try:
         r = conn.execute("SELECT version FROM detection_runs ORDER BY finished_at DESC LIMIT 1").fetchone()
@@ -2154,6 +2167,7 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
     since = before.prev_run_at or before.taken_at
     person = _person_touched(conn, since, getattr(before, "max_event", None))
     hidden = _hidden_now(conn, before.taken_at)
+    by_owner = _owner_rule_hidden(conn, before.taken_at) if hidden else set()
     bcols, acols = before.cols, after.cols
 
     def rowd(snap_cols: tuple, tup: tuple) -> dict:
@@ -2260,7 +2274,8 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
         elif kind == "reopened":
             rule = "detect:payment_no_longer_stands"
         elif kind == "hidden":
-            rule = f"hide_rule:{a.get('payer_group') or 'payer'}|{a.get('signal') or 'signal'}"
+            rule = ("hide_rule:every payer|the owner's code rule" if f in by_owner else
+                    f"hide_rule:{a.get('payer_group') or 'payer'}|{a.get('signal') or 'signal'}")
         elif kind == "state" and "stale" in ch:
             # the run took the item off the lists (or listed it again): the state change follows from that, not a state rule
             rule = "detect:no_longer_listed" if (ch["stale"][1] or 0) else "detect:listed_again"

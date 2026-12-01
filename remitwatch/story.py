@@ -605,7 +605,9 @@ def _rows_remitwatch(fx: dict) -> list[dict]:
         elif k == "reopened":
             text = "Reopened automatically: the payment it was closed on no longer stands"
         elif k == "hidden":
-            text = f"Let go by a hide rule: {e.get('note') or ''}".rstrip(": ")
+            said = str(e.get("note") or "")
+            # the owner's rule for a code from every payer writes its own line (actions.rule_event_note): it is the owner's
+            text = f"Let go: {said}" if said.startswith(S.OWNER_RULE_NOTE) else f"Let go by a hide rule: {said}".rstrip(": ")
         elif k == "unhidden":
             text = "Brought back: the hide rule was removed"
         elif k == "signal_changed":
@@ -927,6 +929,9 @@ def _story(conn: sqlite3.Connection, fx: dict, ledger: Any) -> dict:
         for i, r in enumerate(rows[start:], start + 1):
             r["n"] = i
     notes += _feed_notes(fx)
+    left = _not_pursued(fx["item"])
+    if left:
+        notes.append(left)
     if _is_copy(conn):
         notes.append(COPY_NOTE)
     return {"rows": rows, "balance": bal, "reconciles": bal["reconciles"], "gap_cents": bal["gap_cents"], "twin": twin, "notes": notes,
@@ -3434,6 +3439,22 @@ def _why_unpaid(conn: sqlite3.Connection, f: dict) -> list[dict]:
 # the routes whose work a never-payable rule changes: an appeal, a correction, a call, a decision, a rate request, and a
 # denial only EMA saw whose EOB comes first (remitwatch.rarely_paid.LEAD_ROUTES, the one list)
 from .rarely_paid import LEAD_ROUTES as PAYER_RULE_ROUTES  # noqa: E402
+
+
+def _not_pursued(item: dict) -> str | None:
+    """What the owner's rule for a code from every payer left out of a claim's item that holds other lines too (evidence
+    'not_pursued', remitwatch.detect): one sentence for the story's notes, so the item's amount reconciles with its claim."""
+    raw = item.get("evidence")
+    try:
+        ev = raw if isinstance(raw, dict) else json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return None
+    left = ev.get("not_pursued") if isinstance(ev, dict) else None
+    if not isinstance(left, dict) or not left.get("codes"):
+        return None
+    codes = ", ".join(str(c) for c in left["codes"])
+    return (f"Code {codes} ({usd(left.get('cents'))}) is left out of this item's amount: it is not pursued from any payer, the "
+            "owner's rule. The item stays listed for its other lines.")
 
 
 def _with_payer_rule(nxt: dict, blocks: list[dict], f: dict, st: dict) -> dict:

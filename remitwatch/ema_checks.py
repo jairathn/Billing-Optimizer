@@ -3494,7 +3494,10 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                    "service_date": ls[0][1], "year": (ls[0][1] or "")[:4] or None, "procedure_code": top_line[0],
                    "charge_cents": it["charge"] or None, "payment_date": it["first"], "carcs": item_carcs},
             expected=it["expected"], shortfall=it["expected"], carc=carc, deadline=deadline, basis=dbasis,
-            evidence={"lines": [[x[0], x[1], x[2], x[3], x[4], x[5]] for x in ls], "ema_link": lk, "reason_class": cls,
+            # each line's expected amount beside it ('line_expected', in the lines' order): a line the owner's rule for a code
+            # leaves out takes its own amount with it (detect._owner_split_proto)
+            evidence={"lines": [[x[0], x[1], x[2], x[3], x[4], x[5]] for x in ls], "line_expected": [x[6] for x in ls],
+                      "ema_link": lk, "reason_class": cls,
                       "first_denial_posted": it["first"], "expected_basis": sorted(it["bases"]), "posting_lag_days": lag,
                       "ema_status": it["status"], "facility": bool(it["facility"]), "source": "ema"},
             hint="No remittance on file: get the EOB from the payer's portal before appealing",
@@ -3504,13 +3507,17 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
 
 
 # ------------------------------------------------------------------------- C7: denial reasons posted as contractual
-def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None, ratio: Callable | None = None) -> list[dict]:
+def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None, ratio: Callable | None = None,
+                          skip_codes: Iterable[str] = ()) -> list[dict]:
     """C7: one EMA_DENIAL_AS_CONTRACTUAL item per payer group x reason x posted year when EMA posted a payer's denial
     reason (non-routine, outside group PR) as a contractual adjustment for at least $1,000 on at least 10 lines. Outside
-    the money totals (no expected amount). Evidence: the top codes; the dollars split, in this order, into lines under an
-    item on file (C2's marks), lines no remittance covers (C5's ground), lines out by policy (G2211, 99024, $1 or less)
-    and other 835 lines no item lists; the part still inside its window; the value at the group's paid/charge ratio (45%
-    when none). High severity from $25,000."""
+    the money totals (no expected amount). Evidence: every code ('codes') and the top codes; the dollars split, in this
+    order, into lines under an item on file (C2's marks), lines no remittance covers (C5's ground), lines out by policy
+    (G2211, 99024, $1 or less) and other 835 lines no item lists; the part still inside its window; the value at the group's
+    paid/charge ratio (45% when none). High severity from $25,000. `skip_codes`: the codes the owner's rules for every payer
+    name (actions.owner_codes): a reason whose lines hold other codes too is sized without them (its per-code table and its
+    dollars), evidence 'not_pursued' saying what was left out; one wholly on them is listed whole, and the rule lets it go.
+    The thresholds read every line, so a reason listed before stays listed."""
     _prepare(conn)
     t = _today(today)
     lags = _lags(conn)
@@ -3527,27 +3534,29 @@ def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None,
     gcache: dict = {}
     groups: dict[tuple, dict] = {}
     totals = Counter()
+    skip = {str(c).upper() for c in skip_codes or ()}
     for lk, svc, cpt, g, code, payer, contr, first, charges, bill, method, nk, fac in rows:
         if payer not in gcache:
             gcache[payer] = er.payer_group_of(conn, payer)
         grp, kind = gcache[payer]
         year = (first or "")[:4]
         k = (grp, f"{g}-{code}", year)
-        it = groups.setdefault(k, {"cents": 0, "lines": set(), "codes": Counter(), "split": Counter(), "inside": 0, "kind": kind})
+        it = groups.setdefault(k, {"cents": 0, "lines": set(), "codes": Counter(), "split": Counter(), "inside": 0, "kind": kind,
+                                   "all_lines": set(), "all_cents": 0, "skipped": Counter(), "skipped_lines": set()})
+        it["all_cents"] += contr
+        it["all_lines"].add((lk, svc, cpt))
+        if str(cpt or "").upper() in skip:
+            # the owner's rule for a code from every payer: kept apart, and in the reason's figures only when the reason is
+            # wholly on such codes (below)
+            it["skipped"][cpt] += contr
+            it["skipped_lines"].add((lk, svc, cpt))
+            it.setdefault("skipped_rows", []).append((lk, svc, cpt, g, code, payer, contr, first, charges, bill, method, nk, fac))
+            continue
         it["cents"] += contr
         it["lines"].add((lk, svc, cpt))
         it["codes"][cpt] += contr
         mapped = bool(bill) and method != "conflict"
-        covered = (mapped and any(x[0] == svc and cpt in (x[1], x[2]) for x in by_bill.get(bill, []))) or \
-                  (nk is not None and not fac and (nk, svc, cpt) in nk835)
-        if mapped and (bill, svc, cpt) in fkeys:
-            part = "c2"
-        elif lk in ekeys or not covered:
-            part = "c5"                 # no remittance covers it: C5's ground (G2211 and 99024 lines among them are never items)
-        elif cpt in POLICY_CODES or (charges or 0) <= 100:
-            part = "policy"
-        else:
-            part = "other_835"
+        part = _c7_part(fkeys, ekeys, by_bill, nk835, lk, svc, cpt, charges, bill, method, nk, fac)
         it["split"][part] += contr
         totals[part] += contr
         own = _own_deadline(fdl, (bill, svc, cpt), grp) if mapped else None
@@ -3555,8 +3564,19 @@ def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None,
             it["inside"] += contr
     out = []
     for (grp, reason, year), it in sorted(groups.items()):
-        if it["cents"] < AS_CONTRACTUAL_MIN or len(it["lines"]) < AS_CONTRACTUAL_LINES:
+        if it["all_cents"] < AS_CONTRACTUAL_MIN or len(it["all_lines"]) < AS_CONTRACTUAL_LINES:
             continue
+        left = None
+        if it["skipped"] and not it["codes"]:
+            # wholly on the owner's codes: listed whole (the rule lets it go after the save), its figures every line's
+            it["cents"], it["lines"], it["codes"] = it["all_cents"], it["all_lines"], Counter(it["skipped"])
+            for lk, svc, cpt, _g, _code, payer, contr, first, charges, bill, method, nk, fac in it.get("skipped_rows") or []:
+                it["split"][_c7_part(fkeys, ekeys, by_bill, nk835, lk, svc, cpt, charges, bill, method, nk, fac)] += contr
+                own = _own_deadline(fdl, (bill, svc, cpt), grp) if bool(bill) and method != "conflict" else None
+                if _still_recoverable(grp, it["kind"], first, svc, lags, t, payer=payer, carc=reason.split("-", 1)[1], own_deadline=own):
+                    it["inside"] += contr
+        elif it["skipped"]:
+            left = {"codes": sorted(it["skipped"]), "cents": sum(it["skipped"].values()), "lines": len(it["skipped_lines"])}
         top = [[c, v] for c, v in it["codes"].most_common(5)]
         value = 0
         for c, v in it["codes"].items():
@@ -3575,13 +3595,32 @@ def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None,
                    "service_date": None, "year": year, "procedure_code": top[0][0] if top else None, "charge_cents": it["cents"]},
             expected=None, shortfall=None, carc=reason.split("-", 1)[1] if "-" in reason else None,
             evidence={"reason": reason, "year": year, "written_off_cents": it["cents"], "lines": len(it["lines"]), "top_codes": top,
+                      "codes": sorted(it["codes"]), **({"not_pursued": left} if left else {}),
                       "split_cents": dict(it["split"]), "inside_window_cents": it["inside"], "value_cents": value,
                       "next_step": ("Have EMA post this reason as non-contractual so it reaches the denial queue; then decide per "
                                     "code: appeal, bill it differently, or stop billing it.")},
             hint="EMA writes these denials off as contractual, so they never reach a denial queue"))
-    _set_meta(conn, C7_KEY, {"cents": sum(totals.values()), "split_cents": dict(totals), "items": len(out), "at": _now()})
+    # the totals leave out the owner's codes (never pursued, from any payer): their dollars are said apart, so none drops
+    not_pursued = sum(sum(it["skipped"].values()) for it in groups.values())
+    _set_meta(conn, C7_KEY, {"cents": sum(totals.values()), "split_cents": dict(totals), "items": len(out), "at": _now(),
+                             **({"not_pursued_cents": not_pursued} if not_pursued else {})})
     conn.commit()
     return out
+
+
+def _c7_part(fkeys, ekeys, by_bill, nk835, lk, svc, cpt, charges, bill, method, nk, fac) -> str:
+    """Which part of C7's split a line posted as contractual is in: under an item on file (C2's marks), on no remittance
+    (C5's ground), out by policy (G2211, 99024, $1 or less), or another 835 line no item lists."""
+    mapped = bool(bill) and method != "conflict"
+    covered = (mapped and any(x[0] == svc and cpt in (x[1], x[2]) for x in by_bill.get(bill, []))) or \
+              (nk is not None and not fac and (nk, svc, cpt) in nk835)
+    if mapped and (bill, svc, cpt) in fkeys:
+        return "c2"
+    if lk in ekeys or not covered:
+        return "c5"                     # no remittance covers it: C5's ground (G2211 and 99024 lines among them are never items)
+    if cpt in POLICY_CODES or (charges or 0) <= 100:
+        return "policy"
+    return "other_835"
 
 
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

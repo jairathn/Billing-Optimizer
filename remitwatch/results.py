@@ -2092,6 +2092,7 @@ def _closure(r: dict, f: dict | None, money: int) -> str | None:
     if st == "resolved" or money > 0 or outcome.startswith("paid_after"):
         return "paid"
     if ws == "accepted":
+        # a hide rule (a payer's, or the owner's rule for a code from every payer) is a policy, never a person's let go
         return "let_go" if st in ("dismissed", "lost") and "hidden by the rule" not in basis else "policy"
     if ws == "expired":
         return "expired"
@@ -2898,11 +2899,17 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         counted = {str(x[0]) for x in ((_meta(conn, LISTS_KEY, {}) or {}).get("lists") or {}).get("lost") or []
                    if isinstance(x, (list, tuple)) and x}
     gross: dict[str, int] = defaultdict(int)
+    # what the owner's rule for a code from every payer let go is an owner-approved policy, never lost to a deadline, even
+    # where its window closed before the owner made the rule: the owner says that money was never the practice's to chase
+    # (owner_rule_figure counts it on its own line)
+    held = owner_rule_sql(conn, "f")
+    ruled = {r[0] for r in conn.execute(f"SELECT f.finding_id FROM findings f WHERE {held}")} if held else set()
     # the registry's losses: items that expired while they were in Work now, each line once, as the run counted them
     for w, rows in ((parts or {}).get("lost") or {}).items():
         for fid, cents in rows:
             if int(cents or 0) > 0:
-                losses[fid].append([w, int(cents)])
+                if fid not in ruled:
+                    losses[fid].append([w, int(cents)])
                 gross[w] += int(cents)
     for w, r in d_weeks.items():
         rest = int(r.get("lost_cents") or 0) - gross.get(w, 0)
@@ -2952,6 +2959,8 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         keep: list[tuple] = []
         for r in rows:
             fid, sig, day, ws, st = r[0], r[1], str(r[3] or "")[:10], r[6], r[7]
+            if fid in ruled:
+                continue                # the owner's rule for a code let it go: a policy, never lost (above)
             if ws == "expired" and st in ("open", "in_progress"):
                 keep.append((r, None))
             elif ws == "accepted" and st not in ("dismissed", "lost"):
@@ -3640,6 +3649,8 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
         out["given_up_check"] = {"cents": g.get("cents"), "n": g.get("n"), "at": g.get("at"), "source": "selfcheck"}
     # the money the owner's skin substitute policy lets go, apart from every figure above (one definition: skin_policy_figure)
     out["skin_policy"] = skin_policy_figure(conn, t)
+    # and what the owner's rule for a code from every payer lets go, on its own line (one definition: owner_rule_figure)
+    out["owner_rule"] = owner_rule_figure(conn, t)
     if live["at_risk"].get("expected_n"):
         out["at_risk_expected_cents"] = live["at_risk"]["expected_cents"]
         out["counts"]["at_risk_expected"] = live["at_risk"]["expected_n"]
@@ -3789,6 +3800,85 @@ def skin_policy_figure(conn: sqlite3.Connection, today: Any = None) -> dict:
     out["by_payer"] = [dict(v, payer_group=k) for k, v in sorted(payers.items(), key=lambda kv: (-kv[1]["cents"], kv[0]))]
     out["by_reason"] = [dict(v, reason=k, text=CARC.get(k, "")) for k, v in sorted(reasons.items(), key=lambda kv: (-kv[1]["cents"], kv[0]))]
     return out
+
+
+OWNER_RULE_WORDS = "Not pursued by the owner's rule"
+
+
+def owner_rule_sql(conn: sqlite3.Connection, alias: str = "f") -> str | None:
+    """SQL over `findings <alias>` for the items the owner's rule for a code from every payer let go and that stay let go by
+    it: Let go, and the last decision in the item's history is that rule's line (actions.OWNER_RULE_NOTE, written by
+    actions.rule_event_note). A person's later status, or Show again, takes an item out. None without the history."""
+    from .actions import DECIDING_KINDS, OWNER_RULE_NOTE
+    if not _table(conn, "finding_events") or "note" not in _cols(conn, "finding_events"):
+        return None
+    a = alias
+    last = (f"(SELECT e.kind || '|' || COALESCE(e.note, '') FROM finding_events e WHERE e.finding_id={a}.finding_id "
+            f"AND e.kind IN {DECIDING_KINDS} ORDER BY e.at DESC, e.id DESC LIMIT 1)")
+    said = OWNER_RULE_NOTE.replace("'", "''")          # "the owner's": a quote doubled inside the SQL text
+    return f"({a}.status = 'dismissed' AND {last} LIKE 'hidden|{said}%')"
+
+
+def owner_rule_figure(conn: sqlite3.Connection, today: Any = None) -> dict:
+    """What the owner's rule for a code from every payer lets go (the owner's decision of 1 Dec 2026: 77600 is never pursued,
+    from any payer): the items it let go (owner_rule_sql), their dollars short, the part still inside a window (states'
+    last day, as Work dates it), by payer group and by code; and the parts of claims still listed that the analysis leaves
+    out of their amounts (evidence 'not_pursued', remitwatch.detect: a claim's other lines stay listed). One figure on its
+    own line, 'Not pursued by the owner's rule: N items, $X' (words): Today, Results' scoreboard, the Hidden list and the
+    weekly summary show it. An owner-approved policy: never in given up without a decision, lost to deadlines or at risk."""
+    from .archive_rules import code_rule_ok, read_hide_rules, rule_codes
+    t = _today(today)
+    out: dict = {"n": 0, "cents": 0, "recoverable_n": 0, "recoverable_cents": 0, "parts_n": 0, "parts_cents": 0, "codes": [],
+                 "by_payer": [], "by_code": [], "today": t, "words": ""}
+    if not _table(conn, "findings"):
+        return out
+    rules = [r for r in read_hide_rules(conn) if code_rule_ok(r)]
+    codes = sorted({c for r in rules for c in rule_codes(r)})
+    out["codes"] = codes
+    fc = _cols(conn, "findings")
+    held = owner_rule_sql(conn, "f")
+    if held and {"status", "shortfall_cents", "evidence"} <= fc:
+        last = _last_day_sql(t, fc)
+        payers: dict = defaultdict(lambda: {"n": 0, "cents": 0})
+        by_code: dict = defaultdict(lambda: {"n": 0, "cents": 0})
+        pc = "f.procedure_code" if "procedure_code" in fc else "NULL"
+        bc = "f.billed_code" if "billed_code" in fc else "NULL"
+        for grp, code, billed, cents, day, ev in conn.execute(
+                f"""SELECT COALESCE(f.payer_group, 'Unknown'), {pc}, {bc}, COALESCE(f.shortfall_cents, 0), {last}, f.evidence
+                    FROM findings f WHERE COALESCE(f.stale, 0) = 0 AND {held}"""):
+            cents = int(cents or 0)
+            out["n"] += 1
+            out["cents"] += cents
+            if not day or str(day) >= t:            # no date at all counts as still inside, never lost by default
+                out["recoverable_n"] += 1
+                out["recoverable_cents"] += cents
+            payers[grp]["n"] += 1
+            payers[grp]["cents"] += cents
+            mine = next((c for c in (billed, code) if c in codes), None) or next(iter(sorted(_np_codes(ev) & set(codes))), None) \
+                or (codes[0] if len(codes) == 1 else "")
+            by_code[mine]["n"] += 1
+            by_code[mine]["cents"] += cents
+        out["by_payer"] = [dict(v, payer_group=k) for k, v in sorted(payers.items(), key=lambda kv: (-kv[1]["cents"], kv[0]))]
+        out["by_code"] = [dict(v, code=k) for k, v in sorted(by_code.items(), key=lambda kv: (-kv[1]["cents"], kv[0]))]
+    if "evidence" in fc:
+        # the parts of claims still on the lists the analysis left out (a claim's 77600 among its other lines)
+        for (ev,) in conn.execute("""SELECT evidence FROM findings WHERE COALESCE(stale, 0) = 0 AND evidence LIKE '%"not_pursued"%'"""):
+            np = _json(ev).get("not_pursued")
+            if isinstance(np, dict):
+                out["parts_n"] += 1
+                out["parts_cents"] += int(np.get("cents") or 0)
+    words = f"{OWNER_RULE_WORDS}: {_items(out['n'])}, {usd(out['cents'])}"
+    if out["parts_n"]:
+        words += (f", and {usd(out['parts_cents'])} left out of {_items(out['parts_n']).replace('item', 'claim')} still listed for "
+                  "their other lines")
+    out["words"] = words + (f" (code {', '.join(codes)} from every payer)." if codes else ".")
+    return out
+
+
+def _np_codes(ev: Any) -> set:
+    """The codes an item lists in its evidence (its claim's codes and lines), for the owner's rule's figure by code."""
+    from .archive_rules import listed_codes
+    return set(listed_codes({"evidence": ev}))
 
 
 # ------------------------------------------------------------------------------------------------------- spot checks
@@ -4155,6 +4245,9 @@ def email_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
         n = sk["other_written_off_n"]
         lines.append(f"Skin substitutes written off in EMA while the owner's policy was in force, on {n} item{'' if n == 1 else 's'} it "
                      f"does not hold: {usd(sk['other_written_off_cents'])}; let go by the owner's policy, never counted as given up.")
+    ow = owner_rule_figure(conn, today)
+    if ow["n"] or ow["parts_n"]:
+        lines.append(ow["words"][:-1] + "; let go by the owner's rule, never counted as given up or lost.")
     s = spot_summary(spot_rows_all(conn))
     if s["answered"]:
         lines.append(f"Spot checks: people agreed with RemitWatch on {s['agree']} of {s['answered']} items checked.")

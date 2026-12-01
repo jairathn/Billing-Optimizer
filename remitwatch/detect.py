@@ -312,6 +312,8 @@ AUTO_NOTE_PREFIX = "Paid on a later remittance"
 # for the denials only EMA saw, never for these (an EMA payment on their own line is what they are about)
 EMA_NATIVE_SIGNALS = ("NOT_SENT", "REMIT_NOT_POSTED", "EMA_DENIAL_AS_CONTRACTUAL", "SECONDARY_NOT_BILLED",
                       "CREDIT_BALANCE")
+# the report checks' claims a line of the owner's rule for a code from every payer can be left out of (_owner_split_proto)
+OWNER_SPLIT_PROTOS = ("NOT_SENT", "REJECTED_PRE_PAYER", "NO_ANSWER", "EMA_DENIED")
 EMA_WIRING_KEY = "ema:wiring"               # meta: what the run did with EMA's reports (counts by step, failed steps)
 # meta: the never-answered claims no source can show the answer to yet (Detector._finish_unseen): never listed, never dropped
 # silently. {"n", "cents" (at stake: a claim sent to a second or later payer at what the payer before it left), "billed_cents",
@@ -1140,6 +1142,11 @@ class Detector:
         self._export_links: set[int] = set()        # their EMA claim numbers, as claim_answers tied them
         self._837_claims: set[str] = set()          # claim ids the 837s' pass judged (run_837_open_claims: that pass wins)
         self.findings: dict[str, dict] = {}
+        # the codes the owner's rules for every payer name (actions.owner_codes; the owner's decision of 1 Dec 2026: 77600 is
+        # never pursued, from any payer): a claim's item that holds them among other lines leaves them out of its amount
+        # (_owner_split) and stays listed for the rest; an item wholly on them is let go by the rule after the save
+        from .actions import owner_codes
+        self.owner_codes: frozenset[str] = owner_codes(store.conn)
         self.second_rates: dict[tuple, list] = defaultdict(list)     # (baseline key, amount) -> lines the payer routinely allowed less
         self.yard_by_key: dict[tuple, dict] = {}                      # baseline key -> the yardstick those lines were measured by
         self.provider_gaps: dict[tuple, list] = defaultdict(list)    # (payer group, NPI) -> lines at a clinician's unexplained discount
@@ -3985,6 +3992,16 @@ class Detector:
         counted on their own lines), and is not listed otherwise."""
         grp = kp[0]
         fid = _fid("OLD_FEE_SCHEDULE", *kp)
+
+        def owed(x: tuple) -> int:          # what one service is owed at the new rate (as the rows below count it)
+            l, _one, r, _old = x
+            new = r.get("mode") or 0
+            charge = l.get("charge_cents") or 0
+            return max((charge if 0 < charge < new else new) - (l.get("allowed_cents") or 0), 0)
+        # the owner's rule for a code from every payer: its services leave the request, which stays for the other codes
+        group, left = self._owner_split(list(group), lambda x: x[0].get("procedure_code"),
+                                        lambda x: (x[0].get("procedure_code"), x[0].get("service_date"), owed(x)),
+                                        money=lambda x, _v: owed(x) > 0)
         rows = []
         for l, _one, r, _old in group:
             new = r.get("mode") or 0
@@ -4049,6 +4066,8 @@ class Detector:
                     "rates": {l["line_key"]: new for l, new in rows}}
         if own_start:
             evidence["code_effective"] = dict(sorted(own_start.items()))
+        if left:
+            evidence["not_pursued"] = left
         if continues:
             evidence["continues"] = continues
         if repriced:
@@ -4588,6 +4607,27 @@ class Detector:
             return {key: exp * rate[key] / total for key in units}
         total = sum(units.values()) or 1
         return {key: exp * units[key] / total for key in units}
+
+    def _owner_split(self, items, code_of, line_of, money=None):
+        """A claim's services (a dict or a list) without the lines of the owner's rules for every payer (owner_codes), when
+        it holds other money too: (what stays, the 'not_pursued' record of what was left out: its codes, what those lines are
+        worth (each line's own value, line_of(item[, value]) = (code, date, cents)) and the lines, or None). A claim wholly on
+        those codes, or on none of them, is kept as it is: the item is let go whole by the rule after the save
+        (actions.apply_hide_rules), its dollars counted as the owner's rule's. `money(item, value)` says whether a line
+        that stays is money (a $0 or token charge is not): a claim whose other lines are all nothing is wholly the rule's."""
+        codes = self.owner_codes
+        if not codes or not items:
+            return items, None
+        pairs = list(items.items()) if isinstance(items, dict) else [(x, None) for x in items]
+        mine = [(k, v) for k, v in pairs if str(code_of(k) or "").upper() in codes]
+        rest = [(k, v) for k, v in pairs if str(code_of(k) or "").upper() not in codes]
+        if not mine or not [kv for kv in rest if money is None or money(*kv)]:
+            return items, None
+        out = [line_of(k, v) if isinstance(items, dict) else line_of(k) for k, v in mine]
+        left = {"codes": sorted({str(code_of(k)).upper() for k, _v in mine}), "cents": sum(int(x[2] or 0) for x in out),
+                "lines": [list(x) for x in sorted(out, key=lambda x: (str(x[0]), str(x[1] or "")))]}
+        kept = dict(rest) if isinstance(items, dict) else [k for k, _v in rest]
+        return kept, left
 
     def _emit(self, signal, category, severity, actionable, title, l, expected, shortfall, carc, rarc, evidence,
               key_parts=None, claim=None, resolved_by: tuple | None = None, id_signal: str | None = None) -> None:
@@ -6104,6 +6144,9 @@ class Detector:
                     (repeats if again else reported).update(novel)
                 rarcs = self.claim_rem.get(cl["claim_key"], []) + [x for ln in lines for x in self.rem.get(ln["line_key"], [])]
                 rarc = ",".join(sorted(set(rarcs))) if rarcs else None
+                # the owner's rule for a code from every payer: its lines leave the amount of a claim that holds other money
+                # too (the bookkeeping of the bill's repeated denials above keeps them: one service, one listing)
+                novel, left = self._owner_split(novel, lambda k: k[0], lambda k, v: (k[0], k[1], v[1]))
                 codes = [code for code, _d in novel if code != "*"]
                 exp = sum(v[1] for v in novel.values())
                 sev = "high" if exp >= 20000 else "medium"
@@ -6131,7 +6174,10 @@ class Detector:
                 # left out): a second payer owes the share the first payer left only up to it (archive rule 2's Medicaid
                 # cap, fix wave F2)
                 ev["rate_expected"] = {f"{code} {d or ''}".strip(): v[1] for (code, d), v in need.items()
-                                       if code != "*" and isinstance(v[1], int) and (code, d) in own_rate}
+                                       if code != "*" and isinstance(v[1], int) and (code, d) in own_rate
+                                       and not (left and code in self.owner_codes)}
+                if left:
+                    ev["not_pursued"] = left
                 # every denial reason of the claim reaches the window rules (codes 'carcs'): a clinical line among other denials
                 # dates the item by its own shorter window (fx-windows review r2-2)
                 self._emit("CLAIM_DENIED_UNPAID", "denial", sev, act, f"Claim denied ({top or 'no CARC'}) and never paid: {', '.join(codes[:6]) or 'no service lines'}",
@@ -7483,6 +7529,20 @@ class Detector:
         pat_paid = max(0, k["pat_paid"] + sum(v[2] for v in k["ins"].values()))
         if gave_up and billed and pat_paid >= billed:
             return False                    # closed in EMA because the patient paid it all
+        left = None
+        if self.owner_codes and any(str(x[0] or "").upper() in self.owner_codes for x in items):
+            # the owner's rule for a code from every payer: a claim that holds other money too leaves its lines out, each
+            # worth what this claim's pricing gives it (the record of what was left out); a claim wholly on the code stays
+            # whole and the rule lets it go after the save
+            in_order = sorted(items, key=lambda x: (x[1] or "", x[0] or ""))
+            priced = self.price_unanswered_lines(grp, kind, days[0][:4], [(x[0], x[1], x[2], x[3], x[5] if len(x) > 5 else None)
+                                                                          for x in in_order])
+            worth = {id(x): p[3] for x, p in zip(in_order, priced)}
+            items, left = self._owner_split(items, lambda x: x[0], lambda x: (x[0], x[1], worth.get(id(x)) or 0),
+                                            money=lambda x, _v: not _no_charge(x[2]))
+            if left:
+                days = sorted({x[1] for x in items if x[1]} or {d for d in k["days"] if d})
+                billed = sum(x[2] or 0 for x in items)
         year = days[0][:4]
         # one pricing for every never-answered pass (the weekly exports' and the 837s'): each line at the payer's own rate for
         # the part it bills (26, TC or the whole: T-N9), times its units, the multiple-procedure share, capped at its charge
@@ -7518,6 +7578,8 @@ class Detector:
               "days_waiting": _days_between(sent, newest), "payer_last_remittance": last}
         if unsent:
             ev["not_sent"] = True
+        if left:
+            ev["not_pursued"] = left        # the owner's rule for a code from every payer: its lines, left out of this claim
         if cd.get("ema_bare_zero"):
             ev["ema_bare_zero"] = cd["ema_bare_zero"]       # the $0 row on a check EMA shows, which is no answer
         if sep:
@@ -10878,6 +10940,8 @@ class Detector:
         fid = _fid(p.get("id_signal") or p["signal"], *p["key_parts"])
         if fid in self.findings:
             return None
+        if self.owner_codes and p.get("signal") in OWNER_SPLIT_PROTOS:
+            p = self._owner_split_proto(p)
         ev = dict(p.get("evidence") or {})
         if p.get("ema_heir_keys"):
             ev["ema_heir_keys"] = [list(h) for h in p["ema_heir_keys"]]
@@ -10907,6 +10971,56 @@ class Detector:
             self.__dict__.setdefault("_heirs", {})[fid] = [tuple(h) for h in p["heir_keys"]]
         self.ema_counts[p["signal"]] += 1
         return fid
+
+    def _owner_split_proto(self, p: dict) -> dict:
+        """A report check's claim (OWNER_SPLIT_PROTOS) without the lines of the owner's rules for every payer, when it holds
+        other money too (_owner_split): its lines, codes, size, charge, top code and title are those of the lines that stay,
+        sized as the check sizes them (a denial only EMA saw: each line's own expected amount; a never-answered claim the
+        one-service pass priced: each line's price, never above the charges; a claim EMA shows never sent or rejected: the
+        payer's usual rate for each line, never above the balance), and evidence 'not_pursued' says what was left out."""
+        from . import ema_checks as ec
+        ev = dict(p.get("evidence") or {})
+        lines = [ln for ln in ev.get("lines") or [] if isinstance(ln, list) and len(ln) >= 3 and ln[0]]
+        if len(lines) != len(ev.get("lines") or []) or not lines:
+            return p
+        claim = dict(p.get("claim") or {})
+        grp, sig = claim.get("payer_group"), p.get("signal")
+        per = ev.get("line_expected") if isinstance(ev.get("line_expected"), list) else None
+        priced = all(len(ln) >= 4 for ln in lines) and sig == "NO_ANSWER"
+
+        def value(i: int, ln: list) -> int:
+            if sig == "EMA_DENIED":
+                return int((per[i] if per and i < len(per) else 0) or 0)
+            if priced:
+                return int(ln[3] or 0)
+            return int(ec._priced(self._rate, grp, [(ln[0], ln[1], 1)]) or 0)
+        kept, left = self._owner_split(list(enumerate(lines)), lambda x: x[1][0], lambda x: (x[1][0], x[1][1], value(*x)),
+                                       money=lambda x, _v: int(x[1][2] or 0) >= 100)
+        if not left:
+            return p
+        rest = [ln for _i, ln in kept]
+        charges = sum(int(ln[2] or 0) for ln in rest)
+        if sig == "EMA_DENIED":
+            expected = sum(value(i, ln) for i, ln in kept)
+            ev["line_expected"] = [value(i, ln) for i, ln in kept]
+        elif priced:
+            expected = sum(int(ln[3] or 0) for ln in rest) if any(ln[3] for ln in rest) else None
+        else:
+            expected = ec._priced(self._rate, grp, [(ln[0], ln[1], 1) for ln in rest])
+        if expected and charges and expected > charges:
+            expected = charges              # never valued above what was billed for it (or what EMA leaves open on it)
+        label = lambda cs: ", ".join(cs[:5]) + ("…" if len(cs) > 5 else "")     # noqa: E731  (the checks' own label)
+        was, now = sorted({str(ln[0]) for ln in lines}), sorted({str(ln[0]) for ln in rest})
+        ev.update(lines=rest, not_pursued=left)
+        if "codes" in ev:
+            ev["codes"] = now
+        if sig == "NOT_SENT" and "balance_cents" in ev:
+            ev["balance_cents"] = charges
+        claim.update(charge_cents=charges or None, procedure_code=max(rest, key=lambda ln: int(ln[2] or 0))[0])
+        title = str(p.get("title") or "")
+        if label(was) in title:
+            title = title.replace(label(was), label(now), 1)
+        return dict(p, evidence=ev, claim=claim, title=title, expected_cents=expected, shortfall_cents=expected)
 
     def _emit_protos(self, name: str, protos) -> int:
         n = 0
@@ -11178,7 +11292,8 @@ class Detector:
             return
         from . import ema_checks as ec
         self._emit_protos("denial_as_contractual",
-                          self._ema_step("denial_as_contractual", ec.denial_as_contractual, self.conn, today=self.today, ratio=self._ratio))
+                          self._ema_step("denial_as_contractual", ec.denial_as_contractual, self.conn, today=self.today, ratio=self._ratio,
+                                         skip_codes=self.owner_codes))
 
     def _outcome_items(self) -> list[dict]:
         """The items a line outcome is worked out for: the money items from the remittances (not the claim-level chases)
