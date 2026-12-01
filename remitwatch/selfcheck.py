@@ -3987,10 +3987,15 @@ def recovery_rates(conn: sqlite3.Connection, *, save: bool = True) -> dict:
 
 
 LEVEL_WORDS = {"gcrm": "payer group x code x reason x modifier", "gcr": "payer group x code x reason", "gc": "payer group x code",
-               "gr": "payer group x reason", "r": "reason", "all": "all denials", "facts": "payer group x code, all answers"}
+               "gr": "payer group x reason", "r": "reason", "all": "all denials", "facts": "payer group x code, all answers",
+               "codes": "each unpaid code of the claim"}
 NO_HISTORY_WORDS = ("No recovery history for this kind of item (a short payment, an unanswered claim or a contract question): "
                     "ranked by its full dollars")
+NO_DENIALS_WORDS = "No denial history on file yet: ranked by its full dollars"
 NO_REASON_WORDS = "EMA shows no reason for this denial"
+# the levels whose rate is the same for every code of an item (the payer's reason on any code, every payer's reason, all
+# denials, none): a whole claim's codes that share one are told once
+CODE_FREE_LEVELS = (None, "gr", "r", "all")
 
 
 def _from_ema_words(v: dict) -> str:
@@ -4040,6 +4045,163 @@ def _facts_words(fact: dict, grp: str, code: str) -> str:
     return f"{LEVEL_WORDS['facts']}: {who} paid {p:,} of {n:,} of its answers to {code} ({rp._pct(p, n)}; {books}, services {when})"
 
 
+def _own_words(who: str, counts: list[tuple[str, int]], carc: str = "", k_reason: int = 0) -> str:
+    """How few denials of its own the payer has where every payer's record decided: of the item's code, of each code of a
+    whole claim, or for the reason when the item names no code."""
+    def n(k: int) -> str:
+        return f"{k:,} denial{'' if k == 1 else 's'}"
+    if not counts:
+        return f"{who} has {n(k_reason)} for reason {carc} on file, fewer than {RATE_MIN_CASES}"
+    from . import rarely_paid as rp
+    parts = [f"{n(counts[0][1])} of {counts[0][0]}"] + [f"{k:,} of {c}" for c, k in counts[1:]]
+    return f"{who} has {rp._and(parts)} on file, fewer than {RATE_MIN_CASES}{' each' if len(counts) > 1 else ''}"
+
+
+def _code_rate(grp: str, code: str, carc: str, mod: str, fact: dict | None, rates: dict, *, no_reason: bool = False) -> dict:
+    """One code's recovery rate, in the order expected_value gives, with what its words need: {'rate' (None: its full
+    dollars), 'level' (a LEVEL_WORDS key, or None), 'v' (the level's counts, or the run's facts), 'own' (the payer's own
+    denials of the code where every payer's record decided), 'r_n' (every payer's denials for the reason, where all
+    denials decided), 'words' (the basis of an item about this code alone)}. `fact`: the run's count of the payer's answers
+    to the code, where the item's drawer shows it (rarely_paid's facts)."""
+    from . import rarely_paid as rp
+    if fact and rp.is_rare(fact["paid"], fact["n"]):
+        return {"rate": round(fact["paid"] / fact["n"], 4), "level": "facts", "v": fact, "words": _facts_words(fact, grp, code)}
+    if (not carc and not no_reason) or carc in ROUTINE_CARCS:
+        return {"rate": None, "level": None, "words": NO_HISTORY_WORDS}
+    lv = rates.get("levels") or {}
+    tried: list[str] = []
+    note = f"; {NO_REASON_WORDS}" if no_reason else ""
+
+    def fell_back() -> str:
+        return (f"; {' and '.join(tried)} had fewer than {RATE_MIN_CASES} cases" if tried else "") + note
+    for level, key in (("gcrm", (grp, code, carc, mod)), ("gcr", (grp, code, carc)), ("gr", (grp, carc)), ("gc", (grp, code)),
+                       ("facts", None)):
+        if (level == "gcrm" and not mod) or (level in ("gcrm", "gcr", "gc") and not code) \
+                or (no_reason and level in ("gcrm", "gcr", "gr")):
+            continue
+        if level == "facts":
+            # the payer's own answers to the code, paid or not: its own record still, before any payer's but its own
+            if fact and fact["n"] >= RATE_MIN_CASES:
+                return {"rate": round(fact["paid"] / fact["n"], 4), "level": "facts", "v": fact,
+                        "words": _facts_words(fact, grp, code) + fell_back()}
+            continue
+        v = (lv.get(level) or {}).get("|".join(key))
+        if v and v["n"] >= RATE_MIN_CASES:
+            return {"rate": v["rate"], "level": level, "v": v, "words": _level_words(level, v, grp, code, carc, mod) + fell_back()}
+        tried.append(LEVEL_WORDS[level])
+    # every payer's record, only now: the payer's own is too thin for the code (and the reason), and the words say so
+    who = grp or "this payer"
+    if code:
+        k = int(((lv.get("gc") or {}).get(f"{grp}|{code}") or {}).get("n") or 0)
+        own = _own_words(who, [(code, k)])
+    else:
+        k = int(((lv.get("gr") or {}).get(f"{grp}|{carc}") or {}).get("n") or 0)
+        own = _own_words(who, [], carc, k)
+    a = rates.get("all")
+    if no_reason:
+        # no reason to look up every payer's denials by: all of them
+        if a and a.get("n"):
+            return {"rate": a["rate"], "level": "all", "v": a, "own": k,
+                    "words": f"{_level_words('all', a, grp, code, carc, mod)}; {NO_REASON_WORDS}, and {own}"}
+        return {"rate": None, "level": None, "words": NO_DENIALS_WORDS}
+    v = (lv.get("r") or {}).get(carc)
+    if v and v["n"] >= RATE_MIN_CASES:
+        return {"rate": v["rate"], "level": "r", "v": v, "own": k, "words": f"{_level_words('r', v, grp, code, carc, mod)}; {own}"}
+    if a and a.get("n"):
+        r_n = int((v or {}).get("n") or 0)
+        return {"rate": a["rate"], "level": "all", "v": a, "own": k, "r_n": r_n,
+                "words": f"{_level_words('all', a, grp, code, carc, mod)}; {own}, and every payer has {r_n:,} for reason {carc}"}
+    return {"rate": None, "level": None, "words": NO_DENIALS_WORDS}
+
+
+def is_whole_claim(item: dict) -> bool:
+    """An item about a whole claim the payer denied (CLAIM_DENIED_UNPAID): a claim and no line, its codes only in its
+    evidence (rarely_paid.item_codes). A denial only EMA saw carries its own code (its largest line's)."""
+    return bool(item.get("claim_key")) and not item.get("line_key") and item.get("signal") != "EMA_DENIED"
+
+
+def _pair_charge(charges: dict, code: str, day: str | None) -> int:
+    """The claim's charge for one of its codes on a date (claim_charges: {(code, date): cents}). A line with no date of
+    its own (its item's date stands for it among the item's codes) or on another date: the code's charges on the claim."""
+    got = charges.get((code, day))
+    if got is None:
+        got = sum(v for (c, _d), v in charges.items() if c == code)
+    return max(0, int(got or 0))
+
+
+def _code_clause(res: dict, carc: str) -> str:
+    """One code's part of a whole claim's words, the payer named once before them ("its"): its count and whose it is."""
+    lv, v = res.get("level"), res.get("v") or {}
+    if lv == "facts":
+        return f"paid {v['paid']:,} of {v['n']:,} of its answers" + (", EMA's books" if v.get("source") == "ema" else "")
+    if lv in ("gcrm", "gcr", "gc"):
+        return (f"later paid {v['paid_n']:,} of {v['n']:,} of its denials of it" + (f" for reason {carc}" if lv != "gc" else "")
+                + _from_ema_words(v))
+    if lv == "gr":
+        return f"later paid {v['paid_n']:,} of {v['n']:,} of its denials for reason {carc}{_from_ema_words(v)}"
+    if lv == "r":
+        return (f"too few of its own: every payer later paid {v['paid_n']:,} of {v['n']:,} of their denials for reason {carc}"
+                f"{_from_ema_words(v)}")
+    if lv == "all":
+        return f"too few of its own: {v['paid_n']:,} of {v['n']:,} of all denials later paid{_from_ema_words(v)}"
+    return "no recovery history for it: its full dollars"
+
+
+def _claim_value(item: dict, dollars: int, grp: str, pairs: list[tuple[str, str | None]], carc: str,
+                 rates: dict) -> tuple[int, float | None, str]:
+    """A whole claim's denial: each unpaid code (rarely_paid.item_codes, the pairs the drawer's "Why <payer> does not pay
+    <code>" blocks show) takes its own rate in expected_value's order, as an item about that code alone would, and the
+    item is worth each code's share of its dollars at that rate. The shares follow the claim's charges for the codes
+    (claim_charges, which apply_expected_values reads from the lines), else are even. A share nothing speaks for (no
+    reason on the remittance, no history) counts at its full dollars, as such an item did. One code, or codes that share
+    one rate on any code: the words of that rate, naming each code's count of the payer's own where every payer's
+    decided; else one part per code, the largest share first."""
+    from . import rarely_paid as rp
+    facts = rates.get("facts") or {}
+    charges = item.get("claim_charges") or {}
+    got = [(c, _code_rate(grp, c, carc, "", facts.get(rp.pattern_key(grp, c, d)), rates), _pair_charge(charges, c, d))
+           for c, d in pairs]
+    first = got[0][1]
+    if len(got) == 1 or all(r["rate"] is None for _c, r, _w in got):
+        return (dollars, None, first["words"]) if first["rate"] is None else (int(round(dollars * first["rate"])), first["rate"],
+                                                                              first["words"])
+    who = grp or "this payer"
+    if first["level"] in CODE_FREE_LEVELS and all((r["level"], r["rate"]) == (first["level"], first["rate"]) for _c, r, _w in got):
+        words = first["words"]
+        if first["level"] in ("r", "all"):
+            counts = list(dict((c, int(r.get("own") or 0)) for c, r, _w in got).items())
+            head = _level_words(first["level"], first["v"], grp, "", carc, "")
+            words = f"{head}; {_own_words(who, counts)}" + (
+                f", and every payer has {int(first.get('r_n') or 0):,} for reason {carc}" if first["level"] == "all" else "")
+        return int(round(dollars * first["rate"])), first["rate"], words
+    by_charge = all(w > 0 for _c, _r, w in got)
+    weights = [w if by_charge else 1 for _c, _r, w in got]
+    total = sum(weights)
+    rate = round(sum(wt * (r["rate"] if r["rate"] is not None else 1.0) for wt, (_c, r, _w) in zip(weights, got)) / total, 4)
+    # one part per code, the largest share first; a rate that is the same on any code (the payer's reason, every payer's,
+    # all denials, none) is told once for its codes, their shares added
+    parts: dict[tuple, list] = {}
+    for i in sorted(range(len(got)), key=lambda j: (-weights[j], got[j][0])):
+        c, r, _w = got[i]
+        lvl, v = r["level"], r.get("v") or {}
+        pct = rp._pct(v["paid"], v["n"]) if lvl == "facts" else ("100%" if r["rate"] is None else f"{r['rate']:.0%}")
+        body = _code_clause(r, carc)
+        p = parts.setdefault((pct, body) if lvl in CODE_FREE_LEVELS else (c, pct, body), [[], 0.0, pct, body])
+        if c not in p[0]:
+            p[0].append(c)
+        p[1] += dollars * weights[i] / total
+    clauses = [f"{rp._and(codes)} {usd0(round(share))} at {pct} ({body})" for codes, share, pct, body in parts.values()]
+    head = (f"{LEVEL_WORDS['codes']}: {who}'s own record unless said, its dollars split "
+            f"{'by charge' if by_charge else 'evenly (no charges on file)'}; ")
+    words, k = head + "; ".join(clauses), len(clauses)
+    while len(words) > RATE_BASIS_CHARS and k > 1:
+        # the item keeps the rate of every code; the words keep the largest shares that fit, and say how many are left out
+        k -= 1
+        rest = sum(len(p[0]) for p in list(parts.values())[k:])
+        words = head + "; ".join(clauses[:k]) + f"; and {rest} more code{'' if rest == 1 else 's'}"
+    return int(round(dollars * rate)), rate, words
+
+
 def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     """(expected value in cents, the recovery rate, its basis) for an item: its dollars at stake x the share of denied
     dollars its pattern later recovered, the basis naming the level, whose count it is and any fallback. In this order:
@@ -4054,7 +4216,9 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
       3. only when the payer's own record is too thin: every payer's denials for the reason, then all denials, the words
          saying how few cases the payer has.
     A denial EMA shows with no reason posted (an "A/R Denied" item) takes the levels that need no reason: the payer's own
-    record for the code, then all denials, the words saying EMA shows no reason.
+    record for the code, then all denials, the words saying EMA shows no reason. A whole claim the payer denied has no
+    code of its own: each of its unpaid codes takes this order on its own, and the item is worth each code's share of its
+    dollars at its code's rate (_claim_value).
     Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake are worth 0 to recover; kinds
     of item no denial history speaks for (short payments, unanswered claims, contract questions) keep their full
     dollars, and say so."""
@@ -4069,64 +4233,43 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     if cat not in ("denial", "bundling") or sig in CLAIM_SIGNALS:
         return dollars, None, NO_HISTORY_WORDS
     from . import rarely_paid as rp
+    rates = rates or {}
     grp = str(item.get("payer_group") or "")
     code = str(item.get("billed_code") or item.get("original_procedure_code") or item.get("procedure_code") or "")
-    fact = _item_facts(item, grp, code, rates)
-    if fact and rp.is_rare(fact["paid"], fact["n"]):
-        rate = round(fact["paid"] / fact["n"], 4)
-        return int(round(dollars * rate)), rate, _facts_words(fact, grp, code)
     carc = str(item.get("carc") or "").strip()
     m = re.match(r"^(?:CO|OA|PI|PR|CR)?-?([A-Z0-9]{1,4})$", carc.upper()) if carc else None
     carc = m.group(1) if m else carc
+    if not code and is_whole_claim(item):
+        # its codes are in its evidence: without them only the payer's reason and every payer's records were left, never
+        # the payer's own record for the codes nor the run's facts its drawer shows
+        pairs = rp.item_codes(item)
+        if pairs:
+            return _claim_value(item, dollars, grp, pairs, carc, rates)
     # a denial EMA's A/R shows with no reason posted (ema_checks.ema_denials' "A/R Denied"): still the payer's denial of the
     # code, so its own record for the code speaks for it, never its full dollars as if it were sure to be paid
     no_reason = not carc and sig == "EMA_DENIED" and bool(code)
-    if (not carc and not no_reason) or carc in ROUTINE_CARCS:
-        return dollars, None, NO_HISTORY_WORDS
     mod = str(item.get("modifiers") or "").split(",")[0].strip()
-    lv = (rates or {}).get("levels") or {}
-    tried: list[str] = []
-    note = f"; {NO_REASON_WORDS}" if no_reason else ""
+    got = _code_rate(grp, code, carc, mod, _item_facts(item, grp, code, rates), rates, no_reason=no_reason)
+    if got["rate"] is None:
+        return dollars, None, got["words"]
+    return int(round(dollars * got["rate"])), got["rate"], got["words"]
 
-    def fell_back() -> str:
-        return (f"; {' and '.join(tried)} had fewer than {RATE_MIN_CASES} cases" if tried else "") + note
-    for level, key in (("gcrm", (grp, code, carc, mod)), ("gcr", (grp, code, carc)), ("gr", (grp, carc)), ("gc", (grp, code)),
-                       ("facts", None)):
-        if (level == "gcrm" and not mod) or (level in ("gcrm", "gcr", "gc") and not code) \
-                or (no_reason and level in ("gcrm", "gcr", "gr")):
-            continue
-        if level == "facts":
-            # the payer's own answers to the code, paid or not: its own record still, before any payer's but its own
-            if fact and fact["n"] >= RATE_MIN_CASES:
-                rate = round(fact["paid"] / fact["n"], 4)
-                return int(round(dollars * rate)), rate, _facts_words(fact, grp, code) + fell_back()
-            continue
-        v = (lv.get(level) or {}).get("|".join(key))
-        if v and v["n"] >= RATE_MIN_CASES:
-            return int(round(dollars * v["rate"])), v["rate"], _level_words(level, v, grp, code, carc, mod) + fell_back()
-        tried.append(LEVEL_WORDS[level])
-    # every payer's record, only now: the payer's own is too thin for the code (and the reason), and the words say so
-    who = grp or "this payer"
-    if code:
-        k = int(((lv.get("gc") or {}).get(f"{grp}|{code}") or {}).get("n") or 0)
-        own = f"{who} has {k:,} denial{'' if k == 1 else 's'} of {code} on file, fewer than {RATE_MIN_CASES}"
-    else:
-        k = int(((lv.get("gr") or {}).get(f"{grp}|{carc}") or {}).get("n") or 0)
-        own = f"{who} has {k:,} denial{'' if k == 1 else 's'} for reason {carc} on file, fewer than {RATE_MIN_CASES}"
-    a = (rates or {}).get("all")
-    if no_reason:
-        # no reason to look up every payer's denials by: all of them
-        if a and a.get("n"):
-            return int(round(dollars * a["rate"])), a["rate"], f"{_level_words('all', a, grp, code, carc, mod)}; {NO_REASON_WORDS}, and {own}"
-        return dollars, None, "No denial history on file yet: ranked by its full dollars"
-    v = (lv.get("r") or {}).get(carc)
-    if v and v["n"] >= RATE_MIN_CASES:
-        return int(round(dollars * v["rate"])), v["rate"], f"{_level_words('r', v, grp, code, carc, mod)}; {own}"
-    if a and a.get("n"):
-        r_n = int((v or {}).get("n") or 0)
-        return int(round(dollars * a["rate"])), a["rate"], (f"{_level_words('all', a, grp, code, carc, mod)}; {own}, and every "
-                                                            f"payer has {r_n:,} for reason {carc}")
-    return dollars, None, "No denial history on file yet: ranked by its full dollars"
+
+def _claim_charges(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, dict[tuple, int]]:
+    """Each claim's charges by code and date of service, from its remittance lines: {claim key: {(code, date): cents}},
+    codes and dates as rarely_paid.item_codes gives them. Both hosts' stores index the lines by claim."""
+    out: dict[str, dict[tuple, int]] = defaultdict(dict)
+    ks = sorted({k for k in keys if k})
+    for i in range(0, len(ks), 500):
+        part = ks[i:i + 500]
+        for ck, code, svc, cents in conn.execute(
+                f"""SELECT claim_key, procedure_code, service_date, SUM(COALESCE(charge_cents, 0)) FROM lines
+                    WHERE claim_key IN ({','.join('?' * len(part))}) GROUP BY claim_key, procedure_code, service_date""", part):
+            c = str(code or "").strip().upper()
+            if c:
+                day = str(svc)[:10] if svc else None
+                out[ck][(c, day)] = out[ck].get((c, day), 0) + int(cents or 0)
+    return dict(out)
 
 
 def apply_expected_values(conn: sqlite3.Connection, rates: dict | None = None) -> dict:
@@ -4142,6 +4285,7 @@ def apply_expected_values(conn: sqlite3.Connection, rates: dict | None = None) -
     # denial), so the run's facts are found for the codes the drawer shows; read in batches, never the whole table at once
     sel.append("CASE WHEN signal = 'EMA_DENIED' OR (line_key IS NULL AND claim_key IS NOT NULL) THEN evidence END AS evidence"
                if {"evidence", "signal", "line_key", "claim_key"} <= cols else "NULL AS evidence")
+    lines_on_file = _has_table(conn, "lines")
     cur = conn.execute(f"SELECT {', '.join(sel)} FROM findings WHERE COALESCE(stale, 0) = 0")
     names = [d[0] for d in cur.description]
     upd = []
@@ -4150,8 +4294,14 @@ def apply_expected_values(conn: sqlite3.Connection, rates: dict | None = None) -
         batch = cur.fetchmany(2000)
         if not batch:
             break
-        for r in batch:
-            it = dict(zip(names, r))
+        its = [dict(zip(names, r)) for r in batch]
+        # a whole-claim denial's codes share its dollars by the claim's charges for them (expected_value, _claim_value)
+        whole = [it for it in its if it.get("category") in ("denial", "bundling") and is_whole_claim(it)
+                 and not (it.get("billed_code") or it.get("original_procedure_code") or it.get("procedure_code"))]
+        charges = _claim_charges(conn, (it["claim_key"] for it in whole)) if whole and lines_on_file else {}
+        for it in whole:
+            it["claim_charges"] = charges.get(it["claim_key"]) or {}
+        for it in its:
             cents, rate, basis = expected_value(it, rates)
             upd.append((cents, rate, basis[:RATE_BASIS_CHARS], it["finding_id"]))
             levels[basis.split(":")[0]] += 1
