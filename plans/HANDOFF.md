@@ -73,6 +73,27 @@ Causes seen so far, each to be fixed for every item with failing tests (units in
 Corrected pitch figures (Work now without the owner's contract items, before the review's other corrections): 4,006 items,
 $841,286; $1,000 and up: 37 items, $355,293; expired unworked about $1,900 a business day over 90 days.
 
+**Waves 1 and 2a so far (2026-12-01 05:50 UTC, first opinions on 680 items; second opinions and causes running).**
+Contract items: 162 of 177 correctly paid (the product's contracted fee). Claim items: 503 reviewed: 107 right, 18 right
+with the amount off, 346 wrong, 32 unsure. Wrong by cause: not owed 219, already worked 51, already paid 21, expired 19,
+patient share 18, duplicate 9. By kind (real share): CODE_CHANGED 0 of 161, EMA_DENIED 7 of 53, DENIED_OTHER 2 of 26,
+DENIED_NONCOVERED 2 of 18, EMA_DENIAL_AS_CONTRACTUAL 0 of 11, DENIED_TIMELY_FILING 0 of 6, TAKEBACK 0 of 5; holding up:
+PROCEDURE_BUNDLED 23 of 27, CREDIT_BALANCE 12 of 13, NO_ANSWER 22 of 33.
+Patterns to encode as rules (the already-worked guard, task 83), with what proves each:
+- P1. A payer's standing refusal of a code (Anthem bundles 77600 into 77436/77437, CO-97 N19 or CO-45 at $0 allowed; VA
+  Community Care paid 3 of 232 answered 77600 lines; EMA wrote them off, Resolved): about 220 items. Owner decision 4 (26
+  Nov) keeps such codes pursued: one question per payer and code for the owner (with the payer's answers as proof), not an
+  item per claim on the billers' list.
+- P2. EMA settled it: the line Resolved with balance $0 and an adjustment, a patient transfer (pat_adj) or a payment posted;
+  an adjustment posted later than the remittance is a person's decision (worked_how posting, written_off_later): Done with the
+  posting as proof; a write-off on the posting day is the posting rule, counted under "given up without a decision".
+- P3. Drug lines billed at a nominal charge ($0.01 a unit) or items with nothing at stake: never Work now.
+- P4. Patient share already moved to the patient (PR group, pat_adj posted, balance 0): done; else rule 8 (bill the patient).
+- P5. CO-29 timely filing where the first 837 to that payer went out after its limit: correct and final, let go with reason.
+- P6. EMA_DENIAL_AS_CONTRACTUAL with no window left or whose lines are under another listed item: not Work now.
+- P7 contract questions, P8 recovery rates, P9 member ids, P10 the Medicare reopening for judgment denials and skin
+  substitutes, P11 takebacks with a repayment, a corrected claim or EMA's netting: see above.
+
 **Paused by the 5-hour usage limit (11-30 23:05 to 12-01 00:20), to resume after the trial's fixes:**
 - the catch-up review (wf_c424a5d9-a72): areas A to F reported 41 findings with failing tests (private files
   `c3/findings_<area>.md`, the reviewers' tests in their worktrees); areas G (people, UI, routes) and H (privacy) and every
