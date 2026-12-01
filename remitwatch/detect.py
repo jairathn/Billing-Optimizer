@@ -95,7 +95,7 @@ from .codes import (ADD_ON_CODES, AGREEMENT_FILING_NOTE, DRUG_RE, EM_CODES, EM_L
                     legal_deadline, normalize_payer, payer_group_kind, pos_class, rarc_text, rule_at, rule_facts, second_claim_window,
                     window_end)
 from . import codes as _codes
-from .codes import member_core, part_fits
+from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store
 
@@ -832,9 +832,15 @@ def patient_keys(pid: str | None, last: str | None, first: str | None) -> tuple[
 
 def _claim_member(cd: dict) -> str | None:
     """The core (codes.member_core) of the member id a never-answered claim's own record holds (cd['k']['member']: its
-    837's subscriber id), None where it holds none a key can be made of. Every rule compares this, never the id as
-    written: the payer's plan prefix on one side only is one id."""
+    837's subscriber id), None where it holds none a key can be made of: what a rule compares beside the patient's name
+    (the payer's plan prefix on one side only is one id)."""
     return member_core((cd.get("k") or {}).get("member"))
+
+
+def _claim_member_written(cd: dict) -> str | None:
+    """That member id as written (codes.member_written), None where it is no key: what a rule compares when it has the
+    member id alone, no name beside it (a family member under the other written form is not told from the patient)."""
+    return member_written((cd.get("k") or {}).get("member"))
 
 
 def second_rate_reason(ratio: float, key_tier: str, tiers: Counter, states: Counter, usual_states: Counter, first_dos: str | None,
@@ -4379,7 +4385,10 @@ class Detector:
         last, members = None, set()        # (code, patient, date) -> distinct (bill, line number) paid
         # the patient is the member id's core (codes.member_core: one person's id with and without the payer's plan prefix is
         # one patient, or a patient paid twice that day on two claims looks like two patients paid once; an id too short to
-        # be a key names no one), sorted on in SQL so the rows still come one patient-date at a time
+        # be a key names no one), sorted on in SQL so the rows still come one patient-date at a time. The core alone, with no
+        # name, is safe here and only here: this count decides no item, and taking two people for one (a family under the
+        # two forms of a subscriber's id) can only make a code look paid twice a day, which keeps a denial listed (a payment
+        # on another claim then never closes it alone), never closes one
         _codes.register_member_core(c)
         for code, pid, dos, pcn, seq in c.execute(
                 f"""SELECT l.procedure_code, rw_member_core(cl.patient_id), l.service_date, l.patient_control_number, l.line_seq
@@ -5747,10 +5756,14 @@ class Detector:
         service, units, the 835 lines of that bill, code and date)]}, one per bill and code (an 837 sent again repeats its
         lines). Their answers are read where the 835s hold them (_billed_lines): a procedure the patient key the day is
         matched by misses (a name spelled another way under the same member number), a payment taken back since, a
-        denial. The member numbers are compared by their cores (codes.member_core: the payer's plan prefix on one side
-        only is one number), and where the 837 names its patient's first name (READ_VERSION 3) and the remittance names the
-        candidate's, another first name is another person: a family member's visit under the subscriber's number is no
-        procedure of this patient's day, answered or not. Empty where the 837 tables are absent."""
+        denial. Where the 837 names its patient's first name (READ_VERSION 3) and the remittance names the candidate's,
+        another first name is another person: a family member's visit under the subscriber's number is no procedure of this
+        patient's day, answered or not. The member numbers are compared as written (codes.member_written), or by their cores
+        (codes.member_core: the payer's plan prefix on one side only) where a first name confirms it: the 837's own, else
+        that of an answer on file, which _billed_lines then requires to be this patient's (_same_person). A procedure only
+        the core ties to the patient, with no first name on its 837 and no answer on file (every 837 read before
+        READ_VERSION 3), is left out: nothing tells a family member under the other written form of the subscriber's id from
+        the patient (as before the core, when the two forms never met). Empty where the 837 tables are absent."""
         c = self.conn
         tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "claims_837" not in tables or "lines_837" not in tables:
@@ -5759,13 +5772,14 @@ class Detector:
         er.register_functions(c, create=False)          # rw_name_key with the store's salt (None where it has none)
         keys = sorted({l["claim_key"] for l, *_x in cands})
         ids: dict[str, str] = {}
+        written: dict[str, str | None] = {}
         firsts: dict[str, int] = {}
         for i in range(0, len(keys), 500):
             part = keys[i:i + 500]
             for ck, pid, fk in c.execute(f"SELECT claim_key, patient_id, rw_name_key(NULL, patient_first) FROM claims "
                                          f"WHERE claim_key IN ({','.join('?' * len(part))})", part):
                 if member_core(pid):
-                    ids[ck] = member_core(pid)
+                    ids[ck], written[ck] = member_core(pid), member_written(pid)
                 if fk is not None:
                     firsts[ck] = fk
         want: dict[tuple, list] = defaultdict(list)
@@ -5776,6 +5790,8 @@ class Detector:
             return {}
         days = {(d, npi) for _m, d, npi in want}
         first_col = "c.first_key" if "first_key" in {r[1] for r in c.execute("PRAGMA table_info(claims_837)")} else "NULL"
+        # line key -> {(bill, code): [(claim id, code, modifiers, place of service, units), whether the 837 is the patient's
+        # by its member id as written or by the first name (else only the core ties it)]}
         found: dict[str, dict] = defaultdict(dict)
         for pcn, sub, pos, cnpi, code, mods, lnpi, ldate, cdate, units, fk in c.execute(
                 f"""SELECT c.patient_control_number, c.subscriber_id, TRIM(c.place_of_service), c.rendering_npi, l.procedure_code,
@@ -5787,10 +5803,14 @@ class Detector:
                 continue                # (the day and clinician first: the core is worked out only for a line that may count)
             for l in want.get((member_core(sub),) + day, ()):
                 b = bill_of(pcn)
-                if fk is not None and firsts.get(l["claim_key"]) is not None and fk != firsts[l["claim_key"]]:
+                mine = firsts.get(l["claim_key"])
+                if fk is not None and mine is not None and fk != mine:
                     continue            # another first name under the number: a family member's visit
                 if is_surgical(code) and code not in ADD_ON_CODES and b != bill_of(l.get("patient_control_number")):
-                    found[l["line_key"]].setdefault((b, code), (pcn, code, mods, pos, units))
+                    sure = member_written(sub) == written[l["claim_key"]] or (fk is not None and fk == mine)
+                    got = found[l["line_key"]].get((b, code))
+                    # (an 837 sent again repeats the bill's lines: the first send's line, sure if any send of it is)
+                    found[l["line_key"]][(b, code)] = [got[0] if got else (pcn, code, mods, pos, units), sure or bool(got and got[1])]
         if not found:
             return {}
         # the 835 lines of those bills (any payer), by bill, code and date of service
@@ -5804,7 +5824,12 @@ class Detector:
         out = {}
         for lk, v in found.items():
             day = next(l.get("service_date") for l, *_x in cands if l["line_key"] == lk)
-            out[lk] = [x + (answers.get((b, code, day)) or [],) for (b, code), x in sorted(v.items())]
+            # a procedure only the core ties to the patient counts only through an answer on file that names the patient
+            # (_billed_lines keeps such an answer when it is this patient's: the first name under the core, or the whole name)
+            rows = [x + (answers.get((b, code, day)) or [],) for (b, code), (x, sure) in sorted(v.items())
+                    if sure or answers.get((b, code, day))]
+            if rows:
+                out[lk] = rows
         self.ema_counts["mppr_billed_837"] = sum(len(v) for v in out.values())
         return out
 
@@ -6478,8 +6503,11 @@ class Detector:
                       ema_names: dict | None = None, pairs: dict | None = None) -> dict[str, set]:
         """EMA's keyed names for each claim's patient ({claim id: {name keys}}), from everything that names the patient: the
         patient's names on the remittances for the claim's own bill (any payer's answer to it); the member ids the bill's
-        837s name, when the remittances give a member id one name only (a subscriber's id also covers the family; an id is
-        compared by its core, codes.member_core, so the payer's plan prefix on one side only is one id); the EMA
+        837s name, when the remittances give a member id one name only (a subscriber's id also covers the family). That rule
+        has the member id alone, so the id is compared as written (codes.member_written): a name the remittances give only
+        the id written the other way (the payer's plan prefix on one side) may be a family member's, and nothing on the
+        claim says it is its patient's. Any other name under any written form of the id (its core, codes.member_core) makes
+        the id a family's, and it names no one. Then the EMA
         claim a bridge found for it (answers); and, for a claim of EMA's weekly exports, EMA's claims for the same EMA
         patient (cd['ema_patients']) that a claim id pair or the bill map ties to an EMA claim. member_names False leaves
         the member ids' names out (only the claim's own evidence names its patient: a dependent's 837 carries the
@@ -6510,24 +6538,29 @@ class Detector:
                 for b, pcn, member in c.execute("""SELECT x.bill, c8.patient_control_number, c8.subscriber_id FROM temp.d837_pb x
                                                    JOIN claims_837 c8 ON c8.patient_control_number >= x.bill AND c8.patient_control_number < x.hi
                                                    WHERE c8.subscriber_id IS NOT NULL AND c8.subscriber_id <> ''"""):
-                    if bill_of(pcn) == b and member_core(member):
-                        bill_members[b].add(member_core(member))
+                    if bill_of(pcn) == b and member_written(member):
+                        bill_members[b].add(member_written(member))
         c.execute("DROP TABLE IF EXISTS temp.d837_pb")
-        # the member ids by their cores (codes.member_core): the payer's plan prefix on one side only is one id
+        # the member ids as written (codes.member_written): the one-name rule has the member id alone
         members = sorted({m for ms in bill_members.values() for m in ms}
-                         | {_claim_member(cd) for cd in cds} - {None}) if member_names else []
-        names_of: dict[str, set] = defaultdict(set)
+                         | {_claim_member_written(cd) for cd in cds} - {None}) if member_names else []
+        names_of: dict[str, set] = defaultdict(set)         # id as written -> the names the remittances give it
+        names_core: dict[str, set] = defaultdict(set)       # its core -> the names any written form of it is given
         for i in range(0, len(members), 500):
             part = set(members[i:i + 500])
-            forms = self._member_forms(part)
+            cores = {member_core(m) for m in part}
+            # every written form of these ids' cores (_member_forms), so a name under the other form is seen and withholds
+            forms = self._member_forms(cores)
             c.execute("DROP TABLE IF EXISTS temp.d837_bm")
             c.execute("CREATE TEMP TABLE d837_bm (member TEXT PRIMARY KEY)")
-            c.executemany("INSERT OR IGNORE INTO temp.d837_bm VALUES (?)", [(m,) for k in part for m in forms.get(k, ())])
+            c.executemany("INSERT OR IGNORE INTO temp.d837_bm VALUES (?)", [(m,) for k in cores for m in forms.get(k, ())])
             for pid, iid, nk in c.execute("""SELECT patient_id, insured_id, rw_name_key(patient_last, patient_first) FROM claims
                                              WHERE patient_id IN (SELECT member FROM temp.d837_bm) OR insured_id IN (SELECT member FROM temp.d837_bm)"""):
                 if nk is not None:
-                    for m in {member_core(pid), member_core(iid)} & part:
+                    for m in {member_written(pid), member_written(iid)} & part:
                         names_of[m].add(nk)
+                    for k in {member_core(pid), member_core(iid)} & cores:
+                        names_core[k].add(nk)
         c.execute("DROP TABLE IF EXISTS temp.d837_bm")
         links = {(answers.get(cd["pcn"]) or {}).get("link") for cd in cds} - {None}
         # the weekly exports' patients: their other EMA claims a claim id pair or the bill map ties to an EMA claim
@@ -6580,9 +6613,10 @@ class Detector:
         for cd in cds:
             b = cd.get("b")
             got = set(bill_names.get(b) or ())
-            ms = (set(bill_members.get(b) or ()) | ({_claim_member(cd)} - {None}) if member_names else set())
+            ms = (set(bill_members.get(b) or ()) | ({_claim_member_written(cd)} - {None}) if member_names else set())
             for m in ms:
-                if len(names_of.get(m) or ()) == 1:
+                # one name under the id as written, and no other under any written form of it
+                if len(names_of.get(m) or ()) == 1 and names_core.get(member_core(m)) == names_of[m]:
                     got |= names_of[m]
             mine = set()
             lk = (answers.get(cd["pcn"]) or {}).get("link")
@@ -8045,17 +8079,20 @@ class Detector:
                     blind = none_answered(got, i, j)
                 no_era_cache[key] = blind
             return no_era_cache[key]
-        # the same member's other claims to the same payer, answered as primary, name the payer group (its product); the
-        # member by its id's core (codes.member_core: sent with the payer's plan prefix on one claim and without it on
-        # another is one member), the join given every way the 837s write it
-        members = sorted({(r[4], member_core(r[8])) for r in cand.values() if r[4] and member_core(r[8])})
+        # the same member's other claims to the same payer, answered as primary, name the payer group (its product). The
+        # member id alone decides, so it is compared as written (codes.member_written; a card's dashes and case aside), as
+        # before the core: the vote is the policy's, and the payer's plan prefix is part of the plan (one person's two plans,
+        # or two people's, can end in the same nine), so the id written another way is not taken for this policy. The join
+        # is given every way the 837s write that id (_member_forms by its core, kept where it is the same id as written)
+        members = sorted({(r[4], member_written(r[8])) for r in cand.values() if r[4] and member_written(r[8])})
         sub_votes: dict[tuple, Counter] = defaultdict(Counter)
         for i in range(0, len(members), 500):
             part = members[i:i + 500]
-            forms = self._member_forms({k for _p, k in part})
+            forms = self._member_forms({member_core(w) for _p, w in part})
             c.execute("DROP TABLE IF EXISTS temp.d837_m")
             c.execute("CREATE TEMP TABLE d837_m (pid TEXT, member TEXT, PRIMARY KEY (pid, member))")
-            c.executemany("INSERT OR IGNORE INTO temp.d837_m VALUES (?, ?)", [(p_, m) for p_, k in part for m in forms.get(k, ())])
+            c.executemany("INSERT OR IGNORE INTO temp.d837_m VALUES (?, ?)",
+                          [(p_, m) for p_, w in part for m in forms.get(member_core(w), ()) if member_written(m) == w])
             for pid, member, pname, cfi, n in c.execute(
                     """SELECT c8.payer_id, c8.subscriber_id, t.payer_name, cl.claim_filing_indicator, COUNT(*)
                         FROM claims_837 c8 JOIN temp.d837_m m ON m.pid = c8.payer_id AND m.member = c8.subscriber_id
@@ -8063,7 +8100,7 @@ class Detector:
                         JOIN transactions t ON t.transaction_key = cl.transaction_key
                         WHERE COALESCE(t.superseded,0)=0 AND cl.claim_status_code IN ('1','19','4')
                         GROUP BY 1, 2, 3, 4"""):
-                sub_votes[(pid, member_core(member))][payer_group_kind(pname, cfi)] += n
+                sub_votes[(pid, member_written(member))][payer_group_kind(pname, cfi)] += n
         c.execute("DROP TABLE IF EXISTS temp.d837_m")
 
         def group_of(r: list) -> tuple[str, str]:
@@ -8073,7 +8110,7 @@ class Detector:
             pid = (r[4] or "").strip().upper()
             if pid in VA_PAYER_IDS:
                 return VA_GROUP
-            sv = sub_votes.get((r[4], member_core(r[8])))
+            sv = sub_votes.get((r[4], member_written(r[8])))
             if sv:
                 return sv.most_common(1)[0][0]
             # a send whose payer name says Medicaid and names a state is that state's Medicaid plan, whatever product most
@@ -8484,7 +8521,8 @@ class Detector:
     def _837_patients(self, cand: dict[str, list]) -> dict[str, dict]:
         """Who each never-answered 837 claim's patient is ({claim id: {'names': {keyed names}, 'persons': {keyed name and birth
         date}, 'firsts': {keyed first names}, 'member': its member id's core (codes.member_core: with or without the
-        payer's plan prefix, one id), 'from': where}}): the patient its 837 names (the patient loop, else the subscriber,
+        payer's plan prefix, one id; _837_one_visit compares it only beside the keyed name), 'from': where}}): the patient
+        its 837 names (the patient loop, else the subscriber,
         read since READ_VERSION 2; the first name since 3) where it does; else the patient the remittances of its own bill
         name (any payer's answer to any submission of it), and EMA's patient for its bill (the claim id the A/R pairs, or
         the bill map; EMA keys no first name alone). Never the member id alone: a subscriber's id covers the family, so a
@@ -8688,7 +8726,9 @@ class Detector:
         processed one of their claims as primary) whose newest submission the 837s show sent on or after the oldest of
         these claims' sends, for the same member id (by its core, codes.member_core: with or without the payer's plan
         prefix) or, where the 837 names the patient, the same patient; a bill whose
-        newest send is a void carries nothing. {claim id: {'sent': its newest send, 'row': that send (_load_837's shape),
+        newest send is a void carries nothing. These are only the candidates: _837_one_visit takes one for the claim's
+        visit only by the patient's keyed name (with the birth date, or under the member id's core), never by the member
+        id alone, so the core gathers no family member's bill into the visit. {claim id: {'sent': its newest send, 'row': that send (_load_837's shape),
         'lines': its services on the dates and codes of these claims' own, as (code, date, charge, units, item,
         modifiers)}}."""
         c = self.conn
@@ -8946,21 +8986,26 @@ class Detector:
     def _837_paid_elsewhere(self, cds: list[dict]) -> list[dict]:
         """The never-answered claims from the 837s less each service a primary payer paid (a payment that still stands)
         under another bill of the same member, by the 837's member id against the 835's patient and insured ids (T-N10:
-        a bill made again for the same visit), each compared by its core (codes.member_core: the payer's plan prefix on
-        one side only is one id), for the service's own part (part_fits, T-C1: the TC paid is no payment of the
+        a bill made again for the same visit), for the service's own part (part_fits, T-C1: the TC paid is no payment of the
         reading, 26). Where the claim's patient is known (cd['who']: the 837's patient loop, its bill's remittances or EMA's
         claim), only a payment whose remittance names that patient counts: a subscriber's member id covers the family, and
         a sibling's paid visit is no payment of this child's (the verifier's adjacent case). The same patient is told by the
         first name where both sides give one (keyed alone: a payer that writes O'TESTER as OTESTER, or drops an accent, still
-        names the same person; a sibling has another first name, fx-837-r2-5), else by the whole keyed name. A claim with
-        every service paid so is not listed."""
+        names the same person; a sibling has another first name, fx-837-r2-5), else by the whole keyed name. The member ids
+        are compared by their cores (codes.member_core: the payer's plan prefix on one side only) where both sides name the
+        patient and the names agree; where one side names no patient (an 837 read before the reader kept the patient,
+        every 837 on the real copy of 2026-11-24), the payment is the member's only under the id as written
+        (codes.member_written), as before the core: only the core would tie the two forms, and nothing would tell a
+        relative under the other form of the subscriber's id from the patient. A claim with every service paid so is not
+        listed."""
         members = sorted({_claim_member(cd) for cd in cds} - {None})
         if not members:
             return cds
         c = self.conn
         from . import ema_reports as er
         er.register_functions(c, create=False)      # rw_name_key with the store's salt (None where it has none)
-        # (member's core, date, code) -> {part: {(bill, the paid claim's patient keyed names, its keyed first names)}}
+        # (member's core, date, code) -> {part: {(bill, the paid claim's patient keyed names, its keyed first names, its
+        # member ids as written)}}
         paid: dict[tuple, dict] = defaultdict(lambda: defaultdict(set))
         forms = self._member_forms(members)
         c.execute("DROP TABLE IF EXISTS temp.d837_p")
@@ -8985,33 +9030,36 @@ class Detector:
             # (O'TESTER as OTESTER), or a one-letter prefix the 837 wrote apart (OTESTER for O'TESTER, whose O no key keeps)
             who = frozenset({nk, cnk, jk, dk} - {None})
             first = frozenset({fk, cfk} - {None})
+            ids = frozenset({member_written(mid), member_written(iid)} - {None})
             for m in {member_core(mid), member_core(iid)} - {None}:
                 for cd_ in {code, ocode} - {None, ""}:
-                    paid[(m, dos, cd_)][component_of(mods)].add((bill_of(pcn), who, first))
+                    paid[(m, dos, cd_)][component_of(mods)].add((bill_of(pcn), who, first, ids))
         c.execute("DROP TABLE IF EXISTS temp.d837_p")
 
-        def same_patient(names: set, firsts: set, pn: frozenset, pf: frozenset) -> bool:
+        def same_patient(names: set, firsts: set, pn: frozenset, pf: frozenset, as_written: bool) -> bool:
             if not names or not pn:
-                return True                 # one side names no patient: the member's
+                # one side names no patient: the member's, by the id as written (only the core would tie the other form)
+                return as_written
             if firsts and pf and not (firsts & pf):
                 return False                # another first name: a sibling (fx-837-r2-5)
             # the same first name is not enough: a mother and her daughter can share it (m1-fx-837-4); the whole name, in
             # any of the ways it is written, decides
             return bool(names & pn)
 
-        def paid_elsewhere(m: str | None, x: tuple, b: str, names: set, firsts: set) -> bool:
+        def paid_elsewhere(m: str | None, w: str | None, x: tuple, b: str, names: set, firsts: set) -> bool:
             got = paid.get((m, x[1], x[0])) if m and x[1] else None
             if not got:
                 return False
             # a payment under another bill, for this patient where both remittance and claim name one (else the member's)
-            parts = {p for p, hits in got.items() if any(ob != b and same_patient(names, firsts, pn, pf) for ob, pn, pf in hits)}
+            parts = {p for p, hits in got.items()
+                     if any(ob != b and same_patient(names, firsts, pn, pf, w in ws) for ob, pn, pf, ws in hits)}
             return part_fits(item_part(x), parts)
         out = []
         for cd in cds:
-            m, b = _claim_member(cd), cd["b"]
+            m, w, b = _claim_member(cd), _claim_member_written(cd), cd["b"]
             names = set((cd.get("who") or {}).get("names") or ())
             firsts = set((cd.get("who") or {}).get("firsts") or ())
-            items = [x for x in cd["items"] if not paid_elsewhere(m, x, b, names, firsts)]
+            items = [x for x in cd["items"] if not paid_elsewhere(m, w, x, b, names, firsts)]
             if not items:
                 self.ema_counts["837_paid_under_another_bill"] += 1
                 continue
@@ -9383,8 +9431,10 @@ class Detector:
         their EMA claim whatever else went out that day). Who the claim's patient is (_who), and whose each twin is:
         - the claim's: its EMA claim names the patient the claim's own evidence names (its bill's remittances, the EMA
           claim a bridge found, EMA's patient), or its patient's other bills on file are the claim's (_twin_kin: one of
-          them is the claim's own bill, their 837s carry the claim's member id, or their remittances name the claim's
-          patient, own or by its member id's one remitted name: remittances compared with remittances);
+          them is the claim's own bill, their 837s carry the claim's member id as written (codes.member_written: no name
+          is compared beside it, so the id written the other way, the payer's plan prefix on one side, may be a family
+          member's), or their remittances name the claim's patient, own or by its member id's one remitted name:
+          remittances compared with remittances);
         - another patient's: EMA's own name for the claim's patient (EMA's patient, a bridged EMA claim) names someone else,
           or its patient's other bills on file carry member ids and remitted names, none of them the claim's;
         - otherwise not known. A remittance and EMA can spell one person's name otherwise (a middle name, a nickname), so
@@ -9468,7 +9518,8 @@ class Detector:
     def _twin_kin(self, links: list[int]) -> dict[int, dict]:
         """What the bills on file say of the patients of these EMA claims: each one's other EMA claims (by EMA's patient,
         its name and birth date, else its keyed name) that a bill holds (EMA's lines, the bill map, the A/R's pairs), and
-        those bills' member ids (their 837s' subscriber ids, by their cores: codes.member_core) and patient names (their
+        those bills' member ids (their 837s' subscriber ids, as written: codes.member_written; _twins_by_name compares them
+        with the claim's alone, no name beside them, so the id written the other way is no match) and patient names (their
         remittances' keyed names).
         {EMA claim number: {'bills', 'members', 'names'}}."""
         from . import ema_reports as er
@@ -9526,8 +9577,8 @@ class Detector:
                 for b, pcn, member in c.execute("""SELECT x.bill, c8.patient_control_number, c8.subscriber_id FROM temp.d837_tk x
                                                    JOIN claims_837 c8 ON c8.patient_control_number >= x.bill AND c8.patient_control_number < x.hi
                                                    WHERE c8.subscriber_id IS NOT NULL AND c8.subscriber_id <> ''"""):
-                    if bill_of(pcn) == b and member_core(member):
-                        member_of[b].add(member_core(member))
+                    if bill_of(pcn) == b and member_written(member):
+                        member_of[b].add(member_written(member))
             for b, pcn, nk, cnk in c.execute(f"""SELECT x.bill, cl.patient_control_number, {name_sql} FROM temp.d837_tk x
                                                 JOIN claims cl ON cl.patient_control_number >= x.bill AND cl.patient_control_number < x.hi"""):
                 if bill_of(pcn) == b:
@@ -9591,8 +9642,9 @@ class Detector:
         bridge, the one-visit rules): {claim id: {'names': keyed names from the claim's own evidence, 'names_ema': those of
         them EMA itself gives (its patient, a bridged EMA claim: EMA's spelling), 'names_837': those its bill's 837s give,
         'persons': keyed name and birth date, 'pairs': {keyed name: {that name with its birth date}} where a source gives
-        both, 'members': the member ids its 837s (or cd['k']['member']) name, by their cores (codes.member_core: with or
-        without the payer's plan prefix, one id), 'weak': the one name the remittances give such a member id}}. Own
+        both, 'members': the member ids its 837s (or cd['k']['member']) name, as written (codes.member_written: the send-day
+        twins rule compares them alone; _one_patient, which has the shared name beside them, compares their cores), 'weak':
+        the one name the remittances give such a member id}}. Own
         evidence (_patient_keys without the member ids' names): the remittances of its own bill, the EMA
         claim a bridge found for it, EMA's patient (a claim of the weekly exports: the patient's EMA claims the A/R or the
         bill map ties), and the patient its bill's 837s name (the patient loop, else the subscriber; read since
@@ -9623,8 +9675,8 @@ class Detector:
                             JOIN claims_837 c8 ON c8.patient_control_number >= x.bill AND c8.patient_control_number < x.hi"""):
                     if bill_of(pcn) != b:
                         continue
-                    if member_core(member):
-                        members[b].add(member_core(member))
+                    if member_written(member):
+                        members[b].add(member_written(member))
                     if pk is not None:          # the patient the claim as sent names: its own evidence
                         names837[b].add(pk)
                         if prk is not None:
@@ -9634,7 +9686,7 @@ class Detector:
         out: dict[str, dict] = {}
         for cd in cds:
             b = cd.get("b") or bill_of(cd["pcn"])
-            ms = set(members.get(b) or ()) | ({_claim_member(cd)} - {None})
+            ms = set(members.get(b) or ()) | ({_claim_member_written(cd)} - {None})
             n837 = set(names837.get(b) or ())
             mine = set(own.get(cd["pcn"]) or ()) | n837
             pp: dict[int, set] = defaultdict(set)
@@ -9649,15 +9701,17 @@ class Detector:
     @staticmethod
     def _one_patient(a: dict, b: dict) -> bool:
         """Whether two claims' patients (_who) are one person, as the 837 pass matches them (_837_one_visit): the same keyed
-        name and birth date, or the same keyed name under the same member id (its core, as _who keeps it: with or without
-        the payer's plan prefix), each name from the claim's own evidence, unless
+        name and birth date, or the same keyed name under the same member id (by its core, codes.member_core: the shared
+        name confirms that the id with and without the payer's plan prefix is one person's), each name from the claim's own
+        evidence, unless
         both claims give that name with a birth date and the birth dates differ (a father and his son of one name on one
         subscriber id: JR and SR are dropped from the keyed name; fx-837-r1-6). Never the keyed name alone, and never a
         member id alone or its one remitted name (family members on one subscriber id)."""
         if a.get("persons") and b.get("persons") and a["persons"] & b["persons"]:
             return True
         shared = (a.get("names") or set()) & (b.get("names") or set())
-        if not (shared and (a.get("members") or set()) & (b.get("members") or set())):
+        cores = lambda w: {member_core(m) for m in w.get("members") or ()} - {None}      # noqa: E731
+        if not (shared and cores(a) & cores(b)):
             return False
         pa, pb = a.get("pairs") or {}, b.get("pairs") or {}
         return not any(pa.get(n) and pb.get(n) and not (pa[n] & pb[n]) for n in shared)

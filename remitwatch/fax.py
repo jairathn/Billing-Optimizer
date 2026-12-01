@@ -44,7 +44,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from .codes import member_core
+from .codes import member_core, member_written
 
 SRFAX_URL = "https://www.srfax.com/SRF_SecWebSvc.php"
 TIMEOUT = (10, 120)
@@ -829,6 +829,8 @@ def match_inbound(conn: sqlite3.Connection, cls: dict, caller: str | None = None
 
     A family can share one member ID, so the member ID with the date ties an item only when the patient the fax names
     agrees with the item's (the family name, and the first name: the same, or one starting with the other), when the
+    member ID is the one the item's remittance writes (a card's spaces and dashes aside) or, printed with the payer's plan
+    prefix where the remittance left it off or the other way round, when the fax gives a first name that agrees, when the
     member ID and date fit one patient's items only, and when no number on the fax names another claim (a claim ID or a
     payer's claim number that names a claim settles which claim it is; the bill settles which bill). Otherwise the item is
     suggested to a person. Returns {tied, how, suggested (with a tie: the items left to a person), needs (why a person must
@@ -839,9 +841,10 @@ def match_inbound(conn: sqlite3.Connection, cls: dict, caller: str | None = None
     if "findings" not in have or "claims" not in have:
         return out
     nums = {_norm(n) for n in cls.get("claim_numbers") or [] if isinstance(n, str) and len(_norm(n)) >= 5}
-    # member ids by their core (codes.member_core): a letter may print the payer's plan prefix the remittance left off, or
-    # the other way round; an id too short to tell people apart names no one
-    members = {member_core(m) for m in cls.get("member_ids") or [] if isinstance(m, str)} - {None}
+    # member ids as written (codes.member_written) and by their core (codes.member_core): a letter may print the payer's plan
+    # prefix the remittance left off, or the other way round; an id too short to tell people apart names no one
+    written = {member_written(m) for m in cls.get("member_ids") or [] if isinstance(m, str)} - {None}
+    members = {member_core(m) for m in written}
     days = {d[:10] for d in cls.get("service_dates") or [] if isinstance(d, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d[:10])}
     codes = {_norm(c)[:5] for c in cls.get("procedure_codes") or [] if isinstance(c, str) and len(_norm(c)) >= 5}
     last, first = _norm(cls.get("patient_last")), _norm(cls.get("patient_first"))
@@ -857,14 +860,20 @@ def match_inbound(conn: sqlite3.Connection, cls: dict, caller: str | None = None
         rlast, same_day = _norm(r["patient_last"]), r["service_date"] in days
         how = None
         bill = bool(pcn) and len(pcn) >= 9 and any(len(n) >= 9 and n[:9] == pcn[:9] for n in nums)
+        claim_ids = [r[k] for k in ("patient_id", "insured_id", "member_id_ref")]
+        rfirst = _norm(r["patient_first"])
+        # the member id as the claim's remittance writes it, or (the payer's plan prefix on one side only) its core where the
+        # letter's first name agrees with the claim's: a family on one subscriber id shares the core, and a letter naming no
+        # one gives nothing to tell them apart by, so there the other written form is no match (as before the core)
+        by_member = bool(written & {member_written(x) for x in claim_ids}) or bool(
+            members & {member_core(x) for x in claim_ids} and first and rfirst and _first_agrees(first, rfirst))
         if pcn and pcn in nums:
             how = "claim_id"
         elif payer_no and payer_no in nums:
             how = "payer_claim"
         elif bill and last and rlast == last:
             how = "bill_and_name"           # the bill names one patient's visit: before the member ID, which a family can share
-        elif members and same_day and members & {member_core(r[k]) for k in ("patient_id", "insured_id", "member_id_ref")}:
-            rfirst = _norm(r["patient_first"])
+        elif by_member and same_day:
             if (last and rlast and rlast != last) or (first and rfirst and not _first_agrees(first, rfirst)):
                 # the family's member ID, the day of the visit, and another patient's name: a letter about a relative
                 weak[fid] = (2, "a member ID and a date, under another patient's name")
@@ -873,7 +882,6 @@ def match_inbound(conn: sqlite3.Connection, cls: dict, caller: str | None = None
         elif bill:
             weak[fid] = (1, "the first nine characters of a claim number")
         elif last and rlast == last and same_day:
-            rfirst = _norm(r["patient_first"])
             weak[fid] = (0 if (first and rfirst and rfirst[:3] == first[:3]) else 2, "the family name and the date of service")
         if how:
             strong[fid] = how

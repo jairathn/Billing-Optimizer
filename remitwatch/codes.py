@@ -248,35 +248,50 @@ def member_number(c: dict) -> str:
 MEMBER_CORE_MIN = 6
 
 
+def member_written(member_id) -> str | None:
+    """A payer's member id as written: upper case, letters and digits only (a card's spaces and dashes aside), nothing cut.
+    None when fewer than MEMBER_CORE_MIN letters and digits are left: such an id is no key. What a rule compares when it
+    has the member id alone, with no name beside it (member_core says why)."""
+    s = "".join(ch for ch in str(member_id or "").upper() if ch.isalnum())
+    return s if len(s) >= MEMBER_CORE_MIN else None
+
+
 def member_core(member_id) -> str | None:
-    """The part of a payer's member id that every way of writing it shares: the one thing compared wherever two claims (two
-    remittances, a remittance and an 837, two 837s, a payer's letter and a claim) are asked to be one person's. Upper case,
-    letters and digits only; then, for an id of 12 or more of them whose first three hold a letter, without those three.
-    None when fewer than MEMBER_CORE_MIN letters and digits are left: such an id is no key."""
+    """The part of a payer's member id that every way of writing it shares, compared wherever a rule asks whether two claims
+    (two remittances, a remittance and an 837, two 837s, a payer's letter and a claim) are one person's and compares the
+    patient's name too: the id as written (member_written), then, for an id of 12 or more letters and digits whose first
+    three hold a letter, without those three. None where member_written is None: such an id is no key."""
     # Why the first three: Anthem writes one person's id with its three-character plan prefix on one remittance and
     # without it on another (letters and nine, or letter-digit-letter and nine, against the nine alone; the nine can hold
     # letters too: 999A99999, AA9999999, 9999999AA). On the practice's copy about 900 Anthem member ids are written both
     # ways, and a Mohs 17311 paid at exactly half was listed as $330 short because the patient's higher procedure that day
-    # sat on a claim with the other form. An id of digits only keeps its first three: a long numeric id (some states' Medicaid ids are
-    # twelve digits) has no prefix to cut, so the 3-digit prefix a few payers print is left alone rather than guessed at.
-    # Why it is safe: the short form is always the long form's last nine or more characters, so cutting the prefix off
-    # makes the two forms equal and never makes an id equal to one that ends otherwise. The same-person key also needs the
-    # name (detect.patient_keys: the member id AND the last and first name), so two different people are taken for one only
-    # when they share their whole name and the last nine or more characters of their ids; a family on one subscriber id
-    # shares the core but not the first name, and stays two people. The few rules that take the member id alone (an 837
-    # that names no patient, the payer group a member's other claims were answered as, how often a code is paid twice in
-    # a patient's day) took the whole id alone before; with the core, two people meet there only when their ids end in the
-    # same nine or more characters under two different prefixes, beside the same date, code or payer the rule also needs.
-    s = "".join(ch for ch in str(member_id or "").upper() if ch.isalnum())
-    if len(s) >= 12 and any(ch.isalpha() for ch in s[:3]):
+    # sat on a claim with the other form. An id of digits only keeps its first three: a long numeric id (some states'
+    # Medicaid ids are twelve digits) has no prefix to cut, so the 3-digit prefix a few payers print is left alone rather
+    # than guessed at.
+    # Why it is safe beside a name: the short form is always the long form's last nine or more characters, so cutting the
+    # prefix off makes the two forms equal and never makes an id equal to one that ends otherwise. The same-person key also
+    # needs the name (detect.patient_keys: the member id AND the last and first name), so two different people are taken
+    # for one only when they share their whole name and the last nine or more characters of their ids; a family on one
+    # subscriber id shares the core but not the first name, and stays two people.
+    # Why never alone: a rule that has the member id and no name beside it (an 837 read before the reader kept the
+    # patient, a member id's one remitted name, a payer's letter naming no one, the payer group of a member's other
+    # claims) cannot tell a family member written under the other form from the patient, nor one person's two plans (two
+    # prefixes over the same nine) from one plan. Such a rule compares member_written, as it compared the id before; it
+    # takes the core only where a first name confirms it (detect._billed_same_day, detect._837_paid_elsewhere,
+    # fax.match_inbound). The one rule that takes the core alone is the count of codes paid more than once in a patient's
+    # day (detect.resolve_elsewhere): taking two people for one there can only make a code look paid twice a day, which
+    # keeps a denial listed rather than closing it.
+    s = member_written(member_id)
+    if s and len(s) >= 12 and any(ch.isalpha() for ch in s[:3]):
         s = s[3:]
-    return s if len(s) >= MEMBER_CORE_MIN else None
+    return s
 
 
 def register_member_core(conn) -> None:
     """member_core as the SQL function rw_member_core(id) on a connection (ema_reports.register_functions registers it
-    beside rw_name_key): SQL that compares member ids compares cores, and an id too short to be a key gives NULL, which
-    equals nothing. Deterministic, as rw_name_key is: every SQLite the hosts run (3.40 and later) has such functions."""
+    beside rw_name_key): SQL that compares member ids beside a name, or counts codes paid twice in a patient's day,
+    compares cores, and an id too short to be a key gives NULL, which equals nothing. Deterministic, as rw_name_key is:
+    every SQLite the hosts run (3.40 and later) has such functions."""
     conn.create_function("rw_member_core", 1, member_core, deterministic=True)
 
 
