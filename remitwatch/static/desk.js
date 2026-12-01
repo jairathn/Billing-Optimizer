@@ -85,7 +85,7 @@ const KIND_SHORT = {fix:'Correct it in EMA and resend it the way the item says.'
   note:'Send the appeal letter with the visit note from EMA.', rule:'Send the appeal letter; it cites the coding rule.',
   rate:'Ask the payer to reprocess at its usual rate.', check:'Decide: other payer, the patient, appeal, or let go.'};
 const ROWS = 20;
-const DESK_DEFAULTS = {kind:'', payer:'', status:'all', deadline:'', state:'todo', ema:'', q:'', sort:'value', signal:'', paid:'', min:'', year:'', handling:''};
+const DESK_DEFAULTS = {kind:'', payer:'', status:'all', deadline:'', state:'todo', ema:'', q:'', sort:'value', signal:'', paid:'', min:'', year:'', handling:'', pattern:''};
 const ALERT_FLOOR = 50000;          // a payer change worth less than $500 takes no line on a category page
 const CHANGE_WORDS = {RAMP:'ramping up', RISING:'climbing', RESUMED:'back again'};
 const BULK_WORDS = {in_progress:'Mark started', appealed:'Mark sent', dismissed:'Let go', open:'Back to To do'};
@@ -163,12 +163,12 @@ async function deskTab(v, key){
   const typed = String(f.q||'').slice(0,200);
   let sent = ''; try { sent = encodeURIComponent(typed); } catch(e){ sent = encodeURIComponent(typed.replace(/[\uD800-\uDFFF]/g,'')); }
   const find = Object.assign({cache:'no-store'}, sent ? {headers:{'X-Search':sent}} : {});
-  const scope = {category:D.cat, live:1, payer:f.payer, status:f.status, deadline:f.deadline, signal:f.signal, paid:f.paid, min:f.min, year:f.year, handling:f.handling, state:f.state, ema:f.ema};
+  const scope = {category:D.cat, live:1, payer:f.payer, status:f.status, deadline:f.deadline, signal:f.signal, paid:f.paid, min:f.min, year:f.year, handling:f.handling, state:f.state, ema:f.ema, pattern:f.pattern};
   // the Worklist lists the owner's rate patterns after a biller's claims, counted and findable (CRITIQUE_biller change 19)
   const listUrl = n => '/api/findings?'+qs(Object.assign({}, scope, {kind:f.kind, sort:f.sort, limit:n, offset:0, owner_last: key === 'worklist' ? 1 : ''}));
   // the tiles count under the chosen kind of work and reason; the kinds of work under the chosen tile, payment window and search
   const [b, dk, res, why, payers] = await Promise.all([briefNow,
-    api('/api/desk?'+qs({category:D.cat, payer:f.payer, min:f.min, status:f.status, deadline:f.deadline, paid:f.paid, kind:f.kind, reason:f.signal, year:f.year, handling:f.handling, state:f.state, ema:f.ema, tileset:'state'}), find),
+    api('/api/desk?'+qs({category:D.cat, payer:f.payer, min:f.min, status:f.status, deadline:f.deadline, paid:f.paid, kind:f.kind, reason:f.signal, year:f.year, handling:f.handling, state:f.state, ema:f.ema, pattern:f.pattern, tileset:'state'}), find),
     api(listUrl(lim), find),
     f.kind ? api('/api/worklist/counts?'+qs(Object.assign({}, scope, {signal:'', kind:f.kind})), find) : Promise.resolve(null),
     payerList()]);
@@ -221,6 +221,8 @@ async function deskTab(v, key){
   const chip = (k, label) => `<span class="fchip">${label} <button data-clear="${k}" aria-label="Remove this filter">✕</button></span>`;
   const chips = [];
   if(f.signal) chips.push(chip('signal', esc(shortOf(b, f.signal))));
+  // the Results tab's "N similar items still listed": the items like ones a person reported as listed by mistake
+  if(f.pattern) chips.push(chip('pattern', `Like items reported as already worked or paid: ${esc(patternWords(b, f.pattern))}`));
   if(f.paid) chips.push(chip('paid', `Paid in the last ${esc(f.paid)} days`));
   if(f.year) chips.push(chip('year', `Services of ${esc(f.year)}`));
   if(f.handling === 'written_off') chips.push(chip('handling', 'Written off in EMA, still workable'));
@@ -264,7 +266,9 @@ async function deskTab(v, key){
     else if(grouped && !OWNER_SIGNALS.has(r.signal) && (r.payer_group || '') !== prevPayer){ const g = groups[r.payer_group || ''] || {n: 0, cents: 0};
       head = `<tr class="group-row wk-group"><td colspan="${ncol}"><span class="wk-gname">${esc(r.payer_group || 'Payer not known')}</span> <span class="muted">${pl(g.n, 'claim')} · ${money(g.cents)}</span><button class="ghost small wk-copy" data-payer="${esc(r.payer_group || '')}" title="The claim number, date of service and billed amount of each ${showPhi() ? 'claim, with the patient' : 'claim'}, for one call or one portal session">Copy the list for the call</button></td></tr>`; }
     prevPayer = r.payer_group || '';
-    return head + rowHtml(b, r, {oneKind, onePayer: !!f.payer, oneSignal: !!f.signal, sort: f.sort, quiet: quietPayers});
+    // a hint under an item like one a person reported as already worked or paid: its own row, the width of the list
+    const hint = r.similar_report ? `<tr class="group-row wk-hint" data-for="${esc(r.finding_id)}"><td colspan="${ncol}"><span class="wk-hint-mark" aria-hidden="true"></span>${esc(r.similar_report.text)}</td></tr>` : '';
+    return head + rowHtml(b, r, {oneKind, onePayer: !!f.payer, oneSignal: !!f.signal, sort: f.sort, quiet: quietPayers}) + hint;
   }).join('');
   const startLbl = closed || !res.items.length ? '' : 'Start';
   // the visit notes' batch, where the list is the appeals with a visit note: a button in the toolbar, its progress under it
@@ -349,6 +353,7 @@ async function deskTab(v, key){
   bindRows(v);
   bindBulk(v);
   bindCopies(v);
+  bindReportButtons(v);
   // Export sits in the bar, and in the Filters fold while an item's panel is docked beside the list (review d-8)
   v.querySelectorAll('#wlCsv, #wlCsvDock').forEach(b => b.onclick = () => exportCsv(Object.assign({}, scope, {kind:f.kind, view:'worklist'}), find, key));
   const fold = v.querySelector('#fold');
@@ -559,7 +564,7 @@ function rowHtml(b, r, o){
     <td class="day" title="${esc(due.title)}"><span class="l1 ${due.cls}">${esc(due.l1)}</span><span class="l2">${esc(due.l2)}</span></td>
     <td class="who"><span class="l1">${who}${o.onePayer ? blind : ''}</span><span class="l2">${[claim, dos, member, o.onePayer ? last : ''].filter(Boolean).join(' · ')}${o.onePayer ? '' : `<span class="who-payer"> · ${esc(r.payer_group || '')}</span>`}</span></td>
     ${o.onePayer ? '' /* one payer: its can't-be-checked mark and "by <name>" ride in the who cell (review e-3) */ : `<td class="payer"><span class="l1">${esc(r.payer_group)}${blind}</span><span class="l2">${last}</span></td>`}
-    <td class="what" title="${esc(lb.label + (r.hint ? '. ' + r.hint : ''))}"><span class="l1">${o.oneSignal ? esc(lb.label) : `${o.oneKind ? '' : kindBadge(b, kindFor(b, r))+' '}${esc(shortOf(b, r.signal))}`}</span><span class="l2">${what2}</span></td>
+    <td class="what" title="${esc(lb.label + (r.hint ? '. ' + r.hint : ''))}"><span class="l1">${o.oneSignal ? esc(lb.label) : `${o.oneKind ? '' : kindBadge(b, kindFor(b, r))+' '}${esc(shortOf(b, r.signal))}`}</span><span class="l2 wk-what2"><span class="wk-what-t">${what2}</span>${reportable(r) ? `<button type="button" class="wk-rep" data-report="${esc(r.finding_id)}" title="Say it was already worked or paid: it leaves everyone's list at once">Already worked or paid?</button>` : ''}</span></td>
     <td class="num" title="${esc(amountBasis(r))}"><span class="l1">${skinPh}${amt}</span><span class="l2">${under}</span></td></tr>`;
 }
 // a click on a claim number copies it; "Copy the list for the call" copies one payer's claims shown (claim number, date of
@@ -893,4 +898,100 @@ function hideDrawerHtml(f){
 function bindHideDrawer(f, d){
   const a = d.querySelector('#hideFromItem'); if(!a) return;
   a.onclick = e => { e.preventDefault(); hideReason(f.payer_group, f.signal, a.dataset.label, () => { closeDetail(); render(); }, f); };
+}
+
+
+// ---------------------------------------------------------------- "Already worked or paid?" (remitwatch.mistakes)
+// One click on any listed item says it was listed by mistake: it leaves everyone's list at once as that person's decision
+// (Paid with $0.00 recovered, or Sent for "waiting on the payer"), is counted apart on the Results tab as "Listed by
+// mistake", and is put back from its panel. The choices and their words are the server's (mistakes.REASONS); a note is
+// optional, and needed for "Something else".
+const REPORT_CHOICES = [
+  ['worked_done', 'Already worked, nothing more to do', ''],
+  ['worked_waiting', 'Already worked, waiting on the payer', 'It comes back on the follow-up day if the payer has not answered.'],
+  ['paid', 'Already paid', 'By this payer, another payer or the patient.'],
+  ['paid_right', 'Paid right, nothing is owed', ''],
+  ['patient', "The patient's to pay", 'Billed to the patient. The patient side has its own list.'],
+  ['not_owed', 'Not owed for another reason', ''],
+  ['other', 'Something else', 'Say what in the note.'],
+];
+const REPORT_FOLLOW_DAYS = 30;
+// on a list (Work now, Waiting, Can't be checked), open, not stale: the items the button is for (api's own check)
+function reportable(r){
+  return !!r && !r.stale && ['open', 'in_progress', 'appealed'].includes(r.status || 'open')
+    && (r.work_state == null || ['work_now', 'waiting', 'cant_check'].includes(r.work_state));
+}
+function reportDay(off){
+  const d = new Date(siteDay() + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + off); return d.toISOString().slice(0, 10);
+}
+// a pattern as the Results tab sends it (JSON: signal, payer group, code, CARC group) in words
+function patternWords(b, raw){
+  let p = []; try { p = JSON.parse(raw); } catch(e){ return 'a pattern'; }
+  if(!Array.isArray(p)) return 'a pattern';
+  return [p[0] ? shortOf(b, p[0]) : '', p[1] || 'payer not known', p[2] || 'no code', p[3] ? p[3] + ' reason' : ''].filter(Boolean).join(' · ');
+}
+// the choice: one click each, in the page's own dialog. Resolves true when the item was reported
+function reportChoice(r, after){
+  const id = r.finding_id, seen = r.status || 'open';
+  const box = $('#modalBox');
+  box.innerHTML = `<div class="dialog-head"><h2 id="repH">Already worked or paid?</h2><button id="closeM" aria-label="Close">✕</button></div>
+    <div class="note">Say what happened. The item leaves everyone's list at once, as your decision, and is counted under Listed by mistake on the Results tab. You can put it back from its panel.</div>
+    <div class="rep-choices" role="group" aria-labelledby="repH">${REPORT_CHOICES.map(([k, label, hint]) => `<div class="rep-choice">
+      <button type="button" class="rep-pick" data-reason="${k}">${esc(label)}</button>${k === 'worked_waiting'
+        ? `<label class="small rep-follow">Follow up on <input type="date" id="repFollow" value="${reportDay(REPORT_FOLLOW_DAYS)}" min="${reportDay(1)}" max="${reportDay(365)}"></label>` : ''}
+      ${hint ? `<span class="small muted">${esc(hint)}</span>` : ''}</div>`).join('')}</div>
+    <label class="small rep-note-l" for="repNote">Note (optional; needed for Something else)</label>
+    <textarea id="repNote" rows="2" maxlength="5000"></textarea>
+    <div id="repMsg" class="small" role="alert"></div>`;
+  $('#modal').classList.add('open');
+  const close = () => $('#modal').classList.remove('open');
+  box.querySelector('#closeM').onclick = close;
+  const msg = box.querySelector('#repMsg'), note = box.querySelector('#repNote');
+  box.querySelectorAll('.rep-pick').forEach(bt => bt.onclick = async () => {
+    if(box.querySelector('.rep-pick[disabled]')) return;
+    const reason = bt.dataset.reason, text = note.value.trim();
+    if(reason === 'other' && !text){ msg.className = 'small sev-high'; msg.textContent = 'Say in a short note what happened: it is kept in the item\'s history.'; note.focus(); return; }
+    const body = {reason, seen_status: seen};
+    if(text) body.note = text;
+    if(reason === 'worked_waiting') body.follow_up_on = box.querySelector('#repFollow').value || reportDay(REPORT_FOLLOW_DAYS);
+    box.querySelectorAll('.rep-pick').forEach(x => x.disabled = true);
+    try { await post('/api/findings/' + encodeURIComponent(id) + '/report', body); }
+    catch(e){ box.querySelectorAll('.rep-pick').forEach(x => x.disabled = false); msg.className = 'small sev-high'; msg.textContent = 'Not saved: ' + e.message; return; }
+    close();
+    const label = (REPORT_CHOICES.find(c => c[0] === reason) || ['', 'Listed by mistake'])[1];
+    RWShell.say(`Taken off the list: ${label}${reason === 'worked_waiting' ? ', back on ' + longDate(body.follow_up_on) + ' if the payer has not answered' : ''}. To undo it, open the item and press Put it back on the list.`);
+    state.brief = null; state.dirty = true;
+    if(after) after(); else render();
+  });
+  box.querySelector('.rep-pick').focus();
+}
+function bindReportButtons(v){
+  v.querySelectorAll('button.wk-rep[data-report]').forEach(bt => bt.onclick = e => { e.stopPropagation();
+    const r = (state.wkRows || {})[bt.dataset.report]; if(r) reportChoice(r); });
+}
+// the item's panel: the report in force with Put it back on the list, else the button; and the hint of a similar report
+function reportDrawerHtml(f, r){
+  const rep = r && r.report, out = [];
+  if(f && f.similar_report && !rep) out.push(`<div class="note sev-medium rep-hint"><span class="wk-hint-mark" aria-hidden="true"></span>${esc(f.similar_report.text)}</div>`);
+  if(rep){
+    const follow = rep.reason === 'worked_waiting' && rep.follow_up_on ? ` It comes back on ${longDate(rep.follow_up_on)} if the payer has not answered.` : '';
+    out.push(`<div class="note rep-box" id="repBox"><div><b>Listed by mistake:</b> ${esc(rep.label)}${rep.reason === 'patient' ? ' (billed to the patient)' : ''}. Said by ${esc(rep.who || 'a person')} on ${esc(rep.on)}${rep.source === 'spot_check' ? ' in a spot check' : ''}.${follow}</div>
+      ${rep.note ? `<div class="small rep-said">“${esc(rep.note)}”</div>` : ''}
+      <div class="actions"><button type="button" id="repUndo" data-rid="${esc(rep.report_id)}">Put it back on the list</button></div></div>`);
+  } else if(r && r.reportable){
+    out.push(`<div class="actions dr-more" id="repRow"><button type="button" id="repOpen" title="Say it was already worked or paid: it leaves everyone's list at once">Already worked or paid?</button></div>`);
+  }
+  return out.join('');
+}
+function bindReportDrawer(f, r, d){
+  const again = () => { render(); if(state.detailId === f.finding_id) openDetail(f.finding_id); };
+  const op = d.querySelector('#repOpen'); if(op) op.onclick = () => reportChoice(f, again);
+  const un = d.querySelector('#repUndo');
+  if(un) un.onclick = async () => {
+    if(un.disabled) return; un.disabled = true;
+    try { await post('/api/findings/' + encodeURIComponent(f.finding_id) + '/report/undo', {report_id: un.dataset.rid}); }
+    catch(e){ un.disabled = false; RWShell.say('Not saved: ' + e.message, {error: true, stay: true}); return; }
+    RWShell.say('Back on the list as it was before the report. The report and its undo stay in the item\'s history.');
+    state.brief = null; state.dirty = true; again();
+  };
 }

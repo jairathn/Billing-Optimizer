@@ -563,6 +563,7 @@ async function openDetail(id, opts){
     <div id="xpSlot"><div class="todo-box next"><span class="muted small">Working out what to do…</span></div></div><div id="xpRuleSlot"></div>
     ${letter ? `<div class="actions dr-more" id="letterRow">${letter}</div>` : ''}
     ${typeof faxDrawerHtml === 'function' ? faxDrawerHtml(f, r) : ''}
+    ${typeof reportDrawerHtml === 'function' ? reportDrawerHtml(f, r) : ''}
     ${typeof hideDrawerHtml === 'function' ? hideDrawerHtml(f) : ''}
     ${ex.notes}
     ${!f.claim_key && !f.line_key && f.patient_control_number ? `<div class="small dr-line">EMA claim ID <b>${esc(f.patient_control_number)}</b>${f.service_date ? ' · date of service ' + esc(f.service_date) : ''}${(f.evidence||{}).sent ? ' · sent ' + esc(f.evidence.sent) : ''} · no remittance from the payer for it</div>` : ''}
@@ -609,6 +610,7 @@ async function openDetail(id, opts){
   bindDrawerExtras(id, d);
   if(typeof bindFaxDrawer === 'function'){ bindFaxDrawer(id, d, seq, what, r); tieFaxHtml(d, id, seq); }
   if(typeof bindHideDrawer === 'function') bindHideDrawer(f, d);
+  if(typeof bindReportDrawer === 'function') bindReportDrawer(f, r, d);
   if(d.querySelector('#btnAppeal')) d.querySelector('#btnAppeal').onclick=async()=>{
     const p = await api('/api/appeal/'+id);
     if(!panelShows(seq, id)) return;            // the panel moved on: the letter of an item no longer shown is not opened

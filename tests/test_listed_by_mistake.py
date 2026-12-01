@@ -688,3 +688,57 @@ def test_the_weekly_line_and_the_bundle_count_by_pattern_without_a_note_or_a_per
 def test_one_definition_of_the_report_rules():
     assert results.REPORT_RULES == mistakes.RULES
     assert results.REPORT_PREFIX == mistakes.REPORT_NOTE
+
+
+# ================================================================================================ the pages, in a browser
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_pages_report_put_back_hint_and_patterns(world, tmp_path):
+    """The button on each row, the choice, the item leaving the list, the hint, the panel's Put it back on the list, the
+    Results tab's Listed by mistake and its similar items' link, at a desk's width and a phone's (tests/report_page.js,
+    Playwright through node, on a server over a copy of the invented world)."""
+    import socket
+    import subprocess
+    import sys
+    import time
+    import urllib.request
+    if subprocess.run(["node", "-e", "require('playwright')"], capture_output=True).returncode:
+        pytest.skip("needs Playwright for node")
+    srv_dir = tmp_path / "srv"
+    srv_dir.mkdir()
+    db = str(srv_dir / "store.sqlite")
+    shutil.copy(world, db)
+    shutil.copy(os.path.join(os.path.dirname(world), "ema_ledger.sqlite"), str(srv_dir / "ema_ledger.sqlite"))
+    conn = sqlite3.connect(db)
+    try:
+        by = {pcn: fid for fid, pcn in conn.execute("SELECT finding_id, patient_control_number FROM findings")}
+    finally:
+        conn.close()
+    ids = {"alike": [by[F.claim_id(k)] for k in ALIKE], "differ": [by[F.claim_id(k)] for k in DIFFER]}
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    here = os.path.dirname(os.path.abspath(__file__))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SRFAX_", "DROPBOX_", "TRIZETTO_", "ANTHROPIC_", "MODMED_", "SMTP_", "VERCEL"))
+           and k not in ("REMITWATCH_STATE_DIR", "REMITWATCH_SHOW_PHI", "REMITWATCH_SYNC_INTERVAL_MINUTES", "REPORT_TO", "ALERT_WEBHOOK_URL")}
+    env.update(REMITWATCH_MODE="server", REMITWATCH_DB=db, REMITWATCH_PASSWORD="pw-invented-7", REMITWATCH_USER="staff",
+               REMITWATCH_TMP=str(tmp_path / "scratch"), REMITWATCH_EMA_STRICT="1", PYTHONDONTWRITEBYTECODE="1")
+    srv = subprocess.Popen([sys.executable, "-B", "-m", "uvicorn", "remitwatch.api:app", "--host", "127.0.0.1", "--port", str(port),
+                            "--log-level", "warning"], cwd=os.path.dirname(here), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        for _ in range(200):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        args = ["node", os.path.join(here, "report_page.js"), str(port), "staff", "pw-invented-7", json.dumps(ids)]
+        if os.environ.get("RW_SHOTS"):                  # a folder for a person's own look at the pages: never committed
+            args.append(os.environ["RW_SHOTS"])
+        run = subprocess.run(args, capture_output=True, text=True, timeout=600)
+        out = json.loads((run.stdout.strip().splitlines() or ["{}"])[-1])
+    finally:
+        srv.terminate()
+        srv.wait(timeout=10)
+    assert run.returncode == 0 and out.get("fails") == [], (out, run.stderr[-2000:])
+    assert set(out["checks"]) == {"button", "note", "choice", "hint", "drawer", "undo", "waiting", "panel", "similar", "phone"}

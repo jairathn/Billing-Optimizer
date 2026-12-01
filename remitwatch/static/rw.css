@@ -1868,6 +1868,31 @@ table.wl.wk button.clm:focus-visible { outline: 2px solid var(--focus); outline-
   -webkit-mask: var(--i-s-blind) center / contain no-repeat; mask: var(--i-s-blind) center / contain no-repeat; }
 /* one payer in one sitting: the payer's line with its count, its dollars and the list for the call */
 table.wl.wk tr.group-row td { height: auto; padding: 7px var(--sp-4); }
+/* "Already worked or paid?" (remitwatch.mistakes): a quiet button at the end of a listed item's What line, and the hint
+   under an item like one a person reported, the width of the list */
+table.wl.wk td .wk-what2 { display: flex; align-items: center; gap: var(--sp-2); }
+table.wl.wk td .wk-what-t { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+table.wl.wk button.wk-rep { flex: none; max-width: 70%; height: 20px; padding: 0 var(--sp-2); font-size: var(--fs-xs); font-weight: var(--fw-regular);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: inline-block; line-height: 18px;
+  color: var(--text-2); background: transparent; border-color: var(--border-control); box-shadow: none; border-radius: var(--r-sm); }
+table.wl.wk button.wk-rep:hover { color: var(--text); background: var(--surface-2); }
+table.wl.wk tr.wk-hint td { padding: 4px var(--sp-4) 8px 52px; color: var(--warning); font-size: var(--fs-xs); line-height: var(--lh-xs);
+  border-top: 0; white-space: normal; }
+.wk-hint-mark { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: var(--r-full); background: var(--warning);
+  vertical-align: 1px; }
+/* the choice: one click each, with the note under them */
+.rep-choices { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-3) 0; }
+.rep-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.rep-choice .rep-pick { min-width: 260px; justify-content: flex-start; text-align: left; }
+.rep-follow input { margin-left: 4px; }
+#repNote { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
+.rep-note-l { display: block; margin-top: var(--sp-2); }
+.rep-box .actions { margin-top: var(--sp-2); }
+.rep-said { margin-top: 4px; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rep-hint { display: block; }
+/* Results: Listed by mistake */
+.rs-mis-table td.num, .rs-mis-table th.num { text-align: right; }
+.rs-mis-table td { vertical-align: top; }
 .wk-gname { color: var(--text); }
 .wk-copy { height: 24px; margin-left: var(--sp-3); padding: 0 var(--sp-2); font-size: var(--fs-xs); }
 .wk-owner td { color: var(--text-2); font-weight: var(--fw-medium); }
@@ -1879,6 +1904,9 @@ table.wl.wk tr.group-row td { height: auto; padding: 7px var(--sp-4); }
 .wk-all { margin-top: var(--sp-3); }
 .wk-none { padding: var(--sp-2) var(--sp-1); }
 @media (max-width: 640px) {
+  .rep-choice .rep-pick { min-width: 0; width: 100%; }
+  table.wl.wk tr.wk-hint { margin: -4px 0 var(--sp-2); }
+  table.wl.wk tr.wk-hint td { width: auto; padding: 0 var(--sp-3) 2px; }      /* the whole card's width, never the tick's column */
   .wk-title { display: none; }                          /* one title on a phone: the header's */
   .wk-head { margin-bottom: var(--sp-2); }
   .list-head.wk-bar { padding: 6px var(--sp-4); }
@@ -1890,6 +1918,10 @@ table.wl.wk tr.group-row td { height: auto; padding: 7px var(--sp-4); }
     align-items: center; gap: 4px var(--sp-2); margin: 0 0 6px; padding: 9px var(--sp-3); }
   table.wl.wk tr.row > td { height: auto; overflow: hidden; }
   table.wl.wk td .l2 { display: none; }
+  /* "Already worked or paid?" stays on a phone's card, under what happened (its code and reason stay hidden) */
+  table.wl.wk td.what .l2.wk-what2 { display: flex; margin-top: 4px; }
+  table.wl.wk td.what .wk-what2 .wk-what-t { display: none; }
+  table.wl.wk button.wk-rep { max-width: 100%; }
   table.wl.wk td.who .l1 { font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); }
   table.wl.wk td.num .l1 { font-size: var(--fs-md); line-height: var(--lh-md); }
   table.wl.wk td.what .l1, table.wl.wk td.payer .l1, table.wl.wk td.day .l1 { font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-regular); color: var(--text-3); }
