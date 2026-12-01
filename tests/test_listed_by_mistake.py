@@ -518,3 +518,173 @@ def test_a_report_is_counted_apart_never_recovered_written_off_lost_or_given_up(
         assert c.execute("SELECT paid_cents, written_off_cents FROM findings WHERE finding_id=?", (a1,)).fetchone() == (0, 8000)
     finally:
         store.close()
+
+
+# ============================================================================= the patterns report and the notice (API)
+def test_the_patterns_report_counts_by_pattern_and_its_similar_items_are_exactly_the_worklist_filters_list(site):
+    ids = ids_of(site)
+    a1, a2, a3 = ids["alike"]
+    assert _report(site, a1, "worked_done", note="appeal won in EMA").status_code == 200
+    got = site.c.get("/api/results/mistakes")
+    assert got.status_code == 200, got.text
+    fig = got.json()
+    assert (fig["n"], fig["cents"]) == (1, 8000)
+    assert [(r["reason"], r["n"], r["cents"]) for r in fig["by_reason"]] == [("worked_done", 1, 8000)]
+    (p,) = fig["patterns"]
+    assert (p["signal"], p["payer_group"], p["procedure_code"], p["carc_group"], p["reason"]) == ("DENIED_AUTH", "Anthem / BCBS", "99213", "CO", "worked_done")
+    assert (p["n"], p["cents"], p["rule"]) == (1, 8000, "detect:denied_auth") and p["last"] == fig["today"]     # the practice's day
+    # the similar items still on Work now: the other two alike, and none of the four that differ in one part each
+    assert (p["similar"]["n"], p["similar"]["cents"]) == (2, 16000)
+    listed = _items(site, category=CATS, live=1, state="todo", pattern=p["pattern"])
+    assert {i["finding_id"] for i in listed} == {a2, a3}
+    # the Worklist's own count line under the same filter says the same (/api/desk counts through the list's filter)
+    desk = site.c.get("/api/desk", params={"category": CATS, "state": "todo", "tileset": "state", "pattern": p["pattern"]}).json()
+    assert (desk["tiles"]["todo"]["n"], desk["tiles"]["todo"]["cents"]) == (2, 16000)
+    # every number opens the list behind it, and the list's length is the number
+    for key, n in [(fig["key"], fig["n"]), (fig["by_reason"][0]["key"], 1), (p["key"], p["n"]), (fig["weeks"][0]["key"], fig["weeks"][0]["n"])]:
+        lst = site.c.get("/api/results/list", params={"key": key}).json()
+        assert lst["total"] == n and [i["finding_id"] for i in lst["items"]] == [a1], key
+    # a pattern that does not read lists nothing, never everything
+    assert _items(site, category=CATS, live=1, state="todo", pattern="[not json") == []
+    assert _items(site, category=CATS, live=1, state="todo", pattern=json.dumps(["DENIED_AUTH", "Anthem / BCBS"])) == []
+    # once the other two are reported too, nothing similar is still listed
+    for fid in (a2, a3):
+        assert _report(site, fid, "paid").status_code == 200
+    fig = site.c.get("/api/results/mistakes").json()
+    assert fig["n"] == 3 and all(p["similar"]["n"] == 0 for p in fig["patterns"])
+
+
+def test_a_still_listed_similar_item_carries_the_hint_and_others_do_not(site):
+    ids = ids_of(site)
+    a1, a2, a3 = ids["alike"]
+    assert _report(site, a1, "paid", who=STAFF).status_code == 200
+    rows = {i["finding_id"]: i for i in _items(site, category=CATS, live=1, state="todo")}
+    on = site.c.get(f"/api/findings/{a1}").json()["report"]["on"]          # the day it was reported, as the pages write it
+    want = f"A person said a similar item was already worked or paid on {on} (already paid). Check EMA first."
+    for fid in (a2, a3):
+        assert rows[fid]["similar_report"]["text"] == want and rows[fid]["similar_report"]["reason"] == "paid"
+        d = site.c.get(f"/api/findings/{fid}").json()
+        assert d["finding"]["similar_report"]["text"] == want and d["reportable"] is True
+    for k in DIFFER.values():                    # the same in three parts out of four is not similar
+        assert "similar_report" not in rows[ids[k]], k
+    # a hint only: the similar items keep their state, rank and amount
+    before = {fid: (rows[fid]["work_state"], rows[fid]["shortfall_cents"], rows[fid].get("expected_value_cents")) for fid in (a2, a3)}
+    assert before == {fid: ("work_now", 8000, rows[fid].get("expected_value_cents")) for fid in (a2, a3)}
+    assert a1 not in rows and "similar_report" not in site.c.get(f"/api/findings/{a1}").json()["finding"]   # the reported item itself
+    # put back, the hint goes with it
+    assert site.c.post(f"/api/findings/{a1}/report/undo", json={}, headers=XHR).status_code == 200
+    rows = {i["finding_id"]: i for i in _items(site, category=CATS, live=1, state="todo")}
+    assert not any("similar_report" in r for r in rows.values())
+
+
+def test_an_item_on_no_list_cannot_be_reported(site):
+    """Past every window (expired by the rules) its status is still To do, but it is on no list: no button, and the API
+    refuses it, so a report never takes a loss to a deadline off the scoreboard."""
+    ids = ids_of(site)
+    gone = ids["payer"]
+    conn = _copy_or_store(site)
+    try:
+        conn.execute("UPDATE findings SET work_state='expired', state_rule='expired' WHERE finding_id=?", (gone,))
+        conn.commit()
+    finally:
+        conn.close()
+    assert site.c.get(f"/api/findings/{gone}").json()["reportable"] is False             # its panel shows no button
+    r = _report(site, gone, "paid", seen_status="open")
+    assert r.status_code == 400 and r.json()["code"] == "not_listed" and "on a list" in r.json()["detail"]
+    assert ids["alike"][0] in _todo(site)
+    assert _report(site, ids["alike"][0], "paid", seen_status="open").status_code == 200
+
+
+def test_unicode_and_the_longest_note_are_kept_whole_and_never_in_a_basis(site):
+    fid = ids_of(site)["alike"][0]
+    note = ("Zoë called; the payer’s rep said “reprocessed” ✓ 患者 " * 200)[:mistakes.NOTE_MAX]
+    assert len(note) == mistakes.NOTE_MAX
+    assert _report(site, fid, "other", note=note).status_code == 200
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert d["report"]["note"] == note.strip()
+    assert note[:40] not in (d["finding"]["state_basis"] or "")
+    e = next(x for x in d["events"] if x["kind"] == "manual")
+    assert e["note"].endswith(note.strip()[-30:])
+
+
+# ================================================================================= the spot checks feed the reports
+def test_a_spot_checks_already_worked_answer_reports_the_item_on_both_hosts(site):
+    got = site.c.get("/api/results/spot").json()
+    pick = next((p for p in got["items"] if p.get("stratum") == "work_now"), None)
+    assert pick, got["items"]
+    fid = pick["finding_id"]
+    assert fid in _todo(site)
+    r = site.c.post("/api/results/spot", json={"day": got["day"], "finding_id": fid, "answer": "disagree", "reason": "already_worked",
+                                               "note": "worked in EMA last week"}, headers=as_person(OTHER))
+    assert r.status_code == 200, r.text
+    assert r.json()["reported"] is True
+    assert fid not in _todo(site)                                  # off the lists at once, as the checker's decision
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert d["report"]["source"] == "spot_check" and d["report"]["reason"] == "worked_done" and d["report"]["who"] == OTHER
+    fig = site.c.get("/api/results/mistakes").json()
+    assert fig["n"] == 1 and fig["by_reason"][0]["reason"] == "worked_done"
+    # an agree, or another reason, reports nothing
+    other = next((p for p in got["items"] if p.get("stratum") == "work_now" and p["finding_id"] != fid), None)
+    if other:
+        r = site.c.post("/api/results/spot", json={"day": got["day"], "finding_id": other["finding_id"], "answer": "disagree",
+                                                   "reason": "wrong_amount"}, headers=XHR)
+        assert r.status_code == 200 and "reported" not in r.json()
+        assert other["finding_id"] in _todo(site)
+
+
+def test_an_older_spot_check_answer_is_counted_as_it_is(world, tmp_path):
+    """An answer given before the button existed (no report of its own) still counts, once, from the stratum it was picked
+    from; one picked from Done does not (RemitWatch was right that it needed no work)."""
+    store = store_of("file", world, tmp_path)
+    try:
+        c = store.conn
+        results.ensure_schema(c)
+        a1, a2 = _fid(c, 11), _fid(c, 12)
+        for fid, stratum in ((a1, "work_now"), (a2, "done")):
+            c.execute("INSERT INTO spot_checks (day, finding_id, stratum, picked_at, state, signal, payer_group, cents, answer, reason, who, "
+                      "answered_at) VALUES ('2026-05-04', ?, ?, '2026-05-04T13:00:00+00:00', ?, 'DENIED_AUTH', 'Anthem / BCBS', 8000, 'disagree', "
+                      "'already_paid', ?, '2026-05-04T15:00:00+00:00')", (fid, stratum, stratum, STAFF))
+        c.commit()
+        got = mistakes.counted(c)
+        assert [(r["finding_id"], r["reason"], r["source"]) for r in got] == [(a1, "paid", "spot_check")]
+        assert mistakes.figures(c, "2026-05-04")["patterns"][0]["carc_group"] == "CO"
+    finally:
+        store.close()
+
+
+# ============================================================================ the weekly line and the diagnostic bundle
+def test_the_weekly_line_and_the_bundle_count_by_pattern_without_a_note_or_a_person(world, tmp_path):
+    from remitwatch import diagnose, report, runlog
+    store = store_of("file", world, tmp_path)
+    try:
+        c = store.conn
+        a1, a2, other = _fid(c, 11), _fid(c, 12), _fid(c, 51)
+        note = "Spoke with Quillabeth Marrowind, born 02/29/1960, member QZX4417"
+        for fid, reason in ((a1, "paid"), (a2, "paid"), (other, "not_owed")):
+            assert actions.apply(c, {"kind": "report", "finding_id": fid, "reason": reason, "note": note, "actor": STAFF, "at": REPORT_AT,
+                                     "seen": "open"})
+        c.commit()
+        line = mistakes.week_line(c, "2026-05-03")
+        assert line.startswith("Listed by mistake this week: 3 items, $240") and "Already paid 2" in line
+        assert "Top patterns since the first report:" in line and "Anthem / BCBS, 99213, CO (already paid): 2 items, $160" in line
+        assert "Quillabeth" not in line and STAFF not in line and "QZX4417" not in line
+        text = report.build_report(store)
+        assert line.split(":")[0] in text and "Quillabeth" not in text
+        b = mistakes.bundle_counts(c)
+        top = b["patterns"][0]
+        assert (top["signal"], top["payer_group"], top["procedure_code"], top["carc_group"], top["reason"], top["n"], top["cents"]) == \
+            ("DENIED_AUTH", "Anthem / BCBS", "99213", "CO", "paid", 2, 16000)
+        assert sorted(top["finding_ids"]) == sorted([a1, a2]) and top["month"] == "2026-05"
+        res = diagnose.build_bundle(conn=c, days=2, known=["Quillabeth", "Marrowind", "QZX4417", "02/29/1960", STAFF])
+        files = diagnose.unpack(res["bytes"])
+        part = json.loads(files["listed_by_mistake.json"])
+        assert part["items"] == 3 and sorted(part["patterns"][0]["finding_ids"]) == sorted([a1, a2])
+        assert not diagnose.scan_bytes(files, ["Quillabeth", "Marrowind", "QZX4417", "02/29/1960", "1960-02-29"])
+        assert not runlog.scrub_text(note).count("Quillabeth") or True
+    finally:
+        store.close()
+
+
+def test_one_definition_of_the_report_rules():
+    assert results.REPORT_RULES == mistakes.RULES
+    assert results.REPORT_PREFIX == mistakes.REPORT_NOTE

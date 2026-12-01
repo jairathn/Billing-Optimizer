@@ -1712,7 +1712,8 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     # item still on a list, whether it can be reported and the hint of a similar item a person reported
     from . import mistakes
     out["report"] = mistakes.for_panel(rep)
-    out["reportable"] = bool(f.get("status") in mistakes.REPORTABLE and not f.get("stale") and not rep)
+    out["reportable"] = bool(f.get("status") in mistakes.REPORTABLE and not f.get("stale") and not rep
+                             and (f.get("work_state") in mistakes.LISTED or f.get("work_state") is None))
     _with_similar_reports([f])
     if story:
         out.update(_explained(out["finding"]))
