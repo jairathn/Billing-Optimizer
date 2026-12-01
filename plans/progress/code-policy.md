@@ -261,4 +261,14 @@ tab applies the claims' part.
 
 ## Environments
 
-(filled in below)
+At 2ba8608 (the code as committed; the progress notes after it), the 63 test files that reach the changed modules
+(`$S/fx/policy_tools/env_tests.txt`: the hide machinery, detection, EMA's checks, states, story, results, the scoreboard,
+the self-check, the run log, the cloud cycle, the pages, the docs):
+- Python 3.13.18 with SQLite 3.53.1: 3,187 passed, 1 skipped (the private-word check, run apart below).
+- The newest libraries (a fresh virtual environment, FastAPI 0.165.0, Starlette 1.10.0, httpx 0.29.0): 3,187 passed, 1 skipped.
+- Python 3.12.3 with SQLite 3.45.1: 3,187 passed, 1 skipped, 1 warning (test_feeds' fake SFTP listener thread outliving its
+  test; not this unit's).
+- Python 3.11.1 with SQLite 3.40.0: 2,920 passed, 43 skipped; 110 failed and 96 errors, every one of them the build's missing
+  `Connection.serialize` (a store image; rerun one line each to check), this unit's serverless journal test among them.
+- `node tests/calc_model_check.js` (79 checks) and `node tests/lab_review_check.js` (143 checks): all pass.
+- tests/test_docs.py with `REMITWATCH_PRIVATE_WORDS` set to the private list: 41 passed.
