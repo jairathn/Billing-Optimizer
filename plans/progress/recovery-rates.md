@@ -2,7 +2,11 @@
 
 Status (2026-12-01): done on branch wip/recovery-rates, from 52cf5eb. Commits 7ebdda7 (failing tests first), 08c80ad (the
 fix), a77beca (the order of the payer's own levels; an overturned EMA denial), a851692 (failing test first: a denial EMA
-shows with no reason), fc4adb3 (its fix), and this note. Not pushed.
+shows with no reason), fc4adb3 (its fix), fd3cb15 (this note). Then the mend of the checker's finding (a whole claim the
+payer denied never reached the payer's own record for its codes): 5c33add (failing tests first), d680682 (the fix),
+5664614 (failing tests first: a code the claim charged nothing, one code on two dates), a7e2b96 (their fix), cab9b82
+(a test of evidence that cannot be read and of a negative charge), and this note's update (section "The mend" below).
+Not pushed.
 
 ## The problem
 
@@ -169,15 +173,152 @@ test_scoreboard_year, test_skin_label), with test_ema_wiring (the cycle the new 
   that environment. The new file there: 26 passed, 12 skipped.
 - static/ did not change: the node checks were not needed. test_docs ran again on the commit that adds this note.
 
+## The mend: a whole claim the payer denied, ranked by the payer's own record for each of its codes
+
+The checker's finding (blocking, on fd3cb15). A whole claim the payer denied (CLAIM_DENIED_UNPAID) carries no code of
+its own: its billed_code, original_procedure_code and procedure_code come from the claim row, empty. expected_value
+found no code, so it skipped the payer group x code levels and never read the run's facts. Only the payer's reason,
+then every payer's reason or all denials, were left, while the item's drawer showed "Why <payer> does not pay <code>"
+for its codes. On the private copy: 38 such items on Work now ranked by every payer's records though the payer's own
+record held 10 or more cases for every unpaid code ($3,967 at stake, $988 of value), 11 of them Medicaid KY's at 26% or
+41% for codes the run judged it almost never pays. Not a regression: 52cf5eb ranked them the same way.
+
+What changed (remitwatch/selfcheck.py, section 12):
+- Each unpaid code of a whole claim (rarely_paid.item_codes: the evidence's unpaid code and date pairs, up to six, the
+  same pairs as the drawer's blocks) takes its own rate in the order above, as an item about that code alone would
+  (_code_rate, the ladder that expected_value used, moved into its own function unchanged). The item is worth each
+  code's share of its dollars at that code's rate (_claim_value). A share nothing speaks for (no reason on the
+  remittance and no rarely paid code, or no history at all) counts at its full dollars, as such an item did.
+- The shares follow the claim's charges for the codes: apply_expected_values reads them from the claim's remittance
+  lines (_claim_charges, by claim key in batches of 500; both stores index the lines by claim). A line with no date of
+  its own finds its code's charge on the claim. A code the claim charged nothing for brought no dollars and takes no
+  share. A code the claim's lines on file do not hold leaves no charge to split by: the split is even, and the words
+  say so.
+- The words. One rate in the same words for every code (one code, one code on two dates, the payer's reason on any
+  code): those words, as for an item about one code. Every payer's rate for every code: its words once, naming the
+  payer's count of each code ("Testcare Health has 3 denials of 11102 and 0 of 17110 on file, fewer than 10 each"). A
+  share kept at its full dollars says why ("no reason on the remittance: its full dollars"). Otherwise one part per
+  code, the largest share first, the payer named once: "each unpaid code of the claim: Medicaid KY's own record unless
+  said, its dollars split by charge; 99203 $386 at 2% (paid 1 of 48 of its answers); G2211 $64 at 0% (paid 0 of 77 of
+  its answers)". A code at every payer's rate says so ("too few of its own: every payer later paid 6 of 12 of their
+  denials for reason 50"); codes sharing a rate on any code are told together ("11102 and 17110 $110 at 29% (...)"). The
+  words keep to the 300 characters an item holds: the largest shares that fit, then "and 3 more codes"; the rate still
+  weighs every code.
+
+Decisions, with the evidence (the private copy; aggregates only):
+- Each code its own rate, not the claim's largest code. A denial only EMA saw is ranked by its largest line's code (its
+  procedure_code). A whole claim has no such code, and 63 of the 143 whole-claim denials on Work now that list codes
+  hold two or more: one code's rate on all the dollars would rank a claim of a code the payer pays beside one it never
+  pays as one or the other. Each code's dollars times its own rate is rule 4 for each service.
+- The split follows the claim's charges. The item's dollars are each code's expected amount, which its evidence keeps
+  code by code only where the payer's own rate priced it (rate_expected covers every code of 103 of the 143). The
+  claim's charges cover every code of 142 of them; they are the practice's own price for each service, shown in the
+  drawer, so a person can check the split. On the copy no item on Work now is split evenly.
+- A whole claim denied with no reason on the remittance keeps its full dollars (8 on Work now, as before), but the share
+  of a code the run judged rarely paid takes that count: the brief's rule that the rate agrees with rarely_paid's facts,
+  as for a line with no reason (expected_value read the facts first for a line already). On the copy it moves one item,
+  not on Work now.
+- Whole-claim denials are still no case of the rates (lines of claim status 1 or 19 only, as on 52cf5eb): the brief keeps
+  the 835 archive's counting as it was. The payer's reason on a whole claim (CO-16, CO-208 and the like) seldom has
+  cases of its own, so the codes' own records decide where it is thin.
+
+Tests (tests/test_recovery_rates.py, invented data, 10 more tests, 29 cases: 9 on the file store, the compact store and
+its serialized image, the cycle on the file and compact stores; the file now holds 67 cases):
+- one unpaid code: the payer's own record for the code (4 of 12 later paid), not all denials;
+- codes the payer almost never pays (the run's facts, 1 of 48 and 0 of 77): each code's share at its count, the
+  drawer's blocks with the same counts, ranked below a smaller item of a pattern that pays; split evenly with no charges;
+- each code's most specific record of the payer's own (99213: its denials of the code for the reason; 11102 and 17110:
+  its reason on any code, told once);
+- every payer's reason only for the code whose own record is thin; both thin: every payer's reason, the words naming
+  the payer's count of each code;
+- no reason on the remittance: full dollars, but the share of a rarely paid code at its count; with none, as before;
+- a line with no date of its own still finds its charge;
+- six codes: the words keep to 300 characters and say how many codes they leave out; the rate weighs every code;
+- a payer's name in another script (Ñandú): a code charged $0 takes no share (never an even split of the claim's
+  dollars), a code billed on two dates is told once with its shares added, a claim of one code on two dates reads as an
+  item about that code, and a code missing from the claim's lines splits the dollars evenly;
+- evidence that is not JSON leaves a whole claim with no code, ranked by the payer's reason as before (never
+  unranked); a line charged less than nothing (a correction) brought no dollars, so its code takes no share;
+- the cycle (EMA's readers and detection): Zephyr's 22 whole-claim denials of 99203 and 11102 (it paid 1 of 23 and 0 of
+  22 of its answers) are worth 2.5%, in words naming both counts, and rank below Blue Cross's smaller B15 denial.
+All 23 of 5c33add failed on fd3cb15, the cycle case with the checker's symptom (83% from "all denials: 10 of 12 later
+paid; Zephyr Test Health has 0 denials for reason 16 on file"); the 6 of 5664614 failed on d680682 (a claim with a $0 code
+split evenly, $42.50 of value for $6.26; the words of a share kept at its full dollars); the 3 of cab9b82 fail on
+d680682 (a negative charge split the claim evenly) and on fd3cb15. Breaking each part made its own
+tests fail, the file restored with git checkout each time and checked byte for byte (rates_tools/breaks4.py, on
+a7e2b96): no whole-claim path (26 failed); the claim's charges not read (23); always split evenly (23); no facts for a
+whole claim's codes (14); every code in the per-code form (6); one code's words where every payer's rate decides for
+several (3); a rate on any code told per code (3); no charge for a line with no date (3); words not kept to their length
+(3); a share with no history worth nothing (3); one code on two dates as a list, as on d680682 (3); a $0 code forcing an
+even split, as on d680682 (3); a code missing from the lines counted as $0 (3); the words of a full-dollars share (3).
+The first fix's breaks, run again on the moved code, still fail their own tests and some of the new ones too (no
+rare-facts override 14, no payer x code level 18, payer x code before payer x reason 9, words without whose count 28).
+
+Measured: a new private copy of eit/run/world.sqlite and its ledger (SQLite's backup API from read-only handles, in
+fx/rates_measure, mode 700; the originals untouched; the copies deleted after). 52cf5eb, fd3cb15, d680682 and a7e2b96
+run one after another on it, each as detection's save runs it (apply_expected_values(conn, recovery_rates(conn))), the
+Worklist read through /api/findings as desk.js asks it, day 2026-11-24. a7e2b96 changes no item's value or level from
+d680682 on the copy (no whole claim there has a code charged $0 or a code missing from its lines, and its one claim
+denied with no reason that holds a rarely paid code holds no other code), so the figures below hold for both.
+- The mend's own change (fd3cb15 to d680682): value changed on 239 items, every one a whole-claim denial (78 on Work
+  now), 55 up; -$1,915 of expected value (-$305 on Work now). By payer group: Anthem / BCBS 132 (52 up, -$490), Medicaid
+  KY 85 (-$1,052), Self-funded plan TPAs 10, UHC Integrated Services (Wausau) 5, Medicare Supplement carriers 4,
+  Medicare KY (CGS J15) 2, Medicaid IN 1. Level moves: 88 from every payer's reason and 38 from all denials to code by
+  code; 38 from all denials and 23 from every payer's reason to payer group x code; 19 from payer group x reason to
+  payer group x code x reason and 13 to code by code; 20 to the run's facts. Rates 5.8 s, values 0.3 s.
+- Whole-claim denials on Work now: 154, $22,679 at stake, $7,848 of value before, $7,542 after. Levels after: code by
+  code 34, payer group x reason 25, payer group x code 22, all denials 19, payer group x code x reason 16, every payer's
+  reason 15, the run's facts 8, full dollars 8 (no reason), nothing at stake 7.
+- The checker's 38: $3,970 at stake and $990 of value before (the checker's own count: $3,967 and $988). After, all 38
+  on the payer's own record (payer group x code 22, the run's facts 8, code by code 8), $692. Anthem / BCBS 26 ($648 to
+  $629: its 17 at 41% fall from $502 to $228, its 6 at every payer's 3.5% rise from $59 to $387, 3 at 68% fall from $87
+  to $14); Medicaid KY 11 ($291 to $15: every unpaid code judged rarely paid; the checker's estimate, about $14); UHC
+  Integrated Services (Wausau) 1 ($50 to $47).
+- The largest Medicaid KY item ($451 at stake): claim row 369 of 3,523 before, 2,551 after; $185.05 to $9.37. Its basis
+  now: "payer group x code, all answers: Medicaid KY paid 1 of 48 of its answers to 99203 (2%; its remittances,
+  services from 2025-01-01)", the count its drawer shows.
+- Still ranked by every payer's records: 34 whole-claim denials on Work now, each with fewer than 10 cases of the
+  payer's own for every unpaid code (5 list no code: a claim with no service lines). Of the 34 ranked code by code, 14
+  have a code at every payer's rate; none is split evenly; 6 have words cut to their length.
+- The first 25 claim rows are the same 25 items before and after the mend; rows 19 and 20 swap (an Anthem / BCBS
+  whole-claim denial of $2,480, all denials at 41.1% before, code by code at 40.2% after, and an Anthem / BCBS
+  NO_ANSWER). The first 100 claim rows are the same 100 items. In order, after: DENIED_MISSING_MODIFIER Medicare KY (CGS
+  J15); DENIED_MEDICAL_NECESSITY Medicare KY (CGS J15) x5; Medicare IN (WPS J8); Medicare KY (CGS J15) x4; NO_ANSWER UHC
+  Integrated Services (Wausau); NO_ANSWER Tricare x2; NO_ANSWER UnitedHealthcare Medicare Advantage; NO_ANSWER United
+  Healthcare Shared Services; REJECTED_PRE_PAYER VA Community Care; NO_ANSWER UnitedHealthcare Medicare Advantage;
+  NO_ANSWER Anthem / BCBS; CLAIM_DENIED_UNPAID Anthem / BCBS; NO_ANSWER UnitedHealthcare Medicare Advantage; NO_ANSWER
+  VA Community Care; DENIED_MEDICAL_NECESSITY Medicare IN (WPS J8); Medicare KY (CGS J15); UMWA Health & Retirement Funds.
+- The branch as a whole (52cf5eb to d680682): 1,983 items changed value (639 on Work now), 616 up; -$59,268 of expected
+  value (-$37,700 on Work now). The first 25 claim rows are the same 25 items as on 52cf5eb, in its order but for the
+  Anthem / BCBS whole-claim denial (row 18 there, row 20 now). VA Community Care's 135 EMA denials of 77600 on the
+  Worklist: none in the first 500 (best rank 2,414, median 2,781); on 52cf5eb, 33 in the first 100.
+
+Suites of the mend, on a7e2b96, one file at a time (the same 15 files as above: grep tests/ for the ranking's names,
+rarely_paid and sort=value again; test_fax, test_fx_recover and test_takebacks_and_recoveries match only other words):
+- Python 3.13.18, SQLite 3.53.1: 1,082 passed, 1 skipped (test_docs' own skip).
+- A fresh virtual environment with pip install --upgrade -r requirements-dev.txt (FastAPI 0.165.0, Starlette 1.10.0,
+  pydantic 2.14.4): 1,082 passed, 1 skipped.
+- Python 3.12.3, SQLite 3.45.1: 1,082 passed, 1 skipped.
+- Python 3.11.1, SQLite 3.40.0: 998 passed, 48 skipped (the image kind); 26 failed and 11 errors, every one
+  AttributeError: 'sqlite3.Connection' object has no attribute 'serialize', the same 37 tests 52cf5eb fails there
+  (compared by name).
+- cab9b82 adds one test: tests/test_recovery_rates.py again in the four environments, 67 passed (3.11: 46 passed, 21
+  skipped). test_docs ran again in the four on the commit that adds this note. static/ did not change: no node checks.
+
 ## For the integrator
 
 - selfcheck.py is not one of detect.RULE_FILES: a deploy alone does not re-analyse. The ranking changes at the next
   analysis (the server's next cycle with a new file; on Vercel, the next "Run the analysis now"). The decision log will
-  record the value change of each item it moves ("selfcheck:recovery_rate"): about 1,930 rows on the first run.
+  record the value change of each item it moves ("selfcheck:recovery_rate"): about 1,983 rows on the first run (52cf5eb
+  against a7e2b96 on the copy).
 - Pre-existing, kept on purpose: a denial's expected dollars in the rate are the payer's usual amount for the code,
   else what was paid later, else 40% of the charge, so with no usual amount on file a paid case weighs more than an
   unpaid one in the dollar rate. EMA's cases follow the same rule so the two sources share one scale.
-- Left as before: a whole-claim denial with no reason on file (CLAIM_DENIED_UNPAID, 8 on Work now, $1,147) keeps its
-  full dollars: its code and whether the payer or the patient owes it need a look of their own.
+- A whole-claim denial with no reason on file (CLAIM_DENIED_UNPAID, 8 on Work now, $1,147) keeps its full dollars, as
+  before (whether the payer or the patient owes it needs a look of its own), but for the share of a code the run judged
+  rarely paid (the mend; none of the 8 on Work now has one).
+- A denial only EMA saw is still ranked by its largest line's code (its procedure_code): 12 of the 248 on Work now hold
+  more than one code ($8,571 at stake). Their evidence holds each line's charge, so _claim_value's split could serve
+  them too; left for the owner to ask, as it would move items the checker did not name.
 - The drawer's own recovery step (states.recovery_of, story._recovery_step: the outcomes of earlier items like this) is
   a different figure and is unchanged.
