@@ -132,6 +132,30 @@ def test_a_payment_reversed_and_repaid_lower_with_ema_holding_the_final_word_is_
     assert listed(store, tk) == [], [(f["title"], f["shortfall_cents"]) for f in listed(store, tk)]
 
 
+def test_one_payment_on_two_remittances_reversed_since_is_not_money_to_post(world, tmp_path):
+    """K8 (a paper check and its EFT): the payer's 835s carry one payment of $133.84 twice the same day, once by paper check
+    and once by EFT. It later reversed the claim and answered it again paying nothing. EMA posted the payment under both
+    numbers and took it back: it holds $0, the payer's final word. The paper check's payment is not money to post (the
+    same answer the same day for the same money counts once, and EMA's postings under either number are the payer's)."""
+    store, lg = world
+    tk = remit(store, trace="CHK0101", paid_on="2026-03-10", method="CHK",
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 250, 133.84, [("CO", "45", 116.16)])]}])
+    remit(store, trace=F.check_no(2), paid_on="2026-03-10",
+          claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 250, 133.84, [("CO", "45", 116.16)])]}])
+    remit(store, trace=F.check_no(3), paid_on="2026-04-20",
+          claims=[{"pcn": F.claim_id(1), "status": "22", "lines": [ln("99213", -250, -133.84, [("CO", "45", -116.16)])]},
+                  {"pcn": F.claim_id(1), "lines": [ln("99213", 250, 0, [("CO", "96", 250)])]},
+                  {"pcn": F.claim_id(5), "lines": [ln("99212", 300, 200, [("CO", "45", 100)])]}])
+    rows = [charge(F.link_no(1), amount=250), charge(F.link_no(5), cpt="99212", amount=300),
+            pay(F.link_no(1), "CHK0101", 133.84, posted=D(2026, 3, 12)), pay(F.link_no(1), "CHK0101", -133.84, posted=D(2026, 3, 14)),
+            pay(F.link_no(1), F.check_no(2), 133.84, posted=D(2026, 3, 12)),
+            pay(F.link_no(1), F.check_no(3), -133.84, posted=D(2026, 4, 22)),
+            pay(F.link_no(5), F.check_no(3), 200, cpt="99212", posted=D(2026, 4, 22)), later()]
+    load(store, lg, tmp_path, rows, pairs(1, 5))
+    run(store)
+    assert listed(store, tk) == [], [(f["title"], f["shortfall_cents"]) for f in listed(store, tk)]
+
+
 # --------------------------------------------------------------------------- 4. C04: money paid too much, backed out
 def _backed_out_world(store, lg, tmp_path, *, medicare_paid: float):
     """Claim 1 ($300): Medicare paid `medicare_paid` (paper, no 835); the supplement's 835 paid $150 as second payer. EMA

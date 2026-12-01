@@ -1315,12 +1315,12 @@ def _final_word_gap(x: dict, rows: list[tuple], under: int, procs: dict, me: tup
             if p[5] in seen or not _same_835_payer(p[4], me):
                 continue
             seen.add(p[5])
+            payer_checks |= checks_other.get(p[0], set())     # EMA's postings under either copy are the payer's
             if (pcn, p[1], p[2], p[3]) in copies:
                 continue            # the same answer the same day for the same money: one payment on two remittances
             copies.add((pcn, p[1], p[2], p[3]))
             final += p[3]
             statuses.add(p[2])
-            payer_checks |= checks_other.get(p[0], set())
     later, first = bool(statuses & LATER_PAYER_STATUSES), bool(statuses & FIRST_PAYER_STATUSES)
     wrong_role = {"primary"} if later and not first else {"secondary"} if first and not later else set()
     held = sum(r[6] for r in rows if (r[2], r[3]) in payer_checks
