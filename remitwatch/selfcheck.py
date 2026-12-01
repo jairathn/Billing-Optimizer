@@ -4120,13 +4120,15 @@ def is_whole_claim(item: dict) -> bool:
     return bool(item.get("claim_key")) and not item.get("line_key") and item.get("signal") != "EMA_DENIED"
 
 
-def _pair_charge(charges: dict, code: str, day: str | None) -> int:
+def _pair_charge(charges: dict, code: str, day: str | None) -> int | None:
     """The claim's charge for one of its codes on a date (claim_charges: {(code, date): cents}). A line with no date of
-    its own (its item's date stands for it among the item's codes) or on another date: the code's charges on the claim."""
+    its own (its item's date stands for it among the item's codes) or on another date: the code's charges on the claim.
+    None when the claim's lines on file do not hold the code; $0 when it charged nothing (that code brought no dollars)."""
     got = charges.get((code, day))
     if got is None:
-        got = sum(v for (c, _d), v in charges.items() if c == code)
-    return max(0, int(got or 0))
+        hits = [v for (c, _d), v in charges.items() if c == code]
+        got = sum(hits) if hits else None
+    return None if got is None else max(0, int(got))
 
 
 def _code_clause(res: dict, carc: str) -> str:
@@ -4144,7 +4146,7 @@ def _code_clause(res: dict, carc: str) -> str:
                 f"{_from_ema_words(v)}")
     if lv == "all":
         return f"too few of its own: {v['paid_n']:,} of {v['n']:,} of all denials later paid{_from_ema_words(v)}"
-    return "no recovery history for it: its full dollars"
+    return "no reason on the remittance: its full dollars" if not carc else "no recovery history for it: its full dollars"
 
 
 def _claim_value(item: dict, dollars: int, grp: str, pairs: list[tuple[str, str | None]], carc: str,
@@ -4153,29 +4155,30 @@ def _claim_value(item: dict, dollars: int, grp: str, pairs: list[tuple[str, str 
     <code>" blocks show) takes its own rate in expected_value's order, as an item about that code alone would, and the
     item is worth each code's share of its dollars at that rate. The shares follow the claim's charges for the codes
     (claim_charges, which apply_expected_values reads from the lines), else are even. A share nothing speaks for (no
-    reason on the remittance, no history) counts at its full dollars, as such an item did. One code, or codes that share
-    one rate on any code: the words of that rate, naming each code's count of the payer's own where every payer's
-    decided; else one part per code, the largest share first."""
+    reason on the remittance, no history) counts at its full dollars, as such an item did. One rate in the same words for
+    every code (one code, a code on two dates, the payer's reason on any code): those words; every payer's rate for every
+    code: its words, naming each code's count of the payer's own; else one part per code, the largest share first."""
     from . import rarely_paid as rp
     facts = rates.get("facts") or {}
     charges = item.get("claim_charges") or {}
     got = [(c, _code_rate(grp, c, carc, "", facts.get(rp.pattern_key(grp, c, d)), rates), _pair_charge(charges, c, d))
            for c, d in pairs]
     first = got[0][1]
-    if len(got) == 1 or all(r["rate"] is None for _c, r, _w in got):
+    if all(r["rate"] is None for _c, r, _w in got) or all((r["rate"], r["words"]) == (first["rate"], first["words"])
+                                                         for _c, r, _w in got):
         return (dollars, None, first["words"]) if first["rate"] is None else (int(round(dollars * first["rate"])), first["rate"],
                                                                               first["words"])
     who = grp or "this payer"
-    if first["level"] in CODE_FREE_LEVELS and all((r["level"], r["rate"]) == (first["level"], first["rate"]) for _c, r, _w in got):
-        words = first["words"]
-        if first["level"] in ("r", "all"):
-            counts = list(dict((c, int(r.get("own") or 0)) for c, r, _w in got).items())
-            head = _level_words(first["level"], first["v"], grp, "", carc, "")
-            words = f"{head}; {_own_words(who, counts)}" + (
-                f", and every payer has {int(first.get('r_n') or 0):,} for reason {carc}" if first["level"] == "all" else "")
+    if first["level"] in ("r", "all") and all((r["level"], r["rate"]) == (first["level"], first["rate"]) for _c, r, _w in got):
+        counts = list(dict((c, int(r.get("own") or 0)) for c, r, _w in got).items())
+        head = _level_words(first["level"], first["v"], grp, "", carc, "")
+        words = f"{head}; {_own_words(who, counts)}" + (
+            f", and every payer has {int(first.get('r_n') or 0):,} for reason {carc}" if first["level"] == "all" else "")
         return int(round(dollars * first["rate"])), first["rate"], words
-    by_charge = all(w > 0 for _c, _r, w in got)
-    weights = [w if by_charge else 1 for _c, _r, w in got]
+    # a code the claim's lines on file do not hold leaves no charge to split by: an even split, said so. A code the claim
+    # charged nothing for brought no dollars, so it takes no share of them
+    by_charge = all(w is not None for _c, _r, w in got) and sum(w or 0 for _c, _r, w in got) > 0
+    weights = [(w or 0) if by_charge else 1 for _c, _r, w in got]
     total = sum(weights)
     rate = round(sum(wt * (r["rate"] if r["rate"] is not None else 1.0) for wt, (_c, r, _w) in zip(weights, got)) / total, 4)
     # one part per code, the largest share first; a rate that is the same on any code (the payer's reason, every payer's,

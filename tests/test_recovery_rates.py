@@ -666,6 +666,10 @@ def test_a_code_the_claim_charged_nothing_takes_no_share_and_a_code_on_two_dates
         f"{r['all']['paid_n']} of {r['all']['n']} of all denials later paid)"))
     assert stored(c, "F-twice") == (0, 0.0, f"payer group x code, all answers: {nandu} paid 0 of 40 of its answers to 11102 (0%; its "
                                             "remittances, services from 2025-01-01)")
+    # a code the claim's lines on file do not hold leaves no charge to split by (never a share of nothing): an even split
+    item = claim_item(ck, ["99203", "11102"], payer=nandu, cents=54000, claim_charges={("99203", "2026-07-01"): 30000})
+    assert sc.expected_value(item, r)[2].endswith("its dollars split evenly (no charges on file); 11102 $270 at 0% (paid 0 of 40 of "
+                                                  "its answers); 99203 $270 at 2% (paid 1 of 48 of its answers)")
 
 
 # ================================================================================================= the whole cycle
