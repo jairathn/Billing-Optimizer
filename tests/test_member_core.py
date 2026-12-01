@@ -453,19 +453,20 @@ def test_a_twins_kin_carries_member_ids_by_their_core(tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_a_print_batch_claims_visit_paid_under_another_bill_with_the_other_form_of_the_id_is_paid(tmp_path, kind):
-    """(_print_batch_paid.) A claim still in EMA's print batch for Mary's 99214 of September 14, its member id written with
-    the plan prefix; Anthem paid that visit on another bill, its remittance naming her with the id without the prefix. The
-    visit is paid: the claim is a duplicate of a paid visit."""
+@pytest.mark.parametrize("held,paid", [(LONG, SHORT), (SHORT, LONG)])
+def test_a_print_batch_claims_visit_paid_under_another_bill_with_the_other_form_of_the_id_is_paid(tmp_path, kind, held, paid):
+    """(_print_batch_paid.) A claim still in EMA's print batch for Mary's 99214 of September 14, its member id written one
+    way; Anthem paid that visit on another bill, its remittance naming her with the id written the other way (with or
+    without the plan prefix). The visit is paid: the claim is a duplicate of a paid visit."""
     from remitwatch import ema_reports as er
     s = _store(tmp_path, kind)
     salted(s)
-    _remits(s, tmp_path, [answered("CB0000P01C017", LONG, "TESTER", "MARY", paid="0.00"),
-                          answered("CB0000P02C017", SHORT, "TESTER", "MARY")], "20261001")
+    _remits(s, tmp_path, [answered("CB0000P01C017", held, "TESTER", "MARY", paid="0.00"),
+                          answered("CB0000P02C017", paid, "TESTER", "MARY")], "20261001")
     er.register_functions(s.conn, create=False)
     det = Detector(s, run_id="t")
     det.load()
-    cd = {"pcn": "CB0000P01C024", "b": "CB0000P01", "items": [("99214", DAY, 22365, 1.0, None, None)], "k": {"member": LONG},
+    cd = {"pcn": "CB0000P01C024", "b": "CB0000P01", "items": [("99214", DAY, 22365, 1.0, None, None)], "k": {"member": held},
           "grp": "Anthem / BCBS", "ema_payer": "Anthem Blue Cross"}
     assert det._print_batch_paid([cd], {}) == {"CB0000P01C024": {(DAY, "99214", "")}}
     s.close()
@@ -528,16 +529,17 @@ def test_this_patients_items_include_the_claims_written_with_the_other_form_of_t
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_a_payers_letter_with_the_other_form_of_the_member_id_ties_to_the_patients_item(tmp_path, kind):
-    """(fax.match_inbound.) Anthem's letter, from the number saved for Anthem, prints Mary's member id with the plan prefix,
-    the date of service and her name; the remittance of her denied 99214 wrote the id without it. The member id and the
-    date tie the letter to her item. A letter printing a five-character id ties nothing by it."""
+@pytest.mark.parametrize("printed,remitted", [(LONG, SHORT), (SHORT, LONG)])
+def test_a_payers_letter_with_the_other_form_of_the_member_id_ties_to_the_patients_item(tmp_path, kind, printed, remitted):
+    """(fax.match_inbound.) Anthem's letter, from the number saved for Anthem, prints Mary's member id one way (with or
+    without the plan prefix), the date of service and her name; the remittance of her denied 99214 wrote the id the other
+    way. The member id and the date tie the letter to her item. A letter printing a five-character id ties nothing by it."""
     from remitwatch import fax
     from remitwatch.actions import ensure_fax_tables
     from tests.test_features import clean_visits
     s = _store(tmp_path, kind)
     _remits(s, tmp_path, clean_visits(1, 25, "99214", "223.65", "117.60") + [
-        clp("CB0000L01C017", svc("99214", "223.65", "0.00", None, "CAS*CO*50*223.65~", dos=DOS), member=SHORT, charge="223.65",
+        clp("CB0000L01C017", svc("99214", "223.65", "0.00", None, "CAS*CO*50*223.65~", dos=DOS), member=remitted, charge="223.65",
             paid="0.00")], "20261001")
     Detector(s, run_id="t").run()
     ensure_fax_tables(s.conn)
@@ -545,7 +547,7 @@ def test_a_payers_letter_with_the_other_form_of_the_member_id_ties_to_the_patien
                       VALUES ('Anthem / BCBS', 'appeal', '8005550131', 'someone', '2026-11-01T00:00:00+00:00')""")
     s.conn.commit()
     fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number='CB0000L01C017'").fetchone()[0]
-    letter = {"claim_numbers": [], "member_ids": [LONG], "service_dates": [DAY], "patient_last": "TESTER", "patient_first": "MARY"}
+    letter = {"claim_numbers": [], "member_ids": [printed], "service_dates": [DAY], "patient_last": "TESTER", "patient_first": "MARY"}
     got = fax.match_inbound(s.conn, letter, caller="8005550131")
     assert got["tied"] == [fid] and got["how"] == "member_and_date", got
     got = fax.match_inbound(s.conn, dict(letter, member_ids=["W1234"]), caller="8005550131")
