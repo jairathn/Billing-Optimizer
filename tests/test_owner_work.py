@@ -1,0 +1,372 @@
+"""
+The owner's work (CRITIQUE_biller change 19, widened on 1 Dec 2026). A contract question (a payer's routine lower rate, a fee
+schedule loaded late, a commercial or Medicare Advantage rate below Medicare, a clinician paid at a level of their own, a
+charge below what the payer allows, a routine multiple-procedure cut, denials EMA posts as contractual) and a payment
+vendor's fees are the owner's to settle once with the payer or the vendor: no biller can appeal them claim by claim. On
+the practice's real data they were 54% of Work now's dollars and 24 of the 25 rows a biller saw first.
+
+One definition (detect.OWNER_WORK_SIGNALS) decides it everywhere:
+  - every list a biller works lists the owner's work after the billers' items, whatever the order, counted and findable;
+  - every total of money a biller can recover or of money at risk leaves it out, and the owner's open questions are said
+    once, on a line of their own ("Contract questions for the owner: N, $X"), never added into the billers' money.
+Both hosts (the server's store, the serverless host's dashboard copy) and both store kinds (the server's file store, the
+compact in-memory image the serverless cycle builds) give the same figures.
+
+Every row is invented: the EMA pages' world (tests/test_ema_pages2.build: two Blue Cross denials in Work now, a payment
+EMA never posted, a credit) with the owner's work and a few more claims written into its findings.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sqlite3
+
+import pytest
+
+from remitwatch import detect, ema_checks as ec, ema_reports as er, runtime
+from remitwatch.store import Store
+from tests import ema_fixtures as F
+from tests import test_ema_pages2 as P2
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(os.path.dirname(HERE), "remitwatch")
+BCBS = P2.BCBS
+iso = P2.iso
+
+# the owner's work planted in the world: signal, category, cents, state, status, last day (days from today), extra columns
+OWNER = {
+    "o_gap":   ("CONTRACT_RATE_GAP", "contract", 5_000_000, "work_now", "open", None, {"actionable": "renegotiate"}),
+    "o_rate":  ("SECOND_RATE", "underpayment", 300_000, "work_now", "open", -5, {"actionable": "review"}),
+    "o_fee":   ("FEE_SKIM", "fees", 40_000, "work_now", "open", None, {"actionable": "opt_out"}),
+    "o_ma":    ("MA_BELOW_MEDICARE", "contract", 200_000, "waiting", "appealed", None, {"actionable": "review", "follow_up_on": 30}),
+    "o_lost":  ("FEE_SKIM", "fees", 70_000, "expired", "open", 10, {"actionable": "opt_out"}),
+}
+# a biller's claims planted beside them: an underpayment on the Contracts page, a denial due within 14 days, and a loss
+BILLER = {
+    "b_under": ("UNDERPAID_VS_OWN_RATE", "underpayment", 1_500, "work_now", "open", -10, {"actionable": "appeal"}),
+    "b_due":   ("DENIED_MEDICAL_NECESSITY", "denial", 120_000, "work_now", "open", -15, {"actionable": "appeal"}),
+    "b_lost":  ("DENIED_OTHER", "denial", 5_500, "expired", "open", 12, {"actionable": "review"}),
+}
+OWNER_OPEN = ("o_gap", "o_rate", "o_fee", "o_ma")                 # the owner's open questions: Work now and Waiting
+OWNER_TODO = ("o_gap", "o_rate", "o_fee")                         # of them, in Work now (no follow-up due on o_ma)
+OWNER_OPEN_CENTS = sum(OWNER[k][2] for k in OWNER_OPEN)
+# the world's own claims in Work now (tests/test_ema_pages2.build) and the ones planted beside them
+WORLD_TODO = {"DENIED_AUTH": 9000, "DENIED_MISSING_INFO": 12000}
+BILLER_TODO_CENTS = sum(WORLD_TODO.values()) + BILLER["b_under"][2] + BILLER["b_due"][2]
+WORKLIST = "denial,bundling,downcoding,underpayment,owner"
+CONTRACTS = "underpayment,owner"
+SORTS = ("value", "shortfall", "deadline", "payer_money", "payer", "date", "paid")
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
+    for k in ("VERCEL", "VERCEL_ENV", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES",
+              "REMITWATCH_EMA_LEDGER", "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES", "REMITWATCH_STATE_DIR",
+              "DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN", "CRON_SECRET"):
+        monkeypatch.delenv(k, raising=False)
+    ec._LAST_POST.clear()
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    """The EMA pages' world, built once (its readers, ledger and Detector run take a while); each test works on a copy."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+        mp.setenv("REMITWATCH_MODE", "server")
+        mp.setenv("REMITWATCH_EMA_STRICT", "1")
+        for k in ("REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_LEDGER", "REMITWATCH_EMA_CLOSES"):
+            mp.delenv(k, raising=False)
+        ec._LAST_POST.clear()
+        return P2.build(str(tmp_path_factory.mktemp("owner_world")))
+
+
+def _fid(key: str) -> str:
+    """A finding id of the store's shape (24 hex characters), one per planted item."""
+    return (key.encode().hex() + "0" * 24)[:24]
+
+
+def plant(db: str) -> str:
+    """The owner's work and the billers' claims above, written into the world's findings as the run stores items."""
+    conn = sqlite3.connect(db)
+    try:
+        run = conn.execute("SELECT MAX(started_at) FROM detection_runs").fetchone()[0]
+        for key, (sig, cat, cents, ws, st, days, extra) in {**OWNER, **BILLER}.items():
+            due = None if days is None else iso(days)           # iso(n): n days ago (a negative n is ahead)
+            ev = None
+            if sig == "SECOND_RATE":
+                # a routine lower rate on three claims, each with its own window (detect._emit_pattern's evidence)
+                ev = json.dumps({"deadlines": [[due, 3, cents]], "usual_cents": 12000, "lines": 3})
+            fu = iso(-extra["follow_up_on"]) if "follow_up_on" in extra else None
+            conn.execute(
+                """INSERT INTO findings (finding_id, signal, category, severity, actionable, title, payer_name, payer_group, payer_kind,
+                                         year, month, expected_cents, shortfall_cents, expected_value_cents, evidence, appeal_deadline,
+                                         status, first_seen, last_seen, stale, source, work_state, follow_up_on, state_basis,
+                                         appeal_block, state_rule)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'835',?,?,?,?,?)""",
+                (_fid(key), sig, cat, "medium", extra["actionable"], f"Invented {sig.lower().replace('_', ' ')}", BCBS, BCBS,
+                 "commercial", iso(40)[:4], iso(40)[:7], cents, cents, cents, ev, due, st, run, run, ws, fu, "invented",
+                 "owner" if key.startswith("o_") else None, "invented"))
+        conn.commit()
+    finally:
+        conn.close()
+    return db
+
+
+@pytest.fixture
+def owned(world, tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    for f in ("store.sqlite", "ema_ledger.sqlite"):
+        src = os.path.join(os.path.dirname(world), f)
+        if os.path.exists(src):
+            shutil.copyfile(src, d / f)
+    return plant(str(d / "store.sqlite"))
+
+
+def hosts(monkeypatch, db, tmp_path):
+    """The API on this store as the server serves it, then as the serverless host serves its dashboard copy."""
+    yield "server", P2._site(monkeypatch, db)
+    (tmp_path / "vercel").mkdir(exist_ok=True)
+    yield "serverless", P2._site(monkeypatch, db, serverless=True, tmp=tmp_path / "vercel")
+
+
+def items(c, **params):
+    base = {"category": WORKLIST, "live": 1, "state": "todo", "status": "all", "limit": 500}
+    return c.get("/api/findings", params=dict(base, **params)).json()
+
+
+def owner_ids(keys) -> set:
+    return {_fid(k) for k in keys}
+
+
+# --------------------------------------------------------------------------------------------------- the one definition
+def test_the_owners_work_is_one_list_that_holds_every_contract_question_and_the_vendors_fees():
+    """One constant says what the owner's work is: the two rate patterns as before, every signal the rules emit in the
+    'contract' category (found in the code itself, so a contract signal added later cannot be left out), and the payment
+    vendor's fees (FEE_SKIM: the owner's decision about a vendor, not a claim to appeal). A claim a biller works is never
+    in it. The pages keep no list of their own: each row says whether it is the owner's (owner_work)."""
+    own = set(detect.OWNER_WORK_SIGNALS)
+    emitted = set()
+    for name in ("detect.py", "ema_checks.py"):
+        src = open(os.path.join(SRC, name), encoding="utf-8").read()
+        emitted |= set(re.findall(r'_emit\(\s*"([A-Z0-9_]+)",\s*"contract"', src))
+        emitted |= set(re.findall(r'"([A-Z0-9_]+)",\s*"contract",\s*"(?:high|medium|low)', src))
+    assert {"CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE", "MPPR_POLICY", "CHARGE_BELOW_RATE", "PROVIDER_RATE_GAP",
+            "EMA_DENIAL_AS_CONTRACTUAL"} <= emitted, emitted               # the scan finds what it looks for
+    assert emitted <= own, emitted - own
+    readme = open(os.path.join(os.path.dirname(SRC), "README.md"), encoding="utf-8").read()
+    table = set(re.findall(r"^\| contract \| ([A-Z0-9_]+) \|", readme, re.M))
+    assert table and table <= own, table - own
+    assert set(detect.PATTERN_SIGNALS) <= own and "FEE_SKIM" in own
+    for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", "TAKEBACK", "REMIT_NOT_POSTED", "CREDIT_BALANCE", "DENIED_AUTH",
+                "CLAIM_DENIED_UNPAID", "NO_ANSWER", "SECONDARY_NOT_BILLED", "DENIED_CONTRACT_RATE"):
+        assert sig not in own, sig
+    assert detect.OWNER_WORK_SQL == "(" + ",".join(f"'{s}'" for s in detect.OWNER_WORK_SIGNALS) + ")"
+    desk = open(os.path.join(SRC, "static", "desk.js"), encoding="utf-8").read()
+    assert "OWNER_SIGNALS" not in desk and "r.owner_work" in desk
+
+
+# --------------------------------------------------------------------------------------------- the lists a biller works
+def test_the_worklist_lists_the_owners_work_after_every_claim_in_every_order_on_both_hosts(owned, tmp_path, monkeypatch):
+    """A contract question worth more than every claim, a routine lower rate due in 5 days and a payment vendor's fees come
+    after every claim a biller works, whatever the order, under "For the owner": the list counts them apart (owner_work)
+    from the billers' items (work), which add up to the list, and each row says which it is. One payer in one sitting
+    ranks the payers by the billers' money only, and its groups count the billers' items. The Contracts page lists its
+    claims first and the owner's work after them. The same on both hosts."""
+    for host, c in hosts(monkeypatch, owned, tmp_path):
+        for sort in SORTS:
+            got = items(c, sort=sort, owner_last=1)
+            sigs = [(r["finding_id"], r["signal"], r["owner_work"]) for r in got["items"]]
+            flags = [o for _f, _s, o in sigs]
+            assert flags == sorted(flags), (host, sort, sigs)                  # every claim first, then the owner's work
+            assert {f for f, s, o in sigs if o} == owner_ids(OWNER_TODO), (host, sort, sigs)
+            assert all(o == (s in detect.OWNER_WORK_SIGNALS) for _f, s, o in sigs), (host, sort)
+            assert got["owner_work"] == {"n": 3, "cents": sum(OWNER[k][2] for k in OWNER_TODO)}, (host, sort, got["owner_work"])
+            assert got["work"] == {"n": 4, "cents": BILLER_TODO_CENTS}, (host, sort, got["work"])
+            assert (got["total"], got["shortfall_cents"]) == (got["work"]["n"] + got["owner_work"]["n"],
+                                                             got["work"]["cents"] + got["owner_work"]["cents"])
+            if sort == "payer_money":
+                assert sum(g["n"] for g in got["groups"]) == got["work"]["n"], (host, got["groups"])
+                assert sum(g["cents"] for g in got["groups"]) == got["work"]["cents"], (host, got["groups"])
+        # the owner's open questions on their own: findable in one click (owner=only), Work now and Waiting both
+        mine = items(c, state="work_now,waiting", owner="only", sort="value", owner_last=1)
+        assert {r["finding_id"] for r in mine["items"]} == owner_ids(OWNER_OPEN), host
+        assert mine["owner_work"] == {"n": 4, "cents": OWNER_OPEN_CENTS} and mine["work"] == {"n": 0, "cents": 0}, host
+        # the Contracts page: its claim, then the owner's work (whatever its category), never ranked among the claims
+        con = items(c, category=CONTRACTS, sort="value", owner_last=1)
+        assert [r["signal"] for r in con["items"]][0] == "UNDERPAID_VS_OWN_RATE", host
+        assert {r["finding_id"] for r in con["items"] if r["owner_work"]} == owner_ids(OWNER_TODO), host
+        assert con["work"] == {"n": 1, "cents": 1500}, host
+
+
+def test_the_work_pages_count_the_billers_items_and_say_the_owners_once(owned, tmp_path, monkeypatch):
+    """The Work pages' counts (Work now, Closes in 7 days, Waiting, the kinds of work) are the billers' items only: the
+    count line of the list each opens. The owner's open questions are one count of their own beside them, the list it opens
+    holds exactly those, and Today's strip and the brief give the same line. Today's plan, its 7-day step and the red
+    numbers on the tabs leave out the routine lower rate due in 5 days. The same on both hosts."""
+    for host, c in hosts(monkeypatch, owned, tmp_path):
+        d = c.get("/api/desk", params={"category": WORKLIST, "status": "all", "state": "todo", "tileset": "state"}).json()
+        t = d["tiles"]
+        assert (t["todo"]["n"], t["todo"]["cents"]) == (4, BILLER_TODO_CENTS), (host, t["todo"])
+        assert (t["waiting"]["n"], t["waiting"]["cents"]) == (0, 0), (host, t["waiting"])          # o_ma waits: the owner's
+        assert (t["owner"]["n"], t["owner"]["cents"]) == (4, OWNER_OPEN_CENTS), (host, t["owner"])
+        assert (d["scope"]["n"], d["scope"]["cents"]) == (4, BILLER_TODO_CENTS), (host, d["scope"])
+        assert not any(k["key"] == "rate" and k["cents"] >= 300_000 for k in d["scope"]["kinds"]), (host, d["scope"]["kinds"])
+        # the list each count opens: the billers' part of its count line, and the owner's line's own list
+        assert items(c, owner_last=1)["work"] == {"n": t["todo"]["n"], "cents": t["todo"]["cents"]}, host
+        mine = items(c, state="work_now,waiting", owner="only")
+        assert (mine["total"], mine["shortfall_cents"]) == (t["owner"]["n"], t["owner"]["cents"]), host
+        # Today: the strip's Work now, its owner's line, the plan and the badges
+        td = c.get("/api/ema/today").json()
+        assert (td["states"]["todo"]["n"], td["states"]["todo"]["cents"]) == (4, BILLER_TODO_CENTS), (host, td["states"]["todo"])
+        assert (td["states"]["waiting"]["n"], td["states"]["waiting"]["cents"]) == (0, 0), host
+        assert (td["owner"]["n"], td["owner"]["cents"]) == (4, OWNER_OPEN_CENTS), (host, td.get("owner"))
+        assert td["owner"]["label"] == "Contract questions for the owner", host
+        b = c.get("/api/brief").json()
+        assert (b["owner_work"]["n"], b["owner_work"]["cents"]) == (4, OWNER_OPEN_CENTS), (host, b.get("owner_work"))
+        total = b["work"]["total"]
+        assert total["due7_cents"] == 0 and total["due30_cents"] == 1_500 + 120_000, (host, total)
+        assert total["cents"] == BILLER_TODO_CENTS, (host, total)
+        assert "rate" not in {k["key"] for k in b["work"]["types"] if k.get("due7_n")}, host
+        assert (b["badges"]["underpayment"]["n"], b["badges"]["underpayment"]["cents"]) == (0, 0), (host, b["badges"])
+        assert b["batches"] and all(x["cents"] < 300_000 for x in b["batches"]), (host, b["batches"])
+
+
+# ------------------------------------------------------------------------------------------------- the weekly email
+def _stores(db: str):
+    """The server's file store, then the compact in-memory image the serverless cycle opens (cloud.load_raw) of the same
+    data: the image a serverless store saves is never in WAL mode, so the file is set back to a rollback journal first."""
+    yield "file", Store(db)
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=DELETE")
+    conn.close()
+    with open(db, "rb") as fh:
+        image = fh.read()
+    yield "compact", Store.from_bytes(image)
+
+
+def test_the_weekly_email_leaves_the_owners_work_out_of_the_billers_money_and_says_it_once(owned):
+    """The weekly email (both hosts send it from their own store): its items by status, what is due in 45 days, what is
+    still appealable by payer and the scoreboard's lost to deadlines are the billers' money; the owner's open questions and
+    what their windows took are one line of their own, never added into it."""
+    from remitwatch.report import build_report
+    for kind, store in _stores(owned):
+        try:
+            text = build_report(store)
+        finally:
+            store.close()
+        lines = text.splitlines()
+        todo = [x for x in lines if x.startswith("| To do |")]
+        assert todo == ["| To do | 5 | $1,480 |"], (kind, todo)          # two world denials, b_under, b_due, b_lost
+        sent = [x for x in lines if x.startswith("| Sent |")]
+        assert sent == [], (kind, sent)                                   # o_ma waits on the payer: the owner's, not here
+        assert "2 items are due; open Work in RemitWatch for the list." in lines, (kind, [x for x in lines if "due" in x])
+        by_payer = [x for x in lines if x.startswith(f"| {BCBS} |")]
+        assert by_payer == [f"| {BCBS} | 4 | $1,425 |"], (kind, by_payer)
+        owner = [x for x in lines if "Contract questions for the owner" in x]
+        assert len(owner) == 1 and owner[0].startswith("Contract questions for the owner: 4, $55,400"), (kind, owner)
+        assert "$700 of their money passed its filing window" in owner[0], (kind, owner)
+        lost = [x for x in lines if "lost to deadlines" in x]
+        assert lost == ["- Since Jan 1, 2026, lost to deadlines: $55.00 on 1 item."], (kind, lost)
+
+
+# ------------------------------------------------------------------------------------------------ Results and the scoreboard
+def test_results_and_the_scoreboard_leave_the_owners_work_out_and_give_it_one_line(owned):
+    """Results' counts by state, at risk in the next 14 days and lost to deadlines are the billers' money: the routine
+    lower rate due in 5 days is not at risk there, the vendor's fees whose window closed are not lost there. The owner's
+    open questions (Work now and Waiting) and what their windows took are one line of their own. A closed state (done,
+    accepted, expired) keeps every item, so each item is in exactly one figure. Both store kinds."""
+    from remitwatch import results
+    today = runtime.practice_today()
+    for kind, store in _stores(owned):
+        try:
+            results.refresh(store.conn, today=today)             # the run's figures, as the daily run works them out
+            live = results.live_figures(store.conn, today)
+            sb = results.scoreboard(store.conn, today)
+            lines = results.email_lines(store.conn, today)
+        finally:
+            store.close()
+        st = live["states"]
+        # Work now: the two world denials, b_under, b_due and the payment EMA never posted (fees, a biller's to post)
+        assert (st["work_now"]["n"], st["work_now"]["cents"]) == (5, BILLER_TODO_CENTS + 8500), (kind, st["work_now"])
+        assert (st["waiting"]["n"], st["waiting"]["cents"]) == (0, 0), (kind, st["waiting"])
+        assert (st["expired"]["n"], st["expired"]["cents"]) == (2, 70_000 + 5_500), (kind, st["expired"])
+        assert live["owner_work"] == {"n": 4, "cents": OWNER_OPEN_CENTS}, (kind, live.get("owner_work"))
+        assert (live["at_risk"]["n"], live["at_risk"]["cents"]) == (1, 1_500), (kind, live["at_risk"])
+        assert (sb["at_risk_cents"], sb["counts"]["at_risk"]) == (1_500, 1), kind
+        assert (sb["lost_cents"], sb["counts"]["lost"]) == (5_500, 1), (kind, sb["lost_cents"])
+        ow = sb["owner_work"]
+        assert (ow["n"], ow["cents"], ow["lost_cents"], ow["lost_n"]) == (4, OWNER_OPEN_CENTS, 70_000, 1), (kind, ow)
+        assert ow["label"] == "Contract questions for the owner", kind
+        # the email's own lines (results.email_lines): the billers' at risk, and the owner's line once
+        assert "At risk in the next 14 days: $15.00 on 1 item." in lines, (kind, lines)
+        assert sum("Contract questions for the owner" in x for x in lines) == 1, (kind, lines)
+
+
+# ------------------------------------------------------------------------------------------------------ the alert
+def test_the_deadline_alert_counts_the_billers_money_and_names_the_owners_apart(owned):
+    """The alert of money reaching its filing deadline within 30 days counts the billers' items; the routine lower rate's
+    claims closing then are named apart, once, never added into its dollars."""
+    from remitwatch.alerts import run_alerts
+    today = runtime.practice_today()
+    conn = sqlite3.connect(owned)
+    conn.row_factory = sqlite3.Row
+    try:
+        run_alerts(conn, today=today)
+        got = [dict(r) for r in conn.execute("SELECT title, detail, cents_recent FROM alerts WHERE kind='DEADLINE'")]
+    finally:
+        conn.close()
+    assert len(got) == 1, got
+    a = got[0]
+    detail = json.loads(a["detail"])
+    assert (detail["count"], detail["cents"]) == (2, 1_500 + 120_000), detail
+    assert detail["owner_work"] == {"n": 1, "cents": 300_000}, detail
+    assert a["title"].startswith("2 open findings worth $1,215 reach their filing deadline by"), a["title"]
+    assert a["title"].count("Contract questions for the owner") == 1 and "$3,000" in a["title"], a["title"]
+
+
+# ------------------------------------------------------------------------------------------------------------ the pages
+def test_the_pages_draw_the_owners_work_after_the_claims_under_its_own_line(owned, tmp_path, monkeypatch):
+    """What a person sees, drawn by the pages themselves from the server's answers (tests/owner_work_page.js): the
+    Worklist asks for the owner's work last and lists every claim before it, under one "For the owner" line, each of its
+    rows marked as the owner's; the counts at the top are the billers' items, the owner's open questions one segment of
+    their own; Today says the owner's line once, outside Work now, and its link opens the owner's own list."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    c = P2._site(monkeypatch, owned)
+    params = {"category": WORKLIST, "live": 1, "status": "all", "state": "todo", "sort": "value", "limit": 20, "offset": 0, "owner_last": 1}
+    answers = {
+        "/api/brief": c.get("/api/brief").json(),
+        "/api/desk": c.get("/api/desk", params={"category": WORKLIST, "status": "all", "state": "todo", "tileset": "state"}).json(),
+        "/api/findings": c.get("/api/findings", params=params).json(),
+        "/api/payers": c.get("/api/payers").json(),
+        "/api/meta": c.get("/api/meta").json(),
+        "/api/ema/today": c.get("/api/ema/today").json(),
+        "/api/ema/blind": c.get("/api/ema/blind").json(),
+        "/api/hide": {"rules": []},
+    }
+    src = tmp_path / "answers.json"
+    src.write_text(json.dumps(answers), encoding="utf-8")
+    import subprocess
+    res = subprocess.run(["node", os.path.join(HERE, "owner_work_page.js"), os.path.join(SRC, "static"), str(src)],
+                         capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stderr[-3000:]
+    out = json.loads(res.stdout)
+    assert "owner_last=1" in out["list_call"] and "owner" in out["list_call"].split("category=")[1].split("&")[0], out["list_call"]
+    flags = [r["owner"] for r in out["rows"]]
+    assert flags == sorted(flags) and sum(flags) == 3 and len(flags) == 7, out["rows"]           # every claim first
+    assert {r["id"] for r in out["rows"] if r["owner"]} == owner_ids(OWNER_TODO), out["rows"]
+    assert out["owner_badges"] == 3, out
+    assert len(out["groups"]) == 1 and out["groups"][0].startswith("For the owner: 3 contract questions · $53,400 in this list."), out["groups"]
+    assert out["owner_seg"] and out["owner_seg"].startswith("For the owner 4"), out["owner_seg"]
+    work_now = [x for x in out["segs"] if x.startswith("Work now")]
+    assert work_now and work_now[0].startswith("Work now 4") and "$1,425" in work_now[0], out["segs"]
+    assert len(out["today_owner"]) == 1 and out["today_owner"][0].startswith("Contract questions for the owner: 4, $55,400."), out["today_owner"]
+    assert out["today_text"].count("Contract questions for the owner") == 1, out["today_text"]
+    goes = out["today_owner_goes"]
+    assert goes and goes["owner"] == "only" and goes["state"] == "work_now,waiting", goes
