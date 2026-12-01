@@ -1,0 +1,510 @@
+"""
+"Already worked or paid?" (remitwatch.mistakes): a biller's one click that an item on a list was already worked or paid
+(the owner, 1 Dec 2026). It takes the item off everyone's list at once as that person's decision, through the status
+machinery every person's decision goes through, on both hosts (a server's store; Vercel's journal, its dashboard copy and
+the store image the next run folds the journal into); no later run overwrites it; "Put it back on the list" undoes it; it
+is counted apart as "Listed by mistake" (never recovered, written off, lost or given up), by reason, week by week and by
+pattern with the similar items still on Work now and the worklist filter that lists exactly them; a still-listed similar
+item carries a hint; and the spot checks' "already worked" and "already paid" answers count too.
+
+Every patient, claim, check, payer, person and amount here is invented. The world: thirty paid visits for a rate, three
+denials alike (Anthem / BCBS, 99213, CO-197) and four that differ in one part each (the code, the CARC group, the reason,
+the payer). The 835s are written straight into the store's tables (tests/test_ema_pages._remit); the Detector runs as
+the cycle runs it, on a fixed day.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import shutil
+import sqlite3
+from urllib.parse import quote
+
+import pytest
+
+from remitwatch import actions, cloud, mistakes, results
+from remitwatch import ema_ledger as el
+from remitwatch.detect import Detector, ensure_schema
+from remitwatch.state import LocalState
+from remitwatch.store import Store
+from tests import ema_fixtures as F
+from tests.test_ema_pages import XHR, _remit, _site
+
+TODAY = "2026-05-03"
+S = "2026-03-02"
+CATS = "denial,bundling,downcoding,underpayment"
+STAFF, OTHER = "Quorvalda Tisbenwick", "Inés Zoë-Müller"        # invented billers
+ALIKE = (11, 12, 13)            # Anthem / BCBS, 99213, CO-197: one pattern
+DIFFER = {21: "code", 31: "carc group", 41: "signal", 51: "payer"}
+
+
+def as_person(name: str) -> dict:
+    return dict(XHR, **{"X-RemitWatch-Person": quote(name)})
+
+
+def build_world(path: str) -> None:
+    store = Store(path)
+    try:
+        for i in range(100, 130):          # the payer's own rate for each code
+            _remit(store, trace=F.check_no(i), paid_on="2026-03-20",
+                   claims=[{"pcn": F.claim_id(i), "lines": [(S, "99213", 150, 80, [("CO", "45", 70)]), (S, "99214", 200, 120, [("CO", "45", 80)])]}])
+        for i in ALIKE:
+            _remit(store, trace=F.check_no(i), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(i), "lines": [(S, "99213", 150, 0, [("CO", "197", 150)])]}])
+        _remit(store, trace=F.check_no(21), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(21), "lines": [(S, "99214", 200, 0, [("CO", "197", 200)])]}])
+        _remit(store, trace=F.check_no(31), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(31), "lines": [(S, "99213", 150, 0, [("OA", "197", 150)])]}])
+        _remit(store, trace=F.check_no(41), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(41), "lines": [(S, "99213", 150, 0, [("CO", "16", 150)])]}])
+        _remit(store, trace=F.check_no(51), paid_on="2026-03-28", payer="TESTCARE HEALTH",
+               claims=[{"pcn": F.claim_id(51), "lines": [(S, "99213", 150, 0, [("CO", "197", 150)])]}])
+        store.conn.execute("UPDATE lines SET allowed_cents=paid_cents WHERE paid_cents > 0")
+        store.conn.commit()
+        det = Detector(store, run_id="m1", today=TODAY)
+        det.run()
+        # the run happened a minute ago: a status set in a test is later than the run's start, as it always is on a site
+        c, ago = store.conn, (dt.datetime.fromisoformat(det.now) - dt.timedelta(minutes=1)).isoformat(timespec="seconds")
+        for col in ("status_changed_at", "last_seen"):
+            c.execute(f"UPDATE findings SET {col}=? WHERE {col}=?", (ago, det.now))
+        c.execute("UPDATE detection_runs SET started_at=? WHERE started_at=?", (ago, det.now))
+        c.commit()
+    finally:
+        store.close()
+    el.Ledger.open(os.path.join(os.path.dirname(path), "ema_ledger.sqlite")).close()
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    old = {k: os.environ.get(k) for k in ("REMITWATCH_MODE", "REMITWATCH_EMA_STRICT")}
+    os.environ["REMITWATCH_MODE"] = "server"
+    os.environ["REMITWATCH_EMA_STRICT"] = "1"
+    try:
+        d = tmp_path_factory.mktemp("mistakes")
+        path = str(d / "store.sqlite")
+        build_world(path)
+        yield path
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+@pytest.fixture(params=["server", "serverless"])
+def site(request, world, tmp_path, monkeypatch):
+    return _site(world, tmp_path, monkeypatch, request.param)
+
+
+@pytest.fixture()
+def server(world, tmp_path, monkeypatch):
+    return _site(world, tmp_path, monkeypatch, "server")
+
+
+def _items(site, **params) -> list[dict]:
+    p = {"status": "all", "limit": 2000}
+    p.update(params)
+    r = site.c.get("/api/findings", params=p)
+    assert r.status_code == 200, r.text
+    return r.json()["items"]
+
+
+def _todo(site) -> set[str]:
+    return {i["finding_id"] for i in _items(site, category=CATS, live=1, state="todo")}
+
+
+def ids_of(site) -> dict:
+    """The world's items by what they are: 'alike' (three), and one for each way of differing."""
+    conn = sqlite3.connect(site.db)
+    try:
+        out: dict = {"alike": []}
+        for fid, pcn in conn.execute("SELECT finding_id, patient_control_number FROM findings ORDER BY patient_control_number"):
+            n = next((k for k in list(ALIKE) + list(DIFFER) if pcn == F.claim_id(k)), None)
+            if n in ALIKE:
+                out["alike"].append(fid)
+            elif n in DIFFER:
+                out[DIFFER[n]] = fid
+        assert len(out["alike"]) == 3 and set(DIFFER.values()) <= set(out), out
+        return out
+    finally:
+        conn.close()
+
+
+def _report(site, fid, reason, who=STAFF, **body):
+    return site.c.post(f"/api/findings/{fid}/report", json=dict(body, reason=reason), headers=as_person(who))
+
+
+def _journal(site) -> list[dict]:
+    return [a for _n, a in cloud.read_actions(LocalState(str(site.tmp / "state")))]
+
+
+def _copy_or_store(site) -> sqlite3.Connection:
+    """The copy the site reads: the server's store, or Vercel's dashboard copy as this instance holds it."""
+    if site.mode == "server":
+        return sqlite3.connect(site.db)
+    conn = cloud.SERVING_COPY.connection()
+    conn.row_factory = None
+    return conn
+
+
+# ======================================================================================== each choice, on both hosts
+@pytest.mark.parametrize("reason", list(mistakes.REASONS))
+def test_each_choice_takes_the_item_off_work_now_at_once_as_a_persons_decision(site, reason):
+    ids = ids_of(site)
+    fid = ids["alike"][0]
+    assert fid in _todo(site)
+    note = "Called the payer: reprocessing" if reason != "other" else "Billed twice under two claim numbers"
+    r = _report(site, fid, reason, note=note, seen_status="open")
+    assert r.status_code == 200, r.text
+    # off Work now, its tile and its count, at once, for everyone
+    assert fid not in _todo(site)
+    want = "waiting" if reason == mistakes.WAITING else "done"
+    row = next(i for i in _items(site, category=CATS, live=1, state=want) if i["finding_id"] == fid)
+    assert row["work_state"] == want and row["status"] == "resolved"
+    if reason == mistakes.WAITING:
+        assert row["follow_up_on"] == (dt.date.fromisoformat(TODAY) + dt.timedelta(days=30)).isoformat()      # 30 days unless picked
+    assert row["state_basis"].startswith(f"Listed by mistake: {STAFF} said on ")
+    assert "reprocessing" not in row["state_basis"] and "twice" not in row["state_basis"]          # never the note in a basis
+    # the item's panel: the report in force, nothing to report again, and the person's name in its history
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert d["report"]["reason"] == reason and d["report"]["who"] == STAFF and d["report"]["note"] == note and d["reportable"] is False
+    e = next(x for x in d["events"] if x["kind"] == "manual")
+    assert (e["actor"], e["to_status"], e["by"]) == (STAFF, "resolved", STAFF)
+    assert e["note"].startswith(f"Listed by mistake: {mistakes.REASONS[reason]}") and note in e["note"]
+    if reason == "patient":
+        assert "billed to the patient" in e["note"]
+    assert d["finding"]["recovered_cents"] == 0          # nothing recovered: a report is never a Paid with money
+    # the decision log has the person's decision with its reason (the drawer's "Why did this change?")
+    conn = _copy_or_store(site)
+    try:
+        dec = conn.execute("SELECT kind, rule, rule_version, change, evidence FROM item_decisions WHERE finding_id=? AND kind='reported'",
+                           (fid,)).fetchall()
+        assert len(dec) == 1 and dec[0][1] == f"person:report:{reason}" and dec[0][2] == mistakes.VERSION
+        assert note.split()[0] not in dec[0][3] + dec[0][4] and STAFF not in dec[0][4]
+        rep = conn.execute("SELECT reason, who, note, signal, payer_group, procedure_code, carc_group, cents, rule, rule_version, source "
+                           "FROM item_reports WHERE finding_id=?", (fid,)).fetchall()
+        assert rep == [(reason, STAFF, note, "DENIED_AUTH", "Anthem / BCBS", "99213", "CO", 8000, "detect:denied_auth", rep[0][9], "button")]
+        assert rep[0][9]                                   # the version of the run that listed it
+    finally:
+        conn.close()
+    if site.mode == "serverless":
+        # on Vercel the report is a journal entry under the person's name; the next run folds it into the store
+        got = [a for a in _journal(site) if a.get("kind") == "report" and a.get("finding_id") == fid]
+        assert len(got) == 1 and got[0]["actor"] == STAFF and got[0]["reason"] == reason and got[0]["seen"] == "open"
+
+
+def test_something_else_needs_a_note_and_a_bad_choice_day_or_note_is_refused(site):
+    fid = ids_of(site)["alike"][0]
+    refused = [({"reason": "other"}, "short note"), ({"reason": "other", "note": "   "}, "short note"), ({"reason": "already"}, "Pick what happened"),
+               ({}, "Pick what happened"), ({"reason": "paid", "note": 7}, "must be text"),
+               ({"reason": "paid", "note": "x" * (mistakes.NOTE_MAX + 1)}, "at most 5,000"),
+               ({"reason": "worked_waiting", "follow_up_on": TODAY}, "after today"),
+               ({"reason": "worked_waiting", "follow_up_on": "2026-02-30"}, "after today"),
+               ({"reason": "worked_waiting", "follow_up_on": "2027-06-01"}, "within a year"),
+               ({"reason": "paid", "seen_status": "nonsense"}, "could not be read")]
+    for body, words in refused:
+        r = site.c.post(f"/api/findings/{fid}/report", json=body, headers=as_person(STAFF))
+        assert r.status_code == 400 and words in r.json()["detail"], (body, r.text)
+    assert fid in _todo(site)                                      # nothing was changed by a refusal
+    assert site.c.post("/api/findings/nope/report", json={"reason": "paid"}, headers=XHR).status_code == 404
+    assert site.c.post(f"/api/findings/{fid}/report", json={"reason": "paid"}).status_code in (400, 403)   # a page's own request only
+    # an item that is not on a list (done, accepted) is not reported: its page showed no button
+    assert _report(site, fid, "paid").status_code == 200
+    again = _report(site, fid, "paid_right", seen_status="resolved")
+    assert again.status_code == 400 and again.json()["code"] == "not_listed"
+
+
+def test_a_waiting_report_returns_on_its_day_when_no_answer_came(site):
+    """Before any run: the follow-up day the person picked (or 30 days) is the day the item is back on Work now and among the
+    follow-ups due, on both hosts, as the lists read the day (the next run decides it again with the payer's answers)."""
+    fid = ids_of(site)["alike"][1]
+    day = (dt.date.fromisoformat(TODAY) + dt.timedelta(days=12)).isoformat()
+    assert _report(site, fid, "worked_waiting", follow_up_on=day, note="appeal faxed by hand").status_code == 200
+    assert fid not in _todo(site)
+    assert fid in {i["finding_id"] for i in _items(site, category=CATS, live=1, state="waiting")}
+    site.api._day = lambda off: (dt.date.fromisoformat(day) + dt.timedelta(days=off - 1)).isoformat()    # the day before
+    assert fid not in _todo(site)
+    site.api._day = lambda off: (dt.date.fromisoformat(day) + dt.timedelta(days=off)).isoformat()        # its day
+    assert fid in _todo(site)
+    assert fid in {i["finding_id"] for i in _items(site, category=CATS, live=1, state="followup_due")}
+    row = next(i for i in _items(site, category=CATS, live=1, state="todo") if i["finding_id"] == fid)
+    assert row["work_state"] == "work_now" and row["follow_up_on"] == day
+    assert site.c.get(f"/api/findings/{fid}").json()["finding"]["work_state"] == "work_now"
+
+
+def test_put_back_on_the_list_undoes_it_and_is_recorded_too(site):
+    ids = ids_of(site)
+    fid = ids["alike"][0]
+    before = next(i for i in _items(site, category=CATS, live=1, state="todo") if i["finding_id"] == fid)
+    assert _report(site, fid, "paid", note="EMA shows the check").status_code == 200
+    rid = site.c.get(f"/api/findings/{fid}").json()["report"]["report_id"]
+    r = site.c.post(f"/api/findings/{fid}/report/undo", json={"report_id": rid}, headers=as_person(OTHER))
+    assert r.status_code == 200, r.text
+    assert fid in _todo(site)
+    after = next(i for i in _items(site, category=CATS, live=1, state="todo") if i["finding_id"] == fid)
+    assert (after["status"], after["work_state"]) == (before["status"], before["work_state"]) == ("open", "work_now")
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert d["report"] is None and d["reportable"] is True
+    manual = [x for x in d["events"] if x["kind"] == "manual"]
+    assert [m["to_status"] for m in manual] == ["open", "resolved"] and manual[0]["actor"] == OTHER
+    assert manual[0]["note"].startswith("Put back on the list")
+    conn = _copy_or_store(site)
+    try:
+        row = conn.execute("SELECT undone_by, undone_at IS NOT NULL, ended_how FROM item_reports WHERE report_id=?", (rid,)).fetchone()
+        assert row == (OTHER, 1, "undone")
+        kinds = [r[0] for r in conn.execute("SELECT kind FROM item_decisions WHERE finding_id=? ORDER BY id", (fid,))]
+        assert kinds[-2:] == ["reported", "report_undone"]
+    finally:
+        conn.close()
+    # nothing left to put back: said, nothing changed
+    again = site.c.post(f"/api/findings/{fid}/report/undo", json={}, headers=XHR)
+    assert again.status_code == 409 and "Nothing to put back" in again.json()["detail"]
+    # and it can be reported again; counted once
+    assert _report(site, fid, "worked_done").status_code == 200
+    conn = _copy_or_store(site)
+    try:
+        counted = mistakes.counted(conn)
+    finally:
+        conn.close()
+    assert [(c["finding_id"], c["reason"]) for c in counted] == [(fid, "worked_done")]
+
+
+def test_two_people_reporting_at_once_the_later_wins_and_both_are_recorded(site):
+    fid = ids_of(site)["alike"][0]
+    assert _report(site, fid, "paid", who=STAFF, seen_status="open").status_code == 200
+    # the second person's page still showed it open: their report is the later decision, never refused
+    r = _report(site, fid, "worked_done", who=OTHER, seen_status="open", note="appeal in EMA")
+    assert r.status_code == 200, r.text
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert d["report"]["reason"] == "worked_done" and d["report"]["who"] == OTHER
+    assert [(m["actor"], m["to_status"]) for m in d["events"] if m["kind"] == "manual"] == [(OTHER, "resolved"), (STAFF, "resolved")]
+    conn = _copy_or_store(site)
+    try:
+        rows = conn.execute("SELECT who, reason, ended_how FROM item_reports WHERE finding_id=? ORDER BY reported_at, rowid", (fid,)).fetchall()
+        assert rows == [(STAFF, "paid", "changed"), (OTHER, "worked_done", None)]
+        assert [(c["finding_id"], c["reason"]) for c in mistakes.counted(conn)] == [(fid, "worked_done")]       # one item, once
+    finally:
+        conn.close()
+    # put back: the list it came from, never the first report's status
+    assert site.c.post(f"/api/findings/{fid}/report/undo", json={}, headers=XHR).status_code == 200
+    assert fid in _todo(site)
+    conn = _copy_or_store(site)
+    try:
+        assert mistakes.counted(conn) == []
+    finally:
+        conn.close()
+
+
+def test_a_report_racing_a_status_change_the_later_wins_and_both_are_recorded(site):
+    fid = ids_of(site)["alike"][2]
+    # a Started set first, then a report from a page drawn before it: the report is later and wins
+    assert site.c.post(f"/api/findings/{fid}/status", json={"status": "in_progress", "seen_status": "open"}, headers=as_person(OTHER)).status_code == 200
+    assert _report(site, fid, "paid", who=STAFF, seen_status="open").status_code == 200
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert d["finding"]["status"] == "resolved" and d["report"]["reason"] == "paid"
+    assert [(m["actor"], m["to_status"]) for m in d["events"] if m["kind"] == "manual"] == [(STAFF, "resolved"), (OTHER, "in_progress")]
+    # a status set after a report (a page that showed the report: it is the later decision) wins too; the report stays on
+    # record, ended, and still counts as the person's word when they made it
+    assert site.c.post(f"/api/findings/{fid}/status", json={"status": "in_progress", "seen_status": "resolved"}, headers=as_person(OTHER)).status_code == 200
+    d = site.c.get(f"/api/findings/{fid}").json()
+    assert d["finding"]["status"] == "in_progress" and d["report"] is None
+    assert fid in _todo(site)
+    conn = _copy_or_store(site)
+    try:
+        assert conn.execute("SELECT ended_how FROM item_reports WHERE finding_id=?", (fid,)).fetchall() == [("changed",)]
+    finally:
+        conn.close()
+
+
+def test_journal_entries_folded_in_their_order_the_later_wins_and_both_are_recorded(world, tmp_path):
+    """On Vercel two instances can each journal a decision on the same item before either has seen the other's: the run
+    folds them in the order they were made, the later wins, both are in the item's history (cloud.apply_actions)."""
+    db = str(tmp_path / "s.sqlite")
+    shutil.copy(world, db)
+    conn = sqlite3.connect(db)
+    try:
+        fid = conn.execute("SELECT finding_id FROM findings WHERE patient_control_number=?", (F.claim_id(11),)).fetchone()[0]
+        t1, t2, t3 = "2026-05-03T15:00:00+00:00", "2026-05-03T15:00:05+00:00", "2026-05-03T15:00:09+00:00"
+        entries = [("a1", {"kind": "report", "finding_id": fid, "reason": "paid", "actor": STAFF, "at": t1, "seen": "open", "entry": "e1"}),
+                   ("a2", {"kind": "status", "finding_id": fid, "status": "appealed", "notes": "appeal faxed", "actor": OTHER, "at": t2,
+                           "seen": "open", "entry": "e2"}),
+                   ("a3", {"kind": "report", "finding_id": fid, "reason": "not_owed", "actor": OTHER, "at": t3, "seen": "appealed", "entry": "e3"})]
+        done, left, wrote = cloud.apply_actions(conn, entries)
+        conn.row_factory = None                 # (actions.apply_status sets Row on the connection it is given)
+        assert done == ["a1", "a2", "a3"] and not left and wrote
+        st = conn.execute("SELECT status FROM findings WHERE finding_id=?", (fid,)).fetchone()[0]
+        assert st == "resolved"
+        rows = conn.execute("SELECT report_id, reason, ended_how FROM item_reports WHERE finding_id=? ORDER BY reported_at", (fid,)).fetchall()
+        assert rows == [("e1", "paid", "changed"), ("e3", "not_owed", None)]
+        hist = conn.execute("SELECT to_status, actor FROM finding_events WHERE finding_id=? AND kind='manual' ORDER BY id", (fid,)).fetchall()
+        assert hist == [("resolved", STAFF), ("appealed", OTHER), ("resolved", OTHER)]
+        # read again (a journal entry applied twice): nothing changes
+        cloud.apply_actions(conn, entries)
+        conn.row_factory = None
+        assert conn.execute("SELECT COUNT(*) FROM item_reports").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM finding_events WHERE finding_id=? AND kind='manual'", (fid,)).fetchone()[0] == 3
+    finally:
+        conn.close()
+
+
+# ====================================================================== later runs, on both kinds of store (rules only)
+REPORT_AT = "2026-05-03T16:00:00+00:00"
+
+
+def store_of(kind: str, world: str, tmp_path) -> Store:
+    """The world as a server's file store, or as the compact in-memory image a serverless run loads (Store.from_bytes)."""
+    path = str(tmp_path / f"{kind}.sqlite")
+    shutil.copy(world, path)
+    if kind == "file":
+        return Store(path)
+    c = sqlite3.connect(path)
+    c.execute("PRAGMA journal_mode=DELETE")
+    c.close()
+    with open(path, "rb") as fh:
+        store = Store.from_bytes(bytearray(fh.read()))
+    ensure_schema(store.conn)
+    return store
+
+
+def _fid(conn, n: int) -> str:
+    return conn.execute("SELECT finding_id FROM findings WHERE patient_control_number=? AND COALESCE(stale,0)=0 ORDER BY first_seen LIMIT 1",
+                        (F.claim_id(n),)).fetchone()[0]
+
+
+def _row(conn, fid: str) -> dict:
+    cur = conn.execute("SELECT status, work_state, follow_up_on, state_rule, recovered_cents, state_basis FROM findings WHERE finding_id=?", (fid,))
+    return dict(zip([d[0] for d in cur.description], cur.fetchone()))
+
+
+@pytest.fixture(params=["file", "compact"])
+def kind(request):
+    return request.param
+
+
+def test_a_later_run_keeps_the_persons_decision_and_a_waiting_report_returns_with_no_answer(kind, world, tmp_path):
+    store = store_of(kind, world, tmp_path)
+    try:
+        c = store.conn
+        done, wait = _fid(c, 11), _fid(c, 12)
+        assert actions.apply(c, {"kind": "report", "finding_id": done, "reason": "paid", "actor": STAFF, "at": REPORT_AT, "seen": "open"})
+        assert actions.apply(c, {"kind": "report", "finding_id": wait, "reason": "worked_waiting", "follow_up_on": "2026-06-02",
+                                 "actor": OTHER, "at": REPORT_AT, "seen": "open", "note": "corrected claim sent in EMA"})
+        c.commit()
+        Detector(store, run_id="m2", today="2026-05-10").run()
+        c.row_factory = None
+        d, w = _row(c, done), _row(c, wait)
+        assert (d["status"], d["work_state"], d["state_rule"], d["recovered_cents"]) == ("resolved", "done", "person_reported", 0)
+        assert (w["status"], w["work_state"], w["follow_up_on"], w["state_rule"]) == ("resolved", "waiting", "2026-06-02", "person_reported_waiting")
+        assert "corrected claim" not in (w["state_basis"] or "")
+        # the follow-up day comes with no answer from the payer: back on Work now, as a follow-up
+        Detector(store, run_id="m3", today="2026-06-02").run()
+        c.row_factory = None
+        w = _row(c, wait)
+        assert (w["status"], w["work_state"], w["state_rule"], w["follow_up_on"]) == ("resolved", "work_now", "person_reported_follow_up", "2026-06-02")
+        assert w["state_basis"].endswith("no answer from the payer by Jun 2, 2026: follow up")
+        assert _row(c, done)["work_state"] == "done"            # the person's decision stands, run after run
+        # the person's decision is never an automatic change in the decision log, and no run wrote its status
+        assert not c.execute("SELECT 1 FROM finding_events WHERE finding_id IN (?, ?) AND actor='system' AND kind IN ('reopened', 'paid_on_later_remit')",
+                             (done, wait)).fetchone()
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("paid", [0, 80], ids=["denied_again", "paid"])
+def test_a_waiting_report_stays_away_when_a_payer_answer_dated_after_it_comes(kind, world, tmp_path, paid):
+    store = store_of(kind, world, tmp_path)
+    try:
+        c = store.conn
+        wait = _fid(c, 12)
+        assert actions.apply(c, {"kind": "report", "finding_id": wait, "reason": "worked_waiting", "follow_up_on": "2026-06-02",
+                                 "actor": OTHER, "at": REPORT_AT, "seen": "open"})
+        c.commit()
+        # the payer answers the claim again on May 20, after the report: denied again, or paid
+        adj = [("CO", "197", 150)] if not paid else [("CO", "45", 70)]
+        _remit(store, trace=F.check_no(612), paid_on="2026-05-20", claims=[{"pcn": F.claim_id(12), "lines": [(S, "99213", 150, paid, adj)]}])
+        store.conn.execute("UPDATE lines SET allowed_cents=paid_cents WHERE paid_cents > 0 AND allowed_cents IS NULL")
+        store.conn.commit()
+        Detector(store, run_id="m4", today="2026-06-05").run()
+        c.row_factory = None
+        w = _row(c, wait)
+        # past the follow-up day, and it stays off the lists: the payer answered the work
+        assert (w["status"], w["work_state"], w["state_rule"]) == ("resolved", "done", "person_reported_answered"), w
+        assert "the payer answered on May 20, 2026" in w["state_basis"]
+        if not paid:
+            # the new denial is listed as an item of its own: nothing it says is lost
+            new = c.execute("""SELECT work_state FROM findings WHERE patient_control_number=? AND finding_id <> ? AND COALESCE(stale,0)=0
+                               AND payment_date='2026-05-20'""", (F.claim_id(12), wait)).fetchall()
+            assert new and new[0][0] == "work_now"
+    finally:
+        store.close()
+
+
+def test_the_report_follows_the_items_money_to_its_new_id(world, tmp_path):
+    """When new information gives the item's money a new id (detect.carry_to_heirs), the report goes with it: the heir is
+    decided by it in the same run, never listed again as new work."""
+    store = store_of("file", world, tmp_path)
+    try:
+        c = store.conn
+        fid = _fid(c, 13)
+        assert actions.apply(c, {"kind": "report", "finding_id": fid, "reason": "not_owed", "actor": STAFF, "at": REPORT_AT, "seen": "open"})
+        c.execute("INSERT INTO finding_heirs (old_id, new_id, at, run_id) VALUES (?, 'f' || ?, ?, 'x')", (fid, fid[:23], REPORT_AT)) \
+            if c.execute("SELECT 1 FROM sqlite_master WHERE name='finding_heirs'").fetchone() else None
+        from remitwatch.detect import carry_to_heirs
+        c.execute("UPDATE findings SET finding_id='f' || substr(finding_id, 1, 23) WHERE finding_id=?", (fid,))
+        carry_to_heirs(c, [(fid, "f" + fid[:23])], REPORT_AT, "x")
+        c.commit()
+        assert c.execute("SELECT finding_id FROM item_reports").fetchall()[0][0] == "f" + fid[:23]
+    finally:
+        store.close()
+
+
+# ======================================================================================================= the counting
+def test_a_report_is_counted_apart_never_recovered_written_off_lost_or_given_up(world, tmp_path):
+    store = store_of("file", world, tmp_path)
+    try:
+        c = store.conn
+        a1, a2, other_payer = _fid(c, 11), _fid(c, 12), _fid(c, 51)
+        # EMA wrote off the money on two lines nobody decided: given up without a decision, until a person says otherwise
+        c.execute("UPDATE findings SET written_off_cents=shortfall_cents, written_off_on='2026-04-01' WHERE finding_id IN (?, ?)", (a1, a2))
+        c.commit()
+        live = results.live_figures(c, "2026-05-10")
+        assert live["given_up"]["n"] == 2
+        assert actions.apply(c, {"kind": "report", "finding_id": a1, "reason": "paid", "actor": STAFF, "at": REPORT_AT, "seen": "open"})
+        assert actions.apply(c, {"kind": "report", "finding_id": other_payer, "reason": "worked_done", "actor": STAFF, "at": REPORT_AT,
+                                 "seen": "open"})
+        c.commit()
+        live = results.live_figures(c, "2026-05-10")
+        assert live["given_up"]["n"] == 1                         # a report is a person's decision: never given up without one
+        Detector(store, run_id="m5", today="2026-10-01").run()      # past the Testcare item's window: it would have expired
+        c.row_factory = None
+        assert _row(c, other_payer)["work_state"] == "done"        # the person's word stands: never lost to the deadline
+        c.execute("UPDATE findings SET written_off_cents=shortfall_cents, written_off_on='2026-04-01' WHERE finding_id IN (?, ?)", (a1, a2))
+        c.commit()
+        res = results.refresh(c, today="2026-10-01", force=True)
+        assert res["changed"]
+        d = results.dashboard(c)
+        lists = results._meta(c, results.LISTS_KEY, {})["lists"]
+        reported = {a1, other_payer}
+        # not money recovered (nothing came back: $0.00), not let go (a write-off with an owner), not lost, not given up
+        assert d["money"]["a_cents"] == 0 and not reported & {x[0] for x in lists.get("returned:a", [])}
+        assert not reported & {x[0] for x in lists.get("work:let_go", [])}
+        assert not reported & {x[0] for x in lists.get("lost", [])}
+        assert not reported & {x[0] for x in results.list_entries(c, "given_up", "2026-10-01")}
+        yr = results.year_figures(c, "2026-10-01")
+        for wk in yr["weeks"].values():
+            assert not reported & set(wk["lost"]) and not reported & set(wk["given_up"]) and not reported & set(wk["back"])
+        # the open book says why each closed: listed by mistake, never paid
+        assert reported <= {x[0] for x in lists.get("closed:reported", [])}
+        assert not reported & {x[0] for x in lists.get("closed:paid", [])}
+        # counted apart: items and dollars by reason, week by week, each item once
+        fig = mistakes.figures(c, "2026-05-04")
+        assert (fig["n"], fig["cents"]) == (2, 16000)
+        assert {r["reason"]: (r["n"], r["cents"]) for r in fig["by_reason"]} == {"paid": (1, 8000), "worked_done": (1, 8000)}
+        wk = fig["weeks"][0]
+        assert wk["week"] == "2026-05-04" or wk["week"] == results.week_of("2026-05-03")
+        assert (wk["n"], wk["cents"]) == (2, 16000) and set(wk["by_reason"]) == {"paid", "worked_done"}
+        assert sorted(x[0] for x in mistakes.list_entries(c, "mistake:all")) == sorted(reported)
+        assert [x[0] for x in mistakes.list_entries(c, "mistake:reason:paid")] == [a1]
+        assert [x[0] for x in mistakes.list_entries(c, f"mistake:week:{wk['week']}:worked_done")] == [other_payer]
+        # the money accounting is unchanged: the line's money is where the payer and EMA put it
+        assert c.execute("SELECT paid_cents, written_off_cents FROM findings WHERE finding_id=?", (a1,)).fetchone() == (0, 8000)
+    finally:
+        store.close()

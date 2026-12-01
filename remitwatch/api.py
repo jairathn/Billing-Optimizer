@@ -20,7 +20,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -384,6 +384,45 @@ def _with_worked_by(items: list[dict]) -> list[dict]:
         name = person_in(e["actor"]) if e["kind"] == "manual" and e["to_status"] == want[fid].get("status") else ""
         if name:
             want[fid].update(worked_by=name, worked_at=e["at"], worked_to=e["to_status"])
+    return items
+
+
+# the states of an item still on a list: the ones the notice of a similar report is for
+LISTED_STATES = ("work_now", "waiting", "cant_check")
+
+
+def _with_similar_reports(items: list[dict]) -> list[dict]:
+    """The hint on an item still on a list that is like one a person reported listed by mistake (remitwatch.mistakes: the
+    same signal, payer group, procedure code and CARC group): similar_report {'on', 'reason', 'label', 'text'}, the newest
+    such report on another item. A hint only: it changes no state, rank or amount (rules alone decide those). Nothing is
+    asked of a copy that keeps no reports, and one query reads the CARC groups of the items shown."""
+    from . import mistakes
+    if not items or not _reports_here():
+        return items
+    conn = db()
+    try:
+        index = mistakes.similar_index(conn)
+        if not index:
+            return items
+        ids = [r["finding_id"] for r in items if isinstance(r, dict) and r.get("finding_id")
+               and (r.get("work_state") in LISTED_STATES or r.get("work_state") is None) and not r.get("stale")
+               and r.get("status") in mistakes.REPORTABLE]
+        groups: dict[str, str] = {}
+        cg = mistakes.carc_group_sql("f.", adjustments=bool(conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='adjustments'").fetchone()))
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            for fid, g in conn.execute(f"SELECT f.finding_id, {cg} FROM findings f WHERE f.finding_id IN ({','.join('?' * len(part))})", part):
+                groups[fid] = g or ""
+    finally:
+        conn.close()
+    for r in items:
+        if not isinstance(r, dict) or r.get("finding_id") not in groups:
+            continue
+        rep = index.get(tuple(mistakes.pattern_key(r.get("signal"), r.get("payer_group"), r.get("procedure_code"), groups[r["finding_id"]])))
+        if rep and rep.get("finding_id") != r["finding_id"]:
+            r["similar_report"] = {"on": mistakes.practice_day(rep.get("reported_at")), "reason": rep.get("reason"),
+                                   "label": mistakes.label(rep.get("reason")), "text": mistakes.notice_text(rep.get("reported_at"), rep.get("reason"))}
     return items
 
 
@@ -898,26 +937,58 @@ def _fresh_sql(cols: set[str], alias: str = "", anchor: str | None = None) -> st
     return f"(COALESCE({alias}status_changed_at,'') > '{a}')" if a else "0"
 
 
+def _report_col(col: str, alias: str = "") -> str:
+    """One column of the item's report in force when that report is its newest status change (remitwatch.mistakes: the
+    report's moment is the status's), as SQL; NULL otherwise. The report's own row says the state it gives, so the lists
+    read it from there until the next run decides the state again, whatever the item's row says meanwhile (a held run puts
+    the row back as it was before the run)."""
+    a = alias or "findings."        # the outer row named in full: inside the subquery a bare finding_id is the report's own
+    return (f"(SELECT r.{col} FROM item_reports r WHERE r.finding_id = {a}finding_id AND r.ended_at IS NULL "
+            f"AND r.reported_at = {a}status_changed_at LIMIT 1)")
+
+
+def _reports_here() -> bool:
+    """Whether the copy at hand keeps people's reports (a dashboard copy an older release built does not)."""
+    return has_table("item_reports")
+
+
+def _fresh_state(cols: set[str], a: str, today: str | None = None) -> tuple[str, str, str]:
+    """(state, follow-up day, basis) as SQL for an item whose status a person set after the newest run started: the state
+    that status gives (_STATUS_STATE); a report's state where the newest change is a report in force (a waiting report is
+    back in Work now from its follow-up day: no answer can have come before the next run reads one)."""
+    status_state = _STATUS_STATE.format(a=a)
+    if not _reports_here():
+        return status_state, "NULL", "NULL"
+    t = today or _day(0)
+    t = t if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(t)) else "9999-12-31"
+    st, fu = _report_col("state", a), _report_col("follow_up_on", a)
+    return (f"(CASE WHEN {st} IS NULL THEN {status_state} WHEN {st} = 'waiting' AND {fu} <= '{t}' THEN 'work_now' ELSE {st} END)",
+            fu, _report_col("basis", a))
+
+
 def _state_expr(cols: set[str], alias: str = "", anchor: str | None = None) -> str:
     """The item's state as every list, tile, count and export reads it: the state the newest run stored (or the guess on a
-    store without one), unless a person's status is newer, when the status decides (_STATUS_STATE)."""
+    store without one), unless a person's status is newer, when the status decides (_STATUS_STATE), or the person's report
+    of it (_fresh_state)."""
     a = alias
     guess = _STATE_GUESS_T.format(a=a)
     stored = f"COALESCE({a}work_state, {guess})" if "work_state" in cols else guess
     fresh = _fresh_sql(cols, a, anchor)
-    return stored if fresh == "0" else f"(CASE WHEN {fresh} THEN {_STATUS_STATE.format(a=a)} ELSE {stored} END)"
+    return stored if fresh == "0" else f"(CASE WHEN {fresh} THEN {_fresh_state(cols, a)[0]} ELSE {stored} END)"
 
 
 def _state_cols(cols: set[str], alias: str = "", anchor: str | None = None) -> list[str]:
     """work_state, follow_up_on and state_basis as a list shows them (three SQL expressions): the state per _state_expr,
-    and no follow-up day or basis from the run while a person's newer status decides (the next run gives its own)."""
+    and no follow-up day or basis from the run while a person's newer status decides (the next run gives its own), but a
+    report's own day and words while it is the newest change."""
     a = alias
     fresh = _fresh_sql(cols, a, anchor)
     if fresh == "0":
         return [f"{a}work_state", f"{a}follow_up_on", f"{a}state_basis"]
-    return [f"(CASE WHEN {fresh} THEN {_STATUS_STATE.format(a=a)} ELSE {a}work_state END) AS work_state",
-            f"(CASE WHEN {fresh} THEN NULL ELSE {a}follow_up_on END) AS follow_up_on",
-            f"(CASE WHEN {fresh} THEN NULL ELSE {a}state_basis END) AS state_basis"]
+    ws, fu, basis = _fresh_state(cols, a)
+    return [f"(CASE WHEN {fresh} THEN {ws} ELSE {a}work_state END) AS work_state",
+            f"(CASE WHEN {fresh} THEN {fu} ELSE {a}follow_up_on END) AS follow_up_on",
+            f"(CASE WHEN {fresh} THEN {basis} ELSE {a}state_basis END) AS state_basis"]
 
 
 def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, list] | None:
@@ -932,7 +1003,9 @@ def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, lis
     fresh = _fresh_sql(cols, anchor=anchor)
     due = "(follow_up_on IS NOT NULL AND follow_up_on <= ?)" if "follow_up_on" in cols else "0"
     if due != "0" and fresh != "0":
-        due = f"({due[1:-1]} AND NOT {fresh})"      # a person's newer status: the run has not dated its follow-up yet
+        # a person's newer status: the run has not dated its follow-up yet, unless it is a report with its own day
+        fu = _fresh_state(cols, "", today)[1]
+        due = f"((CASE WHEN {fresh} THEN {fu} ELSE follow_up_on END) <= ?)" if fu != "NULL" else f"({due[1:-1]} AND NOT {fresh})"
     parts, params = [], []
     for x in wanted:
         if x in STATES:
@@ -1027,8 +1100,19 @@ def _list_sql(column: str, value: str | None, cols: set[str]) -> tuple[str, list
 def _filters(signal, category, payer, year, status, severity, actionable, q, provider, code, deadline, handling=None, extra: dict | None = None,
              patient_of: str | None = None, kind: str | None = None, live: bool = False, paid_days: int = 0, min_dollars: int = 0, *,
              ema: str | None = None, state: str | None = None, ema_outcome: str | None = None, source: str | None = None,
-             today: str | None = None):
+             today: str | None = None, pattern: str | None = None):
     where, params = [], []
+    if pattern:
+        # the items of one pattern a person reported listed by mistake (remitwatch.mistakes: signal, payer group, procedure
+        # code, CARC group), the Results tab's "similar items still listed": a pattern that does not read lists nothing
+        from . import mistakes
+        pat = mistakes.read_pattern(pattern)
+        if pat is None:
+            where.append("0")
+        else:
+            cond, cparams = mistakes.pattern_sql(pat)
+            where.append(cond)
+            params += cparams
     if ema or state or ema_outcome or source:
         cols = _columns()
         for got in (_state_sql(state, cols, today or _day(0)), _ema_sql(ema, cols), _list_sql("ema_outcome", ema_outcome, cols),
@@ -1287,10 +1371,11 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
              paid: int = Query(0, ge=0, le=3650), min: int = Query(0, ge=0, le=10**6), ema: Optional[str] = Query(None, max_length=40),
              state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
              ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
-             owner_last: int = Query(0, ge=0, le=1), request: Request = None, _: str = Depends(require_auth)):
+             owner_last: int = Query(0, ge=0, le=1), pattern: Optional[str] = Query(None, max_length=1000), request: Request = None,
+             _: str = Depends(require_auth)):
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source)
+                         source=source, pattern=pattern)
     delta, each = _pattern_cents(w, params, deadline)
     # the last day the money can be asked for (_last_day): an item past our target and inside the payer's own limit sorts
     # by that limit, at the top of "Due soonest", never among the passed ones
@@ -1323,6 +1408,7 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
     data = _with_skin(_with_patient(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY {order} NULLS LAST LIMIT ? OFFSET ?",
                                          tuple(params) + tuple(order_params) + (limit, offset))))
     _with_worked_by(data)               # "Sent by <name>": who set each status, where a person did (ui-words)
+    _with_similar_reports(data)         # the hint on a still-listed item like one a person reported (remitwatch.mistakes)
     for r in data:
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
             r["window_cents"], r["next_deadline"], r["window_lines"] = each[r["finding_id"]]
@@ -1361,10 +1447,10 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
                  view: str = Query("raw", pattern="^(raw|worklist)$"), ema: Optional[str] = Query(None, max_length=40),
                  state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
                  ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
-                 request: Request = None, _: str = Depends(require_auth)):
+                 pattern: Optional[str] = Query(None, max_length=1000), request: Request = None, _: str = Depends(require_auth)):
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source)
+                         source=source, pattern=pattern)
     data = _with_skin(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
     if view == "worklist":
         return _worklist_csv(data, deadline, w, params)
@@ -1618,11 +1704,42 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
         return got
     f = out["finding"]
     anchor = _run_anchor()
+    rep = _report_of(f)
     if anchor and "work_state" in f and str(f.get("status_changed_at") or "") > anchor:
-        f.update(work_state=_status_state(f), follow_up_on=None, state_basis=None, state_by_status=True)
+        now = _report_state(rep, f)
+        f.update(work_state=now[0], follow_up_on=now[1], state_basis=now[2], state_by_status=True)
+    # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
+    # item still on a list, whether it can be reported and the hint of a similar item a person reported
+    from . import mistakes
+    out["report"] = mistakes.for_panel(rep)
+    out["reportable"] = bool(f.get("status") in mistakes.REPORTABLE and not f.get("stale") and not rep)
+    _with_similar_reports([f])
     if story:
         out.update(_explained(out["finding"]))
     return out
+
+
+def _report_of(f: dict) -> dict | None:
+    """The item's report in force (remitwatch.mistakes), or None (a copy an older release built keeps none)."""
+    if not f.get("finding_id") or not _reports_here():
+        return None
+    from . import mistakes
+    conn = db()
+    try:
+        return mistakes.in_force(conn, [f["finding_id"]]).get(f["finding_id"])
+    finally:
+        conn.close()
+
+
+def _report_state(rep: dict | None, f: dict) -> tuple[str, str | None, str | None]:
+    """(state, follow-up day, basis) a person's newer status gives the item (_STATUS_STATE), or their report when the
+    report is that newest change (_fresh_state's rule, in Python)."""
+    if rep and rep.get("reported_at") == f.get("status_changed_at") and rep.get("state"):
+        st = rep["state"]
+        if st == "waiting" and str(rep.get("follow_up_on") or "") <= _day(0):
+            st = "work_now"
+        return st, rep.get("follow_up_on"), rep.get("basis")
+    return _status_state(f), None, None
 
 
 @app.get("/api/findings/{finding_id}/explain")
@@ -2110,6 +2227,184 @@ async def bulk_status(request: Request, user: str = Depends(require_auth)):
     out = await asyncio.to_thread(_person_status, ids, status, notes, None, acting(request, user), {k: v for k, v in (seen or {}).items() if v},
                                   False)
     return {"ok": True, "updated": out["n"], "changed": out["changed"], "in_flight": out["in_flight"]}
+
+
+# --------------------------------------------------------------------------- "Already worked or paid?" (remitwatch.mistakes)
+REPORT_PICK = "Pick what happened: already worked, already paid, paid right, the patient's to pay, not owed, or something else."
+REPORT_NOTE = "Say in a short note what happened: it is kept in the item's history."
+REPORT_DAY = "Pick a follow-up day after today and within a year."
+REPORT_NOT_LISTED = "Only an item on a list can be reported as already worked or paid. This one is not on a list now."
+REPORT_NOTHING = "Nothing to put back: this item has no report in force. Reload the page to see it as it is now."
+
+
+def _report_fields(body: dict) -> tuple[str, str, str | None, str | None]:
+    """The choice, the note, the follow-up day (a waiting report's: the day sent, else 30 days from today) and the status
+    the person's page showed, each checked for what it must be."""
+    from . import mistakes
+    reason = body.get("reason")
+    if not isinstance(reason, str) or reason not in mistakes.REASONS:
+        raise HTTPException(400, REPORT_PICK)
+    note = body.get("note")
+    if note is not None and not isinstance(note, str):
+        raise HTTPException(400, "The note must be text.")
+    note = (note or "").strip()
+    if len(note) > mistakes.NOTE_MAX:
+        raise HTTPException(400, f"A note can be at most {mistakes.NOTE_MAX:,} characters.")
+    try:
+        note.encode("utf-8")
+    except UnicodeEncodeError:
+        raise HTTPException(400, "The note has characters that cannot be kept. Type it again.")
+    if reason in mistakes.NOTE_REQUIRED and not note:
+        raise HTTPException(400, REPORT_NOTE)
+    follow = None
+    if reason == mistakes.WAITING:
+        raw = body.get("follow_up_on")
+        follow = raw if isinstance(raw, str) and raw else _day(mistakes.FOLLOW_UP_DAYS)
+        try:
+            ok = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", follow)) and date.fromisoformat(follow) is not None
+        except ValueError:
+            ok = False
+        if not ok or not (_day(0) < follow <= _day(mistakes.FOLLOW_UP_MAX_DAYS)):
+            raise HTTPException(400, REPORT_DAY)
+    seen = body.get("seen_status")
+    if not _seen_ok(seen):
+        raise HTTPException(400, "The status your page showed could not be read. Reload the page.")
+    return reason, note, follow, seen
+
+
+def _person_report(finding_id: str, reason: str, note: str, follow: str | None, actor: str, seen: str | None,
+                   source: str = "button", spot_day: str | None = None) -> dict:
+    """A person's report that an item was listed by mistake, checked and applied in one step, as a status is
+    (_person_status): on a server inside one transaction on the store, on a serverless host against the copy it serves,
+    then journaled and applied to that copy at once. Refused: an item not on a list as the page showed it, one with a fax
+    going out, one the run changed by itself since the page was drawn. Another person's decision since (a report, a
+    status) is no refusal: the later wins, and both stay on record."""
+    from . import mistakes
+
+    def check(conn) -> dict:
+        now = _status_now(conn, [finding_id]).get(finding_id)
+        if now is None:
+            _not_found(finding_id, conn)
+        if finding_id in _sending_now(conn, [finding_id]):
+            raise Refused(409, "in_flight", IN_FLIGHT)
+        if (seen if seen is not None else now["status"]) not in mistakes.REPORTABLE:
+            raise Refused(400, "not_listed", REPORT_NOT_LISTED)
+        if (seen is not None and seen != now["status"] or seen is None) and now["by_run"]:
+            raise Refused(409, "changed", f"This item changed since your page loaded: it is now "
+                                          f"{STATUS_LABELS.get(now['status'], now['status'])}. It was not changed.", status=now["status"])
+        return now
+
+    action = {"kind": "report", "finding_id": finding_id, "reason": reason, "note": note or None, "follow_up_on": follow, "actor": actor,
+              "source": source, **({"spot_day": spot_day} if spot_day else {})}
+    if runtime.serverless():
+        from .cloud import SERVING_COPY
+        conn = db()
+        try:
+            now = check(conn)
+        finally:
+            conn.close()
+        SERVING_COPY.record(dict(action, seen=seen or now["status"]))
+        return {"ok": True}
+    conn = sqlite3.connect(DB_PATH, timeout=60, isolation_level=None)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            now = check(conn)
+            mistakes.apply_report(conn, dict(action, seen=seen or now["status"]))
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/findings/{finding_id}/report", dependencies=[Depends(require_xhr)])
+async def report_listed_by_mistake(finding_id: str, request: Request, user: str = Depends(require_auth)):
+    """"Already worked or paid?": a person says the item was listed by mistake (remitwatch.mistakes.REASONS: reason, an
+    optional note, a short note for "Something else", follow_up_on for "waiting on the payer"; seen_status: the status
+    the page showed). The item leaves every list at once as that person's decision; GET /api/findings/{id} says what it is
+    now."""
+    body = await _body_object(request)
+    reason, note, follow, seen = _report_fields(body)
+    await asyncio.to_thread(_person_report, finding_id, reason, note, follow, acting(request, user), seen)
+    return {"ok": True, "reason": reason, "follow_up_on": follow}
+
+
+def _person_report_undo(finding_id: str, report_id: str | None, actor: str) -> dict:
+    """"Put it back on the list": the report in force undone, the item back as it was before it (mistakes.apply_undo), on a
+    server in one transaction, on a serverless host through the journal. 409 when no report is in force."""
+    from . import mistakes
+
+    def check(conn) -> None:
+        if not conn.execute("SELECT 1 FROM findings WHERE finding_id=?", (finding_id,)).fetchone():
+            _not_found(finding_id, conn)
+        got = mistakes.in_force(conn, [finding_id]).get(finding_id)
+        if got is None or (report_id and got["report_id"] != report_id):
+            raise Refused(409, "changed", REPORT_NOTHING)
+
+    action = {"kind": "report_undo", "finding_id": finding_id, "actor": actor, **({"report_id": report_id} if report_id else {})}
+    if runtime.serverless():
+        from .cloud import SERVING_COPY
+        conn = db()
+        try:
+            check(conn)
+        finally:
+            conn.close()
+        SERVING_COPY.record(action)
+        return {"ok": True}
+    conn = sqlite3.connect(DB_PATH, timeout=60, isolation_level=None)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            check(conn)
+            mistakes.apply_undo(conn, action)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/findings/{finding_id}/report/undo", dependencies=[Depends(require_xhr)])
+async def report_undo(finding_id: str, request: Request, user: str = Depends(require_auth)):
+    """"Put it back on the list": undo the item's report in force (report_id: the one the page showed, when it sends it)."""
+    body = await _body_object(request)
+    rid = body.get("report_id")
+    if rid is not None and not (isinstance(rid, str) and 0 < len(rid) <= 80):
+        raise HTTPException(400, "The report your page showed could not be read. Reload the page.")
+    await asyncio.to_thread(_person_report_undo, finding_id, rid, acting(request, user))
+    return {"ok": True}
+
+
+def _report_from_spot(finding_id: str, spot_reason: str, note: str | None, actor: str, day: str) -> str | None:
+    """A spot check's "disagree" answer that says the item was already worked or paid (mistakes.SPOT_REASONS) reports it,
+    when it is still on a list: it leaves the lists as the checker's decision, as with the button. Returns why it was not
+    reported (the answer itself is kept either way), or None."""
+    from . import mistakes
+    reason = mistakes.SPOT_REASONS.get(spot_reason)
+    if not reason:
+        return None
+    conn = db()
+    try:
+        now = _status_now(conn, [finding_id]).get(finding_id)
+        listed = now is not None and now["status"] in mistakes.REPORTABLE and not now["by_run"] and not \
+            conn.execute("SELECT 1 FROM findings WHERE finding_id=? AND COALESCE(stale,0)=1", (finding_id,)).fetchone()
+    finally:
+        conn.close()
+    if not listed:
+        return "The item is not on a list now: the answer is kept, and counted as listed by mistake."
+    try:
+        _person_report(finding_id, reason, (note or "").strip()[:mistakes.NOTE_MAX], None, actor, None, source="spot_check", spot_day=day)
+    except (Refused, HTTPException) as exc:
+        runlog.caught(exc, "spot_check:report", level="warning")       # the answer stands; the item stays as it is
+        return getattr(exc, "message", None) or str(getattr(exc, "detail", "")) or "The item could not be reported just now."
+    return None
 
 
 # --------------------------------------------------------------------------- who is working
@@ -3037,12 +3332,13 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
                     handling: Optional[str] = Query(None, max_length=40), ema: Optional[str] = Query(None, max_length=40),
                     state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
                     ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
-                    request: Request = None, _: str = Depends(require_auth)):
+                    pattern: Optional[str] = Query(None, max_length=1000), request: Request = None, _: str = Depends(require_auth)):
     """Items and dollars for each kind of work under the worklist's other filters, so each tab counts what a click on it
     opens, and for each reason (signal), so a reason chip counts what it opens too. Counts only: no patient, claim or date."""
     from .insights import WORK_TYPES, work_type
     w, params = _filters(signal, category, payer, year, status, None, None, _search_text(request, q), None, None, deadline, handling or None, None,
-                         None, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome, source=source)
+                         None, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome, source=source,
+                         pattern=pattern)
     out = {t["key"]: {"key": t["key"], "n": 0, "cents": 0} for t in WORK_TYPES}
     by_signal: dict[str, dict] = {}
     for r in rows(f"SELECT signal, actionable, carc, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} GROUP BY 1,2,3", tuple(params)):
@@ -3099,23 +3395,24 @@ STATE_TILES = (
 )
 
 
-def _bucket(category, payer, status, deadline, min_dollars=0, signal=None, kind=None, year=None, handling=None, ema=None, state=None) -> dict:
+def _bucket(category, payer, status, deadline, min_dollars=0, signal=None, kind=None, year=None, handling=None, ema=None, state=None,
+            pattern=None) -> dict:
     """Items and dollars under exactly the filter /api/findings uses for the same choices (live findings only): the
     count line of the list a click opens. A routine-rate pattern counts its claims in range, as the list does."""
     w, params = _filters(signal, category, payer, year, status, None, None, None, None, None, deadline, handling, None, None, kind, True, 0, min_dollars,
-                         ema=ema, state=state)
+                         ema=ema, state=state, pattern=pattern)
     r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}", tuple(params))
     delta, _each = _pattern_cents(w, params, deadline)
     return {"n": r["n"], "cents": (r["cents"] or 0) + (delta if r["n"] else 0)}
 
 
 def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, paid_days=0, q=None, year=None, handling=None, ema=None,
-                state=None) -> dict:
+                state=None, pattern=None) -> dict:
     """The kinds of work under one filter, largest dollars first, each with its three biggest payer piles; a pile's count
     and dollars are what the list shows for that kind and payer."""
     from .insights import WORK_TYPES, work_type
     w, params = _filters(signal, category, payer, year, status, None, None, q, None, None, deadline, handling, None, None, None, True, paid_days, min_dollars,
-                         ema=ema, state=state)
+                         ema=ema, state=state, pattern=pattern)
     kinds = {t["key"]: {"key": t["key"], "n": 0, "cents": 0, "payers": {}} for t in WORK_TYPES}
     for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}
                       GROUP BY 1,2,3,4""", tuple(params)):
@@ -3206,7 +3503,8 @@ def desk(category: str = Query(..., max_length=80), payer: Optional[str] = Query
          kind: Optional[str] = Query(None, max_length=20), reason: Optional[str] = Query(None, max_length=60), q: Optional[str] = None,
          year: Optional[str] = Query(None, max_length=4), handling: Optional[str] = Query(None, max_length=40),
          ema: Optional[str] = Query(None, max_length=40), state: Optional[str] = Query(None, max_length=120),
-         tileset: str = Query("all", pattern="^(all|state)$"), request: Request = None, _: str = Depends(require_auth)):
+         tileset: str = Query("all", pattern="^(all|state)$"), pattern: Optional[str] = Query(None, max_length=1000), request: Request = None,
+         _: str = Depends(require_auth)):
     """A category page in one call: its tiles (closes in 7 and 30 days, window open, to decide, older with no date, window
     closed, every item to do, sent and waiting, follow-ups due, closed in the last 30 days), its state tiles (STATE_TILES:
     work now with the follow-ups due, of those what closes in 7 days, waiting, follow-ups due, done, accepted, expired,
@@ -3217,13 +3515,15 @@ def desk(category: str = Query(..., max_length=80), payer: Optional[str] = Query
     token = _WINDOWS_MEMO.set({})
     try:
         out = {"category": category, "scope": _desk_kinds(category, payer, status, deadline or None, min, signal, paid, _search_text(request, q), year,
-                                                         handling or None, ema or None, state or None)}
+                                                         handling or None, ema or None, state or None, pattern or None)}
         if tiles:
             # tileset=state: the state tiles the pages draw, and every item to do (the page's "any window" line); all: the
             # filing-date tiles too, as an earlier page and the counts elsewhere read them
-            out["tiles"] = {name: _bucket(category, payer, st, dl, min, reason or signal, kind, year, handling or None, ema or None)
+            out["tiles"] = {name: _bucket(category, payer, st, dl, min, reason or signal, kind, year, handling or None, ema or None,
+                                          pattern=pattern or None)
                             for name, st, dl in DESK_TILES if tileset == "all" or name == "all"}
-            out["tiles"].update({name: _bucket(category, payer, None, dl, min, reason or signal, kind, year, handling or None, ema or None, sv)
+            out["tiles"].update({name: _bucket(category, payer, None, dl, min, reason or signal, kind, year, handling or None, ema or None, sv,
+                                               pattern=pattern or None)
                                  for name, sv, dl in STATE_TILES})
         return out
     finally:

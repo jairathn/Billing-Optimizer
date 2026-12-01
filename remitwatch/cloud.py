@@ -1612,6 +1612,9 @@ SERVING_TABLES: list[tuple[str, str | None, str | None]] = [
     ("faxes", None, None), ("payer_fax", None, None), ("note_lessons", None, None),
     # reasons hidden for a payer (actions.apply_hide_rule)
     ("hide_rules", None, None),
+    # people's reports that an item was listed by mistake (remitwatch.mistakes): the lists' states, the Results tab's
+    # "Listed by mistake" and the notice on similar items read them on the copy as on the store
+    ("item_reports", None, None),
     ("provider_ema_days", None, None), ("provider_ema_lag", None, None),
     # what each payer allows and what is collected, per code and plan (remitwatch.ratebook): aggregates only
     ("rate_book", None, None), ("rate_book_recon", None, None),
