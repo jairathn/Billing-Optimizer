@@ -654,7 +654,7 @@ def test_an_older_spot_check_answer_is_counted_as_it_is(world, tmp_path):
 
 # ============================================================================ the weekly line and the diagnostic bundle
 def test_the_weekly_line_and_the_bundle_count_by_pattern_without_a_note_or_a_person(world, tmp_path):
-    from remitwatch import diagnose, report, runlog
+    from remitwatch import diagnose, report
     store = store_of("file", world, tmp_path)
     try:
         c = store.conn
@@ -680,7 +680,6 @@ def test_the_weekly_line_and_the_bundle_count_by_pattern_without_a_note_or_a_per
         part = json.loads(files["listed_by_mistake.json"])
         assert part["items"] == 3 and sorted(part["patterns"][0]["finding_ids"]) == sorted([a1, a2])
         assert not diagnose.scan_bytes(files, ["Quillabeth", "Marrowind", "QZX4417", "02/29/1960", "1960-02-29"])
-        assert not runlog.scrub_text(note).count("Quillabeth") or True
     finally:
         store.close()
 

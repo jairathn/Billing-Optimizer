@@ -47,7 +47,6 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
 
@@ -61,9 +60,6 @@ REASONS = {
     "not_owed": "Not owed for another reason",
     "other": "Something else",
 }
-# what the choice says beside its label (the page shows it under the button)
-HINTS = {"paid": "by this payer, another payer or the patient", "patient": "billed to the patient",
-         "other": "a short note says what", "worked_waiting": "it comes back on the follow-up day if the payer has not answered"}
 WAITING = "worked_waiting"
 NOTE_REQUIRED = frozenset({"other"})
 # the spot checks' reasons that say an item was listed by mistake (results.SPOT_REASONS), and the strata an item was
@@ -665,9 +661,3 @@ def summary(conn: sqlite3.Connection, today: str | None = None) -> dict:
     return {"n": f["n"], "cents": f["cents"], "by_reason": {r["reason"]: {"n": r["n"], "cents": r["cents"]} for r in f["by_reason"]},
             "weeks": [{"week": w["week"], "n": w["n"], "cents": w["cents"]} for w in f["weeks"][:12]]}
 
-
-def by_finding(reps: Iterable[dict]) -> dict[str, list[dict]]:
-    out: dict[str, list[dict]] = defaultdict(list)
-    for r in reps:
-        out[r["finding_id"]].append(r)
-    return out
