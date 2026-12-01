@@ -739,3 +739,25 @@ def test_an_unnamed_837s_visit_paid_under_another_bill_is_the_members_only_under
     _remits(s, tmp_path, _visits(), "20261110")
     assert ("CB0000N02C017" in _chased(s, "t1")) is chased
     s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_two_claims_naming_one_person_under_the_two_forms_of_the_id_are_one_patient(tmp_path, kind):
+    """(_who, _one_patient: the exports' rules that join one person's claims.) Bills CB0000W01 and CB0000W02 went out, their
+    837s naming SAMPLE PAT, one under the member id with the plan prefix and one without it: the shared keyed name confirms
+    the core, so they are one patient. Bill CB0000W03 names SAMPLE KID under the id without the prefix: another person (a
+    family on one subscriber id). Bill CB0000W04 names SAMPLE PAT under another id altogether: not one patient either (the
+    name alone never joins)."""
+    from remitwatch import ema_reports as er
+    s = _store(tmp_path, kind)
+    salted(s)
+    send(s, tmp_path, [clm837("CB0000W01C017", V, member=LONG), clm837("CB0000W02C017", V, member=SHORT),
+                       clm837("CB0000W03C017", V, member=SHORT, subscriber=("SAMPLE", "KID", None)),
+                       clm837("CB0000W04C017", V, member="W77777777")], "20260915")
+    er.register_functions(s.conn, create=False)
+    det = Detector(s, run_id="t")
+    who = det._who([{"pcn": f"CB0000W0{i}C017", "b": f"CB0000W0{i}", "items": [], "k": {}} for i in (1, 2, 3, 4)], {})
+    one = lambda a, b: det._one_patient(who[f"CB0000W0{a}C017"], who[f"CB0000W0{b}C017"])     # noqa: E731
+    assert one(1, 2) and one(2, 1), who
+    assert not one(1, 3) and not one(2, 3) and not one(1, 4) and not one(2, 4), who
+    s.close()
