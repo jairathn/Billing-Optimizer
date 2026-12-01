@@ -33,6 +33,7 @@ from tests.test_selfcheck import _env, add_item, ema_line, kind, payment, rates_
 TESTCARE = "Testcare Health"            # its remittances are on file (sc._group_kind('TESTCARE HEALTH', 'CI'))
 RIVERBEND = "Riverbend Test Plan"       # its remittances never reach the store: its answers are in EMA's books only
 HOLLOWPINE = "Hollowpine Test Plan"     # another such payer, with a handful of answers
+ZEPHYR = "Zephyr Test Health"           # a payer that denies whole claims (sc._group_kind('ZEPHYR TEST HEALTH', 'CI'))
 EMA_NEWEST = "2026-08-01"               # the newest posting EMA shows: a denial posted by May 3 has had 90 days to be paid
 _LINK = itertools.count(1)
 
@@ -424,6 +425,215 @@ def test_facts_the_run_did_not_write_as_counts_are_left_out(kind):
                      "services from 2026-01-01)")
 
 
+# ============================================================== a whole-claim denial: each unpaid code by its own record
+def whole_claim(c, pcn: str, lines: list, *, payer="TESTCARE HEALTH", reason=("CO", "16"), paid_on="2026-07-10") -> str:
+    """A whole claim its payer denied (claim status 4): `lines` are (code, charge in dollars, date of service), each denied
+    for `reason`. Returns its claim key. A whole-claim denial is no line-level case of the rates (claim status 1 or 19)."""
+    keys = remit(c, paid_on, pcn, [(code, chg, 0, [(reason[0], reason[1], chg)], svc) for code, chg, svc in lines], payer=payer,
+                 status="4", cfi="CI")
+    return keys[0].rsplit("-L", 1)[0]
+
+
+def claim_item(ck: str, codes: list, *, payer=TESTCARE, carc="16", cents=18000, svc="2026-07-01", **kw) -> dict:
+    """The run's item for that claim (CLAIM_DENIED_UNPAID): no line and no code of its own, its unpaid codes and dates in
+    its evidence, as detection writes them."""
+    return dict({"category": "denial", "signal": "CLAIM_DENIED_UNPAID", "carc": carc, "payer_group": payer, "procedure_code": None,
+                 "line_key": None, "claim_key": ck, "service_date": svc, "shortfall_cents": cents, "expected_cents": cents,
+                 "paid_cents": 0, "evidence": json.dumps({"codes": sorted(codes), "unpaid": [[code, svc] for code in sorted(codes)]})}, **kw)
+
+
+def stored(c, fid: str) -> tuple:
+    """(expected value, rate, basis) the run wrote on an item (a plain tuple: the store's rows are sqlite3.Row)."""
+    return tuple(c.execute("SELECT expected_value_cents, recovery_rate, recovery_basis FROM findings WHERE finding_id = ?",
+                           (fid,)).fetchone())
+
+
+def reason_50_world(c) -> None:
+    """Another payer's denials for CO-50, from the remittances: Quillfield denied 17000 on 12 claims and paid 6 later."""
+    for i in range(12):
+        pcn = f"ZZ00Q{700 + i:04d}C001"
+        remit(c, "2026-01-12", pcn, [("17000", 200, 0, [("CO", "50", 200)])], payer="QUILLFIELD TEST PLAN")
+        if i < 6:
+            remit(c, "2026-02-12", pcn, [("17000", 200, 120, [("CO", "45", 80)])], payer="QUILLFIELD TEST PLAN")
+
+
+def test_a_whole_claim_denial_is_ranked_by_the_payers_own_record_for_its_code(kind):
+    """Testcare denied a whole claim (claim status 4) for CO-16: its one unpaid code, 99213. It has no denial for reason 16
+    on file, and no payer has, but it has denied 99213 twelve times (4 paid later): its own record for the code decides,
+    never all denials, and the words say whose count it is. The item carries no code of its own (a whole claim's codes are
+    in its evidence), so the run reads them there."""
+    c = kind.conn
+    rates_world(c)
+    b15_world(c)
+    ck = whole_claim(c, "ZZ00T0700C001", [("99213", 150, "2026-07-01")])
+    add_item(c, "F-claim", **claim_item(ck, ["99213"], cents=9000))
+    kind.reopen()
+    c = kind.conn
+    r = sc.recovery_rates(c)
+    own = r["levels"]["gc"][f"{TESTCARE}|99213"]
+    assert (own["n"], own["paid_n"]) == (12, 4)
+    assert f"{TESTCARE}|16" not in r["levels"]["gr"] and "16" not in r["levels"]["r"]        # a whole-claim denial is no case
+    words = (f"payer group x code: {TESTCARE} later paid 4 of 12 of its denials of 99213 (33% of their dollars); payer group x "
+             "code x reason and payer group x reason had fewer than 10 cases")
+    assert sc.expected_value(claim_item(ck, ["99213"], cents=9000), r) == (round(9000 * own["rate"]), own["rate"], words)
+    sc.apply_expected_values(c, r)
+    assert stored(c, "F-claim") == (round(9000 * own["rate"]), own["rate"], words)
+
+
+def test_a_whole_claim_denial_of_codes_its_payer_almost_never_pays_is_worth_the_payers_own_count(kind):
+    """Zephyr denied a whole claim for CO-208: 99203 (charged $300) and G2211 ($50). The run judged both codes, from its
+    remittances: it paid 1 of 48 of its answers to 99203 and 0 of 77 to G2211 (the drawer's "Why Zephyr does not pay"
+    blocks). Each code's share of the item's dollars (split by the claim's charges) times its own count: the rate agrees
+    with the facts, the words name each count, and the item ranks below a smaller item of a pattern that pays."""
+    c = kind.conn
+    rates_world(c)
+    b15_world(c)
+    ck = whole_claim(c, "ZZ00Z0710C001", [("99203", 300, "2026-07-01"), ("G2211", 50, "2026-07-01")], payer="ZEPHYR TEST HEALTH",
+                     reason=("CO", "208"))
+    pairs = {rp.pattern_key(ZEPHYR, "99203", "2026-07-01"): {"code": "99203", "answered": 48, "paid": 1, "groups": [ZEPHYR],
+                                                            "widened": False, "from": "2025-01-01", "to": None},
+             rp.pattern_key(ZEPHYR, "G2211", "2026-07-01"): {"code": "G2211", "answered": 77, "paid": 0, "groups": [ZEPHYR],
+                                                            "widened": False, "from": "2025-01-01", "to": None}}
+    rp.save(c, pairs, at="2026-08-02T00:00:00+00:00", run_id="r1")
+    item = claim_item(ck, ["99203", "G2211"], payer=ZEPHYR, carc="208", cents=35000)
+    add_item(c, "F-zephyr", **item)
+    add_item(c, "F-testcare", signal="DENIED_OTHER", carc="B15", payer_group=TESTCARE, procedure_code="17000", shortfall_cents=6000,
+             expected_cents=6000, line_key="ZZ-LINE-1")
+    kind.reopen()
+    c = kind.conn
+    r = sc.recovery_rates(c)
+    sc.apply_expected_values(c, r)
+    want = round((300 * round(1 / 48, 4) + 50 * 0.0) / 350, 4)
+    assert stored(c, "F-zephyr") == (round(35000 * want), want, (
+        f"each unpaid code of the claim: {ZEPHYR}'s own record unless said, its dollars split by charge; 99203 $300 at 2% (paid 1 "
+        "of 48 of its answers); G2211 $50 at 0% (paid 0 of 77 of its answers)"))
+    assert worklist_order(c) == ["F-testcare", "F-zephyr"]
+    # the drawer's blocks show the same counts
+    blocks = rp.why(c, dict(item, finding_id="F-zephyr"))
+    assert [(b["code"], b["evidence"]["answered"], b["evidence"]["paid"]) for b in blocks] == [("99203", 48, 1), ("G2211", 77, 0)]
+    # with no charge of the claim on hand, the dollars are split evenly between the codes, and the words say so
+    cents, rate, basis = sc.expected_value(item, r)
+    even = round((round(1 / 48, 4) + 0.0) / 2, 4)
+    assert (cents, rate) == (round(35000 * even), even)
+    assert basis.startswith(f"each unpaid code of the claim: {ZEPHYR}'s own record unless said, its dollars split evenly (no charges "
+                            "on file); 99203 $175 at 2% (paid 1 of 48 of its answers)"), basis
+
+
+def test_each_code_of_a_whole_claim_takes_the_most_specific_record_of_the_payers_own(kind):
+    """Testcare denied a whole claim for CO-197: 99213 ($150), 11102 ($120) and 17110 ($100). It has denied 99213 for
+    reason 197 twelve times: that decides for 99213. It has denied 11102 only three times and 17110 never: its reason 197
+    on every code (15 denials) decides for both, told once for the two. Each code's share of the dollars at its own rate."""
+    c = kind.conn
+    rates_world(c)
+    ck = whole_claim(c, "ZZ00T0720C001", [("99213", 150, "2026-07-01"), ("11102", 120, "2026-07-01"), ("17110", 100, "2026-07-01")],
+                     reason=("CO", "197"))
+    add_item(c, "F-claim", **claim_item(ck, ["99213", "11102", "17110"], carc="197", cents=18500))
+    kind.reopen()
+    c = kind.conn
+    r = sc.recovery_rates(c)
+    gcr, gr = r["levels"]["gcr"][f"{TESTCARE}|99213|197"], r["levels"]["gr"][f"{TESTCARE}|197"]
+    assert (gcr["n"], gr["n"]) == (12, 15)
+    sc.apply_expected_values(c, r)
+    want = round((150 * gcr["rate"] + 220 * gr["rate"]) / 370, 4)
+    assert stored(c, "F-claim") == (round(18500 * want), want, (
+        f"each unpaid code of the claim: {TESTCARE}'s own record unless said, its dollars split by charge; 99213 $75 at "
+        f"{gcr['rate']:.0%} (later paid 4 of 12 of its denials of it for reason 197); 11102 and 17110 $110 at {gr['rate']:.0%} "
+        "(later paid 4 of 15 of its denials for reason 197)"))
+
+
+def test_a_whole_claims_line_with_no_date_of_its_own_still_finds_its_charge(kind):
+    """A line of the claim carries no date of service (the item's date stands for it among its codes): its share still
+    follows its charge on the claim, never an even split."""
+    c = kind.conn
+    rates_world(c)
+    ck = whole_claim(c, "ZZ00T0725C001", [("99213", 150, "2026-07-01"), ("11102", 120, None)], reason=("CO", "197"))
+    item = claim_item(ck, ["99213", "11102"], carc="197", cents=18000)
+    item["evidence"] = json.dumps({"codes": ["11102", "99213"], "unpaid": [["11102", None], ["99213", "2026-07-01"]]})
+    add_item(c, "F-claim", **item)
+    kind.reopen()
+    c = kind.conn
+    r = sc.recovery_rates(c)
+    sc.apply_expected_values(c, r)
+    basis = stored(c, "F-claim")[2]
+    assert "its dollars split by charge; 99213 $100 at " in basis and "; 11102 $80 at " in basis, basis
+
+
+def test_the_words_of_a_whole_claim_with_many_codes_keep_the_largest_shares_and_say_how_many_are_left_out(kind):
+    """Six codes, each with its own count: the words keep to the length an item holds, the largest shares first, and say
+    how many codes they leave out; the rate still weighs every code."""
+    c = kind.conn
+    rates_world(c)
+    codes = [("99203", 300), ("99213", 250), ("11102", 200), ("11103", 150), ("17110", 100), ("17003", 50)]
+    ck = whole_claim(c, "ZZ00Z0750C001", [(code, chg, "2026-07-01") for code, chg in codes], payer="ZEPHYR TEST HEALTH",
+                     reason=("CO", "208"))
+    rp.save(c, {rp.pattern_key(ZEPHYR, code, "2026-07-01"): {"code": code, "answered": 40 + i, "paid": i % 2, "groups": [ZEPHYR],
+                                                            "widened": False, "from": "2025-01-01", "to": None}
+                for i, (code, _chg) in enumerate(codes)}, at="2026-08-02T00:00:00+00:00", run_id="r1")
+    add_item(c, "F-many", **claim_item(ck, [code for code, _chg in codes], payer=ZEPHYR, carc="208", cents=105000))
+    kind.reopen()
+    c = kind.conn
+    sc.apply_expected_values(c, sc.recovery_rates(c))
+    cents, rate, basis = stored(c, "F-many")
+    want = round(sum(chg * round((i % 2) / (40 + i), 4) for i, (_code, chg) in enumerate(codes)) / 1050, 4)
+    assert (cents, rate) == (round(105000 * want), want)
+    assert len(basis) <= sc.RATE_BASIS_CHARS and basis.startswith(
+        f"each unpaid code of the claim: {ZEPHYR}'s own record unless said, its dollars split by charge; 99203 $300 at 0% (paid 0 of 40 "
+        "of its answers); 99213 $250 at 2% (paid 1 of 41 of its answers)"), basis
+    shown = [code for code, _chg in codes if f"; {code} $" in basis]
+    assert shown == [code for code, _chg in codes][:len(shown)] and basis.endswith(f"; and {len(codes) - len(shown)} more codes"), basis
+
+
+def test_every_payers_record_ranks_a_code_of_a_whole_claim_only_where_the_payers_own_is_thin(kind):
+    """Testcare denied whole claims for CO-50, a reason only another payer's denials hold (Quillfield: 6 of 12 paid later).
+    On a claim of 99213 (Testcare's own record: 12 denials) and 11102 (3: too few), 99213 takes Testcare's record and 11102
+    every payer's reason 50, the words saying it has too few of its own. On a claim of 11102 and 17110 (0), both thin,
+    every payer's rate for reason 50 decides, the words naming Testcare's count of each code."""
+    c = kind.conn
+    rates_world(c)
+    reason_50_world(c)
+    mixed = whole_claim(c, "ZZ00T0730C001", [("99213", 150, "2026-07-01"), ("11102", 120, "2026-07-01")], reason=("CO", "50"))
+    thin = whole_claim(c, "ZZ00T0731C001", [("11102", 120, "2026-07-01"), ("17110", 100, "2026-07-01")], reason=("CO", "50"))
+    add_item(c, "F-mixed", **claim_item(mixed, ["99213", "11102"], carc="50", cents=18000))
+    add_item(c, "F-thin", **claim_item(thin, ["11102", "17110"], carc="50", cents=11000))
+    kind.reopen()
+    c = kind.conn
+    r = sc.recovery_rates(c)
+    own, every = r["levels"]["gc"][f"{TESTCARE}|99213"], r["levels"]["r"]["50"]
+    assert (every["n"], every["paid_n"]) == (12, 6) and f"{TESTCARE}|50" not in r["levels"]["gr"]
+    sc.apply_expected_values(c, r)
+    want = round((150 * own["rate"] + 120 * every["rate"]) / 270, 4)
+    assert stored(c, "F-mixed") == (round(18000 * want), want, (
+        f"each unpaid code of the claim: {TESTCARE}'s own record unless said, its dollars split by charge; 99213 $100 at "
+        f"{own['rate']:.0%} (later paid 4 of 12 of its denials of it); 11102 $80 at {every['rate']:.0%} (too few of its own: every "
+        "payer later paid 6 of 12 of their denials for reason 50)"))
+    assert stored(c, "F-thin") == (round(11000 * every["rate"]), every["rate"], (
+        f"reason: all payers later paid 6 of 12 of their denials for reason 50 ({every['rate']:.0%} of their dollars); {TESTCARE} "
+        "has 3 denials of 11102 and 0 of 17110 on file, fewer than 10 each"))
+
+
+def test_a_whole_claim_denial_with_no_reason_keeps_its_full_dollars_but_for_codes_its_payer_almost_never_pays(kind):
+    """A whole claim denied with no reason on the remittance keeps its full dollars, as before (whether the payer or the
+    patient owes it needs a look of its own), except the share of a code the run judged its payer almost never pays: that
+    share is worth the payer's own count, as the item's "Why Zephyr does not pay 99203" block says."""
+    c = kind.conn
+    rates_world(c)
+    one = whole_claim(c, "ZZ00Z0740C001", [("99203", 300, "2026-07-01"), ("17000", 100, "2026-07-01")], payer="ZEPHYR TEST HEALTH")
+    other = whole_claim(c, "ZZ00Z0741C001", [("17000", 100, "2026-07-01")], payer="ZEPHYR TEST HEALTH")
+    rp.save(c, {rp.pattern_key(ZEPHYR, "99203", "2026-07-01"): {"code": "99203", "answered": 48, "paid": 1, "groups": [ZEPHYR],
+                                                               "widened": False, "from": "2025-01-01", "to": None}},
+            at="2026-08-02T00:00:00+00:00", run_id="r1")
+    add_item(c, "F-one", **claim_item(one, ["99203", "17000"], payer=ZEPHYR, carc=None, cents=40000))
+    add_item(c, "F-other", **claim_item(other, ["17000"], payer=ZEPHYR, carc=None, cents=10000))
+    kind.reopen()
+    c = kind.conn
+    sc.apply_expected_values(c, sc.recovery_rates(c))
+    want = round((300 * round(1 / 48, 4) + 100 * 1.0) / 400, 4)
+    assert stored(c, "F-one") == (round(40000 * want), want, (
+        f"each unpaid code of the claim: {ZEPHYR}'s own record unless said, its dollars split by charge; 99203 $300 at 2% (paid 1 of "
+        "48 of its answers); 17000 $100 at 100% (no recovery history for it: its full dollars)"))
+    assert stored(c, "F-other") == (10000, None, sc.NO_HISTORY_WORDS)
+
+
 # ================================================================================================= the whole cycle
 def test_the_cycle_ranks_a_code_the_payer_almost_never_pays_by_the_payers_own_count(estore, eledger, tmp_path):
     """The run as the cycle runs it, through EMA's readers and the detection run: VA denied 77600 on 25 claims only EMA's
@@ -466,6 +676,51 @@ def test_the_cycle_ranks_a_code_the_payer_almost_never_pays_by_the_payers_own_co
     # the history counts VA's answers from EMA's books (no remittance of VA's is on file)
     r = sc.recovery_rates(estore.conn, save=False)
     assert r["levels"]["gc"]["VA Community Care|77600"]["n"] == 25 and r["sources"]["ema"] == 25
+    bc = items(estore, "payer_group='Anthem / BCBS' AND procedure_code='17000' AND service_date='2026-04-01' AND COALESCE(stale,0)=0")
+    assert len(bc) == 1 and bc[0]["recovery_basis"].startswith("payer group x code x reason: Anthem / BCBS later paid 10 of 12")
+    order = worklist_order(estore.conn)
+    assert all(order.index(bc[0]["finding_id"]) < order.index(f["finding_id"]) for f in mine)
+
+
+def test_the_cycle_ranks_a_whole_claim_denial_by_the_payers_own_count_for_each_code(estore):
+    """The run as the cycle runs it: Zephyr denied 22 whole claims (claim status 4, CO-16), each a 99203 charged $200 and
+    an 11102 charged $150, and paid one other 99203. The run judges both codes from Zephyr's remittances (99203: paid 1 of
+    its 23 answers; 11102: 0 of 22), and each item is worth each code's share of its dollars (split by the claim's charges
+    on file) at that count, the words naming both counts, the same as the items' "Why Zephyr does not pay" blocks. Blue
+    Cross's smaller B15 denial, a pattern it pays, ranks above every one of them."""
+    from tests import ema_fixtures as F
+    from tests.test_ema_wiring import items, run
+    from tests.test_ema_wiring import remit as eremit
+    for n in range(12):
+        pcn, who = F.claim_id(300 + n), {"last": f"BEE{n}", "member": f"B{n:011d}"}
+        eremit(estore, trace=f"8890{n:05d}", paid_on="2025-10-20",
+               claims=[dict(who, pcn=pcn, lines=[("2025-10-01", "17000", 200, 0, [("CO", "B15", 200)])])])
+        if n < 10:
+            eremit(estore, trace=f"8891{n:05d}", paid_on="2025-11-20",
+                   claims=[dict(who, pcn=pcn, lines=[("2025-10-01", "17000", 200, 120, [("CO", "45", 80)], {"allowed_cents": 12000})])])
+    eremit(estore, trace="88920001", paid_on="2026-04-10",
+           claims=[{"pcn": F.claim_id(330), "last": "BEEX", "member": "B99999999999",
+                    "lines": [("2026-04-01", "17000", 60, 0, [("CO", "B15", 60)])]}])
+    for n in range(22):
+        eremit(estore, trace=f"7790{n:05d}", paid_on="2026-04-20", payer="ZEPHYR TEST HEALTH",
+               claims=[{"pcn": F.claim_id(400 + n), "last": f"ZED{chr(65 + n)}", "first": "MIKE", "member": f"Z{n:011d}", "status": "4",
+                        "lines": [("2026-04-02", "99203", 200, 0, [("CO", "16", 200)]), ("2026-04-02", "11102", 150, 0, [("CO", "16", 150)])]}])
+    eremit(estore, trace="77910001", paid_on="2026-04-20", payer="ZEPHYR TEST HEALTH",
+           claims=[{"pcn": F.claim_id(430), "last": "ZEDPAID", "first": "MIKE", "member": "Z99999999999",
+                    "lines": [("2026-04-02", "99203", 200, 110, [("CO", "45", 90)], {"allowed_cents": 11000})]}])
+    run(estore)
+    mine = items(estore, "signal='CLAIM_DENIED_UNPAID' AND payer_group=? AND COALESCE(stale,0)=0", ZEPHYR)
+    assert len(mine) == 22
+    rate = round((200 * round(1 / 23, 4) + 150 * 0.0) / 350, 4)
+    for f in mine:
+        d = f["shortfall_cents"]
+        assert d > 0 and (f["recovery_rate"], f["expected_value_cents"]) == (rate, round(d * rate)), (f["recovery_rate"], f["recovery_basis"])
+        assert f["recovery_basis"] == (f"each unpaid code of the claim: {ZEPHYR}'s own record unless said, its dollars split by charge; "
+                                       f"99203 {sc.usd0(round(d * 200 / 350))} at 4% (paid 1 of 23 of its answers); 11102 "
+                                       f"{sc.usd0(round(d * 150 / 350))} at 0% (paid 0 of 22 of its answers)")
+    # the drawer's blocks say the same counts
+    assert [(b["code"], b["evidence"]["answered"], b["evidence"]["paid"]) for b in rp.why(estore.conn, mine[0])] == [
+        ("11102", 22, 0), ("99203", 23, 1)]
     bc = items(estore, "payer_group='Anthem / BCBS' AND procedure_code='17000' AND service_date='2026-04-01' AND COALESCE(stale,0)=0")
     assert len(bc) == 1 and bc[0]["recovery_basis"].startswith("payer group x code x reason: Anthem / BCBS later paid 10 of 12")
     order = worklist_order(estore.conn)
