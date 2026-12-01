@@ -154,8 +154,8 @@ def test_a_medicare_carriers_mb_stays_medicare_and_a_supplement_carriers_mb_stay
 
 
 def test_the_va_and_a_states_own_medicaid_never_sell_a_medicare_advantage_plan():
-    """Not in the design's list (it names supplement and TRICARE carriers): a Medicare word in the contract class of the VA
-    or of a state's own Medicaid program (a crossover from Medicare) does not make the line Medicare Advantage."""
+    """As for supplement and TRICARE carriers: a Medicare word in the contract class of the VA or of a state's own Medicaid
+    program (a crossover from Medicare) does not make the line Medicare Advantage."""
     assert p("KY MEDICAID", "MC", "TEST MEDICARE CROSSOVER").lob == "medicaid_ffs"
     assert p("IN MEDICAID", None, "TEST MEDICARE CROSSOVER").lob == "medicaid_ffs"
     assert p("VETERANS AFFAIRS", "VA", "TEST MEDICARE").lob == "va"
@@ -199,6 +199,7 @@ def test_with_no_contract_class_the_rate_base_is_todays_group_for_every_name_and
     ("ACME HEALTH PLAN", "MB", "TEST MEDICARE ADVANTAGE PPO", "Acme Health Plan Medicare Advantage", "medicare_advantage"),
     ("HUMANA", "12", "TEST CAPITATED MEDICAID", "Humana Medicaid", "medicaid"),
     ("HUMANA CARE PLAN", "16", "TEST CAPITATED MEDICAID", "Humana Medicaid", "medicaid"),
+    ("CIGNA MEDICARE", "MC", "TEST CAPITATED MEDICAID", "Cigna Medicaid", "medicaid"),
     ("HUMANA", "16", "TEST MEDICARE SUPPLEMENT", "Humana Medicare Supplement", "supplement"),
     ("HUMANA CARE PLAN", "15", "TEST MEDICARE SUPPLEMENT", "Humana Medicare Supplement", "supplement"),
     ("CIGNA MEDICARE", "16", "TEST MEDICARE SUPPLEMENT", "Cigna Medicare Supplement", "supplement"),
@@ -214,9 +215,9 @@ def test_the_rate_base_for_every_corrected_kind(name, cfi, cc, base, kind):
 
 
 def test_one_plan_reaches_one_rate_base_under_each_of_its_payers_names():
-    """Beyond the design's rule: where the contract class confirms the kind CLP06 gives, but today's group would name a group
-    of one kind for another ('Humana Medicare Advantage Medicaid': the Medicare Advantage payer name filed MC), the plan joins
-    its family's base for that kind, where its lines under the payer's other name are. With no contract class, today's group."""
+    """Where the contract class confirms the kind CLP06 gives, but today's group would name a group for two kinds ('Humana
+    Medicare Advantage Medicaid': the Medicare Advantage payer name filed MC), the plan joins its family's base for that
+    kind, where its lines under the payer's other name are. With no contract class, today's group."""
     a = p("HUMANA CARE PLAN", "MC", "TEST CAPITATED MEDICAID")
     b = p("HUMANA", "MC", "TEST CAPITATED MEDICAID")
     assert (a.rate_base, a.rate_kind) == (b.rate_base, b.rate_kind) == ("Humana Medicaid", "medicaid")

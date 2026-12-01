@@ -83,8 +83,8 @@ CFI_STATES = {"11": "commercial", "12": "commercial", "13": "commercial", "14": 
               "BL": "commercial", "CI": "commercial", "HM": "commercial", "16": "medicare_advantage", "MA": "medicare",
               "MB": "medicare", "MC": "medicaid", "CH": "tricare", "TV": "tricare", "VA": "va"}
 # a payer of these kinds never sells a Medicare Advantage plan, whatever Medicare word its contract class holds: a
-# supplement carrier's Medicare Select plan stays a supplement. The VA and a state's own Medicaid program (STATE_MEDICAID)
-# are added to the design's two: a Medicare word in a crossover's contract class does not make them Medicare Advantage.
+# supplement carrier's Medicare Select plan stays a supplement; a Medicare word in the contract class of a crossover to the
+# VA or to a state's own Medicaid program (STATE_MEDICAID, checked beside these) does not make the line Medicare Advantage
 NEVER_ADVANTAGE = ("supplement", "tricare", "va")
 
 # ------------------------------------------------------------------------------------------------------------ words
@@ -148,7 +148,7 @@ class InsurerProduct(NamedTuple):
 
 
 class Split(NamedTuple):
-    """A schedule read apart from a rate base (detection reads them, section 4.2): its rate group, the dimension it was
+    """A schedule read apart from a rate base (detection reads them from the data): its rate group, the dimension it was
     read by (g employer group, t product type, c named product) and the words a page shows for it."""
     rate_group: str
     dim: str
@@ -234,8 +234,8 @@ def _by_contract_class(family: str, kind: str, cc: str | None) -> str | None:
 
 def _line_of_business(family: str, group: str, kind: str, cfi: str | None, cc: str | None,
                       payer_id: str) -> tuple[str, bool, str]:
-    """(line of business, whether the contract class decided it, what CLP06 and the name alone give): the rules of the
-    design's section 3.2, the first that applies."""
+    """(line of business, whether the contract class decided it, what CLP06 and the name alone give): rules 1 to 9 below,
+    the first that applies."""
     if payer_id in codes.VA_PAYER_IDS:                          # 1: the VA's network, whatever the name says
         return "va", False, "va"
     if group in codes.FIXED_KIND_GROUPS:                        # 2: a plan whose kind its filing indicator misreports
@@ -256,7 +256,7 @@ def _corrected_base(group: str, name_kind: str, kind: str) -> str:
     supplement adds ' Medicare Supplement' unless the group is a supplement group already; the Federal Employee Program
     and BlueCard keep the commercial group."""
     stem = group
-    for suffix in (" Medicare Advantage", " Medicaid"):
+    for suffix in (" Medicare Advantage", " Medicaid", " Medicare Supplement"):
         if stem.endswith(suffix):
             stem = stem[:-len(suffix)]
             break
@@ -320,7 +320,9 @@ def product_of(payer_name: str | None, cfi: str | None, contract_class: str | No
     if by_cc:
         # the contract class says which plan this is: its kind's base, named from the group's stem. That is today's group
         # wherever the contract class only confirms CLP06, except a group today's rule names for two kinds ('Humana
-        # Medicare Advantage Medicaid'), whose plan joins its lines under the payer's other name (beyond the design's rule)
+        # Medicare Advantage Medicaid'), whose plan joins its lines under the payer's other name. Only the rates move:
+        # windows and routes keep codes.payer_group_kind's group and kind until the owner says whether they follow the
+        # plan the contract class names too (the insurer map's open question 5; some windows would shorten)
         rate_base, rate_kind = _corrected_base(group, kind, new_kind), new_kind
     else:
         rate_base, rate_kind = pg_group, pg_kind
@@ -363,7 +365,7 @@ def patients_per_cc(pairs: Iterable[tuple[str | None, str | None]]) -> dict[str,
 
 # ------------------------------------------------------------------------------------------------------------ schedules
 def split_keys(p: InsurerProduct) -> tuple[tuple, ...]:
-    """The keys a product's lines can be read apart under, in the order detection reads them (section 4.2): its employer
+    """The keys a product's lines can be read apart under, in the order detection reads them: its employer
     group (one plan across the payers of its family and line of business when the number is long enough, else within its
     rate base), its product type within its rate base, its contract class within its rate base."""
     out = []
@@ -391,6 +393,8 @@ def split_display(base: str, dim: str, p: InsurerProduct, salt: bytes | None = N
     """What a page calls a schedule read apart from `base` by one of `p`'s keys. A coded product and an employer group
     show their '#' label when the store's salt is given, else words only."""
     if dim == "g":
+        # an employer plan read across the payers of its family is named for the family, not one payer: what the owner
+        # wants it called (the plan paid through two administrators, the insurer map's open question 11) would go here
         head = " ".join(w for w in (p.family, LOB_WORDS.get(p.lob, "")) if w) if p.employer_pooled else base
         return f"{head}, group {label_display(salt, p.employer_label)}" if salt else f"{head}, an employer group"
     if dim == "t" and p.ptype:
