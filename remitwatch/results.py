@@ -75,8 +75,9 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
-VERSION = "2"                               # the attribution rules: every figure and snapshot records it (2: money
-                                            # taken back and paid again, bookkeeping, every counted dollar, rv2)
+VERSION = "3"                               # the attribution rules: every figure and snapshot records it (2: money
+                                            # taken back and paid again, bookkeeping, every counted dollar, rv2; 3: the
+                                            # owner's work out of lost to deadlines, on a line of its own, 1 Dec 2026)
 DASH_KEY = "results:dashboard"              # meta: the figures the run worked out
 MONTHS_SHOWN = 24                           # the return on cost's months on the page (every month counts in its totals)
 LISTS_KEY = "results:lists"                 # meta: the items behind each figure (counts equal lists)
@@ -121,15 +122,19 @@ YEAR_BASIS = {
     "returned": ("The part of it that came after RemitWatch flagged the item: the money returned at the top of Results, the "
                  "return on RemitWatch, which never counts money paid before RemitWatch flagged an item."),
     "lost": ("Items whose last window to appeal or correct closed that week with the money still owed and no person's decision "
-             "made before it closed (denied and short-paid lines, payment fees and refunds), at their dollars short, each line "
-             "once, never more than the item was ever short less what EMA wrote off on it (counted as given up) and what came "
-             "back on it. An item a person let go, sent or marked done before its window closed, or that an owner-approved "
-             "policy accepts, is never lost; a decision made after the window closed does not take the loss back."),
+             "made before it closed (denied and short-paid lines and refunds), at their dollars short, each line once, never "
+             "more than the item was ever short less what EMA wrote off on it (counted as given up) and what came back on it. "
+             "An item a person let go, sent or marked done before its window closed, or that an owner-approved policy "
+             "accepts, is never lost; a decision made after the window closed does not take the loss back. The owner's work "
+             "(a contract question, a payment vendor's fees) is not counted here: what its windows took is on the owner's "
+             "own line."),
     "given_up": ("What EMA wrote off that week at posting on items no person decided and no owner-approved policy covers "
                  "(service from 2025 on)."),
 }
 YEAR_COLUMNS = ("worked", "back", "lost", "given_up")
-YEAR_KEY_RE = re.compile(r"(worked|back|lost|given_up|returned):(?:(week|week_now):(\d{4}-\d{2}-\d{2})|since)")
+# owner_lost: the owner's work (detect.OWNER_WORK_SIGNALS) whose windows closed, which the scoreboard says on the owner's own
+# line and never in its lost to deadlines (year_figures)
+YEAR_KEY_RE = re.compile(r"(worked|back|lost|given_up|returned|owner_lost):(?:(week|week_now):(\d{4}-\d{2}-\d{2})|since)")
 AT_RISK_DAYS = 14
 SETTLE_DAYS = 14                            # a week's money figures freeze this long after the week ends
 MIN_RATE_N = 20                             # fewer cases than this on either side: "not enough cases yet"
@@ -2479,18 +2484,26 @@ def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
     run the same condition, so they agree on either host. cols: the findings' columns (None names them all), so a store
     without legal_deadline or closes_on dates by what it has (states.last_day_sql). Raises KeyError for a key that is not
     one of these."""
+    from .detect import OWNER_OPEN_STATES, owner_open_sql, owner_work_sql
     money = ",".join(f"'{c}'" for c in RETURN_CATEGORIES)
     scope = ",".join(f"'{c}'" for c in STATE_CATEGORIES)
     if key.startswith("state:"):
         st = key.split(":", 1)[1]
         if st not in STATE_LABELS:
             raise KeyError(key)
-        return f"f.category IN ({scope}) AND COALESCE(f.stale,0)=0 AND f.work_state=?", [st]
+        # an open state (Work now, Waiting) counts the billers' items: the owner's open questions are the owner_work figure.
+        # A closed state keeps every item, so each item is in exactly one figure
+        billers = f" AND NOT {owner_work_sql('f.')}" if st in OWNER_OPEN_STATES else ""
+        return f"f.category IN ({scope}) AND COALESCE(f.stale,0)=0 AND f.work_state=?{billers}", [st]
+    if key == "owner_work":
+        # the owner's open questions (a contract question, a payment vendor's fees), said once on a line of their own
+        return f"f.category IN ({scope}) AND {owner_open_sql('f.')}", []
     last = _last_day_sql(today, cols)
     if key == "at_risk":
-        # the last day the money can be asked for, as Work and Today date it (states.last_day_sql, review e-1)
+        # the last day the money can be asked for, as Work and Today date it (states.last_day_sql, review e-1). A biller's
+        # money: the owner's work closing then is the owner's (owner_work), never at risk here
         return (f"f.category IN ({money}) AND COALESCE(f.stale,0)=0 AND f.work_state='work_now' AND {last} >= ? "
-                f"AND {last} <= ?", [today, _add(today, AT_RISK_DAYS)])
+                f"AND {last} <= ? AND NOT {owner_work_sql('f.')}", [today, _add(today, AT_RISK_DAYS)])
     if key in ("given_up", "given_up:recoverable", "given_up:past", "given_up:weeks", "given_up:skin"):
         from .states import SKIN_POLICY, SKIN_RULE
         # the owner's skin substitute policy: a write-off EMA made on a day the policy was in force carries owner_policy
@@ -2526,7 +2539,7 @@ def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
     raise KeyError(key)
 
 
-LIVE_KEYS = tuple([f"state:{s}" for s in STATE_LABELS] + ["at_risk", "given_up", "given_up:recoverable", "given_up:past"])
+LIVE_KEYS = tuple([f"state:{s}" for s in STATE_LABELS] + ["at_risk", "given_up", "given_up:recoverable", "given_up:past", "owner_work"])
 
 
 def live_cents(key: str, today: str) -> tuple[str, list]:
@@ -2551,9 +2564,10 @@ def live_cents(key: str, today: str) -> tuple[str, list]:
 
 def live_figures(conn: sqlite3.Connection, today: Any = None) -> dict:
     """The figures counted on the findings table at the moment of asking (both hosts): items by state, money at risk in
-    the next 14 days, money given up without a decision (with the part still inside its window)."""
+    the next 14 days, money given up without a decision (with the part still inside its window), and the owner's open
+    questions (owner_work), which no other figure here counts."""
     t = _today(today)
-    out: dict = {"states": {}, "at_risk": {"n": 0, "cents": 0}, "given_up": {"n": 0, "cents": 0}}
+    out: dict = {"states": {}, "at_risk": {"n": 0, "cents": 0}, "given_up": {"n": 0, "cents": 0}, "owner_work": {"n": 0, "cents": 0}}
     if not _fx(conn):
         return out
     fc = _cols(conn, "findings")
@@ -2690,13 +2704,14 @@ class _Days:
         return self._weeks[day]
 
 
-def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict, att: dict | None = None) -> dict:
+def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict, att: dict | None = None, gone: dict | None = None) -> dict:
     """What the run's attribution and registry give the scoreboard's weeks, kept in the figures so both hosts read it
     without the lists: the money after RemitWatch flagged an item, week by week and item by item ('returned'), the losses
-    the registry counted ('lost'), every item and line the registry counted lost ('lost_items', 'lost_lines': never
-    counted again) with the dollars each was short at its first flag ('lost_sizes'), and the days money was counted on
-    each item's attribution group and on every item of the same line ('paid_days', _line_mates: a payment that closed an
-    item near a day the attribution counted money on its group or line is that same payment)."""
+    the registry counted ('lost') with the signal of each item they name ('lost_signals'), every item and line the
+    registry counted lost ('lost_items', 'lost_lines': never counted again) with the dollars each was short at its first
+    flag ('lost_sizes'), and the days money was counted on each item's attribution group and on every item of the same line
+    ('paid_days', _line_mates: a payment that closed an item near a day the attribution counted money on its group or line
+    is that same payment). gone: what the registry kept of each item no longer listed (compute's, as stored with the lists)."""
     start = week_of(SCOREBOARD_FROM)
     parts: dict = {"returned": {}, "lost": {}}
     for k, v in lists.items():
@@ -2704,6 +2719,19 @@ def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict, att: dict |
             pre = f"{col}:week:"
             if k.startswith(pre) and k[len(pre):] >= start:
                 parts[col][k[len(pre):]] = v
+    # the signal of each item these losses name, as the run read it: the findings' own, else what the registry kept of an
+    # item no longer listed. The scoreboard tells the owner's work from a biller's by it (_owner_ids), and the dashboard's
+    # copy holds no registry (results_items is not in cloud.SERVING_TABLES): kept here, both hosts read the same signal
+    named = sorted({str(r[0]) for rows in parts["lost"].values() for r in rows or () if isinstance(r, (list, tuple)) and r})
+    signals: dict[str, str] = {}
+    if named and _fx(conn):
+        signals.update({fid: s for fid, s in _in_rows(conn, "SELECT finding_id, signal FROM findings WHERE finding_id IN ({ids})",
+                                                       named) if s})
+    for fid in named:
+        g = (gone or {}).get(fid)
+        if fid not in signals and isinstance(g, dict) and g.get("signal"):
+            signals[fid] = g["signal"]
+    parts["lost_signals"] = signals
     days: dict[str, set] = defaultdict(set)
     # the run's own attribution when it is at hand (every counted dollar's day); the stored detail (the events kept for
     # display) for figures an older run stored
@@ -2772,7 +2800,35 @@ def _in_rows(conn: sqlite3.Connection, sql: str, ids: Iterable) -> Iterator[tupl
 
 
 def _year_blank() -> dict:
-    return {"worked": {}, "back": {}, "returned": {}, "lost": {}, "given_up": {}, "extra": {"back": 0, "returned": 0, "lost": 0}}
+    return {"worked": {}, "back": {}, "returned": {}, "lost": {}, "given_up": {}, "owner_lost": {},
+            "extra": {"back": 0, "returned": 0, "lost": 0}}
+
+
+def _owner_ids(conn: sqlite3.Connection, ids: Iterable[str], signals: dict | None = None) -> set[str]:
+    """Which of these items are the owner's work (detect.OWNER_WORK_SIGNALS), by their signal on the findings, else as the
+    run stored it with the losses it counted (signals: year_parts' lost_signals), else, for figures a build before stored
+    without it, in the gone map the run stored with its lists (meta results:lists). Never by the registry (results_items):
+    the dashboard's copy does not hold it, and a loss read on the server's store and on the serverless pages must land on
+    the same line."""
+    from .detect import OWNER_WORK_SIGNALS
+    ids = sorted(set(ids))
+    sig: dict[str, Any] = {}
+    if ids and _fx(conn):
+        sig.update({fid: s for fid, s in _in_rows(conn, "SELECT finding_id, signal FROM findings WHERE finding_id IN ({ids})", ids)})
+    kept = signals if isinstance(signals, dict) else {}
+    rest = [f for f in ids if f not in sig]
+    for fid in rest:
+        if kept.get(fid):
+            sig[fid] = kept[fid]
+    rest = [f for f in rest if f not in sig]
+    if rest:
+        stored = _meta(conn, LISTS_KEY, {})
+        gone = stored.get("gone") if isinstance(stored, dict) else None
+        for fid in rest:
+            g = gone.get(fid) if isinstance(gone, dict) else None
+            if isinstance(g, dict):
+                sig[fid] = g.get("signal")
+    return {fid for fid, s in sig.items() if s in OWNER_WORK_SIGNALS}
 
 
 def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None = None) -> dict:
@@ -2796,7 +2852,7 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         # (both hosts hold them), so a payment is still told from the same payment on another item of its line
         stored = _meta(conn, LISTS_KEY, {}) or {}
         if isinstance(stored.get("lists"), dict):
-            parts = _year_parts(conn, stored["lists"], stored.get("detail") or {})
+            parts = _year_parts(conn, stored["lists"], stored.get("detail") or {}, gone=stored.get("gone"))
     fc = _cols(conn, "findings")
     money = ",".join(f"'{c}'" for c in RETURN_CATEGORIES)
     start_week = week_of(SCOREBOARD_FROM)
@@ -3013,6 +3069,13 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
             if cents - take > 0:
                 w = day_of.week(day)
                 weeks[w]["lost"][fid] = weeks[w]["lost"].get(fid, 0) + cents - take
+    # the owner's work whose windows closed (a routine lower rate's claims, a payment vendor's fees: detect.OWNER_WORK_SIGNALS)
+    # is the owner's, said once on the owner's own line (owner_lost), never in the billers' lost to deadlines. Each dollar
+    # stays counted once: it moves from one column to the other
+    owner = _owner_ids(conn, {fid for wk in weeks.values() for fid in wk["lost"]}, (parts or {}).get("lost_signals"))
+    for wk in weeks.values():
+        for fid in [f for f in wk["lost"] if f in owner]:
+            wk["owner_lost"][fid] = wk["lost"].pop(fid)
     return {"weeks": dict(weeks), "flag_known": flag_known}
 
 
@@ -3021,10 +3084,12 @@ def year_summary(wk: dict | None) -> dict:
     flagged it, lost to deadlines and given up without a decision, each with its count of items."""
     wk = wk or _year_blank()
     ex = wk.get("extra") or {}
+    own = wk.get("owner_lost") or {}
     return {"worked_n": len(wk["worked"]), "back_cents": sum(wk["back"].values()) + ex.get("back", 0), "back_n": len(wk["back"]),
             "returned_cents": sum(wk["returned"].values()) + ex.get("returned", 0),
             "lost_cents": sum(wk["lost"].values()) + ex.get("lost", 0), "lost_n": len(wk["lost"]),
-            "given_up_cents": sum(wk["given_up"].values()), "given_up_n": len(wk["given_up"])}
+            "given_up_cents": sum(wk["given_up"].values()), "given_up_n": len(wk["given_up"]),
+            "owner_lost_cents": sum(own.values()), "owner_lost_n": len(own)}
 
 
 def year_list(wk: dict | None, col: str) -> list[list]:
@@ -3033,7 +3098,7 @@ def year_list(wk: dict | None, col: str) -> list[list]:
     wk = wk or _year_blank()
     if col == "worked":
         return [[f, 0] for f in sorted(wk["worked"])]
-    return sorted(([f, c] for f, c in wk[col].items()), key=lambda x: (-x[1], x[0]))
+    return sorted(([f, c] for f, c in (wk.get(col) or {}).items()), key=lambda x: (-x[1], x[0]))
 
 
 def year_since(yr: dict) -> dict:
@@ -3042,8 +3107,8 @@ def year_since(yr: dict) -> dict:
     for w, wk in yr["weeks"].items():
         if w < week_of(SCOREBOARD_FROM):
             continue
-        for col in ("worked", "back", "returned", "lost", "given_up"):
-            for f, c in wk[col].items():
+        for col in ("worked", "back", "returned", "lost", "given_up", "owner_lost"):
+            for f, c in (wk.get(col) or {}).items():
                 tot[col][f] = tot[col].get(f, 0) + c
         for k, v in wk["extra"].items():
             tot["extra"][k] += v
@@ -3123,7 +3188,7 @@ def compute(conn: sqlite3.Connection, today: Any = None, *, errors: list | None 
                "counts": {k: len(v) for k, v in lists.items()}}
     # what the scoreboard's weeks from Jan 1, 2026 read of this run (the money after the flag and the registry's losses, item
     # by item): kept in the figures, so a serverless host's copy reads them without the lists (year_figures)
-    payload["year_parts"] = _year_parts(conn, lists, detail, att)
+    payload["year_parts"] = _year_parts(conn, lists, detail, att, gone)
     return payload, {"lists": lists, "detail": detail, "gone": gone}
 
 
@@ -3629,8 +3694,8 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
                                    "answer time. Money that came back after the flag with no work in RemitWatch inside the payer's "
                                    "answer time is not counted: it is in Money back."),
                      "lost": f"{SINCE_LABEL}. {YEAR_BASIS['lost']}",
-                     "at_risk": f"Work now items whose filing date is in the next {AT_RISK_DAYS} days (a routine-rate review: "
-                                "its claims still inside their windows).",
+                     "at_risk": f"Work now items whose filing date is in the next {AT_RISK_DAYS} days, the billers' work only: the "
+                                "owner's contract questions are on the owner's own line.",
                      "given_up": f"{SINCE_LABEL}. {YEAR_BASIS['given_up']}"},
            "given_up_source": "results", "keys": {"recovered": "returned:a", "lost": "lost:since", "given_up": "given_up:since"}}
     # the self-check's own reading of money given up (every write-off standing now, whenever it was made), beside the figure
@@ -3640,6 +3705,9 @@ def scoreboard(conn: sqlite3.Connection, today: Any = None) -> dict:
         out["given_up_check"] = {"cents": g.get("cents"), "n": g.get("n"), "at": g.get("at"), "source": "selfcheck"}
     # the money the owner's skin substitute policy lets go, apart from every figure above (one definition: skin_policy_figure)
     out["skin_policy"] = skin_policy_figure(conn, t)
+    # the owner's open questions and what their windows took since Jan 1, 2026: one line of their own, in none of the
+    # figures above (owner_work_figure, the one the weekly email says)
+    out["owner_work"] = owner_work_figure(conn, t, yr=yr, live=live)
     if live["at_risk"].get("expected_n"):
         out["at_risk_expected_cents"] = live["at_risk"]["expected_cents"]
         out["counts"]["at_risk_expected"] = live["at_risk"]["expected_n"]
@@ -4140,7 +4208,8 @@ def recovered_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
 def email_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
     """A few plain lines for the weekly email: what RemitWatch recovered and, apart, what came back with no work in it
     (recovered_lines), at risk, how the spot checks agree, and the scoreboard's totals since Jan 1, 2026 (year_lines: items
-    worked, money back, lost to deadlines, given up without a decision)."""
+    worked, money back, lost to deadlines, given up without a decision), then the owner's open questions once
+    (owner_line), in none of the billers' figures."""
     lines = recovered_lines(conn, today)
     if not lines:
         return []
@@ -4158,19 +4227,59 @@ def email_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
     s = spot_summary(spot_rows_all(conn))
     if s["answered"]:
         lines.append(f"Spot checks: people agreed with RemitWatch on {s['agree']} of {s['answered']} items checked.")
-    return lines + year_lines(conn, today)
-
-
-def year_lines(conn: sqlite3.Connection, today: Any = None) -> list[str]:
-    """The scoreboard's totals from Jan 1, 2026 (the Since line, as read today), one line each, for the weekly email and
-    report: items worked, money back with its part after RemitWatch flagged it, lost to deadlines, given up without a
-    decision. Empty when they cannot be read (the rest of the email stands; the error is logged)."""
     try:
         yr = year_figures(conn, _today(today))
     except sqlite3.Error as exc:
         from . import runlog
-        runlog.caught(exc, "results.year_lines")
-        return []
+        runlog.caught(exc, "results.email_lines")
+        return lines
+    own = owner_line(owner_work_figure(conn, today, yr=yr, live=live))
+    return lines + year_lines(conn, today, yr=yr) + ([own] if own else [])
+
+
+def owner_work_figure(conn: sqlite3.Connection, today: Any = None, *, yr: dict | None = None, live: dict | None = None) -> dict:
+    """The owner's open questions (live: a contract question or a payment vendor's fees, detect.OWNER_WORK_SIGNALS, in
+    Work now or Waiting) and what their windows took since Jan 1, 2026 (year_figures' owner_lost): the one line the
+    scoreboard and the weekly email give them, in none of the billers' figures. Each figure opens its own list ('key',
+    'lost_key'). yr and live: what the caller already read."""
+    from .detect import OWNER_WORK_WORDS
+    t = _today(today)
+    live = live if live is not None else live_figures(conn, t)
+    yr = yr if yr is not None else year_figures(conn, t)
+    s = year_summary(year_since(yr))
+    ow = live.get("owner_work") or {"n": 0, "cents": 0}
+    return {"n": ow["n"], "cents": ow["cents"], "lost_cents": s["owner_lost_cents"], "lost_n": s["owner_lost_n"], "label": OWNER_WORK_WORDS,
+            "key": "owner_work", "lost_key": "owner_lost:since",
+            "basis": ("A contract question (a rate below Medicare or below the payer's usual rate on many claims, a fee schedule "
+                      "loaded late, a charge below what the payer allows, denials EMA posts as contractual) or a payment vendor's "
+                      "fees, in Work now or Waiting: the owner settles each once with the payer or the vendor, so no biller's "
+                      f"figure counts it. {SINCE_LABEL}, what their windows took is said here and never in Lost to deadlines.")}
+
+
+def owner_line(fig: dict, money: Callable[[Any], str] = usd) -> str | None:
+    """The owner's line in words ("Contract questions for the owner: N, $X"), for the weekly email and its report; None when
+    there is nothing to say. `money`: how the page or the email writes dollars."""
+    if not fig.get("n") and not fig.get("lost_cents"):
+        return None
+    line = (f"{fig['label']}: {int(fig.get('n') or 0):,}, {money(fig.get('cents') or 0)}. Not in the money above: no biller can appeal "
+            "them; the owner settles each once with the payer or the vendor.")
+    if fig.get("lost_cents"):
+        line += f" {SINCE_LABEL}, {money(fig['lost_cents'])} of their money passed its filing windows."
+    return line
+
+
+def year_lines(conn: sqlite3.Connection, today: Any = None, *, yr: dict | None = None) -> list[str]:
+    """The scoreboard's totals from Jan 1, 2026 (the Since line, as read today), one line each, for the weekly email and
+    report: items worked, money back with its part after RemitWatch flagged it, lost to deadlines, given up without a
+    decision. Empty when they cannot be read (the rest of the email stands; the error is logged). yr: year_figures as the
+    caller already read them."""
+    if yr is None:
+        try:
+            yr = year_figures(conn, _today(today))
+        except sqlite3.Error as exc:
+            from . import runlog
+            runlog.caught(exc, "results.year_lines")
+            return []
     s = year_summary(year_since(yr))
     part = f", of it {usd(s['returned_cents'])} after RemitWatch flagged it" if yr["flag_known"] else ""
     n = lambda k, one="item": f"{s[k]:,} {one if s[k] == 1 else one + 's'}"      # noqa: E731

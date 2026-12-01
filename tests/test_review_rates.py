@@ -239,15 +239,21 @@ def test_D1_claims_whose_window_closes_in_ten_days_leave_every_deadline_view(tmp
     Detector(store, run_id="grouped").run()
     [p] = findings(store, "signal='SECOND_RATE' AND COALESCE(stale,0)=0")
     print("pattern deadline:", p["appeal_deadline"], "| hint:", p["hint"], "| deadlines:", p["evidence"]["deadlines"], "| reason:", p["evidence"]["note"])
-    s1 = {d["bucket"]: (d["n"], d["shortfall_cents"]) for d in c.get("/api/summary").json()["deadlines"]}
-    due1 = c.get("/api/findings?category=underpayment&deadline=due").json()
-    print("summary deadline buckets as one-offs:", s0, "| grouped:", s1)
+    summary1 = c.get("/api/summary").json()
+    s1 = {d["bucket"]: (d["n"], d["shortfall_cents"]) for d in summary1["deadlines"]}
+    due1 = c.get("/api/findings?category=underpayment&deadline=due&owner_last=1").json()
+    print("summary deadline buckets as one-offs:", s0, "| grouped:", s1, "| the owner's line:", summary1.get("owner_work"))
     print("Due in 45 days as one-offs:", due0["total"], due0["shortfall_cents"], "| grouped:", due1["total"], due1["shortfall_cents"])
     soon = min(d for d, _n, _c in p["evidence"]["deadlines"])
     assert today.isoformat() <= soon <= (today + timedelta(days=30)).isoformat()
     assert s0.get("due_30d", (0, 0))[1] == 4 * 30000                     # the control: $1,200 due within 30 days
-    assert due1["total"] >= 1 and s1.get("due_30d", (0, 0))[1] >= 4 * 30000, \
+    # grouped, it is a routine-rate review: the owner's work since 1 Dec 2026, so the billers' 'Due within 30 days' holds none
+    # of it, and it never leaves sight: the 'Due in 45 days' list holds it on the owner's part of its count line, and the
+    # Overview's line for the owner counts it
+    assert s1.get("due_30d", (0, 0))[1] == 0, s1
+    assert due1["total"] >= 1 and due1["owner_work"]["n"] == 1 and due1["owner_work"]["cents"] >= 4 * 30000, \
         "$1,200 whose filing windows close in 10 days is in neither the 'Due within 30 days' figure nor the 'Due in 45 days' filter"
+    assert summary1["owner_work"]["n"] == 1 and summary1["owner_work"]["cents"] >= 4 * 30000, summary1["owner_work"]
     store.close()
 
 
@@ -268,6 +274,8 @@ def test_D2_no_deadline_alert_for_a_pattern_whose_first_windows_close_this_month
     print("DEADLINE alert grouped:    ", a1)
     assert a0, "control: the one-offs raise a DEADLINE alert"
     assert a1, "the same $1,200 grouped into a pattern raises no DEADLINE alert"
+    # grouped, it is the owner's work (1 Dec 2026): the alert says so, and counts none of it as a biller's money
+    assert a1[0].startswith("Contract questions for the owner: 1 with $1,200 of claims reach their filing windows by"), a1
     store.close()
 
 

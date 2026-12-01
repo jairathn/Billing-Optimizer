@@ -36,8 +36,8 @@ const DESKS = {
   denials:    {cat:'denial', title:'Denials', intro:'Lines and whole claims the payer paid $0 and has not paid since. Also claims the payer never answered, and claims rejected before they reached it or still in EMA\'s print batch.'},
   bundling:   {cat:'bundling', title:'Bundling & modifiers', intro:'Visits, procedures and add-ons paid $0 because the payer folded them into another service.'},
   downcoding: {cat:'downcoding', title:'Downcoding', intro:'Visits paid at a lower level than billed, and procedure codes the payer changed.'},
-  contracts:  {cat:'underpayment', title:'Contracts & underpayment', intro:"Claims paid below the payer's own usual rate, and contract rates that sit below Medicare."},
-  worklist:   {cat: MONEY_CATS, title:'Worklist', intro:'Every item from the four claim pages in one list, what is worth most first.'},
+  contracts:  {cat:'underpayment,owner', title:'Contracts & underpayment', intro:"Claims paid below the payer's own usual rate, and after them the contract questions for the owner: rates below Medicare, fee schedules, payment fees."},
+  worklist:   {cat: MONEY_CATS, title:'Worklist', intro:'Every item from the four claim pages in one list, what is worth most first, and after them the contract questions for the owner.'},
 };
 const BADGE_CAT = {denials:'denial', bundling:'bundling', downcoding:'downcoding', contracts:'underpayment'};
 // The tiles go by the item's state (remitwatch.states): what to work now (with the follow-ups whose day has come), what of
@@ -57,8 +57,12 @@ const TILE_TIPS = {todo:'Needs a person: the work now and the follow-ups whose d
 const ORDERS = [['value','Most likely money first'],['shortfall','Biggest amount'],['deadline','Due soonest'],['payer_money','By payer, most money first'],['payer','By payer name']];
 // the chance marks under an amount: the payer's recovery rate for the pattern below or above these moves the row
 const LOW_CHANCE = 0.35, HIGH_CHANCE = 0.75;
-// the owner's work: a rate pattern is a contract question, not a claim to work (detect.PATTERN_SIGNALS)
-const OWNER_SIGNALS = new Set(['SECOND_RATE', 'OLD_FEE_SCHEDULE']);
+// the owner's work (detect.OWNER_WORK_SIGNALS: a contract question, a payment vendor's fees): each row says whether it is one
+// (owner_work, from the server), so the page keeps no list of its own. Every list here puts them after the billers' items
+// under "For the owner"; the counts above a list are the billers' items, and the owner's open questions are one segment of
+// their own (/api/desk tiles.owner), whose click lists them (OWNER_FILT, the API's OWNER_GO)
+const OWNER_FILT = {owner:'only', state:'work_now,waiting', status:'all', deadline:'', sort:'value'};
+const OWNER_TIP = "Contract questions for the owner: a payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees. The owner settles each once with the payer or the vendor; no biller appeals them, so they are in none of the counts beside this.";
 // the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8)
 function byPayerView(f){ return f.kind === 'chase' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
 const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
@@ -75,8 +79,10 @@ const WL_STATES = [['todo','Work now and follow-ups due'],['work_now','Work now'
   ['accepted','Accepted'],['expired','Expired'],['cant_check','Can\'t be checked'],['skin_policy','Skin substitutes, not pursued'],['','Any state but skin substitutes']];
 // with nothing set aside by the owner's skin substitute policy (off unless the owner turns it on, the owner's decision of 29 Nov
 // 2026), the menu offers no list of it and "Any state" is every state (skin substitute items are ordinary work, labeled)
-const wlStatesFor = (held, f) => held || (f && f.state === SKIN_STATE) ? WL_STATES
-  : WL_STATES.filter(x => x[0] !== SKIN_STATE).map(x => x[0] === '' ? ['', 'Any state'] : x);
+// the owner's own list (OWNER_FILT: Work now and Waiting together) is offered as itself, so the menu never shows another state
+const wlStatesFor = (held, f) => { const base = held || (f && f.state === SKIN_STATE) ? WL_STATES
+    : WL_STATES.filter(x => x[0] !== SKIN_STATE).map(x => x[0] === '' ? ['', 'Any state'] : x);
+  return f && f.state && !base.some(x => x[0] === f.state) ? base.concat([[f.state, f.state === OWNER_FILT.state ? 'Work now and waiting' : f.state]]) : base; };
 const WL_EMA = [['','Anything EMA shows'],['auto_written_off','EMA wrote it off when the denial posted'],['written_off','Written off in EMA'],
   ['contractual','Written off as contractual'],['paid_other','Paid by another payer in EMA'],['on_ar','On EMA\'s A/R'],['ema_only','Only in EMA\'s reports'],
   ['worked','Worked in EMA'],['unworked','Nobody has worked these']];
@@ -85,7 +91,7 @@ const KIND_SHORT = {fix:'Correct it in EMA and resend it the way the item says.'
   note:'Send the appeal letter with the visit note from EMA.', rule:'Send the appeal letter; it cites the coding rule.',
   rate:'Ask the payer to reprocess at its usual rate.', check:'Decide: other payer, the patient, appeal, or let go.'};
 const ROWS = 20;
-const DESK_DEFAULTS = {kind:'', payer:'', status:'all', deadline:'', state:'todo', ema:'', q:'', sort:'value', signal:'', paid:'', min:'', year:'', handling:''};
+const DESK_DEFAULTS = {kind:'', payer:'', status:'all', deadline:'', state:'todo', ema:'', q:'', sort:'value', signal:'', paid:'', min:'', year:'', handling:'', owner:''};
 const ALERT_FLOOR = 50000;          // a payer change worth less than $500 takes no line on a category page
 const CHANGE_WORDS = {RAMP:'ramping up', RISING:'climbing', RESUMED:'back again'};
 const BULK_WORDS = {in_progress:'Mark started', appealed:'Mark sent', dismissed:'Let go', open:'Back to To do'};
@@ -106,6 +112,7 @@ function serviceYears(b, cur){
 }
 function tileOf(f){ return DESK_TILES.find(([k, l, s]) => s.deadline === (f.deadline||'') && s.status === f.status && s.state === (f.state||'')); }
 function viewName(f){
+  if(f.owner === 'only') return 'For the owner';
   const d = (WL_DEADLINES.find(x=>x[0]===(f.deadline||''))||['',''])[1], s = (WL_STATUSES.find(x=>x[0]===f.status)||['',f.status])[1];
   const st = f.state ? (WL_STATES.find(x=>x[0]===f.state)||['',f.state])[1] : '';
   return [st, d, ['open,in_progress','all'].includes(f.status) ? '' : s].filter(Boolean).join(' · ');
@@ -164,13 +171,14 @@ async function deskTab(v, key){
   let sent = ''; try { sent = encodeURIComponent(typed); } catch(e){ sent = encodeURIComponent(typed.replace(/[\uD800-\uDFFF]/g,'')); }
   const find = Object.assign({cache:'no-store'}, sent ? {headers:{'X-Search':sent}} : {});
   const scope = {category:D.cat, live:1, payer:f.payer, status:f.status, deadline:f.deadline, signal:f.signal, paid:f.paid, min:f.min, year:f.year, handling:f.handling, state:f.state, ema:f.ema};
-  // the Worklist lists the owner's rate patterns after a biller's claims, counted and findable (CRITIQUE_biller change 19)
-  const listUrl = n => '/api/findings?'+qs(Object.assign({}, scope, {kind:f.kind, sort:f.sort, limit:n, offset:0, owner_last: key === 'worklist' ? 1 : ''}));
+  // every list lists the owner's work after the billers' items, counted apart and findable (CRITIQUE_biller change 19, widened
+  // to every contract question and the payment vendors' fees on 1 Dec 2026); the owner's segment lists only theirs
+  const listUrl = n => '/api/findings?'+qs(Object.assign({}, scope, {kind:f.kind, sort:f.sort, limit:n, offset:0, owner_last:1, owner:f.owner}));
   // the tiles count under the chosen kind of work and reason; the kinds of work under the chosen tile, payment window and search
   const [b, dk, res, why, payers] = await Promise.all([briefNow,
-    api('/api/desk?'+qs({category:D.cat, payer:f.payer, min:f.min, status:f.status, deadline:f.deadline, paid:f.paid, kind:f.kind, reason:f.signal, year:f.year, handling:f.handling, state:f.state, ema:f.ema, tileset:'state'}), find),
+    api('/api/desk?'+qs({category:D.cat, payer:f.payer, min:f.min, status:f.status, deadline:f.deadline, paid:f.paid, kind:f.kind, reason:f.signal, year:f.year, handling:f.handling, state:f.state, ema:f.ema, tileset:'state', owner:f.owner}), find),
     api(listUrl(lim), find),
-    f.kind ? api('/api/worklist/counts?'+qs(Object.assign({}, scope, {signal:'', kind:f.kind})), find) : Promise.resolve(null),
+    f.kind ? api('/api/worklist/counts?'+qs(Object.assign({}, scope, {signal:'', kind:f.kind, owner:f.owner})), find) : Promise.resolve(null),
     payerList()]);
   if(run !== state.run) return;
   if(!b || !b.ready){ v.innerHTML = '<div class="panel"><h2>Nothing analysed yet</h2><div class="note">The first analysis run has not finished. Open Data and press Sync and analyse now.</div></div>'; return; }
@@ -188,6 +196,7 @@ async function deskTab(v, key){
   };
   const T = dk.tiles, z = {n:0, cents:0}, t = k => T[k] || z;
   const tile = tileOf(f), onTile = k => tile && tile[0] === k && !f.paid;
+  const ownOn = f.owner === 'only';
   const closed = ['expired','missed'].includes(f.deadline) || ['done','accepted','expired','cant_check',SKIN_STATE].includes(f.state);
   const waiting = f.status === 'appealed' || f.state === 'waiting';
   // the segments: the page's one header row with the view's name (DESIGN P2; CRITIQUE_premium change 3). Each is a count
@@ -201,6 +210,9 @@ async function deskTab(v, key){
   // the owner's skin substitute policy: a group of its own beside the counts (its items are in none of them), opening its list
   const sk = t(SKIN_STATE), skOn = f.state === SKIN_STATE;
   const skinSeg = sk.n || skOn ? `<div class="segs wk-segs wk-aside" role="group" aria-label="Set aside by the owner's policy"><button class="seg ${skOn?'on':''}" data-skin="1" aria-pressed="${skOn}" title="${esc(SKIN_TIP)}">Skin substitutes, not pursued <b>${num(sk.n)}</b>${sk.n ? `<span class="wk-c">${short$(sk.cents)}</span>` : ''}</button></div>` : '';
+  // the owner's open questions (Work now and Waiting): one segment of their own beside the billers' counts, in none of them
+  const ow = t('owner');
+  const ownerSeg = ow.n || ownOn ? `<div class="segs wk-segs wk-aside" role="group" aria-label="For the owner"><button class="seg ${ownOn?'on':''}" data-owner-seg="1" aria-pressed="${ownOn}" title="${esc(OWNER_TIP)}">For the owner <b>${num(ow.n)}</b>${ow.n ? `<span class="wk-c">${short$(ow.cents)}</span>` : ''}</button></div>` : '';
   const all = t('all');
   const allTip = 'Every item to do, whatever its state or filing window (open, started, sent).';
   // what to do, one row per kind of work under the chosen segment: under the list, in a fold
@@ -209,7 +221,7 @@ async function deskTab(v, key){
   const showAll = state.allReasons === key + '|' + f.kind;
   const reasonChips = f.kind && reasons.length > 1 ? `<div class="why-chips">${(showAll ? reasons : reasons.slice(0,5)).map(x=>`<button class="sigchip ${f.signal===x.signal?'on':''}" data-sig="${esc(x.signal)}" title="${esc(labelOf(b, x.signal).label)}">${esc(shortOf(b, x.signal))} <span class="muted">${num(x.n)} · ${money(x.cents)}</span></button>`).join('')}${reasons.length>5 && !showAll ? `<button class="ghost small more-why">+${reasons.length-5} more</button>` : ''}</div>` : '';
   // the policy's own list: its items are let go by the owner, some still inside a window (never "Window closed" over them)
-  const doText = k => skOn ? "Not pursued: the owner's policy for skin substitutes." : closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
+  const doText = k => skOn ? "Not pursued: the owner's policy for skin substitutes." : ownOn ? 'For the owner: settled once with the payer or the vendor, never appealed claim by claim.' : closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
   const pileRows = k => (k.piles||[]).map(p=>`<div class="pile-row" role="button" tabindex="0" data-kind="${k.key}" data-payer="${esc(p.payer)}"><span>${esc(p.payer)}</span><span class="tr-n"><b>${num(p.n)}</b> · ${money(p.cents)}</span><span></span></div>`).join('');
   const kindRows = kinds.map(k => { const top = (k.piles||[])[0];
     return `<div class="todo-row ${f.kind===k.key?'on':''}" data-kind="${k.key}" role="button" tabindex="0" aria-pressed="${f.kind===k.key}" aria-label="${esc(kindOf(b,k.key).label)}: ${esc(doText(k.key))} ${num(k.n)} items">${kindBadge(b, k.key)}<span class="tr-do ${closed||waiting?'muted':''}">${esc(doText(k.key))}</span>
@@ -254,14 +266,17 @@ async function deskTab(v, key){
   const grouped = f.sort === 'payer_money', groups = {};
   (res.groups || []).forEach(g => { groups[g.payer_group || ''] = g; });
   const ownerWork = res.owner_work && res.owner_work.n ? res.owner_work : null;
+  // the list's count line: the billers' items (res.work), or the owner's on their own list; the owner's in a list of both
+  // are said once, on the group's own line below
+  const counted = ownOn ? (res.owner_work || {n: res.total, cents: res.shortfall_cents}) : (res.work || {n: res.total, cents: res.shortfall_cents});
   const ncol = f.payer ? 5 : 6;
   state.wkRows = {}; res.items.forEach(r => { state.wkRows[r.finding_id] = r; });
   let prevPayer = null, ownerShown = false;
   const body = res.items.map(r => {
     let head = '';
-    if(ownerWork && !ownerShown && OWNER_SIGNALS.has(r.signal)){ ownerShown = true;
-      head = `<tr class="group-row wk-owner"><td colspan="${ncol}">For the owner: ${pl(ownerWork.n, 'rate pattern')} · ${money(ownerWork.cents)}. <span class="muted">One contract question each, for the owner under Contracts; counted here, never ranked among the claims.</span></td></tr>`; }
-    else if(grouped && !OWNER_SIGNALS.has(r.signal) && (r.payer_group || '') !== prevPayer){ const g = groups[r.payer_group || ''] || {n: 0, cents: 0};
+    if(ownerWork && !ownerShown && r.owner_work){ ownerShown = true;
+      head = `<tr class="group-row wk-owner"><td colspan="${ncol}">For the owner: ${pl(ownerWork.n, 'contract question')} · ${money(ownerWork.cents)}${ownOn ? '' : ' in this list'}. <span class="muted">The owner settles each once with the payer or the vendor (contract rates, fee schedules, payment fees). Counted apart, never ranked among the claims.</span></td></tr>`; }
+    else if(grouped && !r.owner_work && (r.payer_group || '') !== prevPayer){ const g = groups[r.payer_group || ''] || {n: 0, cents: 0};
       head = `<tr class="group-row wk-group"><td colspan="${ncol}"><span class="wk-gname">${esc(r.payer_group || 'Payer not known')}</span> <span class="muted">${pl(g.n, 'claim')} · ${money(g.cents)}</span><button class="ghost small wk-copy" data-payer="${esc(r.payer_group || '')}" title="The claim number, date of service and billed amount of each ${showPhi() ? 'claim, with the patient' : 'claim'}, for one call or one portal session">Copy the list for the call</button></td></tr>`; }
     prevPayer = r.payer_group || '';
     return head + rowHtml(b, r, {oneKind, onePayer: !!f.payer, oneSignal: !!f.signal, sort: f.sort, quiet: quietPayers});
@@ -271,10 +286,10 @@ async function deskTab(v, key){
   const emaOn = (f.kind || (single && kinds[0] ? kinds[0].key : '')) === 'note' && state.meta && (state.meta.modmed || state.meta.uploads) && !closed;
   const emaBtn = emaOn ? `<button class="ghost" id="emaBatch" title="${esc(state.meta.modmed ? "Reads each item's visit note from EMA and reviews it into a packet, about a minute each." : 'Reviews each visit note uploaded from EMA into a packet, about a minute each (Upload from EMA in the sidebar).')}">${state.meta.modmed ? 'Packets from EMA (next 10)' : 'Packets from uploaded notes (next 10)'}</button>` : '';
   v.innerHTML = `${dataLine(b)}
-    <div class="wk-head"><h1 class="page-title wk-title">${esc(D.title)}</h1><div class="segs wk-segs" role="group" aria-label="Which items">${segs}</div>${skinSeg}${emaBtn}</div>
+    <div class="wk-head"><h1 class="page-title wk-title">${esc(D.title)}</h1><div class="segs wk-segs" role="group" aria-label="Which items">${segs}</div>${ownerSeg}${skinSeg}${emaBtn}</div>
     ${skOn ? `<div class="note">The owner decided on Nov 28, 2026 not to pursue skin substitutes (HCPCS Q4100 to Q4999 and A2000 to A2999, and their application codes 15271 to 15278 on the same bill and day). These items are off Work now and Today's plan and count as let go by the owner's policy; credits, refunds and items a person decided are not among them. Only the owner can turn this off, on the Write-off policy page.</div>` : ''}
     ${f.deadline === 'followup' && (b.follow_ups||{}).note ? `<div class="note sev-medium">${esc(b.follow_ups.note)}</div>` : ''}
-    <div class="list-head wk-bar" id="listHead" tabindex="-1">${tile ? '' : `<span class="lh-count"><b>${pl(res.total, 'item')}</b> · <b>${money(res.shortfall_cents)}</b></span>`}
+    <div class="list-head wk-bar" id="listHead" tabindex="-1">${tile && !ownOn ? '' : `<span class="lh-count"><b>${pl(counted.n, 'item')}</b> · <b>${money(counted.cents)}</b></span>`}
       <span class="lh-tools">${sel('kind','Kind of work',kopts,f.kind||'')}${sel('payer','Payer',[['','Any payer'],...plist.map(p=>[p,p])],f.payer)}${sel('sort','Order',orders,f.sort)}
       <input data-f="q" maxlength="200" aria-label="Search this list" placeholder="Search  /" title="${showPhi()?'Patient, claim number or code':'Claim number or code'}" value="${esc(f.q)}"><button class="ghost" id="moreF" aria-expanded="${moreOpen}">Filters</button><button class="ghost" id="wlCsv">Export</button></span>
       ${startLbl ? `<button class="primary wk-go" id="startFirst" title="Open the first item of this list; j and k move through it">${startLbl}</button>` : ''}</div>
@@ -304,13 +319,16 @@ async function deskTab(v, key){
   const keyed = (el, fn) => { el.onclick = fn; el.onkeydown = e => { if((e.key==='Enter'||e.key===' ') && e.target===el){ e.preventDefault(); fn(e); } }; };
   v.querySelectorAll('[data-tile]').forEach(el=>keyed(el, e=>{ if(e.target.closest && e.target.closest('a')) return;
     const k = el.dataset.tile, s = DESK_TILES.find(x=>x[0]===k)[2];
-    set(Object.assign({paid:'', q:''}, s, {sort: k==='todo_decide' ? 'shortfall' : k==='todo_week' ? 'deadline' : k==='followup_due' ? 'payer_money' : 'value'}), `[data-tile="${k}"]`); }));
-  v.querySelectorAll('[data-skin]').forEach(el=>keyed(el, ()=>set(skOn ? {paid:'', q:'', state:'todo', status:'all', deadline:'', sort:'value'}
-    : {paid:'', q:'', state:SKIN_STATE, status:'all', deadline:'', sort:'shortfall'}, '[data-skin]')));
-  const link = (sel, patch, focus) => v.querySelectorAll(sel).forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set(Object.assign({paid:'', q:''}, patch), focus); });
+    set(Object.assign({paid:'', q:'', owner:''}, s, {sort: k==='todo_decide' ? 'shortfall' : k==='todo_week' ? 'deadline' : k==='followup_due' ? 'payer_money' : 'value'}), `[data-tile="${k}"]`); }));
+  v.querySelectorAll('[data-skin]').forEach(el=>keyed(el, ()=>set(skOn ? {paid:'', q:'', state:'todo', status:'all', deadline:'', sort:'value', owner:''}
+    : {paid:'', q:'', state:SKIN_STATE, status:'all', deadline:'', sort:'shortfall', owner:''}, '[data-skin]')));
+  // the owner's segment lists their open questions alone; pressed again, back to Work now
+  v.querySelectorAll('[data-owner-seg]').forEach(el=>keyed(el, ()=>set(ownOn ? {paid:'', q:'', state:'todo', status:'all', deadline:'', sort:'value', owner:''}
+    : Object.assign({paid:'', q:'', kind:'', signal:''}, OWNER_FILT), '[data-owner-seg]')));
+  const link = (sel, patch, focus) => v.querySelectorAll(sel).forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set(Object.assign({paid:'', q:'', owner:''}, patch), focus); });
   link('.see-followup', {state:'followup_due', status:'all', deadline:'', sort:'payer_money'}, '#listHead');
   link('.see-all', {state:'', deadline:'', status:'open,in_progress', sort:'deadline'}, '#listHead');
-  v.querySelectorAll('.see-state').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set({paid:'', q:'', state:a.dataset.state, status:'all', deadline:'', sort:'shortfall'}, '#listHead'); });
+  v.querySelectorAll('.see-state').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set({paid:'', q:'', state:a.dataset.state, status:'all', deadline:'', sort:'shortfall', owner:''}, '#listHead'); });
   v.querySelectorAll('.todo-row').forEach(r=>keyed(r, e=>{ if(e.target.closest && e.target.closest('a.pile')) return;
     set({kind: f.kind===r.dataset.kind ? '' : r.dataset.kind, signal:''}, `.todo-row[data-kind="${r.dataset.kind}"]`); }));
   v.querySelectorAll('.todo-chips [data-kind]').forEach(bt=>bt.onclick=()=>set({kind: f.kind===bt.dataset.kind ? '' : bt.dataset.kind, signal:''}, `.todo-chips [data-kind="${bt.dataset.kind}"]`));
@@ -332,7 +350,7 @@ async function deskTab(v, key){
     if(el.dataset.f === 'state' && el.value && f.status === 'open,in_progress' && f.deadline === 'valid'){ patch.status = 'all'; patch.deadline = ''; }
     set(patch, `select[data-f="${el.dataset.f}"]`); });
   v.querySelectorAll('[data-clear]').forEach(bt=>bt.onclick=()=>set({[bt.dataset.clear]: ''}, '#listHead'));
-  v.querySelectorAll('[data-reset]').forEach(bt=>bt.onclick=()=>set({state:'todo', deadline:'', status:'all', sort:'value'}, '#listHead'));
+  v.querySelectorAll('[data-reset]').forEach(bt=>bt.onclick=()=>set({state:'todo', deadline:'', status:'all', sort:'value', owner:''}, '#listHead'));
   v.querySelectorAll('input[data-f="q"]').forEach(q=>q.onkeydown = e => { if(e.key==='Enter') set({q: q.value}, 'input[data-f="q"]'); });
   if(state.focusQ){ const q = v.querySelector('input[data-f="q"]'); if(q) q.focus(); state.focusQ = false; }
   v.querySelector('#moreF').onclick = () => { state.moreF = Object.assign({}, state.moreF, {[key]: !moreOpen}); const m = v.querySelector('.more-f'); m.hidden = moreOpen; v.querySelector('#moreF').setAttribute('aria-expanded', String(!moreOpen)); };
@@ -350,7 +368,7 @@ async function deskTab(v, key){
   bindBulk(v);
   bindCopies(v);
   // Export sits in the bar, and in the Filters fold while an item's panel is docked beside the list (review d-8)
-  v.querySelectorAll('#wlCsv, #wlCsvDock').forEach(b => b.onclick = () => exportCsv(Object.assign({}, scope, {kind:f.kind, view:'worklist'}), find, key));
+  v.querySelectorAll('#wlCsv, #wlCsvDock').forEach(b => b.onclick = () => exportCsv(Object.assign({}, scope, {kind:f.kind, view:'worklist', owner:f.owner}), find, key));
   const fold = v.querySelector('#fold');
   if(fold){
     const load = () => { if(fold.open && !fold.dataset.done){ fold.dataset.done = '1';
@@ -554,12 +572,12 @@ function rowHtml(b, r, o){
   const under = r.window_cents != null ? `${pl(r.window_lines, 'line')} in range`
     : r.status && r.status !== 'open' ? `<span class="st st-${esc(r.status)}">${esc(STATUS_WORDS[r.status]||r.status)}</span>`
     : quietState ? `<span class="st st-${esc(ws)}" title="${esc(r.state_basis||'')}">${esc(quietState)}</span>` : chance;
-  const owner = OWNER_SIGNALS.has(r.signal);
+  const owner = !!r.owner_work;
   return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" data-kind="${esc(kindFor(b, r))}" data-signal="${esc(r.signal)}" ${due.closed && live ? 'data-closed="1"' : ''}${owner ? ' data-owner="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this item"></td>
     <td class="day" title="${esc(due.title)}"><span class="l1 ${due.cls}">${esc(due.l1)}</span><span class="l2">${esc(due.l2)}</span></td>
     <td class="who"><span class="l1">${who}${o.onePayer ? blind : ''}</span><span class="l2">${[claim, dos, member, o.onePayer ? last : ''].filter(Boolean).join(' · ')}${o.onePayer ? '' : `<span class="who-payer"> · ${esc(r.payer_group || '')}</span>`}</span></td>
     ${o.onePayer ? '' /* one payer: its can't-be-checked mark and "by <name>" ride in the who cell (review e-3) */ : `<td class="payer"><span class="l1">${esc(r.payer_group)}${blind}</span><span class="l2">${last}</span></td>`}
-    <td class="what" title="${esc(lb.label + (r.hint ? '. ' + r.hint : ''))}"><span class="l1">${o.oneSignal ? esc(lb.label) : `${o.oneKind ? '' : kindBadge(b, kindFor(b, r))+' '}${esc(shortOf(b, r.signal))}`}</span><span class="l2">${what2}</span></td>
+    <td class="what" title="${esc(lb.label + (r.hint ? '. ' + r.hint : ''))}"><span class="l1">${o.oneSignal ? esc(lb.label) : `${o.oneKind ? '' : (owner ? '<span class="kind k-owner">For the owner</span>' : kindBadge(b, kindFor(b, r)))+' '}${esc(shortOf(b, r.signal))}`}</span><span class="l2">${what2}</span></td>
     <td class="num" title="${esc(amountBasis(r))}"><span class="l1">${skinPh}${amt}</span><span class="l2">${under}</span></td></tr>`;
 }
 // a click on a claim number copies it; "Copy the list for the call" copies one payer's claims shown (claim number, date of
@@ -570,7 +588,7 @@ function bindCopies(v){
   const put = async (bt, text) => { try { await navigator.clipboard.writeText(text); said(bt, true); } catch(e){ said(bt, false); } };
   v.querySelectorAll('button.clm').forEach(bt => bt.onclick = e => { e.stopPropagation(); put(bt, bt.dataset.copy || ''); });
   v.querySelectorAll('.wk-copy').forEach(bt => bt.onclick = e => { e.stopPropagation();
-    const rows = Object.values(state.wkRows || {}).filter(r => (r.payer_group || '') === bt.dataset.payer && !OWNER_SIGNALS.has(r.signal));
+    const rows = Object.values(state.wkRows || {}).filter(r => (r.payer_group || '') === bt.dataset.payer && !r.owner_work);
     const lines = rows.map(r => [r.patient_control_number ? 'Claim ' + r.patient_control_number : '', r.service_date ? 'seen ' + shortDay(r.service_date) : '',
       r.charge_cents != null ? 'billed ' + money2(r.charge_cents) : '', showPhi() && r.patient ? r.patient : ''].filter(Boolean).join(', '));
     put(bt, `${bt.dataset.payer || 'Payer not known'}, ${pl(rows.length, 'claim')}\n` + lines.join('\n')); });

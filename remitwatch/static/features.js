@@ -183,6 +183,7 @@ async function progressTab(v){
     ${kpi('Being worked', money(g('appealed').cents+g('in_progress').cents), (g('appealed').n+g('in_progress').n).toLocaleString()+' sent or started', 'working')}
     ${kpi('Window open', money(p.live.cents), p.live.n.toLocaleString()+' items you can still get back', 'open')}
     ${kpi('Window closed', money(p.expired.cents), p.expired.n.toLocaleString()+' items (filing rules partly estimated)', 'closed')}
+    ${(p.owner_work||{}).n ? kpi('Contract questions for the owner', money(p.owner_work.cents), p.owner_work.n.toLocaleString()+' open, settled once with the payer or the vendor; in none of the figures beside it', '') : ''}
     ${g('lost').n ? kpi('Lost', money(g('lost').cents), g('lost').n.toLocaleString()+' upheld by the payer', '') : ''}
     ${g('done').n ? kpi('Marked done', money(g('done').cents), g('done').n.toLocaleString()+' closed by a person with nothing from the payer (the patient billed, or given up)', '') : ''}</div>
     <div class="grid two">

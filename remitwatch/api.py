@@ -42,7 +42,8 @@ from contextvars import ContextVar
 from . import __version__, runlog, runtime
 from .actions import STATUSES, apply_alert_ack, apply_status
 from .codes import CARC, RARC, member_core, member_number
-from .detect import DOWNCODE_SIGNALS, EM_SQL, PATTERN_SQL, ensure_schema, pattern_windows
+from .detect import (DOWNCODE_SIGNALS, EM_SQL, OWNER_OPEN_STATES, OWNER_WORK_SIGNALS, OWNER_WORK_SQL, OWNER_WORK_WORDS, PATTERN_SQL,
+                     ensure_schema, owner_work_sql, pattern_windows)
 
 DB_PATH = os.environ.get("REMITWATCH_DB", "data/remitwatch.sqlite")
 PASSWORD = os.environ.get("REMITWATCH_PASSWORD", "")
@@ -613,24 +614,17 @@ def summary(year: Optional[str] = None, status: str = "open", _: str = Depends(r
     out["by_year"] = rows(f"SELECT year, category, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} GROUP BY year, category ORDER BY year", tuple(params))
     out["by_month"] = rows(f"SELECT substr(COALESCE(service_date, payment_date),1,7) month, category, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} AND COALESCE(service_date, payment_date) >= '2023-01' GROUP BY 1,2 ORDER BY 1", tuple(params))
     out["by_provider"] = rows(f"SELECT rendering_provider_npi npi, MAX(rendering_provider_name) name, MAX(provider_tier) tier, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} AND rendering_provider_npi IS NOT NULL GROUP BY rendering_provider_npi ORDER BY shortfall_cents DESC LIMIT 20", tuple(params))
-    out["by_actionable"] = rows(f"SELECT actionable, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} GROUP BY actionable ORDER BY shortfall_cents DESC", tuple(params))
+    # what a biller can appeal or correct: the owner's work is out (a repricing request's 'appeal' is the owner's question)
+    out["by_actionable"] = rows(f"SELECT actionable, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} AND NOT {owner_work_sql()} "
+                                "GROUP BY actionable ORDER BY shortfall_cents DESC", tuple(params))
     out["by_handling"] = rows(f"SELECT COALESCE(ema_handling,'unknown') ema_handling, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} GROUP BY 1 ORDER BY shortfall_cents DESC", tuple(params))
     out["resolved_by_later_remit"] = one("SELECT COUNT(*) n, SUM(recovered_cents) shortfall_cents FROM findings WHERE status='resolved' AND auto_note IS NOT NULL")
     # an item the rules no longer find (stale: kept only for its notes and history) is in no total, so not in these either
+    # the billers' appeals by when they close: the owner's work is out (detect.OWNER_WORK_SIGNALS), the routine-rate
+    # reviews and repricing requests among it, whose claims each close on their own day: no biller appeals them
     out["deadlines"] = rows("SELECT CASE WHEN appeal_deadline < ? THEN 'expired' WHEN appeal_deadline < ? THEN 'due_30d' WHEN appeal_deadline < ? THEN 'due_90d' ELSE 'later' END bucket, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND actionable IN ('appeal','correct_and_resubmit') "
-                            f"AND signal NOT IN {PATTERN_SQL} GROUP BY 1", (_day(0), _day(30), _day(90)))
-    # a routine-rate review or a repricing request counts by its claims' own deadlines, each finding once per bucket it touches
-    buckets = {r["bucket"]: r for r in out["deadlines"]}
-    seen: dict[str, set] = {}
-    for fid, _g, _c, d, _n, cents in _windows():
-        if d:
-            b = "expired" if d < _day(0) else "due_30d" if d < _day(30) else "due_90d" if d < _day(90) else "later"
-            r = buckets.setdefault(b, {"bucket": b, "n": 0, "shortfall_cents": 0})
-            r["shortfall_cents"] = (r["shortfall_cents"] or 0) + cents
-            if fid not in seen.setdefault(b, set()):
-                seen[b].add(fid)
-                r["n"] = (r["n"] or 0) + 1
-    out["deadlines"] = list(buckets.values())
+                            f"AND signal NOT IN {OWNER_WORK_SQL} GROUP BY 1", (_day(0), _day(30), _day(90)))
+    out["owner_work"] = _owner_work_figure()
     out["info"] = rows("SELECT signal, year, title, shortfall_cents, evidence FROM findings WHERE category='info' ORDER BY signal, year")
     out["years"] = [r["year"] for r in rows("SELECT DISTINCT year FROM findings WHERE year >= '2023' ORDER BY year")]
     return out
@@ -1052,8 +1046,14 @@ def _member_search_forms(number: str) -> list[str]:
 def _filters(signal, category, payer, year, status, severity, actionable, q, provider, code, deadline, handling=None, extra: dict | None = None,
              patient_of: str | None = None, kind: str | None = None, live: bool = False, paid_days: int = 0, min_dollars: int = 0, *,
              ema: str | None = None, state: str | None = None, ema_outcome: str | None = None, source: str | None = None,
-             today: str | None = None):
+             today: str | None = None, owner: str | None = None):
+    """The WHERE clause every list, count and export shares. `owner`: 'out' leaves the owner's work out (the billers'
+    counts and money), 'only' keeps nothing else (the owner's own line and its list); detect.OWNER_WORK_SIGNALS says which
+    items those are. The category 'owner' stands for every item of the owner's work whatever its own category, so the
+    Worklist and the Contracts page can list them after the claims."""
     where, params = [], []
+    if owner in ("out", "only"):
+        where.append(("NOT " if owner == "out" else "") + owner_work_sql())
     if ema or state or ema_outcome or source:
         cols = _columns()
         for got in (_state_sql(state, cols, today or _day(0)), _ema_sql(ema, cols), _list_sql("ema_outcome", ema_outcome, cols),
@@ -1101,8 +1101,13 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
         params += kparams
     if category:
         cats = [c for c in category.split(",") if c]
-        where.append("category IN (%s)" % ",".join("?" * len(cats)))
-        params += cats
+        real = [c for c in cats if c != "owner"]
+        parts = [f"category IN ({','.join('?' * len(real))})"] if real else []
+        params += real
+        if "owner" in cats:
+            parts.append(owner_work_sql())      # the owner's work of any category (the Worklist's "For the owner")
+        # a category list with no name in it (",") names no item, as SQL's empty IN list did
+        where.append("0" if not parts else parts[0] if len(parts) == 1 else "(" + " OR ".join(parts) + ")")
     if payer:
         where.append("payer_group=?")
         params.append(payer)
@@ -1313,10 +1318,12 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
              paid: int = Query(0, ge=0, le=3650), min: int = Query(0, ge=0, le=10**6), ema: Optional[str] = Query(None, max_length=40),
              state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
              ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
-             owner_last: int = Query(0, ge=0, le=1), request: Request = None, _: str = Depends(require_auth)):
+             owner_last: int = Query(0, ge=0, le=1), owner: Optional[str] = Query(None, pattern="^(only|out)?$"),
+             request: Request = None, _: str = Depends(require_auth)):
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source)
+                         source=source, owner=owner or None)
+    own = owner_work_sql()
     delta, each = _pattern_cents(w, params, deadline)
     # the last day the money can be asked for (_last_day): an item past our target and inside the payer's own limit sorts
     # by that limit, at the top of "Due soonest", never among the passed ones
@@ -1331,6 +1338,9 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
     # by_due names `due` three times, the practice's day between the second and the third
     by_due = f"({due}) IS NULL, ({due}) < ?, {due} ASC"
     value = _value_sql()
+    # with the owner's work last, a payer ranks by the billers' money it holds: a contract question's dollars never move a
+    # payer up the list a biller works
+    payer_cents = f"CASE WHEN {own} THEN 0 ELSE COALESCE(shortfall_cents,0) END" if owner_last else "COALESCE(shortfall_cents,0)"
     orders = {"shortfall": f"shortfall_cents DESC, {by_due}", "date": "service_date DESC", "deadline": f"{by_due}, shortfall_cents DESC",
               "payer": f"payer_group, {by_due}, shortfall_cents DESC", "paid": "payment_date DESC, shortfall_cents DESC",
               "sent": "COALESCE(appealed_at, status_changed_at) ASC, shortfall_cents DESC",
@@ -1338,12 +1348,13 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
               "value": f"({value}) IS NULL, {value} DESC, {by_due}",
               # one payer in one sitting (CRITIQUE_biller change 8): the payers by the money the list holds for each, most
               # first; inside a payer, soonest due first
-              "payer_money": f"SUM(COALESCE(shortfall_cents,0)) OVER (PARTITION BY COALESCE(payer_group,'')) DESC, COALESCE(payer_group,''), {by_due}, shortfall_cents DESC"}
+              "payer_money": f"SUM({payer_cents}) OVER (PARTITION BY COALESCE(payer_group,'')) DESC, COALESCE(payer_group,''), {by_due}, shortfall_cents DESC"}
     order = orders.get(sort, orders["shortfall"])
     if owner_last:
-        # the owner's work (a rate pattern: many claims, one contract question) after a biller's, whatever the order: on
-        # the Worklist it is counted, listed and findable, never ranked among the claims a biller works (change 19)
-        order = f"(COALESCE(signal,'') IN {PATTERN_SQL}), " + order
+        # the owner's work (detect.OWNER_WORK_SIGNALS: a contract question, a fee schedule, a payment vendor's fees) after
+        # every item a biller works, whatever the order: counted, listed and findable, never ranked among the claims
+        # (CRITIQUE_biller change 19, widened on 1 Dec 2026 to every contract question and the vendors' fees)
+        order = f"({own}), " + order
     order_params = (due_params * 2 + [_day(0)] + due_params) if by_due in order else []
     total = one(f"SELECT COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings{w}", tuple(params))
     data = _with_skin(_with_patient(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY {order} NULLS LAST LIMIT ? OFFSET ?",
@@ -1352,16 +1363,24 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
     for r in data:
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
             r["window_cents"], r["next_deadline"], r["window_lines"] = each[r["finding_id"]]
+        r["owner_work"] = r.get("signal") in OWNER_WORK_SIGNALS        # the page draws it under "For the owner"
     cents = (total["shortfall_cents"] or 0) + delta if total["n"] else total["shortfall_cents"]
     out = {"total": total["n"], "shortfall_cents": cents, "items": data}
+    billers = f"{w}{' AND' if w else ' WHERE'} NOT {own}"
     if sort == "payer_money":
-        # each payer's count and dollars in the whole list (not the rows shown), for the group's own line
-        out["groups"] = rows(f"SELECT COALESCE(payer_group,'') payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} "
-                             "GROUP BY 1 ORDER BY 3 DESC, 1", tuple(params))
+        # each payer's count and dollars in the whole list (not the rows shown), for the group's own line: with the owner's
+        # work last, the billers' items only (the owner's are a group of their own)
+        out["groups"] = rows(f"SELECT COALESCE(payer_group,'') payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents "
+                             f"FROM findings{billers if owner_last else w} GROUP BY 1 ORDER BY 3 DESC, 1", tuple(params))
     if owner_last:
-        got = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}{' AND' if w else ' WHERE'} "
-                  f"COALESCE(signal,'') IN {PATTERN_SQL}", tuple(params))
-        out["owner_work"] = {"n": got["n"] or 0, "cents": got["cents"] or 0}
+        got = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}{' AND' if w else ' WHERE'} {own}", tuple(params))
+        # the count line in two parts that add up to it: the billers' items, and the owner's work said once on its own line.
+        # A routine-rate pattern's claims outside the date range (delta) are the owner's: every pattern is the owner's work
+        # (detect.OWNER_WORK_SIGNALS holds PATTERN_SIGNALS)
+        o_n = got["n"] or 0
+        o_c = (got["cents"] or 0) + (delta if o_n else 0)
+        out["owner_work"] = {"n": o_n, "cents": o_c}
+        out["work"] = {"n": (total["n"] or 0) - o_n, "cents": (cents or 0) - o_c}
     return out
 
 
@@ -1387,10 +1406,10 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
                  view: str = Query("raw", pattern="^(raw|worklist)$"), ema: Optional[str] = Query(None, max_length=40),
                  state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
                  ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
-                 request: Request = None, _: str = Depends(require_auth)):
+                 owner: Optional[str] = Query(None, pattern="^(only|out)?$"), request: Request = None, _: str = Depends(require_auth)):
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source)
+                         source=source, owner=owner or None)
     data = _with_skin(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
     if view == "worklist":
         return _worklist_csv(data, deadline, w, params)
@@ -1443,7 +1462,10 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
     _delta, each = _pattern_cents(w, params, deadline)
     if SHOW_PHI:
         _with_patient(data)
-    data.sort(key=lambda r: ((each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")) is None,
+    # the owner's work after every item a biller works, as the page lists it (detect.OWNER_WORK_SIGNALS), its kind of work
+    # said as "For the owner"
+    data.sort(key=lambda r: (r.get("signal") in OWNER_WORK_SIGNALS,
+                             (each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")) is None,
                              each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline") or "", -(r.get("shortfall_cents") or 0)))
     cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", SKIN_CSV_COLUMN, "Date of service", "Claim ID"] \
         + (["Patient", "Member ID"] if SHOW_PHI else []) + ["Amount ($)", "Status", "Payer's reason", "Filing window"]
@@ -1456,7 +1478,8 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             label, nxt = SIGNAL_LABELS.get(r.get("signal") or "", (r.get("title") or "", ""))
             cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
-            row = [due or r.get("appeal_deadline") or "", kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc")), ""), label,
+            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc")), "")
+            row = [due or r.get("appeal_deadline") or "", kind, label,
                    next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
@@ -2255,10 +2278,14 @@ def trends(category: Optional[str] = None, signal: Optional[str] = None, by: str
 
 @app.get("/api/payers")
 def payers(_: str = Depends(require_auth)):
-    return rows("""SELECT payer_group, payer_kind, COUNT(*) findings, SUM(shortfall_cents) shortfall_cents,
-                          SUM(CASE WHEN status='open' THEN shortfall_cents ELSE 0 END) open_cents
-                   FROM findings WHERE category IN ('downcoding','bundling','denial','underpayment','fees','contract') AND COALESCE(stale,0)=0
-                   GROUP BY payer_group, payer_kind ORDER BY shortfall_cents DESC""")
+    """Each payer's findings and dollars. Open is the billers' open money; the owner's open work (a contract question, a
+    payment vendor's fees: detect.OWNER_WORK_SIGNALS) is its own column, never added into it."""
+    own = owner_work_sql()
+    return rows(f"""SELECT payer_group, payer_kind, COUNT(*) findings, SUM(shortfall_cents) shortfall_cents,
+                           SUM(CASE WHEN status='open' AND NOT {own} THEN shortfall_cents ELSE 0 END) open_cents,
+                           SUM(CASE WHEN status='open' AND {own} THEN shortfall_cents ELSE 0 END) owner_cents
+                    FROM findings WHERE category IN ('downcoding','bundling','denial','underpayment','fees','contract') AND COALESCE(stale,0)=0
+                    GROUP BY payer_group, payer_kind ORDER BY shortfall_cents DESC""")
 
 
 @app.get("/api/providers")
@@ -2803,8 +2830,8 @@ def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "dow
                            SUM(status IN ('open','in_progress','appealed')) open_n,
                            COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') THEN shortfall_cents END),0) open_cents,
                            SUM(status='resolved') resolved_n, COALESCE(SUM(CASE WHEN status='resolved' THEN recovered_cents END),0) recovered_cents,
-                           SUM(status='lost') lost_n, SUM(status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {PATTERN_SQL}) live_n,
-                           COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {PATTERN_SQL} THEN shortfall_cents END),0) live_cents
+                           SUM(status='lost') lost_n, SUM(status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL}) live_n,
+                           COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL} THEN shortfall_cents END),0) live_cents
                     FROM findings WHERE {' AND '.join(fwhere)} GROUP BY {grp} ORDER BY cents DESC LIMIT ?""", (_day(0), _day(0)) + tuple(fparams) + (limit,))
     # denominators: for both dimensions when the exposure table carries them, otherwise for the first only
     exp_dims = [d for d in dims if DIMS[d][1]]
@@ -2817,19 +2844,8 @@ def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "dow
         for r in rows(f"SELECT {ecols}, SUM(lines) lines, SUM(charge_cents) charge_cents, SUM(allowed_cents) allowed_cents FROM exposure WHERE {' AND '.join(ewhere)} GROUP BY {egrp}", tuple(eparams)):
             exposure[tuple(r[f"k{i+1}"] for i in range(len(use)))] = r
         exposure_level = len(use)
-    # a routine-rate finding is still appealable for its claims whose own windows are open
-    live_by = defaultdict(int)
-    for fid, _g, _c, d, _n, cents in _windows(("open", "in_progress")):
-        if d and d >= _day(0):
-            live_by[fid] += cents
-    if live_by:
-        at = {tuple(r[f"k{i+1}"] for i in range(len(dims))): r for r in data}
-        for pr in rows(f"SELECT finding_id, {fcols} FROM findings WHERE {' AND '.join(fwhere)} AND signal IN {PATTERN_SQL} AND status IN ('open','in_progress')",
-                       tuple(fparams)):
-            r = at.get(tuple(pr[f"k{i+1}"] for i in range(len(dims))))
-            if r is not None and live_by.get(pr["finding_id"]):
-                r["live_cents"] = (r["live_cents"] or 0) + live_by[pr["finding_id"]]
-                r["live_n"] = (r["live_n"] or 0) + 1
+    # a routine-rate review's claims inside their windows are not counted here: every rate pattern is the owner's work
+    # (detect.OWNER_WORK_SIGNALS), one contract question, never an appeal a biller sends
     names = _provider_names()
     for r in data:
         e = exposure.get(tuple(r[f"k{i+1}"] for i in range(exposure_level))) if exposure_level else None
@@ -2945,7 +2961,8 @@ def _written_off_summary() -> dict:
     "Work what EMA wrote off" opens (the Worklist with handling=written_off), with the payers that hold the most."""
     if not _has_written_off():
         return {"n": 0, "cents": 0, "written_off_cents": 0, "payers": []}
-    w, params = _filters(None, CLAIM_CATEGORIES, None, None, TODO_STATUSES, None, None, None, None, None, "valid", "written_off", None, None, None, True)
+    w, params = _filters(None, CLAIM_CATEGORIES, None, None, TODO_STATUSES, None, None, None, None, None, "valid", "written_off", None, None, None, True,
+                         owner="out")
     tot = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, COALESCE(SUM(written_off_cents),0) w, MIN(written_off_on) since FROM findings{w}", tuple(params)) or {}
     payers = rows(f"""SELECT payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}
                       GROUP BY payer_group ORDER BY cents DESC, n DESC LIMIT 3""", tuple(params))
@@ -2958,7 +2975,7 @@ def _no_answer_summary() -> dict:
     out = {}
     for name, kind, signal in (("chase", "chase", "NO_ANSWER"), ("rejected", None, "REJECTED_PRE_PAYER")):
         w, params = _filters(signal if kind is None else None, CLAIM_CATEGORIES, None, None, TODO_STATUSES, None, None, None, None, None, "valid",
-                             None, None, None, kind, True)
+                             None, None, None, kind, True, owner="out")
         r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, MIN(appeal_deadline) first FROM findings{w}", tuple(params)) or {}
         out[name] = {"n": r.get("n") or 0, "cents": r.get("cents") or 0, "first_deadline": r.get("first")}
     return out
@@ -3031,6 +3048,8 @@ def brief(_: str = Depends(require_auth)):
         try:
             out["badges"] = {c: _bucket(c, None, TODO_STATUSES, "week", state="todo") for c in BADGE_CATEGORIES}
             _todo_soon(out.get("work") or {})
+            # the owner's open questions, once, on a line of their own: never in the plan, its steps or the badges above
+            out["owner_work"] = _owner_work_figure()
         finally:
             _WINDOWS_MEMO.reset(token)
     return out
@@ -3064,12 +3083,16 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
                     handling: Optional[str] = Query(None, max_length=40), ema: Optional[str] = Query(None, max_length=40),
                     state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
                     ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
+                    owner: Optional[str] = Query("out", pattern="^(only|out|all)?$"),
                     request: Request = None, _: str = Depends(require_auth)):
     """Items and dollars for each kind of work under the worklist's other filters, so each tab counts what a click on it
-    opens, and for each reason (signal), so a reason chip counts what it opens too. Counts only: no patient, claim or date."""
+    opens, and for each reason (signal), so a reason chip counts what it opens too. Counts only: no patient, claim or date.
+    The billers' items (owner=out, as the page's counts are): the owner's work is counted on its own line (owner=only, or
+    owner=all for both)."""
     from .insights import WORK_TYPES, work_type
     w, params = _filters(signal, category, payer, year, status, None, None, _search_text(request, q), None, None, deadline, handling or None, None,
-                         None, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome, source=source)
+                         None, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome, source=source,
+                         owner=None if owner == "all" else (owner or None))
     out = {t["key"]: {"key": t["key"], "n": 0, "cents": 0} for t in WORK_TYPES}
     by_signal: dict[str, dict] = {}
     for r in rows(f"SELECT signal, actionable, carc, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} GROUP BY 1,2,3", tuple(params)):
@@ -3110,7 +3133,22 @@ DESK_TILES = (
     ("missed", "open", "missed"),               # windows that closed in the last 30 days with nobody on it
 )
 BADGE_CATEGORIES = ("denial", "bundling", "downcoding", "underpayment")
-CLAIM_CATEGORIES = ",".join(BADGE_CATEGORIES)          # the four claim pages together: the Worklist
+CLAIM_CATEGORIES = ",".join(BADGE_CATEGORIES)          # the four claim pages together: the billers' work on the Worklist
+# the Worklist's own list (desk.js DESKS.worklist): the four claim pages, and after them the owner's work of any category
+# (_filters' category 'owner'), under "For the owner"
+WORKLIST_CATEGORIES = CLAIM_CATEGORIES + ",owner"
+# the owner's open questions (detect.OWNER_OPEN_STATES): the states the owner's own line counts, as a state= filter
+OWNER_STATES = ",".join(OWNER_OPEN_STATES)
+# the list the owner's own line opens: the Worklist's owner's work in those states, the most money first
+OWNER_GO = {"state": OWNER_STATES, "status": "all", "deadline": "", "owner": "only", "sort": "value"}
+
+
+def _owner_work_figure() -> dict:
+    """The owner's open questions in one line ("Contract questions for the owner: N, $X"): the owner's work of any category
+    (detect.OWNER_WORK_SIGNALS) in Work now or Waiting, counted with the Worklist's own filter, so the count is the list
+    its link opens (OWNER_GO). Today, the Overview and Progress show it once, beside the billers' money and never in it."""
+    got = _bucket(WORKLIST_CATEGORIES, None, "all", None, state=OWNER_STATES, owner="only")
+    return dict(got, label=OWNER_WORK_WORDS, go=dict(OWNER_GO))
 
 
 # A category page's state tiles (amendment 13.1): what to work now (with the follow-ups whose day has come), the part of it
@@ -3126,23 +3164,26 @@ STATE_TILES = (
 )
 
 
-def _bucket(category, payer, status, deadline, min_dollars=0, signal=None, kind=None, year=None, handling=None, ema=None, state=None) -> dict:
+def _bucket(category, payer, status, deadline, min_dollars=0, signal=None, kind=None, year=None, handling=None, ema=None, state=None,
+            owner: str | None = "out") -> dict:
     """Items and dollars under exactly the filter /api/findings uses for the same choices (live findings only): the
-    count line of the list a click opens. A routine-rate pattern counts its claims in range, as the list does."""
+    count line of the list a click opens. A routine-rate pattern counts its claims in range, as the list does. The
+    billers' items unless `owner` says otherwise ('only': the owner's own line; None: both): every count a biller works
+    by leaves the owner's work out (detect.OWNER_WORK_SIGNALS), and the list it opens counts them apart (owner_work)."""
     w, params = _filters(signal, category, payer, year, status, None, None, None, None, None, deadline, handling, None, None, kind, True, 0, min_dollars,
-                         ema=ema, state=state)
+                         ema=ema, state=state, owner=owner)
     r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}", tuple(params))
     delta, _each = _pattern_cents(w, params, deadline)
     return {"n": r["n"], "cents": (r["cents"] or 0) + (delta if r["n"] else 0)}
 
 
 def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, paid_days=0, q=None, year=None, handling=None, ema=None,
-                state=None) -> dict:
+                state=None, owner: str | None = "out") -> dict:
     """The kinds of work under one filter, largest dollars first, each with its three biggest payer piles; a pile's count
-    and dollars are what the list shows for that kind and payer."""
+    and dollars are what the list shows for that kind and payer. The billers' work: the owner's is a line of its own."""
     from .insights import WORK_TYPES, work_type
     w, params = _filters(signal, category, payer, year, status, None, None, q, None, None, deadline, handling, None, None, None, True, paid_days, min_dollars,
-                         ema=ema, state=state)
+                         ema=ema, state=state, owner=owner)
     kinds = {t["key"]: {"key": t["key"], "n": 0, "cents": 0, "payers": {}} for t in WORK_TYPES}
     for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}
                       GROUP BY 1,2,3,4""", tuple(params)):
@@ -3233,25 +3274,30 @@ def desk(category: str = Query(..., max_length=80), payer: Optional[str] = Query
          kind: Optional[str] = Query(None, max_length=20), reason: Optional[str] = Query(None, max_length=60), q: Optional[str] = None,
          year: Optional[str] = Query(None, max_length=4), handling: Optional[str] = Query(None, max_length=40),
          ema: Optional[str] = Query(None, max_length=40), state: Optional[str] = Query(None, max_length=120),
-         tileset: str = Query("all", pattern="^(all|state)$"), request: Request = None, _: str = Depends(require_auth)):
+         tileset: str = Query("all", pattern="^(all|state)$"), owner: Optional[str] = Query(None, pattern="^(only)?$"),
+         request: Request = None, _: str = Depends(require_auth)):
     """A category page in one call: its tiles (closes in 7 and 30 days, window open, to decide, older with no date, window
     closed, every item to do, sent and waiting, follow-ups due, closed in the last 30 days), its state tiles (STATE_TILES:
     work now with the follow-ups due, of those what closes in 7 days, waiting, follow-ups due, done, accepted, expired,
     can't be checked), and the kinds of work under the chosen status, state, filing date, payment window and search with
     their payer piles. `signal` and `ema` narrow the whole page; the chosen kind of work and reason narrow the tiles only (a
     tile click keeps them, and the kinds of work stay listed so another can be chosen). Every number is the count line of
-    the list it opens. Counts only: no patient, claim or date."""
+    the list it opens: the billers' items, with the owner's open questions as one tile of their own (tiles.owner); on the
+    owner's own list (owner=only) the kinds of work are the owner's. Counts only: no patient, claim or date."""
     token = _WINDOWS_MEMO.set({})
     try:
         out = {"category": category, "scope": _desk_kinds(category, payer, status, deadline or None, min, signal, paid, _search_text(request, q), year,
-                                                         handling or None, ema or None, state or None)}
+                                                         handling or None, ema or None, state or None, owner="only" if owner == "only" else "out")}
         if tiles:
             # tileset=state: the state tiles the pages draw, and every item to do (the page's "any window" line); all: the
-            # filing-date tiles too, as an earlier page and the counts elsewhere read them
+            # filing-date tiles too, as an earlier page and the counts elsewhere read them. Each counts the billers' items
+            # (_bucket); the owner's open questions are one count of their own ("owner", the page's "For the owner")
             out["tiles"] = {name: _bucket(category, payer, st, dl, min, reason or signal, kind, year, handling or None, ema or None)
                             for name, st, dl in DESK_TILES if tileset == "all" or name == "all"}
             out["tiles"].update({name: _bucket(category, payer, None, dl, min, reason or signal, kind, year, handling or None, ema or None, sv)
                                  for name, sv, dl in STATE_TILES})
+            out["tiles"]["owner"] = _bucket(category, payer, None, None, min, reason or signal, kind, year, handling or None, ema or None,
+                                            OWNER_STATES, owner="only")
         return out
     finally:
         _WINDOWS_MEMO.reset(token)
@@ -3576,15 +3622,21 @@ PAID_SQL = f"(status='resolved' AND NOT {DONE_SQL})"
 @app.get("/api/progress")
 def progress(_: str = Depends(require_auth)):
     out: dict[str, Any] = {}
+    # the owner's work in an open status (detect.OWNER_WORK_SIGNALS: a contract question, a fee schedule loaded late) is not
+    # a biller's money being worked or still open: it is the owner_work figure below. A closed status keeps every item, so
+    # what was paid back is counted as it always was
+    own = owner_work_sql()
+    billers = f"NOT (status IN ('open','in_progress','appealed') AND {own})"
     # a person's Done is its own row ('done'): "Paid back" counts what the payers paid, never a service the patient was billed for
     out["pipeline"] = rows(f"SELECT CASE WHEN {DONE_SQL} THEN 'done' ELSE status END status, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, "
-                           f"COALESCE(SUM(recovered_cents),0) recovered_cents FROM findings WHERE {MONEY} GROUP BY 1")
-    # window open and window closed, counted as the Worklist's tiles count them (a routine-rate pattern is open while one
-    # of its claims is, with those claims' cents), so the figures here are the ones a click on those tiles lists
+                           f"COALESCE(SUM(recovered_cents),0) recovered_cents FROM findings WHERE {MONEY} AND {billers} GROUP BY 1")
+    # window open and window closed, counted as the Worklist's tiles count them (the billers' items: the routine-rate
+    # patterns are the owner's work, counted in owner_work), so the figures here are the ones a click on those tiles lists
     token = _WINDOWS_MEMO.set({})
     try:
         out["live"] = _bucket(CLAIM_CATEGORIES, None, TODO_STATUSES, "valid")
         out["expired"] = _bucket(CLAIM_CATEGORIES, None, TODO_STATUSES, "expired")
+        out["owner_work"] = _owner_work_figure()        # the owner's open questions: never in the two figures above
     finally:
         _WINDOWS_MEMO.reset(token)
     out["recovered_by_month"] = rows(f"""SELECT substr(recovered_date,1,7) month, category, COUNT(*) n, COALESCE(SUM(recovered_cents),0) cents
@@ -3595,9 +3647,9 @@ def progress(_: str = Depends(require_auth)):
                               FROM findings WHERE {MONEY} AND status != 'dismissed' AND line_key IS NOT NULL AND month >= '2024-01' GROUP BY 1 ORDER BY 1""")
     out["by_payer"] = rows(f"""SELECT payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, SUM({PAID_SQL}) resolved_n,
                                       COALESCE(SUM(CASE WHEN {PAID_SQL} THEN recovered_cents END),0) recovered_cents,
-                                      SUM(status='lost') lost_n, SUM(status IN ('appealed','in_progress')) working_n,
-                                      COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') THEN shortfall_cents END),0) open_cents,
-                                      COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? THEN shortfall_cents END),0) live_cents,
+                                      SUM(status='lost') lost_n, SUM(status IN ('appealed','in_progress') AND NOT {own}) working_n,
+                                      COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') AND NOT {own} THEN shortfall_cents END),0) open_cents,
+                                      COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? AND NOT {own} THEN shortfall_cents END),0) live_cents,
                                       ROUND(AVG(CASE WHEN {PAID_SQL} AND recovered_date IS NOT NULL THEN julianday(recovered_date) - julianday(payment_date) END)) avg_days
                                FROM findings WHERE {MONEY} AND status != 'dismissed' AND line_key IS NOT NULL
                                GROUP BY 1 HAVING n >= 25 ORDER BY cents DESC LIMIT 30""", (_day(0),))

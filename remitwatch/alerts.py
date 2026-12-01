@@ -639,9 +639,10 @@ class AlertEngine:
     def deadline_rule(self) -> None:
         week = date.fromisoformat(self.today).isocalendar()
         horizon = _shift(self.today, 30)
-        # an item that stands for many claims (a routine-rate review, a repricing request) counts for its claims whose own
-        # windows close in the period, never by the single date on its row
-        from .detect import PATTERN_SQL, pattern_windows
+        # the billers' money reaching its last day: the owner's work (detect.OWNER_WORK_SIGNALS: a contract question, a
+        # payment vendor's fees) is the owner's to settle once, never an appeal a biller sends, so it is out of the figure
+        # and named apart, once (owner_work below)
+        from .detect import OWNER_WORK_SQL, OWNER_WORK_WORDS, pattern_windows
         from .insights import _not_skin, skin_held_sql
         # never the items the owner's skin substitute policy holds (remitwatch.states.SKIN_RULE): nobody works them before
         # their windows close, as they are out of Work now and Today's plan
@@ -653,26 +654,30 @@ class AlertEngine:
         rows = [dict(r) for r in self.conn.execute(
             f"""SELECT payer_group, COUNT(*) n, SUM(shortfall_cents) cents, MIN({last}) first FROM findings
                WHERE status IN ('open','in_progress') AND COALESCE(stale,0) = 0 AND actionable IN ('appeal','correct_and_resubmit')
-                 AND signal NOT IN {PATTERN_SQL}{skin}
+                 AND signal NOT IN {OWNER_WORK_SQL}{skin}
                  AND {last} >= ? AND {last} <= ? GROUP BY 1 ORDER BY cents DESC""", (self.today, horizon))]
-        by_payer = {r["payer_group"]: r for r in rows}
-        held = {r[0] for r in self.conn.execute(f"SELECT finding_id FROM findings WHERE {skin_held_sql(self.conn)}")} if skin else set()
-        counted: set = set()
-        for fid, grp, _code, d, _n, cents in pattern_windows(self.conn, ("open", "in_progress")):
-            if d and self.today <= d <= horizon and fid not in held:
-                r = by_payer.setdefault(grp, {"payer_group": grp, "n": 0, "cents": 0, "first": d})
-                r["cents"] = (r["cents"] or 0) + cents
-                r["first"] = min(r["first"] or d, d)
-                if fid not in counted:
-                    counted.add(fid)
-                    r["n"] += 1
-        rows = sorted(by_payer.values(), key=lambda r: -(r["cents"] or 0))
+        rows = sorted(rows, key=lambda r: -(r["cents"] or 0))
         n, cents = sum(r["n"] for r in rows), sum(r["cents"] or 0 for r in rows)
-        if cents >= 100000:
-            top = ", ".join(f"{r['payer_group']} {money(r['cents'])}" for r in rows[:4])
-            self._raise("DEADLINE", "high" if cents >= 1000000 else "medium",
-                        f"{n} open findings worth {money(cents)} reach their filing deadline by {horizon}: {top}",
-                        {"count": n, "cents": cents, "horizon": horizon, "by_payer": rows[:15]},
+        # the owner's routine-rate reviews and repricing requests (every rate pattern is the owner's work) whose claims'
+        # own windows close in the period: each review once, with those claims' dollars
+        held = {r[0] for r in self.conn.execute(f"SELECT finding_id FROM findings WHERE {skin_held_sql(self.conn)}")} if skin else set()
+        mine: dict[str, int] = {}
+        for fid, _grp, _code, d, _n, c in pattern_windows(self.conn, ("open", "in_progress")):
+            if d and self.today <= d <= horizon and fid not in held:
+                mine[fid] = mine.get(fid, 0) + (c or 0)
+        owner = {"n": len(mine), "cents": sum(mine.values())}
+        # raised for either part: the owner's claims reaching their windows are money that goes as surely as a biller's, so
+        # they raise the alert on their own too (never a silent loss), said as the owner's and never added into the billers'
+        if cents >= 100000 or owner["cents"] >= 100000:
+            head = f"{n} open findings worth {money(cents)} reach their filing deadline by {horizon}" if n else ""
+            if head:
+                head += ": " + ", ".join(f"{r['payer_group']} {money(r['cents'])}" for r in rows[:4])
+            mine_words = (f"{OWNER_WORK_WORDS}, apart: {owner['n']} with {money(owner['cents'])} of claims reaching their windows by then, "
+                          "not counted here" if head else
+                          f"{OWNER_WORK_WORDS}: {owner['n']} with {money(owner['cents'])} of claims reach their filing windows by {horizon}")
+            title = ". ".join(x for x in (head, mine_words if owner["n"] else "") if x)
+            self._raise("DEADLINE", "high" if max(cents, owner["cents"]) >= 1000000 else "medium", title,
+                        {"count": n, "cents": cents, "horizon": horizon, "by_payer": rows[:15], "owner_work": owner},
                         None, "deadline", None, None, None, n, cents, key=("deadline", week[0], week[1]))
 
     def stale_rule(self) -> None:

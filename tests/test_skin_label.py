@@ -492,8 +492,10 @@ def test_the_label_moves_no_count_on_either_host(label_world, tmp_path, monkeypa
         d.mkdir()
         site = _site(label_world[saved], d, monkeypatch, host)
         desk = site.c.get("/api/desk", params={"category": MONEY_CATS, "tileset": "state"}).json()
-        todo = _items(site, state="todo")
-        assert (desk["tiles"]["todo"]["n"], desk["tiles"]["todo"]["cents"]) == (todo["total"], todo["shortfall_cents"])
+        # the list as the page asks for it: the count line is the billers' part (work), the owner's work counted apart
+        todo = _items(site, state="todo", owner_last=1)
+        assert (desk["tiles"]["todo"]["n"], desk["tiles"]["todo"]["cents"]) == (todo["work"]["n"], todo["work"]["cents"])
+        assert todo["work"]["n"] + todo["owner_work"]["n"] == todo["total"]
         assert desk["tiles"].get("skin_policy", {"n": 0})["n"] == 0
         b = site.c.get("/api/brief").json()
         assert b["skin_policy"]["n"] == 0 and b["skin_policy"]["on"] is False

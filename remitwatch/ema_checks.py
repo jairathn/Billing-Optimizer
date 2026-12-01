@@ -3778,21 +3778,27 @@ def overlays(conn: sqlite3.Connection, findings: Iterable[dict], outcomes: dict,
 # ---------------------------------------------------------------------------------------------------- W3: unworked
 def unworked_sql(data_through: str) -> tuple[str, list]:
     """The W3 rule as a condition on the findings table (api._filters uses it, so the count equals the list): a money
-    item, To do, not stale, inside its window (or with no window), and no EMA work in the 21 days before data_through."""
+    item, To do, not stale, inside its window (or with no window), and no EMA work in the 21 days before data_through.
+    A biller's work only: the owner's work (detect.OWNER_WORK_SIGNALS, a contract question settled once with the payer) is
+    never work a biller left untouched in EMA."""
+    from .detect import owner_work_sql
     return ("category IN ('denial','bundling','downcoding','underpayment') AND status = 'open' AND COALESCE(stale, 0) = 0 "
-            "AND (appeal_deadline IS NULL OR appeal_deadline >= ?) AND (ema_worked_on IS NULL OR ema_worked_on < ?)",
-            [data_through, _add(data_through, -UNWORKED_DAYS)])
+            "AND (appeal_deadline IS NULL OR appeal_deadline >= ?) AND (ema_worked_on IS NULL OR ema_worked_on < ?) "
+            f"AND NOT {owner_work_sql()}", [data_through, _add(data_through, -UNWORKED_DAYS)])
 
 
 def unworked(conn: sqlite3.Connection, findings: Iterable[dict], *, data_through: str) -> dict:
     """W3: the items nobody has touched: in a money category, To do, inside their window, not stale, with no EMA work in
-    the 21 days before data_through. Written-off items are included, with the split shown. Written to meta
-    ema:unworked for Today's header box."""
+    the 21 days before data_through, a biller's work only (unworked_sql: the owner's contract questions are not in it).
+    Written-off items are included, with the split shown. Written to meta ema:unworked for Today's header box."""
+    from .detect import OWNER_WORK_SIGNALS
     since = _add(data_through, -UNWORKED_DAYS) or ""
     out = {"n": 0, "cents": 0, "written_off": {"n": 0, "cents": 0, "at_posting": 0, "later": 0}, "data_through": data_through,
            "by_category": {}}
     for f in findings:
         if f.get("category") not in MONEY_CATEGORIES or (f.get("status") or "open") != "open" or f.get("stale"):
+            continue
+        if f.get("signal") in OWNER_WORK_SIGNALS:
             continue
         if f.get("appeal_deadline") and f["appeal_deadline"] < data_through:
             continue

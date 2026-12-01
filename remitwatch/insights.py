@@ -331,6 +331,14 @@ def skin_held_sql(conn: sqlite3.Connection) -> str:
     return f"(COALESCE(work_state, '') = 'accepted' AND COALESCE(state_rule, '') = '{SKIN_RULE}'{fresh})"
 
 
+def _billers() -> str:
+    """' AND <not the owner's work>' as SQL over findings: a contract question or a payment vendor's fees
+    (detect.OWNER_WORK_SIGNALS) is the owner's to settle once, never money a biller works, so Today's plan, its steps and
+    its batches leave it out; the owner's open questions are one line of their own (api.brief's owner_work)."""
+    from .detect import owner_work_sql
+    return f" AND NOT {owner_work_sql()}"
+
+
 def _not_skin(conn: sqlite3.Connection) -> str:
     """' AND <not an item the owner's skin substitute policy holds>' as SQL over findings ('' on a store without the
     columns): the policy's items are out of the work and Today's plan, as they are out of Work now, and their lists leave
@@ -341,8 +349,9 @@ def _not_skin(conn: sqlite3.Connection) -> str:
 
 def work(conn: sqlite3.Connection, today: str) -> dict:
     """Work still to do (not yet sent to the payer) inside its filing window, by the kind of work it takes, with what
-    falls due in 7 and 30 days, and what is sent and waiting on the payer. A routine-rate pattern counts its claims by
-    their own dates: it is in window while one claim is, with the cents of those claims."""
+    falls due in 7 and 30 days, and what is sent and waiting on the payer. The billers' work only (_billers): the owner's
+    work, the routine-rate patterns among it, is a line of its own (api.brief owner_work). An item that stands for many
+    claims would count them by their own dates: in window while one claim is, with the cents of those claims."""
     soon7 = (date.fromisoformat(today) + timedelta(days=7)).isoformat()
     soon30 = (date.fromisoformat(today) + timedelta(days=30)).isoformat()
     wins = claim_windows(conn, TODO)
@@ -350,7 +359,7 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
     expired_n = expired_cents = small_n = small_cents = 0
     from .states import last_day
     legal = _last_day_cols(conn)
-    skin = _not_skin(conn)
+    skin = _not_skin(conn) + _billers()
     for fid, sig, act, carc, status, dl0, lg, cl, cents in conn.execute(
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings
                 WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
@@ -390,8 +399,8 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
         w["due30_cents"] += d30[1]
     types = [out[t["key"]] for t in WORK_TYPES if out[t["key"]]["n"] or out[t["key"]]["due30_n"]]
     total = {k: sum(t[k] for t in types) for k in ("n", "cents", "due7_n", "due7_cents", "due30_n", "due30_cents", "working_n")}
-    sent = conn.execute("""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings WHERE status='appealed' AND COALESCE(stale,0)=0
-                           AND category IN ('denial','bundling','downcoding','underpayment')""").fetchone()
+    sent = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings WHERE status='appealed' AND COALESCE(stale,0)=0
+                            AND category IN ('denial','bundling','downcoding','underpayment'){_billers()}""").fetchone()
     undated = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings WHERE status IN ({','.join('?' * len(TODO))})
                                AND COALESCE(stale,0)=0 AND appeal_deadline IS NULL
                                AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO).fetchone()
@@ -1073,7 +1082,7 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                       "who": "Practice administrator: pull Encounter & Charge Lines again for those dates of service."})
     r = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0), SUM(actionable='correct_and_resubmit') FROM findings
                          WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline >= ? AND deadline_basis LIKE '%not confirmed%'
-                           AND category IN ('denial','bundling','downcoding','underpayment')""", TODO + (today,)).fetchone()
+                           AND category IN ('denial','bundling','downcoding','underpayment'){_billers()}""", TODO + (today,)).fetchone()
     if r[0]:
         items.append({"key": "deadlines", "ok": False, "n": r[0], "cents": r[1], "fixes": r[2] or 0,
                       "title": f"{r[0]:,} open items rest on a filing window not yet confirmed",
@@ -1130,7 +1139,8 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
     """Work still to do inside its window, as batches: one kind of work for one payer, so one person can clear a pile
     of the same thing in one sitting (one portal, one kind of letter). Each batch carries its first deadline, what
     closes within 7 and 14 days, how many of its items someone has started, how many are already sent (those have left
-    the pile), and its commonest code. A routine-rate pattern counts its claims in window, by their own dates."""
+    the pile), and its commonest code. The billers' work only (_billers): never the owner's contract questions. An item
+    that stands for many claims would count its claims in window, by their own dates."""
     d7 = (date.fromisoformat(today) + timedelta(days=7)).isoformat()
     d14 = (date.fromisoformat(today) + timedelta(days=14)).isoformat()
     wins = claim_windows(conn, OPEN)
@@ -1139,7 +1149,7 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, COALESCE(shortfall_cents,0), COALESCE(payer_group,'Unknown'),
                        COALESCE(claim_key, patient_control_number), procedure_code
                 FROM findings WHERE status IN ({','.join('?' * len(OPEN))}) AND COALESCE(stale,0)=0 AND appeal_deadline >= ?
-                  AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}""", OPEN + (today,) + MONEY_CATEGORIES):
+                  AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""", OPEN + (today,) + MONEY_CATEGORIES):
         kind = work_type(sig, act, carc)
         b = out.setdefault((kind, payer), {"kind": kind, "payer_group": payer, "n": 0, "cents": 0, "claims": set(), "pattern_claims": 0,
                                            "first_deadline": None, "due7_n": 0, "due14_n": 0, "started_n": 0, "sent_n": 0, "codes": {}})
@@ -1185,21 +1195,22 @@ def to_decide(conn: sqlite3.Connection, newest: str | None, days: int = 120, tod
     groups = _rows(conn, f"""SELECT signal, COALESCE(payer_group,'Unknown') payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents,
                                     MAX(payment_date) last_paid
                              FROM findings WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NULL
-                               AND actionable='review' AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}) AND payment_date >= ?{_not_skin(conn)}
+                               AND actionable='review' AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}) AND payment_date >= ?{_not_skin(conn)}{_billers()}
                              GROUP BY 1,2 ORDER BY cents DESC""", TODO + MONEY_CATEGORIES + (since,))
     return {"n": sum(g["n"] for g in groups), "cents": sum(g["cents"] for g in groups), "since": since, "days": days, "groups": groups[:30]}
 
 
 def missed(conn: sqlite3.Connection, today: str, days: int = 30) -> dict:
-    """Open items whose filing window closed in the last `days` days without anyone working them. A routine-rate pattern
-    counts when one of its claims closed then, with those claims' cents."""
+    """Open items whose filing window closed in the last `days` days without anyone working them: the billers' work only
+    (_billers; what the owner's work lost is on the owner's own line in Results). An item that stands for many claims
+    would count when one of its claims closed then, with those claims' cents."""
     from .states import last_day
     since = (date.fromisoformat(today) - timedelta(days=days)).isoformat()
     wins = claim_windows(conn, ("open",))
     n = cents = 0
     legal = _last_day_cols(conn)
     for fid, dl0, lg, cl, c in conn.execute(f"""SELECT finding_id, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings WHERE status='open'
-                                       AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}""",
+                                       AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""",
                                         MONEY_CATEGORIES):
         dl = last_day(dl0, lg, today, cl)   # a last-chance item closes on its last window (states.last_day, e-1)
         if fid in wins:
@@ -1242,7 +1253,7 @@ def follow_ups(conn: sqlite3.Connection, newest: str | None, days: int = 30, tod
     from . import runtime
     cut = runtime.practice_day_start((date.fromisoformat(today or utc_today()) - timedelta(days=days)).isoformat())
     r = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings WHERE status='appealed' AND COALESCE(stale,0)=0
-                         AND COALESCE(appealed_at, status_changed_at) < ? AND category IN ({','.join('?' * len(MONEY_CATEGORIES))})""",
+                         AND COALESCE(appealed_at, status_changed_at) < ? AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_billers()}""",
                      (cut,) + MONEY_CATEGORIES).fetchone()
     return {"n": r[0], "cents": r[1], "days": days}
 

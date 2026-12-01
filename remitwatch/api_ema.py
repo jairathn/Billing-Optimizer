@@ -52,7 +52,9 @@ from . import runtime
 router = APIRouter()
 _security = HTTPBasic(auto_error=False)
 
-MONEY_CATS = "denial,bundling,downcoding,underpayment"       # the Worklist's own scope (desk.js DESKS.worklist)
+# the Worklist's own scope (desk.js DESKS.worklist, api.WORKLIST_CATEGORIES): the four claim pages, and the owner's work of
+# any category, listed after them under "For the owner"
+MONEY_CATS = "denial,bundling,downcoding,underpayment,owner"
 TODO = "open,in_progress"
 STATES = ("work_now", "waiting", "done", "accepted", "expired", "cant_check")
 STATE_WORDS = {"work_now": "Work now", "waiting": "Waiting", "done": "Done", "accepted": "Accepted", "expired": "Expired",
@@ -211,17 +213,28 @@ def _unworked_since(c: sqlite3.Connection) -> str | None:
 
 
 def condition(name: str, value: str, c: sqlite3.Connection | None = None) -> tuple[str, list] | None:
-    """The `state=` and `ema=` filters as a condition on a findings row: the rule the Today counts use when api._filters
-    does not take them yet (needs_C2.md section 4 gives the same SQL to unit C1). None for an unknown value."""
+    """The `state=`, `ema=` and `owner=` filters as a condition on a findings row: the rule the Today counts use when
+    api._filters does not take them yet (needs_C2.md section 4 gives the same SQL to unit C1). Several states, comma
+    separated, are any of them (as api._state_sql reads them). None for an unknown value."""
     if name == "state":
         due = f"(follow_up_on IS NOT NULL AND follow_up_on <= '{_today()}')"
-        if value == "followup_due":
-            return (f"work_state IN ('work_now','waiting') AND {due}", [])
-        if value == "todo":
-            return (f"(work_state = 'work_now' OR (work_state = 'waiting' AND {due}))", [])
-        if value in STATES:
-            return ("work_state = ?", [value])
-        return None
+        parts = []
+        for one in [x.strip() for x in value.split(",") if x.strip()]:
+            if one == "followup_due":
+                parts.append((f"work_state IN ('work_now','waiting') AND {due}", []))
+            elif one == "todo":
+                parts.append((f"(work_state = 'work_now' OR (work_state = 'waiting' AND {due}))", []))
+            elif one in STATES:
+                parts.append(("work_state = ?", [one]))
+            else:
+                return None
+        if not parts:
+            return None
+        return parts[0] if len(parts) == 1 else ("(" + " OR ".join(f"({p[0]})" for p in parts) + ")", [x for p in parts for x in p[1]])
+    if name == "owner":
+        # the owner's work (detect.OWNER_WORK_SIGNALS): 'out' for the billers' counts, 'only' for the owner's own line
+        from .detect import owner_work_sql
+        return {"out": (f"NOT {owner_work_sql()}", []), "only": (owner_work_sql(), [])}.get(value)
     if name == "ema":
         simple = {"written_off": "COALESCE(written_off_cents,0) > 0", "contractual": "written_off_kind = 'contractual'",
                   "paid_other": "ema_outcome = 'paid_after_other'", "ema_only": "source = 'ema'",
@@ -240,9 +253,10 @@ def condition(name: str, value: str, c: sqlite3.Connection | None = None) -> tup
 
 
 def _where(c: sqlite3.Connection, go: dict) -> tuple[str, list]:
-    """The WHERE clause of the Worklist (desk.js: category = the four claim pages, live items) under a goWork filter,
-    built by api._filters itself so the count equals the list. `state` and `ema` go to api._filters when it takes them,
-    else they are added with condition()."""
+    """The WHERE clause of the Worklist (desk.js: category = the four claim pages and the owner's work, live items) under
+    a goWork filter, built by api._filters itself so the count equals the list. `state` and `ema` go to api._filters when it
+    takes them, else they are added with condition(). Every count here is the billers' (owner 'out': the count line's
+    billers part, api.findings' work) unless the filter asks for the owner's own line (owner 'only')."""
     a = _api()
     takes = inspect.signature(a._filters).parameters
     kw = {"signal": go.get("signal") or None, "category": go.get("category") or MONEY_CATS, "payer": go.get("payer") or None,
@@ -251,8 +265,8 @@ def _where(c: sqlite3.Connection, go: dict) -> tuple[str, list]:
           "deadline": go.get("deadline", "valid") or None, "handling": go.get("handling") or None, "extra": None,
           "patient_of": None, "kind": go.get("kind") or None, "live": True, "paid_days": 0, "min_dollars": 0}
     more, more_params = [], []
-    for name in ("state", "ema"):
-        val = go.get(name)
+    for name in ("state", "ema", "owner"):
+        val = (go.get("owner") or "out") if name == "owner" else go.get(name)
         if not val:
             continue
         if name in takes:
@@ -469,6 +483,9 @@ def today(user: str = Depends(_user)):
             # page's title (api._todo_soon), counted with the Worklist's own filter: a click opens that list, soonest
             # first. A follow-up due on an item already sent is in Work now, but its filing window no longer closes on it
             out["states"]["todo"]["due7"] = count({"state": "todo", "status": TODO, "deadline": "week", "sort": "deadline"})
+            # the owner's open questions (a contract question, a payment vendor's fees: detect.OWNER_WORK_SIGNALS), in Work
+            # now or Waiting: in none of the counts above, said once on a line of their own, opening their own list
+            out["owner"] = dict(count(dict(a.OWNER_GO)), label=a.OWNER_WORK_WORDS)
         if has_outcome:
             out["auto_written_off"] = count({"ema": "auto_written_off", "status": TODO, "deadline": "valid", "sort": "shortfall"})
         if has_outcome and through:

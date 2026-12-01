@@ -118,6 +118,7 @@ async function todayTab(v){
     <div id="tdHealth">${tdHealthHtml(b, look.blind)}</div>
     <div class="today-head"><div><span class="eyebrow">${esc(day)}</span><h1 class="page-title">Today</h1></div></div>
     <div id="tdCountsSlot">${tdStripHtml(undefined, b)}</div>
+    <div id="tdOwnerSlot">${tdOwnerHtml(b)}</div>
     <div id="tdSkinSlot">${tdSkinHtml(b)}</div>
     <div id="tdMoreSlot"></div>
     <div class="section-head"><h2 id="tdPlanHead">${tdPlanHead(steps)}</h2></div>
@@ -138,6 +139,7 @@ async function todayTab(v){
   tdBindStrip(v.querySelector('#tdCountsSlot'), null);
   bindBatches(v, b);
   const sk = v.querySelector('[data-skin-go]'); if(sk) sk.onclick = e => { if(e) e.preventDefault(); goWork({state:'skin_policy', status:'all', deadline:'', sort:'shortfall'}); };
+  const og = v.querySelector('[data-owner-go]'); if(og) og.onclick = e => { if(e) e.preventDefault(); goWork(Object.assign({}, (b.owner_work || {}).go || {})); };
   const all = v.querySelector('#allBatches'); if(all) all.onclick = () => { v.querySelector('#batchList').innerHTML = batchRows(b, b.batches); bindBatches(v, b); all.remove(); };
   v.querySelectorAll('.seeA').forEach(x=>x.onclick=e=>{ if(e) e.preventDefault(); const a = alerts.find(y=>y.alert_id===x.dataset.id); if(a && typeof seeAlert==='function') seeAlert(a); });
   const gw = v.querySelector('#goWins'); if(gw) gw.onclick = e => { if(e) e.preventDefault(); state.tab='wins'; location.hash='wins'; render(); };
@@ -159,6 +161,13 @@ async function todayTab(v){
   if(el){ el.innerHTML = tdStripHtml(null, b) + `<div class="oneline sev-medium" id="tdCountsFail">Today's EMA counts did not come back. Reload in a minute.</div>`; tdBindStrip(el, null); }
   const bl = await tdBlindBanner(bb);
   seen(bl ? !!bl.blind : null);
+}
+// the owner's open questions (a contract question, a payment vendor's fees: detect.OWNER_WORK_SIGNALS), once, in one quiet
+// line (api.brief owner_work, counted as the list its link opens): in none of the figures of the strip or the plan
+function tdOwnerHtml(b){
+  const o = b && b.owner_work;
+  if(!o || !o.n) return '';
+  return `<div class="oneline"><a href="#" data-owner-go="1" title="A payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees: the owner settles each once with the payer or the vendor, so no biller appeals them.">${esc(o.label || 'Contract questions for the owner')}: ${Number(o.n).toLocaleString()}, ${money(o.cents)}</a>. Not in Work now or the plan: the owner settles each once with the payer or the vendor.</div>`;
 }
 // the owner's skin substitute policy (28 Nov 2026): what it sets aside, in one quiet line (results.skin_policy_figure, the one
 // figure Results and the weekly summary show); never in Work now or the plan
@@ -466,7 +475,9 @@ function winsTeaser(b){
 const WL_DEADLINES = [['valid','Window still open'],['week','Closes within 7 days'],['month','Closes within 30 days'],['decide','To decide (no filing date, paid in the last 120 days)'],['older','No filing date, paid before that'],
   ['followup','Sent over 30 days ago, not paid'],['missed','Window closed in the last 30 days'],['none','No filing date'],['expired','Window closed'],['','Any date']];
 const WL_STATUSES = [['open,in_progress','To do and started'],['open','To do'],['in_progress','Started'],['appealed','Sent'],['in_progress,appealed','Started and sent'],['resolved','Paid'],['lost','Lost'],['dismissed','Let go'],['all','Everything']];
-const MONEY_CATS = 'denial,bundling,downcoding,underpayment';
+// the Worklist's scope (api.WORKLIST_CATEGORIES): the four claim pages, and the owner's work of any category ('owner'),
+// listed after them under "For the owner"
+const MONEY_CATS = 'denial,bundling,downcoding,underpayment,owner';
 // the "What to do" box at the top of an item, and stepping through the list
 function whatToDoHtml(f, letter){
   const b = state.brief; if(!b || !b.labels) return '';
