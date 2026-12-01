@@ -276,12 +276,8 @@ def member_core(member_id) -> str | None:
 def register_member_core(conn) -> None:
     """member_core as the SQL function rw_member_core(id) on a connection (ema_reports.register_functions registers it
     beside rw_name_key): SQL that compares member ids compares cores, and an id too short to be a key gives NULL, which
-    equals nothing."""
-    import sqlite3
-    try:
-        conn.create_function("rw_member_core", 1, member_core, deterministic=True)
-    except (TypeError, sqlite3.NotSupportedError):     # an SQLite too old for deterministic functions
-        conn.create_function("rw_member_core", 1, member_core)
+    equals nothing. Deterministic, as rw_name_key is: every SQLite the hosts run (3.40 and later) has such functions."""
+    conn.create_function("rw_member_core", 1, member_core, deterministic=True)
 
 
 def code_category(code: str | None) -> str:
