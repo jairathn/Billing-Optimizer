@@ -125,6 +125,13 @@ AUTH_CARCS = frozenset({"197", "198", "243", "288", "15", "62", "39"})
 # remarks naming a code, a modifier or a diagnosis that is missing or wrong: a Medicare reopening can fix those (a clerical
 # error); a wrong diagnosis behind a medical-necessity denial is one too (C24), and so is a drug's code (C59, M51)
 CLERICAL_RARCS = frozenset({"M51", "M76", "M81", "MA63", "M20", "M67", "M77"})
+# remarks and reasons that say a medical-necessity decision was made on the records: Medicare reviewed them and found they
+# do not support the service (M25, M26, B12), asked for them and got none (M127, N102, N29, N706), or decided on a review or
+# audit of its own (N109, N10, N199). Such a decision is no clerical error, so no reopening fits it: the records go in a
+# redetermination, whose window is the last (the review of 1 Dec 2026, K6: $29,699 of skin substitutes kept open a year
+# by a reopening that could never be granted)
+RECORDS_REVIEW_RARCS = frozenset({"M25", "M26", "M127", "N102", "N29", "N706", "N109", "N10", "N199"})
+RECORDS_REVIEW_CARCS = frozenset({"B12"})
 REOPENING_DAYS = 365
 # what EMA's current claim action says is pending at the payer (an item past every window still waits on it)
 PENDING_ACTIONS = ("appeal", "corrected", "records", "reprocess")
@@ -1651,6 +1658,30 @@ def names_other_payer(fx: dict) -> bool:
     return bool(carcs & WRONG_PAYER_CARCS or rarcs & WRONG_PAYER_RARCS)
 
 
+def follows_medicare(fx: dict, a: dict) -> bool:
+    """Another payer's answer `a` (a _payer_answers_after row) that only follows traditional Medicare's own answer: the item
+    is Medicare's own denial that names no other payer; `a` is that payer's remittance paying nothing with no reason but
+    CARC 23 (the impact of the prior payer's adjudication); and that payer is Medicare's supplement: a supplement carrier,
+    or a payer that paid this service as second payer no more than the share Medicare left on the patient. A supplement
+    follows Medicare's coverage decision, so it owes nothing of its own while Medicare's denial stands (K6). A plan that
+    never acted as one (a commercial plan answering OA-23) keeps its own answer to work (the 29 Nov rule, person-1)."""
+    f = fx["item"]
+    if not medicare_itself(f) or names_other_payer(fx) or a.get("source") != "835" or (a.get("paid") or 0) > 0:
+        return False
+    if _same_payer(a.get("group"), f.get("payer_group")):
+        return False
+    reasons = [str(c).split("-")[-1] for c in a.get("codes") or []]
+    if not reasons or any(c != "23" for c in reasons):
+        return False
+    if a.get("kind") == "supplement":
+        return True
+    rows = fx["r835"]["rows"]
+    left = max((sum(x for g, _c, x in r["adj"] if g == "PR") for r in rows if (r["paid"] or 0) > 0 and r["status"] != "22"
+                and _same_payer(row_group(r)[0], f.get("payer_group"))), default=0)
+    return left > 0 and any(r["status"] in SECOND_STATUS and 0 < (r["paid"] or 0) <= left + 100 and _same_payer(row_group(r)[0], a.get("group"))
+                            for r in rows)
+
+
 def _crossover(fx: dict, x: dict) -> bool:
     """Another payer's answer x came on traditional Medicare's own crossover, not on a bill the practice sent: the item's
     own remittance names a crossover carrier of x's payer, carries claim status 19, or a remark that fits x's payer (MA07
@@ -1868,8 +1899,9 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
           denial of the same service with the same reason (fx: the item's facts), never from a later repeat of it
       the corrected-claim clock (codes.corrected_rule) where the route can be a corrected claim: an authorization number,
           a modifier, a code, missing information
-      a Medicare reopening, one year from the remittance, where the fix can be clerical: a code or modifier, a diagnosis
-          (a medical-necessity denial, C24), a remark naming a missing or invalid code (C59)
+      a Medicare reopening, one year from the remittance, where the fix can be clerical (medicare_reopening): a code or
+          modifier, a diagnosis (a medical-necessity denial, C24), a remark naming a missing or invalid code (C59); never a
+          medical-necessity decision made on the records or on Medicare's review of a claim it had paid (K6)
       the first-filing limit of a claim no payer answered
     The item expires the day after the latest of them (no grace in the work queue)."""
     from . import codes
@@ -1878,7 +1910,6 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
     sig, cat = f.get("signal") or "", f.get("category") or ""
     grp, kind = f.get("payer_group"), f.get("payer_kind")
     carc = str(f.get("carc") or "")
-    rarcs = {x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()}
     process = "first_filing" if sig in CLAIM_SIGNALS else ("corrected" if f.get("actionable") == "correct_and_resubmit" else "appeal")
     out: list[dict] = []
     if deadline:
@@ -1916,8 +1947,7 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
             d = _later(*codes.corrected_window(cr, f.get("service_date"), pay))
             if d:
                 out.append({"what": "the corrected-claim limit", "date": d, "basis": cr["label"], "process": "corrected", "own": False})
-        if kind == "medicare" and (sig in codes.MEDICARE_CLERICAL_SIGNALS or sig == "DENIED_MEDICAL_NECESSITY"
-                                   or carc in codes.MEDICARE_CLERICAL_CARCS or rarcs & CLERICAL_RARCS):
+        if medicare_reopening(f, fx):
             out.append({"what": "a Medicare reopening", "date": _add(pay, REOPENING_DAYS), "process": "reopening", "own": False,
                         "basis": "Medicare reopening of a clerical error, within one year of the remittance (42 CFR 405.980)"})
     if sig in CLAIM_SIGNALS and f.get("service_date"):
@@ -1930,6 +1960,35 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
             seen.add((w["what"], w["date"]))
             uniq.append(w)
     return uniq
+
+
+def post_payment_review(fx: dict | None) -> bool:
+    """The item's own payer paid its line, then reversed that payment on or before the item's answer: the item is the
+    payer's re-adjudication of a paid claim (a post-payment review), never a clerical error. False without the facts."""
+    if not fx:
+        return False
+    f = fx["item"]
+    pay, grp = str(f.get("payment_date") or "")[:10], f.get("payer_group")
+    return any(x["status"] == "22" and (x["paid"] or 0) < 0 and pay and str(x["date"] or "")[:10] <= pay
+               and _same_payer(row_group(x)[0], grp) for x in fx["r835"]["rows"])
+
+
+def medicare_reopening(f: dict, fx: dict | None = None) -> bool:
+    """Whether a Medicare reopening of a clerical error (42 CFR 405.980, a year from the remittance) can fix the item: a code
+    or modifier (MEDICARE_CLERICAL_SIGNALS, the claim-level CARCs), a remark naming a missing or invalid code or diagnosis
+    (CLERICAL_RARCS, C59), and a medical-necessity denial whose cause can be a wrong diagnosis (C24). Never a medical-
+    necessity denial decided on the records (RECORDS_REVIEW_RARCS, RECORDS_REVIEW_CARCS) or on Medicare's review of a claim
+    it had paid (post_payment_review): a reopening takes no records, so only the redetermination fits those (K6)."""
+    from . import codes
+    if f.get("payer_kind") != "medicare":
+        return False
+    sig, carc = f.get("signal") or "", str(f.get("carc") or "")
+    rarcs = {x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()}
+    if fx is not None:
+        rarcs |= {str(c).strip() for x in own_rows(fx) for c in x.get("rmk") or []}
+    if sig == "DENIED_MEDICAL_NECESSITY":
+        return not (rarcs & RECORDS_REVIEW_RARCS or carc in RECORDS_REVIEW_CARCS or post_payment_review(fx))
+    return bool(sig in codes.MEDICARE_CLERICAL_SIGNALS or carc in codes.MEDICARE_CLERICAL_CARCS or rarcs & CLERICAL_RARCS)
 
 
 def first_denial(fx: dict | None, rule: dict) -> str | None:
@@ -1956,9 +2015,10 @@ def last_window(f: dict, deadline: str | None = None, dbasis: str | None = None,
     return next((w for w in wins if w["date"] == top and w["own"]), None) or next(w for w in wins if w["date"] == top)
 
 
-def _last_window(f: dict, deadline: str | None) -> str | None:
-    """The last day any window is open (last_window's date)."""
-    w = last_window(f, deadline, f.get("deadline_basis"))
+def _last_window(f: dict, deadline: str | None, fx: dict | None = None) -> str | None:
+    """The last day any window is open (last_window's date), from the item's facts when given (medicare_reopening reads
+    a post-payment review on them)."""
+    w = last_window(f, deadline, f.get("deadline_basis"), windows(f, deadline, f.get("deadline_basis"), fx) if fx is not None else None)
     return w["date"] if w else deadline
 
 
@@ -4198,7 +4258,7 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
             ar_ = dict(ar_, label=label)
             res["answer_window"] = {"date": closes, "basis": label, "what": what_w}
             other = bool(ag) and bool(grp) and not _same_payer(ag, grp)
-            lastw = _last_window(f, deadline)
+            lastw = _last_window(f, deadline, fx)
             answer_row = {"source": a["source"], "kind": "answer", "date": a["date"], "text": f"answer of {day(a['date'])}: {what}"}
             # traditional Medicare's own denial still stands (the owner's decision 2 of 29 Nov 2026): Medicare denied it for a
             # reason that names no other payer, and another payer answered since (Medicare's crossover, or the claim sent to
@@ -4212,6 +4272,19 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
             mlast = mw.get("date")
             if mlast and today <= mlast:
                 return _medicare_open(res, fx, a, ag, text, closes, mw, today, put, rows + [answer_row])
+            # a payer Medicare crossed the claim to (a supplement) that answered only by following Medicare's own answer
+            # (OA-23, the prior payer's adjudication: nothing paid, no reason of its own) has nothing of its own to dispute:
+            # its answer opens no window, so once Medicare's last window has closed nothing is left (K6: a supplement's
+            # 20% reversed after Medicare's records review, listed for two years as "work its answer")
+            end = mlast or lastw
+            if not person and end and today > end and follows_medicare(fx, a):
+                res["appeal_block"] = None
+                res["closed_on"], res["closed_basis"] = end, mw.get("basis") or (res.get("last_window") or {}).get("basis") or ar_["label"]
+                said = _said(a)
+                tail = f"only following Medicare's answer, so it has nothing of its own to dispute. Medicare's last window closed on {day(end)}"
+                return put("expired", "expired", _fit(f"{text}; {ag} {said} on {day(a['date'])}, {tail}, with no work pending",
+                                                      f"{ag} {said} on {day(a['date'])}, {tail}, with no work pending",
+                                                      f"{ag} {said} on {day(a['date'])}, {tail}"), rows + [answer_row])
             # expired when that window closed and the item's own windows have too, or the answer came from another payer (the
             # claim was rebilled to the right one: the first denial no longer matters), C60; Medicare's own denial above once
             # its last window has closed too, on the later of the two. A person's Sent keeps it.
