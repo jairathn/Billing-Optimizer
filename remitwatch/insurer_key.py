@@ -250,10 +250,11 @@ def _line_of_business(family: str, group: str, kind: str, cfi: str | None, cc: s
 
 
 def _corrected_base(group: str, name_kind: str, kind: str) -> str:
-    """The rate base where the contract class corrected the kind: the name's group named for the corrected kind as
-    codes.payer_group_kind names one ('<group> Medicare Advantage', '<group> Medicaid'), from the group's stem, so a
-    product reaches one base under each of its payer's names; a supplement adds ' Medicare Supplement' unless the group is
-    a supplement group already; the Federal Employee Program and BlueCard keep the commercial group."""
+    """The rate base where the contract class decided the kind: the name's group named for that kind as
+    codes.payer_group_kind names one ('<group> Medicare Advantage', '<group> Medicaid'), from the group's stem (a group
+    named for another kind loses that kind's words), so a plan reaches one base under each of its payer's names; a
+    supplement adds ' Medicare Supplement' unless the group is a supplement group already; the Federal Employee Program
+    and BlueCard keep the commercial group."""
     stem = group
     for suffix in (" Medicare Advantage", " Medicaid"):
         if stem.endswith(suffix):
@@ -296,8 +297,9 @@ def product_of(payer_name: str | None, cfi: str | None, contract_class: str | No
     ema_reports.payer_group_of gives it (else the name rules); EMA carries no filing indicator, contract class or type.
     `patients`: how many patients' claims carry this contract class (patients_per_cc), counted in the store.
 
-    The rate base is codes.payer_group_kind's group whenever the contract class does not correct the line's kind: nothing
-    changes for a line whose contract class names no other line of business."""
+    The rate base is codes.payer_group_kind's group and kind for every line whose contract class names no line of business
+    (most lines): the rates detection reads today stay as they are. Where the contract class names one, the line is read
+    in the payer's base for that kind (_corrected_base)."""
     if source not in SOURCES:
         raise ValueError("source must be '835', '837' or 'ema'")
     pid = str(payer_id or "").strip().upper()
@@ -315,7 +317,10 @@ def product_of(payer_name: str | None, cfi: str | None, contract_class: str | No
     family = family_of(group, payer_name, pid)
     lob, by_cc, plain = _line_of_business(family, group, kind, cfi, cc, pid)
     new_kind = KIND_OF_LOB[lob]
-    if by_cc and new_kind != pg_kind:
+    if by_cc:
+        # the contract class says which plan this is: its kind's base, named from the group's stem. That is today's group
+        # wherever the contract class only confirms CLP06, except a group today's rule names for two kinds ('Humana
+        # Medicare Advantage Medicaid'), whose plan joins its lines under the payer's other name (beyond the design's rule)
         rate_base, rate_kind = _corrected_base(group, kind, new_kind), new_kind
     else:
         rate_base, rate_kind = pg_group, pg_kind

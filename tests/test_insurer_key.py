@@ -206,6 +206,21 @@ def test_the_rate_base_for_every_corrected_kind(name, cfi, cc, base, kind):
     assert (x.rate_base, x.rate_kind) == (base, kind)
 
 
+def test_one_plan_reaches_one_rate_base_under_each_of_its_payers_names():
+    """Beyond the design's rule: where the contract class confirms the kind CLP06 gives, but today's group would name a group
+    of one kind for another ('Humana Medicare Advantage Medicaid': the Medicare Advantage payer name filed MC), the plan joins
+    its family's base for that kind, where its lines under the payer's other name are. With no contract class, today's group."""
+    a = p("HUMANA CARE PLAN", "MC", "TEST CAPITATED MEDICAID")
+    b = p("HUMANA", "MC", "TEST CAPITATED MEDICAID")
+    assert (a.rate_base, a.rate_kind) == (b.rate_base, b.rate_kind) == ("Humana Medicaid", "medicaid")
+    assert codes.payer_group_kind("HUMANA CARE PLAN", "MC")[0] == "Humana Medicare Advantage Medicaid"     # today's name
+    assert p("HUMANA CARE PLAN", "MC").rate_base == "Humana Medicare Advantage Medicaid"                  # no plan named
+    assert a.filed_as is None and ik.product_key(a) == ik.product_key(b)
+    c = p("ANTHEM MEDICAID", "16", "TESTSTATE MEDICARE PLAN")
+    assert (c.rate_base, c.rate_kind, c.filed_as) == ("Anthem / BCBS Medicare Advantage", "medicare_advantage", None)
+    assert codes.payer_group_kind("ANTHEM MEDICAID", "16")[0] == "Anthem / BCBS Medicaid Medicare Advantage"
+
+
 # ------------------------------------------------------------------------------------------------ families
 def test_umr_and_wausau_are_one_family_and_two_supplement_carriers_are_two():
     assert {p(n, "12").family for n in ("UMR", "WAUSAU", "UNITED HEALTHCARE OF ALL STATES", "OPTUM", "SUREST")} == {"UnitedHealth"}
