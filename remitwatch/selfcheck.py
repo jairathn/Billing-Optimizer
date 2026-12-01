@@ -1416,6 +1416,28 @@ def register_pair(name: str, count_fn: Callable[[sqlite3.Connection, str], tuple
     _EXTRA_PAIRS[:] = [p for p in _EXTRA_PAIRS if p[0] != name] + [(name, count_fn, list_fn)]
 
 
+def _hidden_after_save(conn: sqlite3.Connection, run_id: str) -> dict[tuple, tuple[int, int]]:
+    """The items the run's hide pass let go after its save (a hide rule's line in their history from the moment the save
+    finished, still let go): {(category, the status the snapshot saw): (items, cents)}. Each item once, by its first such
+    line. Empty without the history or the run's row."""
+    if not (_has_table(conn, "finding_events") and _has_table(conn, "detection_runs")):
+        return {}
+    row = conn.execute("SELECT finished_at FROM detection_runs WHERE run_id = ?", (run_id,)).fetchone()
+    if not row or not row[0]:
+        return {}
+    from .actions import HIDE_ACTOR
+    out: dict[tuple, tuple[int, int]] = {}
+    for cat, was, cents in conn.execute(
+            """SELECT f.category, e.from_status, COALESCE(f.shortfall_cents, 0)
+               FROM finding_events e JOIN findings f ON f.finding_id = e.finding_id
+               WHERE e.id IN (SELECT MIN(id) FROM finding_events WHERE kind = 'hidden' AND actor = ? AND at >= ? GROUP BY finding_id)
+                 AND COALESCE(f.stale, 0) = 0 AND f.status = 'dismissed'""", (HIDE_ACTOR, row[0])):
+        k = (cat, was or "open")
+        n, c = out.get(k, (0, 0))
+        out[k] = (n + 1, c + int(cents or 0))
+    return out
+
+
 def check_counts_lists(conn: sqlite3.Connection, today: str, run_id: str | None = None) -> dict:
     if "work_state" not in _findings_ok(conn):
         return _skip("counts_lists", "the store keeps no states yet")
@@ -1444,6 +1466,15 @@ def check_counts_lists(conn: sqlite3.Connection, today: str, run_id: str | None 
             now = {(c, s): (n, cents) for c, s, n, cents in conn.execute(
                 """SELECT category, status, COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings
                    WHERE COALESCE(stale, 0) = 0 GROUP BY category, status""")}
+            # what the run's own hide pass let go after the save took the snapshot (actions.apply_hide_rules: the owner's rule
+            # for a code from every payer lets go new items most weeks) is counted where the snapshot saw it: the swing alarm
+            # counts those as changes after the run, as a person's, so the snapshot stays as the save took it
+            for (cat, was), (n, cents) in _hidden_after_save(conn, run_id).items():
+                for key, sign in (((cat, "dismissed"), -1), ((cat, was), 1)):
+                    got = now.get(key, (0, 0))
+                    now[key] = (got[0] + sign * n, got[1] + sign * cents)
+                    if now[key] == (0, 0):
+                        del now[key]
             for k in set(snap) | set(now):
                 if snap.get(k, (0, 0)) != now.get(k, (0, 0)):
                     offs.append((f"progress:{k[0]}:{k[1]}", abs(snap.get(k, (0, 0))[1] - now.get(k, (0, 0))[1]), None))

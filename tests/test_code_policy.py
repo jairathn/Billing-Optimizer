@@ -166,6 +166,29 @@ def test_the_rule_for_every_payer_lets_go_every_whole_77600_item_of_three_payers
         assert again[k]["status"] == "open" and again[k]["work_state"] == "work_now", k
 
 
+def test_a_run_whose_hide_pass_lets_an_item_go_passes_its_own_self_check(tmp_path, kind):
+    """New 77600 items arrive with most weeks' remittances, and every run's hide pass (after the save) lets them go. The
+    self-check that the Progress page's counts for the run equal the items ('counts_lists') must not fail for that: the run's
+    snapshot is taken before its hide pass (the swing alarm counts the pass's let-go as a change after the run, as a
+    person's), so the check counts what the pass moved where the snapshot saw it. Seen on the private copy: the check failed
+    on the run right after the rule. A count that really differs still fails."""
+    from remitwatch import selfcheck
+    w = _world(tmp_path, kind)
+    _add_rule(w.store.conn, "2026-05-02T15:00:00+00:00")
+    w.remit([clm("CB0000460C017", "1", "400.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*50*400.00~", DOS), dos=DOS)],
+            "20260425", payer="CIGNA", payer_id="CIGNA")
+    w.run("r2", today="2026-05-03")
+    assert _by_pcn(w)["CB0000460C017|DENIED_MEDICAL_NECESSITY"]["status"] == "dismissed"      # let go by the run's hide pass
+    got = {x["id"]: x for x in (w.meta("selfcheck:last") or {}).get("checks") or []}
+    assert got["counts_lists"]["status"] != "fail", got["counts_lists"]
+    assert selfcheck.check_counts_lists(w.store.conn, "2026-05-03", "r2")["status"] != "fail"
+    # a snapshot that does not match the items is still caught
+    w.store.conn.execute("UPDATE progress_snapshots SET n = n + 1 WHERE run_id='r2' AND category='denial' AND status='open'")
+    w.store.conn.commit()
+    assert selfcheck.check_counts_lists(w.store.conn, "2026-05-03", "r2")["status"] == "fail"
+    w.store.close()
+
+
 def test_a_claim_with_77600_and_17311_leaves_77600_out_and_keeps_17311s_money(tmp_path, kind):
     w = _world(tmp_path, kind)
     mixed = [k for k, r in _by_pcn(w).items() if r["signal"] == "CLAIM_DENIED_UNPAID" and len(_ev(r).get("codes") or []) == 2]
