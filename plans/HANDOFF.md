@@ -23,32 +23,42 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Running now (2026-11-30 21:00 UTC, session on `claude/epic-davinci-imb6tj`): an independent catch-up review
+### Running now (2026-12-01 01:30 UTC, session on `claude/epic-davinci-imb6tj`): every Work now item on trial
 
-The other session resumed and is checking everything since its last touch (4a4ea05). It changes no code until its
-findings are verified; it will say here what it found and fixed.
+**Why.** The owner's practice manager found a listed item that was already worked and correctly paid (owner, 12-01: "think
+about each and every claim; ask why you are wrong first"). The item: an Anthem Mohs 17311 paid at exactly half, listed as
+UNDERPAID_VS_OWN_RATE ($330 short). The same patient had a higher procedure (14021) the same day with the same clinician on
+another claim, so half was the payer's correct multiple-procedure share. `_settle_mppr_candidates` (detect.py) left the
+14021 out of the day because `patient_keys` needs the member id to match exactly, and Anthem writes it with and without its
+3-character plan prefix (880 Anthem patients on the private copy carry both forms). Raw member-id comparisons also sit in
+detect.py (the 837 member lookups near 6460, 6474, 8906, the paid-before query near 4369), states.py (near 3062) and
+story.py (near 1912). Comparing past the prefix in `patient_keys` alone removes 4 items ($904), the named one among them.
 
-Done:
-- **The four environments on 1d958e5** (the Rates tab with b0499ff; `four_envs.sh`, tag c1). python3 (3.13, SQLite 3.53),
-  the newest libraries and 3.12 (SQLite 3.45): 6,070 passed, 2 skipped, 1 xfailed each, 0 failures. 3.11.1 (SQLite
-  3.40.0): only the missing-serialize failures (checked line by line; `test_self_test_passes_when_many_requests_ask_at_once`
-  and `test_aws.py::test_the_vercel_sites_data_moves_to_the_server_once` fail there for that reason only). Node checks
-  79/143 true. This is the `rates2` rerun the Rates tab block asks for: b0499ff passes everywhere.
-- **The private-word docs test** passes on 1d958e5 with a word list rebuilt from the private copy of the real store.
-- **1d958e5 on the private copy of the real store** (without the 837 reread): three cycles, no error, about 275 s each,
-  identical (15,935 items each; release gate 4 holds). Scored on Work now, services since 2026-01-01, against the 11-25
-  measure (m9) in brackets. A16: correct 1,300 (1,305), already done 150 (146; 75 of them moved to the patient, as the
-  owner's "bill the patient" asks), already worked 22 (21), duplicate 4 (5), wrong amount 163 (144), undecided 27 (29),
-  closed wrongly 3 (1). A17: correct 1,279, already done 148, wrong amount 187 (75 within 5%), closed wrongly 3. The two
-  new closed-wrongly items are -26 rebills of a global the same payer already paid on another claim: the app is right,
-  and the auditor lacks the patient link the 837 reread gives.
+**A correction to the catch-up's earlier figures.** The C2 "in scope" headline counted only the unit-judged items of 2026
+services. On the whole Work now list (4,397 items, $1.81M, all years, the list the billers work), both auditors call 1,912
+correct; 695 are items the auditors cannot judge by unit; 546 they call already paid, of which 464 are
+SECONDARY_NOT_BILLED. That last group is mostly the auditors' blind spot: for 743 of the 766 listed SNB items EMA shows
+only the primary's posting (no second payer, patient or write-off), so the item stands; 16 show a second payer's payment or
+a write-off. A16 also called the manager's item CORRECT (A17 said not short). Agreement of the auditors is not proof.
 
-Running:
-- an eight-area review with a skeptic per area (workflow wf_c424a5d9-a72): answers, money, rates and the Rates tab,
-  states and the Medicare rule, results, hosts, people and UI and routes, privacy. Areas A to D have reported 28
-  findings, each with a failing test on both store kinds; the skeptics have not run yet. Nothing is fixed until they do.
+**Now running:** workflow wf_3e1d067b-40c, "every item on trial", wave 1 (top 600 by value of 4,454 Work now items; main's
+code run on a private copy of world2, the full 837 history, at 2026-11-24). A private evidence pack per item (835s of the
+bill, the same person's claims within 7 days by name and member id past the prefix, 837 sends, EMA postings and line
+status, the A/R status and note kind, the payer's rate within the item's product, plan, clinician tier, setting and year);
+reviewers argue each item wrong first, blind second opinions, then the causes grouped and traced to rules. Then: fix each
+cause for all items with failing tests; waves for the other 3,854 items.
 
-This branch holds this note and a merge of main (6851169); fast-forward to it on resume.
+**Paused by the 5-hour usage limit (11-30 23:05 to 12-01 00:20), to resume after the trial's fixes:**
+- the catch-up review (wf_c424a5d9-a72): areas A to F reported 41 findings with failing tests (private files
+  `c3/findings_<area>.md`, the reviewers' tests in their worktrees); areas G (people, UI, routes) and H (privacy) and every
+  skeptic were stopped. Nothing from it is verified yet.
+- its fixers (wip/rv-A, B, E, F, local worktrees only, partial and uncommitted work): to be redone or finished.
+- the fetch of the 5,383 837 files for the reread world (1,786 stored) and the trial-snapshot measurement.
+
+Done in the catch-up: the four environments on 1d958e5 (green: three with 0 failures, 3.11.1 only the serialize failures;
+node 79/143), the private-word docs test, and three identical real-data cycles of 1d958e5 (gate 4 holds).
+
+This branch holds these notes and a merge of main (6851169); fast-forward to it on resume.
 
 ### The trial snapshot for the AAD launch (owner, 30 Nov; built after the catch-up release, on its own branch)
 
