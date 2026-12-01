@@ -1235,6 +1235,16 @@ def done(conn: sqlite3.Connection, today: str) -> dict:
             "week_cents": sum(v[2] for v in moved if v[1] in ("appealed", "resolved")), "week_start": week}
 
 
+def report_kept_away(conn: sqlite3.Connection, alias: str = "") -> str:
+    """SQL (an AND clause) that keeps out of the Sent follow-ups a person's report "Already worked, waiting on the payer"
+    (remitwatch.mistakes) until its own follow-up day, and for good once the payer answered it: its state's rule says
+    which (the report's Sent is its status; the person's day, not the 30 days of a Sent, decides when it comes back)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    if "state_rule" not in cols:
+        return ""
+    return f"AND COALESCE({alias}state_rule, '') NOT IN ('person_reported_waiting', 'person_reported_answered')"
+
+
 def follow_ups(conn: sqlite3.Connection, newest: str | None, days: int = 30, today: str | None = None) -> dict:
     """Items marked sent to the payer more than `days` days ago and still not paid: sent before the practice's day
     `days` days before today. Counted to today, not to the newest payment, so they keep coming while the remittances
@@ -1242,7 +1252,8 @@ def follow_ups(conn: sqlite3.Connection, newest: str | None, days: int = 30, tod
     from . import runtime
     cut = runtime.practice_day_start((date.fromisoformat(today or utc_today()) - timedelta(days=days)).isoformat())
     r = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings WHERE status='appealed' AND COALESCE(stale,0)=0
-                         AND COALESCE(appealed_at, status_changed_at) < ? AND category IN ({','.join('?' * len(MONEY_CATEGORIES))})""",
+                         AND COALESCE(appealed_at, status_changed_at) < ? AND category IN ({','.join('?' * len(MONEY_CATEGORIES))})
+                         {report_kept_away(conn)}""",
                      (cut,) + MONEY_CATEGORIES).fetchone()
     return {"n": r[0], "cents": r[1], "days": days}
 

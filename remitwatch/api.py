@@ -1215,7 +1215,11 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
         # the home screen's follow-ups: sent more than FOLLOW_UP_DAYS days ago, where the practice is, and still not paid.
         # Counted to today, not to the newest payment: a feed that stopped must not stop the follow-ups (the list says
         # when the remittances are behind)
-        where.append("status='appealed' AND COALESCE(appealed_at, status_changed_at) < ?")
+        # (a person's report "Already worked, waiting on the payer" comes back on its own day, never by these 30 days:
+        # insights.report_kept_away, the same clause as Today's count)
+        where.append("status='appealed' AND COALESCE(appealed_at, status_changed_at) < ?"
+                     + (" AND COALESCE(state_rule, '') NOT IN ('person_reported_waiting', 'person_reported_answered')"
+                        if "state_rule" in _columns() else ""))
         params.append(runtime.practice_day_start(_day(-FOLLOW_UP_DAYS)))
     elif deadline == "older":
         # Today's "older ones": no filing date, and not among the items to decide

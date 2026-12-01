@@ -771,3 +771,51 @@ def test_a_waiting_report_is_no_work_in_remitwatch_and_no_loss_made_late(world, 
         assert any(fid in wk["lost"] for wk in yr["weeks"].values())
     finally:
         store.close()
+
+
+def test_a_waiting_report_is_no_sent_follow_up_before_its_own_day_or_once_answered(site):
+    """The report's Sent never comes back through the Sent follow-ups' 30 days (Today's count and its list): its own day
+    decides, and once the payer answered it stays away. A person's own Sent of 30 days still does."""
+    ids = ids_of(site)
+    rep, sent = ids["alike"][0], ids["alike"][1]
+    assert _report(site, rep, "worked_waiting", follow_up_on="2026-07-30").status_code == 200
+    assert site.c.post(f"/api/findings/{sent}/status", json={"status": "appealed", "seen_status": "open"}, headers=XHR).status_code == 200
+    conn = _copy_or_store(site)
+    try:
+        conn.execute("UPDATE findings SET appealed_at='2026-03-20T15:00:00+00:00' WHERE finding_id IN (?, ?)", (rep, sent))
+        conn.commit()
+        ups = {i["finding_id"] for i in _items(site, deadline="followup", status="appealed")}
+        assert sent in ups and rep not in ups
+        from remitwatch import insights
+        conn.row_factory = None
+        assert insights.follow_ups(conn, None, today=TODAY)["n"] == 1
+        # answered since (the run's rule): still no follow-up
+        conn.execute("UPDATE findings SET state_rule='person_reported_answered', work_state='done' WHERE finding_id=?", (rep,))
+        conn.commit()
+        assert rep not in {i["finding_id"] for i in _items(site, deadline="followup", status="appealed")}
+    finally:
+        conn.close()
+
+
+def test_the_dashboards_copy_carries_the_reports(world, tmp_path):
+    """cloud.build_serving copies item_reports into the dashboard's copy: the lists' states, the Results tab's Listed by
+    mistake and the hint read them on the copy as on the store."""
+    store = store_of("file", world, tmp_path)
+    try:
+        c = store.conn
+        fid = _fid(c, 11)
+        assert actions.apply(c, {"kind": "report", "finding_id": fid, "reason": "paid_right", "note": "Zoë: allowed amount paid", "actor": STAFF,
+                                 "at": REPORT_AT, "seen": "open"})
+        c.commit()
+        path = str(tmp_path / "serving.sqlite")
+        cloud.build_serving(c, path)
+        copy = sqlite3.connect(path)
+        try:
+            assert copy.execute("SELECT finding_id, reason, who, note FROM item_reports").fetchall() == [(fid, "paid_right", STAFF, "Zoë: allowed amount paid")]
+            assert [r["finding_id"] for r in mistakes.counted(copy)] == [fid]
+            assert copy.execute("SELECT status, work_state, state_rule FROM findings WHERE finding_id=?", (fid,)).fetchone() == \
+                ("resolved", "done", "person_reported")
+        finally:
+            copy.close()
+    finally:
+        store.close()
