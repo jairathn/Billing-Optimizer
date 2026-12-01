@@ -479,3 +479,51 @@ def test_the_owners_switches_are_shown_and_only_the_owner_turns_them_on_both_hos
     else:
         w = {w["name"]: w for w in site.c.get("/api/ema/policy").json()["switches"]}["staff_writeoffs"]
         assert w["on"] is False and "Owner Test" in w["by"] and w["pending"] is True
+
+
+# ======================================================================================================= C21
+import pytest  # noqa: E402
+
+from tests import test_billed_second_payer_closes_or_stays_listed as B  # noqa: E402
+
+
+@pytest.mark.parametrize("kind", B.KINDS)
+def test_c21_a_spending_accounts_offset_leaves_no_share_for_a_second_payer(tmp_path, monkeypatch, kind):
+    """88ee2d4d, 7932af81: the 835 applied the allowed $71.63 to the deductible (PR-1) and offset it at once with the
+    patient's spending account (PR-187, -$71.63): the payer paid it all and nothing is left on the patient, so no second
+    payer is billed for a share. Control: the same answer without the offset lists the share."""
+    for k, v in (("REMITWATCH_MODE", "server"), ("REMITWATCH_EMA_STRICT", "1"), ("REMITWATCH_TZ", "America/New_York")):
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(B.er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_LEDGER",
+              "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES", "REMITWATCH_STATE_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    B.ec._LAST_POST.clear()
+    states._RESPONSE_CACHE.clear()
+    states._RECOVERY_CACHE.clear()
+    found = {}
+    for offset in (True, False):
+        d = tmp_path / f"{kind}-{offset}"
+        d.mkdir()
+        s, lg = B._store(d, kind, monkeypatch)
+        # with the offset: allowed and paid $71.63, PR-1 $71.63 set off by PR-187 -$71.63; without: paid $28.37 of $100
+        # allowed, PR-1 $71.63 left on the patient (the control a second payer is billed for)
+        paid, contr = (71.63, 134.17) if offset else (28.37, 105.80)
+        adj_ = [("PR", "1", 71.63), ("CO", "45", contr)] + ([("PR", "187", -71.63)] if offset else [])
+        B.remit(s, trace="777000333", paid_on="2026-04-01",
+                claims=[{"pcn": F.claim_id(8), "last": "SAMPLE", "first": "DELTA",
+                         "lines": [(B.S, "99214", 205.80, paid, adj_, {"allowed_cents": 7163 if offset else 10000})]}])
+        kw = dict(patient=2, secondary=P["commercial"])
+        rows = [B.charge(F.link_no(8), cpt="99214", amount=205.80, **kw),
+                B.pay(F.link_no(8), "777000333", paid, cpt="99214", posted=D(2026, 4, 3), **kw),
+                B.adj(F.link_no(8), "CO-45", contr, cpt="99214", posted=D(2026, 4, 3), contractual=True, **kw)]
+        ar = [F.ar_row(claim=F.claim_id(8), link=F.link_no(8), status="Payment Pending", current=0 if offset else 71.63,
+                       aging=D(2026, 4, 3), svc=B.SVC, patient=2, secondary=P["commercial"], cpt="99214")]
+        w = tmp_path / f"w-{kind}-{offset}"
+        w.mkdir()
+        B.denial_world(s, lg, w, rows, ar_rows=ar)
+        B._run(s, B.DAY1, 1)
+        found[offset] = [f for f in B._snb(s) if not f["stale"]]
+        lg.close()
+    assert found[True] == [], [(f["shortfall_cents"], f["work_state"]) for f in found[True]]
+    assert len(found[False]) == 1 and found[False][0]["shortfall_cents"] == 7163

@@ -1115,6 +1115,11 @@ def record_moves(conn: sqlite3.Connection, run_id: str, before: dict[str, tuple[
                      [(run_id, cat, *v) for cat, v in by.items()])
 
 
+# the patient's share a second payer is billed for: deductible, coinsurance and copay, net of the spending account's offset
+# (PR-187, a negative amount the 835 sets against the deductible when the patient's account paid it through the payer;
+# guard A's C21: nothing is left to bill when it nets to $1 or less)
+SNB_SHARE = ("1", "2", "3", "187")
+
 class Detector:
     def __init__(self, store: Store, run_id: str | None = None, today: str | None = None):
         self.store = store
@@ -11535,7 +11540,7 @@ class Detector:
         if paid_835 > 0 and paid_835 >= paid_ema:
             src, paid = "835", paid_835
             if all((x.get("allowed_cents") or 0) > 0 for x in paying):
-                pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in ("1", "2", "3"))
+                pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE)
                 due = owed_in_second_role([{"allowed": x.get("allowed_cents"), "charge": x.get("charge_cents"),
                                             "paid": self.standing.get(x["line_key"]) or 0, "adj": self.adj.get(x["line_key"], [])}
                                            for x in paying], self.standing.get(l["line_key"]) or 0, None, pr)
@@ -11681,14 +11686,14 @@ class Detector:
                 second_835[key].append((l.get("payment_date") or l.get("txn_payment_date") or "", l.get("payer_id") or l.get("payer_name")))
                 continue
             if st == "19" and not (self.standing.get(l["line_key"]) or 0) and l.get("payer_kind") != "supplement" \
-                    and sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in ("1", "2", "3")) <= 100:
+                    and sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE) <= 100:
                 # the first payer crossed the claim over when it paid nothing of this line and left no share of it
                 day = (l.get("payment_date") or l.get("txn_payment_date") or "")[:10]
                 if day and day < crossed_nil.get(key, "9999"):
                     crossed_nil[key] = day
             if st not in ("1", "19") or not (self.standing.get(l["line_key"]) or 0) or l.get("payer_kind") == "supplement":
                 continue
-            pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in ("1", "2", "3"))
+            pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE)
             if pr <= 100:
                 continue
             was = cands.get(key)
@@ -11764,7 +11769,7 @@ class Detector:
             if key in other_paid:
                 continue                    # another payer answered it (only a billed line with no answer read reaches here)
             crossed = l.get("claim_status_code") == "19" or bool(self.crossover_carrier(l["claim_key"]))
-            pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in ("1", "2", "3"))
+            pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE)
             if not e:
                 # EMA shows no line of this bill for the date and code (the Production reports hold none, or its claim is not
                 # mapped to the bill): a claim the first payer crossed over is still a second payer to chase, named by the
@@ -11887,7 +11892,7 @@ class Detector:
                     continue
                 k = (bill_of_claim(l["patient_control_number"]), l.get("service_date"), l.get("procedure_code"))
                 if k in want:
-                    pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in ("1", "2", "3"))
+                    pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE)
                     want[k] = max(want[k], pr)
         for lk, svc, bal, chg, ins, pat, grp, kind, payer, cid, bill, as_of, _mn, last, contr, nonc, shared in rows:
             credit = -bal
