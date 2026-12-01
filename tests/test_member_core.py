@@ -720,3 +720,22 @@ def test_a_payers_letter_naming_no_patient_ties_by_the_member_id_only_as_written
     got = fax.match_inbound(s.conn, dict(letter, member_ids=[printed], patient_first="MARY"), caller="8005550131")
     assert got["tied"] == [fid] and got["how"] == "member_and_date", got
     s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("paid,chased", [(SHORT, False), ("482-913-570", False), (LONG, True)])
+def test_an_unnamed_837s_visit_paid_under_another_bill_is_the_members_only_under_the_id_as_written(tmp_path, kind, paid, chased):
+    """(_837_paid_elsewhere, T-N10 with an 837 that names no one.) Bill CB0000N02 went to Anthem under member id 482913570,
+    its 837 read before the reader kept the patient, and was never answered. Anthem paid that visit (99214 of September 14)
+    as primary on bill CB0000N01, its remittance naming SAMPLE PAT under the member id written `paid`. Under the id as
+    written (dashes aside), the payment is the member's: N02 is the visit billed again and is not chased (as before).
+    Under the id with the plan prefix, only the core ties the two bills and nothing names N02's patient: it is chased (as
+    before the core; the one-name and family rules cannot tell a relative from the patient there)."""
+    from tests.test_fx_exports import _read_before_v2
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000N02C017", V, member=SHORT)], "20260915")
+    _read_before_v2(s, "CB0000N02C017")
+    _remits(s, tmp_path, [paid_as("CB0000N01C017", paid, "SAMPLE", "PAT")], "20261001")
+    _remits(s, tmp_path, _visits(), "20261110")
+    assert ("CB0000N02C017" in _chased(s, "t1")) is chased
+    s.close()
