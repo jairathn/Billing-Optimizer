@@ -418,12 +418,15 @@ def test_results_and_the_scoreboard_leave_the_owners_work_out_and_give_it_one_li
 GONE_DAY = "2026-06-06"                 # the run after the rules stopped finding the vendor's fees
 
 
-def _gone_owner_store(kind: str, path: str, *, older_figures: bool):
+def _gone_owner_store(kind: str, path: str, figures: str):
     """A biller's takeback and a payment vendor's fees ($90 each: tests/test_results.py's 835 denials, invented), both in
     Work now, whose last windows closed on May 6 with nobody's work: the run of June 5 counts each lost. Then the rules stop
     finding the vendor's fees: it is gone from the findings, and the Results registry keeps it with its loss. kind: the
-    server's file store or the compact image a serverless run works on. older_figures: the figures as the build before this
-    one stored them (its year_parts named the items lost without their signals), which a site shows until its next run."""
+    server's file store or the compact image a serverless run works on. figures: the Results figures the pages read then:
+    'this_build' (the run of June 6 worked them out again), 'the_build_before' (the same, as the build before this one
+    stored them: its year_parts named the items lost without their signals; a site shows them until its next run), or
+    'no_refresh_since' (the run that stopped finding the item had no time left for the figures, as a serverless run that
+    analysed leaves them to the next run of its chain: the figures and the registry are June 5's, which still list it)."""
     from remitwatch import actions, results
     from tests.test_results import compact_store, denial, run
     from tests.test_states import new_store
@@ -437,8 +440,9 @@ def _gone_owner_store(kind: str, path: str, *, older_figures: bool):
     run(s, today="2026-06-05")
     s.conn.execute("DELETE FROM findings WHERE finding_id='F4'")
     s.conn.commit()
-    run(s, today=GONE_DAY)
-    if older_figures:
+    if figures != "no_refresh_since":
+        run(s, today=GONE_DAY)
+    if figures == "the_build_before":
         d = results.dashboard(s.conn)
         d["year_parts"].pop("lost_signals", None)
         results._set_meta(s.conn, results.DASH_KEY, d)
@@ -454,14 +458,15 @@ def _lost_reading(sb: dict, lists: dict, week: str) -> dict:
             "lists": lists, "week": (row.get("lost_cents"), row.get("lost_n"), row.get("now"))}
 
 
-@pytest.mark.parametrize("older_figures", [False, True], ids=["figures_of_this_build", "figures_of_the_build_before"])
-def test_the_owners_loss_on_an_item_no_longer_listed_is_the_owners_on_every_host(tmp_path, monkeypatch, older_figures):
+@pytest.mark.parametrize("figures", ["this_build", "the_build_before", "no_refresh_since"])
+def test_the_owners_loss_on_an_item_no_longer_listed_is_the_owners_on_every_host(tmp_path, monkeypatch, figures):
     """A payment vendor's fees whose window closed with nobody's work is the owner's loss, never a biller's. Once the rules
     stop finding it (gone from the findings; the Results registry keeps it and its loss, and the dashboard's copy holds no
     registry), every host still puts its $90 on the owner's line, and the billers' Lost to deadlines holds the takeback's $90
     alone: the server's store (its pages), the compact image a serverless run works on (its weekly email) and the dashboard's
     copy each one makes (the serverless pages, read by the same routes). The same with the figures the build before stored,
-    which a site shows until its next run."""
+    which a site shows until its next run, and with the figures of the run before, when the run that stopped finding it had
+    no time left to work them out again (its registry still lists the item)."""
     from fastapi.testclient import TestClient
 
     import remitwatch.api as api
@@ -476,11 +481,16 @@ def test_the_owners_loss_on_an_item_no_longer_listed_is_the_owners_on_every_host
     keys = ("lost:since", "owner_lost:since")
     got, emails = {}, {}
     for kind in ("file", "compact"):
-        s = _gone_owner_store(kind, str(tmp_path / f"{kind}.sqlite"), older_figures=older_figures)
+        s = _gone_owner_store(kind, str(tmp_path / f"{kind}.sqlite"), figures)
         try:
             reg = s.conn.execute("SELECT gone_on, lost_cents, signal FROM results_items WHERE finding_id='F4'").fetchone()
-            assert tuple(reg) == (GONE_DAY, 9000, "FEE_SKIM"), (kind, reg)       # no longer listed; the registry keeps its loss
+            gone_on = None if figures == "no_refresh_since" else GONE_DAY
+            assert tuple(reg) == (gone_on, 9000, "FEE_SKIM"), (kind, reg)        # no longer listed; the registry keeps its loss
             assert not s.conn.execute("SELECT 1 FROM findings WHERE finding_id='F4'").fetchone(), kind
+            if figures == "this_build":
+                # the run's figures name the signal of each item they count lost: no page needs the lists (large) or the
+                # registry (not on the dashboard's copy) to tell the owner's loss from a biller's
+                assert results.dashboard(s.conn)["year_parts"]["lost_signals"] == {"F2": "TAKEBACK", "F4": "FEE_SKIM"}, kind
             got[kind] = _lost_reading(results.scoreboard(s.conn, GONE_DAY), {k: results.list_entries(s.conn, k, GONE_DAY) for k in keys}, week)
             emails[kind] = [x for x in results.email_lines(s.conn, GONE_DAY) if "lost to deadlines" in x or "for the owner" in x]
             # the dashboard's copy, made as the run makes it, in this test's own folders

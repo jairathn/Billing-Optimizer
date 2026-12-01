@@ -2704,13 +2704,14 @@ class _Days:
         return self._weeks[day]
 
 
-def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict, att: dict | None = None) -> dict:
+def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict, att: dict | None = None, gone: dict | None = None) -> dict:
     """What the run's attribution and registry give the scoreboard's weeks, kept in the figures so both hosts read it
     without the lists: the money after RemitWatch flagged an item, week by week and item by item ('returned'), the losses
-    the registry counted ('lost'), every item and line the registry counted lost ('lost_items', 'lost_lines': never
-    counted again) with the dollars each was short at its first flag ('lost_sizes'), and the days money was counted on
-    each item's attribution group and on every item of the same line ('paid_days', _line_mates: a payment that closed an
-    item near a day the attribution counted money on its group or line is that same payment)."""
+    the registry counted ('lost') with the signal of each item they name ('lost_signals'), every item and line the
+    registry counted lost ('lost_items', 'lost_lines': never counted again) with the dollars each was short at its first
+    flag ('lost_sizes'), and the days money was counted on each item's attribution group and on every item of the same line
+    ('paid_days', _line_mates: a payment that closed an item near a day the attribution counted money on its group or line
+    is that same payment). gone: what the registry kept of each item no longer listed (compute's, as stored with the lists)."""
     start = week_of(SCOREBOARD_FROM)
     parts: dict = {"returned": {}, "lost": {}}
     for k, v in lists.items():
@@ -2718,6 +2719,19 @@ def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict, att: dict |
             pre = f"{col}:week:"
             if k.startswith(pre) and k[len(pre):] >= start:
                 parts[col][k[len(pre):]] = v
+    # the signal of each item these losses name, as the run read it: the findings' own, else what the registry kept of an
+    # item no longer listed. The scoreboard tells the owner's work from a biller's by it (_owner_ids), and the dashboard's
+    # copy holds no registry (results_items is not in cloud.SERVING_TABLES): kept here, both hosts read the same signal
+    named = sorted({str(r[0]) for rows in parts["lost"].values() for r in rows or () if isinstance(r, (list, tuple)) and r})
+    signals: dict[str, str] = {}
+    if named and _fx(conn):
+        signals.update({fid: s for fid, s in _in_rows(conn, "SELECT finding_id, signal FROM findings WHERE finding_id IN ({ids})",
+                                                       named) if s})
+    for fid in named:
+        g = (gone or {}).get(fid)
+        if fid not in signals and isinstance(g, dict) and g.get("signal"):
+            signals[fid] = g["signal"]
+    parts["lost_signals"] = signals
     days: dict[str, set] = defaultdict(set)
     # the run's own attribution when it is at hand (every counted dollar's day); the stored detail (the events kept for
     # display) for figures an older run stored
@@ -2790,17 +2804,30 @@ def _year_blank() -> dict:
             "extra": {"back": 0, "returned": 0, "lost": 0}}
 
 
-def _owner_ids(conn: sqlite3.Connection, ids: Iterable[str]) -> set[str]:
-    """Which of these items are the owner's work (detect.OWNER_WORK_SIGNALS), by their signal on the findings, else on the
-    registry (an item no longer listed)."""
+def _owner_ids(conn: sqlite3.Connection, ids: Iterable[str], signals: dict | None = None) -> set[str]:
+    """Which of these items are the owner's work (detect.OWNER_WORK_SIGNALS), by their signal on the findings, else as the
+    run stored it with the losses it counted (signals: year_parts' lost_signals), else, for figures a build before stored
+    without it, in the gone map the run stored with its lists (meta results:lists). Never by the registry (results_items):
+    the dashboard's copy does not hold it, and a loss read on the server's store and on the serverless pages must land on
+    the same line."""
     from .detect import OWNER_WORK_SIGNALS
     ids = sorted(set(ids))
     sig: dict[str, Any] = {}
-    if _fx(conn):
+    if ids and _fx(conn):
         sig.update({fid: s for fid, s in _in_rows(conn, "SELECT finding_id, signal FROM findings WHERE finding_id IN ({ids})", ids)})
+    kept = signals if isinstance(signals, dict) else {}
     rest = [f for f in ids if f not in sig]
-    if rest and _table(conn, "results_items"):
-        sig.update({fid: s for fid, s in _in_rows(conn, "SELECT finding_id, signal FROM results_items WHERE finding_id IN ({ids})", rest)})
+    for fid in rest:
+        if kept.get(fid):
+            sig[fid] = kept[fid]
+    rest = [f for f in rest if f not in sig]
+    if rest:
+        stored = _meta(conn, LISTS_KEY, {})
+        gone = stored.get("gone") if isinstance(stored, dict) else None
+        for fid in rest:
+            g = gone.get(fid) if isinstance(gone, dict) else None
+            if isinstance(g, dict):
+                sig[fid] = g.get("signal")
     return {fid for fid, s in sig.items() if s in OWNER_WORK_SIGNALS}
 
 
@@ -2825,7 +2852,7 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         # (both hosts hold them), so a payment is still told from the same payment on another item of its line
         stored = _meta(conn, LISTS_KEY, {}) or {}
         if isinstance(stored.get("lists"), dict):
-            parts = _year_parts(conn, stored["lists"], stored.get("detail") or {})
+            parts = _year_parts(conn, stored["lists"], stored.get("detail") or {}, gone=stored.get("gone"))
     fc = _cols(conn, "findings")
     money = ",".join(f"'{c}'" for c in RETURN_CATEGORIES)
     start_week = week_of(SCOREBOARD_FROM)
@@ -3045,7 +3072,7 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
     # the owner's work whose windows closed (a routine lower rate's claims, a payment vendor's fees: detect.OWNER_WORK_SIGNALS)
     # is the owner's, said once on the owner's own line (owner_lost), never in the billers' lost to deadlines. Each dollar
     # stays counted once: it moves from one column to the other
-    owner = _owner_ids(conn, {fid for wk in weeks.values() for fid in wk["lost"]})
+    owner = _owner_ids(conn, {fid for wk in weeks.values() for fid in wk["lost"]}, (parts or {}).get("lost_signals"))
     for wk in weeks.values():
         for fid in [f for f in wk["lost"] if f in owner]:
             wk["owner_lost"][fid] = wk["lost"].pop(fid)
@@ -3161,7 +3188,7 @@ def compute(conn: sqlite3.Connection, today: Any = None, *, errors: list | None 
                "counts": {k: len(v) for k, v in lists.items()}}
     # what the scoreboard's weeks from Jan 1, 2026 read of this run (the money after the flag and the registry's losses, item
     # by item): kept in the figures, so a serverless host's copy reads them without the lists (year_figures)
-    payload["year_parts"] = _year_parts(conn, lists, detail, att)
+    payload["year_parts"] = _year_parts(conn, lists, detail, att, gone)
     return payload, {"lists": lists, "detail": detail, "gone": gone}
 
 

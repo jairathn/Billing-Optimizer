@@ -384,6 +384,9 @@ claims one by one. One list in the code says which items they are (`detect.OWNER
   email, the deadline alert, the Overview's appealable and due money, Progress, and Results' Work now, Waiting, at risk
   and lost to deadlines. Each says them once, on a line of their own: "Contract questions for the owner: N, $X". A
   closed state (done, accepted, expired) keeps every item, so each item is in one figure. Recovered is unchanged.
+- Both sites tell the owner's losses from the billers' the same way, an item no longer listed too: each run keeps, with
+  its figures, the kind of every item whose loss it counted (the dashboard's copy holds no record of past items), so such
+  a loss stays on the owner's line on the serverless pages as on the server, and in the weekly email.
 
 ### The Providers tab
 
