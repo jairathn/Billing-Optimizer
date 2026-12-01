@@ -58,6 +58,13 @@ def test_a_medicare_word_in_the_contract_class_is_medicare_advantage_whatever_cl
     assert (y.lob, y.rate_base, y.filed_as) == ("medicare_advantage", "Anthem / BCBS Medicare Advantage", filed)
 
 
+@pytest.mark.parametrize("cfi", ["ZZ", "OF", "17", "WC", None, "", "hm"])
+def test_a_filing_indicator_that_states_no_line_of_business_is_not_filed_as_anything(cfi):
+    x = p("HUMANA", cfi, "TEST MEDICARE ADVANTAGE POS")
+    assert (x.lob, x.rate_base, x.filed_as) == ("medicare_advantage", "Humana Medicare Advantage", None)
+    assert p("ACME HEALTH PLAN", cfi, "TEST CAPITATED MEDICAID").filed_as is None
+
+
 def test_each_medicare_word_and_ma_only_as_a_whole_word():
     for cc in ("TEST MCARE ESSENTIAL", "TEST ADVANTAGE GOLD", "TEST MA PPO", "TEST PPO - MA", "TEST MEDICAREPLUS"):
         assert p("AETNA", "12", cc).lob == "medicare_advantage", cc
@@ -405,7 +412,8 @@ def test_no_raw_value_in_any_label_or_text_of_a_coded_value_or_a_group():
 
 # ------------------------------------------------------------------------------------------------ same key everywhere
 INPUTS = [(n, cfi, cc, g, pid) for n in ("HUMANA", "ANTHEM", "UMR", "WAUSAU", "KY MEDICARE", "ACME SUPPLEMENT INSURANCE", None)
-          for cfi in ("12", "16", "MC", None) for cc in (None, "TEST MEDICARE ADVANTAGE POS", "ITS HOST TEST PPO", CODED)
+          for cfi in ("12", "16", "MC", None)
+          for cc in (None, "TEST MEDICARE ADVANTAGE POS", "ITS HOST TEST PPO", CODED, "TEST EPO HMO POS PPO", "TEST SUPPLEMENT MEDICAID")
           for g, pid in ((None, None), (GROUP, "VACCN"))]
 
 
@@ -423,14 +431,14 @@ def test_the_same_fields_give_the_same_key_in_any_python_process():
             "print(json.dumps([[list(ik.product_of(*i)), ik.product_id(ik.product_of(*i)), "
             "ik.display_label(ik.product_of(*i))] for i in json.loads(sys.argv[2])]))")
     outs = []
-    for seed in ("1", "2"):
+    for seed in ("1", "2", "3"):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
         env["PYTHONHASHSEED"] = seed
         r = subprocess.run([sys.executable, "-B", "-c", code, ROOT, json.dumps(INPUTS)], capture_output=True, text=True, env=env,
                            cwd=ROOT, timeout=60)
         assert r.returncode == 0, r.stderr[-2000:]
         outs.append(json.loads(r.stdout))
-    assert outs[0] == outs[1] and len(outs[0]) == len(INPUTS)
+    assert outs[0] == outs[1] == outs[2] and len(outs[0]) == len(INPUTS)
 
 
 def test_one_product_filed_two_ways_is_one_product():
