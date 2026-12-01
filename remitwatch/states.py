@@ -2962,6 +2962,15 @@ def settled_in_ema(fx: dict) -> dict | None:
     if tot["ins_paid"] > 0:
         return dict(out, kind="insurer")
     owed = _owed(f, fx)
+    if f.get("signal") in CLAIM_SIGNALS and not f.get("carc") and not own_rows(fx):
+        # no payer's answer is on file (a claim no payer answered, or one that never reached the payer): no denial put
+        # anything on the practice, so a patient's payment is never 'appeal it, or refund the patient' (K9 of the review of
+        # 2026-12-01: two such claims were listed so). The patient's payment of at least what the payer would pay, with the
+        # line closed, settles it: the practice holds the money, and a payer's payment now would go back to the patient.
+        # Less than that leaves the payer's share unanswered: the claim is chased as never answered
+        if not tot["several"] and tot["pat_paid"] > 0 and tot["pat_paid"] + 100 >= owed:
+            return dict(out, kind="patient_paid", why="no_answer")
+        return None
     if not tot["several"] and tot["pat_paid"] > 0 and (tot["pat_paid"] * 2 >= owed or (adjusted and tot["pat_paid"] + tot["pat_adj"] >= owed)):
         # the patient's payment is the patient's share when a later answer of the line put it on the patient (the payer
         # reprocessed it to the deductible), when this denial only repeats a claim already answered (a duplicate), or when
@@ -3751,6 +3760,12 @@ def _decide(fx: dict, today: str) -> dict:
     se = settled_in_ema(fx)
     if se:
         res["settled"] = se
+        if se["kind"] == "patient_paid":
+            text = (f"Settled by the patient: EMA shows {usd(se['pat'])} paid by the patient and the line closed, and no payer answered "
+                    "this claim; a payment from the payer now would go back to the patient")
+            pr = {"rule": "patient_paid_no_answer", "cents": 0, "date": None, "payer": None, "source": "production", "text": text}
+            res["proof"], res["appeal_block"] = pr, "paid"
+            return put("done", "patient_paid_no_answer", text, [{"source": "production", "kind": "proof", "text": text}])
         if se["kind"] == "patient_pr":
             paid = (f"EMA shows {usd(se['pat'])} paid by the patient and {usd(se['adj'])} taken off the patient's balance, and the line closed"
                     if se.get("adj") else f"EMA shows {usd(se['pat'])} paid by the patient and the line closed")

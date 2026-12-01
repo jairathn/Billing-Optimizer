@@ -125,6 +125,9 @@ AUDIT_WASTED_ALERT = 10             # more than 10 new possibly wasted items rai
 # the week's money given up without a decision raises GIVEN_UP_RISING. There is no dollar floor to set.
 TRACK_ALERT_SHARE = 0.05            # a closure rule whose reopen rate passes 5% (with 20 closures at least)
 RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many cases, else the next level is used
+# the item states whose only work is a posting in EMA (states.py: a takeback EMA never posted, nothing owed back): worth 0
+# to recover, whatever the denial's dollars
+POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback"})
 RATE_MATURE_DAYS = 90               # a denial younger than this (from the newest remittance) has not had time to be paid
 LATER_PAID_SHARE = 0.95             # a later payment of at least this share of the shortfall covers it (precision guard)
 # a payer's provider-level adjustments that take money back from a claim they name (an overpayment recovered, a balance
@@ -3820,6 +3823,10 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     cat, sig = item.get("category"), item.get("signal")
     if cat == "refund" or sig == "CREDIT_BALANCE":
         return 0, 0.0, "Money owed back, not money to recover"
+    if item.get("state_rule") in POSTING_ONLY_RULES:
+        # its state says what is left is a posting in EMA (a takeback EMA never posted: K9 of the review of 2026-12-01 ranked
+        # one at the denial's dollars times a recovery rate): nothing to recover, so it never ranks above money to get back
+        return 0, 0.0, "A posting in EMA: nothing is owed back and nothing is to recover"
     if dollars <= 0:
         return 0, None, "Nothing at stake on this item"
     carc = str(item.get("carc") or "").strip()
@@ -3857,7 +3864,7 @@ def apply_expected_values(conn: sqlite3.Connection, rates: dict | None = None) -
     rates = rates if rates is not None else recovery_rates(conn)
     cols = set(_cols(conn, "findings"))
     want = ["finding_id", "category", "signal", "shortfall_cents", "expected_cents", "paid_cents", "carc", "payer_group",
-            "billed_code", "original_procedure_code", "procedure_code", "modifiers"]
+            "billed_code", "original_procedure_code", "procedure_code", "modifiers", "state_rule"]
     sel = ", ".join(c if c in cols else f"NULL AS {c}" for c in want)
     cur = conn.execute(f"SELECT {sel} FROM findings WHERE COALESCE(stale, 0) = 0")
     names = [d[0] for d in cur.description]

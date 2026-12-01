@@ -11290,7 +11290,14 @@ class Detector:
         if not self.ema_on:
             return
         from . import ema_checks as ec
-        self._emit_protos("unposted_remits", self._ema_step("unposted_remits", ec.unposted_remits, self.conn, today=self.today))
+        # what the ledger's reversals and recoupments took from each payment line, with the day: C4 judges each claim by
+        # what the payer finally kept of a payment (K8), so a payment the payer took back is never money to post
+        taken: dict[str, list] = defaultdict(list)
+        for rows in (getattr(self, "took", None) or {}).values():
+            for p, day, cents in rows:
+                taken[p["line_key"]].append((day or "", int(cents or 0)))
+        self._emit_protos("unposted_remits", self._ema_step("unposted_remits", ec.unposted_remits, self.conn, today=self.today,
+                                                            taken=taken))
 
     def run_ema_writeoffs(self) -> None:
         """Step 11: what EMA wrote off on each item's line (C2; the larger of the ERA-lines figure and EMA's own, never a
