@@ -25,6 +25,54 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 
 ### Running now (2026-12-01 01:30 UTC, session on `claude/epic-davinci-imb6tj`): every Work now item on trial
 
+**State at 2026-12-01 12:40 UTC (read this first; the blocks below it are the history of the morning).**
+
+Wave 1 is final: the top 600 Work now items by value, each argued wrong first, 331 with a blind second opinion. 456 are
+wrong ($1.09M of the $1.18M they carry), 102 right, 22 right with the wrong amount, 20 unsure. Fifteen cause clusters, each
+with its code path and a test that fails today, are in the session's private `eit/w1_causes.txt`:
+K1 commercial contract fee read as money owed (58 items, $680k); K2 Medicare Advantage paid a fixed share of Medicare
+(113, $268k); K3 the payer's rate taken from another product or clinician tier (3); K4 Anthem 77600 with surface
+radiation (178); K5 VA 77600 ranked by other payers' rates (33); K6 Medicare reopening kept for judgment denials (8,
+$30k); K7 a person's work not read as done (16); K8 REMIT_NOT_POSTED when EMA posted the money (18); K9 paid elsewhere
+(8); K10 takebacks that are part of a correction (5); K11 patient responsibility read as a payer denial (7); K12 a second
+procedure rightly paid at half (6); K13 every procedure of the day cut, money on the wrong line (11, amount off); K14 the
+wrong yardstick for the amount (11, amount off); K15 not owed or listed twice (3).
+
+Wave 2a (600 items drawn across every item kind and payer, breadth first): first opinions done, 295 wrong (already worked
+87, not owed 61, patient share 40, expired 26, already paid 26, duplicate 16, correctly paid 15, other 24), 236 right, 35
+amount off, 34 unsure. Second opinions and its causes agent run in wf_e8fc73ff-f6e; an early clustering of the first
+opinions runs in wf_9ad383a8-e02 so the next fixes can start sooner.
+
+Fix units (each a local branch and worktree under the session's `fx/`, from 52cf5eb unless named; failing tests first,
+both store kinds, an independent checker, a mend when the checker finds a blocking problem; none pushed):
+| branch | covers | state |
+|---|---|---|
+| wip/member-core | K12's member id with and without the plan prefix, everywhere "same patient" is decided | done and checked, 3b71a87; 108 tests pass in the four environments |
+| wip/owner-work | K1, K2: contract questions leave the billers' list for the owner's line | mend running (wf_e491e172-3fd) |
+| wip/recovery-rates | K5: the ranking rate from the payer's own answers (835 and EMA) | fixer running (wf_e782cb4b-56e) |
+| wip/code-policy | the owner's rule of 1 Dec: 77600 is not pursued (K4, K5) | fixer running (wf_ec5f412e-b82) |
+| wip/insurer-map | K3 and the partner's ask: products, fees per product, tier, office and year, network gaps | build unit 1 of 9 (wf_b73c3d7b-fbf) |
+| wip/guard-A | K6, K7, K11: a person's work on file, the patient side, the Medicare reopening (states.py) | fixer running (wf_8ca27f15-32d) |
+| wip/guard-B | K8, K9: what EMA posted, payment found elsewhere (ema_checks.py) | fixer running (wf_8ca27f15-32d) |
+| wip/guard-C | K10, K15, the -59 twin: takebacks netted, one claim item per bill | fixer running (wf_8ca27f15-32d) |
+| wip/guard-D (from wip/member-core) | K12, K13: the day judged by its total, the top procedure's missing half on its own line | fixer running (wf_b74c04fa-fe3) |
+| wip/guard-E | K14: expected amounts (reversals, Medicare net of the supplement, second procedures, deduplicated lines) | fixer running (wf_b74c04fa-fe3) |
+| wip/guard-F | one click on any item: "Already worked or paid?", closes it as the person's decision, feeds a patterns report | builder running (wf_7b27321e-265) |
+
+The measure every unit runs (private, in the session's `eit/`): copy `run/world.sqlite` and `run/ema_ledger.sqlite`
+(main's run of 2026-11-24, Work now 4,454 items), run one cycle of the branch with `plans/tools/world/cycle_run.py`, then
+`python3 -I -B eit/gold_check.py run/world.sqlite <copy> 2026-11-24`. It checks the reviewers' verdicts (`eit/gold.json`):
+every wrong item of the unit's clusters leaves Work now, an amount-off item carries the reviewer's amount, and no item the
+review judged right leaves. That file grows with every wave; it is the regression set for real data (finding ids and
+verdicts only, never in the repository).
+
+Next, in order: merge the units as they pass (member-core, owner-work, recovery-rates, code-policy, guard A to F, then
+the insurer map's units); the four environments on the merged tree; one cycle on the private copy with the gold check;
+the new Work now list goes back on trial (waves 3 and on, `eit/wave3_order.txt` plus whatever the fixes leave) until a
+pass finds nothing wrong; then release, with a RELEASE_ACCEPTANCES entry for each rule change whose vanished items the
+self-check would otherwise keep (member-core leaves 3 such UNDERPAID items, $790.70). Then the paused catch-up review
+(below) and the trial snapshot.
+
 **Why.** The owner's practice manager found a listed item that was already worked and correctly paid (owner, 12-01: "think
 about each and every claim; ask why you are wrong first"). The item: an Anthem Mohs 17311 paid at exactly half, listed as
 UNDERPAID_VS_OWN_RATE ($330 short). The same patient had a higher procedure (14021) the same day with the same clinician on
