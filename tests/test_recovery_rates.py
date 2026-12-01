@@ -558,6 +558,27 @@ def test_a_whole_claims_line_with_no_date_of_its_own_still_finds_its_charge(kind
     assert "its dollars split by charge; 99213 $100 at " in basis and "; 11102 $80 at " in basis, basis
 
 
+def test_a_whole_claim_whose_evidence_cannot_be_read_and_a_line_charged_less_than_nothing(kind):
+    """A whole claim whose evidence cannot be read names no code: it is ranked by the payer's reason as before, never left
+    unranked. A line of the claim charged less than nothing (a correction) brought no dollars: its code takes no share."""
+    c = kind.conn
+    rates_world(c)
+    ck = whole_claim(c, "ZZ00T0770C001", [("99213", 150, "2026-07-01"), ("11102", -20, "2026-07-01")], reason=("CO", "197"))
+    add_item(c, "F-unread", **claim_item(ck, [], carc="197", cents=9000, evidence="{not json"))
+    add_item(c, "F-negative", **claim_item(ck, ["99213", "11102"], carc="197", cents=9000))
+    kind.reopen()
+    c = kind.conn
+    r = sc.recovery_rates(c)
+    sc.apply_expected_values(c, r)
+    gr, gcr = r["levels"]["gr"][f"{TESTCARE}|197"], r["levels"]["gcr"][f"{TESTCARE}|99213|197"]
+    assert stored(c, "F-unread") == (round(9000 * gr["rate"]), gr["rate"], (
+        f"payer group x reason: {TESTCARE} later paid 4 of 15 of its denials for reason 197 ({gr['rate']:.0%} of their dollars)"))
+    assert stored(c, "F-negative") == (round(9000 * gcr["rate"]), gcr["rate"], (
+        f"each unpaid code of the claim: {TESTCARE}'s own record unless said, its dollars split by charge; 99213 $90 at "
+        f"{gcr['rate']:.0%} (later paid 4 of 12 of its denials of it for reason 197); 11102 $0 at {gr['rate']:.0%} (later paid 4 of "
+        "15 of its denials for reason 197)"))
+
+
 def test_the_words_of_a_whole_claim_with_many_codes_keep_the_largest_shares_and_say_how_many_are_left_out(kind):
     """Six codes, each with its own count: the words keep to the length an item holds, the largest shares first, and say
     how many codes they leave out; the rate still weighs every code."""
