@@ -148,21 +148,27 @@ def test_a_routine_rate_review_nobody_worked_leaves_work_now_when_its_last_windo
 
 
 def test_its_money_is_counted_lost_to_deadlines_not_dropped_from_the_scoreboard(tmp_path, kind):
-    """Rule 5: at risk in the next 14 days the week before its last window, lost to deadlines the day after."""
+    """Rule 5: a routine-rate review is the owner's work (detect.OWNER_WORK_SIGNALS, 1 Dec 2026), so the week before its
+    last window its dollars are the owner's open question on the scoreboard's own line, never a biller's money at risk;
+    the day after, they are lost to deadlines, on the owner's line (what its windows took), never dropped."""
     w = World(tmp_path, kind)
     _feed_rates(w)
     item = _found_inside_its_window(w, "SECOND_RATE")
     fid, last = item["finding_id"], item["appeal_deadline"]
     w.run(_day_after(last, -7))
-    risk = results.live_figures(w.store.conn, today=_day_after(last, -7))["at_risk"]
-    assert risk["cents"] >= item["shortfall_cents"], "control: the week before, its dollars are at risk in the next 14 days"
+    figs = results.live_figures(w.store.conn, today=_day_after(last, -7))
+    assert figs["owner_work"]["cents"] >= item["shortfall_cents"], "control: the week before, its dollars are the owner's open question"
+    assert fid not in {e[0] for e in results.list_entries(w.store.conn, "at_risk", _day_after(last, -7))}    # never the billers'
     w.run(_day_after(last))
-    risk = results.live_figures(w.store.conn, today=_day_after(last))["at_risk"]
+    figs = results.live_figures(w.store.conn, today=_day_after(last))
     lost = w.store.conn.execute("SELECT expired_on, lost_cents FROM results_items WHERE finding_id=?", (fid,)).fetchone()
-    assert risk["cents"] < item["shortfall_cents"]                                  # no longer at risk...
+    assert figs["owner_work"]["cents"] < item["shortfall_cents"]                    # no longer an open question...
     assert lost is not None and lost[1] == item["shortfall_cents"], (
-        f"${item['shortfall_cents'] / 100:,.2f} at risk the week before its last window is neither at risk nor lost to "
-        f"deadlines the day after (registry: {tuple(lost) if lost else None}): it left the scoreboard silently")
+        f"${item['shortfall_cents'] / 100:,.2f}, the owner's open question the week before its last window, is neither open "
+        f"nor lost to deadlines the day after (registry: {tuple(lost) if lost else None}): it left the scoreboard silently")
+    sb = results.scoreboard(w.store.conn, _day_after(last))
+    assert sb["owner_work"]["lost_cents"] == item["shortfall_cents"], sb["owner_work"]          # the owner's line says it
+    assert sb["lost_cents"] == 2175, sb["lost_cents"]           # the billers' lost: the one-off control alone, never the review
     w.store.close()
 
 
@@ -400,21 +406,22 @@ def test_a_review_listed_again_with_new_claims_counts_their_dollars_lost_when_it
 
 def test_while_listed_again_the_claims_already_counted_lost_are_not_at_risk_again(tmp_path, kind):
     """The week before the new claims' windows close, the scoreboard's 'at risk in the next 14 days' and 'lost to
-    deadlines' never both hold the 6 claims already counted lost (each dollar once); the list the figure opens agrees."""
+    deadlines' never both hold the 6 claims already counted lost (each dollar once); the list the figure opens agrees. A
+    routine-rate review is the owner's work (1 Dec 2026): at risk, a biller's money, holds none of its claims, the 6 dead
+    ones least of all; it is the owner's open question, and its dead claims are counted lost once, on the owner's line."""
     w, fid, again, _last = _listed_again(tmp_path, kind)
     wk = _day_after(again["appeal_deadline"], -7)
     w.run(wk)
+    results.refresh(w.store.conn, today=wk)             # the run's figures: the registry's losses reach the scoreboard's weeks
     figs = results.live_figures(w.store.conn, today=wk)
     risk = figs["at_risk"]["cents"]
     lost = results.load_registry(w.store.conn)[fid]["lost_cents"]
     assert lost == 6 * 1760
-    assert risk == 3 * 1760, (
-        f"at risk ${risk / 100:,.2f} while ${lost / 100:,.2f} of the same review's claims are already counted lost: the 6 "
-        "dead claims are on the scoreboard twice")
     listed = results.list_entries(w.store.conn, "at_risk", wk)
-    assert sum(e[1] for e in listed) == risk and fid in {e[0] for e in listed}, listed
-    # what it is likely worth at risk is its at-risk part's share, never its dead claims' worth
-    item = w.one("SECOND_RATE")
-    if figs["at_risk"].get("expected_n"):
-        assert figs["at_risk"]["expected_cents"] == item["expected_value_cents"] * (3 * 1760) // item["shortfall_cents"], figs["at_risk"]
+    assert sum(e[1] for e in listed) == risk and fid not in {e[0] for e in listed}, (
+        f"at risk ${risk / 100:,.2f} holds the review whose 6 claims (${lost / 100:,.2f}) are already counted lost: {listed}")
+    assert fid in {e[0] for e in results.list_entries(w.store.conn, "owner_work", wk)}              # the owner's open question
+    owner_lost = {f: c for f, c in results.list_entries(w.store.conn, "owner_lost:since", wk)}
+    billers_lost = {f for f, _c in results.list_entries(w.store.conn, "lost:since", wk)}
+    assert owner_lost.get(fid) == 6 * 1760 and fid not in billers_lost, (owner_lost, billers_lost)   # once, on the owner's line
     w.store.close()

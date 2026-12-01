@@ -48,9 +48,12 @@ def test_the_weekly_reports_still_appealable_table_counts_closed_windows(tmp_pat
     print(section)
     store.close()
     prog = api_client(tmp_path, monkeypatch).get("/api/progress").json()
-    print("Progress live:", prog["live"], "expired:", prog["expired"])
-    assert prog["live"]["cents"] == 30000                                  # control: Progress counts the one claim still open
+    print("Progress live:", prog["live"], "expired:", prog["expired"], "owner:", prog.get("owner_work"))
+    # control: the routine-rate pattern is the owner's work (1 Dec 2026), counted once on the owner's own figure, never as
+    # a biller's money still appealable (Progress's window open holds none of it)
+    assert prog["live"]["cents"] == 0 and (prog["owner_work"]["n"], prog["owner_work"]["cents"]) == (1, p["shortfall_cents"]), prog
     assert "$2,400" not in section, "the weekly report lists $2,400 as still appealable for Aetna; $2,100 of it is past its filing windows"
+    assert "$300" not in section, "the weekly report lists the owner's routine-rate pattern as a biller's money still appealable"
 
 
 def test_the_breakdowns_still_appealable_column_counts_closed_windows(tmp_path, monkeypatch):
@@ -65,7 +68,8 @@ def test_the_breakdowns_still_appealable_column_counts_closed_windows(tmp_path, 
 
 def test_the_weekly_report_says_fewer_findings_are_due_than_it_capped(tmp_path):
     """45 one-off denials due within 45 days plus one routine-rate pattern with a claim due: the emailed report used to
-    say '40+ findings are due'; now it says '41 findings are due'."""
+    say '40+ findings are due'; then '46 findings are due'. The pattern is the owner's work since 1 Dec 2026 (said in the
+    report's own section for the owner): '45 items are due', the exact count, never capped."""
     today = date.today()
     pay = today - timedelta(days=150)           # Aetna 180 days: due in 30 days
     dos = pay - timedelta(days=10)
@@ -86,7 +90,8 @@ def test_the_weekly_report_says_fewer_findings_are_due_than_it_capped(tmp_path):
     text = build_report(store)
     line = [x for x in text.splitlines() if "items are due" in x]           # (ui-words) "findings" read "items"
     print(line)
-    assert line and line[0].startswith(("46 ", "40+")), f"{n_due} one-offs and a pattern are due; the report says: {line[0]}"
+    assert line and line[0].startswith("45 items are due"), f"{n_due} one-offs and the owner's pattern are due; the report says: {line[0]}"
+    assert "## For the owner" in text and "Contract questions for the owner: 1," in text, text.split("## For the owner")[-1][:300]
     store.close()
 
 

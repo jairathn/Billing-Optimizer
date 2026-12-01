@@ -592,9 +592,11 @@ def test_a_repriced_claim_leaves_the_repricing_request(tmp_path, kind):
 def test_a_repricing_requests_claims_are_counted_by_their_own_windows(tmp_path, kind):
     """fix7c-r2-2. Six January 2026 visits paid on the 2025 schedule, three processed in February (their 12-month windows
     close 2027-02-10) and three in May (closing 2027-05-20). On 2027-05-01 the first three are past their window and the
-    last three close within 30 days. The deadline views count a repricing request's claims by their own windows, as they
-    do a routine-rate review's (detect.pattern_windows): the gone ones as expired ($17.16), the others as due within 30 days."""
-    from remitwatch import insights
+    last three close within 30 days. A repricing request's claims count by their own windows, as a routine-rate review's do
+    (detect.pattern_windows): the gone ones as past ($17.16), the others as due within 30 days. Since 1 Dec 2026 a repricing
+    request is the owner's work (detect.OWNER_WORK_SIGNALS): out of the billers' plan (insights.work), its claims due then
+    counted where the owner's work is, by their own windows (the deadline views' owner's part, pattern_windows)."""
+    from remitwatch import detect, insights
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     payer = dict(payer="UNITEDHEALTHCARE", payer_id="UHCTEST")
@@ -604,18 +606,26 @@ def test_a_repricing_requests_claims_are_counted_by_their_own_windows(tmp_path, 
     w.remit(many(910, 3, "99213", "156.66", "76.64", cfi="16", dos="20260113"), "20260520", **payer)
     w.run(today="2026-06-15")
     w.run(today="2027-05-01")
+    rows = [(r["signal"], r["shortfall_cents"], r["ev"].get("lines"), r["ev"].get("lines_open")) for r in w.rows("category='underpayment'")]
+    assert any(r[0] == "OLD_FEE_SCHEDULE" for r in rows), rows
     got = insights.work(w.store.conn, "2027-05-01")
-    assert got["expired_cents"] >= 3 * 572 and got["total"]["due30_cents"] >= 3 * 572, \
-        (got["expired_n"], got["expired_cents"], got["total"]["due30_n"], got["total"]["due30_cents"],
-         [(r["signal"], r["shortfall_cents"], r["ev"].get("lines"), r["ev"].get("lines_open")) for r in w.rows("category='underpayment'")])
+    rate = next((t for t in got["types"] if t["key"] == "rate"), {"cents": 0, "due30_cents": 0})
+    assert (rate["cents"], rate["due30_cents"], got["expired_cents"]) == (0, 0, 0), (got["expired_n"], got["expired_cents"], got["total"], rows)
+    wins = sorted((d, n, c) for _f, _g, _code, d, n, c in detect.pattern_windows(w.store.conn, ("open", "in_progress")))
+    gone = sum(c for d, _n, c in wins if d and d < "2027-05-01")
+    soon = sum(c for d, _n, c in wins if d and "2027-05-01" <= d < "2027-05-31")
+    assert gone >= 3 * 572 and soon >= 3 * 572, (wins, rows)
     w.store.close()
 
 
 def test_every_deadline_view_counts_a_repricing_requests_claims_once_by_their_own_windows(tmp_path, monkeypatch):
     """fix7c-r2-2, the views: nine January visits paid on the 2025 schedule ($200.00 short each), three processed in
-    February (closed by May 2027) and six in May (closing 2027-05-20). On 2027-05-01 the deadline alert, the weekly
-    report's due list, the summary's deadline buckets and the worklist's 30-day filter each count the six claims due
-    ($1,200.00) once, by their own windows: never the item's row as well (its last date, its every claim)."""
+    February (closed by May 2027) and six in May (closing 2027-05-20). On 2027-05-01 the deadline alert and the worklist's
+    30-day filter each count the six claims due ($1,200.00) once, by their own windows: never the item's row as well (its
+    last date, its every claim). A repricing request is the owner's work since 1 Dec 2026: the alert names those claims
+    apart, as the owner's, and the worklist's filter counts them on the owner's part of its count line; the weekly report's
+    due list and the summary's deadline buckets, a biller's money, hold none of it, and the report says it once in its
+    section for the owner."""
     from datetime import datetime, timezone
     from remitwatch import report, runtime
     from remitwatch.alerts import AlertEngine
@@ -634,17 +644,24 @@ def test_every_deadline_view_counts_a_repricing_requests_claims_once_by_their_ow
     eng = AlertEngine(w.store.conn, run_id="a", today="2027-05-01")
     eng.deadline_rule()
     [alert] = [a for a in eng.active.values() if a["kind"] == "DEADLINE"]
-    assert alert["cents_recent"] == 6 * 20000 and alert["n_recent"] == 1, (alert["cents_recent"], alert["n_recent"], alert["title"])
+    detail = json.loads(alert["detail"])
+    assert detail["owner_work"] == {"n": 1, "cents": 6 * 20000}, (detail, alert["title"])          # the six claims due, once
+    assert (alert["cents_recent"], alert["n_recent"]) == (0, 0) and "Contract questions for the owner: 1 with $1,200" in alert["title"], \
+        (alert["cents_recent"], alert["n_recent"], alert["title"])
     text = report.build_report(w.store, detail=True)
     due = text.split("## Appeals due in the next 45 days")[1].split("##")[0]
-    assert due.count("|") and "6 claims paid on the payer's earlier fee schedule" in due and "$1,200" in due, due
-    assert "$1,800" not in due and due.count(report.say_what("OLD_FEE_SCHEDULE")) == 1 and "OLD_FEE_SCHEDULE" not in due, due
+    assert report.say_what("OLD_FEE_SCHEDULE") not in due and "$1,200" not in due and "OLD_FEE_SCHEDULE" not in due, due
+    owner = text.split("## For the owner")[1].split("##")[0]
+    assert owner.count("Contract questions for the owner: 1, $1,800") == 1, owner
     w.store.close()
     c = api_client(tmp_path, monkeypatch)
-    buckets = {d["bucket"]: d["shortfall_cents"] for d in c.get("/api/summary").json()["deadlines"]}
-    assert buckets.get("due_30d") == 6 * 20000 and buckets.get("expired") == 3 * 20000, buckets
-    month = c.get("/api/findings?category=underpayment&deadline=month").json()
-    assert month["shortfall_cents"] == 6 * 20000, (month.get("total"), month.get("shortfall_cents"))
+    s = c.get("/api/summary").json()
+    buckets = {d["bucket"]: d["shortfall_cents"] for d in s["deadlines"]}
+    assert buckets.get("due_30d") is None and buckets.get("expired") is None, buckets
+    assert (s["owner_work"]["n"], s["owner_work"]["cents"]) == (1, 9 * 20000), s["owner_work"]
+    month = c.get("/api/findings?category=underpayment&deadline=month&owner_last=1").json()
+    assert month["shortfall_cents"] == 6 * 20000 and month["owner_work"] == {"n": 1, "cents": 6 * 20000}, (month.get("total"), month.get("shortfall_cents"))
+    assert month["work"] == {"n": 0, "cents": 0}, month["work"]
 
 
 def test_a_sent_repricing_request_keeps_the_claims_it_was_sent_with(tmp_path, kind):

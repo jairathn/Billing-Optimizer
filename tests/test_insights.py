@@ -180,7 +180,9 @@ def test_the_page_scripts_declare_no_top_level_name_twice():
 
 def test_patterns_and_whole_claim_denials_count_the_same_on_the_home_screen_and_in_the_list(tmp_path, monkeypatch):
     """A routine-rate pattern stands for claims with their own filing dates, and a whole claim denied takes the kind of
-    work its reason needs. The home screen and the worklist must count both the same way, by kind and by date range."""
+    work its reason needs. The home screen and the worklist must count both the same way, by kind and by date range. The
+    pattern is the owner's work (1 Dec 2026): in none of the billers' counts on either, and counted by its claims' own dates
+    on the owner's part of each list."""
     from datetime import timedelta
 
     from fastapi.testclient import TestClient
@@ -218,26 +220,32 @@ def test_patterns_and_whole_claim_denials_count_the_same_on_the_home_screen_and_
     tc, auth = TestClient(api.app), ("oda", PW)
     b = tc.get("/api/brief", auth=auth).json()
     kinds = {t["key"]: t for t in b["work"]["types"]}
-    assert {"auth", "fix", "rule", "rate", "check"} <= set(kinds), kinds          # each whole claim under its reason's kind
-    assert kinds["rate"]["cents"] == 2 * 180000 and kinds["rate"]["due7_cents"] == 180000        # the pattern's claims in window
-    assert b["work"]["expired_cents"] >= 180000                                                  # its closed claims are not in window
+    assert {"auth", "fix", "rule", "check"} <= set(kinds), kinds                 # each whole claim under its reason's kind
+    assert kinds.get("rate", {"cents": 0})["cents"] == 0 and b["work"]["expired_cents"] == 0, (kinds.get("rate"), b["work"])  # the owner's
     money = "denial,bundling,downcoding,underpayment"
-    for rng, field in (("valid", "cents"), ("week", "due7_cents"), ("month", "due30_cents")):
+    for rng, field, owners in (("valid", "cents", 2 * 180000), ("week", "due7_cents", 180000), ("month", "due30_cents", 180000)):
         params = {"category": money, "live": 1, "status": "open,in_progress", "deadline": rng}
         cnt = {k["key"]: k for k in tc.get("/api/worklist/counts", params=params, auth=auth).json()["kinds"]}
         for key, t in kinds.items():
-            got = tc.get("/api/findings", params=dict(params, kind=key, limit=500), auth=auth).json()
+            got = tc.get("/api/findings", params=dict(params, kind=key, limit=500, owner_last=1), auth=auth).json()
             want = t[field]
             assert want > 0 or rng != "valid", (key, t)
-            assert (got["shortfall_cents"] or 0) == want and cnt[key]["cents"] == want, (rng, key, got["shortfall_cents"], cnt[key], want)
+            assert got["work"]["cents"] == want and cnt[key]["cents"] == want, (rng, key, got["work"], cnt[key], want)
             if rng == "valid":
-                assert got["total"] == t["n"] == cnt[key]["n"], (key, got["total"], t["n"], cnt[key])
-    # missed: the pattern's claims that closed in the last 30 days, by their own dates
-    missed = tc.get("/api/findings", params={"category": money, "live": 1, "status": "open", "deadline": "missed", "limit": 500}, auth=auth).json()
-    assert (missed["total"], missed["shortfall_cents"]) == (b["missed"]["n"], b["missed"]["cents"]) and b["missed"]["cents"] >= 180000
-    rows = tc.get("/api/findings", params={"category": money, "live": 1, "status": "open,in_progress", "deadline": "week", "kind": "rate"},
-                  auth=auth).json()["items"]
-    assert rows and rows[0]["window_cents"] == 180000 and rows[0]["next_deadline"] < rows[0]["appeal_deadline"]
+                assert got["work"]["n"] == t["n"] == cnt[key]["n"], (key, got["work"], t["n"], cnt[key])
+        # the pattern's claims in range, by their own dates, on the owner's part of the list (its claims in window, closing
+        # within 7 days and within 30): never its row's last date or its every claim
+        mine = tc.get("/api/findings", params=dict(params, kind="rate", limit=500, owner_last=1), auth=auth).json()["owner_work"]
+        assert mine == {"n": 1, "cents": owners}, (rng, mine)
+    # missed: the billers' items whose window closed in the last 30 days, as the home screen counts them; the pattern's claims
+    # that closed then are the owner's part of the same list, by their own dates
+    missed = tc.get("/api/findings", params={"category": money, "live": 1, "status": "open", "deadline": "missed", "limit": 500, "owner_last": 1},
+                    auth=auth).json()
+    assert (missed["work"]["n"], missed["work"]["cents"]) == (b["missed"]["n"], b["missed"]["cents"]), (missed["work"], b["missed"])
+    assert missed["owner_work"] == {"n": 1, "cents": 180000}, missed["owner_work"]
+    rows = tc.get("/api/findings", params={"category": money, "live": 1, "status": "open,in_progress", "deadline": "week", "kind": "rate",
+                                           "owner_last": 1}, auth=auth).json()["items"]
+    assert rows and rows[0]["owner_work"] and rows[0]["window_cents"] == 180000 and rows[0]["next_deadline"] < rows[0]["appeal_deadline"]
 
 
 def test_the_amount_filter_leaves_out_exactly_the_small_items_the_home_screen_counts(tmp_path, monkeypatch):

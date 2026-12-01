@@ -737,16 +737,22 @@ def test_a_write_off_before_jan_1_is_not_lost_again_when_the_window_closes_in_20
 
 
 def test_a_fee_item_whose_window_closed_is_lost_whichever_run_saw_it(store):
-    """y-4: two payment-fee items (the registry's scope), both expired unworked: one before any run, one in Work now at a
-    run (the registry's loss). One scope for the column: both are lost."""
-    denial(store, 1, signal="FEE_SKIM", category="fees", work_state="expired", appeal_deadline="2026-03-05", closes_on="2026-03-12")
-    denial(store, 2, signal="FEE_SKIM", category="fees", appeal_deadline="2026-05-01", closes_on="2026-05-06")
+    """y-4: two fee items a biller works (takebacks, the registry's scope: category fees), both expired unworked: one before
+    any run, one in Work now at a run (the registry's loss). One scope for the column: both are lost. Two payment vendor's
+    fees (FEE_SKIM) the same way: the owner's work (detect.OWNER_WORK_SIGNALS, 1 Dec 2026), both lost on the owner's own
+    line (owner_lost) whichever run saw them, never in the billers' lost to deadlines."""
+    for n, sig in ((1, "TAKEBACK"), (3, "FEE_SKIM")):
+        denial(store, n, signal=sig, category="fees", work_state="expired", appeal_deadline="2026-03-05", closes_on="2026-03-12")
+        denial(store, n + 1, signal=sig, category="fees", appeal_deadline="2026-05-01", closes_on="2026-05-06")
     run(store, today="2026-04-20")
-    store.conn.execute("UPDATE findings SET work_state='expired' WHERE finding_id='F2'")
+    store.conn.execute("UPDATE findings SET work_state='expired' WHERE finding_id IN ('F2','F4')")
     store.conn.commit()
     run(store, today="2026-06-05")
     assert lost_of(store, "2026-06-05") == {"F1": 9000, "F2": 9000}
-    assert results.scoreboard(store.conn, "2026-06-05")["lost_cents"] == 18000
+    owner = {f: c for f, c in results.list_entries(store.conn, "owner_lost:since", "2026-06-05")}
+    assert owner == {"F3": 9000, "F4": 9000}, owner
+    sb = results.scoreboard(store.conn, "2026-06-05")
+    assert sb["lost_cents"] == 18000 and (sb["owner_work"]["lost_cents"], sb["owner_work"]["lost_n"]) == (18000, 2), (sb["lost_cents"], sb["owner_work"])
 
 
 def test_one_payment_dated_two_ways_counts_once(store):

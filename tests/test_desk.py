@@ -84,10 +84,14 @@ def test_every_number_on_a_category_page_opens_a_list_of_exactly_that_many(tmp_p
     from remitwatch.api import DESK_TILES
     tc, auth = _client(tmp_path, monkeypatch)
 
-    def listed(category, **kw):
-        p = dict({"category": category, "live": 1, "limit": 2000}, **{k: v for k, v in kw.items() if v is not None})
+    def listed(category, owner_part=False, **kw):
+        # the list as the page asks for it (the owner's work last): its count line is the billers' part (work), the owner's
+        # work counted apart (owner_work), the two adding up to the whole list
+        p = dict({"category": category, "live": 1, "limit": 2000, "owner_last": 1}, **{k: v for k, v in kw.items() if v is not None})
         r = tc.get("/api/findings", params=p, auth=auth).json()
-        return r["total"], r["shortfall_cents"] or 0
+        assert r["work"]["n"] + r["owner_work"]["n"] == r["total"], r
+        got = r["owner_work"] if owner_part else r["work"]
+        return got["n"], got["cents"]
 
     pages = {}
     for cat in CATEGORIES + (MONEY,):
@@ -102,24 +106,31 @@ def test_every_number_on_a_category_page_opens_a_list_of_exactly_that_many(tmp_p
             for p in k["piles"]:
                 assert listed(cat, status="open,in_progress", deadline="valid", kind=k["key"], payer=p["payer"]) == (p["n"], p["cents"]), (cat, k["key"], p)
         assert (d["scope"]["n"], d["scope"]["cents"]) == (d["tiles"]["valid"]["n"], d["tiles"]["valid"]["cents"])
-    # the routine-rate pattern counts its claims in range, in the tile, its kind and its payer's pile alike
+    # the routine-rate pattern is the owner's work (1 Dec 2026): in no tile, kind or pile of the billers', its claims counted
+    # in range on the owner's part of each list (by their own windows), and once in the owner's own count
     under = pages["underpayment"]
-    rate = [k for k in under["scope"]["kinds"] if k["key"] == "rate"][0]
-    assert rate["cents"] == 2 * 180000 and rate["piles"][0]["cents"] == 2 * 180000             # its claims that close in 3 days and in 5 months
-    assert under["tiles"]["week"]["cents"] == 180000 and under["tiles"]["missed"]["cents"] == 180000
+    assert not [k for k in under["scope"]["kinds"] if k["key"] == "rate" and k["cents"] >= 180000], under["scope"]["kinds"]
+    assert under["tiles"]["week"]["cents"] < 180000 and under["tiles"]["missed"]["cents"] < 180000, under["tiles"]
+    assert listed("underpayment", owner_part=True, status="open,in_progress", deadline="valid") == (1, 2 * 180000)  # 3 days, 5 months
+    assert listed("underpayment", owner_part=True, status="open,in_progress", deadline="week") == (1, 180000)
+    assert listed("underpayment", owner_part=True, status="open", deadline="missed") == (1, 180000)
+    owner = tc.get("/api/desk", params={"category": MONEY + ",owner"}, auth=auth).json()["tiles"]["owner"]
+    assert (owner["n"], owner["cents"]) == (1, 3 * 180000), owner                                   # its every claim, once
     # the pages add up to Today: the badges are step 1, the window-open tiles the total, the to-decide and missed tiles too
     b = tc.get("/api/brief", auth=auth).json()
     w = b["work"]["total"]
     for cat in CATEGORIES:
         assert b["badges"][cat] == pages[cat]["tiles"]["week"], cat
-    assert sum(b["badges"][c]["n"] for c in CATEGORIES) == w["due7_n"] >= 2 and w["due30_n"] > w["due7_n"]
+    # the item made due this week (the routine-rate pattern's claims closing in 3 days are the owner's, in none of these)
+    assert sum(b["badges"][c]["n"] for c in CATEGORIES) == w["due7_n"] >= 1 and w["due30_n"] > w["due7_n"]
     assert sum(b["badges"][c]["cents"] for c in CATEGORIES) == w["due7_cents"]
     for tile, want in (("valid", (w["n"], w["cents"])), ("decide", (b["decide"]["n"], b["decide"]["cents"])),
                        ("missed", (b["missed"]["n"], b["missed"]["cents"])), ("followup", (b["follow_ups"]["n"], b["follow_ups"]["cents"]))):
         got = (sum(pages[c]["tiles"][tile]["n"] for c in CATEGORIES), sum(pages[c]["tiles"][tile]["cents"] for c in CATEGORIES))
         assert got == want == (pages[MONEY]["tiles"][tile]["n"], pages[MONEY]["tiles"][tile]["cents"]), (tile, got, want)
-    # to decide: the item the fixture left with no filing date, and the whole claim denied as filed too late
-    assert b["decide"]["n"] == 2 and b["missed"]["n"] >= 2 and b["follow_ups"]["n"] == 1
+    # to decide: the item the fixture left with no filing date, and the whole claim denied as filed too late; missed: the
+    # item whose window closed last week (the pattern's claims closed ten days ago are the owner's, counted on its line)
+    assert b["decide"]["n"] == 2 and b["missed"]["n"] >= 1 and b["follow_ups"]["n"] == 1
     # every item to do falls in exactly one of window open, to decide, older with no date, window closed
     for cat in CATEGORIES:
         t = pages[cat]["tiles"]
@@ -214,10 +225,10 @@ def test_the_tiles_follow_the_chosen_kind_and_reason_and_the_kinds_follow_the_se
     for kind, reason in (("rate", None), ("fix", None), ("auth", None), (None, "SECOND_RATE"), (None, "CLAIM_DENIED_UNPAID")):
         d = tc.get("/api/desk", params={"category": MONEY, **({"kind": kind} if kind else {}), **({"reason": reason} if reason else {})}, auth=auth).json()
         for name, status, deadline in DESK_TILES:
-            p = {"category": MONEY, "live": 1, "limit": 2000, "status": status, **({"deadline": deadline} if deadline else {}),
+            p = {"category": MONEY, "live": 1, "limit": 2000, "status": status, "owner_last": 1, **({"deadline": deadline} if deadline else {}),
                  **({"kind": kind} if kind else {}), **({"signal": reason} if reason else {})}
-            r = tc.get("/api/findings", params=p, auth=auth).json()
-            assert (r["total"], r["shortfall_cents"] or 0) == (d["tiles"][name]["n"], d["tiles"][name]["cents"]), (kind, reason, name)
+            r = tc.get("/api/findings", params=p, auth=auth).json()["work"]        # the count line: the billers' part
+            assert (r["n"], r["cents"]) == (d["tiles"][name]["n"], d["tiles"][name]["cents"]), (kind, reason, name)
         assert len(d["scope"]["kinds"]) >= 3, "the kinds of work stay listed so another can be chosen"
     for typed in ("99214", "17311", "Aetna"):
         hdr = {"X-Search": quote(typed)}
@@ -225,12 +236,12 @@ def test_the_tiles_follow_the_chosen_kind_and_reason_and_the_kinds_follow_the_se
         every = tc.get("/api/desk", params={"category": MONEY, "deadline": "valid"}, auth=auth).json()
         assert d["tiles"] == every["tiles"], "the tiles are not searched: a tile click clears the search"
         for k in d["scope"]["kinds"]:
-            base = {"category": MONEY, "live": 1, "limit": 2000, "status": "open,in_progress", "deadline": "valid", "kind": k["key"]}
-            r = tc.get("/api/findings", params=base, headers=hdr, auth=auth).json()
-            assert (r["total"], r["shortfall_cents"] or 0) == (k["n"], k["cents"]), (typed, k)
+            base = {"category": MONEY, "live": 1, "limit": 2000, "status": "open,in_progress", "deadline": "valid", "kind": k["key"], "owner_last": 1}
+            r = tc.get("/api/findings", params=base, headers=hdr, auth=auth).json()["work"]
+            assert (r["n"], r["cents"]) == (k["n"], k["cents"]), (typed, k)
             for p in k["piles"]:
-                r = tc.get("/api/findings", params=dict(base, payer=p["payer"]), headers=hdr, auth=auth).json()
-                assert (r["total"], r["shortfall_cents"] or 0) == (p["n"], p["cents"]), (typed, k["key"], p)
+                r = tc.get("/api/findings", params=dict(base, payer=p["payer"]), headers=hdr, auth=auth).json()["work"]
+                assert (r["n"], r["cents"]) == (p["n"], p["cents"]), (typed, k["key"], p)
         assert d["scope"]["n"] < every["scope"]["n"], typed
 
 
@@ -369,9 +380,9 @@ def test_overview_rows_are_one_per_signal_and_a_year_narrows_the_category_page(t
     for y in years:
         d = tc.get("/api/desk", params={"category": MONEY, "year": y}, auth=auth).json()
         for name, status, deadline in DESK_TILES:
-            p = {"category": MONEY, "live": 1, "limit": 1, "status": status, "year": y, **({"deadline": deadline} if deadline else {})}
-            r = tc.get("/api/findings", params=p, auth=auth).json()
-            assert (r["total"], r["shortfall_cents"] or 0) == (d["tiles"][name]["n"], d["tiles"][name]["cents"]), (y, name)
+            p = {"category": MONEY, "live": 1, "limit": 1, "status": status, "year": y, "owner_last": 1, **({"deadline": deadline} if deadline else {})}
+            r = tc.get("/api/findings", params=p, auth=auth).json()["work"]        # the count line: the billers' part
+            assert (r["n"], r["cents"]) == (d["tiles"][name]["n"], d["tiles"][name]["cents"]), (y, name)
 
 
 # --------------------------------------------------------------------------- claims no payer answered: one at a time, with a note
