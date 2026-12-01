@@ -48,6 +48,31 @@ status, the A/R status and note kind, the payer's rate within the item's product
 reviewers argue each item wrong first, blind second opinions, then the causes grouped and traced to rules. Then: fix each
 cause for all items with failing tests; waves for the other 3,854 items.
 
+**Wave 1 so far (2026-12-01 02:40 UTC, first opinions on 240 of the top 600; second opinions and the causes agent pending).**
+Private outputs: the evidence packs in the session's `eit/packs` (4,454, privacy scan clean: the only "name" hits were a
+5-letter procedure code that equals a stored name word), the verdicts in the workflow journal wf_d87e0630-602.
+Causes seen so far, each to be fixed for every item with failing tests (units in flight in brackets):
+1. **Contract questions ranked as billers' work** [wip/owner-work]. CONTRACT_RATE_GAP, MA_BELOW_MEDICARE (and the other
+   'contract' signals, FEE_SKIM) keep their full dollars as value (selfcheck.expected_value: "a contract question: ranked
+   by its full dollars") and are not in OWNER_SIGNALS (desk.js) / PATTERN_SIGNALS (detect.py), so they rank among claims:
+   444 items, $972,581 = 54% of Work now's dollars, 24 of the first 25 rows. Reviewers: each payer pays its contracted
+   fee on 97 to 99% of lines; 141 of 147 such items reviewed are correctly paid.
+2. **Recovery rates miss EMA's history** [next]. selfcheck.recovery_rates reads only the 835 archive. VA Community Care's
+   77600 denials come through EMA (3 of 232 answered lines paid), so the payer x code level has no cases and the item
+   falls back to the reason level across payers (83%): 29 of 30 EMA_DENIED items reviewed. Owner decision 4 (26 Nov) keeps
+   such codes pursued: keep them listed, rank them by the payer's own rate, group them as one question per payer and code.
+3. **Medicare reopening keeps judgment denials as work** [next]. 8 high-dollar DENIED_MEDICAL_NECESSITY items (skin
+   substitutes, Q4316; payments reversed about a year later and re-denied CO-50) are past the redetermination window and
+   stay in Work now only on a clerical-error reopening clock, which is no remedy for a medical-necessity denial. Owner,
+   28 Nov: skin substitutes are flagged separately ("We aren't going to get those back"); check the switch's default.
+4. **Takebacks**: 5 of 5 reviewed wrong (a reversal with a repayment under the same payer claim number, a corrected claim,
+   EMA already netted).
+5. **Member id with and without Anthem's plan prefix** [wip/member-core].
+6. Already worked per the A/R (appeal noted, records sent, follow-up date) but listed as Work now; REMIT_NOT_POSTED where EMA
+   voided or reversed the posting. NO_ANSWER holds up best (16 of 22 right).
+Corrected pitch figures (Work now without the owner's contract items, before the review's other corrections): 4,006 items,
+$841,286; $1,000 and up: 37 items, $355,293; expired unworked about $1,900 a business day over 90 days.
+
 **Paused by the 5-hour usage limit (11-30 23:05 to 12-01 00:20), to resume after the trial's fixes:**
 - the catch-up review (wf_c424a5d9-a72): areas A to F reported 41 findings with failing tests (private files
   `c3/findings_<area>.md`, the reviewers' tests in their worktrees); areas G (people, UI, routes) and H (privacy) and every
