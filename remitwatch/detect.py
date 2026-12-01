@@ -888,6 +888,40 @@ def second_rate_reason(ratio: float, key_tier: str, tiers: Counter, states: Coun
 PATTERN_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE")
 PATTERN_SQL = "('" + "','".join(PATTERN_SIGNALS) + "')"
 
+# The owner's work, the one definition every list, count and total reads (CRITIQUE_biller change 19, widened on 1 Dec
+# 2026): a question the owner (and the partner who negotiates the contracts) settles once with a payer or a vendor, never a
+# claim a biller can appeal. On the real data each such payer paid its contracted fee on 97 to 99% of lines, and these items
+# were 54% of Work now's dollars and 24 of the 25 rows a biller saw first. Every list a biller works lists them after the
+# billers' items under "For the owner" (counted and findable, never ranked among the claims), and every total of money a
+# biller can recover or of money at risk leaves them out and says them once, on a line of their own (OWNER_WORK_WORDS).
+# - the rate patterns (PATTERN_SIGNALS): a payer's routine lower rate, a fee schedule loaded late;
+# - every signal of the 'contract' category (README's Signals table): a commercial rate far below Medicare, a Medicare
+#   Advantage rate below Medicare, a routine multiple-procedure cut, a charge below what the payer allows, a clinician paid
+#   at a level of their own, and denials EMA posts as contractual (EMA's own setup, a question for the owner too);
+# - FEE_SKIM: a payment vendor's fees (Zelis transaction fees, origination fees) are the owner's decision about a vendor
+#   (opt out, or keep the fee for the speed), not a claim to appeal. No decision of the owner's in plans/HANDOFF.md or
+#   plans/owner_notes_2026-11-26.md says otherwise.
+# tests/test_owner_work.py keeps the list whole: every signal the rules emit in the 'contract' category must be in it.
+OWNER_WORK_SIGNALS = PATTERN_SIGNALS + ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE", "MPPR_POLICY", "CHARGE_BELOW_RATE",
+                                        "PROVIDER_RATE_GAP", "EMA_DENIAL_AS_CONTRACTUAL", "FEE_SKIM")
+OWNER_WORK_SQL = "('" + "','".join(OWNER_WORK_SIGNALS) + "')"
+# the owner's open questions: the states in which an item still asks for the owner's work or waits on its answer (Work now
+# and Waiting). Done, accepted and expired items keep counting where every closed item counts.
+OWNER_OPEN_STATES = ("work_now", "waiting")
+OWNER_WORK_WORDS = "Contract questions for the owner"       # the line's own words, on every page and in the email
+
+
+def owner_work_sql(alias: str = "") -> str:
+    """'This item is the owner's work' (OWNER_WORK_SIGNALS) as SQL over findings; alias is the table's prefix ('f.')."""
+    return f"COALESCE({alias}signal, '') IN {OWNER_WORK_SQL}"
+
+
+def owner_open_sql(alias: str = "") -> str:
+    """'This item is one of the owner's open questions' as SQL over findings, by the states the newest run stored: the
+    owner's work (owner_work_sql) in Work now or Waiting, never a row the rules no longer find (stale)."""
+    states = ",".join(f"'{s}'" for s in OWNER_OPEN_STATES)
+    return f"({owner_work_sql(alias)} AND COALESCE({alias}stale, 0) = 0 AND {alias}work_state IN ({states}))"
+
 
 def pattern_windows(conn: sqlite3.Connection, statuses: tuple = ("open",)) -> list[tuple]:
     """Every claim filing deadline of the findings that stand for many claims (PATTERN_SIGNALS: a routine-rate review, a

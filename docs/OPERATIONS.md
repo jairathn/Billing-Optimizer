@@ -329,19 +329,26 @@ report. What each column counts, and where it comes from:
   day says that day.
 - **Lost to deadlines** (dollars, items). Items whose last window to appeal or correct closed with money still owed and
   no person's decision made before it closed, in the week that last window closed (the latest of the item's own date,
-  the payer's own limit and the last window it stays open under), each line once: denied and short-paid lines, payment
-  fees and refunds, the same kinds of item RemitWatch's record of losses keeps. The first decision a person made counts: an
-  item a person let go, sent or marked done before its window closed is never lost, and a decision made after the window
-  closed (a let go, a hide rule, a Done, a late send) never takes the loss back out of its week. A Started is no decision.
+  the payer's own limit and the last window it stays open under), each line once: denied and short-paid lines and
+  refunds, the same kinds of item RemitWatch's record of losses keeps, less the owner's work (a payment vendor's fees and
+  the contract questions are on the owner's line below). The first decision a person made counts: an item a person let
+  go, sent or marked done before its window closed is never lost, and a decision made after the window closed (a let go,
+  a hide rule, a Done, a late send) never takes the loss back out of its week. A Started is no decision.
   An item never counts for more than the most it was ever short: what EMA wrote off on it (on any day, before Jan 1 too)
   counts as given up and what came back on it counts as money back, never as lost as well, and a remainder left after a
   part payment is lost at what was left. An item an owner-approved policy accepts and the skin substitute policy's money
   are never lost.
-- **At risk** (dollars). Work now items whose last day falls in the next 14 days. It is a reading at a moment, so each
-  past week shows what was at risk when it was measured, and a week nobody measured shows a dash.
+- **At risk** (dollars). Work now items a biller works whose last day falls in the next 14 days. It is a reading at a
+  moment, so each past week shows what was at risk when it was measured, and a week nobody measured shows a dash.
 - **Given up without a decision** (dollars, items). What EMA wrote off at posting in that week on items no person decided
   and no owner-approved policy covers (service from 2025 on). The self-check's own reading (every write-off standing now,
   whenever EMA made it) is shown beside the tiles as a cross-check, never as a second figure of the same name.
+
+The owner's work (a contract question or a payment vendor's fees: `detect.OWNER_WORK_SIGNALS`, see "The owner's work"
+below) is in none of these columns: no biller can appeal it claim by claim. One line under the tiles gives it once:
+"Contract questions for the owner: N, $X", the owner's open questions now (Work now and Waiting), with what their
+windows took since Jan 1, 2026; each figure opens its list. A week frozen before this rule kept the owner's losses in its
+Lost: it says it was frozen under earlier rules, with today's reading beside it.
 
 A week freezes two weeks after it ends: its figures and the items behind them never change again, so a trend never moves
 after the fact. Where something dated in a frozen week came or changed later (a write-off EMA posted late, a billing note
@@ -353,10 +360,30 @@ on is frozen by the first analysis after it settles, a quiet week too; one that 
 week, so a dollar is never counted twice in it. The Items worked list shows each item's dollars short beside it.
 
 The weekly email and the weekly report give each total in one line ("Since Jan 1, 2026, items worked: ...", money back,
-lost to deadlines, given up without a decision). Both hosts show the same figures from the same rules: the serverless
-site reads them from the dashboard's copy. The part that came after RemitWatch flagged an item needs the Results figures
-an analysis works out; a copy without them counts every closing payment as money back and says the part is worked out by
-the first run.
+lost to deadlines, given up without a decision), and the owner's line once, in a section of its own ("For the owner").
+Both hosts show the same figures from the same rules: the serverless site reads them from the dashboard's copy. The part
+that came after RemitWatch flagged an item needs the Results figures an analysis works out; a copy without them counts
+every closing payment as money back and says the part is worked out by the first run.
+
+### The owner's work (contract questions and payment fees)
+
+Some items are questions only the owner (and the partner who negotiates the contracts) can settle, once, with the payer
+or the vendor: a payer's routine lower rate on many claims (SECOND_RATE), a fee schedule loaded late (OLD_FEE_SCHEDULE),
+a commercial or Medicare Advantage rate below Medicare, a routine multiple-procedure cut, a charge below what the payer
+allows, a clinician paid at a level of their own, denials EMA posts as contractual, and a payment vendor's fees
+(FEE_SKIM). On the practice's data such a payer paid its contracted fee on 97 to 99% of lines: no biller can appeal these
+claims one by one. One list in the code says which items they are (`detect.OWNER_WORK_SIGNALS`), and every page reads it:
+
+- Every list a biller works (the Worklist, the category pages, the Work export) puts them after every claim, whatever
+  the order, under "For the owner". The Worklist and Contracts list them all, whatever their category. Each row carries
+  the mark, and its kind of work reads "For the owner".
+- The counts at the top of a list (Work now, Closes in 7 days, Waiting, the kinds of work, the red numbers on the tabs)
+  are the billers' items. The owner's open questions (Work now and Waiting) are one count of their own beside them, and a
+  click lists them alone. "By payer, most money first" ranks the payers by the billers' money.
+- Every figure of money a biller can recover or of money at risk leaves them out: Today's strip and plan, the weekly
+  email, the deadline alert, the Overview's appealable and due money, Progress, and Results' Work now, Waiting, at risk
+  and lost to deadlines. Each says them once, on a line of their own: "Contract questions for the owner: N, $X". A
+  closed state (done, accepted, expired) keeps every item, so each item is in one figure. Recovered is unchanged.
 
 ### The Providers tab
 

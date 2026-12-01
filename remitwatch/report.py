@@ -62,8 +62,13 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines.append("## Alerts")
     lines += [f"- [{a['severity']}] {a['title']}" for a in alerts] or ["No active alerts."]
     lines.append("")
-    prog = q("""SELECT status, COUNT(*) n, SUM(shortfall_cents) cents, SUM(recovered_cents) rec FROM findings
-                WHERE category IN ('downcoding','bundling','denial','underpayment') AND COALESCE(stale,0)=0 GROUP BY 1""")
+    # the owner's work (a contract question, a payment vendor's fees: detect.OWNER_WORK_SIGNALS) is out of the open statuses,
+    # the billers' money: it is said once, in its own section below. A closed status keeps every item
+    from .detect import owner_work_sql
+    own = owner_work_sql()
+    prog = q(f"""SELECT status, COUNT(*) n, SUM(shortfall_cents) cents, SUM(recovered_cents) rec FROM findings
+                 WHERE category IN ('downcoding','bundling','denial','underpayment') AND COALESCE(stale,0)=0
+                   AND NOT (status IN ('open','in_progress','appealed') AND {own}) GROUP BY 1""")
     by = {r["status"]: r for r in prog}
     lines.append("## Items by status")
     lines.append("| status | items | dollars |")
@@ -72,7 +77,9 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         if st in by:
             lines.append(f"| {STATUS_WORDS[st]} | {by[st]['n']:,} | {money(by[st]['rec'] if st == 'resolved' else by[st]['cents'])} |")
     lines.append("")
-    lines += year_section(store)
+    from . import runtime
+    yr = _year(store, runtime.practice_today())
+    lines += year_section(store, yr)
     # stale rows (worked findings the rules no longer produce, kept for their notes) are left out of every count here
     new = q("""SELECT category, signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings
                WHERE first_seen = (SELECT MAX(first_seen) FROM findings WHERE COALESCE(stale,0)=0) AND COALESCE(stale,0)=0
@@ -88,39 +95,23 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         lines.append("Nothing new.")
     lines.append("")
     # the practice's day (runtime.practice_today): a window is open until midnight where the practice is
-    from . import runtime
     today, horizon = runtime.practice_today(), runtime.practice_today(45)
-    # an item that stands for many claims (a routine-rate review, a repricing request: PATTERN_SQL) is counted by its
-    # claims' own windows below, never by the single date on its row
-    from .detect import PATTERN_SQL, pattern_windows
-    from .insights import _not_skin, skin_held_sql
+    from .detect import OWNER_WORK_SQL
+    from .insights import _not_skin
     # the owner's skin substitute policy holds some items out of the work (remitwatch.states.SKIN_RULE): never in what is
-    # due or appealable here, counted in a section of their own below
+    # due or appealable here, counted in a section of their own below. The owner's work is out too (OWNER_WORK_SQL): the
+    # routine-rate reviews and repricing requests among it, whose claims close on their own days, are the owner's questions
     skin = _not_skin(store.conn)
-    held = {r["finding_id"] for r in q(f"SELECT finding_id FROM findings WHERE {skin_held_sql(store.conn)}")} if skin else set()
     from .states import last_day_sql
     fcols = {r[1] for r in store.conn.execute("PRAGMA table_info(findings)")}
     last = last_day_sql(today, has_legal="legal_deadline" in fcols, has_closes="closes_on" in fcols)
     due = q(f"""SELECT signal, payer_group, patient_control_number, service_date, procedure_code, shortfall_cents, {last} AS appeal_deadline
                FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit') AND {last} BETWEEN ? AND ?
-                 AND signal NOT IN {PATTERN_SQL}{skin}
+                 AND signal NOT IN {OWNER_WORK_SQL}{skin}
                ORDER BY {last}, shortfall_cents DESC LIMIT 40""", (today, horizon))
-    # one row for each such item, with its claims whose own windows close in the period
-    sig_of = {r["finding_id"]: r["signal"] for r in q(f"SELECT finding_id, signal FROM findings WHERE signal IN {PATTERN_SQL}")}
-    soon: dict[str, dict] = {}
-    for fid, grp, code, d, n, cents in pattern_windows(store.conn):
-        if d and today <= d <= horizon and fid not in held:
-            r = soon.setdefault(fid, {"signal": sig_of.get(fid) or "SECOND_RATE", "payer_group": grp, "patient_control_number": "",
-                                      "service_date": "", "procedure_code": code, "shortfall_cents": 0, "appeal_deadline": d, "n": 0})
-            r["shortfall_cents"] += cents
-            r["n"] += n
-            r["appeal_deadline"] = min(r["appeal_deadline"], d)
-    for r in soon.values():
-        what = "paid on the payer's earlier fee schedule" if r["signal"] == "OLD_FEE_SCHEDULE" else "at the payer's routine lower rate"
-        r["patient_control_number"] = f"{r['n']} claim{'s' if r['n'] != 1 else ''} {what}"
     due_n = q(f"""SELECT COUNT(*) n FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit')
-                  AND {last} BETWEEN ? AND ? AND signal NOT IN {PATTERN_SQL}{skin}""", (today, horizon))[0]["n"] + len(soon)
-    due = sorted([dict(r) for r in due] + list(soon.values()), key=lambda r: (r["appeal_deadline"], -(r["shortfall_cents"] or 0)))
+                  AND {last} BETWEEN ? AND ? AND signal NOT IN {OWNER_WORK_SQL}{skin}""", (today, horizon))[0]["n"]
+    due = [dict(r) for r in due]
     lines.append("## Appeals due in the next 45 days")
     if due and not detail:
         lines.append(f"{say_items(due_n, 'item is', 'items are')} due; open Work in RemitWatch for the list.")
@@ -135,29 +126,21 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines.append("")
     top = [dict(r) for r in q(f"""SELECT payer_group, COUNT(*) n, SUM(shortfall_cents) cents FROM findings
                WHERE status='open' AND COALESCE(stale,0)=0 AND category IN ('downcoding','bundling','denial','underpayment') AND appeal_deadline >= ?
-                 AND signal NOT IN {PATTERN_SQL}{skin} GROUP BY 1""", (today,))]
-    # a payer's routine lower rate: the claims whose own windows are still open
-    by_payer = {r["payer_group"]: r for r in top}
-    counted: set = set()
-    for fid, grp, _code, d, _n, cents in pattern_windows(store.conn):
-        if d and d >= today and fid not in held:
-            r = by_payer.setdefault(grp, {"payer_group": grp, "n": 0, "cents": 0})
-            r["cents"] = (r["cents"] or 0) + cents
-            if fid not in counted:
-                counted.add(fid)
-                r["n"] += 1
-    top = sorted(by_payer.values(), key=lambda r: -(r["cents"] or 0))[:10]
+                 AND signal NOT IN {OWNER_WORK_SQL}{skin} GROUP BY 1""", (today,))]
+    top = sorted(top, key=lambda r: -(r["cents"] or 0))[:10]
     lines.append("## Open, still appealable, by payer")
     lines.append("| payer | items | dollars |")
     lines.append("|---|---:|---:|")
     for r in top:
         lines.append(f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} |")
     lines.append("")
-    fix = q(f"""SELECT signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable='correct_and_resubmit' AND appeal_deadline >= ?{skin} GROUP BY 1 ORDER BY cents DESC""", (today,))
+    fix = q(f"""SELECT signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable='correct_and_resubmit' AND appeal_deadline >= ?
+                 AND signal NOT IN {OWNER_WORK_SQL}{skin} GROUP BY 1 ORDER BY cents DESC""", (today,))
     lines.append("## Correctable billing errors (resubmit, no appeal needed)")
     for r in fix:
         lines.append(f"- {say_what(r['signal'])}: {say_items(r['n'], 'line', 'lines')}, {money(r['cents'])}")
     lines.append("")
+    lines += owner_section(store, today, yr)
     lines += skin_section(store, today)
     lines += ema_section(store)
     info = q("SELECT title FROM findings WHERE category='info' AND COALESCE(stale,0)=0 ORDER BY signal, year")
@@ -168,21 +151,49 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     return "\n".join(lines)
 
 
-def year_section(store: Store) -> list[str]:
+def _year(store: Store, today: str) -> dict | None:
+    """The scoreboard's figures from Jan 1, 2026 as read today (results.year_figures), read once for the email's year
+    section and the owner's section; None when they cannot be read (both sections then say what they can; logged)."""
+    from . import runlog
+    from .results import year_figures
+    try:
+        return year_figures(store.conn, today)
+    except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
+        runlog.caught(exc, "report.year_figures")
+        return None
+
+
+def year_section(store: Store, yr: dict | None = None) -> list[str]:
     """What RemitWatch recovered (money after work in it) and, apart, what came back with no work in it inside the payer's
     answer time (results.recovered_lines, the owner's decision of 29 Nov 2026: "RemitWatch hasn't saved us any money
     because nothing has been worked on the platform yet"), then the scoreboard's totals from Jan 1, 2026, one line each:
     items worked, money back with its part after RemitWatch flagged it, lost to deadlines, given up without a decision.
-    The figures Results shows, as read today (one definition each); nothing when they cannot be read."""
+    The figures Results shows, as read today (one definition each); nothing when they cannot be read. yr: the year's
+    figures already read (_year)."""
     from . import runlog, runtime
     from .results import recovered_lines, year_lines
     try:
         today = runtime.practice_today()
-        got = recovered_lines(store.conn, today) + year_lines(store.conn, today)
+        got = recovered_lines(store.conn, today) + year_lines(store.conn, today, yr=yr)
     except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
         runlog.caught(exc, "report.year_section")
         return []
     return [f"- {x}" for x in got] + [""] if got else []
+
+
+def owner_section(store: Store, today: str, yr: dict | None = None) -> list[str]:
+    """The owner's open questions, once, on a line of their own (results.owner_work_figure, the figure the scoreboard gives
+    them): a contract question or a payment vendor's fees (detect.OWNER_WORK_SIGNALS), in none of the billers' money
+    above, with what their windows took since Jan 1, 2026. Nothing when there is none (or when it cannot be read)."""
+    from . import runlog
+    from .results import owner_line, owner_work_figure
+    try:
+        # with the year's figures unreadable, the open questions alone (what their windows took is said when they can be read)
+        line = owner_line(owner_work_figure(store.conn, today, yr=yr if yr is not None else {"weeks": {}, "flag_known": False}), money)
+    except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
+        runlog.caught(exc, "report.owner_section")
+        return []
+    return ["## For the owner", line, ""] if line else []
 
 
 def skin_section(store: Store, today: str) -> list[str]:
@@ -258,8 +269,11 @@ def ema_section(store: Store) -> list[str]:
         r = q("""SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE signal=? AND COALESCE(stale,0)=0
                  AND status IN ('open','in_progress')""", (sig,))[0]
         out.append(f"- {words}: {r['n']:,}, {money(r['cents'])}")
-    auto = q("""SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE ema_outcome='auto_written_off'
-                AND COALESCE(stale,0)=0 AND status IN ('open','in_progress') AND appeal_deadline >= ?""",
+    # still appealable by a biller: the owner's work (detect.OWNER_WORK_SIGNALS) is a contract question no biller appeals,
+    # said once in the owner's own section, as Today's count of the same write-offs leaves it out
+    from .detect import owner_work_sql
+    auto = q(f"""SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE ema_outcome='auto_written_off'
+                 AND COALESCE(stale,0)=0 AND status IN ('open','in_progress') AND appeal_deadline >= ? AND NOT {owner_work_sql()}""",
              (runtime.practice_today(),))[0]           # the practice's day, never SQL's date('now') (UTC)
     out.append(f"- Written off automatically by EMA and still appealable: {say_items(auto['n'])}, {money(auto['cents'])}")
     acc = _meta(store, "ema:ar_accounted") or {}

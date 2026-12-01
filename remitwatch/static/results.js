@@ -48,7 +48,9 @@ const RS_BASIS = {
   roi: 'Money recovered through RemitWatch (paid after work in RemitWatch) over the monthly costs the owner entered (an estimate of the return)',
   roi_cons: 'Estimate: the share of the money after work in RemitWatch that similar unworked items do not explain, over the costs',
   lift: '835 remittances and EMA postings on worked and unworked items of the same pattern',
-  state: 'Items by state now, from the findings table'};
+  state: 'Items by state now, from the findings table',
+  owner_work: "The owner's open questions now (Work now and Waiting): a contract question or a payment vendor's fees, settled once with the payer or the vendor. In none of the billers' figures",
+  'owner_lost:since': "Since Jan 1, 2026: what the owner's contract questions lost when their claims' windows closed. In none of the billers' figures"};
 function rsBasisOf(key){ return RS_BASIS[key] || (String(key || '').startsWith('state:') ? RS_BASIS.state : (String(key || '').startsWith('lift:') ? RS_BASIS.lift : '')); }
 // a figure tile: it opens its list when it has one (a dash before the first run opens nothing; it says why on hover)
 function rsTile(label, value, sub, key, cls, basis, exact, note){
@@ -79,7 +81,8 @@ function rsTitle(key){
     'lift:z': 'Similar items with no work (the comparison behind "may have come back anyway")', 'lift:z:paid': 'Similar items with no work that were paid',
     'work:any': 'Items with work recorded in RemitWatch', 'work:let_go': 'Let go with a reason', 'work:policy': 'Accepted by the owner\'s policy or a hide rule',
     'hours:investigate': 'Items RemitWatch proved settled or closed by itself', 'hours:packet': 'Items with an appeal packet built',
-    'hours:fax': 'Items with a fax sent and followed up by RemitWatch', 'hours:duplicate': 'Items that carry repeat listings folded into them'};
+    'hours:fax': 'Items with a fax sent and followed up by RemitWatch', 'hours:duplicate': 'Items that carry repeat listings folded into them',
+    owner_work: 'Contract questions for the owner, open now', 'owner_lost:since': "Contract questions for the owner: what their windows took since Jan 1, 2026"};
   if(fixed[key]) return fixed[key];
   const [a, b, ...rest] = String(key).split(':'), c = rest.join(':');
   if(a === 'state') return `Items now in ${ST[b] || b}`;
@@ -239,6 +242,13 @@ function rsMoneyHtml(d){
     </details></div>`;
 }
 
+// the owner's open questions (a contract question, a payment vendor's fees: results.owner_work_figure, the line the weekly
+// email gives them), once, beside the four figures and in none of them, with what their windows took since Jan 1, 2026
+function rsOwnerHtml(o){
+  if(!o || !(o.n || o.lost_cents)) return '';
+  const lost = o.lost_cents ? ` Since Jan 1, 2026, ${rsLink(o.lost_key || 'owner_lost:since', rsM(o.lost_cents), RS_BASIS['owner_lost:since'])} of their money passed its filing windows (${rsPl(o.lost_n, 'item')}).` : '';
+  return `<div class="note mt-2" id="rs-owner" title="${esc(o.basis || '')}"><b>${esc(o.label || 'Contract questions for the owner')}: ${o.n ? rsLink(o.key || 'owner_work', rsNum(o.n), RS_BASIS.owner_work) : '0'}, ${rsM(o.cents)}</b>. In none of the four figures above: no biller can appeal them; the owner settles each once with the payer or the vendor.${lost}</div>`;
+}
 // the money the owner's skin substitute policy lets go (results.skin_policy_figure, the figure Today and the weekly summary
 // show): apart from the four figures above, never in given up or lost, by payer and reason with what is still inside a window
 function rsSkinHtml(k){
@@ -298,7 +308,7 @@ function rsScoreHtml(s){
       ${rsTile('Lost to deadlines', s.lost_cents == null ? '–' : rsBig(s.lost_cents), (s.counts.lost == null ? '' : rsPl(s.counts.lost, 'item') + ', ') + 'since Jan 1, 2026', (s.keys && s.keys.lost) || 'lost:since', '', (s.basis && s.basis.lost) || '', s.lost_cents)}
       ${rsTile('At risk in 14 days', rsBig(s.at_risk_cents), rsPl(s.counts.at_risk, 'item') + ' in Work now' + (s.at_risk_expected_cents != null ? `; about ${rsM(s.at_risk_expected_cents)} likely to come back if worked` : ''), 'at_risk', '', s.at_risk_expected_cents != null ? RS_BASIS.at_risk + '. Likely: ' + ((s.basis && s.basis.at_risk_expected) || '') : '', s.at_risk_cents)}
       ${rsTile('Given up without a decision', s.given_up_cents == null ? '–' : rsBig(s.given_up_cents), (s.counts.given_up == null ? '' : rsPl(s.counts.given_up, 'item') + ', ') + 'since Jan 1, 2026', (s.keys && s.keys.given_up) || 'given_up:since', '', (s.basis && s.basis.given_up) || '', s.given_up_cents)}
-    </div>${gu}${rsSkinHtml(s.skin_policy)}${rsSinceHtml(s)}
+    </div>${gu}${rsOwnerHtml(s.owner_work)}${rsSkinHtml(s.skin_policy)}${rsSinceHtml(s)}
     <div class="rs-chart mt-2" id="rsChart" hidden></div>
     ${w.length ? `<div class="scroll rs-weeks"><table><thead><tr><th>Week of</th><th class="num" title="${esc(sb.worked || '')}">Worked</th><th class="num" title="${esc(sb.back || '')}">Money back</th><th class="num" title="${esc(sb.lost || '')}">Lost</th><th class="num">At risk</th><th class="num" title="${esc('Given up: ' + (s.given_up_weeks || ''))}">Given up</th></tr></thead><tbody>
       ${w.map(r => `<tr><td>${esc(rsDate(r.week))}${weekWords(r)}</td><td class="num">${r.worked_n ? rsLink('worked:week:' + r.week, rsNum(r.worked_n)) : '0'}${nowOf(r, 'worked_n', 'worked', rsNum)}</td>
@@ -351,8 +361,10 @@ function rsWorkHtml(d){
 }
 
 function rsStatesHtml(d){
-  const st = (d.live || {}).states || {}, L = (d.labels && d.labels.states) || {};
-  return Object.keys(L).map(k => rsTile(esc(L[k]), rsNum((st[k] || {}).n), rsM((st[k] || {}).cents), 'state:' + k)).join('');
+  const st = (d.live || {}).states || {}, L = (d.labels && d.labels.states) || {}, ow = (d.live || {}).owner_work;
+  // Work now and Waiting are the billers' items: the owner's open questions are one tile of their own, so each item is in one tile
+  return Object.keys(L).map(k => rsTile(esc(L[k]), rsNum((st[k] || {}).n), rsM((st[k] || {}).cents), 'state:' + k)).join('')
+    + (ow && ow.n ? rsTile('Contract questions for the owner', rsNum(ow.n), rsM(ow.cents), 'owner_work') : '');
 }
 function rsOutcomesHtml(d){
   const o = d.outcomes;

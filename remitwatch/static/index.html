@@ -301,6 +301,7 @@ async function overview(v){
     ${kpi('Downcoded', money(cat.downcoding), 'code or level reduced', 'downcoding')}
     ${kpi('Fees and takebacks', money(cat.fees), 'PLB withholds', 'fees')}
     ${kpi('Due in 30 days', money((dl.due_30d||{}).shortfall_cents), ((dl.due_30d||{}).n||0)+' appeals · expired '+money((dl.expired||{}).shortfall_cents), 'appeals')}
+    ${(s.owner_work||{}).n ? kpi('Contract questions for the owner', money(s.owner_work.cents), s.owner_work.n.toLocaleString()+' open, settled once with the payer or the vendor; in none of the figures beside it', 'contracts') : ''}
     ${kpi('Paid on a later remittance', money((s.resolved_by_later_remit||{}).shortfall_cents), ((s.resolved_by_later_remit||{}).n||0)+' lines paid on a later remittance, worked or not, closed by the rules (Results counts as recovered only money paid after work in RemitWatch)', 'denials')}
   </div>
   <div class="grid two">
@@ -404,8 +405,8 @@ async function trendChart(id, params, label){
 async function payers(v){
   const ps = await api('/api/payers');
   const prov = await api('/api/providers');
-  v.innerHTML = `<div class="grid two"><div class="panel"><h2>By payer</h2><table><thead><tr><th>Payer</th><th>Kind</th><th class="num">Findings</th><th class="num">Open $</th><th class="num">All $</th></tr></thead>
-    <tbody>${ps.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="small muted">${esc(r.payer_kind)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.open_cents)}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div>
+  v.innerHTML = `<div class="grid two"><div class="panel"><h2>By payer</h2><table><thead><tr><th>Payer</th><th>Kind</th><th class="num">Findings</th><th class="num">Open $</th><th class="num" title="Contract questions for the owner, open: in none of the open dollars beside them">For the owner $</th><th class="num">All $</th></tr></thead>
+    <tbody>${ps.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="small muted">${esc(r.payer_kind)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.open_cents)}</td><td class="num">${money(r.owner_cents)}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div>
     <div class="panel"><h2>By rendering provider</h2><table><thead><tr><th>Provider</th><th>NPI</th><th>Type</th><th class="num">Findings</th><th class="num">Dollars</th></tr></thead>
     <tbody>${prov.map(r=>`<tr><td>${esc(r.name||'')}</td><td class="small muted">${esc(r.npi)}</td><td class="small">${esc(r.tier)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div></div>`;
   v.querySelectorAll('tr.row').forEach(tr=>tr.onclick=()=>goWork({payer:tr.dataset.p}));

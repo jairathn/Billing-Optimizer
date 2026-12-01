@@ -3613,9 +3613,12 @@ def blindness(conn: sqlite3.Connection, *, today: Any = None, save: bool = True)
         if stale:
             cols = set(_cols(conn, "findings"))
             ws = "work_state = 'work_now'" if "work_state" in cols else "status = 'open'"
+            # the items a biller works (the Work now tile's count beside it): the owner's work (detect.OWNER_WORK_SIGNALS) is
+            # a contract question nobody posts or works in EMA
+            from .detect import owner_work_sql
             n, cents = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings
                                        WHERE COALESCE(stale, 0) = 0 AND {ws}
-                                         AND category IN ('denial','bundling','downcoding','underpayment')""").fetchone()
+                                         AND category IN ('denial','bundling','downcoding','underpayment') AND NOT {owner_work_sql()}""").fetchone()
             for key, label, as_of, d in stale:
                 sources.append({"source": key, "since": as_of, "days": d, "cents": cents, "items": n, "about": False,
                                 "text": f"EMA's {label} is {d} days old (as of {as_of}): for {_n(n, 'item')} to work ({usd0(cents)}) "
