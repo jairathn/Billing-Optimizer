@@ -238,6 +238,134 @@ def test_the_why_not_paid_facts_decide_the_rate_and_the_words(kind):
     assert got[0] == pytest.approx(3 / 232, abs=1e-4) and f"{RIVERBEND} paid 3 of 232 of its answers to 77600" in got[1]
 
 
+def test_the_payers_own_answers_to_the_code_come_before_any_level_that_leaves_the_code_out(kind):
+    """Riverbend's mature denials of 77600 are too few for a level (three), but the run's facts hold 12 of its answers to
+    the code, half of them paid: not a code it almost never pays, and still its own record for the code. They decide
+    before its denials for the reason on every code (payer group x reason) and before every payer's (reason). With
+    eight answers on file the payer x reason level decides, and with none of its own the reason level, saying how few
+    the payer has."""
+    c = kind.conn
+    rates_world(c)
+    b15_world(c)
+    ema_newest(c)
+    riverbend_77600(c, n=3, b15=3, paid=0)
+    for i in range(12):                                     # its B15 denials of another code, none paid: payer x reason
+        ema_denial(c, cpt="17110", svc=f"2026-02-{1 + i:02d}", name_key=6000 + i)
+    facts = {"code": "77600", "answered": 0, "paid": 0, "groups": [RIVERBEND], "widened": False, "from": "2025-01-01", "to": None,
+             "ema": {"answered": 12, "paid": 6}}
+    rp.save(c, {rp.pattern_key(RIVERBEND, "77600", "2026-01-05"): facts}, at="2026-08-02T00:00:00+00:00", run_id="r1")
+    c.commit()
+    kind.reopen()
+    r = sc.recovery_rates(kind.conn)
+    assert r["levels"]["gc"][f"{RIVERBEND}|77600"]["n"] == 3 and r["levels"]["gr"][f"{RIVERBEND}|B15"]["n"] == 15
+    cents, rate, basis = sc.expected_value(ema_item(), r)
+    assert (cents, rate) == (6750, 0.5)
+    assert basis == (f"payer group x code, all answers: {RIVERBEND} paid 6 of 12 of its answers to 77600 (50%; EMA's books, services "
+                     "from 2025-01-01); payer group x code x reason and payer group x code had fewer than 10 cases")
+    # eight answers: too few to stand for the code; its own denials for the reason on every code decide
+    rp.save(kind.conn, {rp.pattern_key(RIVERBEND, "77600", "2026-01-05"): dict(facts, ema={"answered": 8, "paid": 4})},
+            at="2026-08-02T00:00:00+00:00", run_id="r2")
+    r = sc.recovery_rates(kind.conn)
+    cents, rate, basis = sc.expected_value(ema_item(), r)
+    assert (cents, rate) == (0, 0.0) and basis.startswith(f"payer group x reason: {RIVERBEND} later paid 0 of 15 of its denials "
+                                                          "for reason B15 (0% of their dollars), all from EMA's books"), basis
+    # a payer with no record of its own: every payer's B15 denials, and the words say how few it has
+    cents, rate, basis = sc.expected_value(ema_item(payer="Quillfield Test Plan"), r)
+    assert basis.startswith("reason: all payers later paid") and basis.endswith(
+        "; Quillfield Test Plan has 0 denials of 77600 on file, fewer than 10"), basis
+
+
+def test_emas_books_are_judged_mature_by_their_own_newest_posting(kind):
+    """EMA's books run on their own clock: their newest posting is a leap day (2028-02-29), so a denial posted 90 days
+    before it (2027-12-01, across the year's end) has had its time and counts; one posted a day later has not. The
+    remittances' newest payment (years earlier) does not decide for EMA's books."""
+    c = kind.conn
+    rates_world(c)                                          # the newest remittance: 2026-08-01
+    ema_line(c, 79_999_998, svc="2028-02-20", cpt="99212", bill=None, first_posted="2028-02-29", last_posted="2028-02-29")
+    for i, posted in enumerate(["2027-12-01"] * 10 + ["2027-12-02"] * 5):
+        ema_denial(c, cpt="17110", svc="2027-11-15", posted=posted, name_key=7000 + i)
+    kind.reopen()
+    r = sc.recovery_rates(kind.conn)
+    assert r["levels"]["gc"][f"{RIVERBEND}|17110"]["n"] == 10 and r["sources"]["ema"] == 10
+
+
+def ema_line_case(c, link: int, *, payer=RIVERBEND, primary=None, cpt="17110", svc="2026-01-05", reason=("CO", "B15"),
+                  cents=30000, posted="2026-01-20", name_key=None, pays=(), nonroutine=None) -> None:
+    """One EMA line denied by `payer` for `reason` (posted `posted`), on a claim whose primary payer is `primary` (the
+    denying payer when not given), with the insurance money `pays`: [(posted, cents)] (a negative amount takes money
+    back), each under a check no 835 carries."""
+    first = primary or payer
+    ema_line(c, link, svc=svc, cpt=cpt, bill=None, name_key=name_key, payer_group=er.payer_group_of(c, first)[0], primary_payer=first,
+             charges=cents, ins_charges=cents, ins_paid=sum(p[1] for p in pays), noncontractual=cents,
+             nonroutine=cents if nonroutine is None else nonroutine, denial_first_posted=posted, first_posted=posted,
+             last_posted=max([posted] + [p[0] for p in pays]), ins_answer_rows=1 + len(pays), status_class="denied")
+    if reason:
+        c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
+                     first_posted, last_posted) VALUES (?,?,?,?,?,'other',?,0,?,1,?,?)""",
+                  (link, svc, cpt, reason[0], reason[1], payer, cents if nonroutine is None else nonroutine, posted, posted))
+    payment(c, link, posted, 0, svc=svc, cpt=cpt, check=f"7{link}", payer=payer)
+    for j, (day, amount) in enumerate(pays):
+        c.execute("""INSERT INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, role, ins_paid, rows, name_key, in_835)
+                     VALUES (?,?,?,?,?,?,'primary',?,1,?,0)""", (link, svc, cpt, f"8{link}{j}", day, payer, amount, name_key))
+    c.commit()
+
+
+def test_which_lines_in_emas_books_are_a_payers_denial_and_what_counts_as_paid_later(kind):
+    """Only a denial with nothing paid, by the payer the claim went to first, counts; money taken back is no payment; a
+    claim sent again for the same patient, date and code and paid there is the denial recovered (71 days later)."""
+    c = kind.conn
+    ema_newest(c)
+    ema_line_case(c, 71_000_001)                                                     # denied, never paid: a case
+    ema_line_case(c, 71_000_002, pays=[("2026-01-20", 9000)])                        # paid the day it was denied: a reduction
+    ema_line_case(c, 71_000_003, pays=[("2026-03-01", 30000), ("2026-03-15", -30000)])   # paid, then taken back: not paid
+    ema_line_case(c, 71_000_004, reason=("CO", "B15"), cents=30000, nonroutine=0)        # the denial reversed: nothing stands
+    ema_line_case(c, 71_000_005, primary="Testcare Health")                          # Riverbend second: not its answer as primary
+    ema_line_case(c, 71_000_006, name_key=4242)                                      # denied, then sent again on 71_000_007
+    ema_line(c, 71_000_007, svc="2026-01-05", cpt="17110", bill=None, name_key=4242, payer_group=RIVERBEND, primary_payer=RIVERBEND,
+             charges=30000, ins_paid=30000, first_posted="2026-02-10", last_posted="2026-04-01", status_class="paid")
+    c.execute("""INSERT INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, role, ins_paid, rows, name_key, in_835)
+                 VALUES (71000007, '2026-01-05', '17110', '9900001', '2026-04-01', ?, 'primary', 30000, 1, 4242, 0)""", (RIVERBEND,))
+    ema_line_case(c, 71_000_008, posted="2026-06-01")                                # too recent to judge (EMA's newest: Aug 1)
+    ema_line_case(c, 71_000_009, reason=("CO", "23"))                                # a routine reason for the rates: no denial
+    c.commit()
+    kind.reopen()
+    r = sc.recovery_rates(kind.conn)
+    assert r["sources"] == {"835": 0, "ema": 3}
+    got = r["levels"]["gc"][f"{RIVERBEND}|17110"]
+    assert (got["n"], got["paid_n"], got["ema_n"], got["median_days"]) == (3, 1, 3, 71)
+    assert f"{TESTCARE}|17110" not in r["levels"]["gc"]
+
+
+def test_facts_the_run_did_not_write_as_counts_are_left_out(kind):
+    """The run's facts are read as counts only: a pair that is not an object, counts that are text, true or negative, or
+    more paid than answered decide nothing (the levels do). A payer's name in another script is named as it is."""
+    c = kind.conn
+    rates_world(c)
+    pairs = {"x|99213||payer_policy": "not a pair", "y|1||payer_policy": None,
+             rp.pattern_key(TESTCARE, "99213", "2026-03-02"): {"code": "99213", "answered": "40", "paid": True, "ema": {"answered": 41}},
+             rp.pattern_key(TESTCARE, "11102", "2026-03-02"): {"code": "11102", "answered": 30, "paid": 31},
+             rp.pattern_key(TESTCARE, "17000", "2026-03-02"): {"code": "17000", "answered": 30, "paid": 0, "ema": ["232"]},
+             rp.pattern_key("Ñandú Salud Plan", "77600", "2026-01-05"): {"code": "77600", "answered": 0, "paid": 0,
+                                                                          "ema": {"answered": 40, "paid": -1}},
+             rp.pattern_key("Øresund Health Plan", "77600", "2026-01-05"): {"code": "77600", "answered": 0, "paid": 0,
+                                                                            "from": "2026-01-01", "to": None,
+                                                                            "ema": {"answered": 40, "paid": 1}}}
+    c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (rp.WHY_META, json.dumps({"pairs": pairs})))
+    c.commit()
+    kind.reopen()
+    r = sc.recovery_rates(kind.conn)
+    assert set(r["facts"]) == {rp.pattern_key("Øresund Health Plan", "77600", "2026-01-05")}
+    line = {"category": "denial", "signal": "DENIED_AUTH", "carc": "CO-197", "payer_group": TESTCARE, "procedure_code": "99213",
+            "service_date": "2026-03-02", "line_key": "ZZ-LINE-2", "paid_cents": 0, "shortfall_cents": 9000}
+    assert sc.expected_value(line, r)[2].startswith(f"payer group x code x reason: {TESTCARE} later paid 4 of 12")
+    assert sc.expected_value(dict(line, procedure_code="11102"), r)[2].startswith("payer group x reason:")
+    assert sc.expected_value(ema_item(payer="Ñandú Salud Plan"), r)[2].startswith("all denials:")      # paid -1: not a count
+    cents, rate, basis = sc.expected_value(ema_item(payer="Øresund Health Plan"), r)
+    assert (cents, rate) == (round(13500 * 0.025), 0.025)
+    assert basis == ("payer group x code, all answers: Øresund Health Plan paid 1 of 40 of its answers to 77600 (2%; EMA's books, "
+                     "services from 2026-01-01)")
+
+
 # ================================================================================================= the whole cycle
 def test_the_cycle_ranks_a_code_the_payer_almost_never_pays_by_the_payers_own_count(estore, eledger, tmp_path):
     """The run as the cycle runs it, through EMA's readers and the detection run: VA denied 77600 on 25 claims only EMA's
