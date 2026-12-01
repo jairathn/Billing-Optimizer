@@ -125,11 +125,45 @@ function polBindSkin(v, sk){
   };
 }
 
+// the owner's named switches (remitwatch.settled: staff write-offs, a patient's full payment) and the list of what staff
+// settled by a write-off in EMA: each one counted with what can still be recovered (the owner's rule 2: a person decided it).
+// The switches are the owner's alone, kept with who and when, applied at the next analysis
+function polSwitchesHtml(sws, staff){
+  if(!sws || !sws.length) return '';
+  const rows = sws.map(w => {
+    const last = (w.history || []).slice(-1)[0];
+    const said = w.default ? 'On by default; never changed.' : `${w.on ? 'Turned on' : 'Turned off'} by ${esc((last && last.by) || 'someone')} on ${esc(longDate(practiceDate((last && last.at) || w.at)))}.`;
+    return `<div class="mt-2"><b>${esc(w.title)}: ${w.on ? 'on' : 'off'}</b>${w.pending ? ' <span class="small">(the next analysis applies it)</span>' : ''}
+      <div class="small">${esc(w.on ? w.on_words : w.off_words)}</div>
+      <div class="small muted">${said} <button class="ghost" data-switch="${esc(w.name)}" data-on="${w.on ? '0' : '1'}">${w.on ? 'Turn it off' : 'Turn it on'}</button></div></div>`;
+  }).join('');
+  const st = staff || {};
+  const list = st.items ? `<a href="#" id="polStaffList">${esc(pl(st.items, 'item'))}, ${money(st.cents)} (est.)</a>, ${money(st.recoverable_cents)} still inside a window`
+    : 'none now';
+  const by = (st.rows || []).slice(0, 8).map(r => `${esc(r.payer_group)} ${esc(r.reason)}: ${esc(pl(r.items, 'item'))}, ${money(r.recoverable_cents)} recoverable`).join('; ');
+  return `<div class="panel" id="polSwitches"><div class="panel-head"><h2>Decided by staff, settled by the patient</h2></div>
+    <div>Written off by staff in EMA, a charge taken off a claim, or a patient's share taken off: ${list}.${by ? ` <span class="small">${by}.</span>` : ''}</div>
+    ${rows}<div class="small mt-1" id="polSwAsk"></div><div class="todo-err sev-high small" id="polSwErr" role="alert"></div></div>`;
+}
+function polBindSwitches(v, sws){
+  const l = v.querySelector('#polStaffList'), err = v.querySelector('#polSwErr'), ask = v.querySelector('#polSwAsk');
+  if(l) l.onclick = e => { e.preventDefault(); goWork({state: 'staff_writeoff', status: 'all', deadline: '', sort: 'shortfall'}); };
+  v.querySelectorAll('[data-switch]').forEach(b => b.onclick = async () => {
+    const on = b.dataset.on === '1', w = (sws || []).find(x => x.name === b.dataset.switch) || {};
+    const ok = typeof RWShell === 'undefined' || await RWShell.ask(b, `${on ? 'Turn on' : 'Turn off'}: ${w.title || ''}? The next analysis applies it.`, {yes: on ? 'Turn it on' : 'Turn it off'});
+    if(!ok) return;
+    b.disabled = true; if(err) err.textContent = '';
+    try { await polOwnerPost('/api/ema/policy/switch', {switch: b.dataset.switch, on, name: polName()}, ask || err); await policyTab(v); }
+    catch(e){ if(err) err.textContent = 'Not changed: ' + (e.message || 'no answer'); b.disabled = false; }
+  });
+}
+
 async function policyTab(v){
   const t = await api('/api/ema/policy');
   const pats = t.patterns || [];
   v.innerHTML = `<div class="page-head"><h1 class="page-title">Write-off policy</h1><span class="muted small">What EMA writes off, by payer, code and reason: denials written off by its posting rules or later by a person, codes a payer almost never pays, and reasons EMA posts as contractual. Pursue keeps them in the work queue (or sends them there). Accept takes them off at the next run; they stay findable.</span></div>
     ${polSkinHtml(t.skin)}
+    ${polSwitchesHtml(t.switches, t.staff)}
     ${pats.length ? `<div class="panel" style="margin-top:0">
       <div class="wl-bar"><span class="small" id="polTotals">${polTotalsHtml(t, pats)}</span>
         <input id="polFind" data-f="q" type="search" maxlength="80" placeholder="Filter by payer, code or reason" aria-label="Filter the patterns by payer, code or reason" style="min-width:14rem">
@@ -142,6 +176,7 @@ async function policyTab(v){
       <div class="todo-err sev-high small" id="polErr" role="alert"></div></div>`
     : `<div class="panel"><div class="empty">No denial written off in EMA is on file${t.run_at ? '' : ' yet: the run that reads EMA\'s Production report fills this page'}.</div></div>`}`;
   polBindSkin(v, t.skin);
+  polBindSwitches(v, t.switches);
   polBind(v, pats, t);
 }
 

@@ -54,6 +54,17 @@ def switch_record(conn: sqlite3.Connection, name: str) -> dict:
             "history": hist}
 
 
+def switch_view(conn: sqlite3.Connection, run_at: Any = None) -> list[dict]:
+    """The owner's switches for the Write-off policy page: each record with its title and its words on and off, and whether
+    the newest analysis has applied it (pending: changed after that analysis began)."""
+    out = []
+    for name, d in SWITCHES.items():
+        rec = switch_record(conn, name)
+        pending = bool(rec["history"]) and (not run_at or str(rec["at"]) > str(run_at))
+        out.append(dict(rec, title=d["title"], on_words=d["on"], off_words=d["off"], pending=pending))
+    return out
+
+
 def switches(conn: sqlite3.Connection) -> dict[str, bool]:
     """{switch name: on} for the states' context."""
     return {n: switch_record(conn, n)["on"] for n in SWITCHES}

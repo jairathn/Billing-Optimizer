@@ -1,0 +1,481 @@
+"""
+Decided, settled or closed, and the patient's side (the item-by-item review of 1 Dec 2026, wave 2a): the billers must
+never open an item a person already decided in EMA, the payer's processing or the patient already settled, or the
+practice already billed again. remitwatch.settled holds the rules; states._decide calls them.
+
+  G   a line the practice's corrected claim dropped, or billed again under another code that was paid
+  H   a charge EMA took off the claim
+  K1, L1, M, C19, K2   a write-off staff posted in EMA after the payer's last answer (the owner's switch staff_writeoffs)
+  D1, D2, K11   a processing that put the service on the patient's share; a second payer's denial of that share
+  E, C05   the patient paid the whole charge (the owner's switch patient_paid_settles)
+  S2   a person took the patient's share off the patient's balance
+  J   a coverage denial while another payer covered the day: rebill that payer, never the patient
+  P, K10   no answer and every window closed; the payer's re-decision on the practice's request
+  K4, C06, C11, C20   a duplicate rejection is no answer; the second payer's bill; an action on it; a note after a denial
+
+Every patient, claim, payer and amount is invented (the builders of tests/test_states.py and tests/ema_fixtures.py). Each
+test runs on the server's file store and on the compact in-memory image the serverless site builds.
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+from remitwatch import actions, settled, states
+from tests import ema_fixtures as F
+from tests.test_guard_a import send_837
+from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
+from tests.test_states import (D, P, S, charge, denied, item, later, ledger, line_key, ln, load, pay,  # noqa: F401
+                               remit)
+from tests.test_ema_checks import adj, patient_pay
+
+MEDICARE, MCARE = "KY MEDICARE TEST", "Medicare KY (CGS J15)"
+
+
+def st(s, today: str, fid: str = "F1") -> dict:
+    f = dict(s.conn.execute("SELECT * FROM findings WHERE finding_id=?", (fid,)).fetchone())
+    return states.state_of(s.conn, f, today=today)
+
+
+def listed(x: dict, today: str) -> bool:
+    return x["work_state"] == "work_now" or (x["work_state"] == "waiting" and (x.get("follow_up_on") or "") <= today)
+
+
+def denial(s, *, code="99213", reason=("CO", "97"), amount=150, paid_on="2026-03-28", signal="PROCEDURE_BUNDLED", cat="bundling",
+           **kw) -> str:
+    tk = denied(s, code=code, reason=reason, charge_=amount, paid_on=paid_on)
+    item(s, signal=signal, category=cat, carc=reason[1], procedure_code=code, billed_code=code, charge_cents=amount * 100,
+         payment_date=paid_on, line_key=line_key(s, tk), claim_key=f"{tk}-0", transaction_key=tk, **kw)
+    return tk
+
+
+# ============================================================================================================ G
+def test_g_the_archives_proof_that_the_corrected_claim_dropped_the_line_settles_it(store):
+    """37a34a81 and four more: the archive rules proved the practice's corrected claim left the denied line off (or billed
+    it again under another code) and the payer paid the replacement. Done on that proof, before EMA's settled line or the
+    work on the item is read; a line still on the corrected claim and denied again is no such proof."""
+    for reclass in ("dropped_on_correction", "recoded"):
+        store.conn.execute("DELETE FROM findings")
+        tk = denied(store, code="95044", reason=("CO", "151"), charge_=300)
+        proof = [{"source": "835", "kind": "proof", "date": "2026-05-01", "decisive": True, "text": "the corrected claim paid 95044"}]
+        item(store, signal="DENIED_FREQUENCY", carc="151", procedure_code="95044", billed_code="95044", charge_cents=30000,
+             line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk,
+             evidence={"archive_rule": {"state_hint": "done", "strength": "proven", "reclass": reclass, "proof": proof,
+                                        "hint": "Dropped on the corrected claim"}})
+        x = st(store, "2026-06-01")
+        assert (x["work_state"], x["rule"]) == ("done", f"archive_{reclass}"), x["state_basis"]
+        assert x["evidence"] and x["evidence"][0]["source"] == "835"
+
+
+def test_g_a_later_bill_of_the_date_under_another_code_that_was_paid_settles_the_old_code(store):
+    """14301 denied; the practice billed the date again without 14301 and with 14021, which the payer paid: the line was
+    billed again under the new code. Done, with the 837 and the payment as proof. Control: a later bill that still carries
+    14301 is a resend of the same code, never a recode."""
+    denial(store, code="14301", amount=800)
+    send_837(store, day="2026-04-20", payer="BLUE CROSS TEST", payer_id="BCBS1", sub=2, code="14021")
+    remit(store, trace=F.check_no(2), paid_on="2026-05-15", claims=[{"pcn": F.claim_id(1, sub=2), "received": "2026-04-22",
+                                                                    "lines": [ln("14021", 800, 410, [("CO", "45", 390)])]}])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", "recoded"), x["state_basis"]
+    assert "14021" in x["state_basis"] and {r["source"] for r in x["evidence"]} == {"837", "835"}
+    store.conn.execute("UPDATE lines_837 SET procedure_code='14301'")
+    store.conn.commit()
+    assert st(store, "2026-06-01")["rule"] != "recoded"
+
+
+# ============================================================================================================ H
+def test_h_a_charge_ema_took_off_the_claim_is_a_persons_decision(store, ledger, tmp_path):
+    """744b83bf: EMA reversed the charge to $0 (no units left) and no money was posted: done, the reversal as proof, and
+    on the owner's report as a charge removed when no new bill of the service is on file (charge_removed); with the same
+    patient's line of the day and code on another EMA claim, the charge was moved (charge_moved)."""
+    denial(store, reason=("CO", "B15"), signal="DENIED_MISSING_PRIMARY", cat="denial", evidence={"ema_link": F.link_no(1)})
+    rows = [charge(F.link_no(1), amount=150, posted=D(2026, 3, 4)), charge(F.link_no(1), amount=-150, units=-1.0, posted=D(2026, 4, 10)),
+            charge(F.link_no(2), amount=155, posted=D(2026, 4, 12), primary=P["medicare"]), later()]
+    load(store, ledger, tmp_path, rows)
+    y = st(store, "2026-06-01")
+    assert (y["work_state"], y["rule"]) == ("done", "charge_moved"), y["state_basis"]
+    assert [r["kind"] for r in y["evidence"]] == ["reversal", "rebill"]
+    # the new bill's line gone (another patient's): removed, with no new bill on file
+    store.conn.execute("UPDATE ema_lines SET person = COALESCE(person, 0) + 1000 WHERE link = ?", (F.link_no(2),))
+    store.conn.commit()
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", "charge_removed"), x["state_basis"]
+    assert x["evidence"][0]["kind"] == "reversal" and "owner's report" in x["state_basis"]
+
+
+def test_h_a_line_that_never_carried_the_charge_proves_nothing_unless_the_payer_named_another(store, ledger, tmp_path):
+    """e1b851d2 (judged right): EMA's line holds only the payer's $0 posting and the denial is a missing-information one:
+    the charge may sit on a line EMA keys another way, so it is worked as before. The same line after a coverage denial
+    (the visit billed to the right payer on another claim) is the charge moved off this claim."""
+    denial(store, reason=("CO", "16"), signal="DENIED_MISSING_INFO", cat="denial", evidence={"ema_link": F.link_no(1)})
+    load(store, ledger, tmp_path, [pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 31), status="Resolved/Other", units=0.0), later()])
+    assert st(store, "2026-06-01")["rule"] not in ("charge_removed", "charge_moved")
+    store.conn.execute("UPDATE findings SET carc='27', signal='DENIED_COVERAGE_DATES'")
+    store.conn.commit()
+    assert st(store, "2026-06-01")["rule"] in ("charge_removed", "charge_moved")
+
+
+# =========================================================================================== a staff write-off (K1)
+def staff_world(s, ledger, tmp_path, *, wo_posted=D(2026, 9, 1), amount=150, reason="CO-97", extra=()):
+    """The payer's $0 answer on Mar 28 (835), EMA's posting of it on Mar 31, then a person's write-off of the whole line."""
+    denial(s)
+    rows = [charge(F.link_no(1), amount=150), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 31)),
+            adj(F.link_no(1), reason, amount, posted=wo_posted, status="Resolved/Other"), *extra, later(posted=D(2026, 10, 1))]
+    load(s, ledger, tmp_path, rows)
+
+
+def test_k1_a_write_off_a_person_posted_after_the_answer_leaves_the_billers_list(store, ledger, tmp_path):
+    """23da8354, 5a06fe54, c282045b: a person wrote the denied line off in EMA months after the payer's answer, on a day
+    no remittance was posted on it, and the line closed: that person's decision. Accepted (the owner's list of staff
+    write-offs, still counted), with the write-off, the answer and EMA's reconciled line as proof."""
+    staff_world(store, ledger, tmp_path)
+    x = st(store, "2026-10-05")
+    assert (x["work_state"], x["rule"]) == ("accepted", "staff_writeoff"), x["state_basis"]
+    kinds = [r["kind"] for r in x["evidence"]]
+    assert "write_off" in kinds and "answer" in kinds and "reconcile" in kinds
+    wo = next(r for r in x["evidence"] if r["kind"] == "write_off")
+    assert wo["date"] == "2026-09-01" and "$150.00" in wo["text"]
+    rec = next(r for r in x["evidence"] if r["kind"] == "reconcile")
+    assert "charge $150.00" in rec["text"] and "open $0.00" in rec["text"]
+
+
+def test_k1_the_owners_pursue_and_the_owners_switch_bring_it_back(store, ledger, tmp_path):
+    """A person's To do after the write-off (the owner's Pursue) wins over the rule; the owner's switch staff_writeoffs
+    off keeps every staff write-off on the billers' list. Both kept the way the owner's other switches are."""
+    staff_world(store, ledger, tmp_path)
+    actions.apply_status(store.conn, "F1", "open", actor="Owner", at="2026-10-02T15:00:00+00:00")
+    store.conn.commit()
+    assert st(store, "2026-10-05")["rule"] != "staff_writeoff"
+    store.conn.execute("DELETE FROM finding_events")
+    store.conn.commit()
+    assert actions.apply(store.conn, {"kind": "owner_switch", "name": "staff_writeoffs", "on": False, "actor": "Owner",
+                                      "at": "2026-10-03T10:00:00+00:00"})
+    store.conn.commit()
+    rec = settled.switch_record(store.conn, "staff_writeoffs")
+    assert (rec["on"], rec["by"], rec["default"], len(rec["history"])) == (False, "Owner", False, 1)
+    assert st(store, "2026-10-05")["rule"] != "staff_writeoff"
+    # an older entry read after the newer one changes only the history
+    actions.apply(store.conn, {"kind": "owner_switch", "name": "staff_writeoffs", "on": True, "actor": "Owner",
+                               "at": "2026-10-01T10:00:00+00:00"})
+    assert settled.switch_record(store.conn, "staff_writeoffs")["on"] is False
+    assert actions.apply(store.conn, {"kind": "owner_switch", "name": "no_such_switch", "on": True})
+
+
+def test_k1_a_write_off_at_posting_a_small_balance_or_one_older_than_the_work_is_no_staff_decision(store, ledger, tmp_path):
+    """EMA's posting rule (the write-off on the day the payer's answer was posted) and a small-balance clean-up are nobody's
+    decision; a write-off followed by a resend is reopened by that work."""
+    staff_world(store, ledger, tmp_path, wo_posted=D(2026, 3, 31))
+    assert st(store, "2026-10-05")["rule"] != "staff_writeoff"
+
+
+def test_k1_a_small_balance_write_off_is_no_staff_decision(store, ledger, tmp_path):
+    staff_world(store, ledger, tmp_path, amount=3)
+    assert st(store, "2026-10-05")["rule"] != "staff_writeoff"
+
+
+def test_k1_work_after_the_write_off_reopens_it(store, ledger, tmp_path):
+    staff_world(store, ledger, tmp_path)
+    send_837(store, day="2026-09-20", payer="BLUE CROSS TEST", payer_id="BCBS1", freq="7")
+    assert st(store, "2026-10-05")["rule"] != "staff_writeoff"
+
+
+def test_k1_a_bulk_posting_of_one_reason_on_many_patients_is_no_decision(store, ledger, tmp_path):
+    """The review found days with one reason posted on 13 to 39 patients' lines (one the same $29.19 on 39): a bulk
+    posting, nobody's decision on the item."""
+    bulk = []
+    for i in range(1, settled.BATCH_PATIENTS + 1):
+        lk = F.link_no(10 + i)
+        bulk += [charge(lk, amount=150, patient=i % 4, svc=D(2026, 3, 2) + dt.timedelta(days=i), dob=D(1950, 1, i + 1)),
+                 adj(lk, "CO-97", 150, patient=i % 4, svc=D(2026, 3, 2) + dt.timedelta(days=i), dob=D(1950, 1, i + 1),
+                     posted=D(2026, 9, 1))]
+    staff_world(store, ledger, tmp_path, extra=bulk)
+    assert ("2026-09-01", "CO", "97") in settled.batch_days(store.conn)
+    assert st(store, "2026-10-05")["rule"] != "staff_writeoff"
+
+
+def test_k1_the_owners_figure_counts_staff_write_offs_by_payer_and_reason(store):
+    """Rule 2: a write-off a person decided is counted every week with what can still be recovered, never as given up
+    without a decision."""
+    item(store, finding_id="F1", shortfall_cents=9009, carc="29", state_rule="staff_writeoff", work_state="accepted", closes_on="2027-03-01")
+    item(store, finding_id="F2", shortfall_cents=5000, carc="97", state_rule="staff_writeoff", work_state="accepted", closes_on="2026-01-01")
+    item(store, finding_id="F3", shortfall_cents=7000, carc="97", state_rule="open", work_state="work_now", closes_on="2027-03-01")
+    fig = settled.staff_figure(store.conn, "2026-10-05")
+    assert (fig["items"], fig["recoverable_cents"], fig["lost_cents"]) == (2, 9009, 5000)
+    assert {r["reason"] for r in fig["rows"]} == {"29", "97"}
+    from remitwatch import selfcheck
+    week = selfcheck.given_up(store.conn, today="2026-10-05")
+    assert week["by_staff"]["recoverable_cents"] == 9009 and week["weeks"][-1]["staff_items"] == 2
+
+
+# ================================================================================================ the patient's side
+def first_payer_share(s, *, paid_by_patient=0.0, second_kind="supplement", ledger=None, tmp_path=None):
+    """Medicare allowed 99214 at $127.80, all of it the patient's deductible (PR-1); the supplement then denied it CO-96."""
+    remit(s, trace=F.check_no(1), paid_on="2026-03-20", payer=MEDICARE, claims=[
+        {"pcn": F.claim_id(1), "cfi": "MB", "received": "2026-03-05",
+         "lines": [ln("99214", 200, 0, [("PR", "1", 127.80), ("CO", "45", 72.20)], allowed=127.80)]}])
+    tk = remit(s, trace=F.check_no(2), paid_on="2026-04-02", payer="BLUE CROSS TEST", claims=[
+        {"pcn": F.claim_id(1), "status": "2", "cfi": "12", "received": "2026-03-22", "lines": [ln("99214", 200, 0, [("CO", "96", 200)])]}])
+    item(s, signal="DENIED_NONCOVERED", carc="96", procedure_code="99214", billed_code="99214", charge_cents=20000,
+         payment_date="2026-04-02", payer_kind=second_kind, line_key=line_key(s, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    rows = [charge(F.link_no(1), cpt="99214", amount=200), adj(F.link_no(1), "CO-45", 72.20, cpt="99214", contractual=True,
+                                                               posted=D(2026, 3, 25), payer=P["medicare"])]
+    if paid_by_patient:
+        rows.append(patient_pay(paid_by_patient, cpt="99214", posted=D(2026, 5, 1)))
+    load(s, ledger, tmp_path, rows + [later(posted=D(2026, 6, 1))])
+
+
+def test_d2_a_second_payers_denial_of_the_share_the_patient_paid_is_done(store, ledger, tmp_path):
+    """c5ee1ea9 and six more: the patient paid the deductible Medicare put on them; the supplement's CO-96 asks nothing."""
+    first_payer_share(store, paid_by_patient=127.80, ledger=ledger, tmp_path=tmp_path)
+    x = st(store, "2026-06-05")
+    assert (x["work_state"], x["rule"]) == ("done", "paid_by_patient_after_first_payer"), x["state_basis"]
+    assert any(r["source"] == "835" for r in x["evidence"]) and any(r["kind"] == "reconcile" for r in x["evidence"])
+
+
+def test_d2_unpaid_it_is_the_patients_bill_and_a_medicaid_member_owes_nothing(store, ledger, tmp_path):
+    """Not yet paid: rule 8's words, bill the patient the share. A Medicaid plan as second payer: its member is never billed,
+    so the denial stays the plan's to work (811dc78e, judged right, stays listed)."""
+    first_payer_share(store, ledger=ledger, tmp_path=tmp_path)
+    x = st(store, "2026-06-05")
+    assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial") and "bill the patient $127.80" in x["state_basis"]
+    store.conn.execute("UPDATE findings SET payer_kind='medicaid'")
+    store.conn.commit()
+    y = st(store, "2026-06-05")
+    assert y["work_state"] == "work_now" and y["rule"] != "bill_patient_denial", y["state_basis"]
+
+
+def test_d1_k11_the_payers_own_processing_to_the_deductible_settles_its_copies(store):
+    """c407234d and five more: the payer allowed the line and put it all on the deductible; its later answers to copies
+    (OA-18, CO-151) ask nothing. A line the processing denied is never settled by its neighbour's share (K13's check)."""
+    remit(store, trace=F.check_no(1), paid_on="2026-03-20", claims=[{"pcn": F.claim_id(1), "received": "2026-03-05", "lines": [
+        ln("99203", 180, 0, [("PR", "1", 87.25), ("CO", "45", 92.75)], allowed=87.25),
+        ln("17003", 40, 0, [("CO", "97", 40)])]}])
+    tk = remit(store, trace=F.check_no(2), paid_on="2026-04-20", claims=[{"pcn": F.claim_id(1), "received": "2026-04-10", "lines": [
+        ln("99203", 180, 0, [("OA", "18", 180)], rmk=("N702",)), ln("17003", 40, 0, [("OA", "18", 40)])]}])
+    item(store, signal="DENIED_DUPLICATE_UNPAID", carc="18", procedure_code="99203", billed_code="99203", charge_cents=18000,
+         payment_date="2026-04-20", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    item(store, finding_id="F2", signal="DENIED_DUPLICATE_UNPAID", carc="18", procedure_code="17003", billed_code="17003", charge_cents=4000,
+         payment_date="2026-04-20", line_key=line_key(store, tk, i=0) + "-x", claim_key=f"{tk}-0", transaction_key=tk)
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", "applied_to_patient_share"), x["state_basis"]
+    assert "deductible" in x["state_basis"]
+    assert st(store, "2026-06-01", "F2")["rule"] != "applied_to_patient_share"
+
+
+def test_e_c05_a_service_the_patient_paid_in_full_is_settled_by_the_patient(store, ledger, tmp_path):
+    """0d9c062c: the payer denied 96904 CO-96 N640 and the patient paid the whole charge; the line closed at $0. Done,
+    settled by the patient, EMA's line as proof. The owner's switch patient_paid_settles off keeps the old 'appeal it, or
+    refund the patient'."""
+    denial(store, code="96904", reason=("CO", "96"), amount=56, signal="DENIED_NONCOVERED", cat="denial", rarc="N640")
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="96904", amount=56),
+                                   pay(F.link_no(1), F.check_no(1), 0, cpt="96904", posted=D(2026, 3, 31)),
+                                   patient_pay(56, cpt="96904", posted=D(2026, 4, 20)), later()])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", "settled_by_patient"), x["state_basis"]
+    assert any(r["kind"] == "reconcile" for r in x["evidence"])
+    actions.apply(store.conn, {"kind": "owner_switch", "name": "patient_paid_settles", "on": False, "actor": "Owner"})
+    store.conn.commit()
+    assert st(store, "2026-06-01")["rule"] == "patient_paid_co"
+
+
+def test_c05_no_answer_and_the_patient_paid_the_visit_is_done(store, ledger, tmp_path):
+    """109649ec: no payer answer on file, and the patient paid the whole charge: never 'appeal it, or refund the patient'."""
+    item(store, signal="NO_ANSWER", category="denial", carc=None, line_key=None, claim_key=None, transaction_key=None, payment_date=None,
+         procedure_code="99213", billed_code="99213", charge_cents=15000, evidence={"sent": "2026-03-04", "answer_due": "2026-04-03",
+                                                                                     "lines": [["99213", S]], "ema_link": F.link_no(1)})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), amount=150), patient_pay(150, posted=D(2026, 3, 10)), later()])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", "settled_by_patient"), x["state_basis"]
+
+
+def test_s2_the_whole_patient_share_taken_off_the_patients_balance_is_a_persons_decision(store, ledger, tmp_path):
+    """0174e1e4: a patient-group denial whose whole amount a person took off the patient's balance in EMA (no patient
+    payment, the line closed): done, on the owner's report. Control (6832cdf6, judged right): a balance still open and
+    nothing taken off stays 'bill the patient'."""
+    denial(store, code="17312", reason=("PR", "204"), amount=370, signal="DENIED_PLAN_EXCLUSION", cat="denial",
+           carc_group="PR", evidence={"carc_group": "PR"})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="17312", amount=370), pay(F.link_no(1), F.check_no(1), 0, cpt="17312"),
+                                   F.production_row(link=F.link_no(1), cpt="17312", pat_adj=370, posted=D(2026, 4, 20)), later()])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", "patient_share_written_off"), x["state_basis"]
+
+
+def test_s2_control_an_open_patient_share_is_billed(store, ledger, tmp_path):
+    denial(store, code="17312", reason=("PR", "204"), amount=370, signal="DENIED_PLAN_EXCLUSION", cat="denial",
+           carc_group="PR", evidence={"carc_group": "PR"})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="17312", amount=370), pay(F.link_no(1), F.check_no(1), 0, cpt="17312"), later()])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial"), x["state_basis"]
+
+
+def test_j_a_coverage_denial_while_emas_primary_is_another_payer_is_rebilled_never_billed_to_the_patient(store, ledger, tmp_path):
+    """a07b09c3, 4c769e87 (judged right, its step changed): a plan said coverage had ended (PR-27) but EMA holds another
+    company's plan as the claim's primary: send the claim to that plan; never 'bill the patient'. Control: no other payer
+    on file keeps rule 8's 'bill the patient' (1a6034d8)."""
+    denial(store, code="99214", reason=("PR", "27"), amount=180, signal="DENIED_COVERAGE_DATES", cat="denial",
+           carc_group="PR", evidence={"carc_group": "PR"})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99214", amount=180, primary=P["medicare"], payer=P["medicare"]), later()])
+    x = st(store, "2026-06-01")
+    if x["rule"] == "rebill_covering_payer":
+        assert x["route"] == "cob" and "bill the patient" not in x["state_basis"].replace("do not bill the patient", "")
+    else:
+        # the fixture names EMA's payer group as the first payer's: rebuild the line's group as another company's
+        store.conn.execute("UPDATE ema_lines SET payer_group='Medicare KY (CGS J15)'")
+        store.conn.commit()
+        x = st(store, "2026-06-01")
+        assert (x["work_state"], x["rule"], x["route"]) == ("work_now", "rebill_covering_payer", "cob"), x["state_basis"]
+    store.conn.execute("UPDATE ema_lines SET payer_group='Anthem / BCBS'")
+    store.conn.commit()
+    assert st(store, "2026-06-01")["rule"] == "bill_patient_denial"
+
+
+# ==================================================================================================== P and K10
+def test_p_work_with_no_answer_expires_once_every_window_closed_and_nothing_is_pending(store):
+    """2bc40af8, a8e8d2de: a corrected claim went out, no answer came, and every window of the denial closed: lost to the
+    deadline (expired), never a follow-up years on."""
+    denial(store, reason=("CO", "16"), signal="DENIED_MISSING_INFO", cat="denial", appeal_deadline="2026-09-24")
+    send_837(store, day="2026-04-20", payer="BLUE CROSS TEST", payer_id="BCBS1", freq="7")
+    inside = st(store, "2026-06-30")
+    assert listed(inside, "2026-06-30") and inside["rule"] in ("follow_up_due", "work_waiting")
+    x = st(store, "2028-06-01")
+    assert (x["work_state"], x["rule"]) == ("expired", "work_unanswered_expired"), x["state_basis"]
+    assert x["evidence"] and x["evidence"][0]["source"] == "837"
+
+
+def test_k10_the_payers_re_decision_on_the_practices_request_is_answered_work(store):
+    """39fb8a3c, 7be5dd8a: the payer reversed its first answer and answered again, the request received after that answer
+    and after every claim the practice sent: the practice asked, the payer upheld it. Never 'nobody has worked it'; worked
+    as the answer to that request while its window is open, expired after (46d6ea96, judged right, stays listed)."""
+    remit(store, trace=F.check_no(1), paid_on="2026-06-10", claims=[{"pcn": F.claim_id(1), "pccn": "PCN2", "received": "2026-06-01",
+                                                                    "lines": [ln("99214", 150, 0, [("CO", "97", 150)], rmk=("M144",))]}])
+    tk = remit(store, trace=F.check_no(2), paid_on="2026-07-23", claims=[
+        {"pcn": F.claim_id(1), "pccn": "PCN2", "status": "22", "received": "2026-06-01", "lines": [ln("99214", -150, 0, [("CO", "97", -150)])]},
+        {"pcn": F.claim_id(1), "pccn": "PCN1", "received": "2026-07-03", "lines": [ln("99214", 150, 0, [("CO", "97", 150)], rmk=("M144",))]}])
+    item(store, signal="EM_BUNDLED_MOD25", category="bundling", carc="97", procedure_code="99214", billed_code="99214", charge_cents=15000,
+         payment_date="2026-07-23", line_key=line_key(store, tk, i=1), claim_key=f"{tk}-1", transaction_key=tk, appeal_deadline="2027-01-19")
+    send_837(store, day="2026-06-01", payer="BLUE CROSS TEST", payer_id="BCBS1", code="99214")
+    x = st(store, "2026-08-01")
+    assert not x["state_basis"].startswith("Not paid and nobody has worked it"), x["state_basis"]
+    assert any(e["kind"] == "reprocess" and e["date"] == "2026-07-03" for e in states._evidence(states.facts_of(
+        store.conn, [dict(store.conn.execute("SELECT * FROM findings").fetchone())], today="2026-08-01")["F1"])
+        + settled.redecision_rows(states.facts_of(store.conn, [dict(store.conn.execute("SELECT * FROM findings").fetchone())],
+                                                  today="2026-08-01")["F1"]))
+    assert x["work_state"] == "work_now" and x["rule"] == "work_answered", x["state_basis"]
+    late = st(store, "2029-01-01")
+    assert late["work_state"] == "expired", late["state_basis"]
+
+
+def test_k10_the_payers_own_review_of_a_line_it_paid_is_nobodys_request(store):
+    """A first answer that paid, reversed by the payer's own review: no request of the practice's (the K6 cases)."""
+    remit(store, trace=F.check_no(1), paid_on="2026-06-10", claims=[{"pcn": F.claim_id(1), "received": "2026-06-01",
+                                                                    "lines": [ln("99214", 150, 90, [("CO", "45", 60)])]}])
+    tk = remit(store, trace=F.check_no(2), paid_on="2026-09-23", claims=[
+        {"pcn": F.claim_id(1), "status": "22", "received": "2026-06-01", "lines": [ln("99214", -150, -90, [("CO", "45", -60)])]},
+        {"pcn": F.claim_id(1), "received": "2026-09-03", "lines": [ln("99214", 150, 0, [("CO", "50", 150)])]}])
+    item(store, signal="DENIED_MEDICAL_NECESSITY", carc="50", procedure_code="99214", billed_code="99214", charge_cents=15000,
+         payment_date="2026-09-23", line_key=line_key(store, tk, i=1), claim_key=f"{tk}-1", transaction_key=tk)
+    fx = states.facts_of(store.conn, [dict(store.conn.execute("SELECT * FROM findings").fetchone())], today="2026-10-01")["F1"]
+    assert settled.redecision_rows(fx) == []
+
+
+# ============================================================================================== K4, C06, C11, C20
+def test_k4_a_duplicate_rejection_of_a_resend_is_no_answer(store):
+    """60ef9a93: every answer after the practice's resends was OA-18 (a duplicate of a claim on file): the claim's own
+    answer is still to come, so the resend waits on it; never 'work its answer' on a duplicate rejection."""
+    denial(store, reason=("PI", "B10"), appeal_deadline="2027-03-28")
+    send_837(store, day="2026-04-25", payer="BLUE CROSS TEST", payer_id="BCBS1")
+    remit(store, trace=F.check_no(2), paid_on="2026-05-10", claims=[{"pcn": F.claim_id(1), "received": "2026-04-27",
+                                                                    "lines": [ln("99213", 150, 0, [("OA", "18", 150)], rmk=("N702",))]}])
+    x = st(store, "2026-05-20")
+    assert x["rule"] != "work_answered" and x["work_state"] == "waiting", (x["rule"], x["state_basis"])
+
+
+def test_c06_the_second_payers_bill_under_the_bills_next_claim_id_is_work_on_it(store):
+    """6ea55693, 01ec9999: the second payer was billed under the bill's next claim id on the first payer's own payment
+    day: no 'never billed'; the item waits for that payer's answer."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "received": "2026-03-05",
+                                                                         "lines": [ln("99213", 150, 50, [("PR", "3", 50), ("CO", "45", 50)])]}])
+    item(store, signal="SECONDARY_NOT_BILLED", category="denial", carc=None, shortfall_cents=5000, payment_date="2026-03-28",
+         line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, evidence={"second_payer": "SECOND PAYER CO"})
+    before = st(store, "2026-04-02")
+    send_837(store, day="2026-03-28", payer="SECOND PAYER CO", payer_id="SPC1", sub=2)
+    x = st(store, "2026-04-02")
+    assert before["rule"] != "work_waiting" and (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), x["state_basis"]
+    assert "second payer" in x["state_basis"]
+
+
+def test_c20_a_note_written_after_the_denial_holds_the_item_a_month(store, ledger, tmp_path):
+    """15601cd0: a billing note RemitWatch cannot read, dated after the denial: a person is working it; it waits 30 days
+    from the note's date with 'read the note first', then comes back. A note already on the first A/R with no date of its
+    own may be older than the denial: read first at once, as before (judged right: 716b306f, 8315b939)."""
+    from tests.test_guard_a import ar_line
+    denial(store)
+    ar_line(store, ledger, tmp_path, note="see attached", aging=D(2026, 4, 28))
+    store.conn.execute("UPDATE ema_ar SET note_kind=NULL, note_date=NULL")
+    store.conn.commit()
+    assert st(store, "2026-05-01")["rule"] == "note_unread"
+    store.conn.execute("UPDATE ema_ar SET note_date='2026-04-20'")
+    store.conn.commit()
+    x = st(store, "2026-05-01")
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "note_waiting", "2026-05-20"), x["state_basis"]
+    assert "read the note first" in x["state_basis"]
+    assert st(store, "2026-05-25")["rule"] == "note_unread"
+
+
+def test_p_the_archives_reversal_with_no_new_answer_expires_past_every_window(store):
+    """44ecb1ed: the payer reversed its answer and never answered again, and every window has closed: expired, never
+    'ask the payer where it stands' 650 days on."""
+    tk = denied(store, code="G6001", reason=("CO", "272"))
+    item(store, signal="DENIED_MEDICAL_NECESSITY", carc="272", procedure_code="G6001", billed_code="G6001", line_key=line_key(store, tk),
+         claim_key=f"{tk}-0", transaction_key=tk, appeal_deadline="2026-09-24",
+         evidence={"archive_rule": {"state_hint": "waiting", "strength": "proven", "reclass": "reversed_no_answer",
+                                    "proof": [{"date": "2026-04-30", "text": "reversed"}], "hint": "Reversed by the payer, no new answer yet"}})
+    assert st(store, "2026-05-20")["work_state"] == "waiting"
+    x = st(store, "2028-06-01")
+    assert x["work_state"] == "expired", x["state_basis"]
+
+
+def test_k11_s1_a_whole_claim_the_payer_put_on_the_patient_is_read_from_the_remittance(store):
+    """352ed435, aa1195b5: the claim-level item carries no reason group of its own (the detection run keeps none); its
+    claim's every line is group PR (PR-242, not a deductible): the patient's side, rule 8, never a payer's denial."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "received": "2026-03-05", "lines": [
+        ln("99203", 180, 0, [("PR", "242", 180)], rmk=("N130",)), ln("17000", 90, 0, [("PR", "242", 90)])]}])
+    item(store, signal="CLAIM_DENIED_UNPAID", carc="242", procedure_code=None, billed_code=None, charge_cents=27000, line_key=None,
+         claim_key=f"{tk}-0", transaction_key=tk, evidence={"codes": ["99203", "17000"], "unpaid": [["99203", S], ["17000", S]]})
+    x = st(store, "2026-05-01")
+    assert x["rule"] in states.PATIENT_SIDE_RULES, (x["rule"], x["state_basis"])
+    assert "PR-242" in x["state_basis"]
+    # a line of the claim the payer put on the practice: not the patient's side
+    store.conn.execute("UPDATE adjustments SET group_code='CO' WHERE reason_code='242' AND amount_cents=9000")
+    store.conn.commit()
+    assert st(store, "2026-05-01")["rule"] not in states.PATIENT_SIDE_RULES
+
+
+# ================================================================================ the owner's switches, both hosts
+from tests.test_skin_subs import XHR, site, site_world  # noqa: E402,F401  (site: the server and the serverless site)
+
+
+def test_the_owners_switches_are_shown_and_only_the_owner_turns_them_on_both_hosts(site, monkeypatch):
+    """The Write-off policy page carries the owner's switches (on by default) and the staff write-offs; only the owner
+    turns a switch, kept with who and when; on the serverless site the change goes through the journal like the skin
+    substitute policy's switch and the next run applies it."""
+    import json as _json
+    import os
+    pol = site.c.get("/api/ema/policy").json()
+    sws = {w["name"]: w for w in pol["switches"]}
+    assert set(sws) == set(settled.SWITCHES) and all(w["on"] and w["default"] for w in sws.values())
+    assert {"items", "recoverable_cents", "rows"} <= set(pol["staff"])
+    monkeypatch.setattr(site.api, "OWNER_PASSWORD", "owner-pass-for-tests-2026")
+    owner = dict(XHR, **{"X-Owner-Password": "owner-pass-for-tests-2026"})
+    assert site.c.post("/api/ema/policy/switch", json={"switch": "staff_writeoffs", "on": False}, headers=XHR).status_code == 403
+    assert site.c.post("/api/ema/policy/switch", json={"switch": "nope", "on": False}, headers=owner).status_code == 400
+    assert site.c.post("/api/ema/policy/switch", json={"switch": "staff_writeoffs", "on": "no"}, headers=owner).status_code == 400
+    r = site.c.post("/api/ema/policy/switch", json={"switch": "staff_writeoffs", "on": False, "name": "Owner Test"}, headers=owner)
+    assert r.status_code == 200, r.text
+    assert r.json()["on"] is False and r.json()["applies"] == "next run" and "Owner Test" in r.json()["by"]
+    if site.mode == "serverless":
+        st_dir = os.path.join(str(site.tmp), "state", "actions")
+        kinds = [_json.load(open(os.path.join(st_dir, n))).get("kind") for n in os.listdir(st_dir)]
+        assert "owner_switch" in kinds
+    else:
+        w = {w["name"]: w for w in site.c.get("/api/ema/policy").json()["switches"]}["staff_writeoffs"]
+        assert w["on"] is False and "Owner Test" in w["by"] and w["pending"] is True

@@ -533,6 +533,11 @@ def apply(conn: sqlite3.Connection, action: dict) -> bool:
         return True
     if kind == "skin_policy":
         return apply_skin_policy(conn, action)
+    if kind == "owner_switch":
+        # one of the owner's named switches (remitwatch.settled.SWITCHES): who and when kept with every change, the newest
+        # by its own time decides
+        from .settled import record_switch
+        return record_switch(conn, action)
     if kind == "trizetto_hold":
         # the /setup test on a serverless host: a sign-in that worked ends the hold, a refusal starts one (remitwatch.trizetto)
         from . import trizetto
