@@ -897,10 +897,12 @@ def test_a_payment_that_closes_a_waiting_report_ends_it_and_nothing_puts_the_pai
         conn.close()
 
 
-def test_put_back_pressed_before_the_run_closed_the_item_as_paid_is_kept_out(kind, world, tmp_path):
+@pytest.mark.parametrize("same_second", [False, True], ids=["later", "same_second"])
+def test_put_back_pressed_before_the_run_closed_the_item_as_paid_is_kept_out(kind, world, tmp_path, same_second):
     """On Vercel a Put it back on the list pressed on a page drawn before the run closed the report's Sent as Paid is
     folded in after that run: the run's Paid and the payer's money stand, the press is a line in the item's history (as a
-    status pressed on a page drawn before the run's change is: actions.NOT_APPLIED), and nothing is recorded as undone."""
+    status pressed on a page drawn before the run's change is: actions.NOT_APPLIED), and nothing is recorded as undone.
+    The run's Paid can fall in the very second of the report (its moment is the run's start): it is still the run's."""
     store = store_of(kind, world, tmp_path)
     try:
         c = store.conn
@@ -914,15 +916,22 @@ def test_put_back_pressed_before_the_run_closed_the_item_as_paid_is_kept_out(kin
         Detector(store, run_id="m6", today="2026-06-05").run()
         c.row_factory = None
         assert (_row(c, wait)["status"], _row(c, wait)["recovered_cents"]) == ("resolved", 8000)
+        if same_second:
+            c.execute("UPDATE item_reports SET reported_at=(SELECT status_changed_at FROM findings WHERE finding_id=?) WHERE report_id='w1'", (wait,))
+            c.commit()
+        assert mistakes.in_force(c, [wait]) == {}                   # the run's Paid ended it: nothing to put back
+        assert c.execute(f"SELECT COUNT(*) FROM findings WHERE {mistakes.reported_sql()}").fetchone()[0] == 0
         assert actions.apply(c, {"kind": "report_undo", "finding_id": wait, "report_id": "w1", "actor": OTHER,
                                  "at": "2026-06-05T18:00:00+00:00", "entry": "u1"})
         c.commit()
         c.row_factory = None
         w = _row(c, wait)
         assert (w["status"], w["recovered_cents"], w["work_state"], w["state_rule"]) == ("resolved", 8000, "done", "auto_closed")
-        assert mistakes.in_force(c, [wait]) == {}                   # the run's Paid ended it: nothing to put back
         last = c.execute("SELECT kind, actor, note FROM finding_events WHERE finding_id=? ORDER BY id DESC LIMIT 1", (wait,)).fetchone()
-        assert last[0] == actions.NOT_APPLIED and last[1] == OTHER and "before the run closed it as Paid: not applied" in last[2]
+        assert last[0] == actions.NOT_APPLIED and last[1] == OTHER
+        assert last[2] == 'Put back on the list (the report "Already worked, waiting on the payer") pressed on a page drawn before the run ' \
+                          'closed it as Paid: not applied.'
+
         assert c.execute("SELECT undone_at, undone_by FROM item_reports WHERE report_id='w1'").fetchone() == (None, None)
         assert not c.execute("SELECT 1 FROM item_decisions WHERE finding_id=? AND kind='report_undone'", (wait,)).fetchone()
         # read again (the same journal entry): nothing more
@@ -934,14 +943,6 @@ def test_put_back_pressed_before_the_run_closed_the_item_as_paid_is_kept_out(kin
         c.row_factory = None
         w = _row(c, wait)
         assert (w["status"], w["recovered_cents"], w["state_rule"]) == ("resolved", 8000, "auto_closed")
-        # the run's Paid in the very second of the report (its moment is the run's start): still the run's, never the report's
-        c.execute("UPDATE item_reports SET reported_at=(SELECT status_changed_at FROM findings WHERE finding_id=?) WHERE report_id='w1'", (wait,))
-        c.commit()
-        assert mistakes.in_force(c, [wait]) == {}
-        assert c.execute(f"SELECT COUNT(*) FROM findings WHERE {mistakes.reported_sql()}").fetchone()[0] == 0
-        Detector(store, run_id="m10", today="2026-06-07").run()
-        c.row_factory = None
-        assert (_row(c, wait)["status"], _row(c, wait)["state_rule"]) == ("resolved", "auto_closed")
     finally:
         store.close()
 
