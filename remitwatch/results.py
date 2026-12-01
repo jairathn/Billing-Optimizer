@@ -3809,11 +3809,12 @@ def owner_rule_figure(conn: sqlite3.Connection, today: Any = None) -> dict:
     """What the owner's rule for a code from every payer lets go (the owner's decision of 1 Dec 2026: 77600 is never pursued,
     from any payer): the items it let go (actions.owner_rule_ids), their dollars short, the part still inside a window
     (states' last day, as Work dates it), by payer group and by code; and the parts the analysis leaves out of the amounts
-    of items still listed for their other lines (evidence 'not_pursued', remitwatch.detect; an item with no amount of its
-    own, a reason EMA posts as contractual, has no part). One figure on its own line, 'Not pursued by the owner's rule: N
-    items, $X' (words): Today, Results' scoreboard and the weekly summary show it. An owner-approved policy: never in given
-    up without a decision, lost to deadlines or at risk."""
-    from .actions import owner_rule_ids
+    of items kept for their other codes (evidence 'not_pursued', remitwatch.detect: a claim's 77600 among its other lines,
+    whatever has become of the claim since; an item with no amount of its own, a reason EMA posts as contractual, has no
+    part). One figure on its own line, 'Not pursued by the owner's rule: N items, $X' (words): Today, Results' scoreboard
+    and the weekly summary show it. An owner-approved policy: never in given up without a decision, lost to deadlines or
+    at risk. Nothing is read where no such rule was ever made (actions.owner_rule_ever: Today asks on every visit)."""
+    from .actions import owner_rule_ever, owner_rule_ids
     from .archive_rules import code_rule_ok, read_hide_rules, rule_codes
     t = _today(today)
     out: dict = {"n": 0, "cents": 0, "recoverable_n": 0, "recoverable_cents": 0, "parts_n": 0, "parts_cents": 0, "codes": [],
@@ -3850,8 +3851,8 @@ def owner_rule_figure(conn: sqlite3.Connection, today: Any = None) -> dict:
             by_code[mine]["cents"] += cents
         out["by_payer"] = [dict(v, payer_group=k) for k, v in sorted(payers.items(), key=lambda kv: (-kv[1]["cents"], kv[0]))]
         out["by_code"] = [dict(v, code=k) for k, v in sorted(by_code.items(), key=lambda kv: (-kv[1]["cents"], kv[0]))]
-    if "evidence" in fc:
-        # the parts of claims still on the lists the analysis left out (a claim's 77600 among its other lines)
+    if "evidence" in fc and owner_rule_ever(conn):
+        # the parts the analysis left out of items kept for their other codes (a claim's 77600 among its other lines)
         for (ev,) in conn.execute("""SELECT evidence FROM findings WHERE COALESCE(stale, 0) = 0 AND shortfall_cents IS NOT NULL
                                      AND evidence LIKE '%"not_pursued"%'"""):
             np = _json(ev).get("not_pursued")
@@ -3860,7 +3861,7 @@ def owner_rule_figure(conn: sqlite3.Connection, today: Any = None) -> dict:
                 out["parts_cents"] += int(np.get("cents") or 0)
     words = f"{OWNER_RULE_WORDS}: {_items(out['n'])}, {usd(out['cents'])}"
     if out["parts_n"]:
-        words += f", and {usd(out['parts_cents'])} left out of {_items(out['parts_n'])} still listed for their other lines"
+        words += f", and {usd(out['parts_cents'])} left out of {_items(out['parts_n'])} kept for their other codes"
     out["words"] = words + (f" (code {', '.join(codes)} from every payer)." if codes else ".")
     return out
 

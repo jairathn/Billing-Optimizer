@@ -207,6 +207,9 @@ def test_a_claim_no_payer_answered_with_77600_and_17311_is_chased_for_17311_alon
     ema(store.conn, "CB0000Z01C017", cpt=CODE, charges_cents=40000)
     ema(store.conn, "CB0000Z01C017", cpt="17311", charges_cents=90000)
     ema(store.conn, "CB0000Z02C017", cpt=CODE, charges_cents=40000)
+    # a 77600 beside a post-operative visit billed at nothing: its money is wholly on the code
+    ema(store.conn, "CB0000Z03C017", cpt=CODE, charges_cents=40000)
+    ema(store.conn, "CB0000Z03C017", cpt="99024", charges_cents=0)
     store.conn.commit()
 
     def chased(run: str) -> dict:
@@ -225,6 +228,162 @@ def test_a_claim_no_payer_answered_with_77600_and_17311_is_chased_for_17311_alon
     assert [ln[0] for ln in ev["lines"]] == ["17311"] and CODE not in z1["title"]
     assert ev["not_pursued"] == {"codes": [CODE], "cents": 15000, "lines": [[CODE, "2026-09-14", 15000]]}
     assert z1["status"] == "open" and z2["status"] == "dismissed" and z2["shortfall_cents"] == 15000
+    # the claim whose other line is nothing lists the code's line alone and is let go by the rule (never left in Work now
+    # with the code's money because a $0 line beside it is not the code)
+    z3 = after["CB0000Z03C017"]
+    assert before["CB0000Z03C017"]["shortfall_cents"] == 15000 and before["CB0000Z03C017"]["status"] == "open"
+    assert z3["status"] == "dismissed" and _ev(z3)["codes"] == [CODE] and "not_pursued" not in _ev(z3), (z3["status"], _ev(z3))
+    assert _events(store.conn, z3["finding_id"])[-1][0] == "hidden"
+    store.close()
+
+
+def test_a_whole_claim_whose_other_line_is_nothing_to_appeal_is_let_go_whole(tmp_path, kind):
+    """A whole claim denied with a 77600 and a G2211 (nothing to appeal on its own, as on a line: run_claim_rules' trivial
+    codes) has its money wholly on 77600: the next analysis lists its 77600 alone and the rule lets it go. Never a claim of
+    the G2211 alone, with no money, left in Work now."""
+    w = World(tmp_path, kind)
+    w.remit([_paid(f"CB{700 + i:07d}C017", CODE, "400.00", "150.00") for i in range(12)], "20260410")
+    pcn = "CB0000760C017"
+    w.remit([clm(pcn, "4", "430.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*16*400.00~", DOS)
+                 + sv("G2211", "30.00", "0.00", 1, "CAS*CO*16*30.00~", DOS), dos=DOS)], "20260420")
+    w.run("r1", today="2026-05-01")
+    item = _by_pcn(w)[f"{pcn}|CLAIM_DENIED_UNPAID"]
+    assert item["status"] == "open" and set(_ev(item)["codes"]) == {CODE, "G2211"}, _ev(item)
+    _add_rule(w.store.conn, "2026-05-02T15:00:00+00:00")
+    w.run("r2", today="2026-05-03")
+    mine = [r for r in w.rows("COALESCE(stale,0)=0") if r["patient_control_number"] == pcn]
+    assert [(r["signal"], r["status"]) for r in mine] == [("CLAIM_DENIED_UNPAID", "dismissed")], \
+        [(r["signal"], r["status"], r["shortfall_cents"], r["title"]) for r in mine]
+    ev = _ev(mine[0])
+    assert ev["codes"] == [CODE] and ev["unpaid"] == [[CODE, "2026-04-01"]] and "not_pursued" not in ev, ev
+    assert mine[0]["shortfall_cents"] == 15000 and mine[0]["work_state"] == "accepted"
+    assert _events(w.store.conn, mine[0]["finding_id"])[-1][0] == "hidden"
+
+
+# ------------------------------------------------------------------- the owner's work: contract questions
+def test_a_clinicians_rate_gap_leaves_77600_out_of_its_codes_and_dollars(tmp_path, kind):
+    """A clinician's discount no rule explains (PROVIDER_RATE_GAP, a contract question for the owner) on a biopsy and on
+    77600: once the rule is made, the next analysis leaves 77600 out of its per-code table, its claims and its dollars, and
+    says what was left out; it stays listed for the biopsies. Show again gives it its 77600s back."""
+    from tests.test_sizes_and_rates import DOC, DOC2, World as RateWorld, clean, medicare_em
+    w = RateWorld(tmp_path, kind)
+    w.remit(medicare_em(1, 25, DOC, "127.80", "1*DOCTOR*ONE") + medicare_em(40, 25, DOC2, "127.80", "1*DOCTOR*TWO"),
+            "20260301", payer="KY MEDICARE", payer_id="15102")
+    w.remit(clean(100, 25, "11102", "150.00", "112.74") + clean(200, 12, "11102", "150.00", "90.99", npi=DOC2, prov="1*DOCTOR*TWO")
+            + clean(300, 25, CODE, "400.00", "150.00") + clean(400, 12, CODE, "400.00", "120.00", npi=DOC2, prov="1*DOCTOR*TWO"),
+            "20260601")
+    w.run()
+    gap = w.one("signal='PROVIDER_RATE_GAP'")
+    both = 12 * (11274 - 9099) + 12 * (15000 - 12000)
+    assert set(gap["ev"]["codes"]) == {"11102", CODE} and gap["shortfall_cents"] == both, (gap["ev"]["codes"], gap["shortfall_cents"])
+    _add_rule(w.store.conn, "2026-06-02T15:00:00+00:00")
+    assert w.one("signal='PROVIDER_RATE_GAP'")["status"] == "open"         # it holds the biopsies' money too
+    w.run()
+    gap = w.one("signal='PROVIDER_RATE_GAP'")
+    assert list(gap["ev"]["codes"]) == ["11102"] and gap["ev"]["lines"] == 12, gap["ev"]["codes"]
+    assert gap["shortfall_cents"] == 12 * (11274 - 9099) and gap["status"] == "open" and gap["work_state"] == "work_now"
+    assert len(gap["ev"]["claims"]) == 12 and len(gap["ev"]["line_keys"]) == 12 and CODE not in gap["title"]
+    np = gap["ev"]["not_pursued"]
+    assert np["codes"] == [CODE] and np["cents"] == 12 * 3000 and len(np["lines"]) == 12, np
+    actions.apply(w.store.conn, dict(RULE, op="remove", at="2026-06-03T15:00:00+00:00"))
+    w.store.conn.commit()
+    w.run()
+    gap = w.one("signal='PROVIDER_RATE_GAP'")
+    assert set(gap["ev"]["codes"]) == {"11102", CODE} and gap["shortfall_cents"] == both and "not_pursued" not in gap["ev"]
+    w.store.close()
+
+
+def test_a_payers_multiple_procedure_question_leaves_the_rules_codes_out_of_its_dollars(tmp_path, kind):
+    """MPPR_POLICY (a payer's routine share for third and later procedures below 50 percent: a contract question) counts
+    each such procedure up to half the payer's usual rate. A code the owner's rule names (here a destruction, 17000: a rule
+    may name any code) is left out of its codes and dollars and said apart; with only such lines it lists them alone, so the
+    rule lets it go."""
+    from remitwatch.detect import Detector
+    store = _store(tmp_path, kind)
+    det = Detector(store, run_id="m1", today="2026-12-01")
+
+    def line(i: int, code: str, allowed: int, grp: str = "Aetna") -> dict:
+        return {"line_key": f"L{i}", "payer_group": grp, "surg_rank": 3, "procedure_code": code, "claim_status_code": "1",
+                "paid_cents": allowed, "allowed_cents": allowed, "service_date": "2026-10-01"}
+    det.lines = [line(1, "11102", 2000), line(2, "11102", 2500), line(3, "17000", 1000), line(4, "11102", 9000),
+                 line(5, "17000", 1500, "Humana")]
+    det.usual_rate = lambda l, code: ({"11102": 10000, "17000": 6000}[code], "the payer's rate", {"n": 20})
+    assert det._mppr_policy_gap("Aetna") == ((5000 - 2000) + (5000 - 2500) + (3000 - 1000), ["11102", "17000"], 3, None)
+    actions.apply(store.conn, dict(RULE, code="17000", at="2026-11-30T15:00:00+00:00"))
+    store.conn.commit()
+    det = Detector(store, run_id="m2", today="2026-12-01")
+    det.lines = [line(1, "11102", 2000), line(2, "11102", 2500), line(3, "17000", 1000), line(4, "11102", 9000),
+                 line(5, "17000", 1500, "Humana")]
+    det.usual_rate = lambda l, code: ({"11102": 10000, "17000": 6000}[code], "the payer's rate", {"n": 20})
+    assert det._mppr_policy_gap("Aetna") == (5500, ["11102"], 2, {"codes": ["17000"], "cents": 2000, "lines": 1})
+    # a payer whose short procedures are all the rule's: listed on them alone (the rule lets it go whole)
+    assert det._mppr_policy_gap("Humana") == (1500, ["17000"], 1, None)
+    assert ar.hide_match(ar.hide_rule("*", code="17000"), {"signal": "MPPR_POLICY", "line_key": None,
+                                                         "evidence": json.dumps({"codes": ["17000"], "lines": 40})})
+    store.close()
+
+
+def test_a_reason_ema_posts_as_contractual_leaves_77600_out_of_its_codes_and_dollars(tmp_path, monkeypatch):
+    """C7 (EMA_DENIAL_AS_CONTRACTUAL: a payer's denial reason EMA posts as contractual, one item per payer, reason and year,
+    a question for the owner's write-off policy) reads EMA's Production report, which only the server reads (the file store
+    here). A reason whose lines hold 77600 among other codes leaves 77600 out of its per-code table and dollars and says
+    what was left out; C7's totals say the 77600 dollars apart, so none drops. A reason wholly on 77600, or whose other
+    lines are out by policy (G2211, 99024: never items), lists 77600 alone, so the rule lets it go."""
+    from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er
+    from tests import ema_fixtures as F
+    from tests.test_ema_checks import BCBS, SALT_HEX, TODAY, adj, charge, denial_world
+    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    ec._LAST_POST.clear()
+    store = Store(str(tmp_path / "store.sqlite"))
+    er.ensure_schema(store.conn)
+    store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
+    store.conn.commit()
+    ledger = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    rows = []
+
+    def posted(link: int, code: str, dollars: int, reason: str, i: int) -> list:
+        return [charge(F.link_no(link), cpt=code, amount=dollars, patient=i % 4),
+                adj(F.link_no(link), reason, dollars, cpt=code, patient=i % 4, contractual=True)]
+    for i in range(10):
+        rows += posted(10 + i, CODE, 400, "CO-97", i) + posted(30 + i, "17311", 900, "CO-97", i)    # 77600 among 17311s
+        rows += posted(50 + i, CODE, 400, "CO-50", i) + posted(70 + i, CODE, 400, "CO-16", i)       # 77600 beside a G2211; alone
+    rows += posted(60, "G2211", 50, "CO-50", 0)
+    denial_world(store, ledger, tmp_path, rows)
+    by = {it["key_parts"][1]: it for it in ec.denial_as_contractual(store.conn, today=TODAY)}
+    assert sorted(by) == ["CO-16", "CO-50", "CO-97"] and by["CO-97"]["evidence"]["codes"] == ["17311", CODE]
+    by = {it["key_parts"][1]: it for it in ec.denial_as_contractual(store.conn, today=TODAY, skip_codes={CODE})}
+    assert sorted(by) == ["CO-16", "CO-50", "CO-97"] and all(it["key_parts"][0] == BCBS for it in by.values())
+    ev = by["CO-97"]["evidence"]
+    assert ev["codes"] == ["17311"] and ev["top_codes"] == [["17311", 900000]] and ev["written_off_cents"] == 900000, ev
+    assert ev["lines"] == 10 and ev["not_pursued"] == {"codes": [CODE], "cents": 400000, "lines": 10}
+    for reason in ("CO-50", "CO-16"):           # wholly the rule's: listed on 77600 alone, nothing left out
+        ev = by[reason]["evidence"]
+        assert ev["codes"] == [CODE] and ev["written_off_cents"] == 400000 and ev["lines"] == 10, (reason, ev)
+        assert "not_pursued" not in ev and ar.hide_match(ar.hide_rule("*", code=CODE), {
+            "signal": "EMA_DENIAL_AS_CONTRACTUAL", "line_key": None, "evidence": json.dumps(ev)}), reason
+    meta = json.loads(store.conn.execute("SELECT value FROM meta WHERE key=?", (ec.C7_KEY,)).fetchone()[0])
+    assert meta["not_pursued_cents"] == 3 * 400000 and meta["cents"] == 900000 + 5000, meta
+    ledger.close()
+    store.close()
+
+
+def test_the_contract_levers_leave_77600_out_of_each_payers_lines_and_dollars(tmp_path, kind):
+    """Bigger wins and Contracts compare each payer's office rates with Medicare's over a year of volume, in dollars (a
+    contract question for the owner): a code the owner's rule names is left out of the lines and the dollars."""
+    from remitwatch import insights
+    store = _store(tmp_path, kind)
+    c = store.conn
+    for code, mode, med in ((CODE, 10000, 15000), ("99214", 9000, 10000)):
+        c.execute("""INSERT INTO payer_rates (payer_group, payer_kind, year, code, tier, mode_cents, n, medicare_cents, pos_class)
+                     VALUES ('Aetna', 'commercial', '2025', ?, 'physician', ?, 50, ?, 'office')""", (code, mode, med))
+        c.execute("""INSERT INTO exposure (month, payer_group, payer_kind, npi, tier, code, pos_class, plan, lines)
+                     VALUES ('2025-06', 'Aetna', 'commercial', '1', 'physician', ?, 'office', '', 300)""", (code,))
+    c.commit()
+    got = insights.contract_levers(c, "2026-06-01")["payers"]
+    assert [(p["lines"], p["gap_cents"]) for p in got] == [(600, 300 * 5000 + 300 * 1000)], got
+    _add_rule(c, "2026-11-30T15:00:00+00:00")
+    got = insights.contract_levers(c, "2026-06-01")["payers"]
+    assert [(p["lines"], p["gap_cents"], p["pct_of_medicare"]) for p in got] == [(300, 300 * 1000, 0.9)], got
     store.close()
 
 
@@ -261,13 +420,30 @@ def test_the_report_checks_claims_and_emas_denials_leave_77600_out(tmp_path, kin
     assert got["evidence"]["not_pursued"]["codes"] == [CODE]
     whole = dict(unsent, evidence={"codes": [CODE], "lines": [[CODE, "2026-09-14", 40000]], "balance_cents": 40000})
     assert det._owner_split_proto(whole) is whole
-    token = dict(unsent, evidence={"codes": ["99024", CODE], "lines": [["99024", "2026-09-14", 1], [CODE, "2026-09-14", 40000]]})
-    assert det._owner_split_proto(token) is token
+    # a claim whose other line is nothing (a token charge) is wholly on the code: it lists the code's lines alone, so the
+    # rule lets it go after the save (kept whole, it would list 99024 too, which the rule never covers: it would stay in
+    # Work now with the code's money)
+    token = dict(unsent, title="Never left EMA: Batched for Printing since 2026-09-15: 77600, 99024",
+                 evidence={"codes": [CODE, "99024"], "lines": [[CODE, "2026-09-14", 40000], ["99024", "2026-09-14", 1]],
+                           "balance_cents": 40001})
+    got = det._owner_split_proto(token)
+    assert got["evidence"]["codes"] == [CODE] and got["evidence"]["lines"] == [[CODE, "2026-09-14", 40000]], got["evidence"]
+    assert "not_pursued" not in got["evidence"] and got["evidence"]["balance_cents"] == 40000
+    assert got["title"].endswith(f"since 2026-09-15: {CODE}") and got["claim"]["charge_cents"] == 40000, got["title"]
+    rule = ar.hide_rule("*", code=CODE)
+    assert ar.hide_match(rule, {"signal": "NOT_SENT", "line_key": None, "evidence": json.dumps(got["evidence"])})
+    assert not ar.hide_match(rule, {"signal": "NOT_SENT", "line_key": None, "evidence": json.dumps(token["evidence"])})
     # the generic split: a dict of services or a list, the lines of the owner's codes out with their own amounts
     kept, left = det._owner_split({(CODE, "2026-09-14"): [1, 15000], ("17311", "2026-09-14"): [1, 50000]}, lambda k: k[0],
                                   lambda k, v: (k[0], k[1], v[1]))
     assert kept == {("17311", "2026-09-14"): [1, 50000]} and left["cents"] == 15000
-    assert det._owner_split([(CODE, 1)], lambda x: x[0], lambda x: (x[0], None, 0)) == ([(CODE, 1)], None)
+    alone = [(CODE, 1)]
+    assert det._owner_split(alone, lambda x: x[0], lambda x: (x[0], None, 0)) == (alone, None)
+    assert det._owner_split(alone, lambda x: x[0], lambda x: (x[0], None, 0))[0] is alone       # unchanged: the very list
+    # a claim whose other lines are all nothing (here a $0 post-op visit) lists the code's lines alone: nothing left out
+    got = det._owner_split([(CODE, "2026-09-14", 40000), ("99024", "2026-09-14", 0)], lambda x: x[0],
+                           lambda x: (x[0], x[1], 15000), money=lambda x, _v: x[2] >= 100)
+    assert got == ([(CODE, "2026-09-14", 40000)], None), got
     store.close()
 
 
@@ -356,6 +532,9 @@ def test_a_rule_for_every_payer_that_names_no_code_hides_nothing(tmp_path, kind)
         actions.apply(c, dict(RULE, at="2026-12-01T15:00:00+00:00", **made))
         assert dict(c.execute("SELECT finding_id, status FROM findings")) == {"a": "open", "b": "open"}, made
     assert actions.apply_hide_rules(c) == 0
+    # never stored either: no Hidden list row, no rule for the analysis or the counts to read
+    assert not c.execute("SELECT 1 FROM hide_rules WHERE payer_group='*'").fetchone()
+    assert actions.owner_codes(c) == frozenset() and not actions.owner_rule_ever(c)
 
 
 # ------------------------------------------------------------------------------------------------------ the counts

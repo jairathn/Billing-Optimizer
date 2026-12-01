@@ -3516,8 +3516,9 @@ def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None,
     (G2211, 99024, $1 or less) and other 835 lines no item lists; the part still inside its window; the value at the group's
     paid/charge ratio (45% when none). High severity from $25,000. `skip_codes`: the codes the owner's rules for every payer
     name (actions.owner_codes): a reason whose lines hold other codes too is sized without them (its per-code table and its
-    dollars), evidence 'not_pursued' saying what was left out; one wholly on them is listed whole, and the rule lets it go.
-    The thresholds read every line, so a reason listed before stays listed."""
+    dollars), evidence 'not_pursued' saying what was left out; one wholly on them (its other lines, if any, out by policy)
+    lists their lines alone, and the rule lets it go. The thresholds read every line, so a reason listed before stays
+    listed."""
     _prepare(conn)
     t = _today(today)
     lags = _lags(conn)
@@ -3555,6 +3556,8 @@ def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None,
         it["cents"] += contr
         it["lines"].add((lk, svc, cpt))
         it["codes"][cpt] += contr
+        if str(cpt or "").upper() not in POLICY_CODES and (charges or 0) > 100:
+            it["money"] = True          # a line that is not out by policy (G2211, 99024, $1 or less): something to decide on
         mapped = bool(bill) and method != "conflict"
         part = _c7_part(fkeys, ekeys, by_bill, nk835, lk, svc, cpt, charges, bill, method, nk, fac)
         it["split"][part] += contr
@@ -3567,9 +3570,12 @@ def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None,
         if it["all_cents"] < AS_CONTRACTUAL_MIN or len(it["all_lines"]) < AS_CONTRACTUAL_LINES:
             continue
         left = None
-        if it["skipped"] and not it["codes"]:
-            # wholly on the owner's codes: listed whole (the rule lets it go after the save), its figures every line's
-            it["cents"], it["lines"], it["codes"] = it["all_cents"], it["all_lines"], Counter(it["skipped"])
+        if it["skipped"] and not it.get("money"):
+            # wholly on the owner's codes (its other lines, if any, out by policy: never items): listed on those codes' lines
+            # alone, with their figures, so the rule covers it and lets it go after the save (kept with a G2211 line, it would
+            # stay listed as a reason about the G2211 alone)
+            it["cents"], it["lines"], it["codes"] = sum(it["skipped"].values()), it["skipped_lines"], Counter(it["skipped"])
+            it["split"], it["inside"] = Counter(), 0
             for lk, svc, cpt, _g, _code, payer, contr, first, charges, bill, method, nk, fac in it.get("skipped_rows") or []:
                 it["split"][_c7_part(fkeys, ekeys, by_bill, nk835, lk, svc, cpt, charges, bill, method, nk, fac)] += contr
                 own = _own_deadline(fdl, (bill, svc, cpt), grp) if bool(bill) and method != "conflict" else None

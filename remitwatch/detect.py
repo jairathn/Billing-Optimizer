@@ -4119,6 +4119,22 @@ class Detector:
         claims paid at that level and what they fell short of the payer's rate (the owner's rule, section 4.1), never one
         appeal per line and never taken as the clinician's rate. It carries each claim's filing deadline and shows the last."""
         for (grp, npi), group in sorted(self.provider_gaps.items()):
+            worked = _fid("PROVIDER_RATE_GAP", grp, npi) in self.worked_gaps
+
+            def worth(x: tuple) -> int:
+                """What one claim adds to the review's dollars, as counted below: its gap while inside its window (or always,
+                once a person worked the review)."""
+                l = x[0]
+                if not worked:
+                    rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
+                    if (window_end(l.get("payment_date") or l.get("txn_payment_date"), rule) or "9999-12-31") < self.today:
+                        return 0
+                return x[1][6] - (l.get("allowed_cents") or 0)
+            # the owner's rule for a code from every payer: its claims leave the review (its per-code table, claims and
+            # dollars), which stays for the other codes; evidence 'not_pursued' says what was left out, at what each claim
+            # would have added
+            group, left = self._owner_split(list(group), lambda x: x[0].get("procedure_code"),
+                                            lambda x: (x[0].get("procedure_code"), x[0].get("service_date"), worth(x)))
             lines = [l for l, _one, _r in group]
             first = lines[0]
             gaps = [(l, one[6], one[6] - (l.get("allowed_cents") or 0)) for l, one, _r in group]
@@ -4162,10 +4178,11 @@ class Detector:
             title = (f"{grp} pays {name} {pct:.0%} of its usual rate on {len(lines)} claim{'s' if len(lines) != 1 else ''} "
                      f"({', '.join(sorted(codes)[:4])}{'…' if len(codes) > 4 else ''}): a contract or credentialing question")
             # worth what can still be raised: the claims inside their windows, unless a person worked the item (their request
-            # covers every claim it had)
-            worked = _fid("PROVIDER_RATE_GAP", grp, npi) in self.worked_gaps
+            # covers every claim it had: `worked`, above)
             live = [(l, u, g) for l, u, g in gaps if worked or (due.get(l["line_key"]) or "9999-12-31") >= self.today]
             evidence.update(lines_open=len(live), gap_all_cents=gap)
+            if left:
+                evidence["not_pursued"] = left
             gap_live = sum(g for _l, _u, g in live)
             self._emit("PROVIDER_RATE_GAP", "contract", "medium" if gap_live >= 100000 else "low", "review", title, None,
                        sum(u for _l, u, _g in live), gap_live, None, None, evidence, key_parts=(grp, npi), claim=base)
@@ -4611,23 +4628,30 @@ class Detector:
     def _owner_split(self, items, code_of, line_of, money=None):
         """A claim's services (a dict or a list) without the lines of the owner's rules for every payer (owner_codes), when
         it holds other money too: (what stays, the 'not_pursued' record of what was left out: its codes, what those lines are
-        worth (each line's own value, line_of(item[, value]) = (code, date, cents)) and the lines, or None). A claim wholly on
-        those codes, or on none of them, is kept as it is: the item is let go whole by the rule after the save
-        (actions.apply_hide_rules), its dollars counted as the owner's rule's. `money(item, value)` says whether a line
-        that stays is money (a $0 or token charge is not): a claim whose other lines are all nothing is wholly the rule's."""
+        worth (each line's own value, line_of(item[, value]) = (code, date, cents)) and the lines, or None). A claim on none of
+        those codes, or on nothing else, comes back as it is (`items` itself): the rule lets the latter go whole after the save
+        (actions.apply_hide_rules), its dollars counted as the owner's rule's. `money(item, value)` says whether a line that
+        stays is money (a $0 or token charge, a post-operative visit, is not): a claim whose other lines are all nothing is
+        wholly the rule's too, and lists the rule's lines alone (nothing is left out of its amount), because the rule covers an
+        item only when every code it lists is the rule's (archive_rules.code_rule_covers): kept whole, it would stay in Work
+        now with the code's money. The caller sees a change by what stays not being `items`."""
         codes = self.owner_codes
         if not codes or not items:
             return items, None
         pairs = list(items.items()) if isinstance(items, dict) else [(x, None) for x in items]
         mine = [(k, v) for k, v in pairs if str(code_of(k) or "").upper() in codes]
         rest = [(k, v) for k, v in pairs if str(code_of(k) or "").upper() not in codes]
-        if not mine or not [kv for kv in rest if money is None or money(*kv)]:
+        if not mine or not rest:
             return items, None
+
+        def same_kind(kvs: list) -> dict | list:
+            return dict(kvs) if isinstance(items, dict) else [k for k, _v in kvs]
+        if not [kv for kv in rest if money is None or money(*kv)]:
+            return same_kind(mine), None
         out = [line_of(k, v) if isinstance(items, dict) else line_of(k) for k, v in mine]
         left = {"codes": sorted({str(code_of(k)).upper() for k, _v in mine}), "cents": sum(int(x[2] or 0) for x in out),
                 "lines": [list(x) for x in sorted(out, key=lambda x: (str(x[0]), str(x[1] or "")))]}
-        kept = dict(rest) if isinstance(items, dict) else [k for k, _v in rest]
-        return kept, left
+        return same_kind(rest), left
 
     def _emit(self, signal, category, severity, actionable, title, l, expected, shortfall, carc, rarc, evidence,
               key_parts=None, claim=None, resolved_by: tuple | None = None, id_signal: str | None = None) -> None:
@@ -6145,8 +6169,11 @@ class Detector:
                 rarcs = self.claim_rem.get(cl["claim_key"], []) + [x for ln in lines for x in self.rem.get(ln["line_key"], [])]
                 rarc = ",".join(sorted(set(rarcs))) if rarcs else None
                 # the owner's rule for a code from every payer: its lines leave the amount of a claim that holds other money
-                # too (the bookkeeping of the bill's repeated denials above keeps them: one service, one listing)
-                novel, left = self._owner_split(novel, lambda k: k[0], lambda k, v: (k[0], k[1], v[1]))
+                # too (the bookkeeping of the bill's repeated denials above keeps them: one service, one listing). A line
+                # that is nothing to appeal on its own (trivial: a post-op visit, G2211, a token charge) is no other money:
+                # beside the rule's lines alone, the claim is wholly the rule's and lists them alone
+                novel, left = self._owner_split(novel, lambda k: k[0], lambda k, v: (k[0], k[1], v[1]),
+                                                money=lambda k, _v: k[0] != "*" and not trivial(k[0]))
                 codes = [code for code, _d in novel if code != "*"]
                 exp = sum(v[1] for v in novel.values())
                 sev = "high" if exp >= 20000 else "medium"
@@ -7532,17 +7559,17 @@ class Detector:
         left = None
         if self.owner_codes and any(str(x[0] or "").upper() in self.owner_codes for x in items):
             # the owner's rule for a code from every payer: a claim that holds other money too leaves its lines out, each
-            # worth what this claim's pricing gives it (the record of what was left out); a claim wholly on the code stays
-            # whole and the rule lets it go after the save
+            # worth what this claim's pricing gives it (the record of what was left out); a claim wholly on the code (its other
+            # lines, if any, billed at nothing) lists the code's lines alone, and the rule lets it go after the save
             in_order = sorted(items, key=lambda x: (x[1] or "", x[0] or ""))
             priced = self.price_unanswered_lines(grp, kind, days[0][:4], [(x[0], x[1], x[2], x[3], x[5] if len(x) > 5 else None)
                                                                           for x in in_order])
             worth = {id(x): p[3] for x, p in zip(in_order, priced)}
             items, left = self._owner_split(items, lambda x: x[0], lambda x: (x[0], x[1], worth.get(id(x)) or 0),
                                             money=lambda x, _v: not _no_charge(x[2]))
-            if left:
-                days = sorted({x[1] for x in items if x[1]} or {d for d in k["days"] if d})
-                billed = sum(x[2] or 0 for x in items)
+            # the claim's days and charges are those of the lines it now lists (the same when nothing left it)
+            days = sorted({x[1] for x in items if x[1]} or {d for d in k["days"] if d})
+            billed = sum(x[2] or 0 for x in items)
         year = days[0][:4]
         # one pricing for every never-answered pass (the weekly exports' and the 837s'): each line at the payer's own rate for
         # the part it bills (26, TC or the whole: T-N9), times its units, the multiple-procedure share, capped at its charge
@@ -10977,7 +11004,9 @@ class Detector:
         other money too (_owner_split): its lines, codes, size, charge, top code and title are those of the lines that stay,
         sized as the check sizes them (a denial only EMA saw: each line's own expected amount; a never-answered claim the
         one-service pass priced: each line's price, never above the charges; a claim EMA shows never sent or rejected: the
-        payer's usual rate for each line, never above the balance), and evidence 'not_pursued' says what was left out."""
+        payer's usual rate for each line, never above the balance), and evidence 'not_pursued' says what was left out. A
+        claim whose other lines are nothing (under $1) is wholly the rule's: it lists the rule's lines alone, sized the same
+        way, with nothing left out, and the rule lets it go after the save."""
         from . import ema_checks as ec
         ev = dict(p.get("evidence") or {})
         lines = [ln for ln in ev.get("lines") or [] if isinstance(ln, list) and len(ln) >= 3 and ln[0]]
@@ -10994,9 +11023,10 @@ class Detector:
             if priced:
                 return int(ln[3] or 0)
             return int(ec._priced(self._rate, grp, [(ln[0], ln[1], 1)]) or 0)
-        kept, left = self._owner_split(list(enumerate(lines)), lambda x: x[1][0], lambda x: (x[1][0], x[1][1], value(*x)),
+        pairs = list(enumerate(lines))
+        kept, left = self._owner_split(pairs, lambda x: x[1][0], lambda x: (x[1][0], x[1][1], value(*x)),
                                        money=lambda x, _v: int(x[1][2] or 0) >= 100)
-        if not left:
+        if kept is pairs:
             return p
         rest = [ln for _i, ln in kept]
         charges = sum(int(ln[2] or 0) for ln in rest)
@@ -11011,7 +11041,9 @@ class Detector:
             expected = charges              # never valued above what was billed for it (or what EMA leaves open on it)
         label = lambda cs: ", ".join(cs[:5]) + ("…" if len(cs) > 5 else "")     # noqa: E731  (the checks' own label)
         was, now = sorted({str(ln[0]) for ln in lines}), sorted({str(ln[0]) for ln in rest})
-        ev.update(lines=rest, not_pursued=left)
+        ev["lines"] = rest
+        if left:
+            ev["not_pursued"] = left
         if "codes" in ev:
             ev["codes"] = now
         if sig == "NOT_SENT" and "balance_cents" in ev:
@@ -12606,6 +12638,26 @@ class Detector:
                    None, cents, cents, None, None, ev, key_parts=(p["line_key"],), claim=base, resolved_by=resolved_by)
         self.taken_listed.add(p["line_key"])
 
+    def _mppr_policy_gap(self, grp: str) -> tuple[int, list, int, dict | None]:
+        """What a payer's routine share below 50 percent for third and later same-day procedures cost (MPPR_POLICY): each
+        third or later surgical procedure it paid under half its usual rate, up to half that rate. (Its dollars, the codes
+        they are on, how many procedures, and the 'not_pursued' record or None.) The procedures of a code the owner's rules
+        for every payer name (owner_codes) are left out and said apart, as a count: never pursued, from any payer. A payer
+        whose short procedures are all on such codes lists them alone, so the rule lets the item go whole."""
+        short = []
+        for l in self.lines:
+            if l["payer_group"] != grp or l.get("surg_rank", 0) < 3 or not is_surgical(l.get("procedure_code")) or l.get("procedure_code") in ADD_ON_CODES \
+                    or l.get("claim_status_code") not in ("1", "19") or (l.get("paid_cents") or 0) <= 0:
+                continue
+            rate, _b, r = self.usual_rate(l, l["procedure_code"])
+            if rate and r and (l.get("allowed_cents") or 0) < 0.5 * rate:
+                short.append((l, int(0.5 * rate) - (l.get("allowed_cents") or 0)))
+        short, left = self._owner_split(short, lambda x: x[0].get("procedure_code"),
+                                        lambda x: (x[0].get("procedure_code"), x[0].get("service_date"), x[1]))
+        if left:
+            left = dict(left, lines=len(left["lines"]))     # a count: a payer's procedures across every claim are many
+        return sum(g for _l, g in short), sorted({str(l.get("procedure_code")) for l, _g in short}), len(short), left
+
     def run_aggregate_rules(self) -> None:
         c = self.conn
         c.row_factory = sqlite3.Row
@@ -12699,21 +12751,15 @@ class Detector:
         # a payer whose routine allowance for third and later procedures is below the standard 50 percent
         for (grp, bucket), p in self.mppr.items():
             if bucket == 3 and p["pct"] < 0.5:
-                gap, n = 0, 0
-                for l in self.lines:
-                    if l["payer_group"] != grp or l.get("surg_rank", 0) < 3 or not is_surgical(l.get("procedure_code")) or l.get("procedure_code") in ADD_ON_CODES \
-                            or l.get("claim_status_code") not in ("1", "19") or (l.get("paid_cents") or 0) <= 0:
-                        continue
-                    rate, _b, r = self.usual_rate(l, l["procedure_code"])
-                    if rate and r and (l.get("allowed_cents") or 0) < 0.5 * rate:
-                        gap += int(0.5 * rate) - (l.get("allowed_cents") or 0)
-                        n += 1
+                gap, codes, n, left = self._mppr_policy_gap(grp)
                 base = {"payer_group": grp, "payer_kind": self.kinds.get(grp), "payer_name": grp, "year": None}
+                ev = {"typical_pct": p["median"], "lines": p["n"], "lines_below_half": n, "codes": codes,
+                      "note": "Check the contract's multiple-procedure terms; this is the payer's routine practice, not a one-off error."}
+                if left:
+                    ev["not_pursued"] = left
                 self._emit("MPPR_POLICY", "contract", "medium", "renegotiate",
                            f"{grp} allows third and later same-day procedures at about {p['pct']:.0%} of its usual rate ({p['n']} lines); the Medicare standard is 50%",
-                           None, None, gap, "59", None, {"typical_pct": p["median"], "lines": p["n"], "lines_below_half": n,
-                                                          "note": "Check the contract's multiple-procedure terms; this is the payer's routine practice, not a one-off error."},
-                           key_parts=("MPPR_POLICY", grp), claim=base)
+                           None, None, gap, "59", None, ev, key_parts=("MPPR_POLICY", grp), claim=base)
 
         # contract-level rate findings: commercial far below Medicare, Medicare Advantage below Medicare
         for (grp, year, code, tier, pos), r in self.rates.items():

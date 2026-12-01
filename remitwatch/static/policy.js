@@ -93,7 +93,7 @@ function polCodesHtml(k){
   return `<div class="panel" id="polCodes"><div class="panel-head"><h2>Codes not pursued from any payer</h2></div>
     ${rows || '<div class="small muted">None. A code entered here is never pursued, from any payer.</div>'}
     ${fig.n || fig.parts_n ? `<div class="small mt-1">${esc(fig.words || '')}</div>` : ''}
-    <div class="small mt-2">Every open item on the code goes to Let go with your words, and so does every future one. A claim that also holds other codes stays listed for them, without this code. Money owed back (a credit balance, a refund) stays listed. ${esc(who)}</div>
+    <div class="small mt-2">Every open item on the code goes to Let go with your words, and so does every future one. A claim that also holds other codes stays listed for them, without this code. Your contract questions leave it out too. Money owed back (a credit balance, a refund) stays listed. ${esc(who)}</div>
     <div class="mt-1"><label class="small">Code <input id="polCode" maxlength="60" placeholder="77600" style="width:8rem" aria-label="The code not to pursue"></label>
       <label class="small">Why (your words, kept with the rule) <input id="polCodeWhy" maxlength="300" style="min-width:16rem" aria-label="Why this code is not pursued"></label>
       <button class="ghost" id="polCodeLook">See what it lets go</button></div>
@@ -111,7 +111,7 @@ function polBindCodes(v, k){
     let p;
     try { p = await api('/api/hide/preview?' + qs({payer_group: '*', code})); }
     catch(e){ err.textContent = 'Could not count them: ' + e.message; return; }
-    ask.innerHTML = `It lets go <b>${esc(pl(p.n, 'open item'))}</b> now, worth <b>${money2(p.cents)}</b>; ${esc(pl(p.in_window_n, 'item'))} (${money2(p.in_window_cents)}) still inside a filing window. ${p.claims ? `${esc(pl(p.claims, 'claim'))} with other codes too stay listed for them: the next analysis leaves code ${esc(code)} out of their amounts. ` : ''}Every future item on it is let go too.
+    ask.innerHTML = `It lets go <b>${esc(pl(p.n, 'open item'))}</b> now, worth <b>${money2(p.cents)}</b>; ${esc(pl(p.in_window_n, 'item'))} (${money2(p.in_window_cents)}) still inside a filing window. ${p.claims ? `${esc(pl(p.claims, 'item'))} with other codes too stay listed for them: the next analysis leaves code ${esc(code)} out of their amounts. ` : ''}Every future item on it is let go too.
       <div class="mt-1"><label>Type the number of items it lets go (${esc(String(p.n))}) to confirm <input id="polCodeCount" inputmode="numeric" autocomplete="off" style="width:6rem"></label>
         <button class="primary" id="polCodeGo">Stop pursuing code ${esc(code)}</button></div><div id="polCodeOwner" class="small"></div>`;
     const go = ask.querySelector('#polCodeGo');

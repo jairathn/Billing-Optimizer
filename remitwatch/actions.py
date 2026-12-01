@@ -452,10 +452,22 @@ def last_decisions(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
     return {fid: (kind, str(note or "")) for fid, (_k, kind, note) in newest.items()}
 
 
+def owner_rule_ever(conn: sqlite3.Connection) -> bool:
+    """Whether an owner's rule for a code from every payer was ever made in this store (in force or taken back: hide_rules
+    keeps a removed rule). Without one no item can carry its line, so the figures that read the whole history for it
+    (owner_rule_ids, results.owner_rule_figure: Today reads it on every visit) skip that read."""
+    from .archive_rules import ANY_PAYER
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hide_rules'").fetchone():
+        return False        # no hide_rules table in this copy: no rule was ever made in it
+    return conn.execute("SELECT 1 FROM hide_rules WHERE payer_group = ? LIMIT 1", (ANY_PAYER,)).fetchone() is not None
+
+
 def owner_rule_ids(conn: sqlite3.Connection, prefix: str = OWNER_RULE_NOTE) -> set[str]:
     """The items the owner's rule for a code from every payer let go and that stay let go by it: Let go, and the last
     decision in the item's history is that rule's line (rule_event_note; `prefix` narrows it to one rule's codes). A
     person's later status, or Show again, takes an item out. Stale items too (the caller leaves them out where it counts)."""
+    if not owner_rule_ever(conn):
+        return set()
     mine = {fid for fid, (kind, note) in last_decisions(conn).items() if kind == "hidden" and note.startswith(prefix)}
     if not mine:
         return set()
