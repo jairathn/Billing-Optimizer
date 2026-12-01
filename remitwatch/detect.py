@@ -13093,6 +13093,15 @@ class Detector:
         moved: list[tuple[str, str]] = []          # (old id, heir): what was recorded on the old id goes to the heir
         rows, events = [], []
         out_rows: list[dict] = []
+        # The owner's rule for a code from every payer lets an item go only while its money is wholly on the rule's codes
+        # (archive_rules.code_rule_covers), and the hide pass after the save only ever lets go. An item it let go that this
+        # run finds holding money on another code too is the rule's no longer: a reason EMA posts as contractual is one item
+        # per payer, reason and year, and gains each new write-off of that year (a G2211's, a 17311's); a claim gains a line
+        # or a denial on another code. Left let go, that money would sit on no list. So it is listed again, To do, with a line
+        # in its history, its amount leaving the rule's lines out as for any claim that holds them among others. Kept let go:
+        # one a person decided since (the rule's line is then not its last decision), and one another rule in force covers.
+        from .actions import owner_rule_back_note, owner_rule_held, still_covered
+        held_by_rule, rules_now = owner_rule_held(c)
         for fid, f in self.findings.items():
             prev = existing.get(fid)
             via_bill = None
@@ -13194,6 +13203,14 @@ class Detector:
                 f["_prev_work_state"] = prev.get("work_state")
                 # the days a person worked it, seen by earlier runs (an heir's come with it): the states add this run's
                 f["work_days"] = prev.get("work_days")
+            if (st == "dismissed" and prev is not None and prev.get("finding_id") in held_by_rule
+                    and not still_covered(rules_now, f)):
+                # the owner's rule let it go, and this run finds money on another code too (above): back on the list, To do,
+                # as it was when the rule let it go. A later payment found in this same run then closes it as Paid (below)
+                st = before = "open"
+                f["status_changed_at"] = self.now
+                events.append((fid, self.now, "reopened", "dismissed", "open", f.get("shortfall_cents"), "system",
+                               owner_rule_back_note(held_by_rule[prev["finding_id"]]), self.run_id))
             if f.get("auto_status"):
                 if st in ("open", "in_progress", "appealed") and not (prev and prev["finding_id"] in overridden):
                     prev_status, st, auto_note = st, "resolved", f.get("auto_notes")     # remembered so it can be undone exactly

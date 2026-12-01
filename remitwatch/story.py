@@ -44,6 +44,7 @@ import sqlite3
 from typing import Any, Sequence
 
 from . import states as S
+from .actions import OWNER_RULE_BACK
 from .states import day, tail, usd
 
 SOURCES = ("837", "835", "production", "ar", "weekly", "claim_status", "remitwatch")
@@ -603,7 +604,11 @@ def _rows_remitwatch(fx: dict) -> list[dict]:
         elif k == "paid_on_later_remit":
             text = f"Closed automatically: {e.get('note') or 'paid on a later remittance'}"
         elif k == "reopened":
-            text = "Reopened automatically: the payment it was closed on no longer stands"
+            said = str(e.get("note") or "")
+            # an item the owner's rule for a code let go that an analysis listed again writes its own line (actions.
+            # owner_rule_back_note: it now holds money on other codes); the row adds the full stop below
+            text = (said.rstrip(". ") if said.startswith(OWNER_RULE_BACK) else
+                    "Reopened automatically: the payment it was closed on no longer stands")
         elif k == "hidden":
             said = str(e.get("note") or "")
             # the owner's rule for a code from every payer writes its own line (actions.rule_event_note): it is the owner's.

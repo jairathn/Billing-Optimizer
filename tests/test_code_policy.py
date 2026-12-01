@@ -349,15 +349,12 @@ def test_a_payers_multiple_procedure_question_leaves_the_rules_codes_out_of_its_
     store.close()
 
 
-def test_a_reason_ema_posts_as_contractual_leaves_77600_out_of_its_codes_and_dollars(tmp_path, monkeypatch):
-    """C7 (EMA_DENIAL_AS_CONTRACTUAL: a payer's denial reason EMA posts as contractual, one item per payer, reason and year,
-    a question for the owner's write-off policy) reads EMA's Production report, which only the server reads (the file store
-    here). A reason whose lines hold 77600 among other codes leaves 77600 out of its per-code table and dollars and says
-    what was left out; C7's totals say the 77600 dollars apart, so none drops. A reason wholly on 77600, or whose other
-    lines are out by policy (G2211, 99024: never items), lists 77600 alone, so the rule lets it go."""
+def _c7_store(tmp_path, monkeypatch):
+    """A file store and a posting ledger as EMA's checks read them (C7 reads EMA's Production report, which only the server
+    reads), and a builder of one line EMA posted as a contractual write-off."""
     from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er
     from tests import ema_fixtures as F
-    from tests.test_ema_checks import BCBS, SALT_HEX, TODAY, adj, charge, denial_world
+    from tests.test_ema_checks import SALT_HEX, adj, charge
     monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
     ec._LAST_POST.clear()
     store = Store(str(tmp_path / "store.sqlite"))
@@ -365,11 +362,24 @@ def test_a_reason_ema_posts_as_contractual_leaves_77600_out_of_its_codes_and_dol
     store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
     store.conn.commit()
     ledger = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
-    rows = []
 
-    def posted(link: int, code: str, dollars: int, reason: str, i: int) -> list:
-        return [charge(F.link_no(link), cpt=code, amount=dollars, patient=i % 4),
+    def posted(link: int, code: str, dollars: float, reason: str, i: int, charged: float | None = None) -> list:
+        return [charge(F.link_no(link), cpt=code, amount=dollars if charged is None else charged, patient=i % 4),
                 adj(F.link_no(link), reason, dollars, cpt=code, patient=i % 4, contractual=True)]
+    return store, ledger, posted
+
+
+def test_a_reason_ema_posts_as_contractual_leaves_77600_out_of_its_codes_and_dollars(tmp_path, monkeypatch):
+    """C7 (EMA_DENIAL_AS_CONTRACTUAL: a payer's denial reason EMA posts as contractual, one item per payer, reason and year,
+    a question for the owner's write-off policy) reads EMA's Production report, which only the server reads (the file store
+    here). A reason whose lines hold 77600 among other codes leaves 77600 out of its per-code table and dollars and says
+    what was left out; C7's totals say the 77600 dollars apart, so none drops. A reason wholly on 77600 lists 77600 alone,
+    so the rule lets it go. One with a G2211 beside its 77600s stays listed for the G2211 (C7 lists a reason on G2211
+    alone: its write-offs are something to decide on, whatever the amount)."""
+    from remitwatch import ema_checks as ec
+    from tests.test_ema_checks import BCBS, TODAY, denial_world
+    store, ledger, posted = _c7_store(tmp_path, monkeypatch)
+    rows = []
     for i in range(10):
         rows += posted(10 + i, CODE, 400, "CO-97", i) + posted(30 + i, "17311", 900, "CO-97", i)    # 77600 among 17311s
         rows += posted(50 + i, CODE, 400, "CO-50", i) + posted(70 + i, CODE, 400, "CO-16", i)       # 77600 beside a G2211; alone
@@ -379,17 +389,207 @@ def test_a_reason_ema_posts_as_contractual_leaves_77600_out_of_its_codes_and_dol
     assert sorted(by) == ["CO-16", "CO-50", "CO-97"] and by["CO-97"]["evidence"]["codes"] == ["17311", CODE]
     by = {it["key_parts"][1]: it for it in ec.denial_as_contractual(store.conn, today=TODAY, skip_codes={CODE})}
     assert sorted(by) == ["CO-16", "CO-50", "CO-97"] and all(it["key_parts"][0] == BCBS for it in by.values())
+    rule = ar.hide_rule("*", code=CODE)
+
+    def covered(ev: dict) -> bool:
+        return ar.hide_match(rule, {"signal": "EMA_DENIAL_AS_CONTRACTUAL", "line_key": None, "evidence": json.dumps(ev)})
     ev = by["CO-97"]["evidence"]
     assert ev["codes"] == ["17311"] and ev["top_codes"] == [["17311", 900000]] and ev["written_off_cents"] == 900000, ev
-    assert ev["lines"] == 10 and ev["not_pursued"] == {"codes": [CODE], "cents": 400000, "lines": 10}
-    for reason in ("CO-50", "CO-16"):           # wholly the rule's: listed on 77600 alone, nothing left out
-        ev = by[reason]["evidence"]
-        assert ev["codes"] == [CODE] and ev["written_off_cents"] == 400000 and ev["lines"] == 10, (reason, ev)
-        assert "not_pursued" not in ev and ar.hide_match(ar.hide_rule("*", code=CODE), {
-            "signal": "EMA_DENIAL_AS_CONTRACTUAL", "line_key": None, "evidence": json.dumps(ev)}), reason
+    assert ev["lines"] == 10 and ev["not_pursued"] == {"codes": [CODE], "cents": 400000, "lines": 10} and not covered(ev)
+    ev = by["CO-50"]["evidence"]                # the G2211's $50 is left: listed for it, its 77600s left out
+    assert ev["codes"] == ["G2211"] and ev["written_off_cents"] == 5000 and ev["lines"] == 1, ev
+    assert ev["not_pursued"] == {"codes": [CODE], "cents": 400000, "lines": 10} and not covered(ev), ev
+    ev = by["CO-16"]["evidence"]                # wholly the rule's: listed on 77600 alone, nothing left out
+    assert ev["codes"] == [CODE] and ev["written_off_cents"] == 400000 and ev["lines"] == 10, ev
+    assert "not_pursued" not in ev and covered(ev)
     meta = json.loads(store.conn.execute("SELECT value FROM meta WHERE key=?", (ec.C7_KEY,)).fetchone()[0])
     assert meta["not_pursued_cents"] == 3 * 400000 and meta["cents"] == 900000 + 5000, meta
     ledger.close()
+    store.close()
+
+
+def test_a_reason_ema_posts_as_contractual_is_let_go_only_when_nothing_but_77600_is_left(tmp_path, monkeypatch):
+    """The rule leaves out only its own codes, and lets a reason go whole only when nothing else is left (the independent
+    check's case: a reason's G2211 write-offs, $9,104.50 on the private copy, went with its 77600s). C7 lists a reason on
+    G2211 alone, so a reason's G2211, 99024 or token-charge write-offs beside its 77600s are something left: it stays
+    listed for them, its 77600s left out of its codes and dollars, and the rule does not cover it. Only a reason whose other
+    lines hold no written-off dollars (none, or a write-off and its reversal on another line) lists 77600 alone and is let
+    go. Every dollar of C7's totals is either listed or said apart as not pursued."""
+    from remitwatch import ema_checks as ec
+    from tests.test_ema_checks import TODAY, denial_world
+    store, ledger, posted = _c7_store(tmp_path, monkeypatch)
+    rows = []
+    for i in range(10):
+        rows += posted(100 + i, CODE, 400, "CO-50", i) + posted(120 + i, "G2211", 150, "CO-50", i)   # 77600 beside G2211s
+        rows += posted(140 + i, "G2211", 150, "CO-18", i)                                           # G2211 alone
+        rows += posted(160 + i, CODE, 400, "CO-11", i)                                              # 77600 beside cents
+        rows += posted(180 + i, CODE, 400, "CO-4", i)                                               # 77600, a G2211 reversed
+        rows += posted(200 + i, CODE, 400, "CO-16", i)                                              # 77600 alone
+    rows += posted(170, "99024", 0.11, "CO-11", 0, charged=0)            # a post-op visit billed at nothing, $0.11 written off
+    for i in range(3):
+        rows += posted(171 + i, "J3590", 1, "CO-11", i, charged=1)        # token drug lines, $1 each
+    rows += posted(190, "G2211", 150, "CO-4", 0) + posted(191, "G2211", -150, "CO-4", 1, charged=150)   # reversed on another line
+    denial_world(store, ledger, tmp_path, rows)
+    by = {it["key_parts"][1]: it for it in ec.denial_as_contractual(store.conn, today=TODAY, skip_codes={CODE})}
+    assert sorted(by) == ["CO-11", "CO-16", "CO-18", "CO-4", "CO-50"], sorted(by)
+    rule = ar.hide_rule("*", code=CODE)
+
+    def covered(ev: dict) -> bool:
+        return ar.hide_match(rule, {"signal": "EMA_DENIAL_AS_CONTRACTUAL", "line_key": None, "evidence": json.dumps(ev)})
+    left_out = {"codes": [CODE], "cents": 400000, "lines": 10}
+    ev = by["CO-50"]["evidence"]                # the independent check's case: its G2211s are listed, its 77600s left out
+    assert (ev["codes"], ev["top_codes"], ev["written_off_cents"], ev["lines"]) == (["G2211"], [["G2211", 150000]], 150000, 10), ev
+    assert ev["not_pursued"] == left_out and not covered(ev), ev
+    assert CODE not in by["CO-50"]["title"] and "$1,500.00 on 10 lines" in by["CO-50"]["title"], by["CO-50"]["title"]
+    ev = by["CO-18"]["evidence"]                # the same G2211s with no 77600: C7 lists them (they are work, not nothing)
+    assert (ev["codes"], ev["written_off_cents"], ev["lines"]) == (["G2211"], 150000, 10) and "not_pursued" not in ev, ev
+    ev = by["CO-11"]["evidence"]                # cents on a post-op visit and token charges are left too: listed for them
+    assert (ev["codes"], ev["written_off_cents"], ev["lines"]) == (["99024", "J3590"], 311, 4), ev
+    assert ev["not_pursued"] == left_out and not covered(ev), ev
+    for reason in ("CO-4", "CO-16"):            # nothing left beside the 77600s: listed on them alone, the rule's whole
+        ev = by[reason]["evidence"]
+        assert (ev["codes"], ev["written_off_cents"], ev["lines"]) == ([CODE], 400000, 10), (reason, ev)
+        assert "not_pursued" not in ev and covered(ev), (reason, ev)
+    meta = json.loads(store.conn.execute("SELECT value FROM meta WHERE key=?", (ec.C7_KEY,)).fetchone()[0])
+    assert meta["not_pursued_cents"] == 4 * 400000 and meta["cents"] == 150000 + 150000 + 311 + 0, meta
+    ledger.close()
+    store.close()
+
+
+def _wiring_env(monkeypatch) -> None:
+    """What tests/test_ema_wiring.py's runs expect (a strict run: an EMA step that fails fails the test)."""
+    from remitwatch import ema_checks as ec, ema_reports as er
+    from tests import ema_fixtures as F
+    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
+    for k in ("REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES"):
+        monkeypatch.delenv(k, raising=False)
+    ec._LAST_POST.clear()
+
+
+def test_a_run_keeps_a_reasons_g2211s_listed_and_lists_again_a_reason_that_gains_other_money(tmp_path, monkeypatch):
+    """The whole run (EMA's Production report through the posting ledger, the analysis, its save and its hide pass) on the
+    server's store (C7 reads Production, which only the server reads). After the rule, a reason with $1,500 of G2211
+    write-offs beside its 77600s stays in Work now for the G2211s, and a reason wholly on 77600 is let go. A later export
+    posts G2211 write-offs under the reason the rule let go, in the same year: the rule lets go only what is wholly on its
+    codes, so the next run lists that reason again for them, and its history and the decision log say why."""
+    import datetime as dt
+
+    from remitwatch import ema_ledger as el, story
+    from tests import ema_fixtures as F, test_ema_wiring as W
+    _wiring_env(monkeypatch)
+    store = W._new_store(str(tmp_path / "store.sqlite"))
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+
+    def posted(link: int, code: str, dollars: int, reason: str, i: int, on=None) -> list:
+        when = {"posted": on} if on else {}
+        return [W.charge(F.link_no(link), cpt=code, amount=dollars, patient=i % 4, **when),
+                W.adj(F.link_no(link), reason, dollars, cpt=code, patient=i % 4, contractual=True, **when)]
+    rows = []
+    for i in range(10):
+        rows += posted(100 + i, CODE, 400, "CO-50", i) + posted(120 + i, "G2211", 150, "CO-50", i) + posted(140 + i, CODE, 400, "CO-16", i)
+    W.denial_world(store, lg, tmp_path, rows)
+    W.run(store)
+
+    def c7() -> dict[str, dict]:
+        return {_ev(r)["reason"]: r for r in W.items(store, "signal='EMA_DENIAL_AS_CONTRACTUAL' AND COALESCE(stale,0)=0")}
+    assert {k: r["status"] for k, r in c7().items()} == {"CO-50": "open", "CO-16": "open"}
+    _add_rule(store.conn, "2026-05-03T15:00:00+00:00")
+    assert {k: r["status"] for k, r in c7().items()} == {"CO-50": "open", "CO-16": "dismissed"}    # wholly 77600: at once
+    W.run(store)
+    got = c7()
+    kept, ev = got["CO-50"], _ev(got["CO-50"])
+    assert (kept["status"], kept["work_state"]) == ("open", "work_now"), (kept["status"], kept["work_state"], ev.get("codes"))
+    assert (ev["codes"], ev["written_off_cents"], ev["lines"]) == (["G2211"], 150000, 10), ev
+    assert ev["not_pursued"] == {"codes": [CODE], "cents": 400000, "lines": 10}, ev
+    assert (got["CO-16"]["status"], got["CO-16"]["work_state"]) == ("dismissed", "accepted")
+    let_go = got["CO-16"]["finding_id"]
+    assert let_go in actions.owner_rule_ids(store.conn) and kept["finding_id"] not in actions.owner_rule_ids(store.conn)
+    assert [e[0] for e in _events(store.conn, let_go)] == ["hidden"]      # a run that finds nothing new writes nothing to it
+    # a later export: G2211 write-offs under the reason the rule let go, posted in May of the same year
+    later = []
+    for i in range(10):
+        later += posted(160 + i, "G2211", 150, "CO-16", i, on=dt.date(2026, 5, 2))
+    W.load(store, lg, tmp_path, later)
+    W.run(store)
+    back = c7()["CO-16"]
+    ev = _ev(back)
+    assert back["finding_id"] == let_go
+    assert (back["status"], back["work_state"]) == ("open", "work_now"), (back["status"], back["work_state"], ev.get("codes"))
+    assert (ev["codes"], ev["written_off_cents"], ev["lines"]) == (["G2211"], 150000, 10), ev
+    assert ev["not_pursued"] == {"codes": [CODE], "cents": 400000, "lines": 10}, ev
+    last = _events(store.conn, let_go)[-1]
+    assert last[:4] == ("reopened", "dismissed", "open", "system") and last[4] == actions.owner_rule_back_note(CODE), last
+    assert let_go not in actions.owner_rule_ids(store.conn)          # no longer on the owner's line in the counts
+    run = store.conn.execute("SELECT run_id FROM detection_runs ORDER BY finished_at DESC, rowid DESC LIMIT 1").fetchone()[0]
+    rules = [tuple(r) for r in store.conn.execute("SELECT kind, rule FROM item_decisions WHERE finding_id=? AND run_id=?", (let_go, run))]
+    assert ("reopened", actions.OWNER_RULE_BACK_RULE) in rules, rules
+    texts = [r.get("text") for r in story.explain(store.conn, let_go, today=W.TODAY)["story"]["rows"]]
+    assert actions.owner_rule_back_note(CODE) in texts, texts
+    W.run(store)                                                      # and the run after leaves it listed, once
+    assert c7()["CO-16"]["status"] == "open" and [e[0] for e in _events(store.conn, let_go)] == ["hidden", "reopened"]
+    lg.close()
+    store.close()
+
+
+def test_an_item_the_rule_let_go_is_listed_again_when_it_gains_money_on_another_code(tmp_path, kind):
+    """The rule lets an item go only while its money is wholly on its codes, every run after too. A claim no payer answered,
+    of a 77600 alone, is let go; EMA's next weekly export adds a 17311 to the same claim (a charge entered late): the next run
+    lists it again (To do, in Work now) for the 17311 alone, its 77600 left out, its history and the decision log saying
+    why. A person's own decision after the rule stands: a biller's own Let go of the same kind of claim is kept. Both store
+    kinds (the server's file store and the compact image the serverless cycle holds)."""
+    from remitwatch.detect import Detector
+    from tests.test_837_sends import _remits
+    from tests.test_features import claim, svc as svc_
+    from tests.test_workable import ema
+    store = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
+    rates = [claim(500 + i, svc_(CODE, "400.00", "150.00", "150.00", "CAS*CO*45*250.00~")) for i in range(25)]
+    rates += [claim(600 + i, svc_("17311", "900.00", "500.00", "500.00", "CAS*CO*45*400.00~")) for i in range(25)]
+    _remits(store, tmp_path, rates, "20261110")
+    mine, theirs = "CB0000Z05C017", "CB0000Z06C017"
+    for pcn in (mine, theirs):
+        ema(store.conn, pcn, cpt=CODE, charges_cents=40000)
+    store.conn.commit()
+
+    def chased(run: str) -> dict:
+        Detector(store, run_id=run).run()
+        return {r["patient_control_number"]: dict(r) for r in store.query(
+            "SELECT * FROM findings WHERE signal IN ('NO_ANSWER','REJECTED_PRE_PAYER') AND COALESCE(stale,0)=0")}
+    before = chased("t1")
+    assert [(before[p]["status"], before[p]["shortfall_cents"]) for p in (mine, theirs)] == [("open", 15000)] * 2
+    _add_rule(store.conn, "2026-11-30T15:00:00+00:00")
+    assert [r["status"] for r in chased("t2").values()] == ["dismissed"] * 2          # the run after keeps them let go
+    for pcn in (mine, theirs):                  # and writes nothing to their history: nothing new holds other money
+        assert [e[0] for e in _events(store.conn, before[pcn]["finding_id"])] == ["hidden"], pcn
+    assert actions.apply_status(store.conn, before[theirs]["finding_id"], "dismissed", notes="Checked: billed by another office",
+                                actor="Biller Test", at="2026-11-30T16:00:00+00:00", seen="dismissed")
+    store.conn.commit()
+    for pcn in (mine, theirs):
+        ema(store.conn, pcn, cpt="17311", charges_cents=90000)        # a charge entered late on the same claim
+    store.conn.commit()
+    after = chased("t3")
+    z, ev = after[mine], _ev(after[mine])
+    assert z["finding_id"] == before[mine]["finding_id"]
+    assert (z["status"], z["work_state"], z["shortfall_cents"]) == ("open", "work_now", 50000), (z["status"], z["work_state"], z["shortfall_cents"])
+    assert ev["codes"] == ["17311"] and ev["not_pursued"] == {"codes": [CODE], "cents": 15000, "lines": [[CODE, "2026-09-14", 15000]]}, ev
+    last = _events(store.conn, z["finding_id"])[-1]
+    assert last[:4] == ("reopened", "dismissed", "open", "system") and last[4] == actions.owner_rule_back_note(CODE), last
+    when = store.conn.execute("SELECT at FROM finding_events WHERE finding_id=? AND kind='reopened'", (z["finding_id"],)).fetchone()[0]
+    assert z["status_changed_at"] == when, (z["status_changed_at"], when)
+    got = [tuple(r) for r in store.conn.execute("SELECT kind, rule FROM item_decisions WHERE finding_id=? AND run_id='t3'",
+                                                 (z["finding_id"],))]
+    assert ("reopened", actions.OWNER_RULE_BACK_RULE) in got, got
+    assert z["finding_id"] not in actions.owner_rule_ids(store.conn)
+    from remitwatch import story
+    ex = story.explain(store.conn, z["finding_id"], today="2026-12-01")
+    assert actions.owner_rule_back_note(CODE) in [r.get("text") for r in ex["story"]["rows"]], [r.get("text") for r in ex["story"]["rows"]]
+    assert (ex["state"]["work_state"], ex["state"]["rule"]) != ("accepted", "hidden_rule"), ex["state"]
+    # the person's own Let go stands, though the claim holds a 17311 now too
+    t = after[theirs]
+    assert (t["status"], t["work_state"], t["state_rule"]) == ("dismissed", "accepted", "person_let_go"), (t["status"], t["state_rule"])
+    again = chased("t4")                                              # the run after changes neither
+    assert (again[mine]["status"], again[theirs]["status"]) == ("open", "dismissed")
+    assert [e[0] for e in _events(store.conn, z["finding_id"])] == ["hidden", "reopened"]
     store.close()
 
 

@@ -7,6 +7,7 @@ in the state folder (remitwatch.cloud) so that it survives and reaches the next 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
@@ -214,6 +215,12 @@ HIDE_GRAIN = ("code", "modifier", "reason")
 HIDE_ACTOR = "hide rule"
 # the start of the line an item's history gets when the owner's rule for a code from every payer lets it go (rule_event_note)
 OWNER_RULE_NOTE = "Not pursued, the owner's rule"
+# The rule lets an item go only while its money is wholly on the rule's codes. An analysis that finds an item it let go
+# holding money on another code too (a reason EMA posts as contractual gains a G2211's write-off within its year; a claim
+# gains a line) lists it again (Detector.save): its history gets this line (owner_rule_back_note), the decision log this rule
+OWNER_RULE_BACK = "Listed again: it now holds money on codes other than"
+OWNER_RULE_BACK_RULE = "hide_rule:every payer|the owner's code rule no longer covers it"
+_OWNER_RULE_CODES = re.compile(r"for code (.+?) from every payer")
 # Never hidden wholesale for a payer: a claim no payer answered (or one rejected before reaching the payer, or one that
 # never left EMA) is not a reason the payer won't pay; neither is a payment EMA never posted, a second payer nobody
 # billed, or a credit to refund. Each is money nobody has asked for yet (or owed back), so each one is let go only by a
@@ -465,13 +472,47 @@ def owner_rule_ever(conn: sqlite3.Connection) -> bool:
 def owner_rule_ids(conn: sqlite3.Connection, prefix: str = OWNER_RULE_NOTE) -> set[str]:
     """The items the owner's rule for a code from every payer let go and that stay let go by it: Let go, and the last
     decision in the item's history is that rule's line (rule_event_note; `prefix` narrows it to one rule's codes). A
-    person's later status, or Show again, takes an item out. Stale items too (the caller leaves them out where it counts)."""
+    person's later status, Show again, or an analysis that lists it again (OWNER_RULE_BACK) takes an item out. Stale items
+    too (the caller leaves them out where it counts)."""
+    return set(_owner_rule_lines(conn, prefix))
+
+
+def _owner_rule_lines(conn: sqlite3.Connection, prefix: str = OWNER_RULE_NOTE) -> dict[str, str]:
+    """owner_rule_ids' items with the rule's line in their history ({finding id: the line}), read in one pass."""
     if not owner_rule_ever(conn):
-        return set()
-    mine = {fid for fid, (kind, note) in last_decisions(conn).items() if kind == "hidden" and note.startswith(prefix)}
+        return {}
+    mine = {fid: note for fid, (kind, note) in last_decisions(conn).items() if kind == "hidden" and note.startswith(prefix)}
     if not mine:
-        return set()
-    return {r[0] for r in conn.execute("SELECT finding_id FROM findings WHERE status='dismissed'") if r[0] in mine}
+        return {}
+    return {r[0]: mine[r[0]] for r in conn.execute("SELECT finding_id FROM findings WHERE status='dismissed'") if r[0] in mine}
+
+
+def owner_rule_held(conn: sqlite3.Connection) -> tuple[dict[str, str], list[dict]]:
+    """For an analysis's save (Detector.save): the items the owner's rule for a code from every payer let go and that stay
+    let go by it ({finding id: the codes its line names}, as owner_rule_ids reads them) and the hide rules in force, so the
+    save can list again one that no rule covers any more (still_covered). Nothing is read where no such rule was ever made."""
+    held = _owner_rule_lines(conn)
+    if not held:
+        return {}, []
+    out = {}
+    for fid, note in held.items():
+        m = _OWNER_RULE_CODES.search(note)
+        out[fid] = m.group(1) if m else ""
+    return out, _rules_now(conn)
+
+
+def still_covered(rules: list[dict], item: dict) -> bool:
+    """Whether a hide rule in force covers an item (a findings row or the analysis's own item) that the owner's rule let
+    go: the owner's rule for a code as it lets go (archive_rules.code_rule_covers: the item's money wholly on its codes), a
+    payer's rule never on a kind it never lets go (_still_covers)."""
+    return any(_still_covers(r, item) for r in rules)
+
+
+def owner_rule_back_note(codes: str) -> str:
+    """The line an item's history gets when an analysis lists it again after the owner's rule let it go (OWNER_RULE_BACK):
+    `codes` as the rule's own line named them ('77600', or '77600, 77610')."""
+    c = codes or "the owner's codes"
+    return f"{OWNER_RULE_BACK} {c}. The owner's rule lets go only what is wholly on {c}, and leaves {c} out of its amount."
 
 
 def owner_codes(conn: sqlite3.Connection) -> frozenset[str]:
