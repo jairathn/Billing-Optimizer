@@ -167,6 +167,41 @@ def test_a_payer_with_its_own_remittance_history_keeps_todays_level(kind):
     assert basis == f"payer group x code x reason: {TESTCARE} later paid 4 of 12 of its denials of 99213 for reason 197 (33% of their dollars)"
 
 
+def test_a_denial_ema_shows_with_no_reason_is_ranked_by_the_payers_own_record_for_the_code(kind):
+    """EMA's A/R shows Riverbend denied 77600 with no reason posted (an "A/R Denied" item: no reason code). Riverbend's own
+    denials of 77600 (30, one paid later) decide its rate, never its full dollars as if it were sure to be paid: it ranks
+    below a smaller item of a pattern that pays. With too few of its own (Hollowpine), every payer's denials decide, and
+    the words say so. A second payer never billed is no payer's denial: its full dollars, as before."""
+    c = kind.conn
+    rates_world(c)
+    b15_world(c)
+    ema_newest(c)
+    riverbend_77600(c)
+    kind.reopen()
+    c = kind.conn
+    r = sc.recovery_rates(c)
+    own = r["levels"]["gc"][f"{RIVERBEND}|77600"]
+    ar = ema_item(carc=None, evidence=json.dumps({"lines": [["77600", "2026-01-05", 13500, "A/R Denied", "2026-01-20", 13500]]}))
+    cents, rate, basis = sc.expected_value(ar, r)
+    assert rate == own["rate"] and rate < 0.1 and cents == round(13500 * rate)
+    assert basis == (f"payer group x code: {RIVERBEND} later paid 1 of 30 of its denials of 77600 ({own['rate']:.0%} of their "
+                     "dollars), all from EMA's books; EMA shows no reason for this denial"), basis
+    cents, rate, basis = sc.expected_value(dict(ar, payer_group=HOLLOWPINE), r)
+    assert rate == r["all"]["rate"] and cents == round(13500 * rate)
+    assert basis.startswith("all denials:") and basis.endswith(
+        f"; EMA shows no reason for this denial, and {HOLLOWPINE} has 0 denials of 77600 on file, fewer than 10"), basis
+    second = {"category": "denial", "signal": "SECONDARY_NOT_BILLED", "carc": None, "payer_group": RIVERBEND,
+              "procedure_code": "77600", "shortfall_cents": 5000, "line_key": "ZZ-LINE-3"}
+    assert sc.expected_value(second, r) == (5000, None, sc.NO_HISTORY_WORDS)
+    # the run writes it on the item, and the Worklist ranks it below Testcare's smaller B15 item
+    add_item(c, "F-ar-denied", signal="EMA_DENIED", carc=None, payer_group=RIVERBEND, procedure_code="77600", shortfall_cents=13500,
+             expected_cents=13500, service_date="2026-01-05", evidence=ar["evidence"])
+    add_item(c, "F-testcare", signal="DENIED_OTHER", carc="B15", payer_group=TESTCARE, procedure_code="17000", shortfall_cents=6000,
+             expected_cents=6000, line_key="ZZ-LINE-1")
+    sc.apply_expected_values(c, r)
+    assert worklist_order(c) == ["F-testcare", "F-ar-denied"]
+
+
 @pytest.mark.parametrize("how", ["bill", "check", "patient"])
 def test_an_answer_in_both_the_remittances_and_emas_books_is_counted_once(kind, how):
     """Testcare's denial of 99213 is on an 835 and in EMA's books (EMA's claim maps to the 835's bill, its $0 answer is under a
