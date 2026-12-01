@@ -41,14 +41,14 @@ Branch `wip/guard-F` on 52cf5eb (worktree in the session's scratchpad, fx/guard-
 
 ## Tests
 
-- `tests/test_listed_by_mistake.py` (51): each choice on both hosts (server store; Vercel's journal and dashboard copy),
+- `tests/test_listed_by_mistake.py` (52): each choice on both hosts (server store; Vercel's journal and dashboard copy),
   refusals, the follow-up day's return before a run, undo, two people at once, a report racing a status, journal entries
   folded in order, later runs on both store kinds (the file store and the compact image: kept, returns with no answer,
   stays away when a payer answer after the report arrives, denied again or paid), the heir, the counting (not recovered,
   written off, lost, given up; counted apart by reason and week; the money unchanged), the patterns report and its
   similar items equal to the Worklist filter's list and count line, every number's list, the hint and its absence, only
   a listed item, unicode and the longest note, the spot checks (new and older answers), the weekly line and the bundle,
-  no work and no late loss for a waiting report, no 30-day Sent follow-up, the dashboard copy, and the pages in a browser
+  no work and no late loss for a waiting report, no 30-day Sent follow-up, the dashboard copy, the practice's week, and the pages in a browser
   (tests/report_page.js through node: button, note, choice, hint, drawer, undo, waiting, panel, similar, phone).
 - `tests/test_runlog.py`: both planted-data cycles now carry a report whose note names the planted patient (server: applied
   to the store; Vercel: a journal entry folded in by the next run); no byte of any log, manifest or bundle holds it.
@@ -59,19 +59,24 @@ B1 the report's state rule; B2 waiting as Sent (as Paid the self-check held the 
 CARC group in the pattern; B6 a report's Sent as no work; B7 no loss made late; B8 only an item on a list; B9 a later
 status ends the report; B10 the spot check's answer reports; B11 the hint; B12 the report follows the money to its heir;
 B13 the waiting report's day in the lists; B14 and B15 the Sent follow-ups' list and Today's count; the phone hint's
-width (CSS). Privacy: putting the note into the decision log's evidence, or unscrubbed into the bundle's part, still
+width (CSS). The practice's week test passes with or without the line it was written for: results.week_of already dates a
+moment on the practice's calendar, so it stays as a guard, not a fix. Privacy: putting the note into the decision log's evidence, or unscrubbed into the bundle's part, still
 leaves no planted byte (the scrubber and the bundle's second pass mask it): the planted test stays green by design, two
 layers deep.
 
-## Environments
+## Environments (final, at the head of the branch)
 
-- python3 (3.13, SQLite 3.53): test_listed_by_mistake.py and test_runlog.py green; related files 838 + 671 passed
-  (results, scoreboard, recovered, this week, selfcheck, states, status and sends, people, decisions, desk, ui pages,
-  style, shell, parity, EMA pages, workable, insights, payer rules, skin, one definition, practice day, coverage, cloud,
-  API review, diagnose, runlog, docs). Node checks calc_model_check.js and lab_review_check.js pass.
-- 3.12 with SQLite 3.45: green. Newest libraries: see the final run below.
-- 3.11.1 with SQLite 3.40.0: only the tests that serialize a store image fail (AttributeError: serialize/deserialize),
-  as CLAUDE.md allows; every other test of both files passes.
+- `tests/test_listed_by_mistake.py` (52) and `tests/test_runlog.py` (61): 113 passed on python3 (3.13, SQLite 3.53), on
+  3.12 with SQLite 3.45, and with the newest libraries (venv-newest).
+- 3.11.1 with SQLite 3.40.0: 106 passed, 7 failed, every one an AttributeError on Connection.serialize or deserialize (the
+  compact store image), as CLAUDE.md allows: three of this unit's later-run tests on the compact store, and four of
+  test_runlog.py that fail the same way on the base commit 52cf5eb.
+- Related files in python3, after the last change to each: 838 passed (results, scoreboard, recovered, this week,
+  selfcheck, states, status and sends, people, decisions), 671 passed (desk, ui pages, style, shell, parity, EMA pages,
+  workable, insights, payer rules, skin, one definition, practice day, coverage, cloud, API review, diagnose, runlog,
+  decisions review, last day), and 798 passed, 1 skipped (the page, insights, results, selfcheck and docs files again after
+  the last page changes).
+- Node checks: calc_model_check.js and lab_review_check.js pass.
 
 ## Pages checked (screenshots in the scratchpad only, never committed)
 
