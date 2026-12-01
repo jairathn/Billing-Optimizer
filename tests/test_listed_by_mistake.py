@@ -742,3 +742,32 @@ def test_the_pages_report_put_back_hint_and_patterns(world, tmp_path):
         srv.wait(timeout=10)
     assert run.returncode == 0 and out.get("fails") == [], (out, run.stderr[-2000:])
     assert set(out["checks"]) == {"button", "note", "choice", "hint", "drawer", "undo", "waiting", "panel", "similar", "phone"}
+
+
+def test_a_waiting_report_is_no_work_in_remitwatch_and_no_loss_made_late(world, tmp_path):
+    """Waiting on the payer is Sent by a person's report that the work was done elsewhere: never work in RemitWatch (money
+    after it is never claimed as RemitWatch's, bucket a), and never a decision made after the deadline (lost at it) even
+    when the report comes in the days after the last window closed, while the item was still on Work now."""
+    store = store_of("file", world, tmp_path)
+    try:
+        c = store.conn
+        fid = _fid(c, 51)
+        last = c.execute("SELECT MAX(COALESCE(appeal_deadline,''), COALESCE(legal_deadline,''), COALESCE(closes_on,'')) FROM findings "
+                         "WHERE finding_id=?", (fid,)).fetchone()[0]
+        assert last
+        after = (dt.date.fromisoformat(last) + dt.timedelta(days=2)).isoformat()
+        assert actions.apply(c, {"kind": "report", "finding_id": fid, "reason": "worked_waiting", "follow_up_on": "2027-01-04", "actor": STAFF,
+                                 "at": after + "T15:00:00+00:00", "seen": "open"})
+        c.commit()
+        assert c.execute("SELECT status FROM findings WHERE finding_id=?", (fid,)).fetchone()[0] == "appealed"
+        assert results.real_work(results.work_of(c, [fid]).get(fid)) == []
+        today = (dt.date.fromisoformat(last) + dt.timedelta(days=9)).isoformat()
+        yr = results.year_figures(c, today)
+        assert not any(fid in wk["lost"] for wk in yr["weeks"].values())
+        # a person's own Sent after the window closed is still a loss at the deadline (the rule the report leaves alone)
+        assert actions.apply_status(c, fid, "appealed", "appeal faxed late", None, OTHER, after + "T16:00:00+00:00", "appealed")
+        c.commit()
+        yr = results.year_figures(c, today)
+        assert any(fid in wk["lost"] for wk in yr["weeks"].values())
+    finally:
+        store.close()
