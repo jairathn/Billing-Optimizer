@@ -818,3 +818,21 @@ def test_the_dashboards_copy_carries_the_reports(world, tmp_path):
             copy.close()
     finally:
         store.close()
+
+
+def test_a_report_counts_in_the_practices_week_not_utcs(world, tmp_path, monkeypatch):
+    """Pressed at 9 PM on a Sunday where the practice is (Monday 01:00 in UTC), the report is that Sunday's week's."""
+    monkeypatch.setenv("REMITWATCH_TZ", "America/New_York")
+    store = store_of("file", world, tmp_path)
+    try:
+        c = store.conn
+        fid = _fid(c, 11)
+        assert actions.apply(c, {"kind": "report", "finding_id": fid, "reason": "paid", "actor": STAFF, "at": "2026-05-04T01:00:00+00:00",
+                                 "seen": "open"})
+        c.commit()
+        fig = mistakes.figures(c, "2026-05-04")
+        assert fig["weeks"][0]["week"] == results.week_of("2026-05-03") != results.week_of("2026-05-04")
+        assert fig["patterns"][0]["last"] == "2026-05-03"
+        assert [x[0] for x in mistakes.list_entries(c, f"mistake:week:{fig['weeks'][0]['week']}")] == [fid]
+    finally:
+        store.close()
