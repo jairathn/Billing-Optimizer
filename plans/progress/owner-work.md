@@ -6,7 +6,10 @@ store copies are deleted after each run). Invented data only in the tests. Not p
 Commits: 15cb8e1 and 9bdde6c (the failing tests), 1540959 (the fix, the docs, plans/tools/owner_measure.py), 9da5998 (the
 existing tests the rule changed, each keeping what it guards), 8ec27fb (this file). Mend 1 (the checker's finding, see
 "Mend 1" below): bba3cac (the failing test), 57e73ce (the fix, docs/OPERATIONS.md), 3bfc6df (the test reads Today's strip
-and the server's own pages too, and a loss in the week being read), then this file and plans/tools/owner_hosts_measure.py.
+and the server's own pages too, and a loss in the week being read), 14ace0b (this file and
+plans/tools/owner_hosts_measure.py). A usage limit stopped that run while the newest libraries ran; the next run kept all
+four commits, checked them again on the branch head and finished the four environments ("Mend 1, finished" below), then
+this file.
 
 ## The problem (measured on main's run of the private copy, 2026-11-24 data, read 2026-12-01)
 
@@ -215,10 +218,34 @@ times):
 
 With the code before the fix the copy put 249 of the owner's losses, $17,313, back in the billers' figure.
 
+**Mend 1, finished (after a usage limit stopped the run above).** That run stopped while the newest libraries ran. The
+next run read its commits and the worktree (clean), kept all four commits, and checked them again on the branch head
+(14ace0b, whose code is 3bfc6df's):
+- The checker's own script (`$S/fxc_checks/rv_test_gone_owner_host.py`, invented data: a vendor's fees and a takeback,
+  $90 each, the fees no longer listed): the server's store and the dashboard's copy both say $90 lost and $90 on the
+  owner's line; the registry keeps the fees' row (gone, $90, FEE_SKIM) and the copy holds no registry. With bba3cac's
+  results.py put back (the code before the fix) the copy says $180 lost and $0 on the owner's line while the server says
+  $90 and $90. Restored exactly (`git checkout`, then `git diff --quiet`).
+- The hosts test with the code before the fix: its four cases fail, each because the dashboard's copy of the file store
+  and of the compact image says $180 lost on 2 items and nothing on the owner's line, where the server's pages and the
+  image say $90 on 1 and $90 on 1. Restored exactly; on the head tests/test_owner_work.py passes (14 cases).
+- Every page that counts the owner's work, compared host by host (`$S/fx/owner_mend3/test_zz_hosts_diff.py`, not
+  committed; the owner-work world of the tests after a Results refresh as a run makes it): Results, its scoreboard, Today's
+  brief, the Overview, Progress, the payers, EMA's Today, the Work page's counts and the Worklist, and the lists behind
+  Work now, Waiting, Expired, Done, at risk, the owner's line, what its windows took, lost, given up, worked and money
+  back are the same on the server's store and on the dashboard's copy, before and after two of the owner's items leave
+  the findings. Only the moment each spot check was picked differs.
+- The four environments: "Runs on the branch head (mend 1)" below.
+
 ## Left / next
 
 - Run the whole suite in the four environments and the node checks on a clean checkout before a merge (CLAUDE.md); this
-  unit ran the affected test files in python3 and the most affected ones in the other three environments.
+  unit ran the test files the change touches in each environment (see the two Runs sections below), never the whole suite.
+- Before this unit, not the owner's work: in tests/test_skin_label.py,
+  test_with_the_policy_off_every_figure_is_what_it_was_without_the_policy_or_the_label compares two weekly reports built
+  a moment apart, and the report's first line carries the minute it was built. It fails when the two straddle a minute
+  (seen once, Python 3.11, 21:58 and 21:59) and passes when run again. The fix belongs to that test (compare the reports
+  without their first line), with a failing test first.
 - The owner's open dollars count a routine-rate review at its dollars short as stored, as Work now did; a review listed
   again with claims already lost counts those claims in both the open dollars and what its windows took (each dollar
   once holds for the billers' figures). On the private copy the reviews in Work now are 29, $4,797. If the owner wants the
@@ -248,6 +275,27 @@ With the code before the fix the copy put 249 of the owner's losses, $17,313, ba
   Connection.serialize or deserialize in that build: 2 owner-work tests on their compact-image half, 5 test_skin_label
   cases), as CLAUDE.md allows.
 - Not run: the whole suite in the four environments (other agents share this machine): run it before a merge.
+
+## Runs on the branch head (mend 1)
+
+On 14ace0b, whose code is 3bfc6df's (the commit after it changes only this file). The lists:
+`$S/fx/owner_mend2/files_all.txt` (71 files: every test file that reads the Results figures, the dashboard's copy, the
+cycles on both hosts, the pages or the docs) and `$S/fx/owner_mend2/list_focus.txt` (46 files: found by grep for the
+results module, its routes, Today's strip, the scoreboard and the weekly email, with test_cloud, test_docs, test_runlog
+and test_parity).
+- python3 3.13 / SQLite 3.53, the 71 files: 3,259 passed, 1 skipped (on 3bfc6df, by the run before the usage limit).
+- Newest libraries (FastAPI 0.165.0, Starlette 1.10.0, httpx 0.29.0, pydantic 2.14.4, pytest 9.2.0; `pip install
+  --upgrade -r requirements-dev.txt` found nothing newer on 1 Dec), the 71 files: 3,259 passed, 1 skipped (1,676 passed and
+  1 skipped before the usage limit, 1,583 passed after it).
+- Python 3.12 / SQLite 3.45, the 46 files: 2,287 passed, 1 skipped.
+- Python 3.11.1 / SQLite 3.40.0, the 46 files: 2,114 passed, 36 skipped, 39 failed and 82 errors (121). Run again with
+  their reasons, 120 fail because that build has no Connection.serialize or deserialize, as CLAUDE.md allows (117
+  serialize; 2 deserialize, the compact-image half of two owner-work tests, whose file half passes first; 1 the runtime
+  self-test, which serializes an image). The last one, test_skin_label's [file] case above, passed when run again: the
+  minute flake in "Left / next". The hosts test of mend 1 passes there, all four cases, on both store kinds and their
+  copies (run again on its own: 4 passed).
+- tests/test_docs.py on the final tree (this file included), in the four environments: 40 passed, 1 skipped in each.
+- Node: no page changed in mend 1; on 3bfc6df calc_model_check 79 of 79 and lab_review_check 143 of 143 true.
 
 ## Next command
 
