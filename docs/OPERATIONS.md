@@ -249,7 +249,13 @@ What it does:
   of its amount (whole-claim denials, claims no payer answered, EMA's never sent, rejected and denied claims, a repricing
   request, and the reasons EMA posts as contractual), and the item's panel says what was left out and its dollars. A claim
   whose other lines are nothing to chase (billed at $0 or under $1, a post-op visit, G2211) is wholly the code's: the next
-  analysis lists the code's lines alone and lets it go.
+  analysis lists the code's lines alone and lets it go. A reason EMA posts as contractual is different: it lists G2211 and
+  every other code's write-offs, so it is let go only when no other code holds a written-off dollar under it. A G2211, a
+  99024 or a small charge written off beside the code keeps the reason listed for them, without the code's dollars.
+- The rule lets go only what is wholly on its codes, at every analysis. An item it let go that later holds money on another
+  code too (a reason EMA posts as contractual gains another code's write-off in the same year, a claim gains a line) is
+  listed again at the next analysis, To do, and its history says why. An item someone decided after the rule stays as they
+  left it.
 - The owner's contract questions leave the code out too: a contract question about the code itself goes to Let go, a
   clinician's rate gap and a payer's multiple-procedure terms lose its claims and dollars (the panel says what was left
   out), and the comparison with Medicare on Bigger wins and Contracts leaves its lines and dollars out.
