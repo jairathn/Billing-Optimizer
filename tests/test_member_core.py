@@ -1,0 +1,594 @@
+"""
+One person, one member id, however the payer writes it (the practice manager's item of 2026-12-01).
+
+An Anthem Mohs 17311 paid at exactly half was listed as short ($330). The patient's higher procedure that day (14021, the
+same clinician) sat on another claim, and the two remittances wrote the patient's member id differently: one with Anthem's
+three-character plan prefix (twelve characters), one without it (nine). Every rule that asks "is this the same person"
+compared the ids exactly, so the 14021 was someone else's and half the rate looked short. codes.member_core is now the one
+comparison: letters and digits, and an id of twelve or more whose first three hold a letter without those three. It is
+used everywhere a member id decides whether two claims, a claim and an 837, two 837s, or a fax and a claim are one
+person's; the name still has to agree, so a family on one subscriber id stays two people, and an id of fewer than six
+letters and digits is never a key.
+
+Every claim id, member id, name, amount and date here is invented (the repository's builders: tests/test_837_sends,
+tests/test_features, tests/test_fx_837, tests/test_fx_exports, tests/test_resolution). Each test that runs detection runs
+on the server's store file and on the compact in-memory store the serverless cycle builds and analyses.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from remitwatch import codes  # noqa: E402
+from remitwatch.detect import Detector, patient_keys  # noqa: E402
+from tests.test_837_sends import KINDS, _chased, _remits, _store, _visits, send  # noqa: E402
+from tests.test_features import NPI, svc  # noqa: E402
+from tests.test_fx_837 import clm837, paid_as  # noqa: E402
+
+DOS = "20260914"
+DAY = "2026-09-14"
+V = [("99214", "223.65", DOS)]
+LONG, SHORT = "XQZ482913570", "482913570"
+# (the form with the plan prefix, the form without it): letters + 9, letter-digit-letter + 9, and short forms that hold
+# letters themselves (999A99999, AA9999999, 9999999AA), all invented
+FORMS = [(LONG, SHORT), ("X4Q482913570", SHORT), ("XQZ48291A570", "48291A570"), ("XQZAB4829135", "AB4829135"),
+         ("XQZ4829135AB", "4829135AB")]
+
+
+# ======================================================================================================== builders
+def clp(claim_id: str, lines: str, *, member: str, last: str = "TESTER", first: str = "MARY", status: str = "1",
+        charge: str = "1000.00", paid: str = "100.00", dos: str = DOS, cfi: str = "12") -> str:
+    """One answered claim (CLP) naming its patient (NM1*QC, with this member id) and its clinician (NM1*82); `lines` is the
+    SVC part (tests/test_features.svc)."""
+    return (f"CLP*{claim_id}*{status}*{charge}*{paid}*0.00*{cfi}*P{claim_id[4:9]}*11~NM1*QC*1*{last}*{first}****MI*{member}~"
+            f"NM1*82*2*TEST PROVIDER*****XX*{NPI}~DTM*232*{dos}~{lines}")
+
+
+def usual(code: str, allowed: str, tag: str, n: int = 25) -> list[str]:
+    """Anthem allowing `code` at `allowed` on other patients' claims: its usual rate for it."""
+    return [clp(f"CB000{tag}{i:02d}C017", svc(code, "2500.00", allowed, allowed, f"CAS*CO*45*{2500 - float(allowed):.2f}~", dos=DOS),
+                member=f"Q{tag}{i:02d}913745", last=f"USUAL{tag}{i}", first="PAT") for i in range(n)]
+
+
+def mohs_at_half(member: str, first: str = "MARY", last: str = "TESTER") -> str:
+    """The 17311 on claim CB0000A01, allowed $330.00: half of Anthem's usual $660.00."""
+    return clp("CB0000A01C017", svc("17311", "1500.00", "330.00", "330.00", "CAS*CO*45*1170.00~", dos=DOS), member=member,
+               first=first, last=last)
+
+
+def repair(claim_id: str, member: str, first: str = "MARY", last: str = "TESTER") -> str:
+    """A 14021 the same day, by the same clinician, allowed $900.00 in full."""
+    return clp(claim_id, svc("14021", "2500.00", "900.00", "900.00", "CAS*CO*45*1600.00~", dos=DOS), member=member, first=first,
+               last=last)
+
+
+def with_clinician(x837: str) -> str:
+    """An 837 claim naming its rendering clinician (2310B NM1*82), the one the remittances name."""
+    return x837.replace("~LX*1~", f"~NM1*82*1*PROVIDER*TEST****XX*{NPI}~LX*1~", 1)
+
+
+def mohs_items(s) -> list[tuple]:
+    return [(f["signal"], f["shortfall_cents"]) for f in listed(s, "patient_control_number='CB0000A01C017'")]
+
+
+def listed(s, where: str, *args) -> list[dict]:
+    return [dict(r) for r in s.query(f"SELECT * FROM findings WHERE COALESCE(stale,0)=0 AND {where}", args)]
+
+
+def salted(s) -> None:
+    """The store's key salt, as EMA's readers make it: patients' names are compared by their keyed hash only."""
+    from remitwatch import ema_reports as er
+    er.ensure_schema(s.conn)
+    s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", ("cd" * 32,))
+    s.conn.commit()
+
+
+def answered(claim_id: str, member: str, last: str = "SAMPLE", first: str = "PAT", *, paid: str = "117.60", code: str = "99214",
+             charge: str = "223.65", dos: str = DOS, cfi: str = "12") -> str:
+    """Anthem's answer as primary to one service (paid, or denied CO-16 when `paid` is 0), naming the patient with this
+    member id."""
+    cas = f"CAS*CO*45*{float(charge) - float(paid):.2f}~" if float(paid) > 0 else f"CAS*CO*16*{charge}~"
+    return (f"CLP*{claim_id}*1*{charge}*{paid}*0.00*{cfi}*P{claim_id[4:9]}*11~NM1*QC*1*{last}*{first}****MI*{member}~"
+            f"NM1*82*2*TEST PROVIDER*****XX*{NPI}~DTM*232*{dos}~" + svc(code, charge, paid, paid if float(paid) > 0 else None, cas, dos=dos))
+
+
+# ============================================================================================================= the core
+def test_the_core_of_a_member_id_is_the_same_with_and_without_the_plan_prefix():
+    for long_, short in FORMS:
+        assert codes.member_core(long_) == codes.member_core(short) == short, (long_, short)
+    # how a card prints it, or a lower-case entry
+    assert codes.member_core("xqz-4829 13570") == SHORT
+    # digits only keep their first three (a long numeric id is no prefixed one), and an id under twelve is kept whole
+    assert codes.member_core("004482913570") == "004482913570" and codes.member_core("X48291357A") == "X48291357A"
+    # another id with the same prefix is another core
+    assert codes.member_core("XQZ482913571") != codes.member_core(SHORT)
+    # SQL compares cores: rw_member_core, registered beside rw_name_key
+    import sqlite3
+
+    from remitwatch import ema_reports as er
+    conn = sqlite3.connect(":memory:")
+    er.register_functions(conn, salt=b"\x01" * 32)
+    assert conn.execute("SELECT rw_member_core(?), rw_member_core(?), rw_member_core('N/A')", (LONG, SHORT)).fetchone() == (
+        SHORT, SHORT, None)
+
+
+def test_the_same_person_key_compares_the_core_and_still_needs_the_name():
+    for long_, short in FORMS:
+        assert patient_keys(long_, "Tester", "Mary")[0] == patient_keys(short, "TESTER", "MARY")[0] is not None
+        # a family on one subscriber id: the core is shared, the first name is not
+        assert patient_keys(long_, "TESTER", "MARY")[0] != patient_keys(short, "TESTER", "JOHN")[0]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_short_member_id_is_never_a_key(tmp_path, kind):
+    """Fewer than six letters and digits ('12345', 'N/A', 'NONE') is written for many people: no key, anywhere. The 837 pass:
+    bill CB0000N02 went to Anthem under member id W1234 (its 837 read before the patient loop was read, so it names no
+    patient) and was never answered; Anthem paid a 99214 that day on bill CB0000N01 for another person under the same short
+    id. Before, the short id made that payment this visit's (T-N10) and N02 was dropped: it is chased."""
+    from tests.test_fx_exports import _read_before_v2
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000N02C017", V, member="W1234")], "20260915")
+    _read_before_v2(s, "CB0000N02C017")
+    _remits(s, tmp_path, [paid_as("CB0000N01C017", "W1234", "OTHERPERSON", "ZED")], "20261001")
+    _remits(s, tmp_path, _visits(), "20261110")
+    found = _chased(s, "t1")
+    assert "CB0000N02C017" in found, "another person's payment under a five-character id paid this visit"
+    s.close()
+    for v in ("AB123", "12-345", "N/A", "NONE", "", "   ", None):
+        assert codes.member_core(v) is None, v
+        assert patient_keys(v, "TESTER", "MARY")[0] is None, v
+    assert codes.member_core("AB1234") == "AB1234"      # six is enough; the prefix rule never makes a core under nine
+
+
+# ============================================================================== the manager's item: the day's other claim
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("long_,short", FORMS)
+@pytest.mark.parametrize("swap", [False, True])
+def test_a_mohs_at_half_beside_a_higher_procedure_on_a_claim_with_the_other_form_of_the_id_is_not_listed(tmp_path, kind, long_,
+                                                                                                         short, swap):
+    """The manager's item: Anthem paid the 17311 at exactly half ($330 of its $660) because the 14021 the same day, by the
+    same clinician, on the patient's other claim was the higher-valued procedure. One remittance writes the member id with
+    the plan prefix, the other without it. Half is the payer's correct multiple-procedure share: nothing is listed.
+    The control: the same day where the 14021 is another patient's (another first name, the same id): the 17311 stays
+    listed, $330 short."""
+    a, b = (short, long_) if not swap else (long_, short)
+    s = _store(tmp_path / "one", kind)
+    _remits(s, tmp_path / "one", usual("17311", "660.00", "U") + [mohs_at_half(a), repair("CB0000A02C017", b)], "20261001")
+    det = Detector(s, run_id="t1")
+    det.run()
+    assert mohs_items(s) == [], mohs_items(s)
+    assert det.ema_counts["mppr_other_claim"] == 1, dict(det.ema_counts)
+    s.close()
+    s = _store(tmp_path / "two", kind)
+    _remits(s, tmp_path / "two", usual("17311", "660.00", "U") + [mohs_at_half(a), repair("CB0000A02C017", b, first="JOHN")],
+            "20261001")
+    Detector(s, run_id="t1").run()
+    assert mohs_items(s) == [("UNDERPAID_VS_OWN_RATE", 33000)], mohs_items(s)
+    s.close()
+
+
+@pytest.fixture(autouse=True)
+def _dirs(tmp_path):
+    for d in ("one", "two", "three"):
+        (tmp_path / d).mkdir()
+
+
+# ============================================================================== the 837 pass: a visit paid under another bill
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("sent,paid", [(LONG, SHORT), (SHORT, LONG)])
+def test_a_never_answered_837_whose_visit_was_paid_under_another_bill_with_the_other_form_of_the_id_is_not_chased(tmp_path, kind,
+                                                                                                               sent, paid):
+    """(T-N10 across the two forms.) The practice sent bill CB0000N02 (September 15) with the member id one way; Anthem never
+    answered it, but paid the visit (99214 of September 14) as primary on bill CB0000N01, its remittance writing the member
+    id the other way. The visit is paid: N02 is not chased. The family across the two forms: child B's bill CB0000N12 (its
+    837 names child B under the subscriber's id) was never answered; child A's visit that day was paid on bill CB0000N11
+    under the other form of the id. Another first name: child A's payment does not pay child B's visit."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000N02C017", V, member=sent),
+                       clm837("CB0000N12C017", V, member=sent, patient=("SAMPLE", "CHILDB", "20170704"))], "20260915")
+    _remits(s, tmp_path, [paid_as("CB0000N01C017", paid, "SAMPLE", "PAT"), paid_as("CB0000N11C017", paid, "SAMPLE", "CHILDA")],
+            "20261001")
+    _remits(s, tmp_path, _visits(), "20261110")
+    found = _chased(s, "t1")
+    assert "CB0000N02C017" not in found, found.get("CB0000N02C017", {}).get("title")
+    assert "CB0000N12C017" in found
+    s.close()
+
+
+# =========================================================================================================== the family
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_family_member_on_the_subscribers_id_is_never_the_patients_same_day_procedure(tmp_path, kind):
+    """A son (JOHN) and his mother (MARY, the subscriber) under one member id, with and without the plan prefix: the core is
+    shared, the first name is not. John's 17311 was paid at half. That day, by the same clinician, Mary had a 14021:
+    - on a remittance of its own (the id with the prefix): not John's procedure (patient_keys needs the name);
+    - billed on an 837 under her own id (the subscriber is the patient), no answer on file yet, with the id written either
+      way: not John's procedure either (the 837 names Mary's first name). Before, the 837 under the very same id counted as
+      John's procedure, as if paid in full, and his half rate read as the payer's share.
+    John's 17311 is listed, $330 short, each time."""
+    s = _store(tmp_path / "one", kind)
+    _remits(s, tmp_path / "one", usual("17311", "660.00", "U") + [mohs_at_half(SHORT, first="JOHN"), repair("CB0000A02C017", LONG)],
+            "20261001")
+    Detector(s, run_id="t1").run()
+    assert mohs_items(s) == [("UNDERPAID_VS_OWN_RATE", 33000)], mohs_items(s)
+    s.close()
+    for d, mary in (("two", SHORT), ("three", LONG)):
+        s = _store(tmp_path / d, kind)
+        send(s, tmp_path / d, [with_clinician(clm837("CB0000A02C017", [("14021", "2500.00", DOS)], member=mary,
+                                                      subscriber=("TESTER", "MARY", None)))], "20260915")
+        _remits(s, tmp_path / d, usual("17311", "660.00", "U") + usual("14021", "900.00", "R") + [mohs_at_half(SHORT, first="JOHN")],
+                "20261001")
+        Detector(s, run_id="t1").run()
+        assert mohs_items(s) == [("UNDERPAID_VS_OWN_RATE", 33000)], (mary, mohs_items(s))
+        s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_items_story_weighs_the_patients_own_claims_only_whatever_form_the_id_is_written_in(tmp_path, kind):
+    """The item's story (states.same_day_lines, story._payer_paid_like) tells the patient's other claims as detection does:
+    the member id by its core and the name. Mary's 17311 at half (id without the prefix):
+    - her 14021 that day on a claim whose remittance writes the id with the prefix is her other procedure that day (the
+      check-first sentence names it), and her 17110 paid on another date is the payer paying the code for her;
+    - her son John's 11602 that day and 17110 on another date, under the very same id, are not hers (before, the id
+      alone made them hers, and her own 14021 under the other form was missed)."""
+    from remitwatch import states, story
+    s = _store(tmp_path / "one", kind)
+    _remits(s, tmp_path / "one", [mohs_at_half(SHORT), repair("CB0000A02C017", LONG),
+                                  clp("CB0000A03C017", svc("17110", "180.00", "90.00", "90.00", "CAS*CO*45*90.00~", dos="20260901"),
+                                      member=LONG, dos="20260901"),
+                                  clp("CB0000J02C017", svc("11602", "300.00", "150.00", "150.00", "CAS*CO*45*150.00~", dos=DOS),
+                                      member=SHORT, first="JOHN"),
+                                  clp("CB0000J03C017", svc("17110", "180.00", "90.00", "90.00", "CAS*CO*45*90.00~", dos="20260902"),
+                                      member=SHORT, first="JOHN", dos="20260902")], "20261001")
+    ck = s.conn.execute("SELECT claim_key FROM claims WHERE patient_control_number='CB0000A01C017'").fetchone()[0]
+    f = {"patient_control_number": "CB0000A01C017", "claim_key": ck, "service_date": DAY, "procedure_code": "17311",
+         "payer_group": "Anthem / BCBS"}
+    assert [(d["code"], d["allowed"]) for d in states.same_day_lines(s.conn, f)] == [("14021", 90000)]
+    like = story._payer_paid_like(s.conn, dict(f, procedure_code="17110"))
+    assert like and like["dates"] == ["2026-09-01"], like
+    s.close()
+
+
+# =================================================================================================== each other site
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_denial_closes_on_the_payment_of_its_service_on_a_claim_with_the_other_form_of_the_id(tmp_path, kind):
+    """(The denial rules' payment on another claim, patient_keys.) Anthem denied Mary's 99214 of April 1 on bill CB0000300
+    (CO-16, id without the prefix) and paid it in May on bill CB0000700, whose remittance writes the id with the prefix.
+    The service is paid: the denial is closed by that payment, not left open as 'the same name on another member number'."""
+    from tests.test_features import clean_visits
+    from tests.test_resolution import visit
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, clean_visits(1, 25, "99214", "223.65", "117.60") + [visit(300, f"TESTER*MARY****MI*{SHORT}", paid="0.00")],
+            "20260415")
+    _remits(s, tmp_path, [visit(700, f"TESTER*MARY****MI*{LONG}")], "20260520")
+    Detector(s, run_id="t1").run()
+    got = [(r["signal"], r["status"], r["hint"]) for r in s.query("SELECT signal, status, hint FROM findings WHERE category='denial' "
+                                                                 "AND patient_control_number='CB0000300C017'")]
+    assert got and all(st == "resolved" for _sig, st, _h in got), got
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_whole_charge_co45_is_no_denial_when_the_payer_allowed_the_service_on_a_claim_with_the_other_form_of_the_id(tmp_path,
+                                                                                                                   kind):
+    """(_patient_of_claims, the CO-45 rule.) Anthem took the whole charge of Mary's 99214 as CO-45 on bill CB0000C01 (id
+    without the prefix, nothing paid on the claim) and allowed the same service on bill CB0000C02 (its remittance with the
+    prefix): the payer answered it elsewhere, so the CO-45 line is no denial."""
+    from tests.test_features import clean_visits
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, clean_visits(1, 25, "99214", "223.65", "117.60", dos=DOS) + [
+        clp("CB0000C01C017", svc("99214", "223.65", "0.00", None, "CAS*CO*45*223.65~", dos=DOS), member=SHORT, charge="223.65",
+            paid="0.00"),
+        clp("CB0000C02C017", svc("99214", "223.65", "117.60", "117.60", "CAS*CO*45*106.05~", dos=DOS), member=LONG, charge="223.65",
+            paid="117.60")], "20261001")
+    det = Detector(s, run_id="t1")
+    det.run()
+    assert listed(s, "patient_control_number='CB0000C01C017'") == []
+    assert det.ema_counts["co45_answered_elsewhere"] == 1, dict(det.ema_counts)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_patients_other_answered_procedure_on_an_837_counts_though_its_remittance_writes_the_name_and_id_otherwise(tmp_path, kind):
+    """(_same_person.) Mary's 14021 that day went out on bill CB0000A02, its 837 under her id as the 17311's remittance writes
+    it. Anthem's answer to it allowed $900 and wrote her id with the plan prefix and her married name (TESTERSON). The same
+    first name under the same id (its core) is the same person: the answer is hers, the 14021 the day's higher procedure,
+    and the 17311 at half is the payer's share. Nothing is listed."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [with_clinician(clm837("CB0000A02C017", [("14021", "2500.00", DOS)], member=SHORT,
+                                             subscriber=("TESTER", "MARY", None)))], "20260915")
+    _remits(s, tmp_path, usual("17311", "660.00", "U") + [mohs_at_half(SHORT), repair("CB0000A02C017", LONG, last="TESTERSON")],
+            "20261001")
+    Detector(s, run_id="t1").run()
+    assert mohs_items(s) == [], mohs_items(s)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_patients_unanswered_procedure_on_an_837_with_the_other_form_of_the_id_counts_in_the_day(tmp_path, kind):
+    """(_billed_same_day.) Mary's 14021 that day went out on bill CB0000A02, its 837 writing her id with the plan prefix;
+    no answer is on file yet. It is worth Anthem's $900 for a 14021, more than the 17311: the 17311 at half is the payer's
+    share for a second procedure. Nothing is listed."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [with_clinician(clm837("CB0000A02C017", [("14021", "2500.00", DOS)], member=LONG,
+                                             subscriber=("TESTER", "MARY", None)))], "20260915")
+    _remits(s, tmp_path, usual("17311", "660.00", "U") + usual("14021", "900.00", "R") + [mohs_at_half(SHORT)], "20261001")
+    det = Detector(s, run_id="t1")
+    det.run()
+    assert mohs_items(s) == [], mohs_items(s)
+    assert det.ema_counts["mppr_billed_837"] == 1, dict(det.ema_counts)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_code_one_patient_is_paid_twice_a_day_under_both_forms_of_the_id_is_not_taken_for_a_once_a_day_code(tmp_path, kind):
+    """(The count of codes paid more than once for a patient on a date.) Twenty patients each had two 11102 biopsies paid the
+    same day on two claims, one remittance writing the id with the plan prefix and one without. Counted by the id as
+    written, each looked like one biopsy a day, and 11102 a code paid once: a payment of it on another claim closed Zoe's
+    denial of an 11102 as paid. Counted by the core, 11102 is paid twice a day for a patient: that payment may be for
+    another biopsy, so the denial stays open with that hint."""
+    from tests.test_resolution import visit
+    s = _store(tmp_path, kind)
+    pairs = []
+    for i in range(20):
+        short = f"48291{i:02d}57"
+        pairs += [clp(f"CB000B{i:02d}1C017", svc("11102", "180.00", "90.00", "90.00", "CAS*CO*45*90.00~", dos=DOS), member=short,
+                      first=f"P{i}", last="BIOPSY"),
+                  clp(f"CB000B{i:02d}2C017", svc("11102", "180.00", "90.00", "90.00", "CAS*CO*45*90.00~", dos=DOS),
+                      member="XQZ" + short, first=f"P{i}", last="BIOPSY")]
+    _remits(s, tmp_path, pairs + [visit(300, f"TESTER*ZOE****MI*{SHORT}", code="11102", charge="180.00", paid="0.00", dos=DOS)],
+            "20260915")
+    _remits(s, tmp_path, [visit(700, f"TESTER*ZOE****MI*{SHORT}", code="11102", charge="180.00", paid="90.00", allowed="90.00",
+                                dos=DOS)], "20261001")
+    Detector(s, run_id="t1").run()
+    got = [(r["status"], r["hint"]) for r in s.query("SELECT status, hint FROM findings WHERE category='denial' "
+                                                    "AND patient_control_number='CB0000300C017'")]
+    assert got and all(st == "open" and (h or "").startswith("Possibly paid on claim CB0000700C017") for st, h in got), got
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("on_file,asked", [(SHORT, LONG), (LONG, SHORT)])
+def test_the_names_a_member_id_carries_are_read_under_every_form_of_the_id(tmp_path, kind, on_file, asked):
+    """(_patient_keys.) An 837 claim under one form of the id; the remittances name one person under the other form
+    (SAMPLE PAT): that name is the claim's patient's weak name, whichever form is on file (the look-up is given every form
+    written on file, _member_forms). Where they name two people under the two forms (a family), the id names no one."""
+    from remitwatch import ema_reports as er
+    s = _store(tmp_path, kind)
+    salted(s)
+    _remits(s, tmp_path, [answered("CB0000X01C017", on_file, dos="20260801")], "20260815")
+    er.register_functions(s.conn, create=False)
+    det = Detector(s, run_id="t")
+    cd = {"pcn": "CB0000X09C017", "b": "CB0000X09", "items": [], "k": {"member": asked}}
+    key = er.name_key_parts(bytes.fromhex("cd" * 32), "SAMPLE", "PAT")
+    assert det._patient_keys([cd], {}) == {"CB0000X09C017": {key}}
+    _remits(s, tmp_path, [answered("CB0000X02C017", asked, first="KID", dos="20260802")], "20260816")
+    assert Detector(s, run_id="t2")._patient_keys([cd], {}) == {}
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_one_visit_billed_twice_under_the_two_forms_of_the_id_is_chased_once(tmp_path, kind):
+    """(_who, _one_patient, _837_one_visit.) Sample Pat's visit of September 14 went to Anthem on bill CB0000M21 (September
+    15, the id with the plan prefix) and again on bill CB0000M22 (September 25, the id without it); neither was answered.
+    One visit, one patient: only the newer bill is chased. The family: two children under the subscriber's id written the
+    two ways, each 837 naming its own child, are two visits."""
+    s = _store(tmp_path / "one", kind)
+    send(s, tmp_path / "one", [clm837("CB0000M21C017", V, member=LONG)], "20260915")
+    send(s, tmp_path / "one", [clm837("CB0000M22C017", V, member=SHORT)], "20260925")
+    _remits(s, tmp_path / "one", _visits(), "20261110")
+    assert set(_chased(s, "t1")) == {"CB0000M22C017"}
+    s.close()
+    s = _store(tmp_path / "two", kind)
+    send(s, tmp_path / "two", [clm837("CB0000F01C017", V, member=LONG, patient=("SAMPLE", "CHILDA", "20150301")),
+                               clm837("CB0000F02C017", V, member=SHORT, patient=("SAMPLE", "CHILDB", "20170704"))], "20260915")
+    _remits(s, tmp_path / "two", _visits(), "20261110")
+    assert set(_chased(s, "t1")) == {"CB0000F01C017", "CB0000F02C017"}
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("older,newer", [(LONG, SHORT), (SHORT, LONG)])
+def test_an_older_bill_gives_way_to_the_newer_bill_its_payer_answered_under_the_other_form_of_the_id(tmp_path, kind, older, newer):
+    """(_837_answered_carriers.) Sample Pat's visit went to Anthem on bill CB0000Q31 (September 15, the id one way; its 837
+    names her) and got no answer; the practice made the bill again as CB0000Q32 (September 25, the id the other way; read
+    before the reader kept the patient), and Anthem denied Q32 as primary, naming her. The visit's answer is on the newer
+    bill: Q31 is not chased as never answered, whichever bill wrote the plan prefix."""
+    from tests.test_fx_exports import _read_before_v2
+    s = _store(tmp_path, kind)
+    who = ("SAMPLE", "PAT", "19600101")
+    send(s, tmp_path, [clm837("CB0000Q31C017", V, member=older, subscriber=who)], "20260915")
+    send(s, tmp_path, [clm837("CB0000Q32C017", V, member=newer, subscriber=who)], "20260925")
+    _read_before_v2(s, "CB0000Q32C017")
+    _remits(s, tmp_path, [answered("CB0000Q32C017", newer, paid="0.00")], "20261020")
+    _remits(s, tmp_path, _visits(), "20261110")
+    found = _chased(s, "t1")
+    assert "CB0000Q31C017" not in found, sorted(found)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("before,after", [(SHORT, LONG), (LONG, SHORT)])
+def test_a_never_answered_claims_payer_group_is_the_one_its_members_other_claims_were_answered_as(tmp_path, kind, before, after):
+    """(The 837 pass's payer group by the same member's other claims.) Bill CB0000G01 went to Anthem (payer id 00660) under
+    one form of the id and was never answered. The same member's earlier claim to that payer id, sent under the other form,
+    was answered as Anthem's Medicare Advantage plan (filing indicator 16). The never-answered claim is that plan's, not
+    Anthem's commercial one (its windows and its rates are the plan's), whichever claim wrote the plan prefix. Both plans'
+    remittances reach November 10."""
+    from tests.test_features import claim
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000G00C017", [("99214", "223.65", "20260601")], member=before)], "20260602")
+    _remits(s, tmp_path, [answered("CB0000G00C017", before, dos="20260601", cfi="16")], "20260620")
+    send(s, tmp_path, [clm837("CB0000G01C017", V, member=after)], "20260915")
+    _remits(s, tmp_path, _visits() + [claim(i, svc("99214", "223.65", "117.60", "117.60", "CAS*CO*45*106.05~"), cfi="16")
+                                      for i in range(200, 225)], "20261110")
+    found = _chased(s, "t1")
+    assert found["CB0000G01C017"]["payer_group"] == "Anthem / BCBS Medicare Advantage", found["CB0000G01C017"]["payer_group"]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_twins_kin_carries_member_ids_by_their_core(tmp_path, kind):
+    """(_twin_kin, _twins_by_name.) A send-day twin's patient has another EMA claim held by bill CB0000K02, whose 837 writes
+    the member id with the plan prefix; the claim being matched (bill CB0000K01) went out under the id without it. The
+    twin's kin and the claim's patient (_who) share the id's core, so the twin is the claim's patient's."""
+    from remitwatch import ema_reports as er
+    s = _store(tmp_path, kind)
+    salted(s)
+    send(s, tmp_path, [clm837("CB0000K01C017", V, member=SHORT), clm837("CB0000K02C017", [("99213", "150.00", "20260801")],
+                                                                         member=LONG)], "20260915")
+    s.conn.executemany("INSERT INTO ema_lines (link, svc, cpt, bill, person) VALUES (?, ?, ?, ?, ?)",
+                       [(7001, DAY, "99214", None, 55), (7002, "2026-08-01", "99213", "CB0000K02", 55)])
+    s.conn.commit()
+    er.register_functions(s.conn, create=False)
+    det = Detector(s, run_id="t")
+    kin = det._twin_kin([7001])
+    who = det._who([{"pcn": "CB0000K01C017", "b": "CB0000K01", "items": [], "k": {}}], {})
+    assert kin[7001]["bills"] == {"CB0000K02"} and kin[7001]["members"] & who["CB0000K01C017"]["members"] == {SHORT}, (kin, who)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_print_batch_claims_visit_paid_under_another_bill_with_the_other_form_of_the_id_is_paid(tmp_path, kind):
+    """(_print_batch_paid.) A claim still in EMA's print batch for Mary's 99214 of September 14, its member id written with
+    the plan prefix; Anthem paid that visit on another bill, its remittance naming her with the id without the prefix. The
+    visit is paid: the claim is a duplicate of a paid visit."""
+    from remitwatch import ema_reports as er
+    s = _store(tmp_path, kind)
+    salted(s)
+    _remits(s, tmp_path, [answered("CB0000P01C017", LONG, "TESTER", "MARY", paid="0.00"),
+                          answered("CB0000P02C017", SHORT, "TESTER", "MARY")], "20261001")
+    er.register_functions(s.conn, create=False)
+    det = Detector(s, run_id="t")
+    det.load()
+    cd = {"pcn": "CB0000P01C024", "b": "CB0000P01", "items": [("99214", DAY, 22365, 1.0, None, None)], "k": {"member": LONG},
+          "grp": "Anthem / BCBS", "ema_payer": "Anthem Blue Cross"}
+    assert det._print_batch_paid([cd], {}) == {"CB0000P01C024": {(DAY, "99214", "")}}
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_archive_keeps_one_patients_day_together_under_both_forms_of_the_id(tmp_path, kind):
+    """(archive._pday_fn.) Mary's 17311 (bill CB0000A01, the id without the prefix) and 14021 (bill CB0000A02, with it) of one
+    day are one patient's day: they leave and come back together. A day archived before (its key made from the whole id)
+    is still found by a claim of that day in the store."""
+    from remitwatch import archive
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, [mohs_at_half(SHORT), repair("CB0000A02C017", LONG)], "20261001")
+    archive.ensure_schema(s.conn)
+    archive._plan_tables(s.conn)
+    groups = archive._day_groups(s.conn)
+    assert groups.get("CB0000A01") == groups.get("CB0000A02") == "CB0000A01", groups
+    # archived bills of the day: one under the key the archive made before (the whole id), one under today's key
+    old = hashlib.sha256(f"P:{LONG}|TESTER|MARY#{DAY}".encode()).hexdigest()[:24]
+    new = archive._pday_fn(SHORT, "TESTER", "MARY", DAY)
+    s.conn.executemany("INSERT INTO archive_bills (bill, svc_hi) VALUES (?, ?)", [("CB0000Z01", DAY), ("CB0000Z02", DAY)])
+    s.conn.executemany("INSERT INTO archive_days (k, bill) VALUES (?, ?)", [(old, "CB0000Z01"), (new, "CB0000Z02")])
+    s.conn.commit()
+    assert archive._day_touched(s.conn) == {"CB0000Z01", "CB0000Z02"}
+    s.close()
+
+
+@pytest.mark.parametrize("copy", [False, True])
+def test_this_patients_items_include_the_claims_written_with_the_other_form_of_the_id(tmp_path, monkeypatch, copy):
+    """(The worklist's "this patient's items".) Mary's denials on bill CB0000E01 (id without the prefix) and CB0000E02 (with
+    it) are one patient's; her son John's under the same id is not. On the server's store and on the dashboard's copy."""
+    import sqlite3
+
+    from fastapi.testclient import TestClient
+
+    import remitwatch.api as api_mod
+    from remitwatch import cloud
+    from tests.test_features import clean_visits
+    s = _store(tmp_path, "file")
+    deny = lambda n, member, first: clp(f"CB0000E{n:02d}C017", svc("99214", "223.65", "0.00", None, "CAS*CO*50*223.65~", dos=DOS),  # noqa: E731
+                                         member=member, first=first, paid="0.00")
+    _remits(s, tmp_path, clean_visits(1, 25, "99214", "223.65", "117.60") + [deny(1, SHORT, "MARY"), deny(2, LONG, "MARY"),
+                                                                            deny(3, SHORT, "JOHN")], "20261001")
+    Detector(s, run_id="t").run()
+    path = str(tmp_path / "s.sqlite")
+    if copy:
+        path = str(tmp_path / "serving.sqlite")
+        cloud.build_serving(s.conn, path)
+    s.close()
+    monkeypatch.setattr(api_mod, "DB_PATH", path)
+    monkeypatch.setattr(api_mod, "PASSWORD", "")
+    monkeypatch.setattr(api_mod, "SHOW_PHI", True)
+    c = TestClient(api_mod.app)
+    url = "/api/findings?signal=DENIED_MEDICAL_NECESSITY"
+    by = {i["patient_control_number"]: i["claim_key"] for i in c.get(url).json()["items"]}
+    click = lambda pcn: sorted(i["patient_control_number"] for i in c.get(url, params={"patient_of": by[pcn]}).json()["items"])  # noqa: E731
+    assert click("CB0000E01C017") == click("CB0000E02C017") == ["CB0000E01C017", "CB0000E02C017"]
+    assert click("CB0000E03C017") == ["CB0000E03C017"]
+    sqlite3.connect(path).close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_payers_letter_with_the_other_form_of_the_member_id_ties_to_the_patients_item(tmp_path, kind):
+    """(fax.match_inbound.) Anthem's letter, from the number saved for Anthem, prints Mary's member id with the plan prefix,
+    the date of service and her name; the remittance of her denied 99214 wrote the id without it. The member id and the
+    date tie the letter to her item. A letter printing a five-character id ties nothing by it."""
+    from remitwatch import fax
+    from remitwatch.actions import ensure_fax_tables
+    from tests.test_features import clean_visits
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, clean_visits(1, 25, "99214", "223.65", "117.60") + [
+        clp("CB0000L01C017", svc("99214", "223.65", "0.00", None, "CAS*CO*50*223.65~", dos=DOS), member=SHORT, charge="223.65",
+            paid="0.00")], "20261001")
+    Detector(s, run_id="t").run()
+    ensure_fax_tables(s.conn)
+    s.conn.execute("""INSERT INTO payer_fax (payer_group, purpose, number, confirmed_by, confirmed_at)
+                      VALUES ('Anthem / BCBS', 'appeal', '8005550131', 'someone', '2026-11-01T00:00:00+00:00')""")
+    s.conn.commit()
+    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number='CB0000L01C017'").fetchone()[0]
+    letter = {"claim_numbers": [], "member_ids": [LONG], "service_dates": [DAY], "patient_last": "TESTER", "patient_first": "MARY"}
+    got = fax.match_inbound(s.conn, letter, caller="8005550131")
+    assert got["tied"] == [fid] and got["how"] == "member_and_date", got
+    got = fax.match_inbound(s.conn, dict(letter, member_ids=["W1234"]), caller="8005550131")
+    assert got["tied"] == [] and got["how"] is None, got
+    s.close()
+
+
+@pytest.mark.parametrize("copy", [False, True])
+def test_a_member_number_typed_with_the_plan_prefix_finds_the_claims_written_without_it(tmp_path, monkeypatch, copy):
+    """(The search boxes: the worklist's and the claim search, api._member_search_forms.) Mary's denial's remittance writes
+    her member id without the plan prefix; a biller types it as her card prints it, with the prefix (and a space or a
+    dash): both searches find her claim. Typed as the remittance writes it, it is found as before; another person's
+    number is not found by hers. On the server's store and on the dashboard's copy."""
+    from urllib.parse import quote
+
+    from fastapi.testclient import TestClient
+
+    import remitwatch.api as api_mod
+    from remitwatch import cloud
+    from tests.test_features import clean_visits
+    s = _store(tmp_path, "file")
+    deny = lambda n, member, first: clp(f"CB0000S{n:02d}C017", svc("99214", "223.65", "0.00", None, "CAS*CO*50*223.65~", dos=DOS),  # noqa: E731
+                                         member=member, first=first, paid="0.00")
+    _remits(s, tmp_path, clean_visits(1, 25, "99214", "223.65", "117.60") + [deny(1, SHORT, "MARY"), deny(2, "W77777777", "JOHN")],
+            "20261001")
+    Detector(s, run_id="t").run()
+    path = str(tmp_path / "s.sqlite")
+    if copy:
+        path = str(tmp_path / "serving.sqlite")
+        cloud.build_serving(s.conn, path)
+    s.close()
+    monkeypatch.setattr(api_mod, "DB_PATH", path)
+    monkeypatch.setattr(api_mod, "PASSWORD", "")
+    monkeypatch.setattr(api_mod, "SHOW_PHI", True)
+    c = TestClient(api_mod.app)
+
+    def worklist(text: str) -> list[str]:
+        return sorted(i["patient_control_number"] for i in
+                      c.get("/api/findings?status=all&limit=200&signal=DENIED_MEDICAL_NECESSITY", headers={"X-Search": quote(text)}).json()["items"])
+
+    def claims(text: str) -> list[str]:
+        return [x["bill"] for x in c.get("/api/claims/search", headers={"X-Search": quote(text)}).json()["items"]]
+    for typed in ("XQZ 482913570", "xqz-482913570", SHORT):
+        assert worklist(typed) == ["CB0000S01C017"], typed
+        assert claims(typed) == ["CB0000S01"], typed
+    assert worklist("XQZ77777777") == [] and worklist("W77777777") == ["CB0000S02C017"]
