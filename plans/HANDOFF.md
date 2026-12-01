@@ -106,6 +106,17 @@ node 79/143), the private-word docs test, and three identical real-data cycles o
 
 This branch holds these notes and a merge of main (6851169); fast-forward to it on resume.
 
+### The owner's rule of 1 Dec: 77600 is not pursued
+
+The owner (12-01): "Just ignore all the 77600s. We are not supposed to chase any of those. That's a new rule." Code 77600
+is never pursued from any payer: on the private copy 438 Work now items ($199,976) across 11 payer groups, plus 21
+claim-level items whose claim holds a 77600 line among others. Being built on `wip/code-policy` (workflow wf_ec5f412e-b82):
+a hide rule for every payer that names a code, set by the owner in the app; wholly-77600 items go to Let go with the rule as
+their reason, claim-level items drop the 77600 lines' money and stay for the rest, money owed back (credit balances) is never
+hidden, a person's later decision is kept, and what it lets go is counted as an owner-approved policy (rule 2), never as
+given up without a decision. Until it is released, the existing Hide feature does it one payer at a time (any reason, code
+77600). The reason the owner gave names an outside partner: keep that name out of the repository.
+
 ### The trial snapshot for the AAD launch (owner, 30 Nov; built after the catch-up release, on its own branch)
 
 The owner presents RemitWatch at AAD in March (twice). Prospects should be able to upload their own files and see what they
