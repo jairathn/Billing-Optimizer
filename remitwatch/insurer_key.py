@@ -89,7 +89,10 @@ NEVER_ADVANTAGE = ("supplement", "tricare", "va")
 
 # ------------------------------------------------------------------------------------------------------------ words
 # Generic words only, matched on the normalized contract class (normalize_cc). The line-of-business words are read as
-# parts of words (a plan named 'MEDICAREPLUS' is a Medicare plan), MA only as a whole word.
+# parts of words (a plan named 'MEDICAREPLUS' is a Medicare plan), MA only as a whole word. MA is also Massachusetts'
+# code: a BlueCard plan named by it ('MA PPO') is read as Medicare Advantage, because rule 6 comes before rule 7 (a plan
+# that says MA is far likelier a Medicare Advantage plan than a Massachusetts member's). If such a plan shows up, its own
+# words go to rule 7 and are read before rule 6.
 SUPPLEMENT_WORDS = ("SUPPLEMENT", "MEDSUPP", "MEDIGAP")
 MEDICAID_WORDS = ("MEDICAID", "CAPITATED")
 MEDICARE_WORDS = ("MEDICARE", "MCARE", "ADVANTAGE")

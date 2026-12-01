@@ -108,6 +108,7 @@ def test_the_federal_employee_program_is_its_own_line_of_business_in_the_commerc
     assert (x.lob, x.ptype, x.rate_base, x.rate_kind, x.filed_as) == ("fep", "PPO", "Anthem / BCBS", "commercial", None)
     y = p("ANTHEM", "16", "FEDERAL EMPLOYEE PROGRAM")
     assert (y.lob, y.rate_base, y.rate_kind, y.filed_as) == ("fep", "Anthem / BCBS", "commercial", "Medicare Advantage")
+    assert p("ANTHEM", "12", "ITS HOST FEDERAL EMPLOYEE PROGRAM").lob == "fep"      # read before the BlueCard words
 
 
 def test_bluecard_only_in_the_anthem_family():
@@ -119,6 +120,15 @@ def test_bluecard_only_in_the_anthem_family():
     assert p("ANTHEM", "MC", "ITS HOST TEST PPO").rate_base == "Anthem / BCBS"
     for name in ("AETNA", "UNITED HEALTHCARE OF ALL STATES", "ACME HEALTH PLAN"):
         assert p(name, "12", "ITS HOST TEST PPO").lob != "bluecard", name
+
+
+def test_a_medicare_word_comes_before_the_bluecard_words():
+    """Rule 6 before rule 7: another Blue plan's Medicare Advantage member is read in the Medicare Advantage base, and a
+    plan that says MA is Medicare Advantage even where MA could be Massachusetts' code (the module says why)."""
+    for cc in ("ITS HOST TEST MEDICARE PPO", "MA TEST PPO", "TEST BLUECARD ADVANTAGE"):
+        x = p("ANTHEM", "MC", cc)
+        assert (x.lob, x.rate_base, x.filed_as) == ("medicare_advantage", "Anthem / BCBS Medicare Advantage", "Medicaid"), cc
+    assert p("ANTHEM", "12", "MT TEST PPO").lob == "bluecard"        # another state's code is BlueCard
 
 
 def test_a_va_payer_id_comes_before_everything():
