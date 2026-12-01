@@ -77,7 +77,7 @@ const ctx = { console, Date, Math, JSON, Promise, Set, Map, URLSearchParams, set
   RWShell: { say() {}, ask: async () => false, askText: async () => null }, alert() {}, confirm: () => false, showPhi: () => false,
   document: { querySelector: () => null, querySelectorAll: () => [] }, window: {} };
 vm.createContext(ctx);
-for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js')]) vm.runInContext(src, ctx);
+for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js'), read('results.js')]) vm.runInContext(src, ctx);
 (async () => {
   const out = {};
   ctx.state.brief = answers['/api/brief'];
@@ -101,5 +101,10 @@ for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js
   out.today_text = tv.text;
   const og = tv.querySelector('[data-owner-go]');
   if (og) { await og.onclick({ preventDefault() {} }); out.today_owner_goes = JSON.parse(JSON.stringify(ctx.state.filt.worklist || null)); }
+  // Results: the owner's line under the scoreboard's four figures, and the tiles of the items by state
+  const rs = new El('main');
+  rs.innerHTML = ctx.rsOwnerHtml((answers['/api/results/scoreboard'] || {}).owner_work) + ctx.rsStatesHtml(answers['/api/results'] || {});
+  out.results_owner = (rs.querySelector('#rs-owner') || { text: null }).text;
+  out.results_tiles = rs.querySelectorAll('.rs-tile').map(e => ({ key: e.attrs['data-key'] || null, text: e.text }));
   console.log(JSON.stringify(out));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
