@@ -4,7 +4,9 @@ Branch `wip/owner-work` (base 52cf5eb), worktree `$S/fx/owner`. Private measure 
 store copies are deleted after each run). Invented data only in the tests. Not pushed.
 
 Commits: 15cb8e1 and 9bdde6c (the failing tests), 1540959 (the fix, the docs, plans/tools/owner_measure.py), 9da5998 (the
-existing tests the rule changed, each keeping what it guards), then this file.
+existing tests the rule changed, each keeping what it guards), 8ec27fb (this file). Mend 1 (the checker's finding, see
+"Mend 1" below): bba3cac (the failing test), 57e73ce (the fix, docs/OPERATIONS.md), 3bfc6df (the test reads Today's strip
+and the server's own pages too, and a loss in the week being read), then this file and plans/tools/owner_hosts_measure.py.
 
 ## The problem (measured on main's run of the private copy, 2026-11-24 data, read 2026-12-01)
 
@@ -71,14 +73,15 @@ every biller's figure.
 | report.build_report (weekly email) | by status (open statuses), due in 45 days, appealable by payer, correctable, EMA's automatic write-offs: the billers'; one "For the owner" section |
 | alerts.deadline_rule | the billers' money; the owner's routine-rate claims closing then named apart, once (detail owner_work); raised for them alone too |
 | results.live_sql/live_figures, list_entries | Work now, Waiting, at risk: the billers'; owner_work live key and list |
-| results.year_figures, scoreboard, email_lines, year_lines | lost: the billers'; owner_lost apart (owner_lost:since list); scoreboard owner_work line; YEAR_BASIS words |
+| results.year_figures, scoreboard, email_lines, year_lines | lost: the billers'; owner_lost apart (owner_lost:since list); scoreboard owner_work line; YEAR_BASIS words. An item is told the owner's by its signal on the findings, else as the run stored it with its figures (year_parts' lost_signals), else in the gone map stored with the lists: never by the registry, which the dashboard's copy does not hold (mend 1) |
 | selfcheck.blindness | items to work: the billers' (the Work now tile beside it) |
 | desk.js | every Work page asks owner_last=1; "For the owner" segment and group line; count line = the billers' part; rows marked by owner_work; the reason chips and the export follow the owner's own list; the state menu names it |
 | today.js, results.js, features.js, index.html | Today's owner line; Results' owner line and tile; Progress and Overview figures; the payers table's owner column |
 
 ## Tests
 
-New (tests/test_owner_work.py, 10 tests; tests/owner_work_page.js draws the pages from the server's answers):
+New (tests/test_owner_work.py, 11 tests, the eleventh from mend 1; tests/owner_work_page.js draws the pages from the
+server's answers):
 - the definition holds every contract signal the code emits, the patterns and FEE_SKIM, no biller's signal, and equals
   the owner's rule as stated; desk.js has no list of its own;
 - the Worklist (both hosts) with a contract question worth more than every claim, a routine lower rate due in 5 days and
@@ -94,13 +97,17 @@ New (tests/test_owner_work.py, 10 tests; tests/owner_work_page.js draws the page
   automatic write-offs the billers'; the owner's line once with what its windows took;
 - Results (both store kinds): Work now, Waiting, at risk, lost the billers' and each list equals its figure; closed
   states keep every item; the owner's list and what its windows took; the scoreboard's owner line; the email lines;
+- the owner's loss on an item no longer listed (mend 1, 4 cases): the server's pages, the compact image and the dashboard's
+  copy of each put it on the owner's line, never in the billers' Lost to deadlines, on Results, its lists, the week's row
+  and Today's strip, and the weekly email says it once on the owner's line;
 - the deadline alert counts the billers' money and names the owner's apart; with no biller's appeal due it is raised for
   the owner's claims alone, said as the owner's;
 - the pages (node): the Worklist asks owner_last=1 with the 'owner' scope, every claim first, one "For the owner" line,
   owner badges and segment, the billers' Work now; Today's owner line once, opening the owner's own list; Results' owner
   line under the four figures and its own tile.
-All ten fail on 52cf5eb, each for its reason. Broken on purpose (21 breaks, `$S/fx/owner_tools/breaks.py`, in a separate
-worktree at the same commit): every break fails its guarding test, and the tree was restored exactly each time.
+The first ten fail on 52cf5eb, each for its reason. Broken on purpose (21 breaks, `$S/fx/owner_tools/breaks.py`, in a
+separate worktree at the same commit): every break fails its guarding test, and the tree was restored exactly each time.
+The eleventh: see "Mend 1".
 
 Existing tests changed because the rule changed (commit 9da5998, each keeping what it guards): test_desk (3),
 test_insights, test_skin_label, test_features (owner_work is a yes/no key), test_plan_rates (2, 3 cases),
@@ -133,6 +140,81 @@ Runs on 9da5998: see "Runs" below; node calc_model_check 79/79 true, lab_review_
 | Email: untouched work (as the next analysis stores it) / EMA's automatic write-offs | 3,406 $401,681 / 757 $77,797 | 3,376 $396,746 / 757 $77,797 |
 | Recovered, given up without a decision, Done, Expired states | unchanged | unchanged |
 
+## Mend 1: the owner's loss on an item no longer listed, on both hosts (the checker's finding, 1 Dec 2026)
+
+**What was wrong.** Once the rules stop finding an owner's item whose loss the Results registry counted (gone from the
+findings; the registry, results_items, keeps it and its loss), the server and the serverless pages gave different Lost
+to deadlines and owner's lines. results._owner_ids looked up the signal of an item no longer listed in the registry,
+which the dashboard's copy the serverless pages read does not hold (not in cloud.SERVING_TABLES; cloud.empty_serving does
+not make it). So on Vercel such a loss stayed in the billers' Lost to deadlines (its lists, the week rows, Today's strip)
+and was missing from the owner's line, while the server's pages and the weekly email (built from the full store or
+image) moved it. The checker's example: a vendor's fees and a takeback, $90 each, lost, then the fees no longer listed:
+the server said $90 lost and $90 on the owner's line, the copy $180 and $0 (52cf5eb said $180 on both hosts).
+
+**Fix (57e73ce, results.py).** The run keeps, with its figures, the signal of every item whose loss it counted
+(year_parts' lost_signals: the findings' own, else the gone map compute builds from the registry). _owner_ids reads only
+what both hosts hold: the findings, those stored signals, and, for figures the build before stored without them, the gone
+map stored with the lists (meta results:lists, which the copy holds). Never the registry. Each dollar still moves once,
+from Lost to the owner's line. docs/OPERATIONS.md says both sites tell the owner's losses the same way. Checked for the
+rest of the branch: the only table its own SQL reads is findings (held whole by the copy), and the stored figures and
+lists travel in the copy's meta, so the registry read was the one host-specific read on the owner's figures.
+
+**Test** (tests/test_owner_work.py::test_the_owners_loss_on_an_item_no_longer_listed_is_the_owners_on_every_host;
+bba3cac, made stronger in 3bfc6df). Invented data (tests/test_results.py's 835 denials): a takeback and a payment
+vendor's fees, $90 each, expire in Work now and a run counts each lost; then the rules stop finding the fees. Read on the
+server's pages (its routes over the file store), on the compact image (its figures, Today's week as api._score_week reads
+it, its weekly email) and on the dashboard's copy of each (the same routes, serverless): Lost to deadlines, the owner's
+line, the lists lost:since and owner_lost:since, the row of the loss's week, Today's strip (/api/brief score_week) and
+the email's lines. Four cases: this build's figures; the build before's (no lost_signals); the run before's figures (the
+run that stopped finding the item had no time left for them, as a serverless run that analysed leaves them; its registry
+still lists the item); and a loss in the week the pages are read (Today's strip shows it).
+
+With the code before the fix (bba3cac's results.py put back, then restored exactly) all four cases fail because the
+copies disagree with the server: $180 lost on 2 items and $0 on the owner's line; the frozen week reads as moved ($180
+now beside the $90 frozen); in the week being read, Today's strip on both copies says $180 lost this week where the
+server's says $90. With the fix every host says $90 lost (the takeback) and $90 on the owner's line, and the email says
+the owner's $90 once.
+
+Broken on purpose (`$S/fx/owner_mend2/breaks.py`: one break at a time, the guarding tests run, `git checkout` and
+`git diff --quiet` after each; every break fails, the tree restored exactly each time):
+
+| Break | Fails |
+|---|---|
+| B1 the registry lookup back (the code before) | all 4 cases |
+| B2 the stored signals ignored | no refresh since |
+| B3 no fallback to the gone map | the build before's figures |
+| B4 the run stores no signals | this build (both weeks), no refresh since |
+| B5 compute passes no gone map | this build (both weeks) |
+| B6 year_figures passes no signals | no refresh since |
+| B7 the run reads no findings for the signals | this build (both weeks), no refresh since |
+| B8 _owner_ids reads no findings | test_results_and_the_scoreboard_leave_the_owners_work_out_and_give_it_one_line |
+
+**Measured on the private copy** (main's run of 2026-11-24, aggregates only, read 2026-12-01 with 3bfc6df's code;
+plans/tools/owner_hosts_measure.py; the copies deleted after). After a Results refresh as the server's cycle does it
+(6.3 s, no errors), the server's store (its pages and the weekly email) beside the dashboard's copy a run makes
+(cloud.build_serving, no registry in it):
+
+| Figure | Server's store | Dashboard's copy |
+|---|---|---|
+| Lost to deadlines since Jan 1 (and its list, and the week rows) | $224,005 on 1,307 | $224,005 on 1,307 |
+| Owner's line: open / what its windows took | 473 $973,761 / $26,197 on 371 | the same |
+| At risk in 14 days / given up without a decision | 211 $252,043 / 1,311 $192,853 | the same |
+| Weeks read as moved since frozen | 0 | 0 |
+
+On the real copy the hosts agree today: no item is gone yet (16,181 registered, 0 gone) and the registry has counted no
+loss since Jan 1 (the losses come from the findings' expired items), so nothing reaches the registry read. A simulation
+on the copy's own items shows the case (its dollars are a simulation's, never the practice's losses): the owner's 250
+items in Work now and 200 billers' items expire with nobody's work, a run counts their losses (450 items, $40,256), then
+the rules stop finding the 250 owner's items. Read before the run works the figures out again and after (the same both
+times):
+
+| Reading | Server's store (either code) | Copy, with the fix | Copy, code before the fix |
+|---|---|---|---|
+| Lost to deadlines | $236,797 on 1,420 | $236,797 on 1,420 | $254,110 on 1,669 |
+| Owner's line: what its windows took | $43,510 on 620 | $43,510 on 620 | $26,197 on 371 |
+
+With the code before the fix the copy put 249 of the owner's losses, $17,313, back in the billers' figure.
+
 ## Left / next
 
 - Run the whole suite in the four environments and the node checks on a clean checkout before a merge (CLAUDE.md); this
@@ -146,6 +228,15 @@ Runs on 9da5998: see "Runs" below; node calc_model_check 79/79 true, lab_review_
   owner's own list.
 - The first run after the release re-analyses once (detect.py and ema_checks.py are rule files); the Vercel site needs one
   press of Run the analysis now for its stored figures (the untouched work, the blind spot) to follow.
+- Mend 1, a short window both hosts read alike: with figures the build before stored (results VERSION 2, no
+  lost_signals), an owner's item that leaves the findings before this build's first Results refresh has no signal on
+  either host, and its loss counts as a biller's (as on 52cf5eb) until that refresh: the server's first page or next
+  cycle (VERSION changed), the Vercel site's next run.
+- Before this unit, not the owner's work, left as it is: results._line_mates (Money back: a payment told from the same
+  payment on another item of its line) also falls back to the registry for the line of an item no longer listed when the
+  pages read the figures. The run stores the days with the line mates it found on the full store (year_parts' paid_days),
+  so the hosts can differ only for an item raised after the run's figures on the line of an item no longer listed. If the
+  hosts must agree there too, the run can store those lines with its figures, as it now stores lost_signals.
 
 ## Runs (on 9da5998)
 
