@@ -139,6 +139,7 @@ remitwatch/
   link.py         835 line to EMA charge line and biller handling
   fees.py         fee-schedule inference from charges; code level families
   codes.py        reason and remark texts, global periods, payer rules, filing windows, statute wording
+  insurer_key.py  the insurer product key: the company, line of business, product type, named product and employer group a remittance line belongs to, and the rate base its fees are read in (fixed rules, the same on both hosts; a coded plan or a group number only as a label)
   detect.py       detection engine: baselines, findings, denominators, status carry-over, claims no payer answered
   archive_rules.py what the 835 archive alone says about the run's items before they are saved (a line paid before, another payer paid first, a units split, repeat denials folded), each with its proof rows
   ema_checks.py   what EMA's reports add to the items: payments posted under checks no 835 carries, write-offs, claims that never left EMA or no payer answered, 835 payments EMA never posted, denials only EMA saw, credits
