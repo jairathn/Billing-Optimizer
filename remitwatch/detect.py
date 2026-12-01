@@ -425,6 +425,24 @@ def _fid(*parts) -> str:
     return hashlib.sha256("|".join(str(p) for p in parts).encode()).hexdigest()[:24]
 
 
+def _one_per_export(ids: list, id_src: dict) -> list:
+    """The bill item ids of one charge (the same code, date, modifiers, units and charge) as many as one export lists: two
+    export layouts can key the same charge by two different ids, and a charge counted twice doubles the claim's content,
+    so its EMA claim is never found by it and a claim EMA shows paid is chased as never answered (K9 of the review of
+    2026-12-01). Ids one export lists together are separate charges; ids never seen in the same export are one charge
+    seen twice. An id with no export on record counts on its own."""
+    if len(ids) < 2 or not id_src:
+        return ids
+    known = [i for i in ids if i is not None and id_src.get(i)]
+    if len(known) < 2:
+        return ids
+    per = Counter(src for i in known for src in id_src[i])
+    keep = max(per.values())
+    if keep >= len(known):
+        return ids
+    return [i for i in ids if i not in known] + sorted(known)[:keep]
+
+
 def _item_links(r: dict) -> set[int]:
     """The EMA claim numbers an item about a whole claim is about: its ema_link, and those its evidence names (the report
     checks' 'ema_links' and Production's 'ema_link'). Never a send-day twin's: that is another claim's EMA claim. None for a
@@ -7034,6 +7052,9 @@ class Detector:
                 continue
             key = item_id or sig
             k["charges"][key] = (cpt, dos, abs(charges or 0), item_id, mods, units)
+            if item_id:
+                # which exports list this bill item id: two layouts can key one charge by two ids (_one_per_export)
+                k.setdefault("id_src", {}).setdefault(item_id, set()).add(sha)
             if ins_paid is not None or paid is not None:
                 was = k["ins"].get(sig)             # by the charge itself: the two export layouts key it differently
                 if was is None or at >= was[0]:     # the newest export's figures for this charge
@@ -7096,6 +7117,7 @@ class Detector:
                 if (not small or not sig[4]) if token else small:
                     continue
                 keep = sorted(ids - k["void_ids"]) if ids else ([None] if loose else [])
+                keep = _one_per_export(keep, k.get("id_src") or {})
                 if sig in k["void_sigs"]:   # a void with no bill item id cancels one, unless a void by id already did
                     keep = keep[:max(0, len(ids) - max(len(ids & k["void_ids"]), 1))] if ids else []
                 out += [(sig[0], sig[1], None if sig in unknown else sig[4], sig[3], item, sig[2]) for item in keep]
@@ -9719,6 +9741,9 @@ class Detector:
             left = rule.get(cd["pcn"], cd["items"])
             if not left:
                 self.ema_counts["837_answered_in_ema"] += 1
+                # EMA shows it answered: an item an earlier run listed (before the bridge found its EMA claim, or before the
+                # answer was posted) leaves on purpose, never kept as vanished (K9 of the review of 2026-12-01)
+                self._retire(_fid(cd.get("id_signal") or "EMA_OPEN_CLAIM", cd["pcn"]), "answered_in_ema")
                 if ne is not None:
                     ne["answered_in_ema"] += 1
                     ne["answered_in_ema_cents"] += sum(int(x[2] or 0) for x in cd["items"])
@@ -10419,6 +10444,8 @@ class Detector:
             if not items:
                 if not (cd.get("unsent") and paid_dup.get(cd["pcn"])):
                     self.ema_counts["export_answered_in_ema"] += 1
+                    # answered in EMA: an item an earlier run listed leaves on purpose (as in _837_ema_answers)
+                    self._retire(_fid(cd.get("id_signal") or "EMA_OPEN_CLAIM", cd["pcn"]), "answered_in_ema")
                 continue
             # (a claim still in the print batch never went out: its due day is the practice's own, dated against the day
             # EMA's exports reach (run_ema_open_claims), and no payer's answer can be waited for: fx-exports-r2-7)
@@ -10958,6 +10985,7 @@ class Detector:
             key = key_of.get(i)
             if key is not None and not rule.get(key, [None]):
                 self.ema_counts[f"{name}_answered_in_ema"] += 1
+                self._retire(_fid(p.get("id_signal") or p["signal"], *p["key_parts"]), "answered_in_ema")   # as in _837_ema_answers
                 continue
             out.append(p)
         return out
@@ -11224,6 +11252,11 @@ class Detector:
                 self._close_from_ema(f, r, o, "already paid before this denial; the later payment looks like a duplicate"
                                      if r.get("duplicate") else "EMA shows it paid", r.get("note") or "")
                 self.ema_counts["c6_closed_duplicate" if r.get("duplicate") else "c6_closed"] += 1
+                if r.get("no835"):
+                    # K9: paid per EMA at the line's rank share, its check in no 835 on file: a gap in the 835 feed (rule 3),
+                    # counted with its dollars on the run's EMA counts
+                    self.ema_counts["c6_closed_no835"] += 1
+                    self.ema_counts["c6_closed_no835_cents"] += int(r.get("paid_cents") or 0)
             elif act == "hint_other_payer" and EMA_CLOSES and self._rebilled(f, o, moved):
                 payer = r.get("payer") or "another payer"
                 note = (f"Rebilled to {payer}, paid: EMA shows {_usd(r.get('paid_cents'))} paid by {payer} on {r.get('date')} "

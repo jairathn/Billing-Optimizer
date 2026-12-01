@@ -180,3 +180,53 @@ def test_an_overpaid_item_is_ranked_as_money_owed_back():
     item = {"category": "fees", "signal": "REMIT_NOT_POSTED", "shortfall_cents": 5000, "state_rule": "overpaid_refund"}
     assert selfcheck.expected_value(item, {})[0] == 0
     assert selfcheck.expected_value(dict(item, state_rule="post_payment"), {})[0] == 5000
+
+
+# ------------------------------------------------------------- 5. K9: a claim never answered, as EMA's exports list it
+def test_one_charge_two_export_layouts_key_by_two_ids_is_one_charge():
+    """K9: two layouts of EMA's charge export key the same charge by two bill item ids. Ids one export lists together are
+    two charges; ids never in the same export are one charge seen twice. Empty, single and unknown ids stay as they are."""
+    from remitwatch.detect import _one_per_export
+    assert _one_per_export([], {}) == []
+    assert _one_per_export(["a"], {"a": {"s1"}}) == ["a"]
+    assert _one_per_export(["a", "b"], {"a": {"s1"}, "b": {"s2"}}) == ["a"]                  # one charge, two layouts
+    assert _one_per_export(["a", "b"], {"a": {"s1"}, "b": {"s1"}}) == ["a", "b"]             # two charges in one export
+    assert _one_per_export(["a", "b", "c"], {"a": {"s1"}, "b": {"s1"}, "c": {"s2"}}) == ["a", "b"]
+    assert _one_per_export([None, "a", "b"], {"a": {"s1"}, "b": {"s2"}}) == [None, "a"]
+    assert _one_per_export(["a", "b"], {"a": {"s1"}}) == ["a", "b"]                          # nothing known of b's export
+
+
+def test_a_claim_two_export_layouts_list_is_chased_at_its_own_charge(tmp_path):
+    """K9 (the review's NO_ANSWER whose lines were counted twice): the charge export in two layouts gives the claim's one
+    99214 charge two bill item ids. The claim is chased once at its own charge, so its EMA claim can be found by its
+    content; a claim with two charges of the same code in one export keeps both."""
+    from tests.test_features import build_store, clean_visits
+    from tests.test_workable import chased, ema
+    s = build_store(tmp_path, clean_visits(1, 25, "99214", "223.65", "117.60"), pay_date="20261110")
+    c = s.conn
+    ema(c, "CB0000B01C017", bill_item_id="L1-0001", source_sha256="charges-a")
+    ema(c, "CB0000B01C017", bill_item_id="L2-9001", source_sha256="charges-b")
+    ema(c, "CB0000B02C017", bill_item_id="L1-0002", source_sha256="charges-a", patient_id="P0B02")
+    ema(c, "CB0000B02C017", bill_item_id="L1-0003", source_sha256="charges-a", patient_id="P0B02")
+    found = chased(s)
+    assert found["CB0000B01C017"]["charge_cents"] == 22365, found["CB0000B01C017"]["charge_cents"]
+    assert len(json.loads(found["CB0000B01C017"]["evidence"])["lines"]) == 1
+    assert found["CB0000B02C017"]["charge_cents"] == 2 * 22365
+
+
+def test_a_claim_ema_shows_answered_leaves_work_now_on_purpose(tmp_path):
+    """K9: a claim an earlier run chased as never answered (the bridge had not found its EMA claim) that EMA shows answered
+    now leaves on purpose: the run retires its item ('answered_in_ema'), so the self-check does not keep it as vanished."""
+    from remitwatch import detect as Dt
+    from remitwatch.store import Store
+    s = Store(str(tmp_path / "store.sqlite"))
+    Dt.ensure_schema(s.conn)
+    det = Dt.Detector(s, run_id="t1", today="2026-05-04")
+    cd = {"pcn": F.claim_id(1), "items": [("99213", "2026-03-02", 15000, 1, None, None)], "sent": "2026-03-04",
+          "id_signal": Dt.OPEN_837_ID, "grp": "UnitedHealthcare"}
+    det._ema_claims_found = lambda step, cds: {F.claim_id(1): {"link": F.link_no(1), "answered": True}}
+    det._answered_rule = lambda step, cds, answers: {F.claim_id(1): []}
+    assert det._837_ema_answers([cd], "2026-05-01", {}) == []
+    assert det.retired.get(_fid(Dt.OPEN_837_ID, F.claim_id(1))) == "answered_in_ema"
+    s.close()
+

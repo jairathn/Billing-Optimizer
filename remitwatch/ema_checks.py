@@ -144,6 +144,10 @@ HIGH_DAYS, HIGH_EXPECTED = 30, 10_000
 
 # C6
 CLOSE_SHARE, SHORT_SHARE = 0.50, 0.95
+# K9 of the review of 2026-12-01: a denied line its payer then paid in EMA under a check no 835 carries, at the payer's
+# share for the line's rank. A line the payer ranked below another procedure of the claim that day (a multiple procedure
+# reduction halves its allowed, and the payer pays its share of that) is paid at this share of what it is expected to bring
+RANKED_SHARE = 0.40
 PAID_OUTCOMES = ("paid_after", "paid_after_other", "paid_after_partial", "paid_before")
 CREDIT_MIN = 100                # a line more than $1 in credit
 
@@ -1305,11 +1309,15 @@ def _final_word_gap(x: dict, rows: list[tuple], under: int, procs: dict, me: tup
     under this one check say nothing on their own."""
     seen: set = set()
     final, payer_checks, statuses = 0, set(mine), set()
+    copies: set = set()
     for pcn in x["pcns"]:
         for p in procs.get(pcn, ()):
             if p[5] in seen or not _same_835_payer(p[4], me):
                 continue
             seen.add(p[5])
+            if (pcn, p[1], p[2], p[3]) in copies:
+                continue            # the same answer the same day for the same money: one payment on two remittances
+            copies.add((pcn, p[1], p[2], p[3]))
             final += p[3]
             statuses.add(p[2])
             payer_checks |= checks_other.get(p[0], set())
@@ -2769,6 +2777,44 @@ def _threshold(f: dict) -> int:
     return int(math.ceil(CLOSE_SHARE * e)) if e > 0 else 1
 
 
+def _paid_at_rank(conn: sqlite3.Connection, f: dict, o: dict, same: int) -> str | None:
+    """K9 of the review of 2026-12-01: whether the denied line's own payer's later payment in EMA (`same`, under a check no 835
+    carries) is the payer's share for the line at its rank, though under half of what the item is expected to bring: at
+    least what the payer's own 835 paid for the same code and day before (on any processing of the bill, one reversed
+    since included: the payer's share for that line), or, with EMA's line closed ($0 open) and another procedure of the
+    claim paid that day, RANKED_SHARE of what the item is expected to bring (a multiple procedure reduction ranked it
+    second). Returns the reason in words, or None. A denial only (a short payment is judged against its shortfall)."""
+    if f.get("category") not in ("denial", "bundling") or (f.get("paid_cents") or 0) > 0:
+        return None
+    b, code, svc = _bill(f.get("patient_control_number")), f.get("procedure_code"), str(f.get("service_date") or "")[:10]
+    if not (b and code and svc) or not _table(conn, "lines"):
+        return None
+    from .codes import payer_group_kind
+    best, ranked = 0, False
+    for lpcn, ck, lcode, lsvc, paid, st, payer, cfi in conn.execute(
+            """SELECT l.patient_control_number, l.claim_key, l.procedure_code,
+                      substr(COALESCE(l.service_date, l.service_period_start), 1, 10), COALESCE(l.paid_cents, 0),
+                      c.claim_status_code, c.payer_name, c.claim_filing_indicator
+               FROM lines l JOIN claims c ON c.claim_key = l.claim_key
+               WHERE l.patient_control_number >= ? AND l.patient_control_number < ?""", (b + "C", b + "D")):
+        if _bill(lpcn) != b or lsvc != svc or str(st or "") == "22" or (paid or 0) <= 0:
+            continue
+        # the item's own claim is its payer's; another processing must be the same payer's (its filing indicator decides a
+        # company's Medicare Advantage plan from its commercial one, as the items name them)
+        if ck != f.get("claim_key") and not _same_payer(payer_group_kind(payer or "", cfi)[0], f.get("payer_group")):
+            continue
+        if lcode == code:
+            best = max(best, int(paid))
+        elif ck == f.get("claim_key"):
+            ranked = True
+    if best > 0 and same >= best - 100:
+        return f"what its own 835 paid for this service before ({_usd(best)})"
+    e = f.get("expected_cents") or f.get("shortfall_cents") or 0
+    if ranked and e > 0 and (o.get("balance") or 0) <= 100 and same >= int(math.ceil(RANKED_SHARE * e)):
+        return "its share for a procedure ranked below another it paid that day, with nothing left open"
+    return None
+
+
 def _paid_with_patient(same: int, cover: int, f: dict) -> bool:
     """Whether the item's own payer's later payment pays the item (C6), the patient's money on the line counted: with
     nothing from the patient, the payment reaches _threshold (half of what the item is expected to bring); with the
@@ -3345,6 +3391,18 @@ def paid_in_ema(conn: sqlite3.Connection, findings: Iterable[dict], outcomes: di
         # the patient's share beside the payer's payment (o['patient_cover']: what the patient paid on the line; none for a
         # short payment): the payer's payment is then judged against the share it owes (_paid_with_patient)
         cover = o.get("patient_cover") or 0
+        ranked = _paid_at_rank(conn, f, o, same) if same > 0 and not _paid_with_patient(same, cover, f) else None
+        if ranked:
+            # K9: the payer paid this line in EMA at its share for the line's rank, under a check no 835 carries: payment
+            first = min((p for p in rows if p["same"]), key=lambda p: (p["posted"] or "", p["check"] or ""))
+            payer = first["payer"] or first["group"]
+            note = (f"Paid per EMA: {payer} paid {_usd(same)} on {first['posted']} (check ending {_tail(first['check'])}, not in the "
+                    f"835 feed), {ranked}. Reopen it if that payment is for something else.")
+            out[fid] = {"action": "close", "paid_cents": same, "date": first["posted"], "check_tail": _tail(first["check"]),
+                        "payer": payer, "note": note if closes else f"Paid per EMA: {payer} paid {_usd(same)}, {ranked}: check before marking it paid",
+                        "hint": f"Paid per EMA: {payer} paid {_usd(same)} on {first['posted']} (no 835), {ranked}: check before marking it paid",
+                        "used": _used(first), "patient_cents": 0, "patient_date": None, "no835": True}
+            continue
         if _paid_with_patient(same, cover, f):
             first = min((p for p in rows if p["same"]), key=lambda p: (p["posted"] or "", p["check"] or ""))
             payer = first["payer"] or first["group"]

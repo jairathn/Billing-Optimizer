@@ -1142,6 +1142,10 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
             sent = ("Moved to the patient: " if proof.get("source") == "835" else "") + proof.get("text", "") + f" {_refs(ns)}."
             strength = "proven" if (proof.get("source") == "835" and any("patient" in r["tags"] for r in rows)) or (
                 proof.get("source") == "production" and any("own_remit" in r["tags"] for r in rows)) else "one_source"
+        elif rule in ("paid_before_b13", "paid_other_contractor"):
+            # K9: the payer's own answer and EMA's posting (B13), or the other contractor's 835: the rows that prove it
+            ns = _mark(rows, "pay_no835", "pay_835", "own_remit", limit=3)
+            sent = proof.get("text", "Paid") + f" {_refs(ns)}."
         elif rule == "patient_paid_no_answer":
             # no payer answered and the patient paid it (K9): the patient's postings are the proof
             ns = _mark(rows, "patient", limit=3)

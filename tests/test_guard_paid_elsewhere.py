@@ -112,3 +112,129 @@ def test_a_takeback_ema_never_posted_is_ranked_at_nothing_to_recover(world):
     store.conn.commit()
     selfcheck.apply_expected_values(store.conn, rates)
     assert store.conn.execute("SELECT expected_value_cents FROM findings WHERE finding_id='F1'").fetchone()[0] == round(6764746 * 0.0469)
+
+
+# ------------------------------------------------------------------- a claim EMA files under its plan's own product name
+def test_unitedhealthcares_dual_complete_plan_is_its_medicare_advantage():
+    """UnitedHealthcare's Dual Complete plans are its Medicare Advantage plans for people with Medicare and Medicaid (D-SNP):
+    EMA names the payer so, and the remittances' group for the plan is UHC Medicare Advantage."""
+    from remitwatch import codes
+    assert codes.normalize_payer("United Healthcare Dual Complete") == ("UHC Medicare Advantage", "medicare_advantage")
+    assert codes.normalize_payer("UHC DUAL COMPLETE") == ("UHC Medicare Advantage", "medicare_advantage")
+    assert codes.normalize_payer("UnitedHealthcare") == ("UnitedHealthcare", "commercial")          # unchanged
+
+
+def test_a_claim_no_payer_answered_is_answered_by_its_one_ema_claim_filed_under_the_plans_product_name(world, tmp_path):
+    """K9 of the review of 2026-12-01. An 837 sent to UnitedHealthcare's Medicare Advantage plan; no 835 for the bill. EMA has
+    exactly one claim of the same day, codes and charges, under no claim id the A/R or the map ties: filed under the
+    plan's product name ('United Healthcare Dual Complete'), Resolved/Paid, the plan's payment posted after the send. The
+    content bridge refused it as another payer's, so the claim was chased as never answered for over a year."""
+    from remitwatch import ema_checks as ec
+    store, lg = world
+    plan = "United Healthcare Dual Complete"
+    rows = [TS.charge(F.link_no(1), cpt="11102", amount=86.66, status="Resolved/Paid", primary=plan),
+            TS.charge(F.link_no(1), cpt="17000", amount=60.64, status="Resolved/Paid", primary=plan),
+            TS.charge(F.link_no(1), cpt="99213", amount=83.30, status="Resolved/Paid", primary=plan),
+            TS.pay(F.link_no(1), "UHCPAPER1", 62.50, cpt="11102", payer=plan, primary=plan, posted=D(2026, 4, 1), status="Resolved/Paid"),
+            TS.pay(F.link_no(1), "UHCPAPER1", 21.87, cpt="17000", payer=plan, primary=plan, posted=D(2026, 4, 1), status="Resolved/Paid"),
+            TS.pay(F.link_no(1), "UHCPAPER1", 54.63, cpt="99213", payer=plan, primary=plan, posted=D(2026, 4, 1), status="Resolved/Paid"),
+            TS.later()]
+    TS.load(store, lg, tmp_path, rows)
+    claim = {"claim_id": F.claim_id(1), "sent": "2026-03-12", "payer_group": "UnitedHealthcare Medicare Advantage",
+             "lines": [(TS.S, "11102", 8666), (TS.S, "17000", 6064), (TS.S, "99213", 8330)]}
+    got = ec.claim_answers(store.conn, [claim])[F.claim_id(1)]
+    assert (got["link"], got["bridge"], got["answered"], got["how"]) == (F.link_no(1), "content", True, "paid"), got
+    # another company's plan: still no bridge
+    assert ec.claim_answers(store.conn, [dict(claim, payer_group="Humana Medicare Advantage")])[F.claim_id(1)]["link"] is None
+
+
+# ---------------------------------------------------------- a denied line its payer paid in EMA, at the line's rank share
+def _remit(store, **kw):
+    from tests.test_guard_unposted_claims import remit
+    return remit(store, **kw)
+
+
+def _ln(code, charge, paid, adj=()):
+    from tests.test_guard_unposted_claims import ln
+    return ln(code, charge, paid, adj)
+
+
+def test_a_denied_line_ema_shows_paid_at_the_payers_own_share_for_it_is_paid(world):
+    """K9 (a Medicare line paid at its second-procedure share): Medicare paid 17313-51 $227.78, reversed the claim and
+    answered it again denying the line (B15). EMA shows Medicare's later payment of $227.78 under a check no 835 carries:
+    what its own 835 paid for the line before, so the denial is paid, though that is under half of the line's $577.31
+    charge. A payment under that share, or another payer's, is not."""
+    from remitwatch import ema_checks as ec
+    store, _lg = world
+    pcn = F.claim_id(1)
+    _remit(store, trace="MCR0001", paid_on="2026-03-21", payer="KY MEDICARE",
+           claims=[{"pcn": pcn, "status": "19", "cfi": "MB", "lines": [_ln("17313", 577.31, 227.78, [("CO", "59", 288.65)])]}])
+    _remit(store, trace="MCR0002", paid_on="2026-03-31", payer="KY MEDICARE",
+           claims=[{"pcn": pcn, "status": "22", "cfi": "MB", "lines": [_ln("17313", -577.31, -227.78, [("CO", "59", -288.65)])]},
+                   {"pcn": pcn, "status": "19", "cfi": "MB", "lines": [_ln("17313", 577.31, 0, [("CO", "B15", 577.31)])]}])
+    f = {"category": "denial", "paid_cents": 0, "patient_control_number": pcn, "procedure_code": "17313", "service_date": TS.S,
+         "payer_group": "Medicare KY (CGS J15)", "claim_key": "x", "expected_cents": 57731}
+    assert "what its own 835 paid" in (ec._paid_at_rank(store.conn, f, {"balance": 5773}, 22778) or "")
+    assert ec._paid_at_rank(store.conn, f, {"balance": 0}, 15000) is None                  # under the payer's share
+    assert ec._paid_at_rank(store.conn, dict(f, payer_group="Humana Medicare Advantage"), {"balance": 0}, 22778) is None
+    assert ec._paid_at_rank(store.conn, dict(f, category="underpayment"), {"balance": 0}, 22778) is None
+
+
+def test_a_denied_line_ranked_below_a_procedure_the_payer_paid_is_paid_at_its_rank_share(world):
+    """K9 (a Medicare Advantage line paid in EMA at half its fee): the plan paid 13121 in full and denied 17313 (CO-96); EMA
+    later shows the plan's payment of $257.98 on 17313, a check no 835 carries, the line closed. Ranked below the procedure
+    the plan paid that day, the line's share is under half of its $548.44 expected: paid. With money still open on the line,
+    or a token payment, it is not."""
+    from remitwatch import ema_checks as ec
+    store, _lg = world
+    pcn = F.claim_id(2)
+    tk = _remit(store, trace="HUM0001", paid_on="2026-03-17", payer="HUMANA",
+                claims=[{"pcn": pcn, "cfi": "16", "lines": [_ln("13121", 386.31, 345.26, [("CO", "45", 19.32), ("PR", "2", 14.68)]),
+                                                             _ln("17313", 577.01, 0, [("CO", "96", 577.01)])]}])
+    ck = store.conn.execute("SELECT claim_key FROM claims WHERE transaction_key = ?", (tk,)).fetchone()[0]
+    f = {"category": "denial", "paid_cents": 0, "patient_control_number": pcn, "procedure_code": "17313", "service_date": TS.S,
+         "payer_group": "Humana Medicare Advantage", "claim_key": ck, "expected_cents": 54844}
+    assert "ranked below another it paid" in (ec._paid_at_rank(store.conn, f, {"balance": 0}, 25798) or "")
+    assert ec._paid_at_rank(store.conn, f, {"balance": 2000}, 25798) is None               # the line is still open
+    assert ec._paid_at_rank(store.conn, f, {"balance": 0}, 2500) is None                   # a token payment
+    assert ec._paid_at_rank(store.conn, dict(f, claim_key="another"), {"balance": 0}, 25798) is None   # nothing ranked it
+
+
+# ------------------------------------------------------------------------ a 'previously paid' answer finds the payment
+def test_a_previously_paid_answer_closes_on_the_payment_ema_shows():
+    """K9 (a claim sent again, answered CO-B13): the payer says it paid this before, and EMA shows its payment of $224.95
+    posted two days earlier under a check: that answer and that posting are the proof. With no such posting, or another
+    payer's, or an answer that is no B13, nothing is proven."""
+    from remitwatch import states
+    item = {"payment_date": "2026-11-27", "payer_group": "Medicare IN (WPS J8)"}
+    pay = {"cents": 22495, "check": "MCR9", "posted": "2026-12-30", "group": "Medicare IN (WPS J8)", "payer": "Medicare Test Region"}
+    ans = {"date": "2027-01-01", "paid": 0, "codes": ["CO-B13"], "group": "Medicare IN (WPS J8)", "source": "835"}   # across the year end
+    fx = {"item": item, "ema": {"pays": [pay]}}
+    got = states.previously_paid(fx, ans)
+    assert got and got["rule"] == "paid_before_b13" and got["cents"] == 22495 and "$224.95" in got["text"]
+    assert states.previously_paid(fx, dict(ans, codes=["CO-16"])) is None
+    assert states.previously_paid({"item": item, "ema": {"pays": [dict(pay, group="Humana")]}}, ans) is None
+    assert states.previously_paid({"item": item, "ema": {"pays": [dict(pay, posted="2026-11-01")]}}, ans) is None   # before the denial
+    assert states.previously_paid({"item": item, "ema": {"pays": [dict(pay, posted="2027-01-05")]}}, ans) is None   # well after the answer
+    assert states.previously_paid({"item": item, "ema": {"pays": [dict(pay, cents=0)]}}, ans) is None
+    assert states.previously_paid({"item": item, "ema": {"pays": []}}, ans) is None
+    assert states.previously_paid(fx, None) is None
+
+
+# ---------------------------------------------------------------- a service another Medicare contractor paid
+def test_a_denial_by_one_medicare_contractor_of_a_service_another_paid_is_done():
+    """K9 (a skin substitute denied by one Medicare contractor): the other contractor, the one that covers the service, paid
+    it as first payer on its own 835: nothing to ask of the one that denied it. Not when the payment was reversed, is a
+    small part of the service, or came from a plan that is not a Medicare contractor."""
+    from remitwatch import states
+    item = {"category": "denial", "paid_cents": 0, "payer_kind": "medicare", "payer_group": "Medicare IN (WPS J8)",
+            "procedure_code": "Q4316", "service_date": "2028-02-29", "expected_cents": 6764746}
+    paid = {"date": "2028-04-03", "status": "19", "paid": 5303561, "code": "Q4316", "svc": "2028-02-29", "payer": "KY MEDICARE", "cfi": "MB"}   # a leap day
+    fx = {"item": item, "r835": {"rows": [paid]}}
+    got = states.paid_by_another_contractor(fx)
+    assert got and got["rule"] == "paid_other_contractor" and got["cents"] == 5303561 and "another Medicare contractor" in got["text"]
+    assert states.paid_by_another_contractor({"item": item, "r835": {"rows": [dict(paid, reversed_by="x")]}}) is None
+    assert states.paid_by_another_contractor({"item": item, "r835": {"rows": [dict(paid, paid=100000)]}}) is None
+    assert states.paid_by_another_contractor({"item": item, "r835": {"rows": [dict(paid, payer="HUMANA CARE PLAN", cfi="16")]}}) is None
+    assert states.paid_by_another_contractor({"item": item, "r835": {"rows": [dict(paid, payer="MEDICARE OF INDIANA")]}}) is None
+    assert states.paid_by_another_contractor({"item": dict(item, paid_cents=500), "r835": {"rows": [paid]}}) is None

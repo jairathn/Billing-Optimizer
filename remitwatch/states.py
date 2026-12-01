@@ -34,6 +34,7 @@ save_response_days (meta) and the temporary tables. Dates are ISO strings, money
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
@@ -2945,6 +2946,55 @@ def _owed(f: dict, fx: dict) -> int:
     return int(f.get("charge_cents") or 0)
 
 
+def previously_paid(fx: dict, a: dict | None) -> dict | None:
+    """K9 of the review of 2026-12-01: a payer's answer that pays nothing and says the claim or service was paid before
+    (CARC B13) points at an earlier payment: EMA's posting of that payer's money on the line under a check, after the
+    item's own remittance and no later than three days after the answer. With one found, the answer is the payer's own
+    word that it paid, and the posting the money: the proof (rule paid_before_b13). None when the answer is no B13 or no
+    such posting is on file (the answer is then worked as any other)."""
+    if not a or (a.get("paid") or 0) > 0 or not any(str(c).upper().replace(" ", "").endswith("-B13") for c in a.get("codes") or ()):
+        return None
+    f = fx["item"]
+    since, upto = str(f.get("payment_date") or "")[:10], _add(a.get("date"), 3) or ""
+    grp = a.get("group") or f.get("payer_group")
+    pays = [p for p in fx["ema"]["pays"] if (p["cents"] or 0) > 0 and p.get("check") and since < str(p["posted"] or "")[:10] <= upto
+            and (_same_payer(p.get("group"), grp) or _same_payer(p.get("group"), f.get("payer_group")))]
+    if not pays:
+        return None
+    cents = sum(int(p["cents"]) for p in pays)
+    first = min(pays, key=lambda p: (p["posted"] or "", p["check"] or ""))
+    payer = first.get("payer") or first.get("group") or grp or "The payer"
+    text = (f"Paid before: {payer} answered on {day(a.get('date'))} that it paid this before (B13), and EMA shows its payment of "
+            f"{usd(cents)} posted on {day(first['posted'])}")
+    return {"rule": "paid_before_b13", "cents": cents, "date": first["posted"], "payer": payer, "source": "production", "text": text}
+
+
+def paid_by_another_contractor(fx: dict) -> dict | None:
+    """K9 of the review of 2026-12-01: a denial by one Medicare contractor of a service another Medicare contractor paid as
+    the first payer on its own 835 (the same bill, code and date, a payment still standing, at least half of what the item
+    is expected to bring): the claim went to the contractor that covers the service, and that one paid. The denial asks
+    for nothing (rule paid_other_contractor); a takeback of the first contractor's payment EMA never posted is its credit
+    item's posting, not this denial's work."""
+    f = fx["item"]
+    if f.get("category") not in ("denial", "bundling") or (f.get("paid_cents") or 0) > 0 or not medicare_itself(f):
+        return None
+    code, svc, mine = f.get("procedure_code"), str(f.get("service_date") or "")[:10], f.get("payer_group")
+    need = int(math.ceil(0.5 * (f.get("expected_cents") or f.get("shortfall_cents") or 0)))
+    best = None
+    for x in standing_rows(fx["r835"]["rows"]):
+        g, kind = row_group(x)
+        if (kind != "medicare" or _same_payer(g, mine) or x.get("code") != code or str(x.get("svc") or "")[:10] != svc
+                or str(x.get("status") or "") not in ("1", "19") or (x.get("paid") or 0) <= 0 or (x.get("paid") or 0) < need):
+            continue
+        if best is None or (x["date"] or "") < (best["date"] or ""):
+            best = x
+    if best is None:
+        return None
+    g = row_group(best)[0]
+    text = f"Paid by {g}, another Medicare contractor: {usd(best['paid'])} for this service on {day(best['date'])}"
+    return {"rule": "paid_other_contractor", "cents": int(best["paid"]), "date": best["date"], "payer": g, "source": "835", "text": text}
+
+
 def overpaid_state(f: dict, today: str) -> tuple | None:
     """C04 of the review of 2026-12-01: a REMIT_NOT_POSTED item whose payment EMA holds, less money its claims show paid too
     much (ema_checks._overpaid_proto: the same lines paid twice with EMA holding the other payment, or a payment a person
@@ -3753,6 +3803,11 @@ def _decide(fx: dict, today: str) -> dict:
     if hint and hint.get("strength") == "proven" and hint.get("state_hint") == "done" and hint.get("reclass") in SETTLED_BY_ARCHIVE \
             and cat in ("denial", "bundling") and not (f.get("paid_cents") or 0) and not _worked_here(fx):
         return _archive_done(res, hint, put, credit)
+    oc = paid_by_another_contractor(fx) if not _worked_here(fx) else None
+    if oc:
+        # K9: another Medicare contractor paid this service: nothing to ask of the one that denied it
+        res["proof"], res["appeal_block"] = oc, "paid"
+        return put("done", oc["rule"], oc["text"], [{"source": "835", "kind": "proof", "date": oc["date"], "text": oc["text"]}])
     if credit:
         res["appeal_block"] = "credit"
         left, tb = _credit_left(fx, credit)
@@ -4280,6 +4335,13 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
                         f"{ag} {said} on {day(a['date'])}. {end[0].upper()}{end[1:]}"), rows + [answer_row])
                 res["closed_on"], res["closed_basis"] = closes, ar_["label"]
                 return put("expired", "expired", f"{lead}. {shut} closed on {day(closes)}, with no work pending", rows + [answer_row])
+        b13 = previously_paid(fx, a)
+        if b13:
+            # K9: the answer says the payer paid this before, and EMA shows that payment: nothing is left to work
+            res["proof"], res["appeal_block"] = b13, "paid"
+            return put("done", b13["rule"], b13["text"], rows + [
+                {"source": a["source"], "kind": "answer", "date": a["date"], "text": f"answer of {day(a['date'])}: {what}"},
+                {"source": "production", "kind": "proof", "date": b13["date"], "text": b13["text"]}])
         return put("work_now", "work_answered", f"{lead}: work its answer" + (f".{conflict}" if conflict else ""),
                    rows + [{"source": a["source"], "kind": "answer", "date": a["date"], "text": f"answer of {day(a['date'])}: {what}"}])
     follow = _add(anchor, conn_free_wait) if anchor else None
