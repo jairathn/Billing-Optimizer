@@ -125,7 +125,8 @@ AUDIT_WASTED_ALERT = 10             # more than 10 new possibly wasted items rai
 # the week's money given up without a decision raises GIVEN_UP_RISING. There is no dollar floor to set.
 TRACK_ALERT_SHARE = 0.05            # a closure rule whose reopen rate passes 5% (with 20 closures at least)
 RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many cases, else the next level is used
-RATE_MATURE_DAYS = 90               # a denial younger than this (from the newest remittance) has not had time to be paid
+RATE_MATURE_DAYS = 90               # a denial younger than this (from the newest answer its source shows) has not had time to be paid
+RATE_BASIS_CHARS = 300              # the basis words kept on an item: a long payer name and a fallback still fit
 LATER_PAID_SHARE = 0.95             # a later payment of at least this share of the shortfall covers it (precision guard)
 # a payer's provider-level adjustments that take money back from a claim they name (an overpayment recovered, a balance
 # carried forward and recovered, Medicare's withholding, interest given back): later_payments nets them, as detection's
@@ -3700,13 +3701,13 @@ def scoreboard(conn: sqlite3.Connection, *, today: Any = None) -> dict:
 
 
 # =====================================================================================================================
-# 12. Recovery rates by pattern (from the 835 archive) and each item's expected value
+# 12. Recovery rates by pattern (every answer the store holds: the 835 archive and EMA's books) and each item's value
 # =====================================================================================================================
-def _denial_cases(conn: sqlite3.Connection, newest: str) -> list[tuple]:
-    """Every matured denial in the archive: a line its payer answered as primary with nothing paid and a denial reason
+def _denial_cases(conn: sqlite3.Connection, newest: str, med: dict | None = None) -> list[tuple]:
+    """Every matured denial in the 835 archive: a line its payer answered as primary with nothing paid and a denial reason
     (CO, OA or PI, not a routine reduction), and whether the same bill, date and code was paid later (any payer, net of
     reversals), how much and how soon. Rows: (payer group, code, modifier, reason, expected cents, later paid cents,
-    days to the payment or None)."""
+    days to the payment or None). `med`: _usual_rates(conn, since=None), when the caller has it."""
     mature = _add(newest, -RATE_MATURE_DAYS) or newest
     conn.execute("DROP TABLE IF EXISTS temp.sc_den")
     conn.execute("""CREATE TEMP TABLE sc_den AS
@@ -3733,7 +3734,7 @@ def _denial_cases(conn: sqlite3.Connection, newest: str) -> list[tuple]:
                             WHERE COALESCE(t.superseded, 0) = 0 AND l.claim_status_code IN ('1','19')
                               AND COALESCE(l.paid_cents, 0) = 0 AND COALESCE(l.charge_cents, 0) > 0
                               AND l.payment_date <= ?""", (mature,)).fetchall()
-    med = _usual_rates(conn, since=None)
+    med = med if med is not None else _usual_rates(conn, since=None)
     out = []
     for lk, pcn, b, svc, code, mods, paid_on, name, cfi, carc, charge in rows:
         grp = _group_kind(name, cfi)[0]
@@ -3755,67 +3756,477 @@ def _denial_cases(conn: sqlite3.Connection, newest: str) -> list[tuple]:
     return out
 
 
+def _ema_denial_cases(conn: sqlite3.Connection, med: dict) -> list[tuple]:
+    """Every matured denial only EMA's books hold, as _denial_cases' rows (modifier '': EMA's lines carry none): an EMA
+    claim line its primary payer denied for a reason of its own (CO, OA or PI, not a routine reduction, netting to at
+    least ema_checks.DENIAL_MIN) with no insurance money on the line up to that day, and the insurance money posted after
+    the denial on the line, or on another of EMA's claims for the same patient, date and code (a claim sent again). A
+    denial EMA posted and then took back (two rows or more of the reason, netting under DENIAL_MIN) counts when insurance
+    money followed it: the payer overturned it and paid, an answer recovered, as the 835 archive counts the denial line
+    and its later payment (counted only while it stands, the wins of an appeal would never show). Taken back with
+    nothing paid after it, it decides nothing: a posting corrected, or the amount moved to the patient.
+    Only a line no remittance answers counts (C5's ground, ema_checks.ema_denials): no 835 line for its bill, date and
+    code and no 835 denial of its whole claim that day; no 835 line for its patient, date and code; no check on its EMA
+    claim that an 835 carries. Any of these means the 835 archive holds the answer, and _denial_cases counts it there:
+    one answer is never counted twice. Mature: denied RATE_MATURE_DAYS or more before the newest posting EMA's books
+    show (their own clock: the books can run behind the remittances, or ahead of them). The payer group is the denying
+    payer's in EMA's vocabulary (ema_reports.payer_group_of), as its EMA_DENIED item names it."""
+    if not all(_has_table(conn, t) for t in ("ema_lines", "ema_line_reasons", "ema_line_payments")):
+        return []
+    newest = conn.execute("SELECT MAX(last_posted) FROM ema_lines").fetchone()[0]
+    mature = _add(newest, -RATE_MATURE_DAYS)
+    if not mature:
+        return []
+    from . import ema_checks as ec
+    from . import ema_reports as er
+    ec._prepare(conn)                   # rw_bill and rw_name_key, which the 835 lookups below use
+    lines: dict[tuple, tuple] = {}
+    # every line a payer's own reason was posted on (the ledger's first non-routine adjustment), standing or taken back
+    for link, svc, cpt, bill, how, nk, fac, grp, charge in conn.execute(
+            """SELECT link, svc, cpt, bill, map_method, name_key, COALESCE(facility, 0), payer_group, COALESCE(charges, 0)
+               FROM ema_lines WHERE link IS NOT NULL AND (COALESCE(flags, 0) & 17) = 0
+                 AND COALESCE(status_class, '') <> 'void' AND COALESCE(charges, 0) > 100
+                 AND denial_first_posted IS NOT NULL AND denial_first_posted <= ?""", (mature,)):
+        lines[(link, svc, cpt)] = (bill if bill and how != "conflict" else None, nk, int(fac or 0), grp, int(charge or 0))
+    if not lines:
+        return []
+    skip = ROUTINE_CARCS | ec.C5_SKIP_CODES
+    reasons: dict[tuple, dict] = defaultdict(dict)      # line -> {(group, reason, payer): [net cents, first posted, rows]}
+    pays: dict[tuple, list] = defaultdict(list)         # line -> [(posted, insurance cents)]
+    carried: set = set()                                # EMA claims one of whose checks an 835 carries
+    matched = (" OR y.check_no IN (SELECT check_no FROM ema_checks WHERE match IN ('exact', 'loose') OR cause = 'misnumbered')"
+               if _has_table(conn, "ema_checks") else "")
+    for part in ec._chunks(sorted(lines)):
+        ec._temp(conn, "sc_el", ["link INTEGER", "svc TEXT", "cpt TEXT"], part, ["link, svc, cpt"])
+        for link, svc, cpt, g, carc, cls, payer, cents, first, n_rows in conn.execute(
+                """SELECT z.link, z.svc, z.cpt, z.grp, z.code, z.reason_class, z.payer,
+                          COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0), z.first_posted, COALESCE(z.rows, 0)
+                   FROM temp.sc_el x JOIN ema_line_reasons z ON z.link = x.link AND z.svc = x.svc AND z.cpt = x.cpt
+                   WHERE z.grp IN ('CO', 'OA', 'PI')"""):
+            if cls in ec.ROUTINE_CLASSES or str(carc or "") in skip:
+                continue
+            r = reasons[(link, svc, cpt)].setdefault((g, str(carc or ""), payer or ""), [0, None, 0])
+            r[0] += int(cents or 0)
+            r[2] += int(n_rows or 0)
+            if first and (r[1] is None or first < r[1]):
+                r[1] = first
+        for link, svc, cpt, posted, cents in conn.execute(
+                """SELECT y.link, y.svc, y.cpt, y.posted, SUM(COALESCE(y.ins_paid, 0)) FROM temp.sc_el x
+                   JOIN ema_line_payments y ON y.link = x.link AND y.svc = x.svc AND y.cpt = x.cpt
+                   WHERE COALESCE(y.ins_paid, 0) <> 0 GROUP BY y.link, y.svc, y.cpt, y.posted"""):
+            pays[(link, svc, cpt)].append((posted or "", int(cents or 0)))
+        for (link,) in conn.execute(f"""SELECT DISTINCT y.link FROM ema_line_payments y
+                                        WHERE y.link IN (SELECT link FROM temp.sc_el) AND (y.in_835 = 1{matched})"""):
+            carried.add(link)
+    ec._drop(conn, "sc_el")
+    group_of: dict[str, str] = {}
+    todo: list[tuple] = []
+    for key, by in reasons.items():
+        if key[0] in carried:
+            continue
+        back = sum(v[0] for v in by.values()) < ec.DENIAL_MIN
+        if not back:
+            # the reason that makes the denial (the most money), dated by the reasons still standing, as C5 dates its item
+            (_g, carc, payer), _v = max(by.items(), key=lambda kv: (kv[1][0], str(kv[0])))
+            first = (min((v[1] for v in by.values() if v[0] > 0 and v[1]), default=None)
+                     or min((v[1] for v in by.values() if v[1]), default=None))
+        else:
+            # taken back: a reason posted and reversed (two rows or more; one $0 row is no denial), dated by its first posting
+            gone = [kv for kv in by.items() if kv[1][2] >= 2 and kv[1][1]]
+            if not gone:
+                continue
+            (_g, carc, payer), (_c, first, _n) = min(gone, key=lambda kv: (kv[1][1], str(kv[0])))
+        if not first or first > mature:
+            continue
+        bill, nk, fac, lgrp, charge = lines[key]
+        if payer and payer not in group_of:
+            group_of[payer] = er.payer_group_of(conn, payer)[0]
+        dgrp = (group_of.get(payer) if payer else None) or lgrp or "Unknown"
+        # answered as the primary payer, as the 835 cases are (claim status 1 or 19): a second payer's denial of the share
+        # the first payer left says nothing of whether the payer pays the code
+        if lgrp and lgrp != "Unknown" and not ec._same_payer(dgrp, lgrp):
+            continue
+        # paid on the day it was denied, or before: a reduction of a paid line, not a denial with nothing paid
+        if sum(c for d, c in pays.get(key, ()) if d <= first) > 0:
+            continue
+        todo.append((key, bill, nk, fac, dgrp, carc, first, charge, back))
+    by_bill = ec._lines_835_by_bill(conn, {t[1] for t in todo if t[1]})
+
+    def billed(t: tuple) -> bool:
+        svc, cpt, got = t[0][1], t[0][2], by_bill.get(t[1]) or ()
+        return (any(x[0] == svc and cpt in (x[1], x[2]) for x in got)
+                or any(x[3] == "4" and (x[0] == svc or x[0] is None) for x in got))
+    todo = [t for t in todo if not (t[1] and billed(t))]
+    # the patient, date and code of a professional line (the ASC's facility claims share them with their twin, so they
+    # are judged by their own checks, as C5 does): a claim sent again under another bill, answered on an 835
+    pdc = {(t[2], t[0][1], t[0][2]) for t in todo if t[2] is not None and not t[3]}
+    seen = ec._name_day_codes_835(conn, pdc)
+    todo = [t for t in todo if not (t[2] is not None and not t[3] and (t[2], t[0][1], t[0][2]) in seen)]
+    pdc = {(t[2], t[0][1], t[0][2]) for t in todo if t[2] is not None and not t[3]}
+    other: dict[tuple, list] = defaultdict(list)        # (name key, date, code) -> [(EMA claim, posted, cents)]
+    if pdc:
+        fac_join = "LEFT JOIN ema_link_map m ON m.link = y.link" if _has_table(conn, "ema_link_map") else ""
+        fac_out = "AND COALESCE(m.facility, 0) = 0" if fac_join else ""
+        for part in ec._chunks(sorted({k[0] for k in pdc})):
+            ec._temp(conn, "sc_nk", ["name_key INTEGER PRIMARY KEY"], [(x,) for x in part])
+            for nk, svc, cpt, link, posted, cents in conn.execute(
+                    f"""SELECT y.name_key, y.svc, y.cpt, y.link, y.posted, SUM(COALESCE(y.ins_paid, 0)) FROM ema_line_payments y
+                        {fac_join} WHERE y.name_key IN (SELECT name_key FROM temp.sc_nk) AND COALESCE(y.ins_paid, 0) <> 0 {fac_out}
+                        GROUP BY y.name_key, y.svc, y.cpt, y.link, y.posted"""):
+                if (nk, svc, cpt) in pdc:
+                    other[(nk, svc, cpt)].append((link, posted or "", int(cents or 0)))
+        ec._drop(conn, "sc_nk")
+    out = []
+    for (link, svc, cpt), _bill, nk, fac, dgrp, carc, first, charge, back in todo:
+        after = [(d, c) for d, c in pays.get((link, svc, cpt), ()) if d > first]
+        if nk is not None and not fac:
+            after += [(d, c) for lk2, d, c in other.get((nk, svc, cpt), ()) if lk2 != link and d > first]
+        net = sum(c for _d, c in after)
+        if back and net <= 0:
+            continue                    # taken back with nothing paid after it: a correction, or the patient's share
+        paid_on = min((d for d, c in after if c > 0), default=None)
+        exp = med.get((dgrp, cpt)) or (net if net > 0 else None) or int(charge * 0.4)
+        out.append((dgrp, cpt, "", carc, int(exp), max(0, int(net)), _days(first, paid_on) if paid_on and net > 0 else None))
+    return out
+
+
+def _answers(x: Any) -> int | None:
+    """A count the run's evidence holds (JSON it wrote itself): 0 when it is missing, None when it is not a count (text,
+    true or false, a negative number), so that pair decides nothing."""
+    if x is None:
+        return 0
+    return x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else None
+
+
+def _rate_facts(conn: sqlite3.Connection) -> dict:
+    """The run's "why not paid" facts (remitwatch.rarely_paid's evidence, meta rarely_paid:why, which the detection run
+    writes before its save) as the payer's own count for each pair, as the item drawer's "Why <payer> does not pay <code>"
+    block shows it: the remittance lines the payer answered as the primary payer and the ones it paid, or the rows of
+    EMA's books it answered and paid, whichever holds more answers (the remittances' on a tie; a payer whose remittances
+    never reach the store has EMA's only). {pattern key: {'n', 'paid', 'source': '835' | 'ema', 'from', 'to', 'widened':
+    the groups the remittances' count took in}}; {} when the run kept none."""
+    from . import rarely_paid as rp
+    got = meta_get(conn, rp.WHY_META, {})
+    pairs = got.get("pairs") if isinstance(got, dict) else None
+    out: dict[str, dict] = {}
+    for key, ev in (pairs.items() if isinstance(pairs, dict) else ()):
+        if not isinstance(ev, dict):
+            continue
+        ema = ev.get("ema")
+        if ema is not None and not isinstance(ema, dict):
+            continue
+        counts = [_answers(ev.get("answered")), _answers(ev.get("paid")), _answers((ema or {}).get("answered")),
+                  _answers((ema or {}).get("paid"))]
+        if None in counts:
+            continue
+        n835, p835, nema, pema = counts
+        if p835 > n835 or pema > nema:
+            continue                    # more paid than answered: not the run's own count
+        src, n, p = ("835", n835, p835) if n835 >= nema else ("ema", nema, pema)
+        if n <= 0:
+            continue
+        wide = [g for g in ev.get("groups") or [] if isinstance(g, str)] if src == "835" and ev.get("widened") is True else []
+        out[str(key)] = {"n": n, "paid": p, "source": src, "from": ev.get("from"), "to": ev.get("to"), "widened": wide}
+    return out
+
+
 def recovery_rates(conn: sqlite3.Connection, *, save: bool = True) -> dict:
-    """The share of denied dollars later paid, by pattern, from the 835 archive: payer group x code x reason x modifier,
-    payer group x code x reason, payer group x reason, reason, and all denials, each with the cases it rests on and the
-    median days to the payment. A pattern needs RATE_MIN_CASES cases; expected_value falls back level by level and says
-    so. Returns {'levels': {level: {key: {...}}}, 'all': {...}, 'newest', 'cases', 'at'}; a summary goes to meta
-    selfcheck:rates."""
-    out: dict = {"levels": {"gcrm": {}, "gcr": {}, "gr": {}, "r": {}}, "all": None, "cases": 0, "at": now_of()}
-    if not (_has_table(conn, "lines") and _has_table(conn, "adjustments")):
-        return out
-    newest = conn.execute("SELECT MAX(payment_date) FROM transactions WHERE COALESCE(superseded, 0) = 0").fetchone()[0]
-    if not newest:
+    """The share of denied dollars later paid, by pattern, from every answer the store holds: the 835 archive's denials
+    (_denial_cases) and the denials only EMA's books show (_ema_denial_cases: a payer whose remittances never reach the
+    store, a remittance that is missing), each answer counted once. Levels: payer group x code x reason x modifier, payer
+    group x code x reason, payer group x code, payer group x reason, reason, and all denials, each with the cases it rests
+    on, how many of them EMA's books hold (ema_n) and the median days to the payment. A pattern needs RATE_MIN_CASES
+    cases; expected_value falls back level by level and says so. Beside them, the run's "why not paid" facts as the
+    payer's own count for each pair (_rate_facts). Returns {'levels': {level: {key: {...}}}, 'all': {...}, 'facts',
+    'sources': {'835': cases, 'ema': cases}, 'newest', 'cases', 'at'}; a summary goes to meta selfcheck:rates."""
+    out: dict = {"levels": {"gcrm": {}, "gcr": {}, "gc": {}, "gr": {}, "r": {}}, "all": None, "cases": 0, "at": now_of(),
+                 "sources": {"835": 0, "ema": 0}, "facts": _rate_facts(conn)}
+    has835 = _has_table(conn, "lines") and _has_table(conn, "adjustments")
+    newest = (conn.execute("SELECT MAX(payment_date) FROM transactions WHERE COALESCE(superseded, 0) = 0").fetchone()[0]
+              if has835 and _has_table(conn, "transactions") else None)
+    med = _usual_rates(conn, since=None) if has835 and _has_table(conn, "claims") else {}
+    cases = [c + ("835",) for c in _denial_cases(conn, newest, med)] if newest else []
+    out["sources"]["835"] = len(cases)
+    ema = _ema_denial_cases(conn, med)
+    out["sources"]["ema"] = len(ema)
+    cases += [c + ("ema",) for c in ema]
+    if not newest and not ema:
         return out
     out["newest"] = newest
-    cases = _denial_cases(conn, newest)
-    acc: dict[str, dict[tuple, list]] = {lv: defaultdict(lambda: [0, 0, 0, 0, []]) for lv in out["levels"]}
-    allc = [0, 0, 0, 0, []]
-    for grp, code, mod, carc, exp, net, days in cases:
+    acc: dict[str, dict[tuple, list]] = {lv: defaultdict(lambda: [0, 0, 0, 0, [], 0]) for lv in out["levels"]}
+    allc = [0, 0, 0, 0, [], 0]
+
+    def tally(a: list, exp: int, got: int, net: int, days: Any, src: str) -> None:
+        a[0] += 1
+        a[1] += exp
+        a[2] += got
+        a[3] += 1 if net > 0 else 0
+        if days is not None:
+            a[4].append(days)
+        a[5] += 1 if src == "ema" else 0
+    for grp, code, mod, carc, exp, net, days, src in cases:
         got = min(net, exp) if exp > 0 else 0
-        keys = {"gcrm": (grp, code, carc, mod), "gcr": (grp, code, carc), "gr": (grp, carc), "r": (carc,)}
+        keys = {"gcrm": (grp, code, carc, mod), "gcr": (grp, code, carc), "gc": (grp, code), "gr": (grp, carc), "r": (carc,)}
         for lv, k in keys.items():
             if lv == "gcrm" and not mod:
                 continue
-            a = acc[lv][k]
-            a[0] += 1
-            a[1] += exp
-            a[2] += got
-            a[3] += 1 if net > 0 else 0
-            if days is not None:
-                a[4].append(days)
-        allc[0] += 1
-        allc[1] += exp
-        allc[2] += got
-        allc[3] += 1 if net > 0 else 0
-        if days is not None:
-            allc[4].append(days)
+            tally(acc[lv][k], exp, got, net, days, src)
+        tally(allc, exp, got, net, days, src)
 
     def pack(a: list) -> dict:
         return {"n": a[0], "denied_cents": a[1], "paid_cents": a[2], "paid_n": a[3],
-                "rate": round(a[2] / a[1], 4) if a[1] > 0 else 0.0, "median_days": _pct(a[4], 50)}
+                "rate": round(a[2] / a[1], 4) if a[1] > 0 else 0.0, "median_days": _pct(a[4], 50), "ema_n": a[5]}
     for lv in acc:
-        out["levels"][lv] = {"|".join(k): pack(v) for k, v in acc[lv].items()}
+        out["levels"][lv] = {"|".join(str(x or "") for x in k): pack(v) for k, v in acc[lv].items()}
     out["all"] = pack(allc)
     out["cases"] = allc[0]
     if save:
         top = sorted(((k, v) for k, v in out["levels"]["gcr"].items() if v["n"] >= RATE_MIN_CASES), key=lambda kv: -kv[1]["denied_cents"])[:40]
         meta_set(conn, K_RATES, {"at": out["at"], "newest": newest, "cases": out["cases"], "all": out["all"],
                                  "patterns": len([1 for v in out["levels"]["gcr"].values() if v["n"] >= RATE_MIN_CASES]),
-                                 "top": [{"pattern": k, **v} for k, v in top]})
+                                 "top": [{"pattern": k, **v} for k, v in top], "sources": out["sources"],
+                                 "facts": len(out["facts"])})
     return out
 
 
-LEVEL_WORDS = {"gcrm": "payer group x code x reason x modifier", "gcr": "payer group x code x reason",
-               "gr": "payer group x reason", "r": "reason", "all": "all denials"}
+LEVEL_WORDS = {"gcrm": "payer group x code x reason x modifier", "gcr": "payer group x code x reason", "gc": "payer group x code",
+               "gr": "payer group x reason", "r": "reason", "all": "all denials", "facts": "payer group x code, all answers",
+               "codes": "each unpaid code of the claim"}
+NO_HISTORY_WORDS = ("No recovery history for this kind of item (a short payment, an unanswered claim or a contract question): "
+                    "ranked by its full dollars")
+NO_DENIALS_WORDS = "No denial history on file yet: ranked by its full dollars"
+NO_REASON_WORDS = "EMA shows no reason for this denial"
+# the levels whose rate is the same for every code of an item (the payer's reason on any code, every payer's reason, all
+# denials, none): a whole claim's codes that share one are told once
+CODE_FREE_LEVELS = (None, "gr", "r", "all")
+
+
+def _from_ema_words(v: dict) -> str:
+    """Where a level's cases are: said when EMA's books hold some of them (a person checks those in EMA, not the 835s)."""
+    e, n = int(v.get("ema_n") or 0), int(v.get("n") or 0)
+    if e <= 0:
+        return ""
+    return ", all from EMA's books" if e >= n else f", {e:,} of them from EMA's books"
+
+
+def _level_words(level: str, v: dict, grp: str, code: str, carc: str, mod: str) -> str:
+    """A level's rate in words, naming whose count it is: the payer's own denials, or every payer's for a reason."""
+    if level in ("r", "all"):
+        head = (f"reason: all payers later paid {v['paid_n']:,} of {v['n']:,} of their denials for reason {carc}" if level == "r"
+                else f"all denials: {v['paid_n']:,} of {v['n']:,} later paid")
+    else:
+        what = ((f" of {code}" if level != "gr" and code else "") + (f" with modifier {mod}" if level == "gcrm" else "")
+                + (f" for reason {carc}" if level != "gc" else ""))
+        head = f"{LEVEL_WORDS[level]}: {grp or 'this payer'} later paid {v['paid_n']:,} of {v['n']:,} of its denials{what}"
+    return f"{head} ({v['rate']:.0%} of their dollars){_from_ema_words(v)}"
+
+
+def _item_facts(item: dict, grp: str, code: str, rates: dict) -> dict | None:
+    """The run's own count for the item's payer and code (_rate_facts), when its drawer shows that pair's "Why <payer>
+    does not pay <code>" block: the pair rarely_paid.item_codes gives for the code the item is ranked by."""
+    facts = (rates or {}).get("facts") or {}
+    if not facts or not grp or not code:
+        return None
+    from . import rarely_paid as rp
+    want = code.strip().upper()
+    for c, day in rp.item_codes(item):
+        if c == want:
+            return facts.get(rp.pattern_key(grp, c, day))
+    return None
+
+
+def _facts_words(fact: dict, grp: str, code: str) -> str:
+    """The payer's own count in the drawer's words and numbers (rarely_paid.evidence_words): who, how many answers, how
+    many paid, from which books, for which services."""
+    from . import rarely_paid as rp
+    n, p = fact["n"], fact["paid"]
+    who = grp or "this payer"
+    if fact.get("widened"):
+        who += f" (with {', '.join(g for g in fact['widened'] if g != grp) or 'its other plans'})"
+    when = rp.period_words({"from": fact.get("from"), "to": fact.get("to")}) or f"from {rp.SINCE}"
+    books = "EMA's books" if fact.get("source") == "ema" else "its remittances"
+    return f"{LEVEL_WORDS['facts']}: {who} paid {p:,} of {n:,} of its answers to {code} ({rp._pct(p, n)}; {books}, services {when})"
+
+
+def _own_words(who: str, counts: list[tuple[str, int]], carc: str = "", k_reason: int = 0) -> str:
+    """How few denials of its own the payer has where every payer's record decided: of the item's code, of each code of a
+    whole claim, or for the reason when the item names no code."""
+    def n(k: int) -> str:
+        return f"{k:,} denial{'' if k == 1 else 's'}"
+    if not counts:
+        return f"{who} has {n(k_reason)} for reason {carc} on file, fewer than {RATE_MIN_CASES}"
+    from . import rarely_paid as rp
+    parts = [f"{n(counts[0][1])} of {counts[0][0]}"] + [f"{k:,} of {c}" for c, k in counts[1:]]
+    return f"{who} has {rp._and(parts)} on file, fewer than {RATE_MIN_CASES}{' each' if len(counts) > 1 else ''}"
+
+
+def _code_rate(grp: str, code: str, carc: str, mod: str, fact: dict | None, rates: dict, *, no_reason: bool = False) -> dict:
+    """One code's recovery rate, in the order expected_value gives, with what its words need: {'rate' (None: its full
+    dollars), 'level' (a LEVEL_WORDS key, or None), 'v' (the level's counts, or the run's facts), 'own' (the payer's own
+    denials of the code where every payer's record decided), 'r_n' (every payer's denials for the reason, where all
+    denials decided), 'words' (the basis of an item about this code alone)}. `fact`: the run's count of the payer's answers
+    to the code, where the item's drawer shows it (rarely_paid's facts)."""
+    from . import rarely_paid as rp
+    if fact and rp.is_rare(fact["paid"], fact["n"]):
+        return {"rate": round(fact["paid"] / fact["n"], 4), "level": "facts", "v": fact, "words": _facts_words(fact, grp, code)}
+    if (not carc and not no_reason) or carc in ROUTINE_CARCS:
+        return {"rate": None, "level": None, "words": NO_HISTORY_WORDS}
+    lv = rates.get("levels") or {}
+    tried: list[str] = []
+    note = f"; {NO_REASON_WORDS}" if no_reason else ""
+
+    def fell_back() -> str:
+        return (f"; {' and '.join(tried)} had fewer than {RATE_MIN_CASES} cases" if tried else "") + note
+    for level, key in (("gcrm", (grp, code, carc, mod)), ("gcr", (grp, code, carc)), ("gr", (grp, carc)), ("gc", (grp, code)),
+                       ("facts", None)):
+        if (level == "gcrm" and not mod) or (level in ("gcrm", "gcr", "gc") and not code) \
+                or (no_reason and level in ("gcrm", "gcr", "gr")):
+            continue
+        if level == "facts":
+            # the payer's own answers to the code, paid or not: its own record still, before any payer's but its own
+            if fact and fact["n"] >= RATE_MIN_CASES:
+                return {"rate": round(fact["paid"] / fact["n"], 4), "level": "facts", "v": fact,
+                        "words": _facts_words(fact, grp, code) + fell_back()}
+            continue
+        v = (lv.get(level) or {}).get("|".join(key))
+        if v and v["n"] >= RATE_MIN_CASES:
+            return {"rate": v["rate"], "level": level, "v": v, "words": _level_words(level, v, grp, code, carc, mod) + fell_back()}
+        tried.append(LEVEL_WORDS[level])
+    # every payer's record, only now: the payer's own is too thin for the code (and the reason), and the words say so
+    who = grp or "this payer"
+    if code:
+        k = int(((lv.get("gc") or {}).get(f"{grp}|{code}") or {}).get("n") or 0)
+        own = _own_words(who, [(code, k)])
+    else:
+        k = int(((lv.get("gr") or {}).get(f"{grp}|{carc}") or {}).get("n") or 0)
+        own = _own_words(who, [], carc, k)
+    a = rates.get("all")
+    if no_reason:
+        # no reason to look up every payer's denials by: all of them
+        if a and a.get("n"):
+            return {"rate": a["rate"], "level": "all", "v": a, "own": k,
+                    "words": f"{_level_words('all', a, grp, code, carc, mod)}; {NO_REASON_WORDS}, and {own}"}
+        return {"rate": None, "level": None, "words": NO_DENIALS_WORDS}
+    v = (lv.get("r") or {}).get(carc)
+    if v and v["n"] >= RATE_MIN_CASES:
+        return {"rate": v["rate"], "level": "r", "v": v, "own": k, "words": f"{_level_words('r', v, grp, code, carc, mod)}; {own}"}
+    if a and a.get("n"):
+        r_n = int((v or {}).get("n") or 0)
+        return {"rate": a["rate"], "level": "all", "v": a, "own": k, "r_n": r_n,
+                "words": f"{_level_words('all', a, grp, code, carc, mod)}; {own}, and every payer has {r_n:,} for reason {carc}"}
+    return {"rate": None, "level": None, "words": NO_DENIALS_WORDS}
+
+
+def is_whole_claim(item: dict) -> bool:
+    """An item about a whole claim the payer denied (CLAIM_DENIED_UNPAID): a claim and no line, its codes only in its
+    evidence (rarely_paid.item_codes). A denial only EMA saw carries its own code (its largest line's)."""
+    return bool(item.get("claim_key")) and not item.get("line_key") and item.get("signal") != "EMA_DENIED"
+
+
+def _pair_charge(charges: dict, code: str, day: str | None) -> int | None:
+    """The claim's charge for one of its codes on a date (claim_charges: {(code, date): cents}). A line with no date of
+    its own (its item's date stands for it among the item's codes) or on another date: the code's charges on the claim.
+    None when the claim's lines on file do not hold the code; $0 when it charged nothing (that code brought no dollars)."""
+    got = charges.get((code, day))
+    if got is None:
+        hits = [v for (c, _d), v in charges.items() if c == code]
+        got = sum(hits) if hits else None
+    return None if got is None else max(0, int(got))
+
+
+def _code_clause(res: dict, carc: str) -> str:
+    """One code's part of a whole claim's words, the payer named once before them ("its"): its count and whose it is."""
+    lv, v = res.get("level"), res.get("v") or {}
+    if lv == "facts":
+        return f"paid {v['paid']:,} of {v['n']:,} of its answers" + (", EMA's books" if v.get("source") == "ema" else "")
+    if lv in ("gcrm", "gcr", "gc"):
+        return (f"later paid {v['paid_n']:,} of {v['n']:,} of its denials of it" + (f" for reason {carc}" if lv != "gc" else "")
+                + _from_ema_words(v))
+    if lv == "gr":
+        return f"later paid {v['paid_n']:,} of {v['n']:,} of its denials for reason {carc}{_from_ema_words(v)}"
+    if lv == "r":
+        return (f"too few of its own: every payer later paid {v['paid_n']:,} of {v['n']:,} of their denials for reason {carc}"
+                f"{_from_ema_words(v)}")
+    if lv == "all":
+        return f"too few of its own: {v['paid_n']:,} of {v['n']:,} of all denials later paid{_from_ema_words(v)}"
+    return "no reason on the remittance: its full dollars" if not carc else "no recovery history for it: its full dollars"
+
+
+def _claim_value(item: dict, dollars: int, grp: str, pairs: list[tuple[str, str | None]], carc: str,
+                 rates: dict) -> tuple[int, float | None, str]:
+    """A whole claim's denial: each unpaid code (rarely_paid.item_codes, the pairs the drawer's "Why <payer> does not pay
+    <code>" blocks show) takes its own rate in expected_value's order, as an item about that code alone would, and the
+    item is worth each code's share of its dollars at that rate. The shares follow the claim's charges for the codes
+    (claim_charges, which apply_expected_values reads from the lines), else are even. A share nothing speaks for (no
+    reason on the remittance, no history) counts at its full dollars, as such an item did. One rate in the same words for
+    every code (one code, a code on two dates, the payer's reason on any code): those words; every payer's rate for every
+    code: its words, naming each code's count of the payer's own; else one part per code, the largest share first."""
+    from . import rarely_paid as rp
+    facts = rates.get("facts") or {}
+    charges = item.get("claim_charges") or {}
+    got = [(c, _code_rate(grp, c, carc, "", facts.get(rp.pattern_key(grp, c, d)), rates), _pair_charge(charges, c, d))
+           for c, d in pairs]
+    first = got[0][1]
+    if all(r["rate"] is None for _c, r, _w in got) or all((r["rate"], r["words"]) == (first["rate"], first["words"])
+                                                         for _c, r, _w in got):
+        return (dollars, None, first["words"]) if first["rate"] is None else (int(round(dollars * first["rate"])), first["rate"],
+                                                                              first["words"])
+    who = grp or "this payer"
+    if first["level"] in ("r", "all") and all((r["level"], r["rate"]) == (first["level"], first["rate"]) for _c, r, _w in got):
+        counts = list(dict((c, int(r.get("own") or 0)) for c, r, _w in got).items())
+        head = _level_words(first["level"], first["v"], grp, "", carc, "")
+        words = f"{head}; {_own_words(who, counts)}" + (
+            f", and every payer has {int(first.get('r_n') or 0):,} for reason {carc}" if first["level"] == "all" else "")
+        return int(round(dollars * first["rate"])), first["rate"], words
+    # a code the claim's lines on file do not hold leaves no charge to split by: an even split, said so. A code the claim
+    # charged nothing for brought no dollars, so it takes no share of them
+    by_charge = all(w is not None for _c, _r, w in got) and sum(w or 0 for _c, _r, w in got) > 0
+    weights = [(w or 0) if by_charge else 1 for _c, _r, w in got]
+    total = sum(weights)
+    rate = round(sum(wt * (r["rate"] if r["rate"] is not None else 1.0) for wt, (_c, r, _w) in zip(weights, got)) / total, 4)
+    # one part per code, the largest share first; a rate that is the same on any code (the payer's reason, every payer's,
+    # all denials, none) is told once for its codes, their shares added
+    parts: dict[tuple, list] = {}
+    for i in sorted(range(len(got)), key=lambda j: (-weights[j], got[j][0])):
+        c, r, _w = got[i]
+        lvl, v = r["level"], r.get("v") or {}
+        pct = rp._pct(v["paid"], v["n"]) if lvl == "facts" else ("100%" if r["rate"] is None else f"{r['rate']:.0%}")
+        body = _code_clause(r, carc)
+        p = parts.setdefault((pct, body) if lvl in CODE_FREE_LEVELS else (c, pct, body), [[], 0.0, pct, body])
+        if c not in p[0]:
+            p[0].append(c)
+        p[1] += dollars * weights[i] / total
+    clauses = [f"{rp._and(codes)} {usd0(round(share))} at {pct} ({body})" for codes, share, pct, body in parts.values()]
+    head = (f"{LEVEL_WORDS['codes']}: {who}'s own record unless said, its dollars split "
+            f"{'by charge' if by_charge else 'evenly (no charges on file)'}; ")
+    words, k = head + "; ".join(clauses), len(clauses)
+    while len(words) > RATE_BASIS_CHARS and k > 1:
+        # the item keeps the rate of every code; the words keep the largest shares that fit, and say how many are left out
+        k -= 1
+        rest = sum(len(p[0]) for p in list(parts.values())[k:])
+        words = head + "; ".join(clauses[:k]) + f"; and {rest} more code{'' if rest == 1 else 's'}"
+    return int(round(dollars * rate)), rate, words
 
 
 def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     """(expected value in cents, the recovery rate, its basis) for an item: its dollars at stake x the share of denied
-    dollars its pattern later recovered, from the most detailed level with RATE_MIN_CASES cases (payer group x code x
-    reason x modifier, then payer group x code x reason, payer group x reason, reason, all denials), the basis naming the
-    level, the cases and any fallback. Money owed back and items with nothing at stake are worth 0 to recover; kinds of
-    item the denial archive cannot speak for (short payments, unanswered claims, contract questions) keep their full
+    dollars its pattern later recovered, the basis naming the level, whose count it is and any fallback. In this order:
+      1. the run's own count for the payer and code (rarely_paid's facts, the item drawer's "Why <payer> does not pay
+         <code>") when it says the payer almost never pays the code (rarely_paid.is_rare): the rate is that count and the
+         words name it, so the ranking and the drawer say the same thing (the owner's decision 4: such items stay listed
+         and pursued, ranked as what they are);
+      2. the payer's own denials (the 835 archive's and EMA's books', each counted once): payer group x code x reason x
+         modifier, payer group x code x reason, payer group x reason (on the practice's matured denials the reason
+         foretells a recovery better than the code: plans/progress/recovery-rates.md), then its record for the code:
+         payer group x code, then the facts' count of its answers to the code where it holds RATE_MIN_CASES answers;
+      3. only when the payer's own record is too thin: every payer's denials for the reason, then all denials, the words
+         saying how few cases the payer has.
+    A denial EMA shows with no reason posted (an "A/R Denied" item) takes the levels that need no reason: the payer's own
+    record for the code, then all denials, the words saying EMA shows no reason. A whole claim the payer denied has no
+    code of its own: each of its unpaid codes takes this order on its own, and the item is worth each code's share of its
+    dollars at its code's rate (_claim_value).
+    Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake are worth 0 to recover; kinds
+    of item no denial history speaks for (short payments, unanswered claims, contract questions) keep their full
     dollars, and say so."""
     dollars = int(item.get("shortfall_cents") or 0)
     if dollars <= 0 and item.get("expected_cents"):
@@ -3825,52 +4236,81 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
         return 0, 0.0, "Money owed back, not money to recover"
     if dollars <= 0:
         return 0, None, "Nothing at stake on this item"
+    if cat not in ("denial", "bundling") or sig in CLAIM_SIGNALS:
+        return dollars, None, NO_HISTORY_WORDS
+    from . import rarely_paid as rp
+    rates = rates or {}
+    grp = str(item.get("payer_group") or "")
+    code = str(item.get("billed_code") or item.get("original_procedure_code") or item.get("procedure_code") or "")
     carc = str(item.get("carc") or "").strip()
     m = re.match(r"^(?:CO|OA|PI|PR|CR)?-?([A-Z0-9]{1,4})$", carc.upper()) if carc else None
     carc = m.group(1) if m else carc
-    if cat not in ("denial", "bundling") or not carc or sig in CLAIM_SIGNALS or carc in ROUTINE_CARCS:
-        return dollars, None, ("No recovery history for this kind of item in the 835 archive (a short payment, an unanswered "
-                               "claim or a contract question): ranked by its full dollars")
-    grp = str(item.get("payer_group") or "")
-    code = str(item.get("billed_code") or item.get("original_procedure_code") or item.get("procedure_code") or "")
+    if not code and is_whole_claim(item):
+        # its codes are in its evidence: without them only the payer's reason and every payer's records were left, never
+        # the payer's own record for the codes nor the run's facts its drawer shows
+        pairs = rp.item_codes(item)
+        if pairs:
+            return _claim_value(item, dollars, grp, pairs, carc, rates)
+    # a denial EMA's A/R shows with no reason posted (ema_checks.ema_denials' "A/R Denied"): still the payer's denial of the
+    # code, so its own record for the code speaks for it, never its full dollars as if it were sure to be paid
+    no_reason = not carc and sig == "EMA_DENIED" and bool(code)
     mod = str(item.get("modifiers") or "").split(",")[0].strip()
-    lv = (rates or {}).get("levels") or {}
-    tried = []
-    for level, key in (("gcrm", (grp, code, carc, mod)), ("gcr", (grp, code, carc)), ("gr", (grp, carc)), ("r", (carc,))):
-        if level == "gcrm" and not mod:
-            continue
-        v = (lv.get(level) or {}).get("|".join(key))
-        if v and v["n"] >= RATE_MIN_CASES:
-            basis = f"{LEVEL_WORDS[level]}: {v['paid_n']:,} of {v['n']:,} denials like this later paid ({v['rate']:.0%} of their dollars)"
-            if tried:
-                basis += f"; {' and '.join(tried)} had fewer than {RATE_MIN_CASES} cases"
-            return int(round(dollars * v["rate"])), v["rate"], basis
-        tried.append(LEVEL_WORDS[level])
-    a = (rates or {}).get("all")
-    if a and a.get("n"):
-        return int(round(dollars * a["rate"])), a["rate"], (f"all denials: {a['paid_n']:,} of {a['n']:,} later paid ({a['rate']:.0%} of "
-                                                           f"their dollars); this payer, code and reason have fewer than {RATE_MIN_CASES} cases")
-    return dollars, None, "No denial history in the archive yet: ranked by its full dollars"
+    got = _code_rate(grp, code, carc, mod, _item_facts(item, grp, code, rates), rates, no_reason=no_reason)
+    if got["rate"] is None:
+        return dollars, None, got["words"]
+    return int(round(dollars * got["rate"])), got["rate"], got["words"]
+
+
+def _claim_charges(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, dict[tuple, int]]:
+    """Each claim's charges by code and date of service, from its remittance lines: {claim key: {(code, date): cents}},
+    codes and dates as rarely_paid.item_codes gives them. Both hosts' stores index the lines by claim."""
+    out: dict[str, dict[tuple, int]] = defaultdict(dict)
+    ks = sorted({k for k in keys if k})
+    for i in range(0, len(ks), 500):
+        part = ks[i:i + 500]
+        for ck, code, svc, cents in conn.execute(
+                f"""SELECT claim_key, procedure_code, service_date, SUM(COALESCE(charge_cents, 0)) FROM lines
+                    WHERE claim_key IN ({','.join('?' * len(part))}) GROUP BY claim_key, procedure_code, service_date""", part):
+            c = str(code or "").strip().upper()
+            if c:
+                day = str(svc)[:10] if svc else None
+                out[ck][(c, day)] = out[ck].get((c, day), 0) + int(cents or 0)
+    return dict(out)
 
 
 def apply_expected_values(conn: sqlite3.Connection, rates: dict | None = None) -> dict:
-    """Write expected_value_cents, recovery_rate and recovery_basis on every item that is not stale (the hook-in agent can
-    call this right after detection's save, or set the three fields on each item before it). Returns counts."""
+    """Write expected_value_cents, recovery_rate and recovery_basis on every item that is not stale (detection's save
+    calls this with this run's rates, on both hosts). Returns counts."""
     ensure_value_columns(conn)
     rates = rates if rates is not None else recovery_rates(conn)
     cols = set(_cols(conn, "findings"))
     want = ["finding_id", "category", "signal", "shortfall_cents", "expected_cents", "paid_cents", "carc", "payer_group",
-            "billed_code", "original_procedure_code", "procedure_code", "modifiers"]
-    sel = ", ".join(c if c in cols else f"NULL AS {c}" for c in want)
-    cur = conn.execute(f"SELECT {sel} FROM findings WHERE COALESCE(stale, 0) = 0")
+            "billed_code", "original_procedure_code", "procedure_code", "modifiers", "service_date", "line_key", "claim_key"]
+    sel = [c if c in cols else f"NULL AS {c}" for c in want]
+    # the evidence only where rarely_paid.item_codes reads an item's codes from it (a denial only EMA saw, a whole-claim
+    # denial), so the run's facts are found for the codes the drawer shows; read in batches, never the whole table at once
+    sel.append("CASE WHEN signal = 'EMA_DENIED' OR (line_key IS NULL AND claim_key IS NOT NULL) THEN evidence END AS evidence"
+               if {"evidence", "signal", "line_key", "claim_key"} <= cols else "NULL AS evidence")
+    lines_on_file = _has_table(conn, "lines")
+    cur = conn.execute(f"SELECT {', '.join(sel)} FROM findings WHERE COALESCE(stale, 0) = 0")
     names = [d[0] for d in cur.description]
     upd = []
-    levels = Counter()
-    for r in cur.fetchall():
-        it = dict(zip(names, r))
-        cents, rate, basis = expected_value(it, rates)
-        upd.append((cents, rate, basis[:200], it["finding_id"]))
-        levels[basis.split(":")[0]] += 1
+    levels: Counter = Counter()
+    while True:
+        batch = cur.fetchmany(2000)
+        if not batch:
+            break
+        its = [dict(zip(names, r)) for r in batch]
+        # a whole-claim denial's codes share its dollars by the claim's charges for them (expected_value, _claim_value)
+        whole = [it for it in its if it.get("category") in ("denial", "bundling") and is_whole_claim(it)
+                 and not (it.get("billed_code") or it.get("original_procedure_code") or it.get("procedure_code"))]
+        charges = _claim_charges(conn, (it["claim_key"] for it in whole)) if whole and lines_on_file else {}
+        for it in whole:
+            it["claim_charges"] = charges.get(it["claim_key"]) or {}
+        for it in its:
+            cents, rate, basis = expected_value(it, rates)
+            upd.append((cents, rate, basis[:RATE_BASIS_CHARS], it["finding_id"]))
+            levels[basis.split(":")[0]] += 1
     conn.executemany("UPDATE findings SET expected_value_cents = ?, recovery_rate = ?, recovery_basis = ? WHERE finding_id = ?", upd)
     conn.commit()
     return {"items": len(upd), "by_basis": dict(levels.most_common(8))}
