@@ -338,7 +338,12 @@ def hide_candidates(conn: sqlite3.Connection, payer_group: str, signal: str, at:
     if every_payer(rule):
         if not code_rule_ok(rule):
             return []
-        return [r["finding_id"] for r in code_rule_rows(conn, rule, f"f.status='open' AND COALESCE(f.stale,0)=0 {touched}", t_params)]
+        # nothing is left to chase on an item that is done (paid, or settled by the patient or a second payer), and one
+        # another owner's policy accepted is that policy's: neither is the rule's to let go
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+        live = " AND COALESCE(f.work_state,'') NOT IN ('done','accepted')" if "work_state" in cols else ""
+        return [r["finding_id"] for r in code_rule_rows(conn, rule, f"f.status='open' AND COALESCE(f.stale,0)=0{live} {touched}",
+                                                       t_params)]
     if signal in NEVER_HIDDEN or not rule["payer_group"]:
         return []
     cond, params = hide_sql(rule, alias="f")
@@ -392,9 +397,11 @@ def apply_hide_rule(conn: sqlite3.Connection, a: dict) -> None:
         others = [o for o in _rules_now(conn) if (o["payer_group"], o["signal"], o["code"], o["modifier"], o["reason"]) != key]
         cols = {x[1] for x in conn.execute("PRAGMA table_info(findings)")}
         if every_payer(r):
-            # what the owner's rule let go and no other rule in force covers comes back (code_rule_covers decides, row by row)
-            reopen = [x["finding_id"] for x in code_rule_rows(conn, r, f"f.status='dismissed' AND {LAST_DECISION}='hidden'")
-                      if not any(_still_covers(o, x) for o in others)]
+            # what the owner's rule let go and no other rule in force covers comes back (code_rule_covers decides, row by row;
+            # the items' last decisions read in one pass, last_decisions)
+            last = last_decisions(conn)
+            reopen = [x["finding_id"] for x in code_rule_rows(conn, r, "f.status='dismissed'")
+                      if (last.get(x["finding_id"]) or ("", ""))[0] == "hidden" and not any(_still_covers(o, x) for o in others)]
         else:
             cond, params = hide_sql(r, alias="f")
             by_payer = [o for o in others if not every_payer(o)]
@@ -425,6 +432,34 @@ def _rules_now(conn: sqlite3.Connection) -> list[dict]:
     """The rules in force, five-part, with their notes (remitwatch.archive_rules.read_hide_rules reads any grain)."""
     from .archive_rules import read_hide_rules
     return read_hide_rules(conn)
+
+
+def last_decisions(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """Each item's last decision in its history ({finding id: (kind, note)}, DECIDING_KINDS, newest by time then id, as
+    LAST_DECISION reads it), in one pass over the history: the compact store the serverless run holds has no index on it,
+    and a lookup per item would read the whole history once per item. Empty without the history."""
+    try:
+        got = conn.execute(f"SELECT finding_id, kind, note, at, id FROM finding_events WHERE kind IN {DECIDING_KINDS}").fetchall()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "actions:last_decisions", level="warning")      # no history in this copy: no decision is known
+        return {}
+    newest: dict[str, tuple] = {}
+    for fid, kind, note, at, eid in got:
+        key = (str(at or ""), int(eid or 0))
+        if fid not in newest or key > newest[fid][0]:
+            newest[fid] = (key, kind, note)
+    return {fid: (kind, str(note or "")) for fid, (_k, kind, note) in newest.items()}
+
+
+def owner_rule_ids(conn: sqlite3.Connection, prefix: str = OWNER_RULE_NOTE) -> set[str]:
+    """The items the owner's rule for a code from every payer let go and that stay let go by it: Let go, and the last
+    decision in the item's history is that rule's line (rule_event_note; `prefix` narrows it to one rule's codes). A
+    person's later status, or Show again, takes an item out. Stale items too (the caller leaves them out where it counts)."""
+    mine = {fid for fid, (kind, note) in last_decisions(conn).items() if kind == "hidden" and note.startswith(prefix)}
+    if not mine:
+        return set()
+    return {r[0] for r in conn.execute("SELECT finding_id FROM findings WHERE status='dismissed'") if r[0] in mine}
 
 
 def owner_codes(conn: sqlite3.Connection) -> frozenset[str]:

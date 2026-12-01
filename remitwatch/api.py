@@ -6389,7 +6389,7 @@ def hide_list(patterns: int = Query(0, ge=0, le=1), _: str = Depends(require_aut
     ones a person let go by hand. The owner's rule for a code from every payer is listed as 'Every payer: code 77600 (not
     pursued, the owner's rule)'. patterns=1 adds the patterns a person can decide on at that grain, with the share the
     archive saw paid later (archive_rules.hide_patterns: the column to read before hiding one)."""
-    from .actions import LAST_DECISION, code_rule_rows, hide_rule_of
+    from .actions import LAST_DECISION, code_rule_rows, hide_rule_of, owner_rule_ids, rule_event_note
     from .archive_rules import every_payer, hide_patterns, hide_sql
     from .insights import SHORT_LABELS
     out: dict[str, Any] = {"rules": []}
@@ -6401,11 +6401,13 @@ def hide_list(patterns: int = Query(0, ge=0, le=1), _: str = Depends(require_aut
                       f"WHERE {_rules_in_force()} ORDER BY at DESC"):
             rule = hide_rule_of(r)
             if every_payer(rule):
-                # the owner's rule for a code: what it let go, read item by item (a claim's evidence decides, never SQL alone)
-                last = LAST_DECISION if events else "'hidden'"
+                # the owner's rule for a code: what it let go itself (its own line is the item's last decision: an item a
+                # payer's rule let go before stays that rule's), read item by item (a claim's evidence decides)
                 conn = db()
                 try:
-                    got = code_rule_rows(conn, rule, f"f.status='dismissed' AND COALESCE(f.stale,0)=0 AND {last}='hidden'")
+                    ids = owner_rule_ids(conn, rule_event_note(rule, "")) if events else None
+                    got = [x for x in code_rule_rows(conn, rule, "f.status='dismissed' AND COALESCE(f.stale,0)=0")
+                           if ids is None or x["finding_id"] in ids]
                 finally:
                     conn.close()
                 out["rules"].append(dict(r, **{k: rule[k] for k in ("signal", "code", "modifier", "reason")}, every_payer=True,

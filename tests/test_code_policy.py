@@ -311,6 +311,21 @@ def test_money_owed_back_stays_listed(tmp_path, kind):
     assert dict(c.execute("SELECT finding_id, status FROM findings")) == got
 
 
+def test_an_item_already_done_or_held_by_another_owners_policy_is_left_as_it_is(tmp_path, kind):
+    """Nothing is left to chase on an item that is done (EMA shows it paid, or the patient or a second payer settled it):
+    the rule does not let it go, so its money is never counted as not pursued; and an item another owner's policy accepted
+    (the write-off policy, the skin substitute policy) stays that policy's."""
+    store = _store(tmp_path, kind)
+    c = store.conn
+    _row(c, "paid", "DENIED_AUTH", "Aetna", CODE, 15000, work_state="done", state_rule="paid_in_ema")
+    _row(c, "policy", "DENIED_NONCOVERED", "Humana", CODE, 15000, work_state="accepted", state_rule="writeoff_policy")
+    _row(c, "open", "DENIED_AUTH", "Cigna", CODE, 15000)
+    c.commit()
+    _add_rule(c, "2026-12-01T15:00:00+00:00")
+    assert dict(c.execute("SELECT finding_id, status FROM findings")) == {"paid": "open", "policy": "open", "open": "dismissed"}
+    assert results.owner_rule_figure(c, "2026-12-01")["n"] == 1
+
+
 def test_a_persons_newer_decision_is_kept(tmp_path, kind):
     store = _store(tmp_path, kind)
     c = store.conn
@@ -321,11 +336,13 @@ def test_a_persons_newer_decision_is_kept(tmp_path, kind):
     assert actions.apply_status(c, "worked", "in_progress", actor="Biller Test", at="2026-11-30T15:00:00+00:00")
     _add_rule(c, "2026-12-01T15:00:00+00:00")
     assert dict(c.execute("SELECT finding_id, status FROM findings")) == {"worked": "in_progress", "hid": "dismissed", "plain": "dismissed"}
-    # a person takes one back after the rule: the next run does not let it go again, nor does the rule's entry read again
+    # a person takes one back after the rule (Started), another back to To do: the next run does not let either go again,
+    # nor does the rule's entry read again
     assert actions.apply_status(c, "hid", "in_progress", actor="Biller Test", at="2026-12-01T16:00:00+00:00", seen="dismissed")
+    assert actions.apply_status(c, "plain", "open", actor="Biller Test", at="2026-12-01T16:05:00+00:00", seen="dismissed")
     assert actions.apply_hide_rules(c) == 0
     _add_rule(c, "2026-12-01T15:00:00+00:00")             # the journal folded again (a serverless instance, a cycle that retried)
-    assert dict(c.execute("SELECT finding_id, status FROM findings")) == {"worked": "in_progress", "hid": "in_progress", "plain": "dismissed"}
+    assert dict(c.execute("SELECT finding_id, status FROM findings")) == {"worked": "in_progress", "hid": "in_progress", "plain": "open"}
 
 
 def test_a_rule_for_every_payer_that_names_no_code_hides_nothing(tmp_path, kind):
