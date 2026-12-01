@@ -332,7 +332,7 @@ def product_of(payer_name: str | None, cfi: str | None, contract_class: str | No
     grp_no = str(group_number or "").strip() or str(sbr03 or "").strip() or None
     if grp_no and (family == MEDICARE_FAMILY or family in STATE_MEDICAID):
         grp_no = None                   # a Medicare carrier's or a state program's numbers are no employer plan's
-    return InsurerProduct(family=family, lob=lob, ptype=None if source == "ema" else _product_type(cc, cfi), named=named,
+    return InsurerProduct(family=family, lob=lob, ptype=_product_type(cc, cfi), named=named,
                           named_kind=named_kind, cc_label=split_label("c", cc) if cc else None,
                           employer_label=split_label("g", grp_no) if grp_no else None, filed_as=filed_as,
                           rate_base=rate_base, rate_kind=rate_kind,
