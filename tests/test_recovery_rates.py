@@ -630,8 +630,42 @@ def test_a_whole_claim_denial_with_no_reason_keeps_its_full_dollars_but_for_code
     want = round((300 * round(1 / 48, 4) + 100 * 1.0) / 400, 4)
     assert stored(c, "F-one") == (round(40000 * want), want, (
         f"each unpaid code of the claim: {ZEPHYR}'s own record unless said, its dollars split by charge; 99203 $300 at 2% (paid 1 of "
-        "48 of its answers); 17000 $100 at 100% (no recovery history for it: its full dollars)"))
+        "48 of its answers); 17000 $100 at 100% (no reason on the remittance: its full dollars)"))
     assert stored(c, "F-other") == (10000, None, sc.NO_HISTORY_WORDS)
+
+
+def test_a_code_the_claim_charged_nothing_takes_no_share_and_a_code_on_two_dates_is_told_once(kind):
+    """Ñandú (a payer's name in another script, named as it is) denied a whole claim for CO-16: 99203 charged $300, a
+    99024 visit charged nothing, and 11102 on two dates at $120 each. The $0 code brought no dollars: it takes no share
+    of them, never an even split of the claim's. The code billed on two dates is told once, its two shares added. A claim
+    of one code on two dates, the same count for both, reads as an item about that code."""
+    nandu = "Ñandú Salud Plan"
+    c = kind.conn
+    rates_world(c)
+    lines = [("99203", 300, "2026-07-01"), ("99024", 0, "2026-07-01"), ("11102", 120, "2026-07-01"), ("11102", 120, "2026-07-08")]
+    ck = whole_claim(c, "ZZ00N0760C001", lines, payer="ÑANDÚ SALUD PLAN")
+    twice = whole_claim(c, "ZZ00N0761C001", lines[2:], payer="ÑANDÚ SALUD PLAN")
+    rp.save(c, {rp.pattern_key(nandu, "99203", "2026-07-01"): {"code": "99203", "answered": 48, "paid": 1, "groups": [nandu],
+                                                              "widened": False, "from": "2025-01-01", "to": None},
+                rp.pattern_key(nandu, "11102", "2026-07-01"): {"code": "11102", "answered": 40, "paid": 0, "groups": [nandu],
+                                                              "widened": False, "from": "2025-01-01", "to": None}},
+            at="2026-08-02T00:00:00+00:00", run_id="r1")
+
+    def ev(pairs: list) -> str:
+        return json.dumps({"codes": sorted({p[0] for p in pairs}), "unpaid": sorted([list(p) for p in pairs])})
+    add_item(c, "F-zero", **claim_item(ck, [], payer=nandu, cents=54000, evidence=ev([(code, svc) for code, _chg, svc in lines])))
+    add_item(c, "F-twice", **claim_item(twice, [], payer=nandu, cents=24000, evidence=ev([(code, svc) for code, _chg, svc in lines[2:]])))
+    kind.reopen()
+    c = kind.conn
+    r = sc.recovery_rates(c)
+    sc.apply_expected_values(c, r)
+    want = round((300 * round(1 / 48, 4) + 0 * r["all"]["rate"] + 240 * 0.0) / 540, 4)
+    assert stored(c, "F-zero") == (round(54000 * want), want, (
+        f"each unpaid code of the claim: {nandu}'s own record unless said, its dollars split by charge; 99203 $300 at 2% (paid 1 of 48 "
+        f"of its answers); 11102 $240 at 0% (paid 0 of 40 of its answers); 99024 $0 at {r['all']['rate']:.0%} (too few of its own: "
+        f"{r['all']['paid_n']} of {r['all']['n']} of all denials later paid)"))
+    assert stored(c, "F-twice") == (0, 0.0, f"payer group x code, all answers: {nandu} paid 0 of 40 of its answers to 11102 (0%; its "
+                                            "remittances, services from 2025-01-01)")
 
 
 # ================================================================================================= the whole cycle
