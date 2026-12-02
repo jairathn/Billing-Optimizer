@@ -232,6 +232,10 @@ def test_c18_a_part_billed_after_the_global_was_answered_is_not_owed(store):
     st = TS.state(store, today="2026-06-01")
     assert (st["work_state"], st["rule"]) == ("done", "global_answered"), st["state_basis"]
     assert "88305" in st["state_basis"] and st["proof"]["source"] == "835"
+    # a remittance that dates the claim, not its line: the claim's date is the line's
+    store.conn.execute("UPDATE lines SET service_date=NULL")
+    store.conn.commit()
+    assert TS.state(store, today="2026-06-01")["rule"] == "global_answered"
     # the control: the earlier bill's line was itself a part (26), not the whole service
     store.conn.execute("UPDATE lines SET modifiers='26'")
     store.conn.commit()
@@ -623,6 +627,11 @@ def test_c16_an_ema_authorization_denial_with_no_authorization_on_file_is_cant_c
     store.conn.execute("UPDATE claims_837 SET prior_auth='A12345'")
     store.conn.commit()
     assert TS.state(store, today="2026-05-15")["rule"] != "authorization_not_on_file"
+    # an EMA claim no bill is tied to: no claim sent for it is on file either
+    store.conn.execute("UPDATE findings SET patient_control_number=NULL")
+    store.conn.commit()
+    st = TS.state(store, today="2026-05-15")
+    assert st["rule"] == "authorization_not_on_file" and "no claim sent for this bill is on file" in st["state_basis"], st["state_basis"]
 
 
 # ============================================================================== C25: Ready for Posting
@@ -642,13 +651,26 @@ def test_c25_emas_ready_for_posting_says_the_payer_answered(store, ledger, tmp_p
 
 
 # ============================================================================== C17, C22, C15
-def test_c17_a_line_paid_to_its_allowed_amount_carries_no_denial():
-    ln = {"allowed": 28472, "ins_paid": 28472, "pat_paid_joined": 0}
-    assert stakes.pricing_remainder(ln, {("CO", "96", "other", "P"): 581})
-    assert stakes.pricing_remainder({"allowed": 7317, "ins_paid": 0, "pat_paid_joined": 7317}, {("OA", "274", "other", "P"): 4201})
-    assert not stakes.pricing_remainder({"allowed": 28472, "ins_paid": 20000, "pat_paid_joined": 0}, {("CO", "96", "other", "P"): 581})
-    assert not stakes.pricing_remainder({"allowed": 28472, "ins_paid": 28472, "pat_paid_joined": 0}, {("CO", "186", "level", "P"): 581})
-    assert not stakes.pricing_remainder({"allowed": 0, "ins_paid": 0, "pat_paid_joined": 0}, {("CO", "96", "other", "P"): 581})
+def test_c17_a_line_paid_to_its_allowed_amount_carries_no_denial(store):
+    """The payer allowed $284.72 on a check and paid all of it; EMA posted CO-96 $5.81 beside it (sequestration under
+    another reason): a pricing remainder, no denial. The patient paying the whole allowed amount (a deductible) is the
+    same. Paid $200 of it, a level change (CO-186), or no allowed amount on any check: a denial still. EMA's own line
+    total of the allowed amount (one row a posting) is never read as the allowed amount."""
+    er.ensure_schema(store.conn)
+    for link, cpt, allowed, paid in ((1, "17313", 28472, 28472), (2, "11102", 11404, 0), (3, "17313", 28472, 20000)):
+        store.conn.execute("INSERT INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, ins_paid, allowed, rows) "
+                           "VALUES (?,?,?,?,?,?,?,?,1)", (link, TS.S, cpt, "CHK-T", "2026-03-30", "TEST PAYER", paid, allowed))
+    store.conn.commit()
+    co96 = {("CO", "96", "noncovered", "P"): 581}
+    assert stakes.pricing_remainder(store.conn, {"link": 1, "svc": TS.S, "cpt": "17313", "ins_paid": 28472, "pat_paid_joined": 0,
+                                                 "allowed": 113888}, co96)
+    assert stakes.pricing_remainder(store.conn, {"link": 2, "svc": TS.S, "cpt": "11102", "ins_paid": 0, "pat_paid_joined": 11414},
+                                    {("OA", "274", "other", "P"): 4201})
+    assert not stakes.pricing_remainder(store.conn, {"link": 3, "svc": TS.S, "cpt": "17313", "ins_paid": 20000, "pat_paid_joined": 0}, co96)
+    assert not stakes.pricing_remainder(store.conn, {"link": 1, "svc": TS.S, "cpt": "17313", "ins_paid": 28472, "pat_paid_joined": 0},
+                                        {("CO", "186", "level", "P"): 581})
+    assert not stakes.pricing_remainder(store.conn, {"link": 9, "svc": TS.S, "cpt": "17313", "ins_paid": 28472, "pat_paid_joined": 0,
+                                                     "allowed": 113888}, co96)
 
 
 def test_c22_a_second_payer_with_no_rule_for_second_claims_keeps_its_limit_from_the_service():

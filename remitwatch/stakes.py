@@ -331,7 +331,8 @@ def _person_lines(det: Any) -> dict[str, list]:
 
 def postop_of(det: Any, l: dict, adj_of: Any = None) -> dict | None:
     """K9: a visit billed with no modifier and denied as bundled, with no procedure that day on any of the patient's
-    claims, inside the global period of the same clinician's 10- or 90-day procedure: a post-op visit. Returns the
+    claims, inside the global period of a 10- or 90-day procedure of the practice's (the same clinician's, or the group's
+    under the same billing number): a post-op visit. Returns the
     procedure, its date and global days, and the patient's resend of this visit with modifier 24 when the payer denied it
     again (its date, payer and reasons); None when the visit is not one."""
     from .codes import EM_CODES, GLOBAL_DAYS
@@ -348,7 +349,9 @@ def postop_of(det: Any, l: dict, adj_of: Any = None) -> dict | None:
     for x in rows:
         xc = x.get("procedure_code")
         g = GLOBAL_DAYS.get(xc)
-        if g not in (10, 90) or x.get("rendering_provider_npi") != npi or "26" in (x.get("modifiers_list") or []):
+        # the global period covers the surgeon's group (the practice billing it), not the surgeon alone (CMS: physicians of the
+        # same group and specialty); every claim on these remittances is the practice's own
+        if g not in (10, 90) or "26" in (x.get("modifiers_list") or []):
             continue
         n = _days(x.get("service_date"), dos)
         if n is None or not 1 <= n <= g:
@@ -361,7 +364,7 @@ def postop_of(det: Any, l: dict, adj_of: Any = None) -> dict | None:
         return None
     out = {"procedure": best.get("procedure_code"), "procedure_date": best.get("service_date"),
            "global_days": GLOBAL_DAYS.get(best.get("procedure_code")), "procedure_line": best.get("line_key"),
-           "procedure_paid_cents": best.get("paid_cents") or 0}
+           "procedure_paid_cents": best.get("paid_cents") or 0, "same_clinician": best.get("rendering_provider_npi") == npi}
     for x in rows + same_claim:
         if x.get("procedure_code") != code or x.get("service_date") != dos or "24" not in (x.get("modifiers_list") or []):
             continue
@@ -376,8 +379,12 @@ def postop_of(det: Any, l: dict, adj_of: Any = None) -> dict | None:
     return out
 
 
+def _whose(post: dict) -> str:
+    return "the same clinician's" if post.get("same_clinician", True) else "the practice's"
+
+
 def postop_title(code: str, post: dict) -> str:
-    return (f"{code} after the same clinician's {post['procedure']} of {_day(post['procedure_date'])} "
+    return (f"{code} after {_whose(post)} {post['procedure']} of {_day(post['procedure_date'])} "
             f"({post['global_days']}-day global period): a post-op visit; send it with 24 only if the note shows an unrelated problem")
 
 
@@ -418,16 +425,28 @@ def settle_em25(det: Any) -> None:
     if not held:
         return
     from .codes import EM_CODES
+    groups = {(h[0].get("payer_group"), h[0].get("year")) for h in held}
+    # every visit with 25 beside a minor procedure the payer paid that year, and those it allowed at half its own rate for
+    # the code (whatever list they are on: a routine amount of five lines or more is already the owner's own question)
     seen: dict[tuple, int] = defaultdict(int)
+    cut: dict[tuple, int] = defaultdict(int)
     for l in det.lines:
-        if l.get("procedure_code") in EM_CODES and "25" in (l.get("modifiers_list") or []) and (l.get("paid_cents") or 0) > 0 \
-                and l.get("claim_status_code") in ("1", "19") and _minor_procedure_beside(det, l):
-            seen[(l.get("payer_group"), l.get("year"))] += 1
+        key = (l.get("payer_group"), l.get("year"))
+        if key not in groups or l.get("procedure_code") not in EM_CODES or "25" not in (l.get("modifiers_list") or []) \
+                or (l.get("paid_cents") or 0) <= 0 or l.get("claim_status_code") not in ("1", "19") or not _minor_procedure_beside(det, l):
+            continue
+        rate, _b, _r = det.usual_rate(l, l["procedure_code"])
+        if not rate:
+            continue
+        seen[key] += 1
+        if abs((l.get("allowed_cents") or 0) / rate - EM25_SHARE) <= EM25_TOLERANCE:
+            cut[key] += 1
     by: dict[tuple, list] = defaultdict(list)
     for h in held:
         by[(h[0].get("payer_group"), h[0].get("year"))].append(h)
     for (grp, year), hs in sorted(by.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
-        n, den = len(hs), max(seen.get((grp, year), 0), len(hs))
+        n = max(cut.get((grp, year), 0), len(hs))
+        den = max(seen.get((grp, year), 0), n)
         if n < EM25_MIN_LINES or n / den < EM25_MIN_SHARE:
             for l, allowed, _rate, r, one_off in hs:
                 det._emit_underpaid(l, allowed, r, one_off)
@@ -439,7 +458,7 @@ def settle_em25(det: Any) -> None:
         gap = sum(rate - allowed for _l, allowed, rate, _r, _o in hs)
         codes = sorted({h[0].get("procedure_code") for h in hs})
         base = {"payer_group": grp, "payer_kind": hs[0][0].get("payer_kind"), "payer_name": grp, "year": year}
-        ev = {"lines": n, "visits_with_25_beside_a_minor_procedure": den, "share": round(n / den, 3), "codes": codes,
+        ev = {"lines": n, "listed_lines": len(hs), "visits_with_25_beside_a_minor_procedure": den, "share": round(n / den, 3), "codes": codes,
               "pct_of_rate": EM25_SHARE, "line_keys": sorted(h[0]["line_key"] for h in hs)[:200],
               "cents_by_line": [[h[0]["line_key"], h[2] - h[1]] for h in sorted(hs, key=lambda h: h[0]["line_key"])][:200],
               "note": "Check the contract: this payer allows a visit with modifier 25 billed with a minor procedure at half its "
@@ -556,11 +575,19 @@ def after_rules(det: Any) -> int:
 
 
 # ------------------------------------------------------------------------------------------ C14, C17: EMA's own items
-def pricing_remainder(ln: dict, by_reason: dict) -> bool:
+def pricing_remainder(conn: sqlite3.Connection, ln: dict, by_reason: dict) -> bool:
     """C17: an EMA line the payer allowed and that was paid to that allowed amount, the insurer and the patient together
     (within $1), carries no denial: a noncontractual reason EMA posted beside it is a pricing remainder (sequestration
-    posted under another reason, the charge above the allowed amount). A level change (CO-150, CO-186) is a denial still."""
-    allowed = int(ln.get("allowed") or 0)
+    posted under another reason, the charge above the allowed amount). A level change (CO-150, CO-186) is a denial still.
+    The allowed amount is the one a check posted on the line (ema_line_payments): EMA's line total adds it once a row."""
+    try:
+        row = conn.execute("SELECT MAX(COALESCE(allowed, 0)) FROM ema_line_payments WHERE link = ? AND svc = ? AND cpt = ?",
+                           (ln.get("link"), ln.get("svc"), ln.get("cpt"))).fetchone()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:pricing_remainder", level="warning")     # no allowed amount read: the line is judged as before
+        return False
+    allowed = int((row or [0])[0] or 0)
     if allowed <= 0:
         return False
     codes = {k[1] for k, v in by_reason.items() if v > 0}
@@ -725,7 +752,9 @@ def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
     if not want:
         return
     _temp(conn, "jl_gp", ["pid TEXT PRIMARY KEY"], [(w["pid"],) for w in want.values()])
-    rows = conn.execute("""SELECT TRIM(c.patient_id), l.procedure_code, l.service_date, l.modifiers, l.paid_cents, l.allowed_cents,
+    # a line's date of service, else its claim's (a remittance that dates the claim only), as the detection run reads it
+    rows = conn.execute("""SELECT TRIM(c.patient_id), l.procedure_code, COALESCE(l.service_date, c.statement_from), l.modifiers,
+                                  l.paid_cents, l.allowed_cents,
                                   COALESCE(l.paid_units, l.original_units, 1), t.payment_date, t.payer_name, l.claim_key,
                                   l.patient_control_number, l.line_key
                            FROM claims c JOIN temp.jl_gp p ON p.pid = TRIM(c.patient_id)
@@ -826,10 +855,9 @@ def _auth_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
         return
     for f in cand:
         b = _bill(f.get("patient_control_number"))
-        if not b:
-            continue
+        # an EMA claim no bill of the 837s is tied to: no claim sent for it is on file either
         rows = conn.execute("SELECT prior_auth FROM claims_837 WHERE patient_control_number >= ? AND patient_control_number < ?",
-                            (b, b + "~")).fetchall()
+                            (b, b + "~")).fetchall() if b else []
         out[f["finding_id"]]["auth"] = {"sends": len(rows), "with_number": sum(1 for r in rows if r[0] and str(r[0]).strip())}
 
 
@@ -891,7 +919,7 @@ def _postop_done(fx, j, today, put, res, past_all):
         return None
     r24 = post["resend_24"]
     code = f.get("procedure_code") or "The visit"
-    text = (f"Included in the global period: {code} of {_day(f.get('service_date'))} came after the same clinician's "
+    text = (f"Included in the global period: {code} of {_day(f.get('service_date'))} came after {_whose(post)} "
             f"{post.get('procedure')} of {_day(post.get('procedure_date'))} ({post.get('global_days')}-day global period), and "
             f"its resend with modifier 24 was denied again on {_day(r24.get('date'))} ({', '.join(r24.get('reasons') or []) or 'bundled'})")
     rows = [{"source": "835", "kind": "proof", "date": post.get("procedure_date"),
@@ -1034,6 +1062,6 @@ def postop_step(f: dict) -> str | None:
     if not isinstance(post, dict):
         return None
     code = f.get("procedure_code") or "the visit"
-    return (f"{code} falls inside the {post.get('global_days')}-day global period of the same clinician's {post.get('procedure')} "
+    return (f"{code} falls inside the {post.get('global_days')}-day global period of {_whose(post)} {post.get('procedure')} "
             f"of {_day(post.get('procedure_date'))}: a post-op visit is included in the surgery's payment. Send a corrected claim "
             f"with modifier 24 and the note only if the note shows a problem unrelated to that surgery")

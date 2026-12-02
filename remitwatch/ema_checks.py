@@ -4014,7 +4014,7 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             continue
         # guard JLM (C17): a line the payer allowed and that was paid to that amount (the insurer and the patient together)
         # carries no denial: what EMA posted beside it is a pricing remainder, counted here, never listed
-        if stakes.pricing_remainder(ln, by_reason):
+        if stakes.pricing_remainder(conn, ln, by_reason):
             lo = left_out.setdefault("pricing_remainder", {"n": 0, "cents": 0, "by_reason": {}, "keys": []})
             lo["n"] += 1
             lo["cents"] += sum(v for v in by_reason.values() if v > 0)
