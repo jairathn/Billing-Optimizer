@@ -5,11 +5,14 @@ The review of 1,200 Work now items found the same money listed as work it was no
 
 - A takeback that is part of a correction (wave 1 K10, wave 2a C12). A payer that pays a claim again (a corrected or
   replacement claim, its own reprocessing under another code) takes the first payment back. Before a takeback is work,
-  every processing of the service day by that payer is netted (payments, reversals, recoupments): when the day still
-  nets at least the payer's newest full payment, the takeback returned a duplicate (correction_net, its proof on the
-  item's evidence as 'netted', decided done by takeback_settled). Where the 835s on file net short but EMA's postings
-  show the takebacks posted and the newest full payment still held with nothing open, EMA's books are the proof, and
-  the difference between them is named on the item (never dropped).
+  every processing of its service by that payer is netted (payments, reversals, recoupments): the service is the code
+  taken back, the code it was billed as, and the code that replaced it when the payer reversed and replaced the same
+  claim (replaced_by: 14301 answered again as 14021). Never the day: another code's payment on the same bill and day (a
+  split claim's other payer claim number, a reprocessing that paid something else) is no payment of it. When the
+  service still nets at least the payer's newest full payment of it, the takeback returned a duplicate (correction_net,
+  its proof on the item's evidence as 'netted', decided done by takeback_settled). Where the 835s on file net short but
+  EMA's postings of the service show the takebacks posted and the newest full payment still held with nothing open,
+  EMA's books are the proof, and the difference between them is named on the item (never dropped).
 - A second payer's share taken back after the first payer's final answer left nothing on the patient (C12): the second
   payer owed nothing, so the takeback was correct (second_share_correct).
 - One piece of work under two signals (wave 2a C10, F): a NO_ANSWER beside the payer's own denial of the service, a
@@ -86,65 +89,170 @@ def _when(l: dict) -> str:
     return str(l.get("payment_date") or l.get("txn_payment_date") or "")
 
 
-def correction_net(det, bill: str | None, days: Iterable[str | None], comp: str | None, *, pcn: str | None = None) -> dict | None:
-    """K10: every processing of the service days by one payer company, netted. Payments (claim status 1, 19, 2, 3) less
-    what the posting ledger took back from them (reversals, PLB recoupments: detect.standing), against the payer's newest
-    full payment of each day (its newest processing that paid). At least two processings must have paid (a correction:
-    an original and a corrected or replacement claim, or the payer's own reprocessing). The day nets at least that newest
-    payment: the takeback returned a duplicate ({'kind': '835', ...}). Else, where EMA's postings of the bill's lines of
-    those days show at least one takeback posted (a negative insurer posting from that company), hold at least the newest
-    full payment from it, and leave nothing open: EMA's books are the proof ({'kind': 'ema', ...}), the difference with the
-    835s named. A recoupment naming the bill that the ledger could not apply (money taken beyond the payments on file)
-    stops it: the payer took more than this netting can see. None when nothing nets."""
-    days = sorted({str(d)[:10] for d in days if d})
-    if not bill or not days or not comp:
+def _day(l: dict) -> str:
+    return str(l.get("service_date") or "")[:10]
+
+
+def _codes(l: dict) -> set[str]:
+    """A line's codes: the code paid and the code it was billed as (the payer's own recode, SVC06)."""
+    return {str(c) for c in (l.get("procedure_code"), l.get("original_procedure_code")) if c}
+
+
+def _claim_numbers(det, keys: Iterable[Any]) -> dict:
+    """{835 claim key: the payer's claim number (CLP07)} of the claims named, read once per run: the run's lines do not
+    carry it."""
+    cache = det.__dict__.setdefault("_once_claim_numbers", {})
+    need = sorted({str(k) for k in keys if k and k not in cache})
+    for i in range(0, len(need), 500):
+        part = need[i:i + 500]
+        try:
+            for ck, icn in det.conn.execute(f"SELECT claim_key, payer_claim_control_number FROM claims "
+                                            f"WHERE claim_key IN ({','.join('?' * len(part))})", part):
+                cache[ck] = str(icn or "").strip()
+        except sqlite3.Error as exc:
+            from . import runlog
+            runlog.caught(exc, "once.claim_numbers", level="warning")
+        for k in part:
+            cache.setdefault(k, "")
+    return cache
+
+
+def replaced_by(det, rows: list, p: dict, comp: str) -> set[str]:
+    """K10: the code that replaced the code of the payment `p` taken back, when the payer reversed and replaced that same
+    claim. The reversal: a status-22 processing of the same claim id under its payer claim number, on or after it. The
+    replacement: a processing of the same claim id by the same payer company that paid on the day of service and came in
+    that reversal's remittance, or under the same payer claim number on or after it. Against the reversed claim's codes of
+    the day, exactly the taken-back line's code is gone and exactly one code is new (14301 answered again as 14021: a
+    recode). Empty otherwise: a split claim's other payer claim number (no reversal joins them), a replacement that dropped
+    or denied the code (nothing new, or the code still on it), two codes gone or two new (which replaced which is unknown)."""
+    day, mine_key, pcn = _day(p), p.get("claim_key"), p.get("patient_control_number")
+    mine = [l for l in rows if l.get("claim_key") == mine_key and _day(l) == day]
+    if not day or not mine or not pcn:
+        return set()
+    numbers = _claim_numbers(det, {l.get("claim_key") for l in rows if l.get("patient_control_number") == pcn})
+    icn, since = numbers.get(mine_key) or "", max(_when(l) for l in mine)
+    revs = {(l.get("transaction_key"), _when(l)) for l in rows if l.get("claim_status_code") == "22" and icn
+            and l.get("patient_control_number") == pcn and numbers.get(l.get("claim_key")) == icn and _when(l) >= since}
+    if not revs:
+        return set()
+    had = set().union(*(_codes(l) for l in mine))
+    later: dict[str, list] = defaultdict(list)
+    for l in rows:
+        if l.get("patient_control_number") == pcn and l.get("claim_key") != mine_key and _day(l) == day \
+                and l.get("claim_status_code") in PAYING and _company_of(l.get("payer_group"), l.get("payer_name")) == comp:
+            later[l["claim_key"]].append(l)
+    out: set[str] = set()
+    for ck, ls in later.items():
+        tk, at = ls[0].get("transaction_key"), _when(ls[0])
+        if not any((l.get("paid_cents") or 0) > 0 for l in ls) \
+                or not any(tk == t or (numbers.get(ck) == icn and at >= w) for t, w in revs):
+            continue
+        now = set().union(*(_codes(l) for l in ls))
+        gone, new = had - now, now - had
+        if gone and gone <= _codes(p) and str(p.get("procedure_code") or "") in gone and len(new) == 1:
+            out |= new
+    return out
+
+
+def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | None, *, pcn: str | None = None) -> dict | None:
+    """K10, netted per service (the independent check of 2 Dec 2026: never per day). `takes`: the paying lines taken back.
+    Each one's service is its day and its code, the code it was billed as and the code that replaced it when the payer
+    reversed and replaced the same claim (replaced_by). For each service, every processing of it by the payer company on
+    the bill: payments (claim status 1, 19, 2, 3) less what the posting ledger took back from them (reversals, PLB
+    recoupments: detect.standing), against the payer's newest full payment of it (its newest processing that paid the
+    service). The 835s prove a duplicate returned ({'kind': '835', ...}) when what stands across the takeback's own services
+    is at least the sum of their newest full payments, every one of them short on its own was paid by at least two
+    processings (paid again: a corrected or replacement claim, or the payer's own reprocessing), and at least one was.
+    Pooling only the takeback's own services absorbs how the ledger spread one recoupment over the lines it names; another
+    code's payment on the same bill and day is never a payment of the service (a split claim's other payer claim number, a
+    reprocessing that paid something else). Else, where EMA's postings of every service's lines (the bill, the day, its
+    codes) hold at least its newest full payment from that company with nothing open, and at least one takeback is posted:
+    EMA's books are the proof ({'kind': 'ema', ...}), the difference with the 835s named. A recoupment naming the bill that
+    the ledger could not apply (money taken beyond the payments on file) stops it: the payer took more than this netting
+    can see. None otherwise: the takeback is work, or waits under the reprocessing's denial (listed_once)."""
+    if not bill or not comp:
         return None
     from .detect import bill_of
-    idx = _bill_lines(det)
-    pays = [l for l in idx.get(bill, ()) if str(l.get("service_date") or "")[:10] in days and l.get("claim_status_code") in PAYING
-            and (l.get("paid_cents") or 0) > 0 and (pcn is None or l.get("patient_control_number") == pcn)
-            and _company_of(l.get("payer_group"), l.get("payer_name")) == comp]
-    procs: dict[tuple, int] = defaultdict(int)
-    when: dict[tuple, str] = {}
-    for l in pays:
-        k = (str(l["service_date"])[:10], l["claim_key"])
-        procs[k] += int(l["paid_cents"] or 0)
-        when[k] = max(when.get(k, ""), _when(l))
-    if len({k[1] for k in procs}) < 2:
-        return None
     for (name, _by), cents in (getattr(det, "plb_unapplied", None) or {}).items():
         if cents > 0 and bill_of(name) == bill:
             return None
-    full, newest, last = 0, [], ""
-    for d in days:
-        mine = [k for k in procs if k[0] == d]
-        if not mine:
+    rows = _bill_lines(det).get(bill, ())
+    svcs: list[tuple[str, set]] = []             # (day, codes): one per service taken back
+    replaced: dict[str, set] = defaultdict(set)
+    seen: set = set()
+    for p in takes:
+        if p.get("line_key") in seen:
             continue
-        k = max(mine, key=lambda k: (when[k], k[1]))
-        full += procs[k]
-        newest.append(k)
-        last = max(last, when[k])
-    if full <= 0:
+        seen.add(p.get("line_key"))
+        day, code = _day(p), str(p.get("procedure_code") or "")
+        if not day or not code:
+            return None
+        new = replaced_by(det, rows, p, comp)
+        if new:
+            replaced[code] |= new
+        codes = _codes(p) | new
+        for i, (d, cs) in enumerate(svcs):
+            if d == day and cs & codes:
+                svcs[i] = (d, cs | codes)
+                break
+        else:
+            svcs.append((day, codes))
+    if not svcs:
         return None
     standing = getattr(det, "standing", None) or {}
-    net = sum(int(standing.get(l["line_key"], 0)) for l in pays)
-    out = {"net_cents": net, "full_cents": full, "processings": len({k[1] for k in procs}), "newest_on": last or None,
-           "paid_cents": sum(procs.values()), "days": days}
-    if net >= full - TOLERANCE_CENTS:
+    keys: set = set()
+    net = full = paid = 0
+    last = ""
+    fulls: list[int] = []
+    again = short_once = False
+    for day, codes in svcs:
+        pays = [l for l in rows if _day(l) == day and _codes(l) & codes and l.get("claim_status_code") in PAYING
+                and (l.get("paid_cents") or 0) > 0 and (pcn is None or l.get("patient_control_number") == pcn)
+                and _company_of(l.get("payer_group"), l.get("payer_name")) == comp]
+        procs: dict[str, int] = defaultdict(int)
+        when: dict[str, str] = {}
+        for l in pays:
+            procs[l["claim_key"]] += int(l["paid_cents"] or 0)
+            when[l["claim_key"]] = max(when.get(l["claim_key"], ""), _when(l))
+        if not procs:
+            return None                          # nothing of the service was paid by this company: no correction of it
+        k = max(procs, key=lambda c: (when[c], c))
+        s_full, s_net = procs[k], sum(int(standing.get(l["line_key"], 0)) for l in pays)
+        again = again or len(procs) > 1
+        short_once = short_once or (s_net < s_full - TOLERANCE_CENTS and len(procs) < 2)
+        keys |= set(procs)
+        full, net, paid = full + s_full, net + s_net, paid + sum(procs.values())
+        fulls.append(s_full)
+        last = max(last, when[k])
+    out = {"net_cents": net, "full_cents": full, "processings": len(keys), "newest_on": last or None, "paid_cents": paid,
+           "days": sorted({d for d, _c in svcs}), "codes": sorted(set().union(*(c for _d, c in svcs))), "services": len(svcs)}
+    if replaced:
+        out["replaced"] = {c: sorted(r) for c, r in sorted(replaced.items())}
+    if full <= 0:
+        return None
+    if again and not short_once and net >= full - TOLERANCE_CENTS:
         return dict(out, kind="835")
-    ema = _ema_net(det, bill, days, comp)
-    if ema and ema["held_cents"] >= full - TOLERANCE_CENTS and ema["open_cents"] <= 0 and ema["taken_cents"] > 0:
-        return dict(out, kind="ema", ema_cents=ema["held_cents"], ema_taken_cents=ema["taken_cents"], gap_cents=ema["held_cents"] - net)
-    return None
+    held = taken = 0
+    for (day, codes), s_full in zip(svcs, fulls):
+        ema = _ema_net(det, bill, day, codes, comp)
+        if not ema or ema["held_cents"] < s_full - TOLERANCE_CENTS or ema["open_cents"] > 0:
+            return None
+        held, taken = held + ema["held_cents"], taken + ema["taken_cents"]
+    if taken <= 0:
+        return None
+    return dict(out, kind="ema", ema_cents=held, ema_taken_cents=taken, gap_cents=held - net)
 
 
-def _ema_net(det, bill: str, days: list[str], comp: str) -> dict | None:
-    """What EMA's postings of the bill's lines of these days hold from one payer company: {'held_cents' (its insurer money,
-    every posting netted), 'taken_cents' (its negative postings: the takebacks EMA posted), 'open_cents' (the lines'
-    balance)}, or None where EMA has no such line (or no postings table: the serverless host reads no Production)."""
+def _ema_net(det, bill: str, day: str, codes: set, comp: str) -> dict | None:
+    """What EMA's postings of one service's lines (the bill, the day of service, the service's codes) hold from one payer
+    company: {'held_cents' (its insurer money, every posting netted), 'taken_cents' (its negative postings: the takebacks
+    EMA posted), 'open_cents' (the lines' balance)}, or None where EMA has no such line (or no postings table: the
+    serverless host reads no Production)."""
+    cs = sorted(codes)
     try:
         rows = det.conn.execute(f"""SELECT link, svc, cpt, COALESCE(balance, 0) FROM ema_lines
-                                    WHERE bill = ? AND substr(svc, 1, 10) IN ({','.join('?' * len(days))})""", [bill, *days]).fetchall()
+                                    WHERE bill = ? AND substr(svc, 1, 10) = ? AND cpt IN ({','.join('?' * len(cs))})""",
+                                [bill, day, *cs]).fetchall()
         if not rows:
             return None
         held = taken = 0
@@ -164,10 +272,9 @@ def _ema_net(det, bill: str, days: list[str], comp: str) -> dict | None:
 
 
 def line_netted(det, p: dict) -> dict | None:
-    """correction_net for the service day of one paying line a takeback took back (detect._taken_back_items)."""
+    """correction_net for the service of one paying line a takeback took back (detect._taken_back_items)."""
     from .detect import bill_of
-    return correction_net(det, bill_of(p.get("patient_control_number")), [p.get("service_date")],
-                          _company_of(p.get("payer_group"), p.get("payer_name")))
+    return correction_net(det, bill_of(p.get("patient_control_number")), [p], _company_of(p.get("payer_group"), p.get("payer_name")))
 
 
 def _person_of(det, claim_key: Any) -> str | None:
@@ -245,29 +352,43 @@ def person_net(det, p: dict) -> dict | None:
 
 
 def wo_netted(det, key: tuple, payer_name: str | None) -> dict | None:
-    """correction_net for every day of the claim a PLB WO names (run_aggregate_rules' recoupment listing): the claim id
-    the ledger read in its reference (detect.plb_wo_keys), its bill's lines of that claim id, by the recoupment's payer."""
+    """correction_net for the services a PLB WO took back (run_aggregate_rules' recoupment listing): the claim id the ledger
+    read in its reference (detect.plb_wo_keys). Its services are the paying lines of the processing of that claim id its
+    reference names by the payer's claim number (the payer recouping that answer's payment), else the lines the ledger
+    applied the claim's recoupments to (detect.plb_took), by the recoupment's payer company, netted against that claim
+    id's lines. None where it names or took nothing (nothing to net)."""
+    import re
     from .detect import bill_of
     name = (getattr(det, "plb_wo_keys", None) or {}).get(key)
     if not name:
         return None
-    bill = bill_of(name)
-    comp = _company_of(None, payer_name)
-    days = {l.get("service_date") for l in _bill_lines(det).get(bill, ()) if l.get("patient_control_number") == name}
-    return correction_net(det, bill, days, comp, pcn=name) if days else None
+    comp, bill, ref = _company_of(None, payer_name), bill_of(name), str(key[1] or "").upper()
+    rows = [l for l in _bill_lines(det).get(bill, ()) if l.get("patient_control_number") == name and l.get("claim_status_code") in PAYING
+            and (l.get("paid_cents") or 0) > 0 and _company_of(l.get("payer_group"), l.get("payer_name")) == comp]
+    numbers = _claim_numbers(det, {l.get("claim_key") for l in rows})
+    named = {ck for ck, icn in numbers.items() if icn and re.search(rf"(?<![A-Z0-9]){re.escape(icn.upper())}(?![A-Z0-9])", ref)}
+    takes = [l for l in rows if l.get("claim_key") in named] or \
+        [p for p, _day, _cents, entry in getattr(det, "plb_took", None) or [] if (entry or {}).get("claim") == name
+         and _company_of(p.get("payer_group"), p.get("payer_name")) == comp]
+    return correction_net(det, bill, takes, comp, pcn=name) if takes else None
 
 
 def netted_words(n: dict, payer: str | None = None) -> str:
-    """The proof of a takeback netted, in plain words (kept under the 300 characters a stored state basis holds)."""
+    """The proof of a takeback netted, in plain words (kept under the 300 characters a stored state basis holds): the
+    service netted, or each of the services a recoupment took, and the code that replaced it when the payer recoded it."""
     who = payer or "the payer"
+    recode = "; ".join(f"{c} paid again as {' or '.join(r)}" for c, r in sorted((n.get("replaced") or {}).items()))
+    recode = f" ({recode})" if recode else ""
     if n.get("kind") == "ema":
-        return (f"Part of a correction: EMA posted the takebacks and holds {_usd(n.get('ema_cents'))} from {who} with nothing open, "
-                f"its newest full payment ({_usd(n.get('full_cents'))}); the 835s on file net {_usd(n.get('net_cents'))} of "
-                f"{_usd(n.get('paid_cents'))} paid. The {_usd(n.get('gap_cents'))} gap is on checks no 835 on file explains")
+        return (f"Part of a correction{recode}: EMA posted the takebacks and holds {_usd(n.get('ema_cents'))} from {who} with "
+                f"nothing open, its newest full payment ({_usd(n.get('full_cents'))}); the 835s on file net {_usd(n.get('net_cents'))} "
+                f"of {_usd(n.get('paid_cents'))} paid. The {_usd(n.get('gap_cents'))} gap is on checks no 835 on file explains")
     where = f" across {n['bills']} bills (the service billed whole and in its parts)" if n.get("bills") else ""
-    return (f"Part of a correction{where}: {n.get('processings')} processings by {who} paid {_usd(n.get('paid_cents'))}; after its "
-            f"takebacks the service still nets {_usd(n.get('net_cents'))}, its newest full payment ({_usd(n.get('full_cents'))}). "
-            "The takeback returned a duplicate payment")
+    many = int(n.get("services") or 1)
+    what = (f"its {many} services still net {_usd(n.get('net_cents'))}, their newest full payments" if many > 1 else
+            f"the service still nets {_usd(n.get('net_cents'))}, its newest full payment")
+    return (f"Part of a correction{where}{recode}: {n.get('processings')} processings by {who} paid {_usd(n.get('paid_cents'))}; "
+            f"after its takebacks {what} ({_usd(n.get('full_cents'))}). The takeback returned a duplicate payment")
 
 
 def takeback_settled(fx: dict, res: dict, put) -> dict | None:
@@ -727,9 +848,11 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     """C03: the credit EMA shows on a claim (`credit`, cents above zero) sized from the payers' 835s. For each payer company
     and service (bill, day, code) of the claim's EMA lines: what its paying processings still hold after every recoupment
     (detect.standing) against what its newest processing of the service paid; more is its overpayment (the same payment
-    made twice and never taken back). The patient's share is what the first payer's newest answer left on them (PR 1, 2,
-    3, 187) less what second payers paid of it; the patient's payments above it are theirs to get back. What is left of
-    EMA's credit is a posting EMA made that nobody is owed ('posting_gap_cents').
+    made twice and never taken back). The patient's share is what the first payer's newest answer put on them (every
+    group PR amount, whatever its reason: a deductible, coinsurance or copay, and a service not covered, PR-96, 204 or 27,
+    all theirs to pay) less what second payers paid of it; the patient's payments above it are theirs to get back, never
+    sized above EMA's credit (the independent check of 2 Dec 2026). What is left of EMA's credit is a posting EMA made
+    that nobody is owed ('posting_gap_cents').
     None (today's sizing stands) where the 835s cannot size it: insurer money in EMA no 835 on file carries (a hand-keyed
     payment, a plan that sends no 835), a line no first payer's 835 answered, the patient's payments shared with other
     claims, a second payer paying above the share the first payer left (the owner's question of 2 Dec 2026: Medicaid
@@ -737,11 +860,12 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     netting's question), a payer's payments of other amounts or a newest answer of $0 beside a payment (an increment, a
     repricing, a reprocessing: not the same payment twice), or money received above what the first payer's newest answer
     allowed that none of this assigns (two payers paying one share), or a second payer that paid reading the patient's share
-    otherwise than the first payer's share less its payment."""
+    otherwise than the first payer's share less its payment, or the patient's payments above the share read above EMA's
+    credit (the patient's payments are EMA's own numbers: EMA holds less of them than the 835s read, so a posting of its
+    own still stands against them and the 835s cannot say which)."""
     keys = {(b, str(s_ or "")[:10], str(c)) for b, s_, c in keys or () if b and s_ and c}
     if credit <= TOLERANCE_CENTS or not keys or shared:
         return None
-    from .detect import SNB_SHARE
     idx = _claim_index(det)
     standing = getattr(det, "standing", None) or {}
     adj = getattr(det, "adj", None) or {}
@@ -791,14 +915,16 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
         if any(l.get("claim_status_code") in ("1", "19") for l in last):
             when = max(_when(l) for l in last)
             if k not in newest_first or when > newest_first[k][0]:
-                pr = sum(int(a or 0) for l in last for g, rc, a in adj.get(l.get("line_key"), ()) if g == "PR" and rc in SNB_SHARE)
+                # every PR amount is the patient's to pay: counting only the cost share (1, 2, 3, 187) read a non-covered
+                # service the patient paid (PR-96, 204, 27) as their overpayment (the independent check of 2 Dec 2026)
+                pr = sum(int(a or 0) for l in last for g, _rc, a in adj.get(l.get("line_key"), ()) if g == "PR")
                 newest_first[k] = (when, pr, final)
         elif any(l.get("claim_status_code") in SECOND_PAYING for l in last):
             second[k] += final
             if final > 0:
                 # what a second payer that paid says is left on the patient
-                second_pr[k] = second_pr.get(k, 0) + sum(int(a or 0) for l in last for g, rc, a in adj.get(l.get("line_key"), ())
-                                                         if g == "PR" and rc in SNB_SHARE)
+                second_pr[k] = second_pr.get(k, 0) + sum(int(a or 0) for l in last for g, _rc, a in adj.get(l.get("line_key"), ())
+                                                         if g == "PR")
     if any(k not in newest_first for k in keys):
         return None                                    # a line no first payer's 835 answered: its share is not known
     for k in keys:
@@ -823,6 +949,8 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     left = sum(max(0, share[k] - second[k]) for k in keys)
     pat_over = max(0, int(patient_paid or 0) - left)
     pat_over = pat_over if pat_over > TOLERANCE_CENTS else 0
+    if pat_over > credit + TOLERANCE_CENTS:
+        return None                                    # a patient's refund above EMA's credit: today's sizing (the credit)
     owed_back = sum(payer_over.values()) + pat_over
     allowed = sum(newest_first[k][2] + newest_first[k][1] for k in keys)       # the first payer's newest answer: paid + share
     if received - allowed > owed_back + TOLERANCE_CENTS:
