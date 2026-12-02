@@ -497,23 +497,44 @@ def _unpaid(s, link: int, today: dt.date) -> list[dict]:
     return [i for i in ec.ema_denials(s.conn, today=today.isoformat()) if i["key_parts"][0] == link]
 
 
+def _n1_taken_back(svc: dt.date) -> list[dict]:
+    """N1 paid and taken back: the payer paid the visit's $84.20 with its write-down 40 days after the visit, then took the
+    payment back 20 days later; nothing paid since."""
+    kw = dict(patient=0, svc=svc, primary=P["optum"], status="Payment Pending")
+    return _n1_rows(svc, extra=[TW.pay(LINK_N1, "PAPER-N1", 84.20, cpt="99204", posted=svc + dt.timedelta(days=40), payer=P["optum"], **kw),
+                                TW.pay(LINK_N1, "PAPER-N1C", -84.20, cpt="99204", posted=svc + dt.timedelta(days=60), payer=P["optum"], **kw)])
+
+
+# shape -> (EMA claim, the rows, what the line holds open, the day of the payer's answer after the visit, today after the
+# visit, the line's reason on the item, the title's words)
+SHAPES = {
+    "E2": (LINK_E2, lambda svc: _e2_rows(svc), 15286, 30, 120, ec.NOTHING_PAID, "the payer answered the visit and paid nothing"),
+    "E2_denied": (LINK_E2, lambda svc: _e2_rows(svc, status="Denied"), 15286, 30, 40, ec.NOTHING_PAID,
+                  "the payer answered the visit and paid nothing"),
+    "N1": (LINK_N1, lambda svc: _n1_rows(svc), 8420, 40, 130, ec.NOTHING_PAID, "the payer answered the visit and paid nothing"),
+    "N1_taken_back": (LINK_N1, _n1_taken_back, 8420, 60, 150, ec.TAKEN_BACK, "the payer took its payment back and has not paid again"),
+}
+
+
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("svc", [dt.date(2026, 3, 2), dt.date(2024, 2, 29), dt.date(2025, 12, 31)])
-@pytest.mark.parametrize("shape", ["E2", "N1"])
+@pytest.mark.parametrize("shape", sorted(SHAPES))
 def test_e2_n1_a_line_left_unpaid_after_the_payer_answered_is_listed(tmp_path, kind, svc, shape, ema_env):
-    """E2: the biopsy, nothing posted, the payer's payment of the visit's other lines 90 days old; N1: the visit, the
-    payer's write-down 90 days old and nothing paid. Each is listed (an EMA_DENIED item, no remittance on file), sized at
-    no more than the line still holds open, and says what happened. (A leap day and a year end as the visit.)"""
+    """E2: the biopsy, nothing posted, the payer's payment of the visit's other lines 90 days old (or, EMA showing the
+    line Denied with no reason posted, 10 days old: no wait); N1: the visit, the payer's write-down 90 days old and
+    nothing paid, or its payment taken back 90 days ago and nothing paid since. Each is listed (an EMA_DENIED item, no
+    remittance on file), sized at no more than the line still holds open, and says what happened. (A leap day and a year
+    end as the visit.)"""
+    link, rows, bal, answered, after, reason, words = SHAPES[shape]
     s, lg = _ema_world(tmp_path, kind)
     try:
-        link, rows, bal, answered = (LINK_E2, _e2_rows(svc), 15286, 30) if shape == "E2" else (LINK_N1, _n1_rows(svc), 8420, 40)
-        _load(s, lg, tmp_path, svc, rows)
-        got = _unpaid(s, link, svc + dt.timedelta(days=answered + 90))
+        _load(s, lg, tmp_path, svc, rows(svc))
+        got = _unpaid(s, link, svc + dt.timedelta(days=after))
         assert len(got) == 1, got
         it = got[0]
-        assert it["signal"] == "EMA_DENIED" and it["title"].startswith("Not paid in EMA (the payer answered the visit and paid nothing")
-        assert [x[0] for x in it["evidence"]["lines"]] == (["11102"] if shape == "E2" else ["99204"])
-        assert it["evidence"]["lines"][0][3] == ec.NOTHING_PAID
+        assert it["signal"] == "EMA_DENIED" and it["title"].startswith(f"Not paid in EMA ({words}"), it["title"]
+        assert [x[0] for x in it["evidence"]["lines"]] == (["11102"] if link == LINK_E2 else ["99204"])
+        assert it["evidence"]["lines"][0][3] == reason
         assert 0 < it["expected_cents"] <= bal
         assert it["evidence"]["first_denial_posted"] == (svc + dt.timedelta(days=answered)).isoformat()
     finally:
@@ -523,16 +544,19 @@ def test_e2_n1_a_line_left_unpaid_after_the_payer_answered_is_listed(tmp_path, k
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("case", ["answered_recently", "an_835_on_file", "the_visits_835_without_the_line", "the_patients_share",
-                                  "charged_after_the_answer",
-                                  "paid_since", "under_5_dollars", "settled_in_ema", "the_payment_taken_back",
-                                  "n1_answered_recently", "n1_another_payers_write_down", "n1_paid_since", "n1_payment_taken_back"])
+                                  "charged_after_the_answer", "paid_since", "under_5_dollars", "settled_in_ema",
+                                  "rejected_before_the_payer", "the_payment_taken_back", "n1_answered_recently",
+                                  "n1_another_payers_write_down", "n1_paid_since", "n1_taken_back_recently", "n1_taken_back_and_paid_again",
+                                  "n1_another_payers_payment_taken_back"])
 def test_e2_n1_control_a_line_answered_paid_moved_or_too_recent_is_not_listed(tmp_path, kind, case, ema_env):
     """Guards: the payer's answer under UNPAID_WAIT_DAYS old (EMA may still post the rest); the visit's 835 on file (it
-    decides), with the line or without it (EMA's postings of the other lines are that 835's payment); the patient paid part of the line (the payer's answer went to the patient); the line charged after the payer
-    answered the others (a late charge the payer has not seen); the payer paid the line since; under $5 open; the claim
-    settled in EMA; the payer took its payment of the other lines back (no answer stands, and a line whose payment was
-    taken back is a takeback's story, not this one). N1: answered recently; the write-down posted by another payer than
-    the first; paid since; paid and then taken back."""
+    decides), with the line or without it (EMA's postings of the other lines are that 835's payment); the patient paid part
+    of the line (the payer's answer went to the patient); the line charged after the payer answered the others (a late
+    charge the payer has not seen); the payer paid the line since; under $5 open; the claim settled in EMA; rejected before
+    it reached the payer (its own rule's); the payer took its payment of the other lines back (no answer of the biopsy
+    stands: those lines are their own N1 story). N1: answered recently; the write-down posted by another payer than the
+    first; paid since; taken back recently; taken back and paid again; another payer's payment taken back (not the first
+    payer's answer)."""
     svc = dt.date(2026, 3, 2)
     s, lg = _ema_world(tmp_path, kind)
     try:
@@ -571,10 +595,18 @@ def test_e2_n1_control_a_line_answered_paid_moved_or_too_recent_is_not_listed(tm
             rows = _e2_rows(svc, biopsy=4.50)
         elif case == "settled_in_ema":
             rows = _e2_rows(svc, status="Resolved/Other")
+        elif case == "rejected_before_the_payer":
+            rows = _e2_rows(svc, status="Rejected")
         elif case == "the_payment_taken_back":
             back = svc + dt.timedelta(days=50)
             rows = _e2_rows(svc, extra=[TW.pay(LINK_E2, "PAPER-E2", -80.02, cpt="99214", posted=back, payer=P["commercial"], **kw),
                                         TW.pay(LINK_E2, "PAPER-E2", -124.87, cpt="11312", posted=back, payer=P["commercial"], **kw)])
+            _load(s, lg, tmp_path, svc, rows)
+            got = _unpaid(s, link, today)
+            assert "11102" not in [x[0] for i in got for x in i["evidence"]["lines"]]
+            assert sorted(x[0] for i in got for x in i["evidence"]["lines"]) == ["11312", "99214"]
+            assert {x[3] for i in got for x in i["evidence"]["lines"]} == {ec.TAKEN_BACK}
+            return
         else:
             link, today = LINK_N1, svc + dt.timedelta(days=40 + 90)
             nkw = dict(patient=0, svc=svc, primary=P["optum"], status="Payment Pending")
@@ -585,11 +617,15 @@ def test_e2_n1_control_a_line_answered_paid_moved_or_too_recent_is_not_listed(tm
             elif case == "n1_paid_since":
                 rows = _n1_rows(svc, extra=[TW.pay(LINK_N1, "PAPER-N1B", 84.20, cpt="99204", posted=svc + dt.timedelta(days=100),
                                                    payer=P["optum"], **nkw)])
+            elif case == "n1_taken_back_recently":
+                rows, today = _n1_taken_back(svc), svc + dt.timedelta(days=60 + 30)
+            elif case == "n1_another_payers_payment_taken_back":
+                rows = _n1_rows(svc, extra=[TW.pay(LINK_N1, "PAPER-N1E", 30, cpt="99204", posted=svc + dt.timedelta(days=45), payer=P["bcbs"], **nkw),
+                                            TW.pay(LINK_N1, "PAPER-N1F", -30, cpt="99204", posted=svc + dt.timedelta(days=50), payer=P["bcbs"], **nkw)])
             else:
-                rows = _n1_rows(svc, extra=[TW.pay(LINK_N1, "PAPER-N1", 84.20, cpt="99204", posted=svc + dt.timedelta(days=40),
-                                                   payer=P["optum"], **nkw),
-                                            TW.pay(LINK_N1, "PAPER-N1C", -84.20, cpt="99204", posted=svc + dt.timedelta(days=60),
-                                                   payer=P["optum"], **nkw)])
+                rows = _n1_taken_back(svc) + [TW.pay(LINK_N1, "PAPER-N1D", 84.20, cpt="99204", posted=svc + dt.timedelta(days=90),
+                                                     payer=P["optum"], **nkw)]
+                today = svc + dt.timedelta(days=200)
         _load(s, lg, tmp_path, svc, rows)
         assert _unpaid(s, link, today) == []
     finally:

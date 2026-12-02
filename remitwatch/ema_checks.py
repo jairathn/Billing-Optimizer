@@ -3823,30 +3823,31 @@ def _first_payers_own_denial(conn: sqlite3.Connection, ln: dict, dgrp: str | Non
 # no reason posted, is listed (EMA posts the rest of an answer within weeks; the auditor's sample lines waited 3 to 7 months)
 UNPAID_WAIT_DAYS = 60
 NOTHING_PAID = "Nothing paid"           # an E2/N1 line's reason on the item (no reason was posted)
+TAKEN_BACK = "Payment taken back"       # an N1 line the payer paid and took back, nothing paid since
 
 
 def _left_unpaid(conn: sqlite3.Connection, today: str, have: set[tuple]) -> list[dict]:
-    """E2 and N1 (guard-ML): professional lines EMA shows open with insurance (Payment Pending), nothing paid on them by
-    insurance, no denial reason and nothing paid or adjusted on the patient's side, UNPAID_WAIT_DAYS after the visit's first
-    payer answered:
+    """E2 and N1 (guard-ML): professional lines EMA shows open with insurance (Payment Pending, or Denied with no reason
+    posted), nothing paid on them by insurance, no denial reason and nothing paid or adjusted on the patient's side, after
+    the visit's first payer answered:
       E2  the payer paid the claim's other lines of that day (after this line was charged) and nothing at all is posted
           on this one (the payer's answer of the line, a denial most often, was never posted);
-      N1  the payer's own answer of this line (its write-down, under its check) left the rest open and paid nothing.
-    Money the payer has not paid that no one worked, wrote off or moved to the patient; with no remittance on file only
-    EMA shows it, so EMA_DENIED lists it (no 835 coverage is checked by the caller). A line with any insurance payment
-    posted on it, a payment the payer took back included, is another story (a takeback) and is left to its own rules. Returns the lines as ema_denials reads
-    them, each with 'unpaid_after': (the date of the payer's answer, 'other_lines' or 'write_down'). have: the (link, date,
-    code) keys already read (a reason or the A/R's Denied row)."""
+      N1  the payer's own answer of this line (its write-down, under its check) left the rest open and paid nothing; or
+          the payer paid the line and took the payment back, and nothing was paid since.
+    A line still Payment Pending is listed UNPAID_WAIT_DAYS after that answer (EMA posts the rest of an answer within
+    weeks, and a payer may hold one line for its records); one EMA shows Denied is listed at once, as the A/R's Denied row
+    with an amount is. Money the payer has not paid that no one worked, wrote off or moved to the patient: with no
+    remittance on file only EMA shows it, so EMA_DENIED lists it (the caller checks that no 835 covers it). Returns the
+    lines as ema_denials reads them, each with 'unpaid_after': (the date of the payer's answer, 'other_lines',
+    'write_down' or 'taken_back'). have: the (link, date, code) keys already read (a reason or the A/R's Denied row)."""
     cols = _LINE_COLS + ("nonroutine", "name_key", "map_method", "secondary_payer", "primary_payer")
     cut = _add(today, -UNPAID_WAIT_DAYS) or ""
     rows = conn.execute(f"""SELECT {', '.join('l.' + c for c in cols)}, COALESCE(l.ins_answer_rows, 0) FROM ema_lines l
                             WHERE COALESCE(l.ins_paid, 0) = 0 AND COALESCE(l.nonroutine, 0) < ? AND COALESCE(l.noncontractual, 0) = 0
-                              AND COALESCE(l.balance, 0) >= ? AND COALESCE(l.status_class, '') = 'pending'
+                              AND COALESCE(l.balance, 0) >= ? AND COALESCE(l.status_class, '') IN ('pending', 'denied')
                               AND COALESCE(l.pat_paid_joined, 0) = 0 AND COALESCE(l.pat_adj_joined, 0) = 0
                               AND COALESCE(l.facility, 0) = 0 AND (COALESCE(l.flags, 0) & 17) = 0 AND COALESCE(l.charges, 0) > 100
-                              AND l.cpt NOT IN ('G2211', '99024')
-                              AND NOT EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = l.link AND y.svc = l.svc
-                                                AND y.cpt = l.cpt AND COALESCE(y.ins_paid, 0) <> 0)""", (DENIAL_MIN, DENIAL_MIN)).fetchall()
+                              AND l.cpt NOT IN ('G2211', '99024')""", (DENIAL_MIN, DENIAL_MIN)).fetchall()
     out: list[dict] = []
     groups: dict = {}
 
@@ -3860,10 +3861,20 @@ def _left_unpaid(conn: sqlite3.Connection, today: str, have: set[tuple]) -> list
         first = group(ln["primary_payer"]) or ln["payer_group"]
         if key in have or not first:
             continue
-        if (ln["contractual"] or 0) > 0:
+        # a line EMA shows Denied waits for nothing more; one still pending waits UNPAID_WAIT_DAYS after the answer
+        until = today if ln["status_class"] == "denied" else cut
+        paid = conn.execute("""SELECT posted, payer FROM ema_line_payments WHERE link = ? AND svc = ? AND cpt = ?
+                               AND COALESCE(ins_paid, 0) <> 0""", key).fetchall()
+        if paid:
+            # N1: paid and taken back (the line's net insurance payment is 0), by the first payer, nothing paid since
+            on = max((p for p, _payer in paid if p), default=None)
+            if not on or on > until or not all(_same_payer(group(payer), first) for _p, payer in paid):
+                continue
+            ln["unpaid_after"] = (on, "taken_back")
+        elif (ln["contractual"] or 0) > 0:
             # N1: every reason on the line is the first payer's own (a write-down another payer posted is not this answer)
             whose = {group(p) for (p,) in conn.execute("SELECT payer FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?", key)}
-            if not r[len(cols)] or not ln["last_posted"] or ln["last_posted"] > cut or not whose \
+            if not r[len(cols)] or not ln["last_posted"] or ln["last_posted"] > until or not whose \
                     or not all(_same_payer(g, first) for g in whose):
                 continue
             ln["unpaid_after"] = (ln["last_posted"], "write_down")
@@ -3875,7 +3886,7 @@ def _left_unpaid(conn: sqlite3.Connection, today: str, have: set[tuple]) -> list
                    WHERE y.link = ? AND y.svc = ? AND y.cpt <> ? AND COALESCE(y.ins_paid, 0) > 0 AND COALESCE(o.ins_paid, 0) > 0""", key)
                 if p and _same_payer(group(payer), first)]
             on = max(paid_on, default=None)
-            if not on or on > cut or on < (ln["first_charge_posted"] or ""):
+            if not on or on > until or on < (ln["first_charge_posted"] or ""):
                 continue
             ln["unpaid_after"] = (on, "other_lines")
         out.append(ln)
@@ -3884,10 +3895,12 @@ def _left_unpaid(conn: sqlite3.Connection, today: str, have: set[tuple]) -> list
 
 def _reason_text(top: tuple, ln: dict) -> str:
     """The reason a line of an EMA_DENIED item shows: the payer's group and code, the A/R's Denied status when no reason was
-    posted, or NOTHING_PAID for a line left unpaid after the payer answered (E2/N1)."""
+    posted, or for a line left unpaid after the payer answered (E2/N1) NOTHING_PAID, or TAKEN_BACK."""
     if top[0]:
         return f"{top[0]}-{top[1]}"
-    return NOTHING_PAID if ln.get("unpaid_after") and not ln.get("ar_denied") else "A/R Denied"
+    if ln.get("unpaid_after") and not ln.get("ar_denied"):
+        return TAKEN_BACK if ln["unpaid_after"][1] == "taken_back" else NOTHING_PAID
+    return "A/R Denied"
 
 
 def _class_category(cls: str, code: str | None) -> str:
@@ -4236,8 +4249,10 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
         top_line = max(ls, key=lambda x: x[2] or 0)
         word = _CLASS_WORDS.get(cls, "another reason")
         title = f"Denied in EMA ({top_reason or 'A/R Denied'}: {word}), no remittance on file: {label} on {ls[0][1]}"
-        if all(x[3] == NOTHING_PAID for x in ls):
-            title = f"Not paid in EMA (the payer answered the visit and paid nothing here), no remittance on file: {label} on {ls[0][1]}"
+        if all(x[3] in (NOTHING_PAID, TAKEN_BACK) for x in ls):
+            why = ("the payer took its payment back and has not paid again" if any(x[3] == TAKEN_BACK for x in ls) else
+                   "the payer answered the visit and paid nothing here")
+            title = f"Not paid in EMA ({why}), no remittance on file: {label} on {ls[0][1]}"
         if it["facility"]:
             title = f"ASC facility claim: denied in EMA ({top_reason or 'A/R Denied'}: {word}): {label} on {ls[0][1]}"
         pcn = it["claim_id"] or it["bill"]
