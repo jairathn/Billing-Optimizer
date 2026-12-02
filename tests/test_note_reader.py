@@ -214,6 +214,27 @@ def test_the_patients_identifiers_and_every_date_stay_out_of_the_request(store, 
     assert row[1:5] == ("ai", "appeal", "2026-04-20", 45)
 
 
+@pytest.mark.parametrize("note, aging, want", [
+    ("Rang the plan 12/30 about the denial", D(2027, 1, 5), "2026-12-30"),       # a year-end date on a January A/R
+    ("Rang the plan 12-30-26 about the denial", D(2027, 1, 5), "2026-12-30"),
+    ("Rang the plan 2/29 about the denial", D(2028, 3, 2), "2028-02-29"),        # a leap day
+    ("Rang the plan Feb 29, 2028 about the denial", D(2028, 3, 2), "2028-02-29"),
+])
+def test_the_works_date_is_the_reports_own_across_a_year_end_and_a_leap_day(store, ledger, tmp_path, claude, monkeypatch, note,
+                                                                          aging, want):
+    """The model names only the token of the work's date; RemitWatch resolves it on the A/R's own date, as the keyword
+    reader does: a December date on a January report is last year's, and a leap day stays the leap day. The report is
+    read the day after its own date."""
+    import datetime as _dt
+    from remitwatch import runtime
+    monkeypatch.setattr(runtime, "_utc_now", lambda: _dt.datetime(aging.year, aging.month, aging.day, 18, tzinfo=_dt.timezone.utc)
+                        + _dt.timedelta(days=1))
+    fake = claude(lambda n: reading(["call"], date=first_date(n), said="Rang the plan on [D1] about the denial."))
+    load(store, ledger, tmp_path, [], ar_rows=ar_rows([note], aging=aging))
+    assert "12/30" not in sent(fake.calls[0]) and "29" not in sent(fake.calls[0])
+    assert ar_notes(store)[0][1:4] == ("ai", "call", want)
+
+
 def test_unicode_empty_and_very_long_notes(store, ledger, tmp_path, claude):
     """A note in Spanish with accents and a check mark is read and shown as it is; a blank note is no note (nothing is
     sent); a note of about 100,000 characters is sent as its first and last parts, once."""
