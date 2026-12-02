@@ -77,6 +77,10 @@ def test_k10_the_first_payment_taken_back_after_the_corrected_claim_paid_is_no_w
     ev = json.loads(done[0]["evidence"])["netted"]
     assert (ev["kind"], ev["net_cents"], ev["full_cents"], ev["processings"]) == ("835", 100034, 100034, 2), ev
     assert "duplicate" in done[0]["state_basis"], done[0]["state_basis"]
+    from remitwatch import story
+    store.conn.row_factory = None
+    v = story.explain(store.conn, done[0]["finding_id"], today="2026-09-01")["verdict"]
+    assert "returned a duplicate payment" in v["sentence"], v["sentence"]
 
 
 def test_k10_control_both_payments_taken_back_stays_listed(world):
@@ -312,6 +316,11 @@ def test_c10_a_takeback_of_a_payment_the_payer_reprocessed_into_a_denial_waits_u
     assert den[0]["finding_id"] in tb[0]["state_basis"] and den[0]["work_state"] == "work_now", (tb[0]["state_basis"], brief(den))
     assert (tb[0]["expected_value_cents"] or 0) == 0, tb[0]["expected_value_cents"]
     assert listed(store, "TAKEBACK") == []
+    # the drawer says where it is worked, and never that the newest data would list it alone
+    from remitwatch import story
+    store.conn.row_factory = None
+    v = story.explain(store.conn, tb[0]["finding_id"], today="2026-08-01")["verdict"]
+    assert v["sentence"].startswith("Waiting: Listed under the payer's denial item") and "would say" not in v["sentence"], v["sentence"]
 
 
 # ---------------------------------------------------------------------------------------- K4: the -59 twin
