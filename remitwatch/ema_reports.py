@@ -48,7 +48,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, BinaryIO, ContextManager, Iterable, Iterator, NamedTuple, Sequence
 
-from . import codes, runlog, runtime
+from . import codes, note_reader, runlog, runtime
 from .ema_exports import NA_TEXT, TOTAL_LINE, export_created
 
 # --------------------------------------------------------------------------------------------------------- constants
@@ -232,6 +232,15 @@ class Account(dict):
         self.status_words: set[str] = set()
         self.content_id: str | None = None      # a hash of the rows read, in order (the same export saved again has it too)
         self.dated_notes: dict[int, str] = {}   # A/R: row -> billing note that may state a date (read once, then dropped)
+        # A/R, the note reader (remitwatch.note_reader): the notes to read this time ({note hash: (text, the row's
+        # identifiers)}, at most note_room of them, dropped once read), the hashes already read, how many distinct notes
+        # have no reading yet, the client that reads them (None: no key) and why there is none
+        self.note_texts: dict[int, tuple[str, list[str]]] = {}
+        self.notes_read: set[int] = set()
+        self.note_room = 0
+        self.notes_unread = 0
+        self.note_client: Any = None
+        self.note_why: str | None = None
 
 
 # ------------------------------------------------------------------------------------------------------ the layouts
@@ -1427,7 +1436,7 @@ CREATE TABLE IF NOT EXISTS ema_ar (file_id TEXT, row_no INTEGER, as_of TEXT, svc
   cpt TEXT, product INTEGER, denial_category TEXT, has_note INTEGER, note_chars INTEGER, note_hash INTEGER,
   primary_payer TEXT, secondary_payer TEXT, payer_group TEXT, payer_kind TEXT, svc TEXT, initials TEXT,
   name_key INTEGER, mrn_key INTEGER, exposure_cents INTEGER, facility INTEGER, bucket TEXT,
-  note_kind TEXT, note_date TEXT, note_wait INTEGER, PRIMARY KEY (file_id, row_no));
+  note_kind TEXT, note_date TEXT, note_wait INTEGER, note_said TEXT, note_by TEXT, PRIMARY KEY (file_id, row_no));
 CREATE INDEX IF NOT EXISTS ix_ar_claim ON ema_ar(claim_id);
 CREATE INDEX IF NOT EXISTS ix_ar_link ON ema_ar(link);
 CREATE INDEX IF NOT EXISTS ix_ar_year ON ema_ar(svc_year);
@@ -1466,12 +1475,14 @@ CREATE TABLE IF NOT EXISTS ema_link_map (link INTEGER PRIMARY KEY, bill TEXT, cl
 CREATE INDEX IF NOT EXISTS ix_elm_bill ON ema_link_map(bill);
 CREATE TABLE IF NOT EXISTS ema_link_events (link INTEGER, kind TEXT, value TEXT, first_seen TEXT,
   PRIMARY KEY (link, kind, value)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS ema_note_readings (note_hash INTEGER PRIMARY KEY, model TEXT, read_at TEXT, done TEXT,
+  note_kind TEXT, work_date TEXT, wait_days INTEGER, says_paid INTEGER, says_denied INTEGER, said TEXT);
 """
 # indexes an earlier build made that no query uses (8 MB of a serverless host's in-memory store for the payments' check
 # numbers: every lookup goes through a line's key)
 DROPPED_INDEXES = ("ix_elp_check",)
 EMA_TABLES = ("ema_report_files", "ema_ar", "ema_ar_items", "ema_claim_links", "ema_lines", "ema_line_payments",
-              "ema_line_reasons", "ema_checks", "ema_months", "ema_link_map", "ema_link_events")
+              "ema_line_reasons", "ema_checks", "ema_months", "ema_link_map", "ema_link_events", "ema_note_readings")
 # columns that hold keys or keyed hashes: never in the dashboard's copy, never shown
 KEY_COLUMNS = ("person", "name_key", "mrn_key", "note_hash", "last_note_hash")
 _EXPECTED: dict[str, list[tuple[str, str]]] = {}
@@ -2028,6 +2039,12 @@ def iter_ar(src: str | bytes | BinaryIO, rec: Recognized, *, salt: bytes, accoun
     bucket_names = sorted(name for name in ix if _is_bucket(name) or _is_total(name))
     classify = _note_classifier()
     dated: dict[int, str] = {}          # row -> note, for the notes that may state a date (resolved on the file's as_of)
+    # the note reader (remitwatch.note_reader): the text of the notes with no reading yet, as many as this run may still
+    # send (the rest are read when the next A/R brings them again), and how many distinct notes have none
+    read_before = getattr(account_extra, "notes_read", None) or set()
+    room = int(getattr(account_extra, "note_room", 0) or 0)
+    to_read: dict[int, tuple[str, list[str]]] = {}
+    unread: set[int] = set()
 
     def mv(v: Any) -> int | None:
         x = _money(v)
@@ -2069,6 +2086,8 @@ def iter_ar(src: str | bytes | BinaryIO, rec: Recognized, *, salt: bytes, accoun
             account_extra.prefixes = prefixes[:3]
             account_extra.status_words |= status_seen
             account_extra.dated_notes = dated       # never stored or served: _stage_ar_notes reads it once, then drops it
+            account_extra.note_texts = to_read      # never stored or served: the note reader reads them once, then drops them
+            account_extra.notes_unread = len(unread)
 
     order = "mdy"
     with open_report(src, rec) as fh:
@@ -2145,6 +2164,11 @@ def iter_ar(src: str | bytes | BinaryIO, rec: Recognized, *, salt: bytes, accoun
                 # what the billing note says was done (an appeal, a call, a resubmission...), never its words: the kinds
                 # and an "allow N days" now; a date it states is resolved on the file's own as_of once the file is read
                 n_kind = n_date = n_wait = None
+                nh = note_hash(salt, note)
+                if note and nh is not None and nh not in read_before and nh not in unread:
+                    unread.add(nh)
+                    if len(to_read) < room:
+                        to_read[nh] = (note, note_reader.identifiers(name, opt(row, i_mrn), claim_id, link))
                 if note and classify is not None:
                     try:
                         said = classify(note, day)
@@ -2160,7 +2184,7 @@ def iter_ar(src: str | bytes | BinaryIO, rec: Recognized, *, salt: bytes, accoun
                     "follow_up": follow, "claim_action": _cap(_text(opt(row, i_action)), 80), "claim_status": status,
                     "status_class": status_class(status), "cpt": cpt, "product": 1 if product else 0,
                     "denial_category": _cap(_text(opt(row, i_dcat)), 200), "has_note": 1 if note else 0,
-                    "note_chars": len(note) if note else 0, "note_hash": note_hash(salt, note),
+                    "note_chars": len(note) if note else 0, "note_hash": nh,
                     "primary_payer": _cap(_text(row[i_primary]), 120), "secondary_payer": _cap(_text(opt(row, i_secondary)), 120),
                     "payer_group": None, "payer_kind": None, "svc": svc, "initials": _initials(name), "name_key": nk,
                     "mrn_key": mk, "exposure_cents": exposure, "facility": 1 if is_facility_claim(claim_id) else 0,
@@ -2780,7 +2804,7 @@ def _ar_cols() -> list[str]:
 
 # not the export's own rows (or worked out from them: what a billing note says, already in its note_hash): left out of the
 # snapshot's content id, so the same export read by another build is still 'already'
-AR_CONTENT_SKIP = ("file_id", "as_of", "payer_group", "payer_kind", "note_kind", "note_date", "note_wait")
+AR_CONTENT_SKIP = ("file_id", "as_of", "payer_group", "payer_kind", "note_kind", "note_date", "note_wait", "note_said", "note_by")
 
 
 def _stage_ar_rows(conn: sqlite3.Connection, rows: Iterable[dict], file_id: str) -> tuple[int, str]:
@@ -3004,6 +3028,7 @@ def apply_ar(store: Any, path: str, rec: Recognized, *, file_id: str, via: str, 
         return _record_refusal(store, file_id, ReportRefused("missing_columns", _missing_message(rec), "ar_report"), path=path,
                                rec=rec, via=via, origin=origin, log=log)
     acct = Account()
+    note_reader.prepare_account(conn, acct)
     return apply_ar_snapshot(store, file_id, None, iter_ar(path, rec, salt=salt, account=acct), source_kind=source_kind_of(via),
                              account=acct, path=path, rec=rec, via=via, origin=origin, force=force, log=log)
 
@@ -3077,6 +3102,13 @@ def apply_ar_snapshot(target: Any, source_id: str, as_of: str | None, rows: Iter
             log(f"  EMA report {source_name}: already read (the same rows as an A/R on file)")
             return _result("already", "ar_report", source_id, reason=reason, duplicate_of=dup[0], content_id=content_id,
                            rows_read=acct.get("rows_read") or 0, as_of=as_of)
+        # the billing notes: the ones not read before are read now (the AI, where this host has a key and the run has room),
+        # and every staged row takes its note's reading; a note with none keeps the keywords' (remitwatch.note_reader). Here,
+        # once the rows are known to be new: the same export saved again sends nothing
+        try:
+            notes_line = note_reader.read_and_fill(conn, acct, as_of)
+        finally:
+            acct.note_texts = {}
         years = _stage_years(conn)          # a year the file has no row for keeps its own snapshot
         row = _catalog_row(conn, source_id)
         received = (row or {}).get("received_at") or _now()
@@ -3135,6 +3167,7 @@ def apply_ar_snapshot(target: Any, source_id: str, as_of: str | None, rows: Iter
         _catalog_put(conn, source_id, **base, **info, status=status, status_reason=reason, applied_at=_now(),
                      rows_applied=applied, live_rows=live)
         if take:
+            note_reader.save_line(conn, notes_line)         # the Data tab's notes line: the newest A/R applied
             since = min(as_of or today_iso(), today_iso())      # retention never counts from a day still to come
             conn.execute("DELETE FROM ema_ar_items WHERE absent_since IS NOT NULL AND absent_since < date(?, ?)",
                          (since, f"-{AR_HISTORY_DAYS} days"))

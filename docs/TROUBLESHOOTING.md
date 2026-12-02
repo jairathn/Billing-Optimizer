@@ -238,6 +238,22 @@ the payer then paid shows no "Put it back on the list": the run closed it as Pai
 (the report stays on record, out of force, with `ended_at` empty: `mistakes.in_force_sql`). A "Put it back on the list"
 folded from Vercel's journal after that run is a `not_applied` line in the item's history, and nothing changes.
 
+**Billing notes read by keywords only** (the Data tab's line under EMA's reports: "... read by the AI, ... by keywords
+only"). The A/R note reader (remitwatch/note_reader.py) reads each new billing note once, when the A/R report is read,
+on a site whose `ANTHROPIC_API_KEY` is set. A note it did not read keeps the keyword reader's kind, exactly as before
+the reader: work can hide in it, so its item says what the keywords found, or to read the note first. The line says
+why: no key on that site (set `ANTHROPIC_API_KEY` there, or leave that site to the keywords); notes waiting for the next
+A/R report (a run reads at most `REMITWATCH_AR_NOTES_PER_RUN` new notes, 400; they are read when the next report
+brings them); or notes the AI could not read, by kind (the API failed, it declined, its answer was cut short or not in
+the fixed form: each is sent again with the next A/R report). The run's log has the event `notes_read` at the step
+`ar_note_reader` with the counts, and the first failure of each kind with its stack, never the note's words. Many API
+failures on one run: check the key and Anthropic's status page; the next A/R report tries again by itself. To check one
+reading by hand: the item's story says "Note of <date> read as: <sentence> (read by the AI)"; open the note in EMA and
+compare. A reading never closes an item and never overrides a person's status. A reading that is wrong in a way the
+rules act on (a call read where there was none, holding the item) is a person's call on the item: set its status. To
+reproduce it, write an invented note of the same shape in a test with a stand-in client (tests/test_note_reader.py):
+never the real note's words, which are patient data.
+
 **A feed is stale.** STALE_FEED (no new 835 file for more than ten days) and EMA_STALE (a report more than eight days old)
 alerts, and the pages say in dollars what cannot be checked. To do: the weekly EMA routine (docs/OPERATIONS.md), the
 TriZetto download, the Dropbox folder.

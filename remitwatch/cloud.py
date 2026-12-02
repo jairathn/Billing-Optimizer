@@ -57,13 +57,14 @@ LOCK = "lock.json"
 CURSOR = "cursor.json"
 SERVING_MARK = "serving.json"       # which version of the store the dashboard's copy was built from, and by which build
 RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run with at least this much time left
-SERVING_BUILD = "14"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
+SERVING_BUILD = "15"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
                                     # release's heirs, or push 2's EMA reports; 8: what the A/R's billing notes say, and the
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
                                     # self-check's lists and the archive's index; 11: what the payers' recoupments took from
                                     # each payment, ledger_taken; 12: the 837 sends of the items' bills; 13: the findings'
                                     # owner_policy, late_until, late_kind and skin_kind: the skin substitute policy, the late
-                                    # window and the Skin substitute label, one release)
+                                    # window and the Skin substitute label, one release; 15: the A/R rows' note readings,
+                                    # note_said and note_by, the note reader's)
 MARKS = "notified.json"             # which alerts have been mailed, and when the last report went out
 PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                     # fingerprint), so a second press before the run has taken its lock starts nothing

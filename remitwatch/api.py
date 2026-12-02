@@ -5650,11 +5650,12 @@ BLOCK_WORDS = {"paid": "it was paid or settled", "credit": "the line carries a c
                "reprocessed": "the payer reprocessed the line after this answer", "waiting": "it waits on the payer's answer to work already done",
                "settled_in_ema": "EMA shows the line settled: find which payer paid before appealing it",
                "likely_paid": "the archive shows it was likely paid: check it first (EMA, the payer's portal)",
-               "never_payable": "the payer's published rule does not pay this code, and no appeal changes that (its panel says what to check)"}
+               "never_payable": "the payer's published rule does not pay this code, and no appeal changes that (its panel says what to check)",
+               "note_paid": "a billing note says it was paid, and EMA does not show the payment yet: check EMA first"}
 # never appealed, whoever asks and whatever the item's status: a line paid, credited or reprocessed (amendment 14); one EMA
 # shows settled, or the archive shows likely paid (orchestrator decision 4), goes only after a person checked it is unpaid
 NEVER_APPEALED = ("paid", "credit", "reprocessed")
-CHECK_FIRST = ("settled_in_ema", "likely_paid")
+CHECK_FIRST = ("settled_in_ema", "likely_paid", "note_paid")
 # the states in which nothing is appealed: done (paid or settled, with proof), accepted (let go, lost, the owner's policy),
 # expired (past every window)
 # what EMA's postings show (ema_checks.fax_vouch) that holds an item in bulk even after a person's "still unpaid in EMA"

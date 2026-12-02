@@ -113,7 +113,10 @@ WORK_WORDS = {"appeal": "the appeal", "corrected": "the corrected claim", "recor
               "secondary": "the claim billed to the next payer", "call": "the call or portal check", "sent": "the appeal or claim marked Sent",
               "fax": "the faxed appeal", "resubmitted": "the resubmitted claim", "started": "the work started", "billed": "the claim billed to the next payer",
               "follow_up": "the follow-up date set in EMA", "note": "the billing note in EMA", "packet": "the appeal packet",
-              "no_appeal": "a decision not to appeal", "write_off": "a write-off"}
+              "no_appeal": "a decision not to appeal", "write_off": "a write-off",
+              # what the note reader also reads in a note (remitwatch.note_reader): never work that holds an item
+              "paid": "a payment the payer reported", "denied": "a new denial the payer reported",
+              "patient_billed": "a bill sent to the patient"}
 # the verb that dates a piece of work ("the call or portal check, made Apr 2"; "the appeal, sent Apr 1")
 WORK_WHEN = {"call": "made", "follow_up": "set", "note": "written", "started": "started", "no_appeal": "written", "write_off": "written"}
 # work that holds an item (it waits for the payer's answer to it, or a person must read it first)
@@ -1062,7 +1065,7 @@ def _ar(conn: sqlite3.Connection, items: list[dict], links: dict[str, list]) -> 
         return out
     acols = _cols(conn, "ema_ar")
     icols = _cols(conn, "ema_ar_items") if _table(conn, "ema_ar_items") else set()
-    extra = [c for c in ("note_kind", "note_date", "note_wait") if c in acols]
+    extra = [c for c in ("note_kind", "note_date", "note_wait", "note_said", "note_by") if c in acols]
     sel = ["a.claim_id", "a.link", "a.svc", "a.cpt", "a.as_of", "a.exposure_cents" if "exposure_cents" in acols else "a.balance_cents",
            "a.denial_cents", "a.claim_status", "a.status_class", "a.claim_action", "a.follow_up", "a.has_note", "a.denial_category",
            "a.party", "a.coverage", "a.item_key"] + [f"a.{c}" for c in extra]
@@ -1548,6 +1551,10 @@ def _evidence(fx: dict) -> list[dict]:
                     what = "no_appeal" if "no_appeal" in kinds else "write_off"
                     out.append({"date": when, "kind": "no_appeal", "decided": what, "source": "ar", "dated_by": by, "confirmed": False,
                                 "text": f"A/R billing note records {WORK_WORDS[what]}" + dated})
+                if "paid" in kinds:
+                    # the note reader read that the payer paid: a person checks EMA first, never a closure (_decide)
+                    out.append({"date": when, "kind": "note_paid", "source": "ar", "dated_by": by, "confirmed": False,
+                                "text": "A/R billing note says the payer paid" + dated})
                 if not known:
                     out.append({"date": when, "kind": "note", "source": "ar", "dated_by": by, "confirmed": False,
                                 "text": "EMA has a billing note on this line" + dated})
@@ -2769,7 +2776,9 @@ CONTRACTUAL_CARCS = frozenset({"45", "253", "144", "59", "131", "94", "237", "2"
 COB_CARCS = frozenset({"22"})
 CHECK_HINTS = ("Possibly paid", "Processed on claim", "Partly paid")
 # work-now rules whose next step is a check before anything else: never a packet, a fax or a bulk appeal
-CHECK_RULES = ("check_first", "settled_in_ema")
+CHECK_RULES = ("check_first", "settled_in_ema", "note_says_paid")
+# what an item whose billing note says the payer paid says (the note reader, the owner's decision of 2 Dec 2026)
+NOTE_PAID_WORDS = "A note says it was paid; EMA does not show the payment yet: check EMA"
 # appeal_block for a work-now item whose next step is not an appeal (unit B's bulk SQL reads appeal_block IS NULL): its
 # route's reason, in unit C's BLOCK_WORDS
 ROUTE_BLOCKS = {"decide": "check_first", "corrected": "corrected", "call": "call", "cob": "cob", "eob_first": "eob_first",
@@ -3417,7 +3426,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     if rule in ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
                 "payment_never_arrived", "second_role_short", "person_reported_follow_up"):
         return "call"
-    if rule in ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread"):
+    if rule in ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid"):
         return "decide"
     if rule == "post_payment" or sig == "REMIT_NOT_POSTED":
         return "post"
@@ -4061,6 +4070,13 @@ def _decide(fx: dict, today: str) -> dict:
         res["appeal_block"] = "settled_in_ema"
         return put("work_now", "settled_in_ema", f"EMA shows this line settled: insurance paid {usd(se['ins'])}, the patient paid "
                    f"{usd(se['pat'])}, {usd(se['open'])} open: find which payer paid and whether it settles this service")
+    # a billing note read as saying the payer paid (the note reader, the owner's decision of 2 Dec 2026), written from the
+    # payer's answer on: a note's words never close an item, only a payment on file does, and the rules above found none.
+    # A person checks EMA before any other work (no appeal goes in bulk)
+    said_paid = [e for e in ev if e["kind"] == "note_paid" and (e.get("date") or "") >= (f.get("payment_date") or "")]
+    if said_paid and (cat in MONEY or sig in EMA_ONLY):
+        res["appeal_block"] = "note_paid"
+        return put("work_now", "note_says_paid", NOTE_PAID_WORDS, [max(said_paid, key=lambda e: e.get("date") or "")])
     # the work seen on the item (RemitWatch's own marks only when no person set the item back to To do since)
     work_ev, decided = _work_seen(f, ev, manual)
     if sig == "SECONDARY_NOT_BILLED":

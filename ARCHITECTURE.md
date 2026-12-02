@@ -84,6 +84,39 @@ Each run also measures, per week of service since the EMA charge exports began, 
 
 `modmed.py` reads the visit note behind a flagged claim from ModMed EMA's ONC-certified FHIR R4 API, so an appeal packet is built from it as from an uploaded note (`notes.build_from_note`, through `api._store_packet`, which keeps the packet in the store or, serverless, in the state folder). Sign-in is SMART Backend Services: a client assertion signed with the practice's own key (ES384 by default, RS384 for RSA; `MODMED_PRIVATE_KEY`, public half at `/.well-known/jwks.json`), or a client secret with an x-api-key where ModMed issued those; the token endpoint comes from the server's discovery document, the assertion's audience is the token URL and, if refused, the FHIR base. Tokens are reused until a minute before expiry and renewed once on a 401; 429 and 5xx answers are retried as the server asks; the bearer token goes only to the FHIR host (and to export files that say they need it). Matching (`find_note`, as its docstring says): the patient by EMA's own patient ID from the claim's EMA rows, then the medical record number on the 835, and only when those find nobody the patients with the claim's name; a patient whose family name disagrees is never a candidate. A note is attached by itself only when exactly one patient is identified by two of the claim's identifiers that agree (EMA's patient ID or the record number, with the full name); a name alone, or a name and a date, comes back `ambiguous` for a person, and so do two patients when names are off (no candidates then: the note is attached by hand). The member ID is not used: a payer can give one to a whole family, and the 835 carries no birth date. Then the current, signed notes for the date of service (tied to a visit that day, or carrying that day as their clinical date, or written that day); a later note that names no visit, a document that is not a clinical note, or a file that does not read is offered to a person only (`pick_only`); more than one: the rendering clinician's by NPI, then a progress note before other kinds, else the person picks. With names on (`reveal`), each candidate carries the patient's name, birth date and identifiers and its group (`patient_n`), and the answer says which identifiers agreed (`identified_by`). A search the server refuses falls to a simpler form; an app ModMed allows only exports gets the same lookups over a Bulk FHIR export (`ExportSource`), kept for half an hour so a batch takes one. Routes: `POST /api/appeals/from_ema` (one finding; `document_id` to pick; `skip_if_packet` for the batch), `GET /api/appeals/ema_queue` (open "Appeal with the visit note" items inside their windows without a packet, soonest first), `POST /api/modmed/test` (the step-by-step check for /setup, no patient data in it), `GET /.well-known/jwks.json` (public). CLI: `modmed-key`, `modmed-check`, `prepare-appeals`. Read only. Tests: `tests/test_modmed.py` against `tests/fake_modmed.py`, a stand-in sign-in server and FHIR API.
 
+## The A/R note reader
+
+`note_reader.py` reads the billing notes of EMA's A/R report into fixed facts (the owner's decision of Dec 2, 2026). The
+keyword reader (`states.classify_note`) still reads every note as the A/R is read; `ema_reports.iter_ar` also keeps the
+text of each distinct note with no reading yet (by its keyed hash, `ema_ar.note_hash`), at most as many as the run may
+still send (`REMITWATCH_AR_NOTES_PER_RUN`, 400, counted per run id: a serverless host keeps the module between runs).
+`apply_ar_snapshot` hands them to `note_reader.read_and_fill` once the rows are known to be new (the same export saved
+again sends nothing). Each note goes to Claude (`REMITWATCH_AR_NOTE_MODEL`, `claude-haiku-5-5`; structured output checked
+with `notes.schema_problems`; effort low, 1,024 tokens; eight at once) after `prepare`: the line's own name, record
+number, claim id and claim number through `notes.scrub`, anything shaped like an id, and every date as a token ([D1])
+the answer names; the date is resolved on the report's own date by the keyword reader's rules. A refusal, an answer cut
+short, one not in the fixed form or an API error leaves that note's keyword reading in place; the first of each kind is
+logged with its stack (`runlog.caught`, never its message), and the counts go in an event. The client is the host's own
+(`ANTHROPIC_API_KEY`, as the visit-note review and the fax reading decide it), or none: then every note keeps its keyword
+reading. Tests pass a stand-in client (`note_reader._CLIENT`); none calls the API.
+
+The reading reaches the rules only through `note_kind`, `note_date` and `note_wait`, the fields the keyword reader fills:
+the answer's kinds map onto the keyword reader's (`KIND_OF`), and a reading with none a rule acts on is `''` (read: no
+work) or, for work of another kind, `NULL` (a note the rules cannot classify, read first by a person). One kind is new,
+`paid`: `states._decide` puts such an item on Work now with the rule `note_says_paid` and the step "A note says it was
+paid; EMA does not show the payment yet: check EMA" (a check rule: never a packet, a fax or a bulk appeal), after every
+rule that closes on a payment on file. A note read as a write-off is the keyword reader's `write_off` (a decision on
+file), never guard A's staff write-off, which reads EMA's postings only.
+
+Both hosts keep the readings in `ema_note_readings` (by note hash, with the model and the time; never the note's text),
+made by `ema_reports.ensure_schema`: in the server's store and in the serverless store image alike. The dashboard's copy
+never holds a keyed hash, so each A/R row carries its note's reading itself: `note_said` (the plain sentence, patient
+data like the note) and `note_by` (`ai` or `keywords`), which `serving_tables` copies with the rest of `ema_ar`.
+`story._rows_ar` shows it on the item ("Note of <date> read as: ... (read by the AI)"), on the store and on the copy. The
+Data tab's line (`note_reader.notes_line`, the meta row `ema:ar_notes`, written when an A/R is applied) counts the newest
+A/R's notes by who read them and why some were read by keywords only. The sentence and the note never reach a log line,
+an event, the decision log or a bundle: the state's basis names only the kind and the date.
+
 ## Uploads by hand
 
 `uploads.py` and `static/upload.html` (`/upload`, a server only: a serverless host answers 409 and the page says so) bring

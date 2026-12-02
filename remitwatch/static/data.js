@@ -191,6 +191,7 @@ function dtReportsHtml(e){
   return `<div class="panel" id="dtReports"><div class="panel-head"><h2>EMA's reports</h2><span class="small muted">${line}</span></div>
     ${heldHtml}
     ${waiting.length ? `<div class="small">${esc(pl(waiting.length, 'report'))} ${waiting.length===1?'waits':'wait'} to be read: ${waiting.map(x=>esc(x.status_reason || 'the next run reads it')).filter((t,i,a)=>a.indexOf(t)===i).join(' ')}</div>` : ''}
+    ${dtNotesHtml(e.notes)}
     <details class="dfold" ${held.length ? 'open' : ''}><summary>${esc(pl(files.length, 'report file'))} on file</summary>
     ${dtNarrow() ? `<div id="dtFiles">${files.slice(0, DT_SHOW).map(dtFileRow).join('')}</div>`
       : `<div class="scroll"><table class="small"><thead><tr><th>Report</th><th>Covers</th><th>As of</th><th class="num">Rows</th><th>Status</th><th>From</th></tr></thead>
@@ -199,6 +200,20 @@ function dtReportsHtml(e){
     ${nr.length ? `<div class="small muted mt-2">${esc(pl(nr.length, 'file'))} the site did not read: not one of EMA's reports or weekly exports, or too big for this site${nr[0].ingested_at ? ` (the newest ${dtDay(nr[0].ingested_at)})` : ''}.</div>` : ''}
     ${(cat.misread_suspects||[]).length ? `<div class="small sev-medium">${esc(pl(cat.misread_suspects.length, 'earlier file'))} may be a report read as a weekly export; the maintainer can check.</div>` : ''}
     <div class="small mt-2"><a href="/upload">Upload a report</a> · the Upload page lists the five exports, what each is for and how to pull it.</div></div>`;
+}
+
+// the A/R's billing notes: how many the AI read and how many the keywords alone, and why (remitwatch.note_reader). A note
+// read by keywords only can hide work a person did, so the line says so in words (the owner's rule 3: blindness is loud)
+function dtNotesHtml(n){
+  if(!n || n.error || !n.notes) return '';
+  const kw = n.keywords || 0, fails = Object.values(n.failed || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  const why = [];
+  if(n.no_key) why.push('this site has no Anthropic API key, so the AI reads none');
+  if(n.left) why.push(`${pl(n.left, 'note')} ${n.left === 1 ? 'waits' : 'wait'} for the next A/R report (one run reads at most ${Number(n.per_run || 0).toLocaleString()} new notes)`);
+  if(fails) why.push(`the AI could not read ${pl(fails, 'note')}: ${fails === 1 ? 'it is' : 'they are'} sent again with the next A/R report`);
+  const head = `${pl(n.notes, 'billing note')} on the A/R of ${dtDay(n.as_of)}: ${Number(n.ai || 0).toLocaleString()} read by the AI, ${Number(kw).toLocaleString()} by keywords only`;
+  return `<div class="small ${kw ? 'sev-medium' : 'muted'}" id="dtNotes">${esc(head)}${why.length ? ' (' + esc(why.join('; ')) + ')' : ''}.`
+    + (kw ? ' A note read by keywords only can hide work a person did: its item says what the keywords found in it, or to read the note first.' : '') + '</div>';
 }
 
 // a held report: what held it, and Apply or Discard. Applying reads it as it is, so it is never the obvious button and it
