@@ -23,6 +23,62 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
+### Released 2026-12-02, second release: the trace, the A/R note reader and the last already-worked patterns (read this first)
+
+The owner (2 Dec): the billers' list holds only what still needs work; worked once is never done; the 837 is part of the
+algorithm, not an afterthought; the biller tests the list on 2 Dec.
+
+In this release (all on `wip/integ`, each unit failing tests first on both store kinds, an independent checker, a mend for
+its blocking findings, its record in `plans/progress/`):
+- The trace (`remitwatch/hindsight.py`, guard-S): before an item is listed, everything on file for its claim since its
+  evidence (835s and 837s to any payer, EMA postings, status and actions, A/R notes, worked marks, patient payments) is
+  read and shown on the item. Activity holds an item only until the payer answers it, never past two weeks before its
+  deadline; a denied rest of a part payment is an item of its own; a person's To do is never overridden; every item listed
+  but already handled is recorded with the evidence that showed it (weekly email section, the bundle's misses.json).
+  It is the last fallback under every named rule (a named rule, like the second payer's bill, decides first).
+- The A/R note reader (`remitwatch/note_reader.py`): each billing note is read once by Claude Haiku into fixed facts
+  (what was done, when, any wait); the rules decide; the keyword reader stands when there is no key or the reading is off
+  (`REMITWATCH_AR_NOTES_PER_RUN=0`). Names (each half of a hyphenated surname, without accents too), record and claim
+  numbers, ids and birth dates are removed before a note is sent; dates go as tokens. No transaction is open while notes
+  are read; the run's own deadline bounds it on Vercel. A note that says "paid" never closes an item (check rule).
+- Each dollar listed once (`remitwatch/once.py`, guard CI): corrections netted, the -59 twin, a visit paid on another
+  claim, one item per piece of work (the other waits under it), an EMA line never claimed for more than it can be owed,
+  credit balances sized from the 835s.
+- What is at stake (`remitwatch/stakes.py`, guard JLM): a part already paid whole, a post-op visit, a timely-filing denial
+  filed late, EMA's Ready for Posting, the payer's paper-check posting time before "no answer", and an owner's floor for
+  token charges (below).
+- Same-day ranking and expected amounts (guard DE): one person's day (member number with the first name, or the whole
+  name), each line at its own setting's rate, the day judged by its total; expected amounts from the payer's own rates.
+- Money owed that no item lists (guard ML).
+- Integration: two serverless report paths now log what they contain (runlog.caught); the serving copy's build is 16.
+
+Measured on world3 (the private copy with every one of the 5,383 837 files read again at READ_VERSION 4, as the live
+server holds them; the gold check on the billers' list, the owner's 77600 rule applied): Work now 4,454 items
+($1,815,047) to 2,757 ($299,291); release 1 on the same copy: 2,951 ($326,577). Of the 723 items the reviewers judged
+wrong, 637 left (577 in release 1); 86 are still listed. Of the reviewers' real items, 266 stay; 68 left: release 1's 60
+by design, 6 folded into the day's top line (still listed under that item), 1 held by the paper-check wait (back on its
+day), 1 second-payer item ($15) now expired: its window counts from another answer now: check it. 21 amounts the
+reviewers corrected are now right (4 in release 1).
+
+The owner's steps after this release:
+1. The token-charge floor (guard JLM): a line charged under $5 that no rate prices is accepted, with its reason, as
+   nothing at stake. It is a default the owner must confirm (push 2 decision 9 said no dollar floor): Write-off policy
+   page, "Nothing at stake" floor; $0 turns it off.
+2. The note reader reads only where ANTHROPIC_API_KEY is set (the server); `REMITWATCH_AR_NOTES_PER_RUN=0` turns it off.
+3. Owner questions: the trace's (ten CO-96 rests on paid lines past their windows, $480: lost or the payer's price?;
+   should a denial closed by EMA's closure or "Paid on this line" list its denied rest?; the wording when the first payer
+   answers again on an item held on the next payer's bill); guard CI's posting-gap credits on Work now (posting work).
+
+Not in this release, in order:
+1. The charge chain (the 837 in the whole equation): one reconciled record per charge from the 837, the 835, the
+   Production postings and the A/R that every paid or still-to-work decision reads. The code map is done (the 837's
+   REF*6R line join is never used; "paid" is worked out in eight places); the design runs in workflow wf_e3b36a0c-11f
+   (files under the session's private `chain/`), then the build.
+2. The insurer map, units 2 to 9 (`wip/insurer-map2` at unit 3b, `wip/insurer-837` with the 837 at READ_VERSION 5 at unit
+   2b; workflow wf_05c5a441-d42 stopped at the usage limit).
+3. The catch-up review fixes (`wip/rv-AB` and `wip/rv-CD` started; workflow catch-up-2, run wf_bbd6c6f2-36d).
+4. Any blocking finding the independent checks of guards DE, ML and JLM report after this release (their mends merge next).
+
 ### Released 2026-12-02: the already-worked guard, first part (read this first)
 
 The owner (1 and 2 Dec): "I don't want a single claim to be 'already worked' when somebody checks." "Leave items saying
