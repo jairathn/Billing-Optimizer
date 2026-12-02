@@ -563,13 +563,15 @@ def test_p3_controls_a_new_bundling_denial_or_another_claim_number_stay_listed(w
 SVC_D = D(2024, 3, 4)
 
 
-def d_world(store, *, n, medicare_paid=False):
+def d_world(store, *, n, medicare_paid=False, early=False, kept=False, reason="29"):
     """Medicare paid 14061 ($560.00 of $700.00 allowed, PR-2 $140.00) and crossed the claim over to Blue Cross, which paid
     the $140.00. A year and a half later Medicare reversed its payment and denied the line again (CO-B12); the practice sent
     a new claim, received 553 days after the service, which Medicare denied as filed late (CO-29, status 19: crossed over to
     Blue Cross again). Blue Cross answered that crossover with $0 (OA-23) and later denied it (CO-16 N693), reversing its
     own $140.00. medicare_paid: Medicare then paid the service again on a third claim (status 19, crossed over), and Blue
-    Cross's CO-16 answers that one: it owes the coinsurance."""
+    Cross's CO-16 answers that one: it owes the coinsurance. early: nothing after Blue Cross's $0 answer (the analysis runs
+    while Medicare's own window is still open). kept: Medicare never reversed its first payment (it still stands). reason:
+    Medicare's reason on the new claim (CO-29 filed late; CO-50 medical necessity)."""
     cid, day = F.claim_id(n), SVC_D.isoformat()
     after = lambda d: (SVC_D + dt.timedelta(days=d)).isoformat()      # noqa: E731
     paid_line = lambda: ln("14061", 800, 560, [("CO", "45", 100), ("PR", "2", 140)], svc=day, allowed=700)      # noqa: E731
@@ -577,14 +579,15 @@ def d_world(store, *, n, medicare_paid=False):
         {"pcn": cid, "status": "19", "icn": f"MCR{n:03d}A", "received": after(8), "crossover": "BLUE CROSS TEST", "cfi": "MB", "lines": [paid_line()]}])
     remit(store, trace=f"8851{n:02d}102", paid_on=after(40), payer="BLUE CROSS TEST", claims=[
         {"pcn": cid, "status": "2", "icn": f"BCB{n:03d}A", "received": after(30), "lines": [ln("14061", 800, 140, [("OA", "23", 660)], svc=day)]}])
-    remit(store, trace=f"8851{n:02d}103", paid_on=after(546), payer=MCR_835, claims=[
-        {"pcn": cid, "status": "22", "icn": f"MCR{n:03d}A", "received": after(8), "cfi": "MB",
-         "lines": [ln("14061", -800, -560, [("CO", "45", -100), ("PR", "2", -140)], svc=day, allowed=-700)]},
-        {"pcn": cid, "status": "1", "icn": f"MCR{n:03d}B", "received": after(539), "cfi": "MB", "crmk": ["MA01"],
-         "lines": [ln("14061", 800, 0, [("CO", "B12", 800)], svc=day, rmk=["N199"])]}])
+    if not kept:
+        remit(store, trace=f"8851{n:02d}103", paid_on=after(546), payer=MCR_835, claims=[
+            {"pcn": cid, "status": "22", "icn": f"MCR{n:03d}A", "received": after(8), "cfi": "MB",
+             "lines": [ln("14061", -800, -560, [("CO", "45", -100), ("PR", "2", -140)], svc=day, allowed=-700)]},
+            {"pcn": cid, "status": "1", "icn": f"MCR{n:03d}B", "received": after(539), "cfi": "MB", "crmk": ["MA01"],
+             "lines": [ln("14061", 800, 0, [("CO", "B12", 800)], svc=day, rmk=["N199"])]}])
     remit(store, trace=f"8851{n:02d}104", paid_on=after(557), payer=MCR_835, claims=[
         {"pcn": F.claim_id(n, sub=2), "status": "19", "icn": f"MCR{n:03d}C", "received": after(553), "crossover": "BLUE CROSS TEST",
-         "cfi": "MB", "crmk": ["MA18"], "lines": [ln("14061", 800, 0, [("CO", "29", 800)], svc=day, rmk=["N211"])]}])
+         "cfi": "MB", "crmk": ["MA18"], "lines": [ln("14061", 800, 0, [("CO", reason, 800)], svc=day, rmk=["N211"] if reason == "29" else [])]}])
     remit(store, trace=f"8851{n:02d}105", paid_on=after(564), payer="BLUE CROSS TEST", claims=[
         {"pcn": F.claim_id(n, sub=2), "status": "1", "icn": f"BCB{n:03d}B", "received": after(561), "lines": [ln("14061", 800, 0, [("OA", "23", 800)], svc=day)]}])
     last = F.claim_id(n, sub=3 if medicare_paid else 2)
@@ -592,6 +595,8 @@ def d_world(store, *, n, medicare_paid=False):
         remit(store, trace=f"8851{n:02d}107", paid_on=after(600), payer=MCR_835, claims=[
             {"pcn": last, "status": "19", "icn": f"MCR{n:03d}D", "received": after(590), "crossover": "BLUE CROSS TEST", "cfi": "MB",
              "lines": [paid_line()]}])
+    if early:
+        return cid
     remit(store, trace=f"8851{n:02d}106", paid_on=after(696), payer="BLUE CROSS TEST", claims=[
         {"pcn": last, "status": "1", "icn": f"BCB{n:03d}C", "received": after(603 if medicare_paid else 561),
          "lines": [ln("14061", 800, 0, [("CO", "16", 800)], svc=day, rmk=["N693"])]},
@@ -630,3 +635,42 @@ def test_d_control_after_medicare_paid_the_service_again_the_supplements_answer_
     got = [r for r in items(store, "DENIED_TIMELY_FILING") if r["patient_control_number"] == F.claim_id(52, sub=2)]
     assert len(got) == 1, brief(items(store))
     assert got[0]["work_state"] != "expired", (got[0]["state_rule"], got[0]["state_basis"])
+
+
+def test_d_control_while_medicares_window_is_open_the_item_is_medicares_own_denial(world):
+    """Control: run while Medicare's own window for its CO-29 is still open (Blue Cross's $0 answer to the crossover on
+    file): the item is worked as Medicare's own denial, as before, never closed and never 'work its answer'."""
+    store, _lg = world
+    d_world(store, n=53, early=True)
+    today = (SVC_D + dt.timedelta(days=600)).isoformat()
+    run(store, today)
+    got = [r for r in items(store, "DENIED_TIMELY_FILING") if r["patient_control_number"] == F.claim_id(53, sub=2)]
+    assert len(got) == 1, brief(items(store))
+    assert (got[0]["work_state"], got[0]["state_rule"]) == ("work_now", "medicare_open"), (got[0]["state_rule"], got[0]["state_basis"])
+
+
+def test_d_control_a_medicare_payment_that_still_stands_keeps_the_crossover_as_work(world):
+    """Control: Medicare's first payment of the service still stands (never reversed); a resend it denied as filed late
+    (CO-29) crossed over to Blue Cross, which answered $0 and then CO-16. Medicare paid the service, so Blue Cross may owe
+    its coinsurance: the crossover is not set aside (crossover_moot refuses) and the item is never expired by this rule."""
+    store, _lg = world
+    d_world(store, n=54, kept=True)
+    run(store, TODAY_D)
+    got = [r for r in items(store, "DENIED_TIMELY_FILING") if r["patient_control_number"] == F.claim_id(54, sub=2)]
+    assert len(got) == 1, brief(items(store))
+    store.conn.row_factory = None
+    fx = states.facts_of(store.conn, [got[0]], today=TODAY_D)[got[0]["finding_id"]]
+    assert states.crossover_moot(fx) is None
+    assert not (got[0]["work_state"] == "expired" and "crossed the claim over" in (got[0]["state_basis"] or "")), got[0]["state_basis"]
+
+
+def test_d_control_after_medicares_medical_necessity_denial_the_supplements_own_reason_is_still_worked(world):
+    """Control (the owner's 29 Nov rule, K6): Medicare's own newest answer is a medical-necessity denial (CO-50), not a
+    late filing; Blue Cross answered the crossover with a reason of its own (CO-16): that answer is worked while Blue
+    Cross's own window is open, never expired on Medicare's window."""
+    store, _lg = world
+    d_world(store, n=55, reason="50")
+    run(store, TODAY_D)
+    got = [r for r in items(store) if r["patient_control_number"] == F.claim_id(55, sub=2) and r["payer_group"] == "Medicare (other)"]
+    assert len(got) == 1, brief(items(store))
+    assert (got[0]["work_state"], got[0]["state_rule"]) == ("work_now", "work_answered"), (got[0]["state_rule"], got[0]["state_basis"])

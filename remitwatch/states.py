@@ -1741,6 +1741,45 @@ def names_other_payer(fx: dict) -> bool:
     return bool(carcs & WRONG_PAYER_CARCS or rarcs & WRONG_PAYER_RARCS)
 
 
+def crossover_moot(fx: dict) -> dict | None:
+    """Traditional Medicare's own newest answer on the item's service paid nothing and denied it as filed too late (CO-29),
+    no payment of Medicare's on the service still stands, and the payer it crossed the claim over to paid nothing since
+    (sweep fix 3, D). That payer (a supplement) pays only on what Medicare allowed, and Medicare allows nothing on a claim
+    filed late, so its answers after the crossover are no work of their own: the item is decided on Medicare's own answer
+    and windows. Only a late filing: a supplement's answer with a reason of its own after any other Medicare denial (medical
+    necessity, a records review) is still worked while its own window is open (the 29 Nov rule, K6). {'lead', 'rows':
+    Medicare's answer (with the day it received the claim) and the other payer's newest answer}, else None."""
+    f = fx["item"]
+    if not medicare_itself(f):
+        return None
+    grp = f.get("payer_group")
+    keys = set(_service_keys(f))
+    rows = [x for x in standing_rows(fx["r835"]["rows"]) if x.get("line_key") and ((x["svc"], x["code"]) in keys or (x["svc"], x["ocode"]) in keys)]
+    mine = [x for x in rows if _same_payer(row_group(x)[0], grp)]
+    if not mine or any((x["paid"] or 0) > 0 for x in mine):
+        return None
+    last = max(mine, key=lambda x: (x["date"] or "", x.get("line_key") or ""))
+    denial = sorted({f"{g}-{c}" for g, c, a in last["adj"] if a > 0 and g in ("CO", "PI", "OA") and c not in CONTRACTUAL_CARCS and c != "23"})
+    if not any(d_.endswith("-29") for d_ in denial):
+        return None
+    others = [x for x in rows if not _same_payer(row_group(x)[0], grp) and (x["date"] or "") >= (last["date"] or "")]
+    if any((x["paid"] or 0) > 0 for x in others):
+        return None                 # the other payer paid since: money to reconcile, not a supplement following Medicare
+    words = ", ".join(denial)
+    recv = f", on a claim it received on {day(last['received'])}" if last.get("received") else ""
+    out = [{"source": "835", "kind": "denial", "date": last["date"],
+            "text": f"{grp} denied it on {day(last['date'])} ({words}){recv}, and paid nothing"}]
+    if others:
+        o = max(others, key=lambda x: (x["date"] or "", x.get("line_key") or ""))
+        said = ", ".join(sorted({f"{g}-{c}" for g, c, a in o["adj"] if a})) or "$0"
+        out.append({"source": "835", "kind": "answer", "date": o["date"],
+                    "text": f"{row_group(o)[0]} answered on {day(o['date'])} ({said}) after Medicare's crossover: it pays only on what "
+                            "Medicare allowed"})
+    lead = (f"{grp} denied it on {day(last['date'])} ({words}) and paid nothing; the payer it crossed the claim over to pays only on "
+            "what Medicare allowed, so its answers are no work of their own")
+    return {"lead": lead, "rows": out}
+
+
 def follows_medicare(fx: dict, a: dict) -> bool:
     """Another payer's answer `a` (a _payer_answers_after row) that only follows traditional Medicare's own answer: the item
     is Medicare's own denial that names no other payer; `a` is that payer's remittance paying nothing with no reason but
@@ -4270,6 +4309,18 @@ def _decide(fx: dict, today: str) -> dict:
             res["appeal_block"] = "decided"
             return put("work_now", "decided_no_appeal", f"EMA's billing note records {WORK_WORDS[d.get('decided') or 'no_appeal']}"
                        + (f" (first on the A/R of {day(d['date'])})" if d.get("date") else ""), [d])
+    if work_ev and (cat in MONEY or sig in EMA_ONLY):
+        # sweep fix 3 (D): the only work is Medicare's own crossover, after Medicare's own newest answer paid nothing and
+        # denied the service: the other payer's answers to that crossover are no work, and the item is decided on Medicare's
+        # own answer and windows. Once they have all closed it expired (while one is open, _follow works it as Medicare's
+        # own denial, medicare_open)
+        known = [e for e in work_ev if e["kind"] not in ("note", "follow_up")]
+        moot = crossover_moot(fx) if past_all and known and all(e.get("crossover") for e in known) else None
+        if moot:
+            basis = (lastw_ or {}).get("basis") or dbasis
+            return expired(moot["lead"], moot["rows"] + [
+                {"source": "codes", "kind": "window", "date": lastw,
+                 "text": f"Medicare's last window closed on {day(lastw)}" + (f" ({_short_label(basis)})" if basis else "")}])
     if work_ev and (cat in MONEY or sig in EMA_ONLY):
         known = [e for e in work_ev if e["kind"] not in ("note", "follow_up")]
         fus = [e for e in work_ev if e["kind"] == "follow_up"]

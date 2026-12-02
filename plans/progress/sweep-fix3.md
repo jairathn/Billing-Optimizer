@@ -61,3 +61,26 @@ still 'appeal it, or refund the patient'). Break checks: dropping the claim-numb
 States on the release's run store (all 3,222 Work now items, read-only, release code against this branch's): 7
 EM_BUNDLED_MOD25 move from patient_paid_co to done (moved_to_patient), $0.00 shortfall; no other Work now item changes
 for P3. None of the 7 is in the gold review.
+
+## D. A crossover payer's answer kept open after Medicare's own final $0 denial
+
+The rule (remitwatch/states.py `crossover_moot`, called in `_decide` before the work block): when the only work on the
+item is Medicare's own crossover, traditional Medicare's own newest answer on the service paid nothing and denied it as
+filed too late (CO-29), no Medicare payment of the service still stands, the payer it crossed the claim over to paid
+nothing since, and every window has closed (past_all): expired, with Medicare's CO-29 answer (and the day it received the
+claim), the other payer's newest answer and Medicare's closed window as proof rows. While a window is open the release
+already works it as Medicare's own denial (medicare_open), unchanged.
+
+Deviation from the spec, with the evidence: the spec's condition is any $0 Medicare denial. That contradicts the owner's
+29 Nov rule (K6): a supplement's answer with a reason of its own after a Medicare denial for another reason (medical
+necessity, a records review) is still worked while its own window is open; 22 existing tests in tests/test_guard_a.py and
+tests/test_medicare_window*.py failed under the spec's wide condition. Medicare allows nothing on a claim filed late, so no
+supplement can owe on it: the rule is kept to CO-29, which is both of the pattern's items.
+
+Tests: the pattern (fails on 762a7e1: work_answered), controls: Medicare paid the service again on a newer claim; a
+Medicare payment that still stands (crossover_moot refuses); Medicare's window still open (medicare_open); a CO-50
+denial whose supplement answered with its own reason (work_answered, the 29 Nov rule). Break checks: the rule off fails the
+pattern; ignoring Medicare's standing payment fails that control; any denial instead of CO-29 fails the CO-50 control.
+
+States on the release's run store (all Work now items, read-only): the 2 DENIED_TIMELY_FILING items move from
+work_answered to expired ($856.73), both judged wrongly listed (W) in the gold review. No other Work now item changes.
