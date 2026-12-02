@@ -1106,6 +1106,8 @@ def apply_production_items(store, slot: ProductionSlot, items: list[tuple[dict, 
         try:
             res = slot.apply(p, None, origin=origin, name=name, via="dropbox")
         except Exception as exc:       # noqa: BLE001  (never the message: a converter's message can hold a cell)
+            from . import runlog
+            runlog.caught(exc, "cloud.apply_production_items")      # the scrubber keeps any cell out of the run's log
             out["failed"].append(f"{name} (could not be read: {type(exc).__name__})")
             log(f"  EMA report ERROR {name}: {type(exc).__name__}")
             for fid in production_ids(p, name) or [hashlib.sha256(data).hexdigest()]:
@@ -1286,6 +1288,8 @@ def reread_waiting(store, client, state, slot: ProductionSlot | None, *, deadlin
                 # the run's time for reading files: an A/R's billing notes are read only until then (remitwatch.note_reader)
                 res = er.ingest_file(store, p, via=w.get("via") or "dropbox", origin=o, deadline=deadline, log=log, **kw)
         except Exception as exc:       # noqa: BLE001
+            from . import runlog
+            runlog.caught(exc, "cloud.reread_waiting")              # the scrubber keeps any cell out of the run's log
             log(f"  EMA report ERROR {w.get('source_name')}: {type(exc).__name__}")
             continue
         members = res.get("members") if res.get("status") == "zip" else [res]
