@@ -185,3 +185,37 @@ this kind (a payment on an 835) is untouched by the rule.
 States on the release's run store (all Work now items, read-only): 1 CLAIM_DENIED_UNPAID moves from open to
 second_payer_share ($234.28 listed; stays on Work now, resized to the share). The spec counted 2; the other did not meet
 every condition here.
+
+## The measurement (private copy of world3, two server cycles with the owner's 77600 rule between them, aggregates only)
+
+`bash w3tools/measure.sh` on this branch (cef8d42), the copy deleted after (the tools do not delete it).
+
+Gold line: `{'WRONG gone': 635, 'RIGHT kept': 266, 'UNSURE listed': 59, 'UNSURE gone': 27, 'WRONG still listed': 88,
+'RIGHT left': 68, 'AMOUNT_OFF still off': 23, 'AMOUNT_OFF now right': 21, 'AMOUNT_OFF left': 13}`. RIGHT left 68, the same
+as the live release's 68: no RIGHT item leaves Work now by these fixes. Work now 2,745 items, $295,123.20 short, sort value
+$140,250.16 (the release's measure: 2,757, $298,955.19, $140,935.57).
+
+WRONG still listed 88 (the release's measure: 86): this branch takes three gold-WRONG items off (P5's one of cluster K7, D's
+two of cluster denia:P); five $0 items of cluster denia:C are listed again by the release itself, not by this branch: its
+"no dollar floor" (the owner's decision of 2 Dec, commit 2df20f2) lists them, as the release's own code on the release's
+run store confirms (all five 'open'); the earlier measures predate that commit.
+
+Per pattern, listed items moved (the release's run store against this measured store):
+
+| pattern | moved | from | to |
+|---|---|---|---|
+| A | 14 ($1,602.27) | credit_refund | credit_unposted_takeback (still listed: post the takeback, $0 expected) |
+| A | 1 ($36.45) | credit_unposted_takeback | credit_refund (its takeback is posted in EMA: four rows of one day) |
+| P3 | 7 ($0.00 short; sort value about $241) | patient_paid_co | done, moved_to_patient |
+| D | 2 ($856.73) | work_answered | expired |
+| P5 | 3 ($845.43) | open | done, payer_share_was_patients |
+| P5 | 1 ($53.72) | open | bill_patient (still listed, the patient's share) |
+| P2 | 9 ($1,996.11 of credits) | credit_refund (4), credit_posting_gap (5) | done, credit_settled_off_claim |
+| P4 | 6 ($29.15) | MPPR_EXCESS open | not raised (retired: mppr_own_product_rate) |
+| B | 1 ($234.28 listed) | open | second_payer_share (still listed, sized at the share the first payer left) |
+
+Left Work now by this branch: 27 items (P3 7, D 2, P5 3, P2 9, P4 6). Still listed with the right work and size: A's 14
+(posting fixes), P5's 1 and B's 1. None of the items that left is gold RIGHT or AMOUNT_OFF.
+
+Run health: no error steps; the keep-rule bump re-summarized the ledger once (cycle 1: 25 s, 105 MB peak), not again in
+cycle 2; detection's peak memory 1.41 GB (the release's 1.41 GB).
