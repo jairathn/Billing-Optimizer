@@ -14,8 +14,9 @@
 //   similar   the similar items' link opens the Worklist with exactly those rows and its filter named
 //   docked    with the item's panel docked beside the list, no row shows a cut button (the What column is narrow: the
 //             panel has the button), and the panel's button opens the choice
-//   phone     at a phone's width the cards keep their two lines (the button is in the item's sheet), and the sheet's
-//             button, the choice and the Results panel fit (no sideways scroll)
+//   phone     at a phone's width the cards keep their two lines (the button is in the item's sheet), each hint sits
+//             under its own card (nearer to it than to the next), and the sheet's button, the choice and the Results
+//             panel fit (no sideways scroll)
 // Every patient, payer and reason is invented.
 const { chromium } = require('playwright');
 const [port, user, pass, idsJson, shots] = process.argv.slice(2);
@@ -146,6 +147,12 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
     const fitsList = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1
       && [...document.querySelectorAll('#view tr.wk-hint td')].every(td => td.getBoundingClientRect().width >= 0.8 * document.querySelector('#view table.wl').getBoundingClientRect().width)
       && document.querySelectorAll('#view tr.wk-hint td').length > 0);
+    // each hint sits under its own card, nearer to it than to the next card (never read as the next item's)
+    const hintGaps = await page.$$eval('#view tr.wk-hint', hs => hs.map(h => { const own = h.previousElementSibling, next = h.nextElementSibling;
+      const r = h.getBoundingClientRect();
+      return { own: own && own.dataset.id === h.dataset.for, above: r.top - own.getBoundingClientRect().bottom,
+               below: next ? next.getBoundingClientRect().top - r.bottom : 99 }; }));
+    const hintsOwn = hintGaps.length > 0 && hintGaps.every(g => g.own && g.above < g.below);
     await shot('7-phone-list');
     // the cards keep their two lines (the owner's review r-4): no card shows the button, and what happened is one line
     const cards = await page.$$eval('#view table.wl tbody tr.row', trs => ({ buttons: trs.filter(t => { const b = t.querySelector('button.wk-rep');
@@ -165,8 +172,8 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
     const fitsPanel = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
     await page.$eval('#rs-mistakes', el => el.scrollIntoView());
     await shot('9-phone-results');
-    check('phone', fitsList && fitsChoice && fitsPanel && cards.buttons === 0 && cards.what <= 20,
-      `list fits ${fitsList}, choice fits ${fitsChoice}, panel fits ${fitsPanel}, cards ${JSON.stringify(cards)}`);
+    check('phone', fitsList && fitsChoice && fitsPanel && cards.buttons === 0 && cards.what <= 20 && hintsOwn,
+      `list fits ${fitsList}, choice fits ${fitsChoice}, panel fits ${fitsPanel}, cards ${JSON.stringify(cards)}, hints ${JSON.stringify(hintGaps)}`);
   } catch (e) {
     fails.push('error: ' + (e && e.message || String(e)));
   }
