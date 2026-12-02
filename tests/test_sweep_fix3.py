@@ -887,3 +887,69 @@ def test_p2_a_store_summarized_before_the_charge_off_the_link_was_kept_is_summar
     got = dict(store.conn.execute("SELECT cpt, pat_charge_joined FROM ema_lines WHERE link = ?", (link,)).fetchall())
     assert got == {"99214": 22365, "G2211": 2919}, got
     assert not el_.refresh(store, lg, parts="auto", log=Log())["part_a"]
+
+
+# ==================================== P4: a second procedure paid at the policy share of its plan product's own full rate
+SVC_P4 = D(2026, 3, 9)
+MA = ("HUMANA", "61101")             # a Medicare Advantage plan (filing indicator 16): Humana Medicare Advantage
+
+
+def p4_world(store, *, n, allowed=24.53, cls="C", own_lines=40, npi=None, half_lines=0):
+    """A Medicare Advantage plan's 17000: allowed at full $58.26 on 300 one-unit lines (contract classes A and B), and
+    $49.06 on `own_lines` lines of contract class C (that product's own full rate); half_lines: $24.53 (its half rate) on
+    that many class C lines billed alone. Its 11102 usually $69.88. The item's claim (contract class `cls`, no clinician
+    named on the 835 unless `npi`): 11102 allowed $69.88 (the first procedure) and 17000 allowed `allowed` (the second)."""
+    day = SVC_P4.isoformat()
+    after = lambda d: (SVC_P4 + dt.timedelta(days=d)).isoformat()      # noqa: E731
+    base = []
+    for i in range(300):
+        base.append({"pcn": F.claim_id(9000 + i), "cfi": "16", "contract_class": "A" if i % 2 else "B",
+                     "lines": [ln("17000", 90, 58.26, [("CO", "45", 31.74)], svc=after(-30), allowed=58.26)]})
+    for i in range(own_lines):
+        base.append({"pcn": F.claim_id(9400 + i), "cfi": "16", "contract_class": "C",
+                     "lines": [ln("17000", 90, 49.06, [("CO", "45", 40.94)], svc=after(-30), allowed=49.06)]})
+    for i in range(half_lines):
+        base.append({"pcn": F.claim_id(9600 + i), "cfi": "16", "contract_class": "C",
+                     "lines": [ln("17000", 90, 24.53, [("CO", "45", 65.47)], svc=after(-30), allowed=24.53)]})
+    for i in range(30):
+        base.append({"pcn": F.claim_id(9500 + i), "cfi": "16", "contract_class": "A",
+                     "lines": [ln("11102", 150, 69.88, [("CO", "45", 80.12)], svc=after(-30), allowed=69.88)]})
+    remit(store, trace=f"8881{n:02d}100", paid_on=after(-10), payer=MA[0], payer_id=MA[1], claims=base)
+    cut = round(90 - allowed, 2)
+    remit(store, trace=f"8881{n:02d}101", paid_on=after(20), payer=MA[0], payer_id=MA[1], claims=[
+        {"pcn": F.claim_id(n), "cfi": "16", "contract_class": cls, "npi": npi, "lines": [
+            ln("11102", 150, 69.88, [("CO", "45", 80.12)], svc=day, allowed=69.88),
+            ln("17000", 90, allowed, [("CO", "59", round(cut - 40.94, 2)), ("CO", "45", 40.94)] if cut > 40.94 else [("CO", "45", cut)],
+               svc=day, allowed=allowed)]}])
+    return F.claim_id(n)
+
+
+TODAY_P4 = "2026-06-01"
+
+
+def mppr(store, cid):
+    return [r for r in items(store, "MPPR_EXCESS") if r["patient_control_number"] == cid]
+
+
+def test_p4_a_second_procedure_paid_half_of_its_plan_products_own_full_rate_is_paid_as_the_policy_says(world):
+    """The pattern (6 items listed as multiple-procedure underpayments): 17000 as the second procedure allowed $24.53, 50%
+    of $49.06, the full rate this plan's product (contract class C) allows it on 40 lines, 84% of the payer's usual $58.26.
+    Paid as the payer's policy says: no item; the run counts it (mppr_own_product_rate) with its dollars."""
+    store, _lg = world
+    cid = p4_world(store, n=81)
+    det = run(store, TODAY_P4)
+    assert not mppr(store, cid), brief(mppr(store, cid))
+    assert det.ema_counts["mppr_own_product_rate"] == 1 and det.ema_counts["mppr_own_product_rate_cents"] > 0, dict(det.ema_counts)
+
+
+@pytest.mark.parametrize("variant", ["quarter", "few_lines", "other_class"])
+def test_p4_controls_a_deeper_cut_a_thin_record_or_another_product_stay_listed(world, variant):
+    """Controls: allowed $12.27 (25%: $24.54 is the product's half rate, billed alone on 30 lines, never a full rate: under
+    80% of the yardstick);
+    the product has only 3 lines at $49.06 (under 10); the claim is of class A, whose full rate is $58.26. All stay
+    multiple-procedure underpayments."""
+    store, _lg = world
+    kw = {"quarter": {"allowed": 12.27, "half_lines": 30}, "few_lines": {"own_lines": 3}, "other_class": {"cls": "A"}}[variant]
+    cid = p4_world(store, n=82, **kw)
+    run(store, TODAY_P4)
+    assert [r["work_state"] for r in mppr(store, cid)] == ["work_now"], brief(items(store))

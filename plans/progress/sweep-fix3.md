@@ -135,3 +135,25 @@ only; a group netting to -$50.00; a second EMA claim of the same patient, day an
 summarized under keep rule 2 is summarized again once and the column is filled. Break checks: the rule off; no PR check
 (the CO-97 and PR-22 controls fail); no net-to-zero check; the ledger not carrying the charge; keep rule left at 2. Each
 restored exactly.
+
+## P4. MPPR_EXCESS paid at the policy share of the plan product's own full rate
+
+The rule (remitwatch/detect.py `_own_product_share`, read before both MPPR_EXCESS emits of `run_line_rules`: the claim's
+own ranking and the day's ranking across claims): the allowed amount over the policy share matches, within 2 cents, an
+amount that the same payer id, filing indicator, contract class and service year allowed in full for the code on 10 or
+more standing one-unit lines (the claim's first or only procedure), and that amount is 80 to 100 percent of the
+yardstick. Then no item: retired with the counter mppr_own_product_rate (and mppr_own_product_rate_cents), so an item an
+earlier run listed leaves by the route the self-check knows (a worked one stays, as every retired route keeps it).
+
+Not built: the spec's second half (when the 835 names no clinician, take the tier from the 837 before choosing the
+yardstick). All six items are settled by the product rule; the tier fill would also move the UNDERPAID_VS_OWN_RATE and
+PROVIDER_RATE_GAP yardsticks (the spec's own risk), and detect already reads the 837's PA/NP for underpayments
+(_tier_from_837, _paid_np_rate_by_837). Left for a unit that can re-measure those signals.
+
+Tests: the pattern (fails on 762a7e1: $4.60 'short'); controls (allowed 25%, the product's half rate on 30 lines: under
+80% of the yardstick; only 3 lines at the product's rate; another contract class). Break checks: the rule off; no 80-100%
+band (the 25% control fails); no 10-line minimum; no contract class in the key. Each restored exactly.
+
+Real data (the spec's sweep, release run store): 6 MPPR_EXCESS items match (5 of 17000, 1 of 69100; the product rate on
+11 to 371 lines, 84% of the yardstick); the 7th (gold RIGHT, 25%) matches only the product's half rate, 42% of the
+yardstick, and stays.
