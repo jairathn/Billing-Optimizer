@@ -312,3 +312,49 @@ def test_c10_a_takeback_of_a_payment_the_payer_reprocessed_into_a_denial_waits_u
     assert den[0]["finding_id"] in tb[0]["state_basis"] and den[0]["work_state"] == "work_now", (tb[0]["state_basis"], brief(den))
     assert (tb[0]["expected_value_cents"] or 0) == 0, tb[0]["expected_value_cents"]
     assert listed(store, "TAKEBACK") == []
+
+
+# ---------------------------------------------------------------------------------------- K4: the -59 twin
+def twin_claim(store, *, twin_mods='["59"]', twin_paid=357.48, svc="2026-01-12"):
+    """An Anthem claim: 77600 answered as 77436 (CO-97, N19) and paid nothing, 77436 paid, and the practice's 77600-59 line
+    paid $357.48 in the same answer. Two earlier claims set the payer's own rate for 77600."""
+    for n, day in ((5, "2026-01-02"), (7, "2026-01-05"), (8, "2026-01-08")):
+        remit(store, trace=f"88000070{n}", paid_on="2026-02-01", claims=[{"pcn": F.claim_id(n), "lines": [ln("77600", 900, 357.48, [("CO", "45", 542.52)], svc=day)]}])
+    remit(store, trace="880000709", paid_on="2026-02-10", claims=[{"pcn": F.claim_id(9), "icn": "PC709", "lines": [
+        ln("77436", 900, 0, [("CO", "97", 900)], svc=svc), ln("77436", 300, 47.90, [("CO", "45", 252.10)], svc=svc),
+        ln("77600", 900, twin_paid, [("CO", "45", 900 - twin_paid)], svc=svc)]}])
+    c = store.conn
+    c.execute("UPDATE lines SET allowed_cents = paid_cents WHERE paid_cents > 0")
+    ck = c.execute("SELECT claim_key FROM claims WHERE patient_control_number = ?", (F.claim_id(9),)).fetchone()[0]
+    keys = [r[0] for r in c.execute("SELECT line_key FROM lines WHERE claim_key = ? ORDER BY line_key", (ck,))]
+    c.execute("UPDATE lines SET original_procedure_code = '77600', code_changed = 1 WHERE line_key = ?", (keys[0],))
+    c.execute("INSERT INTO remarks (transaction_key, claim_key, line_key, level, code) SELECT transaction_key, claim_key, line_key, 'line', 'N19' "
+              "FROM lines WHERE line_key = ?", (keys[0],))
+    c.execute("UPDATE lines SET modifiers = ?, modifier_1 = ? WHERE line_key = ?", (twin_mods, (json.loads(twin_mods) or [None])[0], keys[2]))
+    c.commit()
+    return keys
+
+
+def test_k4_a_recoded_line_whose_59_twin_was_paid_in_the_same_answer_is_not_open(world):
+    """The cluster's test 2: 77600 changed to 77436 and denied, while the 77600-59 line of the same claim was paid $357.48
+    in the same answer. The service is paid: no open item for the first line."""
+    store, _lg = world
+    keys = twin_claim(store)
+    run(store, today="2026-04-01")
+    mine = items(store, where=f"line_key = '{keys[0]}'")
+    assert mine and not [r for r in mine if r["status"] == "open" and r["work_state"] == "work_now"], brief(mine)
+
+
+def test_k4_control_a_twin_without_the_modifier_or_unpaid_leaves_the_denial_open(world):
+    """Controls: the second 77600 line carries no distinct-service modifier (a repeat line, not the -59 twin), or the -59
+    line was paid nothing: the recoded line stays open."""
+    for mods, paid in (("[]", 357.48), ('["59"]', 0)):
+        store, _lg = world
+        store.conn.execute("DELETE FROM findings")
+        for t in ("lines", "claims", "transactions", "adjustments", "remarks", "plb"):
+            store.conn.execute(f"DELETE FROM {t}")
+        store.conn.commit()
+        keys = twin_claim(store, twin_mods=mods, twin_paid=paid)
+        run(store, today="2026-04-01")
+        mine = [r for r in items(store, where=f"line_key = '{keys[0]}'") if r["status"] == "open" and r["work_state"] == "work_now"]
+        assert mine, (mods, paid, brief(items(store)))

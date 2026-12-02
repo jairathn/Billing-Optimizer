@@ -372,3 +372,21 @@ def listed_once(items: list[dict], got: dict[str, dict]) -> int:
         if keep:
             wait(fid, keep)
     return len(under)
+
+
+# --------------------------------------------------------------------------------------- the -59 twin (wave 1 K4)
+DISTINCT_MODIFIERS = frozenset({"59", "XE", "XS", "XP", "XU"})
+
+
+def twin_paid(det, l: dict, e: tuple, code: str | None) -> bool:
+    """The -59 twin: the practice billed the code twice on one claim, once with a distinct-service modifier (59, XE, XS,
+    XP, XU), and the payer paid that line in the same answer while it changed or denied this one. The payment event `e`
+    (detect.paid_events: its line key at [8]) is the twin's when it is another line of this line's own claim, billing the
+    same code (as paid or as billed) with such a modifier, while this line carries none. detect.later_payment counts it
+    as paying the service; its units check still needs every unit the claim billed of the code paid, so two units of one
+    code (a denial and a paid -59 line both billed under it) never close on one payment."""
+    if not code or e[8] == l.get("line_key") or set(l.get("modifiers_list") or ()) & DISTINCT_MODIFIERS:
+        return False
+    twin = next((x for x in det.lines_by_claim.get(l.get("claim_key"), ()) if x["line_key"] == e[8]), None)
+    return twin is not None and bool(set(twin.get("modifiers_list") or ()) & DISTINCT_MODIFIERS) \
+        and code in (twin.get("procedure_code"), twin.get("original_procedure_code"))

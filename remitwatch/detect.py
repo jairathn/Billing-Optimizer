@@ -3209,8 +3209,12 @@ class Detector:
         code = code or l.get("procedure_code")
         part = component_of(l.get("modifiers_list"))
         standing = self.paid_cover(bill_of(l.get("patient_control_number")), code, l.get("service_date"), expected, part=part)
-        # later: after this remittance, or in it on another claim of the bill (a corrected claim paid as the original was denied)
-        later = [e for e in standing if e[0] and (e[0] > mine or (e[0] == mine and e[4] != l.get("patient_control_number")))]
+        # later: after this remittance, or in it on another claim of the bill (a corrected claim paid as the original was denied),
+        # or in it on this claim's -59 twin line of the code (remitwatch.once.twin_paid: the code billed twice, the line with
+        # the distinct-service modifier paid)
+        from .once import twin_paid
+        later = [e for e in standing if e[0] and (e[0] > mine or (e[0] == mine and (e[4] != l.get("patient_control_number")
+                                                                                    or twin_paid(self, l, e, code))))]
         events = later if min_paid is None else [e for e in later if (e[2] or 0) >= min_paid]
         if not events:
             return None
