@@ -438,3 +438,20 @@ def test_k15_a_wound_closed_again_inside_another_clinicians_global_period_is_not
     assert "10-day global period of 13101" in inside[0]["state_basis"], inside[0]["state_basis"]
     past = items(store, where=f"patient_control_number = '{F.claim_id(14)}'")
     assert past and not any(r["state_rule"] == "inside_global_period" for r in past), brief(past)
+
+
+def test_k15_one_claim_level_item_per_bill_the_newest_answer_carries_it():
+    """c24e9ef0: the bill was answered PR-243 on 14301, then (after a resend) PR-243 on 14301 and 14041: one open whole-claim
+    item, the newest; the older waits under it. Control: an older answer listing a code the newest does not keeps its item."""
+    from remitwatch import once
+    old = row("1" * 24, "CLAIM_DENIED_UNPAID", code=None, line=False, paid_on="2026-04-28", cents=93212, ev={"codes": ["14301"]})
+    new = row("2" * 24, "CLAIM_DENIED_UNPAID", code=None, line=False, paid_on="2027-04-05", cents=174253, ev={"codes": ["14301", "14041"]})
+    got = {"1" * 24: decided(rule="work_answered"), "2" * 24: decided()}
+    assert once.listed_once([old, new], got) == 1
+    assert (got["1" * 24]["rule"], got["1" * 24]["listed_under"], got["2" * 24]["work_state"]) == ("listed_under", "2" * 24, "work_now")
+    wider = dict(old, evidence=json.dumps({"codes": ["14301", "17000"]}))
+    got = {"1" * 24: decided(rule="work_answered"), "2" * 24: decided()}
+    assert once.listed_once([wider, new], got) == 0
+    same_day = dict(new, finding_id="3" * 24)          # two answers on one day: the higher id carries it, the other waits
+    got = {"2" * 24: decided(), "3" * 24: decided()}
+    assert once.listed_once([new, same_day], got) == 1 and got["2" * 24]["listed_under"] == "3" * 24

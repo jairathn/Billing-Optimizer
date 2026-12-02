@@ -238,7 +238,8 @@ def second_share_correct(fx: dict, res: dict, put) -> dict | None:
 
 
 # --------------------------------------------------------------------------- one piece of work, one item (C10, F)
-KEEPER_WORDS = {"CREDIT_BALANCE": "the credit balance item", "EMA_DENIED": "the denial EMA shows", "denial": "the payer's denial item"}
+KEEPER_WORDS = {"CREDIT_BALANCE": "the credit balance item", "EMA_DENIED": "the denial EMA shows", "denial": "the payer's denial item",
+                "CLAIM_DENIED_UNPAID": "the item of the claim's newest answer"}
 YIELD_RULES = ("credit_refund", "patient_paid_co")       # a denial whose state is the credit on its line (F)
 
 
@@ -255,7 +256,8 @@ def _svc_keys(f: dict, ev: dict | None = None) -> set[tuple]:
         return set()
     if f.get("signal") == "CREDIT_BALANCE":
         return {(b, str(x[1] or "")[:10], str(x[0])) for x in (ev or {}).get("lines") or [] if isinstance(x, (list, tuple)) and len(x) >= 2 and x[0]}
-    if f.get("signal") == "NO_ANSWER":
+    if f.get("signal") == "NO_ANSWER" or (not f.get("line_key") and (ev or {}).get("codes")):
+        # a claim nobody answered, or a whole claim's denial: every code its evidence lists
         codes = [c for c in (ev or {}).get("codes") or [] if c] or [f.get("procedure_code")]
         return {(b, d, str(c)) for c in codes if c} if d else set()
     return {(b, d, str(c)) for c in (f.get("procedure_code"), f.get("original_procedure_code")) if c} if d else set()
@@ -276,6 +278,8 @@ def listed_once(items: list[dict], got: dict[str, dict]) -> int:
            (EMA posted the takeback, which made the credit);
       C10  a TAKEBACK under the payer's denial of the same service (its code, or the code it was billed as) answered on or
            after the payment taken back: the reprocessing's denial is the work;
+      K15  an older whole-claim denial (CLAIM_DENIED_UNPAID) of a bill and day under the newest one, when the newest
+           lists every code the older one does: one claim-level item per bill;
       C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
            every code it lists has one, or its evidence names the item that already carries its remainder
            (remainder_also_on).
@@ -305,7 +309,7 @@ def listed_once(items: list[dict], got: dict[str, dict]) -> int:
             for k in _svc_keys(f, ev(fid)):
                 keepers[k].append(("credit", fid))
         elif _is_denial(f):
-            for k in _svc_keys(f):
+            for k in _svc_keys(f, None if f.get("line_key") else ev(fid)):
                 keepers[k].append(("denial", fid))
 
     def wait(fid: str, keep: str) -> None:
@@ -329,6 +333,19 @@ def listed_once(items: list[dict], got: dict[str, dict]) -> int:
         return min(cands, key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k)) if cands else None
 
     from .states import _same_payer
+    whole: dict[tuple, list] = defaultdict(list)                       # K15: one item per bill for a whole claim's denial
+    for fid, f in rows.items():
+        if f.get("signal") == "CLAIM_DENIED_UNPAID" and not f.get("line_key") and listed(fid):
+            whole[(_bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10])].append(fid)
+    for key, fids in sorted(whole.items()):
+        if len(fids) < 2 or not key[0]:
+            continue
+        newest = max(fids, key=lambda k: (str(rows[k].get("payment_date") or ""), k))
+        mine = _svc_keys(rows[newest], ev(newest))
+        for fid in sorted(fids):
+            # an older answer of the bill whose every code the newest answer lists again is that answer's history
+            if fid != newest and may_wait(fid) and _svc_keys(rows[fid], ev(fid)) <= mine:
+                wait(fid, newest)
     for fid in sorted(rows):                                            # F: a denial the credit on its line carries
         if _is_denial(rows[fid]) and (got.get(fid) or {}).get("rule") in YIELD_RULES and may_wait(fid):
             keep = find(fid, "credit", lambda k: True)
