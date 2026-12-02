@@ -399,7 +399,7 @@ def set_npi(store, pcn, npi):
     store.conn.commit()
 
 
-def two_visits(store, *, npi_paid="1999999984", denied="99214", paid_code="99213", procedure=None):
+def two_visits(store, *, npi_paid="1999999980", denied="99214", paid_code="99213", procedure=None):
     """The same patient and day: claim 10's visit denied CO-97 (G2211 beside it, CO-18); claim 11's visit and G2211 paid."""
     rates_for(store, "99214", 110.0, 180.0, n0=30)
     rates_for(store, "99213", 73.63, 140.0, n0=40)
@@ -410,7 +410,7 @@ def two_visits(store, *, npi_paid="1999999984", denied="99214", paid_code="99213
     remit(store, trace="880000810", paid_on="2026-03-01", claims=[{"pcn": F.claim_id(10), "lines": lines0}])
     remit(store, trace="880000811", paid_on="2026-03-01", claims=[{"pcn": F.claim_id(11), "lines": [
         ln(paid_code, 140, 73.63, [("CO", "45", 66.37)], svc=svc), ln("G2211", 20, 15.00, [("CO", "45", 5.00)], svc=svc)]}])
-    set_npi(store, F.claim_id(10), "1999999984")
+    set_npi(store, F.claim_id(10), "1999999980")
     set_npi(store, F.claim_id(11), npi_paid)
 
 
@@ -429,7 +429,7 @@ def test_k16_a_second_visit_the_same_day_by_the_same_clinician_paid_on_another_c
 def test_k16_controls_another_clinician_or_a_procedure_that_day_keep_the_visit_denial(world):
     """Controls: the paid visit is another clinician's (each may bill a visit), or the denied claim carries a procedure
     that day (whether the visit was separate is the modifier's question): the denial is decided as before."""
-    for kw in ({"npi_paid": "1999999992"}, {"procedure": "11102"}):
+    for kw in ({"npi_paid": "1999999991"}, {"procedure": "11102"}):
         store, _lg = world
         store.conn.execute("DELETE FROM findings")
         for t in ("lines", "claims", "transactions", "adjustments", "remarks", "plb"):
@@ -453,9 +453,9 @@ def test_k15_a_wound_closed_again_inside_another_clinicians_global_period_is_not
         ln("13160", 703.95, 0, [("CO", "B7", 703.95)], svc="2026-03-09")]}])
     remit(store, trace="880000903", paid_on="2026-03-30", claims=[{"pcn": F.claim_id(14), "lines": [
         ln("13160", 703.95, 0, [("CO", "B7", 703.95)], svc="2026-03-13")]}])
-    set_npi(store, F.claim_id(12), "1999999984")
-    set_npi(store, F.claim_id(13), "1999999992")
-    set_npi(store, F.claim_id(14), "1999999992")
+    set_npi(store, F.claim_id(12), "1999999980")
+    set_npi(store, F.claim_id(13), "1999999991")
+    set_npi(store, F.claim_id(14), "1999999991")
     run(store, today="2026-04-15")
     inside = items(store, where=f"patient_control_number = '{F.claim_id(13)}'")
     assert inside and all((r["work_state"], r["state_rule"]) == ("done", "inside_global_period") for r in inside), brief(inside)
