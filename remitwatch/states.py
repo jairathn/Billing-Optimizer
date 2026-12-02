@@ -2158,6 +2158,19 @@ def _archive_hint(f: dict) -> dict | None:
 SETTLED_BY_ARCHIVE = ("paid_before", "other_payer_paid", "voided", "dropped_on_correction", "recoded")
 
 
+def settled_first(fx: dict, hint: dict | None) -> bool:
+    """Whether the item's money is settled by a rule _decide applies after guard JLM's (remitwatch.stakes.decide): EMA
+    shows the line settled with money on it (settled_in_ema: an insurer's payment, the patient's, or a CO denial the patient
+    paid, which is refunded or appealed), or the 835 archive's rules prove the denial settled (a proven 'done' reading,
+    _archive_done). Such an item is decided by the base's own order, never by JLM's rules (filed late, nothing at stake,
+    the global answered, a post-op resend, Ready for Posting): a settled line is never lost, accepted or waiting for a
+    posting, and the patient's money for a service the payer put on the practice is never left in the account (the JLM
+    checker, 2 Dec 2026). JLM's rules decide every other item exactly as before."""
+    if hint and hint.get("state_hint") == "done" and hint.get("strength") == "proven":
+        return True
+    return settled_in_ema(fx) is not None
+
+
 def _worked_here(fx: dict) -> bool:
     """A person worked the item in RemitWatch beyond its status: a note, an appeal date, a fax sent for it, a packet."""
     f = fx["item"]
@@ -4076,11 +4089,14 @@ def _decide(fx: dict, today: str) -> dict:
             return got
         # guard JLM (remitwatch.stakes.decide), in this order: the global service answered a part billed again; a post-op
         # visit's resend with 24 denied again; a timely-filing denial filed late; EMA's Ready for Posting; nothing at stake
-        # (what the store cannot show waits for _cant_check, after expiry)
-        from . import stakes
-        got = stakes.decide(fx, today, put, res, past_all)
-        if got:
-            return got
+        # (what the store cannot show waits for _cant_check, after expiry). Never where the money is settled: the base's
+        # settlement rules below decide those (settled_first), so a line EMA shows settled, a CO denial the patient paid
+        # or a denial the 835 archive proves settled is never called lost, accepted or waiting (JLM follow-up 1)
+        if not settled_first(fx, hint):
+            from . import stakes
+            got = stakes.decide(fx, today, put, res, past_all)
+            if got:
+                return got
     if reproc:
         res["appeal_block"] = "reprocessed"
     if proof and proof["rule"] == "moved_to_patient_open":
