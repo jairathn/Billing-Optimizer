@@ -722,14 +722,19 @@ CLAIM_FILE_MAX_UNITS = 20       # a count past this is a misread quantity (detec
 
 
 def claim_file_units(conn: sqlite3.Connection, bill: str | None, code: str | None, dos: str | None, part: str = "",
-                     cache: dict | None = None) -> float:
+                     cache: dict | None = None, lines: int = 2) -> float:
     """The units the bill's claim file (837) billed for a code, date and part ('26', 'TC' or '' for the whole service):
     the largest single send of the bill, never the sum of its sends (a resend repeats the visit). A payer may answer the
     lines of one bill on answers of their own (a claim split in two, one line denied as an exact duplicate of the other):
     the answers' own lines are then not all that was billed, and a payment of one lesion must not be read as paying a
     second lesion the payer denied (the auditor's money left on the table, guard-ML D1). 0 where the bill has no claim
     file, for a dose code (a drug, a skin substitute) and for a count past CLAIM_FILE_MAX_UNITS: what the payer's answers
-    show stands then. A $0.00 line bills nothing (T-N7). `cache`: {bill: {(code, date, part): units}} kept by the caller."""
+    show stands then. A $0.00 line bills nothing (T-N7). 0 too where no send billed the code that day on as many as
+    `lines` lines (2 by default): a second lesion is a line of its own, and the units of one line (11103 x 2, 17003 x 7)
+    are what any answer of that line answers, though a denial often leaves them unreported (SVC05 0 or empty): counting
+    them would part a line another payer paid in full from its denial (the D1 mend). `lines=1` reads the claim file
+    whatever its lines (what every unit billed comes to, for a payment test). `cache`: {bill: {(code, date, part):
+    (units, lines of the send with the most)}} kept by the caller."""
     if not (bill and code and dos) or DRUG_RE.match(code) or SKIN_SUBSTITUTE_RE.match(code):
         return 0
     got = cache.get(bill) if cache is not None else None
@@ -737,17 +742,20 @@ def claim_file_units(conn: sqlite3.Connection, bill: str | None, code: str | Non
         got = {}
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lines_837'").fetchone():
             per_send: Counter = Counter()
+            n_lines: Counter = Counter()
             for key, pcn, cpt, mods, units, day, chg in conn.execute(
                     """SELECT claim_837_key, patient_control_number, procedure_code, modifiers, units, service_date, charge_cents
                        FROM lines_837 WHERE patient_control_number >= ? AND patient_control_number < ?""", (bill, bill + "~")):
                 if bill_of(pcn) == bill and cpt and day and (chg or 0):
                     per_send[(key, cpt, str(day)[:10], component_of(mods))] += abs(units or 0) or 1
-            for (_key, cpt, day, p), u in per_send.items():
-                got[(cpt, day, p)] = max(got.get((cpt, day, p), 0), u)
+                    n_lines[(key, cpt, str(day)[:10], component_of(mods))] += 1
+            for (key, cpt, day, p), u in per_send.items():
+                was = got.get((cpt, day, p), (0, 0))
+                got[(cpt, day, p)] = (max(was[0], u), max(was[1], n_lines[(key, cpt, day, p)]))
         if cache is not None:
             cache[bill] = got
-    u = got.get((code, str(dos)[:10], part or ""), 0)
-    return u if u <= CLAIM_FILE_MAX_UNITS else 0
+    u, most = got.get((code, str(dos)[:10], part or ""), (0, 0))
+    return u if u <= CLAIM_FILE_MAX_UNITS and most >= lines else 0
 
 
 def _group_of(a: Ans, x: Ans, gm: tuple) -> tuple | None:
