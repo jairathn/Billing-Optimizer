@@ -23,7 +23,31 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Released 2026-12-02, second release: the trace, the A/R note reader and the last already-worked patterns (read this first)
+### Hotfix of 2 Dec, after the second release: the independent checks' mends and the owner's two decisions (read this first)
+
+On top of the second release (all four environments and the node checks pass; world3's gold check unchanged: Work now
+2,757 items, $298,955; 86 of the 723 wrong items still listed; no right item lost beyond the second release's 68):
+- Guard DE's mend: an EMA-only denial day never cuts a code the multiple-procedure rule never reduces; an unpriced line
+  keeps its place in the day's ranking (the day is not sized as if it were not there).
+- Guard ML's mend: the run's precision guard holds (no item already paid after its denial is listed); one claim-file line
+  of several units is not several lesions.
+- Guard JLM's mend: the enrollment relabel keeps whole-claim denials followed from run to run; can't check never turns an
+  expired item back into a listed one; a one-off underpayment a person worked is never folded into the owner's item.
+- The owner's decisions (2 Dec): no dollar floor (push 2 decision 9 stands): the default floor for nothing at stake is
+  none; only a line charged $0 that no rate prices, and 99024 (the post-op visit no payer pays), are accepted as nothing
+  at stake; the owner can still set a floor on the Write-off policy page. A second payer's limit not confirmed in its
+  manual is counted from the date of service (guard JLM's C22, kept as built: 20 items, $283 on world3, now expired).
+
+Next, in order (the usage window ran short; each resumes from its saved steps):
+1. Guard JLM's three remaining findings (workflow jlm-followups, run wf_d3906b5f-188, branch wip/jlm-follow): the
+   settlement rules must decide before the can't-check, filed-late and nothing-at-stake rules (a settled item can show on a
+   list today); a whole claim-level item closed when only one of its codes was paid as global; a downcode retired by the
+   wrong id.
+2. The charge chain design (workflow charge-chain-design, run wf_e3b36a0c-11f: the code map and the real-data map are done),
+   then its build.
+3. The insurer map units 2 to 9 (run wf_05c5a441-d42), then the catch-up review fixes (run wf_bbd6c6f2-36d).
+
+### Released 2026-12-02, second release: the trace, the A/R note reader and the last already-worked patterns
 
 The owner (2 Dec): the billers' list holds only what still needs work; worked once is never done; the 837 is part of the
 algorithm, not an afterthought; the biller tests the list on 2 Dec.
