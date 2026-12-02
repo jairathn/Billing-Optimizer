@@ -25,8 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from remitwatch import codes  # noqa: E402
 from remitwatch import detect  # noqa: E402
 from remitwatch.x12_837 import DDL as DDL_837  # noqa: E402
-from tests.test_plan_rates import DR, by_pcn, many, pcn, types, visit  # noqa: E402
-from tests.test_sizes_and_rates import DOC, World  # noqa: E402
+from tests.test_plan_rates import DR, by_pcn, claim, many, pcn, types, visit  # noqa: E402
+from tests.test_sizes_and_rates import DOC, World, sv  # noqa: E402
 
 DOC2 = "1555555554"         # another invented physician
 PA = "1777777771"           # an invented physician assistant, new: no Medicare lines
@@ -93,6 +93,40 @@ def test_the_windows_of_a_corrected_plan_are_its_payer_groups_where_the_bases_di
             codes.window_end("2026-06-01", codes.appeal_rule(base, bkind, cls)), case
 
 
+def test_a_plan_with_no_rate_of_its_own_is_sized_as_its_line_of_business(tmp_path, kind):
+    """A Medicare plan filed as PPO, denied, with no rate of its own for the code: sized at Medicare's fee, as a Medicare
+    Advantage plan is (main sized it at the typical commercial amount, $150.00)."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(many(100, 20, "99214", "223.65", "150.00"), "20260601", payer="ANTHEM", payer_id="ANTTEST")
+    w.remit([claim(900, sv("99214", "223.65", "0.00", None, "1", "CAS*CO*16*223.65~"), "223.65", "0.00", cfi="12",
+                   cls="PPO - TEST MEDICARE PLAN")], "20260601", payer="AETNA", payer_id="AETTEST")
+    w.run(today="2026-06-15")
+    item = w.one(f"patient_control_number='{pcn(900)}'")
+    assert item["expected_cents"] == 12780, (item["signal"], item["expected_cents"], item["ev"].get("basis"))
+    w.store.close()
+
+
+def test_a_routine_amount_of_a_corrected_plan_is_one_review_in_its_base_with_its_payer_groups_windows(tmp_path, kind):
+    """Anthem Medicare Advantage-like: six claims of a Medicare plan filed as Medicaid, each paid $100.00 against the plan's
+    usual $117.60: one routine-rate review in the plan's base (main read them as a Medicaid group's own $100.00 rate and
+    listed nothing). The item's payer group and kind are the ones the claims' payer name and filing indicator give, and
+    each claim's window is that group's (question 5)."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16")
+            + many(200, 6, "99214", "223.65", "100.00", cfi="MC", cls="TESTSTATE MEDICARE PLAN"), "20260601", payer="ANTHEM",
+            payer_id="ANTTEST")
+    w.run(today="2026-06-15")
+    item = w.one("signal='SECOND_RATE'")
+    assert item["ev"]["lines"] == 6 and item["shortfall_cents"] == 6 * 1760
+    assert (item["payer_group"], item["payer_kind"]) == ("Anthem / BCBS Medicaid", "medicaid")
+    mine = codes.window_end("2026-06-01", codes.appeal_rule("Anthem / BCBS Medicaid", "medicaid", "TESTSTATE MEDICARE PLAN"))
+    assert item["appeal_deadline"] == mine, (item["appeal_deadline"], mine)
+    assert not w.rows("signal='UNDERPAID_VS_OWN_RATE'")
+    w.store.close()
+
+
 def test_a_split_day_across_the_plans_two_filing_indicators_is_ranked_as_one_day(tmp_path, kind):
     """Humana Medicare Advantage-like: a Mohs on a claim filed 16 is halved; the patient's repair that day was filed as POS
     under the plan's Medicare Advantage contract class and paid in full. One family and line of business: the day is
@@ -136,3 +170,65 @@ def test_each_line_carries_its_product_and_rate_base(tmp_path, kind):
                    pcn(3): ("Humana", "commercial", None)}, got
     assert len(det.products) == 2
     w.store.close()
+
+
+# =============================================================================================== unit 3b: the clinician's type
+def _ma_world(w: World) -> None:
+    """Humana Medicare Advantage-like: the physician (typed by Medicare's payments) is paid 99214 $117.60; a new PA with no
+    Medicare lines is paid 12 visits at $99.96, 85 percent of it."""
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(300, 12, "99214", "223.65", "99.96", cfi="16", npi=PA, prov=PR),
+            "20260601", payer="HUMANA", payer_id="HUMTEST")
+
+
+def tiers(w: World) -> dict:
+    return {r["npi"]: (r["tier"], r["source"]) for r in w.store.query("SELECT npi, tier, source FROM provider_tiers")}
+
+
+def test_a_new_pa_with_no_medicare_lines_is_typed_by_its_medicare_advantage_payments(tmp_path, kind):
+    """The same vote as Medicare's, on the plan's own amounts: the PA's usual 99214 is 85 percent of the top clinician's in
+    the plan, so it is a PA. Its visits at that amount are the plan's PA rate: neither an underpayment nor a routine-rate
+    review (main held them to the physician fee)."""
+    w = World(tmp_path, kind)
+    _ma_world(w)
+    w.run(today="2026-06-15")
+    assert tiers(w)[PA] == ("nonphysician", "medicare_advantage") and tiers(w)[DOC] == ("physician", "medicare")
+    got = [(r["signal"], r["patient_control_number"]) for r in w.rows("signal IN ('UNDERPAID_VS_OWN_RATE','SECOND_RATE')")]
+    assert got == [], got
+    w.store.close()
+
+
+def test_the_clinicians_type_medicare_first_then_medicare_advantage_then_the_837_never_a_group(tmp_path, kind):
+    """A physician with Medicare lines at the full amount keeps Medicare's vote though the plan pays him 85 percent of the
+    top. A PA and a physician with neither kind of line are typed by the taxonomy their 837s state (READ_VERSION 5's
+    rendering_taxonomy). The group's NPI (no person's name on the remittance) stays unknown whatever its Medicare
+    Advantage amounts and its 837 say, and so does a PA the only clinician its plan paid. Two runs on the same store type
+    every clinician the same."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1), (DOC2, "127.80", "1*DOCTOR*TWO", 40))
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(200, 12, "99214", "223.65", "99.96", cfi="16", npi=DOC2,
+                                                                       prov="1*DOCTOR*TWO")
+            + many(300, 12, "99214", "223.65", "99.96", cfi="16", npi=GROUP, prov=GR), "20260601", payer="HUMANA", payer_id="HUMTEST")
+    # a PA the only clinician a plan paid: nobody to be measured against, no vote
+    w.remit(many(600, 12, "99214", "223.65", "99.96", cfi="16", npi="1777777773", prov="1*ASSISTANT*THREE"), "20260601",
+            payer="AETNA", payer_id="AETTEST")
+    w.remit(many(400, 6, "99214", "223.65", "140.00", npi=PA2, prov=PR2) + many(500, 6, "99214", "223.65", "140.00", npi="1555555556",
+                                                                          prov="1*DOCTOR*THREE"), "20260601")
+    c = w.store.conn
+    c.executescript(DDL_837)
+    if "rendering_taxonomy" not in {r[1] for r in c.execute("PRAGMA table_info(claims_837)")}:
+        c.execute("ALTER TABLE claims_837 ADD COLUMN rendering_taxonomy TEXT")
+    for k, (npi, tax) in enumerate([(PA2, "363A00000X"), (PA2, "363A00000X"), ("1555555556", "207N00000X"), (GROUP, "363L00000X"),
+                                    (DOC2, "363A00000X")]):
+        c.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, rendering_npi, rendering_taxonomy, frequency_code, "
+                  "bht_created, service_date) VALUES (?, ?, ?, ?, '1', '20260402', '2026-04-01')", (f"t837-{k}", pcn(400 + k), npi, tax))
+    c.commit()
+    w.run(today="2026-06-15")
+    first = tiers(w)
+    assert first == {DOC: ("physician", "medicare"), DOC2: ("physician", "medicare"), PA2: ("nonphysician", "837"),
+                     "1555555556": ("physician", "837")}, first
+    assert [r["tier"] for r in w.store.query("SELECT tier FROM providers WHERE npi=?", (GROUP,))] == ["unknown"]
+    w.run(today="2026-06-15")
+    assert tiers(w) == first
+    w.store.close()
+

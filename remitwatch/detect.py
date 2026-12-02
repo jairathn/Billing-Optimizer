@@ -417,7 +417,7 @@ CREATE TABLE IF NOT EXISTS progress_snapshots (
     run_id TEXT, at TEXT, category TEXT, status TEXT, n INTEGER, cents INTEGER, PRIMARY KEY (run_id, category, status)
 );
 CREATE TABLE IF NOT EXISTS fee_table (year TEXT, code TEXT, charge_cents INTEGER, share REAL, PRIMARY KEY (year, code, charge_cents));
-CREATE TABLE IF NOT EXISTS provider_tiers (npi TEXT PRIMARY KEY, name TEXT, tier TEXT, ratio REAL, n INTEGER);
+CREATE TABLE IF NOT EXISTS provider_tiers (npi TEXT PRIMARY KEY, name TEXT, tier TEXT, ratio REAL, n INTEGER, source TEXT);
 CREATE TABLE IF NOT EXISTS providers (npi TEXT PRIMARY KEY, name TEXT, tier TEXT, lines INTEGER, location TEXT);
 CREATE TABLE IF NOT EXISTS detection_runs (run_id TEXT PRIMARY KEY, started_at TEXT, finished_at TEXT, version TEXT, lines INTEGER, findings INTEGER, summary TEXT);
 CREATE TABLE IF NOT EXISTS swing_moves (
@@ -631,6 +631,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     for col, decl in EXTRA_FINDING_COLS.items():
         if col not in have:
             conn.execute(f"ALTER TABLE findings ADD COLUMN {col} {decl}")
+    if "source" not in {r[1] for r in conn.execute("PRAGMA table_info(provider_tiers)")}:
+        conn.execute("ALTER TABLE provider_tiers ADD COLUMN source TEXT")      # which payments or file typed the clinician
     if "auto_note" not in have:     # older stores kept the automatic note in the notes column
         conn.execute(f"UPDATE findings SET auto_note = notes, notes = NULL WHERE notes LIKE '{AUTO_NOTE_PREFIX}%'")
     conn.executescript("""CREATE INDEX IF NOT EXISTS ix_f_month ON findings(month);
@@ -1321,8 +1323,10 @@ class Detector:
     def load(self) -> None:
         c = self.conn
         c.row_factory = sqlite3.Row
-        # the member ids on file and their cores (_member_forms) are read again for the data this load reads
+        # the member ids on file and their cores (_member_forms) are read again for the data this load reads, and so are the
+        # clinicians the remittances name as persons (_person_npis)
         self._mforms_built = False
+        self.__dict__.pop("_persons", None)
         # only the columns the rules read, and repeated strings shared: this list is the bulk of the memory a run needs
         cur = c.execute("""
             SELECT l.line_key, l.claim_key, l.transaction_key, l.procedure_code, l.modifiers, l.charge_cents, l.paid_cents, l.paid_units,
@@ -1706,15 +1710,41 @@ class Detector:
         return loc_state.get(self.claim_location.get(l.get("patient_control_number") or "") or "") if loc_state else None
 
     # ------------------------------------------------------------------ baselines
-    def build_baselines(self) -> None:
+    def _person_npis(self) -> set[str]:
+        """The NPIs the remittances give a person's first name for: a clinician. A group's NPI (NM1*82*2) stands for every
+        clinician of the practice, whose types differ."""
+        got = self.__dict__.get("_persons")
+        if got is None:
+            got = self._persons = {r[0] for r in self.conn.execute(
+                """SELECT DISTINCT rendering_provider_npi FROM claims WHERE rendering_provider_npi IS NOT NULL
+                   AND COALESCE(rendering_provider_first, '') <> ''""")}
+        return got
+
+    def _type_clinicians(self) -> list[tuple]:
+        """Each clinician's type, physician or a PA or NP ('nonphysician'), by the first source that tells (the insurer map,
+        4.4), and the provider_tiers rows (npi, name, tier, ratio, votes, source):
+        1. Medicare's payments ('medicare'): the clinician's usual 99213, 99214 and 99203 amounts against the top clinician's
+           for the year and code; a middle ratio under 0.92 is a PA or NP (Medicare pays them 85 percent).
+        2. For a clinician Medicare's payments do not type, the same vote on Medicare Advantage lines ('medicare_advantage'),
+           each plan's amounts against the top clinician's in the same plan (a plan pays a PA 85 percent of its own physician
+           fee as Medicare does, and plans pay different shares of Medicare). A plan, year and code no other clinician was
+           paid in casts no vote: there is nobody to be measured against.
+        3. Else the 837's rendering taxonomy ('837', 2310B PRV*PE, kept since the 837's READ_VERSION 5): 363A a PA, 363L an
+           NP, a code starting 20 a physician; the one most of the clinician's 837 claims state.
+        Steps 2 and 3 type only a person's NPI (_person_npis): a group's stands for clinicians of both types. EMA's roster is
+        never read: it is built after detection, and two runs on the same data would then differ."""
         by_npi: dict[tuple, Counter] = defaultdict(Counter)
+        ma: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))
         names: dict[str, str] = {}
         for l in self.lines:
-            if l["payer_kind"] == "medicare" and l["procedure_code"] in ("99213", "99214", "99203") and l.get("claim_status_code") in ("1", "19") \
+            if l["procedure_code"] in ("99213", "99214", "99203") and l.get("claim_status_code") in ("1", "19") \
                     and (l.get("paid_cents") or 0) > 0 and l.get("allowed_cents") and not l.get("original_procedure_code") and l.get("rendering_provider_npi") \
                     and not l["pricing_mod"]:
-                by_npi[(l["rendering_provider_npi"], l["year"], l["procedure_code"])][l["allowed_cents"]] += 1
-                names[l["rendering_provider_npi"]] = l.get("rp_name") or ""
+                if l["payer_kind"] == "medicare":
+                    by_npi[(l["rendering_provider_npi"], l["year"], l["procedure_code"])][l["allowed_cents"]] += 1
+                    names[l["rendering_provider_npi"]] = l.get("rp_name") or ""
+                elif self.products[l.iprod].rate_kind == "medicare_advantage":
+                    ma[(l.rate_base, l["year"], l["procedure_code"])][l["rendering_provider_npi"]][l["allowed_cents"]] += 1
         top_by_year_code: dict[tuple, int] = {}
         for (npi, year, code), cnt in by_npi.items():
             mode = usual_amount(cnt)[0]
@@ -1731,7 +1761,39 @@ class Detector:
             r = sorted(ratios)[len(ratios) // 2]
             tier = "nonphysician" if r < 0.92 else "physician"
             self.provider_tier[npi] = tier
-            tier_rows.append((npi, names.get(npi, ""), tier, round(r, 3), len(ratios)))
+            tier_rows.append((npi, names.get(npi, ""), tier, round(r, 3), len(ratios), "medicare"))
+        person = self._person_npis()
+        ma_votes: dict[str, list[float]] = defaultdict(list)
+        for _cell, per_npi in ma.items():
+            if len(per_npi) < 2:
+                continue
+            modes = {npi: usual_amount(cnt)[0] for npi, cnt in per_npi.items()}
+            top = max(modes.values())
+            for npi, mode in modes.items():
+                if top and npi not in self.provider_tier and npi in person:
+                    ma_votes[npi].append(mode / top)
+        del ma
+        for npi, ratios in ma_votes.items():
+            r = sorted(ratios)[len(ratios) // 2]
+            self.provider_tier[npi] = tier = "nonphysician" if r < 0.92 else "physician"
+            tier_rows.append((npi, "", tier, round(r, 3), len(ratios), "medicare_advantage"))
+        if "rendering_taxonomy" in {r[1] for r in self.conn.execute("PRAGMA table_info(claims_837)")}:
+            tax: dict[str, Counter] = defaultdict(Counter)
+            for npi, code, n in self.conn.execute(
+                    """SELECT rendering_npi, UPPER(TRIM(rendering_taxonomy)), COUNT(*) FROM claims_837 WHERE rendering_npi IS NOT NULL
+                       AND COALESCE(TRIM(rendering_taxonomy), '') <> '' GROUP BY 1, 2"""):
+                if npi not in self.provider_tier and npi in person:
+                    tax[npi][code] += n
+            for npi, cnt in tax.items():
+                code, n = top_of(cnt)
+                tier = "nonphysician" if code.startswith(("363A", "363L")) else "physician" if code.startswith("20") else None
+                if tier:
+                    self.provider_tier[npi] = tier
+                    tier_rows.append((npi, "", tier, None, n, "837"))
+        return tier_rows
+
+    def build_baselines(self) -> None:
+        tier_rows = self._type_clinicians()
         name_votes: dict[str, Counter] = defaultdict(Counter)
         line_counts: Counter = Counter()
         for l in self.lines:
@@ -1748,7 +1810,8 @@ class Detector:
                               [(npi, self.provider_name.get(npi, ""), self.provider_tier.get(npi, "unknown"), n, self.npi_location.get(npi))
                                for npi, n in line_counts.items()])
         self.conn.execute("DELETE FROM provider_tiers")
-        self.conn.executemany("INSERT INTO provider_tiers (npi, name, tier, ratio, n) VALUES (?,?,?,?,?)", tier_rows)
+        self.conn.executemany("INSERT INTO provider_tiers (npi, name, tier, ratio, n, source) VALUES (?,?,?,?,?,?)",
+                              [(npi, nm or self.provider_name.get(npi, ""), tier, r, n, src) for npi, nm, tier, r, n, src in tier_rows])
 
         self.fees = FeeTable()
         for l in self.lines:
@@ -2146,9 +2209,8 @@ class Detector:
         self.kind_of_group: dict[str, str] = {}
         # a clinician's own rate is read only for an NPI the remittances give a person's first name for: a group's NPI
         # (NM1*82*2) stands for every clinician of the practice, whose types differ
-        person = {r[0] for r in self.conn.execute("""SELECT DISTINCT rendering_provider_npi FROM claims WHERE rendering_provider_npi IS NOT NULL
-                                                     AND COALESCE(rendering_provider_first, '') <> ''""")}
-        to_charge: dict[tuple, list] = defaultdict(lambda: [0, 0, 0])     # (payer group, year) -> [allowed, charge, lines]
+        person = self._person_npis()
+        to_charge: dict[tuple, list] = defaultdict(lambda: [0, 0, 0])     # (rate base, year) -> [allowed, charge, lines]
         to_schedule: dict[tuple, list] = defaultdict(list)                 # (payer group, year) -> allowed over the fee schedule's
         obs_md: dict[tuple, Counter] = defaultdict(Counter)                # the physicians' lines
         from .mpfs import medicare_amount
