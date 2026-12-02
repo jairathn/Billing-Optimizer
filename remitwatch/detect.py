@@ -7581,6 +7581,9 @@ class Detector:
                 # pass's own claims are (_note_waiting; blindness is loud). The claim is this pass's all the same: its EMA claim
                 # is looked up (run_ema_report_claims) so that the report checks leave it to this pass (one claim, one item)
                 self._note_waiting(pcn, grp, sent, due, sum(x[2] or 0 for x in items))
+                # guard JLM (C15): waiting only for a payer's paper checks: its item, listed before, leaves by that rule
+                stakes.paper_wait(self, pcn, grp, sent, days[0] if days else None, due, through or newest,
+                                  sum(x[2] or 0 for x in items))
                 self._waiting_claim({"pcn": pcn, "k": k, "b": b, "items": items, "sent": sent, "grp": grp, "kind": kind,
                                      "ema_payer": ema_payer, "s837": r8, "token_lines": [(x[0], x[1], x[2]) for x in tokens],
                                      "first_sent": ((r8 or [None, None])[1] or str(k.get("sent") or "")[:10]
@@ -8496,6 +8499,8 @@ class Detector:
                 # after a coordination denial applied the primary's): on no list until then, so shown waiting with its due day.
                 # Its EMA claim is looked up all the same (run_ema_report_claims): the report checks leave it to this pass
                 self._note_waiting(pcn, grp, sent, due, sum(x[2] or 0 for x in items))
+                # guard JLM (C15): waiting only for a payer's paper checks: its item, listed before, leaves by that rule
+                stakes.paper_wait(self, pcn, grp, sent, days[0], due, through or newest, sum(x[2] or 0 for x in items))
                 self._waiting_claim({"pcn": pcn, "k": {"payer_ids": Counter({r[4]: 1}) if r[4] else Counter(), "member": r[8]},
                                      "b": b, "items": items, "sent": sent, "grp": grp, "kind": kind, "ema_payer": r[5] or grp,
                                      "s837": r, "match_group": self._ema_group(r[5]), "first_sent": r[1] or sent})

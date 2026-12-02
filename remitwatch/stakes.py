@@ -676,8 +676,34 @@ def answer_wait(det: Any, group: str | None, base: int) -> int:
     payments reach EMA with no 835 (on NO835_MIN_LINES lines or more, and NO835_SHARE of the lines it paid), the time those
     take to be posted (95th percentile, from the date of service), whichever is longer: a claim paid by paper check is
     never chased before its check comes."""
+    det.__dict__.setdefault("_jlm_base_wait", {})[group or ""] = base       # the 835 wait, for paper_wait's route out
     lag = _no835_lags(det).get(group or "")
     return max(base, lag) if lag else base
+
+
+PAPER_WAIT = "no_answer_waits_for_paper_checks"
+
+
+def paper_wait(det: Any, pcn: str, group: str | None, sent: str | None, first_day: str | None, due: str | None,
+               through: str | None, billed: Any) -> None:
+    """C15: a claim the never-answered passes put on the waiting view only because its payer's checks with no 835 take
+    longer than its 835s (answer_wait) would have been listed under the 835 wait: its item, if it was listed, leaves by
+    this named rule with its dollars counted (Detector.retired, meta ema:wiring), never kept as vanished; the waiting view
+    shows the claim with its due day, and it is listed again under the same id once that day passes unanswered. Called
+    from both passes' waiting branches; a claim not due under either wait is not touched."""
+    from .detect import NO_ANSWER_DAYS, OPEN_837_ID, _add_days, _fid
+    base = (det.__dict__.get("_jlm_base_wait") or {}).get(group or "")
+    if base is None or not sent or not due or not through:
+        return
+    due0 = _add_days(sent, NO_ANSWER_DAYS)
+    usual0 = _add_days(first_day, base) if first_day else None
+    if usual0 and (not due0 or usual0 > due0):
+        due0 = usual0
+    if not due0 or not (due0 <= through < due):
+        return
+    # one claim, one item, whichever pass listed it before (the exports' pass or the 837s')
+    det._retire(_fid("EMA_OPEN_CLAIM", pcn), PAPER_WAIT)
+    retire(det, _fid(OPEN_837_ID, pcn), PAPER_WAIT, billed)
 
 
 def _no835_lags(det: Any) -> dict[str, int]:

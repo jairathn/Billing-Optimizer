@@ -868,3 +868,40 @@ def test_c15_a_payer_paid_by_checks_with_no_835_is_waited_for_as_long_as_they_ta
     assert stakes.answer_wait(det, "Cigna", 35) == 60
     assert stakes.answer_wait(det, "Aetna", 35) == 35 and stakes.answer_wait(det, None, 35) == 35
     s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_c15_a_claim_waiting_only_for_paper_checks_leaves_by_that_rule_never_vanishes(tmp_path, kind):
+    """A payer whose checks reach EMA with no 835 78 days after the service (its 835s take 45): a claim sent 40 days ago,
+    due under the 835 wait but not under the checks', goes to the waiting view; the item it had leaves by the named rule
+    (no_answer_waits_for_paper_checks, its dollars counted), whichever pass listed it, and the self-check reads that as
+    its route out, never as an item that vanished. A claim not due under either wait, a payer with no such lag, and a
+    claim past both waits are left alone. Leap day and year end: the days are counted on the calendar."""
+    from remitwatch import selfcheck
+    s = _store(tmp_path, kind)
+    det = Detector(s, run_id="w")
+    assert stakes.answer_wait(det, "Paper Payer", 45) == 45                   # no lag on file: the 835 wait, recorded
+    det.__dict__["_jlm_no835"]["Paper Payer"] = 78
+    det.__dict__.pop("_jlm_base_wait")
+    assert stakes.answer_wait(det, "Paper Payer", 45) == 78
+    pcn = "CB0000P01C017"
+    # sent Jan 5, 2028, service Jan 3: due Feb 17 under the 835 wait, Mar 21 under the checks'; answers known through Mar 1
+    stakes.paper_wait(det, pcn, "Paper Payer", "2028-01-05", "2028-01-03", "2028-03-21", "2028-03-01", 22365)
+    assert det.retired.get(_fid(detect.OPEN_837_ID, pcn)) == stakes.PAPER_WAIT
+    assert det.retired.get(_fid("EMA_OPEN_CLAIM", pcn)) == stakes.PAPER_WAIT
+    assert det.ema_counts[stakes.PAPER_WAIT] == 1 and det.ema_counts[stakes.PAPER_WAIT + "_cents"] == 22365
+    row = {"finding_id": _fid(detect.OPEN_837_ID, pcn), "signal": "NO_ANSWER", "category": "denial", "status": "open",
+           "work_state": "work_now", "stale": 0, "shortfall_cents": 22365, "patient_control_number": pcn,
+           "service_date": "2028-01-03", "line_key": None, "claim_key": None, "evidence": "{}"}
+    got = selfcheck.check_vanished(s.conn, {row["finding_id"]: row}, {}, retired=det.retired)
+    assert got["status"] == "ok" and got["n"] == 0 and got["info"]["routes"].get("retired:" + stakes.PAPER_WAIT) == 1, got
+    for args in (("CB0000P02C017", "Paper Payer", "2028-02-20", "2028-02-18", "2028-05-06", "2028-03-01"),   # due under neither
+                 ("CB0000P03C017", "Other Payer", "2028-01-05", "2028-01-03", "2028-03-21", "2028-03-01"),   # no lag recorded
+                 ("CB0000P04C017", "Paper Payer", "2027-12-31", "2027-12-28", "2028-03-15", "2028-03-20"),   # past both
+                 ("CB0000P05C017", "Paper Payer", "2028-02-29", "2028-02-27", "2028-05-15", "2028-04-10")):   # leap day: due Apr 12
+        stakes.paper_wait(det, *args, 10000)
+    assert sorted(k for k, v in det.retired.items() if v == stakes.PAPER_WAIT) == sorted(
+        [_fid(detect.OPEN_837_ID, pcn), _fid("EMA_OPEN_CLAIM", pcn)])
+    stakes.paper_wait(det, "CB0000P05C017", "Paper Payer", "2028-02-29", "2028-02-27", "2028-05-15", "2028-04-12", 10000)
+    assert det.retired.get(_fid(detect.OPEN_837_ID, "CB0000P05C017")) == stakes.PAPER_WAIT
+    s.close()
