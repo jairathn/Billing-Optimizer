@@ -76,7 +76,7 @@ const SKIN_TIP = "Not pursued: the owner's decision for skin substitutes (28 Nov
 const LATE_VERB = {reopening: 'Reopen by', corrected: 'Correct by', appeal: 'Dispute by', first_filing: 'File by'};
 // (the owner's skin substitute policy keeps its items apart: in their own list, never in "Accepted" or "Any state", api._skin_aside)
 const WL_STATES = [['todo','Work now and follow-ups due'],['work_now','Work now'],['followup_due','Follow-ups due'],['waiting','Waiting'],['done','Done'],
-  ['accepted','Accepted'],['expired','Expired'],['cant_check','Can\'t be checked'],['skin_policy','Skin substitutes, not pursued'],['','Any state but skin substitutes']];
+  ['accepted','Accepted'],['expired','Expired'],['cant_check','Can\'t be checked'],['skin_policy','Skin substitutes, not pursued'],['traced','Waiting: something happened on the claim'],['','Any state but skin substitutes']];
 // with nothing set aside by the owner's skin substitute policy (off unless the owner turns it on, the owner's decision of 29 Nov
 // 2026), the menu offers no list of it and "Any state" is every state (skin substitute items are ordinary work, labeled)
 // the owner's own list (OWNER_FILT: Work now and Waiting together) is offered as itself, so the menu never shows another state
@@ -288,9 +288,14 @@ async function deskTab(v, key){
   const startLbl = closed || !res.items.length ? '' : 'Start';
   // the visit notes' batch, where the list is the appeals with a visit note: a button in the toolbar, its progress under it
   const emaOn = (f.kind || (single && kinds[0] ? kinds[0].key : '')) === 'note' && state.meta && (state.meta.modmed || state.meta.uploads) && !closed;
+  // Work now's count line: how many items wait because something happened on their claims since they were listed
+  // (remitwatch.hindsight). Never dropped in secret: each is on the Waiting list with its dollars and the day it comes back
+  const tr = t('traced'), trOn = f.state === 'traced';
+  const tracedLine = tr.n || trOn ? `<div class="small muted wk-traced">${num(tr.n)} waiting because something happened on ${tr.n === 1 ? 'its claim' : 'their claims'} since ${tr.n === 1 ? 'it was' : 'they were'} listed${tr.n ? ` (${short$(tr.cents)})` : ''}: each says what was found and comes back on its day unless something settles it. <a href="#" class="see-state ${trOn?'on':''}" data-state="traced">See them</a></div>` : '';
   const emaBtn = emaOn ? `<button class="ghost" id="emaBatch" title="${esc(state.meta.modmed ? "Reads each item's visit note from EMA and reviews it into a packet, about a minute each." : 'Reviews each visit note uploaded from EMA into a packet, about a minute each (Upload from EMA in the sidebar).')}">${state.meta.modmed ? 'Packets from EMA (next 10)' : 'Packets from uploaded notes (next 10)'}</button>` : '';
   v.innerHTML = `${dataLine(b)}
     <div class="wk-head"><h1 class="page-title wk-title">${esc(D.title)}</h1><div class="segs wk-segs" role="group" aria-label="Which items">${segs}</div>${ownerSeg}${skinSeg}${emaBtn}</div>
+    ${tracedLine}
     ${skOn ? `<div class="note">The owner decided on Nov 28, 2026 not to pursue skin substitutes (HCPCS Q4100 to Q4999 and A2000 to A2999, and their application codes 15271 to 15278 on the same bill and day). These items are off Work now and Today's plan and count as let go by the owner's policy; credits, refunds and items a person decided are not among them. Only the owner can turn this off, on the Write-off policy page.</div>` : ''}
     ${f.deadline === 'followup' && (b.follow_ups||{}).note ? `<div class="note sev-medium">${esc(b.follow_ups.note)}</div>` : ''}
     <div class="list-head wk-bar" id="listHead" tabindex="-1">${tile && !ownOn ? '' : `<span class="lh-count"><b>${pl(counted.n, 'item')}</b> · <b>${money(counted.cents)}</b></span>`}

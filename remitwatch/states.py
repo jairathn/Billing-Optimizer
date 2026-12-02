@@ -3482,6 +3482,11 @@ def decide(fx: dict, today: str, conn: sqlite3.Connection | None = None) -> dict
     appeal, the appeal_block that keeps it out of a bulk appeal."""
     res = _decide(fx, today)
     _skin_policy(fx, res)
+    if (fx["item"].get("status") or "open") in ("open", "in_progress", "appealed"):
+        # what the trace checked and found on an open item, whatever rule decided it (remitwatch.hindsight.summary): the
+        # run keeps it on the item and the drawer shows it, so a person can hand-check it
+        from . import hindsight
+        res["trace"] = hindsight.summary(fx)
     if res.get("work_state") == "work_now":
         route = route_of(fx, res, conn)
         res["route"] = route
@@ -4222,6 +4227,9 @@ def _decide(fx: dict, today: str) -> dict:
     cc = _cant_check(fx, today)
     if cc:
         return put("cant_check", cc[0], cc[1])
+    touched = _touched(fx, res, today, put)
+    if touched is not None:
+        return touched
     late = res.get("late_window")
     if late:
         return put("work_now", "open_late", f"Past its deadline of {day(own_last)}, but {late['what']} is open until {day(late['date'])} "
@@ -4261,6 +4269,15 @@ def _reported(res: dict, fx: dict, rep: dict, today: str, put, past_all: bool, e
         return expired(m.waiting_basis(base, follow, True).rsplit(": follow up", 1)[0], [row])
     res["appeal_block"] = "call"
     return put("work_now", m.RULE_DUE, m.waiting_basis(base, follow, True), [row], follow=follow)
+
+
+def _touched(fx: dict, res: dict, today: str, put) -> dict | None:
+    """The net under every named rule above, as the last fallback (remitwatch.hindsight.decide): an item that would be
+    untouched Work now ('open' or 'open_late') but shows activity of a handled-evidence kind since its listing evidence
+    closes as settled with EMA's proof, is Work now at once with a payer's answer dated on or after that activity (worked
+    once is never done), or else waits for that answer and comes back on its day. None leaves it to the fallbacks below."""
+    from . import hindsight
+    return hindsight.decide(fx, res, today, put)
 
 
 def _work_seen(f: dict, ev: list, manual: list) -> tuple[list, list]:
@@ -4909,6 +4926,15 @@ def _open_basis(fx: dict, late: bool = False) -> str:
             "SECONDARY_NOT_BILLED": f"Nothing from {second} on file: bill it for the share the first payer left"}.get(f.get("signal") or "",
                                                                                                                  "Not paid and nobody has worked it")
     tail_ = f"; {words[oc]}" if oc in words else ""
+    rest = _ev(f).get("rest_denied")
+    if isinstance(rest, dict) and int(rest.get("cents") or 0) > 0:
+        # paid in part after the denial, and the rest denied again (detect.rest_denied): the rest is the work, and its next
+        # step is the one its reason calls for (a corrected claim for missing information or coding, else an appeal)
+        why = ", ".join(rest.get("reasons") or [])
+        step = {"correct_and_resubmit": "correct the claim and send it again for the rest",
+                "appeal": "appeal the rest"}.get(str(f.get("actionable") or ""), "check why, and appeal the rest if it is owed")
+        head = (f"Paid {usd(rest.get('paid'))} on {day(rest.get('date'))}, and {usd(rest.get('denied') or rest['cents'])} of it "
+                f"denied again" + (f" ({why})" if why else "") + f": {step}")
     part = fx.get("paid_first_partial")
     if part:
         # the first payer paid part of what Medicaid allows (paid_first_elsewhere): the rest is still Medicaid's to pay

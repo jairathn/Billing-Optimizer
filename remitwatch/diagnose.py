@@ -18,6 +18,8 @@ What is in it (BUNDLE_PARTS):
   decisions.json       the automatic changes to items in the window, counted by kind and rule
   examples/<check>.json  for each failing check: up to 20 example finding ids with their decision logs
   store.json           the store's tables (columns, indexes, row counts) and meta keys (values only where safe)
+  misses.json          the items listed but already handled in the last 30 days (remitwatch.hindsight): finding ids,
+                       the evidence kind that showed it, signals, payer groups, codes, counts and dollars
   settings.json        the names of the settings in force (never their values)
 Every part is built from scrubbed data (runlog.Scrubber), dates of single items are cut to their month, and the
 finished bundle is scanned again before it is written. Records are never cut short on the way: a run's events and
@@ -45,7 +47,7 @@ MAX_RUNS = 60
 EXAMPLES_PER_CHECK = 20
 ERRORS_KEPT = 2000              # errors in errors.json; past it each run's first error and the newest ones stay
 BUNDLE_PARTS = ("README.md", "REPRODUCE.md", "bundle.json", "runs/", "events/", "errors.json", "invariants.json", "repairs.json",
-                "decisions.json", "examples/", "store.json", "settings.json")
+                "decisions.json", "examples/", "store.json", "misses.json", "settings.json")
 # meta keys whose values go into the bundle (scrubbed): figures and states, never a key, a cursor or a patient's data
 SAFE_META = {"schema_version", "derived_schema", "cloud:data_rev", "cloud:detect_seconds", "cloud:detect_pending", "pipeline:last_cycle",
              "pipeline:last_report", "sync:last_run", "ema:wiring", "ema:map_coverage", "ema:map_dirty", "ema:keep_dirty", "ema:keep_rule",
@@ -59,6 +61,16 @@ PARTS: dict[str, Callable[[sqlite3.Connection], Any]] = {}
 def register_part(name: str, fn: Callable[[sqlite3.Connection], Any]) -> None:
     """Add a part to every bundle (selfcheck and archive use this). Its result is scrubbed like the rest."""
     PARTS[name] = fn
+
+
+def _misses(conn: sqlite3.Connection) -> Any:
+    """The items listed but already handled, recorded in the last 30 days (remitwatch.hindsight.bundle_part): finding ids,
+    kinds, codes, payer groups, counts and dollars, so a rule's misses can be traced to the rule."""
+    from . import hindsight
+    return hindsight.bundle_part(conn)
+
+
+register_part("misses", _misses)
 
 
 # ------------------------------------------------------------------------------------------------------- collecting

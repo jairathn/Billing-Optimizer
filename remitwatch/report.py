@@ -149,6 +149,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines += skin_section(store, today)
     lines += owner_rule_section(store, today)
     lines += ema_section(store)
+    lines += misses_section(store, today)
     info = q("SELECT title FROM findings WHERE category='info' AND COALESCE(stale,0)=0 ORDER BY signal, year")
     if info:
         lines.append("## Context")
@@ -275,6 +276,17 @@ def owner_rule_section(store: Store, today: str) -> list[str]:
         out += [f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} |" for r in fig["by_payer"][:10]]
     out.append("")
     return out
+
+
+def misses_section(store: Store, today: str) -> list[str]:
+    """The week's items listed but already handled (remitwatch.hindsight's miss record), by the evidence that showed it
+    and by pattern, in counts and dollars (the weekly self-audit keeps the same figures): for people to fix the rules."""
+    from . import hindsight, runlog
+    try:
+        return hindsight.week_lines(hindsight.week_summary(store.conn, today))
+    except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
+        runlog.caught(exc, "report.misses_section")
+        return []
 
 
 def _meta(store: Store, key: str):

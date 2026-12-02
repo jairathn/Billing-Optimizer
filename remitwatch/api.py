@@ -920,7 +920,7 @@ def _columns() -> set[str]:
 # follow-up day has come: the state is worked out at each run, the day can pass between two runs) and 'todo' (work now
 # and the follow-ups due: what the Worklist and the category pages open with). Several may be given, comma separated.
 STATES = ("work_now", "waiting", "done", "accepted", "expired", "cant_check")
-STATE_FILTERS = STATES + ("followup_due", "todo", "skin_policy", "staff_writeoff")
+STATE_FILTERS = STATES + ("followup_due", "todo", "skin_policy", "staff_writeoff", "traced")
 STATE_WORDS = {"work_now": "Work now", "waiting": "Waiting", "done": "Done", "accepted": "Accepted", "expired": "Expired",
                "cant_check": "Can't be checked", "followup_due": "Follow-up due", "todo": "Work now and follow-ups due"}
 # an item the run has not given a state yet (a store saved before states, or a run whose states step failed) is read the
@@ -1054,6 +1054,12 @@ def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, lis
             # the owner's list of what a person settled by a write-off in EMA (remitwatch.settled.STAFF_RULES)
             from .settled import STAFF_RULES
             parts.append(f"COALESCE(state_rule, '') IN ({', '.join(repr(r) for r in STAFF_RULES)})")
+        elif x == "traced" and "state_rule" in cols:
+            # the items waiting because something happened on their claims since they were listed (remitwatch.hindsight):
+            # on the Waiting list with their dollars and the day they come back; Work now's count line names how many
+            from .hindsight import RULE as TRACED_RULE
+            parts.append(f"({ws} = 'waiting' AND state_rule = ?)")
+            params.append(TRACED_RULE)
         else:
             parts.append("0")
     return "(" + " OR ".join(parts) + ")", params
@@ -3542,6 +3548,7 @@ STATE_TILES = (
     ("followup_due", "followup_due", None),     # waiting, and its follow-up day has come
     ("done", "done", None), ("accepted", "accepted", None), ("st_expired", "expired", None), ("cant_check", "cant_check", None),
     ("skin_policy", "skin_policy", None),       # the items the owner's skin substitute policy holds: a flag of their own
+    ("traced", "traced", None),                 # of the waiting, those held because something happened on their claims
 )
 
 

@@ -848,6 +848,12 @@ function xpRouteBind(f, x, r, d, h){
     finally { sent.disabled = false; }
   };
 }
+// what the trace checked and found since the evidence the item rests on (remitwatch.hindsight.summary): one short block,
+// by source with dates, so a person can hand-check the item ("835s from every payer: none since ...")
+function xpTraceHtml(tr){
+  if(!tr || !tr.text) return '';
+  return `<div class="small note" id="xpTrace"><b>The trace.</b> ${esc(tr.text)}</div>`;
+}
 // the evidence: every event on the line in date order, each with its source, the rows the verdict rests on marked, and the
 // balance line (it reconciles to the cent, or says by how much it does not and why)
 function xpStoryHtml(sto, decisive){
