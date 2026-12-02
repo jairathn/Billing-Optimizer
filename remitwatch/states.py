@@ -3092,7 +3092,8 @@ def _credit_left(fx: dict, credit: int) -> tuple[int, dict]:
 def _takeback_words(tb: dict) -> str:
     r = max(tb["rows"], key=lambda x: x["date"] or "") if tb["rows"] else {}
     who = _grp_kind(r.get("payer"))[0] if r.get("payer") else "the payer"
-    return (f"{who}'s takeback of {usd(tb['cents'])}" + (f" (835 of {day(r.get('date'))}" + (f", check ending {r['check_tail']}" if r.get("check_tail") else "")
+    who += "'" if who.endswith("s") else "'s"      # Medicare Supplement carriers' takeback, never carriers's
+    return (f"{who} takeback of {usd(tb['cents'])}" + (f" (835 of {day(r.get('date'))}" + (f", check ending {r['check_tail']}" if r.get("check_tail") else "")
                                                          + ")" if r.get("date") else ""))
 
 

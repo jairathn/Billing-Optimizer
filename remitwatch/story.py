@@ -2648,9 +2648,17 @@ def _post_step(f: dict, fx: dict, st: dict):
         credit = -min(0, S._ema_line_totals(fx)["balance"]) or int(S._ev(f).get("credit_cents") or 0)
         action = (f"Post {S._takeback_words(tb)} in EMA on this claim: EMA shows a credit of {usd(credit)} only because it was never posted. "
                   "Nothing is owed back: do not refund it.")
-        steps = ["Post the reversal as the 835 shows it: the payer's negative payment and the reversed adjustments, under that check.",
-                 "Then post the payer's new answer on the same check if it has one, so the line shows what the payer finally paid.",
-                 "Check the line afterwards: EMA's balance should match the 835 (the story's balance line)."]
+        rows = tb.get("rows") or []
+        # sweep fix 3 (A): a recoupment the 835 carries only as a provider-level adjustment naming the claim (no reversal of
+        # the claim on any 835) is posted as a negative payment under the check that took it back
+        steps = [f"Post {usd(r['cents'])} from {S._grp_kind(r.get('payer'))[0] if r.get('payer') else grp} as a negative payment on this "
+                 f"claim, under the check that took it back ({'ending ' + str(r['check_tail']) + ', ' if r.get('check_tail') else ''}"
+                 f"{day(r.get('date'))}): its 835 shows a provider-level adjustment {r.get('reason') or 'WO'} naming this claim, not a "
+                 "reversal." for r in rows if r.get("kind") == "plb"]
+        if not steps or any(r.get("kind") != "plb" for r in rows):
+            steps += ["Post the reversal as the 835 shows it: the payer's negative payment and the reversed adjustments, under that check.",
+                      "Then post the payer's new answer on the same check if it has one, so the line shows what the payer finally paid."]
+        steps.append("Check the line afterwards: EMA's balance should match the 835 (the story's balance line).")
         return action, steps, "Payment poster", None, "Post it now: EMA's credit is not money owed back"
     if st.get("rule") == "credit_posting_gap":
         # C03 (remitwatch.once): the payers' 835s and the patient's payments leave nothing owed back; EMA's postings made it

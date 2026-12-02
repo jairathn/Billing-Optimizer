@@ -242,10 +242,18 @@ What was wrong: the states were right, but the item's panel (remitwatch/story.py
   PRIMARY_INFO_RARCS MA04, N4, N479, N706): a second payer's denial for a reason of its own (CO-50) is worked as that
   reason says, never "send the EOB".
 
+- A's posting fix: the panel's steps were the ones for a reversal ("Post the reversal as the 835 shows it ... the
+  reversed adjustments"), but A's takebacks are provider-level adjustments with no reversal of the claim on any 835. Now
+  each such takeback is its own step: post the amount from that payer as a negative payment on the claim, under the
+  check that took it back, as the 835's adjustment (WO or 72) names it. A reversal keeps today's steps. And a payer
+  group ending in s reads "Medicare Supplement carriers' takeback", never "carriers's" (states._takeback_words).
+
 Tests (failed before, pass now, both store kinds): the P5 bill_patient test checks the panel (action, steps, $98.00
 worth, its basis); a Medicaid control; the B test checks the panel (the EOB step, $48.05 worth, "the share the first
-payer left"); a CO-50 control. Break checks, each restored exactly: the P5 step's dispatch off, the Medicaid guard off,
-the B reason check off, the B step off: each makes its test fail on both store kinds.
+payer left"); a CO-50 control; A's test checks the takeback's own step and the possessive, and A's same-check control
+keeps the reversal's steps. Break checks, each restored exactly: the P5 step's dispatch off, the Medicaid guard off, the
+B reason check off, the B step off, A's takeback step off, the possessive back to 's: each makes its test fail on both
+store kinds.
 
 Effect on the release's run store (read-only, all 3,222 Work now items): no state moves against the measured branch (the
 P5 item still billed to the patient is not a Medicaid plan's; B's item is a CO-226 N706 denial). The measurement above

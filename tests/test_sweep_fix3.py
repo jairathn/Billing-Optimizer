@@ -291,6 +291,11 @@ def test_a_a_second_payers_takeback_ema_never_posted_is_a_posting_beside_the_fir
     nxt = story.explain(store.conn, r["finding_id"], today=TODAY_A)["next_step"]
     assert nxt["route"] == "post" and nxt["expected_cents"] == 0, (nxt["route"], nxt["expected_cents"])
     assert "Nothing is owed back" in nxt["action"], nxt["action"]
+    # the steps say how this takeback is posted: a negative payment under the check that took it back, as the 835's
+    # provider-level adjustment names it (there is no reversal of the supplement's claim on any 835 to post)
+    assert any("$138.59" in s and "provider-level adjustment WO" in s and "ending 1104" in s for s in nxt["steps"]), nxt["steps"]
+    assert not [s for s in nxt["steps"] if s.startswith("Post the reversal")], nxt["steps"]
+    assert "carriers's" not in nxt["action"] + r["state_basis"], (nxt["action"], r["state_basis"])
 
 
 def test_a_control_a_payers_own_plb_of_its_reversal_on_the_same_check_is_one_takeback(world, tmp_path):
@@ -305,6 +310,12 @@ def test_a_control_a_payers_own_plb_of_its_reversal_on_the_same_check_is_one_tak
     st = state_now(store, r, TODAY_A)
     assert st["takeback"]["cents"] == 55421, st["takeback"]
     assert "$1,108.42" not in r["state_basis"], r["state_basis"]
+    from remitwatch import story
+    store.conn.row_factory = None
+    steps = story.explain(store.conn, r["finding_id"], today=TODAY_A)["next_step"]["steps"]
+    # a reversal on the 835 is posted as the 835 shows it (the steps of today)
+    assert steps and steps[0].startswith("Post the reversal as the 835 shows it"), steps
+    assert not [s for s in steps if "provider-level adjustment" in s], steps
 
 
 def test_a_control_a_payers_reversal_recouped_on_a_later_check_is_one_takeback(world, tmp_path):
