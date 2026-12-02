@@ -3579,11 +3579,17 @@ def given_up(conn: sqlite3.Connection, *, today: Any = None, save: bool = True) 
            "by_payer": _top(rows, "payer_group"), "by_reason": _top(rows, "reason"), "by_month": _top(rows, "month"),
            "rows": rows[:200], "ledger_written_off_at_posting_cents": ledger_wo, "items_written_off_cents": on_items,
            "with_no_item_cents": max(0, int(ledger_wo) - on_items) if isinstance(ledger_wo, int) else None}
+    # rule 2's other half (guard A): what a person settled by a write-off in EMA, decided so never given up, counted beside
+    # it every week with what can still be recovered (remitwatch.settled.staff_figure)
+    from .settled import staff_figure
+    staff = staff_figure(conn, t)
+    out["by_staff"] = staff
     if save:
         prev = meta_get(conn, K_GIVEN_UP, {}) or {}
         weeks = [w for w in (prev.get("weeks") or []) if w.get("week") != out["week"]]
         weeks.append({"week": out["week"], "cents": out["cents"], "recoverable_cents": out["recoverable_cents"],
-                      "lost_cents": out["lost_cents"], "items": out["items"]})
+                      "lost_cents": out["lost_cents"], "items": out["items"], "staff_cents": staff["cents"],
+                      "staff_recoverable_cents": staff["recoverable_cents"], "staff_items": staff["items"]})
         out["weeks"] = sorted(weeks, key=lambda w: w["week"])[-26:]
         meta_set(conn, K_GIVEN_UP, out)
     return out

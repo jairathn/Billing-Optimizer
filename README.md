@@ -143,6 +143,9 @@ remitwatch/
   archive_rules.py what the 835 archive alone says about the run's items before they are saved (a line paid before, another payer paid first, a units split, repeat denials folded), each with its proof rows
   ema_checks.py   what EMA's reports add to the items: payments posted under checks no 835 carries, write-offs, claims that never left EMA or no payer answered, 835 payments EMA never posted, denials only EMA saw, credits
   states.py       the one place an item's state is decided: work now, waiting, done, accepted, expired, can't check (a person's status always wins)
+  settled.py      the rules states.py calls for work already done, decided or settled: a write-off staff posted in EMA, a charge taken off a
+                  claim, a share the payer's processing or the patient settled, the second payer's bill, the payer's re-decision on request;
+                  and the owner's switches for staff write-offs and a patient's full payment
   story.py        each item's story (every event on its line, from the 835s and EMA, with a balance that reconciles to the cent or shows the gap), its verdict and its exact next step; never from EMA's claim status alone
   rarely_paid.py  codes a payer almost never pays: why this payer does not pay this code (the run's evidence from the store, and the payer's published rule researched by hand in data/payer_code_rules.json, public facts only) and what the note or the claim must show
   routes.py       how each item's request reaches its payer, easiest accepted way first (payer_routes.json: the researched table of each payer's portal, fax, mail and phone routes per request type, with sources, checked 2026-11-28): the drawer's route card, its fields filled from the store and the PRACTICE_ settings, never invented

@@ -24,6 +24,9 @@ CSVs. remitwatch.ema_checks does the work on the whole store during the run; thi
     POST /api/ema/policy                {pattern, decision: pursue|accept, name}: decide a pattern (any signed-in person,
                                         as with the hide rules; who and when are kept)
     GET  /api/ema/policy/items?pattern=&page=   one page of a pattern's items
+    POST /api/ema/policy/switch         {switch, on: true|false, name}: one of the owner's named switches (remitwatch.settled:
+                                        staff_writeoffs, patient_paid_settles): owner only, who and when kept; GET
+                                        /api/ema/policy carries them as 'switches', and the staff write-offs as 'staff'
     POST /api/ema/policy/skin           {on: true|false, name}: the owner's switch of the skin substitute policy (the owner's
                                         decision of 28 Nov 2026, on until the owner turns it off): owner only, who and when
                                         kept; the items follow at the next run. GET /api/ema/policy carries it as 'skin'
@@ -1127,7 +1130,9 @@ def policy_table(c: sqlite3.Connection) -> dict:
     wo = [p for p in out if p["kind"] == "write_off"]
     undecided = [p for p in out if p["kind"] == "payer_policy" and p["decision"] == "decide"]
     c7 = [p for p in out if p.get("contractual_items")]
-    return {"patterns": out, "run_at": run_at, "today": _today(), "skin": skin_view(c), "codes": codes_view(c),
+    from . import settled
+    return {"patterns": out, "run_at": run_at, "today": _today(), "skin": skin_view(c), "codes": codes_view(c), "switches": settled.switch_view(c, run_at),
+            "staff": settled.staff_figure(c, _today()),
             "totals": {"items": sum(p["items"] for p in wo), "cents": sum(p["cents"] for p in wo),
                        "appealable": sum(p["appealable"] for p in wo), "appealable_cents": sum(p["appealable_cents"] for p in wo),
                        "legal_only": sum(p["legal_only"] for p in wo), "legal_only_cents": sum(p["legal_only_cents"] for p in wo),
@@ -1305,6 +1310,42 @@ def skin_policy_set(body: dict = Body(default={}), user: str = Depends(_owner), 
             c.rollback()
             raise
     return {"ok": True, "on": on, "by": who, "at": at, "applies": "next run"}
+
+
+@router.post("/api/ema/policy/switch", dependencies=[Depends(_xhr)])
+def owner_switch_set(body: dict = Body(default={}), user: str = Depends(_owner), request: Request = None):
+    """The owner turns one of the named switches (remitwatch.settled.SWITCHES) on or off. Who (the name typed, beside the
+    sign-in) and when are kept with every change; on a serverless host the change goes through the journal (actions.apply,
+    kind owner_switch) and the next run applies it, as the skin substitute policy's switch does."""
+    from . import settled
+    sw = body.get("switch") if isinstance(body, dict) else None
+    on = body.get("on") if isinstance(body, dict) else None
+    if sw not in settled.SWITCHES:
+        raise HTTPException(400, "Say which switch.")
+    if not isinstance(on, bool):
+        raise HTTPException(400, "Say whether the switch is on or off.")
+    name = " ".join(str(body.get("name") or "").split())[:40] or _api().person_of(request)
+    who = (f"{name} ({user})" if name and name != user else user)[:80]
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    action = {"kind": "owner_switch", "name": sw, "on": on, "actor": who, "at": at}
+    if runtime.serverless():
+        from .cloud import SERVING_COPY
+        try:
+            SERVING_COPY.record(action)
+        except RuntimeError as exc:
+            from . import runlog
+            runlog.caught(exc, "api:owner_switch", level="warning")
+            raise HTTPException(503, "This site's storage is not set up yet: open /setup.") from None
+        return {"ok": True, "switch": sw, "on": on, "by": who, "at": at, "applies": "next run"}
+    with _conn() as c:
+        c.execute("BEGIN IMMEDIATE")        # two clicks a moment apart: both kept, the newer one decides
+        try:
+            settled.record_switch(c, action)
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+    return {"ok": True, "switch": sw, "on": on, "by": who, "at": at, "applies": "next run"}
 
 
 def _known_pattern(c: sqlite3.Connection, pattern: str) -> bool:

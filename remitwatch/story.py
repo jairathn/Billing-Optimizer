@@ -1978,9 +1978,15 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
                 f"{code} is separately reportable: distinct lesion, site or session as documented; Mohs stages and the same surgeon's repairs are "
                 f"separately reportable under CPT and NCCI.{paid_like}")
     if sig == "DENIED_MEDICAL_NECESSITY":
+        policy = "the coverage policy (the LCD)" if f.get("payer_kind") == "medicare" else "the payer's medical policy for the service"
+        if f.get("payer_kind") == "medicare" and not S.medicare_reopening(f, fx):
+            # Medicare decided on the records (it reviewed them, or asked and got none) or on its review of a claim it had
+            # paid: no reopening fits, the records themselves answer it in a redetermination (states.medicare_reopening, K6)
+            return ([note, "the pathology report", f"{policy} with the criteria met highlighted"],
+                    "The service meets the coverage criteria: the record shows the indication. Medicare decided this on the records, "
+                    f"so send the complete record of the visit with the redetermination.{paid_like}")
         reopen = " For Medicare, a wrong diagnosis code is a clerical error: ask for a reopening (within a year of the remittance) before a redetermination." \
             if f.get("payer_kind") == "medicare" else ""
-        policy = "the coverage policy (the LCD)" if f.get("payer_kind") == "medicare" else "the payer's medical policy for the service"
         return ([note, "the pathology report", f"{policy} with the criteria met highlighted"],
                 "The service meets the coverage criteria: the diagnosis on the claim and the record show the indication. Check the diagnosis "
                 f"first: a wrong diagnosis code is fixed by a corrected claim (or a Medicare reopening), not an appeal.{reopen}{paid_like}")

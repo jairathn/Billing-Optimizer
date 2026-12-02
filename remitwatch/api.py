@@ -920,7 +920,7 @@ def _columns() -> set[str]:
 # follow-up day has come: the state is worked out at each run, the day can pass between two runs) and 'todo' (work now
 # and the follow-ups due: what the Worklist and the category pages open with). Several may be given, comma separated.
 STATES = ("work_now", "waiting", "done", "accepted", "expired", "cant_check")
-STATE_FILTERS = STATES + ("followup_due", "todo", "skin_policy")
+STATE_FILTERS = STATES + ("followup_due", "todo", "skin_policy", "staff_writeoff")
 STATE_WORDS = {"work_now": "Work now", "waiting": "Waiting", "done": "Done", "accepted": "Accepted", "expired": "Expired",
                "cant_check": "Can't be checked", "followup_due": "Follow-up due", "todo": "Work now and follow-ups due"}
 # an item the run has not given a state yet (a store saved before states, or a run whose states step failed) is read the
@@ -1050,6 +1050,10 @@ def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, lis
         elif x == "skin_policy" and "state_rule" in cols:
             # the items the owner's skin substitute policy holds: accepted with its rule (a person's newer status decides first)
             parts.append(_skin_held(cols))
+        elif x == "staff_writeoff" and "state_rule" in cols:
+            # the owner's list of what a person settled by a write-off in EMA (remitwatch.settled.STAFF_RULES)
+            from .settled import STAFF_RULES
+            parts.append(f"COALESCE(state_rule, '') IN ({', '.join(repr(r) for r in STAFF_RULES)})")
         else:
             parts.append("0")
     return "(" + " OR ".join(parts) + ")", params
