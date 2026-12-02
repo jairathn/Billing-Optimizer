@@ -358,3 +358,83 @@ def test_k4_control_a_twin_without_the_modifier_or_unpaid_leaves_the_denial_open
         run(store, today="2026-04-01")
         mine = [r for r in items(store, where=f"line_key = '{keys[0]}'") if r["status"] == "open" and r["work_state"] == "work_now"]
         assert mine, (mods, paid, brief(items(store)))
+
+
+# ------------------------------------------------------------ K16: the visit paid on another claim; K15: a global period
+def rates_for(store, code, paid, charge, n0=20, day="2026-01-05"):
+    """Three earlier claims of other patients that set the payer's own 2026 amount for a code."""
+    for i in range(3):
+        remit(store, trace=f"8800{n0 + i:05d}", paid_on="2026-02-01", claims=[{"pcn": F.claim_id(n0 + i), "last": f"RATEPATIENT{i}",
+              "lines": [ln(code, charge, paid, [("CO", "45", charge - paid)], svc=day)]}])
+
+
+def set_npi(store, pcn, npi):
+    store.conn.execute("UPDATE claims SET rendering_provider_npi = ? WHERE patient_control_number = ?", (npi, pcn))
+    store.conn.execute("UPDATE lines SET rendering_provider_npi = ? WHERE patient_control_number = ?", (npi, pcn))
+    store.conn.execute("UPDATE lines SET allowed_cents = paid_cents WHERE paid_cents > 0 AND allowed_cents IS NULL")
+    store.conn.commit()
+
+
+def two_visits(store, *, npi_paid="1999999984", denied="99214", paid_code="99213", procedure=None):
+    """The same patient and day: claim 10's visit denied CO-97 (G2211 beside it, CO-18); claim 11's visit and G2211 paid."""
+    rates_for(store, "99214", 110.0, 180.0, n0=30)
+    rates_for(store, "99213", 73.63, 140.0, n0=40)
+    svc = "2026-02-02"
+    lines0 = [ln(denied, 180, 0, [("CO", "97", 180)], svc=svc), ln("G2211", 20, 0, [("CO", "18", 20)], svc=svc)]
+    if procedure:
+        lines0.append(ln(procedure, 200, 90, [("CO", "45", 110)], svc=svc))
+    remit(store, trace="880000810", paid_on="2026-03-01", claims=[{"pcn": F.claim_id(10), "lines": lines0}])
+    remit(store, trace="880000811", paid_on="2026-03-01", claims=[{"pcn": F.claim_id(11), "lines": [
+        ln(paid_code, 140, 73.63, [("CO", "45", 66.37)], svc=svc), ln("G2211", 20, 15.00, [("CO", "45", 5.00)], svc=svc)]}])
+    set_npi(store, F.claim_id(10), "1999999984")
+    set_npi(store, F.claim_id(11), npi_paid)
+
+
+def test_k16_a_second_visit_the_same_day_by_the_same_clinician_paid_on_another_claim_is_done(world):
+    """254ad863: 99214 denied CO-97 with only G2211 beside it, while 99213 and G2211 of the same patient, day and clinician
+    were paid on another claim. The visit is paid; the 99214 item is done, the paid line as proof, the level difference
+    named (owed only if the note supports 99214)."""
+    store, _lg = world
+    two_visits(store)
+    run(store, today="2026-04-01")
+    mine = [r for r in items(store, where=f"patient_control_number = '{F.claim_id(10)}' AND procedure_code = '99214'")]
+    assert mine and all(r["work_state"] == "done" and r["state_rule"] == "visit_paid_other_claim" for r in mine), brief(mine)
+    assert "99213" in mine[0]["state_basis"] and "only if the note supports 99214" in mine[0]["state_basis"], mine[0]["state_basis"]
+
+
+def test_k16_controls_another_clinician_or_a_procedure_that_day_keep_the_visit_denial(world):
+    """Controls: the paid visit is another clinician's (each may bill a visit), or the denied claim carries a procedure
+    that day (whether the visit was separate is the modifier's question): the denial is decided as before."""
+    for kw in ({"npi_paid": "1999999992"}, {"procedure": "11102"}):
+        store, _lg = world
+        store.conn.execute("DELETE FROM findings")
+        for t in ("lines", "claims", "transactions", "adjustments", "remarks", "plb"):
+            store.conn.execute(f"DELETE FROM {t}")
+        store.conn.commit()
+        two_visits(store, **kw)
+        run(store, today="2026-04-01")
+        mine = items(store, where=f"patient_control_number = '{F.claim_id(10)}' AND procedure_code = '99214'")
+        assert not any(r["state_rule"] == "visit_paid_other_claim" for r in mine), (kw, brief(mine))
+
+
+def test_k15_a_wound_closed_again_inside_another_clinicians_global_period_is_not_owed(world):
+    """3097fcfd: a nonphysician's 13160 (the wound closed again) seven days after the physician's 13101, inside its 10-day
+    global period, denied CO-B7. That care is part of the surgery's fee: done, the period named. Control: the same
+    denial eleven days after (past the period) is decided as before."""
+    store, _lg = world
+    rates_for(store, "13160", 380.0, 700.0, n0=50)
+    remit(store, trace="880000901", paid_on="2026-03-20", claims=[{"pcn": F.claim_id(12), "lines": [
+        ln("13101", 900, 284.16, [("CO", "45", 615.84)], svc="2026-03-02")]}])
+    remit(store, trace="880000902", paid_on="2026-03-25", claims=[{"pcn": F.claim_id(13), "lines": [
+        ln("13160", 703.95, 0, [("CO", "B7", 703.95)], svc="2026-03-09")]}])
+    remit(store, trace="880000903", paid_on="2026-03-30", claims=[{"pcn": F.claim_id(14), "lines": [
+        ln("13160", 703.95, 0, [("CO", "B7", 703.95)], svc="2026-03-13")]}])
+    set_npi(store, F.claim_id(12), "1999999984")
+    set_npi(store, F.claim_id(13), "1999999992")
+    set_npi(store, F.claim_id(14), "1999999992")
+    run(store, today="2026-04-15")
+    inside = items(store, where=f"patient_control_number = '{F.claim_id(13)}'")
+    assert inside and all((r["work_state"], r["state_rule"]) == ("done", "inside_global_period") for r in inside), brief(inside)
+    assert "10-day global period of 13101" in inside[0]["state_basis"], inside[0]["state_basis"]
+    past = items(store, where=f"patient_control_number = '{F.claim_id(14)}'")
+    assert past and not any(r["state_rule"] == "inside_global_period" for r in past), brief(past)

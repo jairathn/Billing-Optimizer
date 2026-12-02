@@ -390,3 +390,112 @@ def twin_paid(det, l: dict, e: tuple, code: str | None) -> bool:
     twin = next((x for x in det.lines_by_claim.get(l.get("claim_key"), ()) if x["line_key"] == e[8]), None)
     return twin is not None and bool(set(twin.get("modifiers_list") or ()) & DISTINCT_MODIFIERS) \
         and code in (twin.get("procedure_code"), twin.get("original_procedure_code"))
+
+
+# ------------------------------------------------------------- the visit paid on another claim (K16), a complication
+# inside a surgery's global period (K15)
+NOT_PROCEDURES = frozenset({"G2211", "99024", "99211", "36415"})     # a visit's add-ons and a blood draw: no procedure
+COMPLICATION_CODES = frozenset({"10140", "10180", "12020", "12021", "13160"})   # a wound's complication: drained, closed again
+RETURN_MODIFIERS = frozenset({"78", "79"})
+
+
+def _person_lines(conn, f: dict, lo: str, hi: str) -> list[dict]:
+    """The 835 lines of the item's patient (detection's same person: the member record by its core, and the name; the
+    record is matched, never shown) with dates of service from lo to hi, standing answers only."""
+    from .states import _cols, _same_patient_rows, _table
+    if not f.get("claim_key") or not lo or not hi or not _table(conn, "claims") or not _table(conn, "lines"):
+        return []
+    lcols, ccols = _cols(conn, "lines"), _cols(conn, "claims")
+    if "patient_id" not in ccols or "service_date" not in lcols:
+        return []
+    npi = "COALESCE(l.rendering_provider_npi, c.rendering_provider_npi)" if "rendering_provider_npi" in lcols and "rendering_provider_npi" in ccols \
+        else ("c.rendering_provider_npi" if "rendering_provider_npi" in ccols else "NULL")
+    alw = "l.allowed_cents" if "allowed_cents" in lcols else "NULL"
+    mods = "l.modifiers" if "modifiers" in lcols else "NULL"
+    rows = _same_patient_rows(
+        conn, f["claim_key"],
+        f"""SELECT c.patient_control_number, c.claim_status_code, l.procedure_code, {mods}, l.paid_cents, {alw}, {npi}, l.service_date,
+                   l.line_key, l.payment_date, c.patient_id, c.patient_last, c.patient_first
+            FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = c.transaction_key
+            WHERE l.service_date >= ? AND l.service_date <= ? AND COALESCE(t.superseded, 0) = 0 AND rw_member_core(c.patient_id) = ?""",
+        (lo, hi))
+    keys = ("pcn", "status", "code", "mods", "paid", "allowed", "npi", "svc", "line_key", "date")
+    return [dict(zip(keys, r)) for r in rows if str(r[1] or "") != "22"]
+
+
+def _mods(v: Any) -> set[str]:
+    try:
+        got = json.loads(v) if isinstance(v, str) and v.startswith("[") else (v or [])
+    except ValueError:
+        got = []
+    return {str(m).strip().upper() for m in (got if isinstance(got, list) else str(v).split(",")) if str(m).strip()}
+
+
+def visit_paid_elsewhere(fx: dict, put) -> dict | None:
+    """K16: an office visit denied as bundled or a duplicate (CO-97, CO-18) with no procedure that day on any of the
+    patient's claims, while another claim of the same patient, day and rendering clinician has an office visit paid. One
+    office visit per clinician per day is payable: the visit is paid. Done, the paid line as proof; where the denied code
+    is the higher level, the words name the difference, owed only if the note supports the higher level (then the paid
+    claim is corrected). None otherwise."""
+    from .codes import EM_CODES, EM_LEVEL
+    f = fx["item"]
+    conn = fx.get("_conn")
+    code, svc = f.get("procedure_code"), str(f.get("service_date") or "")[:10]
+    if conn is None or code not in EM_CODES or str(f.get("carc") or "") not in ("97", "18") or (f.get("paid_cents") or 0) > 0 \
+            or not f.get("rendering_provider_npi") or not svc:
+        return None
+    day = _person_lines(conn, f, svc, svc)
+    if any(x["code"] and x["code"] not in EM_CODES and x["code"] not in NOT_PROCEDURES for x in day):
+        return None                     # a procedure that day: whether the visit is separate is the modifier's question
+    paid = [x for x in day if x["code"] in EM_CODES and x["pcn"] != f.get("patient_control_number") and (x["paid"] or 0) > 0
+            and str(x["status"] or "") in ("1", "19") and x["npi"] == f.get("rendering_provider_npi")]
+    if not paid:
+        return None
+    x = max(paid, key=lambda r: (EM_LEVEL.get(r["code"], 0), r["paid"] or 0, r["line_key"] or ""))
+    text = (f"Paid on another claim: {x['code']} for the same patient, day and clinician was paid {_usd(x['paid'])} on "
+            f"{str(x['date'] or '')[:10]}; one office visit per clinician per day is payable")
+    if EM_LEVEL.get(code, 0) > EM_LEVEL.get(x["code"], 0):
+        diff = max(0, int(f.get("expected_cents") or 0) - int(x["allowed"] or x["paid"] or 0))
+        text += (f". The difference to {code} ({_usd(diff)}) is owed only if the note supports {code}: then correct the paid "
+                 "claim")
+    return put("done", "visit_paid_other_claim", text, [{"source": "835", "kind": "proof", "date": str(x["date"] or "")[:10] or None,
+                                                         "text": text}])
+
+
+def inside_global(fx: dict, put) -> dict | None:
+    """K15: a wound complication's care (drained or closed again: COMPLICATION_CODES) denied inside the global period of a
+    surgery the patient had paid (its global days, 10 or 90, from the surgery's date), by any clinician of the practice,
+    with no return-to-the-operating-room modifier (78, 79) on it. That care is part of the surgery's fee: no separate
+    payment is owed. Done, the surgery's payment as proof, the period named. None otherwise."""
+    from datetime import date, timedelta
+    from .codes import GLOBAL_DAYS
+    f = fx["item"]
+    conn = fx.get("_conn")
+    code, svc = f.get("procedure_code"), str(f.get("service_date") or "")[:10]
+    if conn is None or code not in COMPLICATION_CODES or f.get("category") not in ("denial", "bundling") or (f.get("paid_cents") or 0) > 0 \
+            or _mods(f.get("modifiers")) & RETURN_MODIFIERS or not svc:
+        return None
+    try:
+        lo = (date.fromisoformat(svc) - timedelta(days=90)).isoformat()
+    except ValueError:
+        return None
+    best = None
+    for x in _person_lines(conn, f, lo, svc):
+        g = GLOBAL_DAYS.get(x["code"] or "", 0)
+        if g not in (10, 90) or (x["paid"] or 0) <= 0 or str(x["status"] or "") not in ("1", "19", "2", "3") or x["code"] == code:
+            continue
+        try:
+            start = date.fromisoformat(str(x["svc"])[:10])
+        except ValueError:
+            continue
+        if start.isoformat() < svc <= (start + timedelta(days=g)).isoformat():
+            if best is None or (str(x["svc"]), x["line_key"] or "") > (str(best["svc"]), best["line_key"] or ""):
+                best = dict(x, global_days=g)
+    if best is None:
+        return None
+    other = "another clinician" if best["npi"] and best["npi"] != f.get("rendering_provider_npi") else "the same practice"
+    text = (f"Inside the {best['global_days']}-day global period of {best['code']} ({other}, done {str(best['svc'])[:10]}, paid "
+            f"{_usd(best['paid'])}): a complication's care is part of that surgery's fee, payable only as a return to the "
+            "operating room (modifier 78)")
+    return put("done", "inside_global_period", text, [{"source": "835", "kind": "proof", "date": str(best["date"] or "")[:10] or None,
+                                                       "text": text}])

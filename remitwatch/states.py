@@ -4015,6 +4015,12 @@ def _decide(fx: dict, today: str) -> dict:
                or G.staff_writeoff(fx, _work_seen(f, ev, manual)[0], today, put, lastw) or G.settled_by_patient(fx, put))
         if got:
             return got
+        # each dollar once (remitwatch.once): the visit paid on another claim of the same day and clinician (K16); a wound
+        # complication's care inside a surgery's global period (K15)
+        from . import once as O
+        got = O.visit_paid_elsewhere(fx, put) or O.inside_global(fx, put)
+        if got:
+            return got
     if reproc:
         res["appeal_block"] = "reprocessed"
     if proof and proof["rule"] == "moved_to_patient_open":
