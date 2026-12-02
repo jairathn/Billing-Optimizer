@@ -103,7 +103,7 @@ def p1_world(s, ledger, tmp_path, *, action: str = CORRECTED, report: int = 415,
 
 
 def test_p1_a_corrected_claim_action_with_no_corrected_claim_sent_is_lost_once_every_window_closed(store, ledger, tmp_path):
-    """54f25e43, c8a63667, f3d752f3: EMA's claim action says a corrected claim was sent, but no 837 of the bill reached
+    """Three of the sweep's four: EMA's claim action says a corrected claim was sent, but no 837 of the bill reached
     Medicare after its answer of day 29, and every window has closed: the action is not work still at the payer. Lost to
     the deadline (expired, work_unanswered_expired) on the last window, right after the report that first showed the action
     as well as months later, never 'follow up' or 'waiting' on a claim that never went. The proof: the denial, the 837s
@@ -171,7 +171,7 @@ def test_p1_a_a_new_send_of_the_bill_or_a_persons_to_do_brings_it_back(store, le
 
 
 def test_p1_b_a_resend_the_payer_answered_before_its_denial_is_no_corrected_claim_at_the_payer(store, ledger, tmp_path):
-    """904e7a87: the claim was sent on day 1 and again on day 43; the payer answered OA-18 on day 48 and CO-97 on day 55
+    """The sweep's fourth: the claim was sent on day 1 and again on day 43; the payer answered OA-18 on day 48 and CO-97 on day 55
     (the item). EMA's action, first on the report of day 395, says a corrected claim; no 837 went after day 55, and every
     window closed (the payer's 180 days): lost to the deadline, never a follow-up of a claim that never went."""
     send(store, day=b(1), payer=TESTCARE, payer_id="TC001", code="99212", svc=S1)
@@ -283,7 +283,7 @@ def p2_world(s, ledger, tmp_path, *, note: str, aging: dt.date = dt.date(2026, 4
 
 
 def test_p2_a_decision_not_to_appeal_in_emas_billing_note_is_accepted_never_work_now(store, ledger, tmp_path):
-    """eed747f7: EMA's billing note records a decision not to appeal ('per payer rules no appeal, adjust'), written after the
+    """The sweep's one: EMA's billing note records a decision not to appeal ('per payer rules no appeal, adjust'), written after the
     payer's answer, with no work, send or answer since. A person's decision in EMA: accepted (decided_no_appeal), off the
     billers' Work now, the note and the denial as proof, and counted every week with the staff's decisions by payer and
     reason, with what can still be recovered while the window is open; never 'given up without a decision'."""
@@ -678,7 +678,7 @@ def p5_world(s, *, code_new: str = "99213", base: dt.date = SVC, second_unpaid: 
 
 
 def test_p5_a_whole_claim_denial_whose_code_a_paid_corrected_claim_replaced_is_done_recoded(store):
-    """45ec62cf: the payer denied the claim (99203, CO-97, its earlier payment reversed) after the practice's corrected
+    """The sweep's sample: the payer denied the claim (99203, CO-97, its earlier payment reversed) after the practice's corrected
     claim replaced 99203 with 99213, which the payer paid. A whole-claim denial carries its codes only in its evidence; the
     recode rule now reads each unpaid service of it: done, recoded, with the 837 and the payment as proof."""
     p5_world(store)

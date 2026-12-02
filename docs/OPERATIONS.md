@@ -307,7 +307,8 @@ A sweep of every listed item found items already worked or settled that the rule
 - EMA's A/R shows the share on the second payer's own claim (the Secondary coverage, Payment Pending, a balance): the
   second payer was billed. The item waits for that payer's usual answer time from the first A/R that showed the claim, then
   comes back as "ask the second payer about its claim", never "bill it". A newer A/R that shows the claim rejected or
-  invalid brings it back at once to correct and send again; so does a claim the A/R no longer lists with nothing paid.
+  invalid brings it back at once to correct and send again; so does a claim the A/R no longer lists with nothing paid. A
+  line the A/R shows back on another coverage is "never billed" again.
 - An 837 to the second payer dated up to three days before the first payer's answer (an ERA is posted before the payment
   date it carries), or whose claim names the first payer's answer in its coordination of benefits, is the second payer's
   bill. If the first payer answered again after it and the patient's share changed by more than $1, the item says to send
