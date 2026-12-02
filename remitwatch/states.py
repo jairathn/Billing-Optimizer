@@ -34,6 +34,7 @@ save_response_days (meta) and the temporary tables. Dates are ISO strings, money
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
@@ -181,7 +182,12 @@ SKIN_NOT_RECOVERY = (frozenset({"CREDIT_BALANCE", "TAKEBACK", "FEE_SKIM", "REMIT
 # the states whose next step is a refund to a payer or a patient, or a posting in EMA: what the practice may owe back is
 # never the policy's (patient_paid_co: the patient paid a denial the payer put on the practice, so it is appealed or the
 # patient is refunded; not pursuing the appeal leaves the refund owed)
-SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment", "patient_paid_co"})
+SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment", "patient_paid_co",
+                            "overpaid_wait", "overpaid_refund"})
+# C04 of the review of 2026-12-01: money a payment's claims show paid too much (paid twice, or backed out of EMA by a person)
+# waits this long from the day it was known for the payer to take it back, then is listed as a refund to decide. The owner's
+# question (whether a person's backing out always means a refund is sent) is open: this is the default until answered
+OVERPAID_WAIT_DAYS = 60
 SKIN_OPEN_STATES = ("work_now", "waiting", "cant_check")
 
 
@@ -3067,6 +3073,80 @@ def _owed(f: dict, fx: dict) -> int:
     return int(f.get("charge_cents") or 0)
 
 
+def previously_paid(fx: dict, a: dict | None) -> dict | None:
+    """K9 of the review of 2026-12-01: a payer's answer that pays nothing and says the claim or service was paid before
+    (CARC B13) points at an earlier payment: EMA's posting of that payer's money on the line under a check, after the
+    item's own remittance and no later than three days after the answer. With one found, the answer is the payer's own
+    word that it paid, and the posting the money: the proof (rule paid_before_b13). None when the answer is no B13 or no
+    such posting is on file (the answer is then worked as any other)."""
+    if not a or (a.get("paid") or 0) > 0 or not any(str(c).upper().replace(" ", "").endswith("-B13") for c in a.get("codes") or ()):
+        return None
+    f = fx["item"]
+    since, upto = str(f.get("payment_date") or "")[:10], _add(a.get("date"), 3) or ""
+    grp = a.get("group") or f.get("payer_group")
+    pays = [p for p in fx["ema"]["pays"] if (p["cents"] or 0) > 0 and p.get("check") and since < str(p["posted"] or "")[:10] <= upto
+            and (_same_payer(p.get("group"), grp) or _same_payer(p.get("group"), f.get("payer_group")))]
+    if not pays:
+        return None
+    cents = sum(int(p["cents"]) for p in pays)
+    first = min(pays, key=lambda p: (p["posted"] or "", p["check"] or ""))
+    payer = first.get("payer") or first.get("group") or grp or "The payer"
+    text = (f"Paid before: {payer} answered on {day(a.get('date'))} that it paid this before (B13), and EMA shows its payment of "
+            f"{usd(cents)} posted on {day(first['posted'])}")
+    return {"rule": "paid_before_b13", "cents": cents, "date": first["posted"], "payer": payer, "source": "production", "text": text}
+
+
+def paid_by_another_contractor(fx: dict) -> dict | None:
+    """K9 of the review of 2026-12-01: a denial by one Medicare contractor of a service another Medicare contractor paid as
+    the first payer on its own 835 (the same bill, code and date, a payment still standing, at least half of what the item
+    is expected to bring): the claim went to the contractor that covers the service, and that one paid. The denial asks
+    for nothing (rule paid_other_contractor); a takeback of the first contractor's payment EMA never posted is its credit
+    item's posting, not this denial's work."""
+    f = fx["item"]
+    if f.get("category") not in ("denial", "bundling") or (f.get("paid_cents") or 0) > 0 or not medicare_itself(f):
+        return None
+    code, svc, mine = f.get("procedure_code"), str(f.get("service_date") or "")[:10], f.get("payer_group")
+    need = int(math.ceil(0.5 * (f.get("expected_cents") or f.get("shortfall_cents") or 0)))
+    best = None
+    for x in standing_rows(fx["r835"]["rows"]):
+        g, kind = row_group(x)
+        if (kind != "medicare" or _same_payer(g, mine) or x.get("code") != code or str(x.get("svc") or "")[:10] != svc
+                or str(x.get("status") or "") not in ("1", "19") or (x.get("paid") or 0) <= 0 or (x.get("paid") or 0) < need):
+            continue
+        if best is None or (x["date"] or "") < (best["date"] or ""):
+            best = x
+    if best is None:
+        return None
+    g = row_group(best)[0]
+    text = f"Paid by {g}, another Medicare contractor: {usd(best['paid'])} for this service on {day(best['date'])}"
+    return {"rule": "paid_other_contractor", "cents": int(best["paid"]), "date": best["date"], "payer": g, "source": "835", "text": text}
+
+
+def overpaid_state(f: dict, today: str) -> tuple | None:
+    """C04 of the review of 2026-12-01: a REMIT_NOT_POSTED item whose payment EMA holds, less money its claims show paid too
+    much (ema_checks._overpaid_proto: the same lines paid twice with EMA holding the other payment, or a payment a person
+    backed out of EMA with nothing open on the claim). It waits OVERPAID_WAIT_DAYS from the day that was known for the payer
+    to take the money back (a takeback on a later remittance changes the judgement, and the item leaves), then is listed as a
+    refund to decide. (state, rule, basis, rows, follow day) for put(), or None for any other item."""
+    e = _ev(f)
+    if not e.get("overpaid"):
+        return None
+    cents = int(e.get("overpaid_cents") or f.get("shortfall_cents") or 0)
+    payer = f.get("payer_name") or f.get("payer_group") or "the payer"
+    how = [h for h in (e.get("overpaid_how") or []) if h in ("twice", "backed_out")]
+    words = "; ".join({"twice": "it paid the same lines twice and EMA holds the other payment",
+                       "backed_out": "a person backed it out of EMA and nothing is left open on the claim"}[h] for h in how)
+    lead = f"Overpaid {usd(cents)} by {payer}" + (f": {words}" if words else "")
+    on = str(e.get("overpaid_on") or f.get("payment_date") or "")[:10]
+    follow = _add(on, OVERPAID_WAIT_DAYS) if on else None
+    row = [{"source": "835", "kind": "proof", "date": on or None, "text": lead}]
+    if follow and today < follow:
+        return ("waiting", "overpaid_wait", f"{lead}. Nothing to post: it waits until {day(follow)} for {payer} to take it back",
+                row, follow)
+    return ("work_now", "overpaid_refund", f"{lead}, and {payer} has not taken it back in {OVERPAID_WAIT_DAYS} days: refund it, "
+            "or post it again if it was owed (owner)", row, None)
+
+
 def settled_in_ema(fx: dict) -> dict | None:
     """A denial that EMA shows settled with money on the line, while the denying payer paid nothing on its 835 and no rule
     proves who paid: {'kind': 'insurer' (insurance money: find which payer paid), 'patient_pr' (the patient paid a share
@@ -3089,6 +3169,15 @@ def settled_in_ema(fx: dict) -> dict | None:
     if tot["ins_paid"] > 0:
         return dict(out, kind="insurer")
     owed = _owed(f, fx)
+    if f.get("signal") in CLAIM_SIGNALS and not f.get("carc") and not own_rows(fx):
+        # no payer's answer is on file (a claim no payer answered, or one that never reached the payer): no denial put
+        # anything on the practice, so a patient's payment is never 'appeal it, or refund the patient' (K9 of the review of
+        # 2026-12-01: two such claims were listed so). The patient's payment of at least what the payer would pay, with the
+        # line closed, settles it: the practice holds the money, and a payer's payment now would go back to the patient.
+        # Less than that leaves the payer's share unanswered: the claim is chased as never answered
+        if not tot["several"] and tot["pat_paid"] > 0 and tot["pat_paid"] + 100 >= owed:
+            return dict(out, kind="patient_paid", why="no_answer")
+        return None
     if not tot["several"] and tot["pat_paid"] > 0 and (tot["pat_paid"] * 2 >= owed or (adjusted and tot["pat_paid"] + tot["pat_adj"] >= owed)):
         # the patient's payment is the patient's share when a later answer of the line put it on the patient (the payer
         # reprocessed it to the deductible), when this denial only repeats a claim already answered (a duplicate), or when
@@ -3308,7 +3397,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "call"
     if rule == "credit_unposted_takeback":
         return "post"
-    if rule in ("credit_refund", "possible_overpayment") or sig == "CREDIT_BALANCE" or cat == "refund":
+    if rule in ("credit_refund", "possible_overpayment", "overpaid_refund") or sig == "CREDIT_BALANCE" or cat == "refund":
         return "refund"
     if rule in ("bill_patient", "bill_patient_denial", "patient_unpaid"):
         return "bill_patient"
@@ -3828,6 +3917,12 @@ def _decide(fx: dict, today: str) -> dict:
             res["appeal_block"] = "call"
             return put("work_now", "payment_never_arrived", "The payer's informational remittance reported this paid, but no payment "
                        f"came with it or after it: ask {f.get('payer_group') or 'the payer'} for it")
+        op = overpaid_state(f, today)
+        if op:
+            # C04: what is left is money paid too much (twice, or backed out of EMA by a person): wait for the payer to take
+            # it back, then decide the refund. Never "post it"
+            res["appeal_block"] = "credit"
+            return put(*op)
         res["appeal_block"] = "post"
         return put("work_now", "post_payment", "The 835 paid this and EMA never posted it")
     if sig == "CREDIT_BALANCE":
@@ -3875,6 +3970,11 @@ def _decide(fx: dict, today: str) -> dict:
     if hint and hint.get("strength") == "proven" and hint.get("state_hint") == "done" and hint.get("reclass") in SETTLED_BY_ARCHIVE \
             and cat in ("denial", "bundling") and not (f.get("paid_cents") or 0) and not _worked_here(fx):
         return _archive_done(res, hint, put, credit)
+    oc = paid_by_another_contractor(fx) if not _worked_here(fx) else None
+    if oc:
+        # K9: another Medicare contractor paid this service: nothing to ask of the one that denied it
+        res["proof"], res["appeal_block"] = oc, "paid"
+        return put("done", oc["rule"], oc["text"], [{"source": "835", "kind": "proof", "date": oc["date"], "text": oc["text"]}])
     if credit:
         res["appeal_block"] = "credit"
         left, tb = _credit_left(fx, credit)
@@ -3926,6 +4026,12 @@ def _decide(fx: dict, today: str) -> dict:
     se = settled_in_ema(fx)
     if se:
         res["settled"] = se
+        if se["kind"] == "patient_paid":
+            text = (f"Settled by the patient: EMA shows {usd(se['pat'])} paid by the patient and the line closed, and no payer answered "
+                    "this claim; a payment from the payer now would go back to the patient")
+            pr = {"rule": "patient_paid_no_answer", "cents": 0, "date": None, "payer": None, "source": "production", "text": text}
+            res["proof"], res["appeal_block"] = pr, "paid"
+            return put("done", "patient_paid_no_answer", text, [{"source": "production", "kind": "proof", "text": text}])
         if se["kind"] == "patient_pr":
             paid = (f"EMA shows {usd(se['pat'])} paid by the patient and {usd(se['adj'])} taken off the patient's balance, and the line closed"
                     if se.get("adj") else f"EMA shows {usd(se['pat'])} paid by the patient and the line closed")
@@ -4545,6 +4651,13 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
                         f"{ag} {said} on {day(a['date'])}. {end[0].upper()}{end[1:]}"), rows + [answer_row])
                 res["closed_on"], res["closed_basis"] = closes, ar_["label"]
                 return put("expired", "expired", f"{lead}. {shut} closed on {day(closes)}, with no work pending", rows + [answer_row])
+        b13 = previously_paid(fx, a)
+        if b13:
+            # K9: the answer says the payer paid this before, and EMA shows that payment: nothing is left to work
+            res["proof"], res["appeal_block"] = b13, "paid"
+            return put("done", b13["rule"], b13["text"], rows + [
+                {"source": a["source"], "kind": "answer", "date": a["date"], "text": f"answer of {day(a['date'])}: {what}"},
+                {"source": "production", "kind": "proof", "date": b13["date"], "text": b13["text"]}])
         if a.get("status") == "22" and not person:
             # P: the newest answer reversed an earlier one; once the item's own windows and the window to dispute that
             # reversal have closed, nothing is left

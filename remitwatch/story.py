@@ -1154,6 +1154,14 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
             sent = ("Moved to the patient: " if proof.get("source") == "835" else "") + proof.get("text", "") + f" {_refs(ns)}."
             strength = "proven" if (proof.get("source") == "835" and any("patient" in r["tags"] for r in rows)) or (
                 proof.get("source") == "production" and any("own_remit" in r["tags"] for r in rows)) else "one_source"
+        elif rule in ("paid_before_b13", "paid_other_contractor"):
+            # K9: the payer's own answer and EMA's posting (B13), or the other contractor's 835: the rows that prove it
+            ns = _mark(rows, "pay_no835", "pay_835", "own_remit", limit=3)
+            sent = proof.get("text", "Paid") + f" {_refs(ns)}."
+        elif rule == "patient_paid_no_answer":
+            # no payer answered and the patient paid it (K9): the patient's postings are the proof
+            ns = _mark(rows, "patient", limit=3)
+            sent = proof.get("text", "Settled by the patient") + f" {_refs(ns)}."
         elif rule in DONE_PAID_BEFORE:
             ns = [r["n"] for r in rows if r["source"] in ("835", "production") and r["kind"] == "payment" and r["date"] == proof.get("date")]
             ns += _mark(rows, "own_remit")
@@ -1462,6 +1470,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
         paid = f.get("paid_cents") or f.get("shortfall_cents")
         return done(f"The 835 reported {usd(paid)} paid on an informational remittance {_refs(ns)}, and no money came with it or after "
                     "it.", ns, "proven" if ns else "one_source")
+    if rule in ("overpaid_wait", "overpaid_refund"):
+        # C04: money the payment's claims show paid too much; its own remittance is the proof
+        ns = _mark(rows, "own_remit", "pay_835", "pay_no835", limit=3)
+        return done(f"Overpaid: {st['state_basis']} {_refs(ns)}.", ns, "proven" if ns else "one_source")
     if sig == "REMIT_NOT_POSTED" or rule == "post_payment":
         ns = _mark(rows, "own_remit")
         paid = f.get("paid_cents") or f.get("shortfall_cents")

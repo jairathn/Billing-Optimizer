@@ -122,6 +122,22 @@ OFFSET_DAYS = 60                    # a payer's over- and under-postings this cl
 # they bring to $0 moved its money all the same, so it is not an informational copy
 OFFSET_PLB = frozenset({"WO", "72", "FB", "J1", "WU", "OB", "L3", "50", "IR", "LE", "GO", "BD", "B2"})
 MANY_PAYER_GROUPS = ("Medicare Supplement carriers", "Self-funded plan TPAs")    # within one, only the payer's name says who
+# K8 (the review of 2026-12-01): a payment is judged claim by claim. A fee the payer or its payment vendor takes from the
+# deposit (a PLB adjustment or origination fee naming no claim) is money that never arrived, so EMA's posting of the
+# deposit less it is the whole payment posted
+FEE_PLB = frozenset({"CS", "AH"})
+# a payment EMA posted from the payer's paper under a number no 835 carries: from this long before the 835's date (the
+# paper can reach the practice first) to this long after it
+ELSEWHERE_BEFORE, ELSEWHERE_AFTER = 30, 120
+FIRST_PAYER_STATUSES = frozenset({"1", "19"})               # CLP02: processed as the first payer
+# one payment sent on two remittances (the checker of 2026-12-02): a plan's payment vendor sends the paper check's
+# remittance, then its own EFT of the same payment, less its fee, about a week later. BPR04 'CHK' is a paper check; these
+# are the EFT methods. The two are at most this many days apart
+EFT_METHODS = frozenset({"ACH", "BOP", "FWT"})
+COPY_DAYS = 31
+LATER_PAYER_STATUSES = frozenset({"2", "3", "20", "21"})    # processed as the second or third payer
+# a claim id inside a PLB reference: detect.CLAIM_ID_IN_TEXT's shape (this module never imports detect.py)
+_CLAIM_ID_TEXT = re.compile(r"[A-Z]{2}\d{2}[A-Z0-9]{5,6}C\d{1,3}")
 
 # C5
 DENIAL_MIN = 500
@@ -133,6 +149,10 @@ HIGH_DAYS, HIGH_EXPECTED = 30, 10_000
 
 # C6
 CLOSE_SHARE, SHORT_SHARE = 0.50, 0.95
+# K9 of the review of 2026-12-01: a denied line its payer then paid in EMA under a check no 835 carries, at the payer's
+# share for the line's rank. A line the payer ranked below another procedure of the claim that day (a multiple procedure
+# reduction halves its allowed, and the payer pays its share of that) is paid at this share of what it is expected to bring
+RANKED_SHARE = 0.40
 PAID_OUTCOMES = ("paid_after", "paid_after_other", "paid_after_partial", "paid_before")
 CREDIT_MIN = 100                # a line more than $1 in credit
 
@@ -901,15 +921,29 @@ def _proto(signal: str, category: str, severity: str, actionable: str, title: st
     return out
 
 
-def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save: bool = True) -> list[dict]:
+def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save: bool = True,
+                    taken: dict | None = None, gone: dict | None = None) -> list[dict]:
     """C4: the 835 payments EMA did not post. One REMIT_NOT_POSTED item per 835 payment (not superseded) dated within 365
     days that Production covers (a current service-date box holding every claim's service date with an as_of at least
     21 days after the payment, or posted-date boxes covering 3 days before to 21 days after it), when either:
       - its trace matches no EMA check exactly or loosely, its claims paid over $1, and C1 did not pair it with a
         misnumbered EMA check ("not posted in EMA"); or
       - EMA posted less under it than its claims paid (CLP04, never the deposit) by $25 or more ("posted short").
+    Such a difference is then judged claim by claim (_claims_unposted, K8): what the payer took back since, the payer's
+    newer word on a claim, a recoupment of another claim EMA posted under the check, money EMA posted under another
+    number, a payment the same payer made twice with EMA holding one, and the payment's own fee are not money to post.
+    The item is what is left, never more than the trace's difference; what the claims explain is counted apart
+    (accounted_n, accounted_cents; the payments made twice also as twice_n, twice_cents, a possible refund). `taken` is
+    detection's ledger ({line key: [(day, cents)]}: what reversals and recoupments took from each payment line).
+    What the claims show paid too much (the same lines paid twice with EMA holding the other payment, or a payment a person
+    backed out of EMA with nothing left open on the claim: C04) is never money to post: when nothing else is missing the
+    item says so ('overpaid'), and states.py has it wait for the payer to take it back. `gone` ({transaction key: reason}),
+    when given, receives the payments this run judged and no longer lists, for the detector to retire their items on purpose
+    (selfcheck's vanished check keeps an item that leaves without a route).
     Differences of one payer that offset within 60 days (EMA posted one payment's money under another of its checks, or
-    left out both a takeback and the payment that replaced it) are reported, never itemized. A difference counts only
+    left out both a takeback and the payment that replaced it) are reported, never itemized. An over-posting first meets
+    what the claims explained of a payment it touches (_offset_touches: the same story told from both sides), and only
+    the rest is offered to the others, the payments it touches first. A difference counts only
     above max($1, 0.5%). An 835 EMA may have posted under a check number a spreadsheet damaged (scientific notation) is
     not listed: it is counted apart (H7 holds a file with many of them). Needs Production at most 14 days old: an absence
     proves nothing otherwise. With `save`, the summary (counts and dollars) and the CSV's rows (no patient data) go to
@@ -920,7 +954,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
     summary: dict = {"as_of": fr["production_as_of"], "fresh": fr["production_fresh"], "n": 0, "cents": 0, "short_n": 0,
                      "short_cents": 0, "offset_n": 0, "offset_cents": 0, "over_n": 0, "over_cents": 0, "damaged_n": 0,
                      "damaged_cents": 0, "elsewhere_n": 0, "elsewhere_cents": 0, "informational_n": 0, "informational_cents": 0,
-                     "unfunded_n": 0, "unfunded_cents": 0, "by_group": {}, "by_month": {}, "rows": []}
+                     "unfunded_n": 0, "unfunded_cents": 0, "accounted_n": 0, "accounted_cents": 0, "twice_n": 0,
+                     "twice_cents": 0, "copy_n": 0, "copy_cents": 0, "overpaid_n": 0, "overpaid_cents": 0, "by_group": {},
+                     "by_month": {}, "rows": []}
     if not _full_store(conn) or not fr["production_fresh"] or not _table(conn, "transactions"):
         if save and _full_store(conn):
             _set_meta(conn, UNPOSTED_KEY, summary)
@@ -976,6 +1012,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
         d["covered"] = _remit_covered(boxes, d["paid_on"], info["svcs"])
         d["svcs"], d["pcns"] = info["svcs"], sorted(set(info["pcns"]))
     diffs = [d for d in diffs if d["covered"]]
+    judged_tks = [d["tk"] for d in diffs]       # the payments this run judges: one it no longer lists left on purpose
     # an informational remittance whose every paid claim another, funded 835 also paid (the plan's own payment beside its
     # administrator's copy), or whose amounts EMA holds under any check: the money is accounted for, nothing to post or chase
     info = [d for d in diffs if d["informational"]]
@@ -988,25 +1025,61 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
                 summary["informational_cents"] += d["diff"]
         diffs = [d for d in diffs if d["tk"] not in done]
     # a payment EMA posted under another check number: every claim of the trace has EMA insurance payments of its amount
-    # (within $1) on its own EMA claims, 7 days before to 120 days after the 835's date. Not "never posted": counted apart
-    elsewhere = _posted_elsewhere(conn, [d for d in diffs if d["unmatched"]])
+    # (within $1, or less the fee the payment's vendor took from the deposit) on its own EMA claims, 7 days before to 120
+    # days after the 835's date. Not "never posted": counted apart
+    fees = _trace_fees(conn, [d["tk"] for d in diffs if d["diff"] > 0])
+    elsewhere = _posted_elsewhere(conn, [d for d in diffs if d["unmatched"]], fees=fees)
     for d in diffs:
         if d["tk"] in elsewhere:
             summary["elsewhere_n"] += 1
             summary["elsewhere_cents"] += d["diff"]
     diffs = [d for d in diffs if d["tk"] not in elsewhere]
+    # K8: what is still different is judged claim by claim. The part the payment's claims explain (taken back since, the
+    # payer's newer word, recouped from another claim under the check, posted under another number, paid twice, the fee)
+    # is no money to post: the item is what is left, and the rest is counted apart
+    judged = _claims_unposted(conn, [d for d in diffs if d["diff"] > 0], taken, fees)
+    for d in diffs:
+        j = judged.get(d["tk"])
+        if j is None or d["diff"] <= 0:
+            continue
+        d["judged"] = j
+        if j["missing"] < d["left"]:
+            d["accounted"] = d["left"] - j["missing"]
+            d["left"] = j["missing"]
+            summary["accounted_n"] += 1
+            summary["accounted_cents"] += d["accounted"]
+            if j["twice"] > 0:
+                summary["twice_n"] += 1
+                summary["twice_cents"] += j["twice"]
+            if j["copy"] > 0:
+                summary["copy_n"] += 1          # one payment on two remittances: EMA holds the other one
+                summary["copy_cents"] += j["copy"]
     # differences of one payer that offset within 60 days are one payment posted under another number
     who = lambda d: d["payer"] if d["grp"] in MANY_PAYER_GROUPS else d["grp"]      # noqa: E731
     by_payer: dict[str, list] = defaultdict(list)
     for d in diffs:
         by_payer[who(d) or ""].append(d)
+    touches = _offset_touches(conn, diffs)
     for group in by_payer.values():
         overs = sorted((d for d in group if d["diff"] < 0), key=lambda d: (d["paid_on"], d["tk"]))
         shorts = [d for d in group if d["diff"] > 0]
+        for s in shorts:
+            s["explained"] = int(s.get("accounted") or 0)
         for o in overs:
             room = -o["diff"]
+            mine = touches.get(o["tk"], set())
+            # the checker of 2026-12-02: what the claims explained of a payment this one touches (it took back what that one
+            # paid, or EMA posted its takeback or money under that one's check) is the other half of the same story. Both
+            # halves are removed together: the over-posting is never offered to a third payment EMA did not post
+            for s in sorted((s for s in shorts if s["tk"] in mine and s["explained"] > 0),
+                            key=lambda s: (abs(_days(s["paid_on"], o["paid_on"]) or 0), s["paid_on"], s["tk"])):
+                if room <= 0:
+                    break
+                take = min(room, s["explained"])
+                s["explained"] -= take
+                room -= take
             near = sorted((s for s in shorts if s["left"] > 0 and abs(_days(s["paid_on"], o["paid_on"]) or 999) <= OFFSET_DAYS),
-                          key=lambda s: (abs(_days(s["paid_on"], o["paid_on"]) or 0), s["paid_on"], s["tk"]))
+                          key=lambda s: (s["tk"] not in mine, abs(_days(s["paid_on"], o["paid_on"]) or 0), s["paid_on"], s["tk"]))
             for s in near:
                 if room <= 0:
                     break
@@ -1020,9 +1093,10 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             summary["over_n"] += 1
             summary["over_cents"] += -d["diff"]
             continue
-        if d["left"] < d["diff"]:
+        accounted = int(d.get("accounted") or 0)        # what the payment's claims explain (K8), counted apart
+        if d["left"] < d["diff"] - accounted:
             summary["offset_n"] += 1
-            summary["offset_cents"] += d["diff"] - d["left"]
+            summary["offset_cents"] += d["diff"] - accounted - d["left"]
         left = d["left"]
         svc0 = min(d["svcs"]) if d["svcs"] else None
         claim = {"transaction_key": d["tk"], "payment_date": d["paid_on"], "payer_name": d["payer"], "payer_group": d["grp"],
@@ -1030,8 +1104,23 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
                  "service_date": svc0, "year": (svc0 or d["paid_on"] or "")[:4] or None, "procedure_code": None, "charge_cents": None}
         ev = {"trace_tail": _tail(d["trace"]), "claims": len(d["pcns"]), "claim_paid_cents": d["paid"], "deposit_cents": d["deposit"],
               "ema_posted_cents": d["posted"], "payment_date": d["paid_on"], "production_as_of": fr["production_as_of"],
-              "covered_by": d["covered"], "offset_cents": d["diff"] - left}
+              "covered_by": d["covered"], "offset_cents": d["diff"] - accounted - left}
+        j = d.get("judged")
+        if accounted and j:
+            # what the claims explained, for the drawer: the person sees why the item is less than the trace's difference
+            ev["claims_explained_cents"] = accounted
+            ev["claims_missing"] = j["claims_missing"]
+            for k in ("taken_back", "elsewhere", "twice", "fee", "copy"):
+                if j.get(k):
+                    ev[k + "_cents"] = j[k]
         payer = d["payer"] or d["grp"]
+        over = int((j or {}).get("overpaid") or 0) if j else 0
+        if over > UNPOSTED_MIN_CENTS and not d["informational"] and not (left > UNPOSTED_MIN_CENTS if d["unmatched"] else left >= SHORT_MIN):
+            # C04: nothing is missing but money the claims show paid too much: an overpayment to wait on, never a posting
+            out.append(_overpaid_proto(d, j, ev, claim, payer))
+            summary["overpaid_n"] += 1
+            summary["overpaid_cents"] += over
+            continue
         if d["informational"]:
             # an informational remittance reported the claims paid and moved no money, and no funded 835 or EMA posting
             # shows the payment: the money never arrived. Never "post it": ask the payer for it (R14, PM case C54)
@@ -1051,6 +1140,10 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             if left <= UNPOSTED_MIN_CENTS:
                 continue
             title = f"Paid {_usd(d['paid'])} by {payer} on {d['paid_on']} (trace ending {_tail(d['trace'])}): not posted in EMA"
+            if accounted:
+                # part of it is accounted for claim by claim (K8): say how much is still to post
+                title = (f"Paid {_usd(d['paid'])} by {payer} on {d['paid_on']} (trace ending {_tail(d['trace'])}): {_usd(left)} of it "
+                         "not posted in EMA")
             ev["steps"] = ["Find the deposit in the bank statement or the payer's portal.",
                            "If EMA posted it under another number, fix the number in EMA.",
                            "If it never arrived, ask the payer to reissue it."]
@@ -1081,7 +1174,67 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
     if save:
         _set_meta(conn, UNPOSTED_KEY, summary)
         conn.commit()
+    if gone is not None:
+        # filled last, so a step that fails part way retires nothing: each payment judged and not listed is counted above
+        made = {p["key_parts"][0] for p in out}
+        gone.update((tk, "unposted_explained") for tk in judged_tks if tk not in made)
     return out
+
+
+def _offset_touches(conn: sqlite3.Connection, diffs: list[dict]) -> dict[str, set[str]]:
+    """For each payment EMA shows over (EMA posted more under it than its claims paid), the payments EMA shows short whose
+    story it shares: a bill both carry claims of (the one took back what the other paid, or paid again what the other took
+    back), or a bill of its own claims on which EMA holds money under the other's check (EMA posted its takeback, or its
+    money, under that number). Only these can be the two halves of one story; a payment that touches none is a stranger.
+    Returns {over's transaction key: {short's transaction key}}."""
+    overs = [d for d in diffs if d["diff"] < 0]
+    if not overs:
+        return {}
+    bills = {d["tk"]: {_bill(p) for p in d.get("pcns") or ()} - {None} for d in diffs}
+    short_tks = {d["tk"] for d in diffs if d["diff"] > 0}
+    of_bill: dict[str, set] = defaultdict(set)
+    for tk in short_tks:
+        for b in bills.get(tk, ()):
+            of_bill[b].add(tk)
+    out: dict[str, set] = defaultdict(set)
+    over_of: dict[str, set] = defaultdict(set)
+    for o in overs:
+        for b in bills.get(o["tk"], ()):
+            out[o["tk"]] |= of_bill.get(b, set())
+            over_of[b].add(o["tk"])
+    if not short_tks or not _table(conn, "ema_line_payments") or not _table(conn, "ema_link_map"):
+        return out
+    for part in _chunks(sorted(over_of)):
+        _temp(conn, "ec_ob", ["bill TEXT PRIMARY KEY"], [(b,) for b in part])
+        for b, tk, pt in conn.execute("""SELECT m.bill, k.trace_key, k.pair_trace
+                                         FROM ema_link_map m JOIN ema_line_payments p ON p.link = m.link
+                                         JOIN ema_checks k ON k.check_no = p.check_no AND k.payer = p.payer
+                                         WHERE m.bill IN (SELECT bill FROM temp.ec_ob) AND COALESCE(m.conflict, 0) = 0
+                                           AND COALESCE(p.ins_paid, 0) <> 0"""):
+            for t in {tk, pt} & short_tks:
+                for o in over_of.get(b, ()):
+                    out[o].add(t)
+        _drop(conn, "ec_ob")
+    return out
+
+
+def _overpaid_proto(d: dict, j: dict, ev: dict, claim: dict, payer: str) -> dict:
+    """C04: the REMIT_NOT_POSTED item of a payment whose claims EMA holds, less money they show paid too much: the same
+    lines paid twice by the payer with EMA holding the other payment, or a payment a person backed out of EMA with nothing
+    left open on the claim. Its evidence ('overpaid', 'overpaid_cents', 'overpaid_on', 'overpaid_how') lets states.py hold it
+    while the payer may still take the money back, then list it as a refund to decide."""
+    over, on, how = int(j["overpaid"]), j.get("overpaid_on") or d["paid_on"], list(j.get("overpaid_how") or [])
+    words = {"twice": "the payer paid the same lines twice and EMA holds the other payment",
+             "backed_out": "a person backed it out of EMA, which has nothing left open on the claim"}
+    ev = dict(ev, overpaid=True, overpaid_cents=over, overpaid_on=on, overpaid_how=how)
+    ev["steps"] = [f"Confirm in EMA why {_usd(over)} of this payment is not posted: " + "; or ".join(words[h] for h in how if h in words) + ".",
+                   f"Wait for {payer} to take it back (a takeback on a later remittance closes this), or refund it if it asks.",
+                   "If it was owed after all, post it in EMA under this payment's trace."]
+    title = (f"Overpaid {_usd(over)} by {payer} on {d['paid_on']} (trace ending {_tail(d['trace'])}): "
+             + "; ".join(words[h] for h in how if h in words))
+    hint = "Money paid too much, not money to post: wait for the payer's takeback, or refund it"
+    return _proto("REMIT_NOT_POSTED", "fees", "medium", "review", title, key_parts=(d["tk"],), claim=claim, expected=over,
+                  shortfall=over, evidence=ev, source="835", hint=hint)
 
 
 def _funded_twins(conn: sqlite3.Connection, diffs: list[dict]) -> set[str]:
@@ -1120,11 +1273,35 @@ def _funded_twins(conn: sqlite3.Connection, diffs: list[dict]) -> set[str]:
     return out
 
 
-def _posted_elsewhere(conn: sqlite3.Connection, diffs: list[dict], *, any_check: bool = False) -> set[str]:
+def _trace_fees(conn: sqlite3.Connection, tks: Iterable[str]) -> dict[str, int]:
+    """{transaction key: cents}: the fees and adjustments these 835 payments took from their deposits (PLB CS or AH, a
+    positive amount, a reference naming no claim): the payer's or its payment vendor's fee, money that never arrived."""
+    out: dict[str, int] = {}
+    keys = sorted({t for t in tks if t})
+    if not keys or not _table(conn, "plb"):
+        return out
+    for part in _chunks(keys):
+        _temp(conn, "ec_fee", ["tk TEXT PRIMARY KEY"], [(x,) for x in part])
+        for tk, ref, cents in conn.execute(f"""SELECT transaction_key, reference, amount_cents FROM plb
+                                               WHERE transaction_key IN (SELECT tk FROM temp.ec_fee)
+                                                 AND upper(COALESCE(reason_code, '')) IN ({','.join("'" + c + "'" for c in sorted(FEE_PLB))})
+                                                 AND COALESCE(amount_cents, 0) > 0"""):
+            if _CLAIM_ID_TEXT.search(str(ref or "").upper()):
+                continue                # an adjustment of one claim, not a fee on the deposit
+            out[tk] = out.get(tk, 0) + int(cents)
+    _drop(conn, "ec_fee")
+    return out
+
+
+def _posted_elsewhere(conn: sqlite3.Connection, diffs: list[dict], *, any_check: bool = False,
+                      fees: dict[str, int] | None = None) -> set[str]:
     """The 835 payments (transaction keys) among these whose every claim EMA posted, for its amount within $1, under
     another check number no 835 carries, on the claim's own EMA claims (the map: no conflict, never the ASC's facility
     claim), from 7 days before to 120 days after the 835's payment date. With `any_check`, a check an 835 carries counts
-    too (an informational remittance whose money came on the plan's own funded payment, which EMA posted)."""
+    too (an informational remittance whose money came on the plan's own funded payment, which EMA posted). `fees`
+    ({transaction key: cents}, _trace_fees) is the fee a payment vendor took from the deposit: EMA posts the deposit, so
+    any one claim may then be short of its amount by up to that fee, as long as the payment's claims together come to the
+    claims paid or to the deposit within $1 (K8: a fee taken all from one claim's posting, or shared out)."""
     out: set[str] = set()
     tks = sorted({d["tk"] for d in diffs})
     if not tks:
@@ -1158,16 +1335,364 @@ def _posted_elsewhere(conn: sqlite3.Connection, diffs: list[dict], *, any_check:
     for tk, cl in claims.items():
         paid_on = when.get(tk)
         lo, hi = _add(paid_on, -7) or "", _add(paid_on, 120) or ""
+        fee = max(0, int((fees or {}).get(tk) or 0))
         ok = bool(cl)
+        got_all = paid_all = 0
         for pcn, paid in cl:
             if paid <= 0:
                 continue
             got = sum(c for lk in links.get(_bill(pcn) or "", ()) for posted, c in pays.get(lk, []) if lo <= (posted or "") <= hi)
-            if abs(got - paid) > 100:
+            if got > paid + 100 or got < paid - fee - 100:
                 ok = False
                 break
+            got_all += got
+            paid_all += paid
+        if ok and fee and abs(got_all - paid_all) > 100 and abs(got_all - (paid_all - fee)) > 100:
+            ok = False                  # the claims' postings come to neither the claims paid nor the deposit
         if ok and any(paid > 0 for _p, paid in cl):
             out.add(tk)
+    return out
+
+
+def _same_835_payer(a: tuple, b: tuple) -> bool:
+    """Whether two 835 payments, (payer id, payer name), are one payer's: the same payer id, or the same name."""
+    word = lambda n: re.sub(r"[^A-Z0-9]", "", str(n or "").upper())      # noqa: E731
+    return bool((a[0] and b[0] and str(a[0]).strip() == str(b[0]).strip()) or (word(a[1]) and word(a[1]) == word(b[1])))
+
+
+def _one_payment(a: tuple, b: tuple, sent: dict, procs_of: Sequence[tuple]) -> bool:
+    """Whether two processings of one claim by one payer, (payment, day, status, paid, (payer id, name), claim key), are one
+    payment sent on two remittances (the checker of 2026-12-02: four plan payments read as paid twice, whose refund would
+    have lost the money): the same payer claim number (CLP07), status and payment, one by paper check and the other by EFT,
+    at most COPY_DAYS apart, and no reversal of the claim by the payer between them. `sent` maps a claim key to (payer
+    claim number, payment method). The same claim number paid on two EFTs, or under new claim numbers, is two payments."""
+    sa, sb = sent.get(a[5]), sent.get(b[5])
+    if not sa or not sb or not sa[0] or sa[0] != sb[0] or a[2] != b[2] or a[3] != b[3] or a[3] <= 0:
+        return False
+    if {sa[1], sb[1]} - EFT_METHODS != {"CHK"} or not ({sa[1], sb[1]} & EFT_METHODS):
+        return False
+    apart = _days(a[1], b[1])
+    if apart is None or abs(apart) > COPY_DAYS:
+        return False
+    lo, hi = min(a[1], b[1]), max(a[1], b[1])
+    return not any(p[2] == "22" and lo <= p[1] <= hi and _same_835_payer(p[4], a[4]) for p in procs_of)
+
+
+def _final_word_gap(x: dict, rows: list[tuple], under: int, procs: dict, me: tuple, mine: set, checks_other: dict,
+                    lo: str, sent: dict | None = None) -> int:
+    """How much of this payment's difference on a bill EMA still lacks once every answer of the payer on the bill is counted
+    (C02 of the review of 2026-12-01): the payer's final word (what all its processings of the bill's claim ids paid, a
+    reversal counting negative) against what EMA holds from that payer on the bill's EMA claims (under the checks of those
+    processings, or under a check no 835 carries or none, for the payer's place on the claim, from 30 days before the
+    payment), no more than this payment's own difference (what it paid on the bill less what EMA posted under its checks).
+    Used where the payer's later word lowered what the payment left, or the payment took money back: there EMA's postings
+    under this one check say nothing on their own."""
+    seen: set = set()
+    final, payer_checks, statuses = 0, set(mine), set()
+    copies: set = set()
+    counted: list = []
+    for pcn in x["pcns"]:
+        for p in procs.get(pcn, ()):
+            if p[5] in seen or not _same_835_payer(p[4], me):
+                continue
+            seen.add(p[5])
+            payer_checks |= checks_other.get(p[0], set())     # EMA's postings under either copy are the payer's
+            if (pcn, p[1], p[2], p[3]) in copies or any(_one_payment(q, p, sent or {}, procs.get(pcn, ())) for q in counted):
+                continue            # the same answer for the same money on two remittances (a paper check and its EFT): one payment
+            copies.add((pcn, p[1], p[2], p[3]))
+            counted.append(p)
+            final += p[3]
+            statuses.add(p[2])
+    later, first = bool(statuses & LATER_PAYER_STATUSES), bool(statuses & FIRST_PAYER_STATUSES)
+    wrong_role = {"primary"} if later and not first else {"secondary"} if first and not later else set()
+    held = sum(r[6] for r in rows if (r[2], r[3]) in payer_checks
+               or (not r[7] and str(r[4] or "")[:10] >= lo and (r[5] or "") not in wrong_role))
+    return max(0, min(x["paid"] - under, final - held))
+
+
+def _backed_out(rows: list[tuple], mine: set, kept: int, left: int, balance: int) -> tuple[int, str]:
+    """C04 of the review of 2026-12-01: a payment EMA posted in full under its own check and a person then took back, in part
+    or whole, under the same check, with EMA's claim left with nothing open to pay: the money a person decided was paid too
+    much. Returns (cents, the day of the newest backing out) for what of `left` posting again would put in credit."""
+    own = [r for r in rows if (r[2], r[3]) in mine]
+    pos = sum(r[6] for r in own if r[6] > 0)
+    neg = -sum(r[6] for r in own if r[6] < 0)
+    if neg <= 100 or pos < kept - 100:
+        return 0, ""
+    over = min(left, neg) - max(0, balance)
+    if over <= 100:
+        return 0, ""
+    return over, max(str(r[4] or "")[:10] for r in own if r[6] < 0)
+
+
+def _overpaid(res: dict, cents: int, on: str, how: str) -> None:
+    """Count money a payment's claims show paid too much (paid twice, or backed out by a person) on its judgement."""
+    res["overpaid"] += cents
+    res["overpaid_on"] = max(res["overpaid_on"], str(on or "")[:10])
+    if how not in res["overpaid_how"]:
+        res["overpaid_how"].append(how)
+
+
+def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | None = None,
+                     fees: dict[str, int] | None = None) -> dict[str, dict]:
+    """K8 (the review of 2026-12-01: 18 payments EMA had posted, or nobody had to post, were listed to post): each 835
+    payment judged claim by claim, never as one sum. EMA's claims map to bills, so the payment's claims are taken bill by
+    bill (the claim id less its submission suffix).
+    What the payer finally kept of the payment on a bill: what it paid there, less what the payer's later reversals and
+    recoupments naming the claim took of those very lines (`taken`, detection's ledger: {line key: [(day, cents)]}; else
+    what the last run's ledger saved, ledger_taken), and no more than the payer's last word on the claim: after a reversal
+    of the claim, its new answer's payment; a new answer paying $0 with CO-B13 ('previously paid') at the claim for the
+    sum of its lines, that sum. Against it, EMA's postings on the bill's own EMA claims (the map: no conflict, never the
+    ASC's facility claim): under the payment's own checks (its trace, or a misnumbered check C1 paired with it) first. What
+    is still missing may be posted under a check no 835 carries, 30 days before to 120 days after the payment, for the
+    payer's place on the claim (a second payer's payment is never covered by a payment EMA files under the claim's first
+    payer, nor the reverse); or the same payer paid the same line again on another 835 (code, date and amount) and EMA
+    posted that one: the payment made twice, EMA holding it once, is a possible refund and never money to post, unless
+    the other 835 is this very payment sent again (a paper check and the vendor's EFT of it, _one_payment): then EMA holds
+    it, paid once ('copy'). A bill
+    with no EMA claim on file is missing all it kept. A shortfall no larger than the payment's own fee (`fees`) is the fee.
+    Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
+    'claims', 'claims_missing'}}, in cents; nothing for a payment with no claims on file."""
+    out: dict[str, dict] = {}
+    tks = sorted({d["tk"] for d in diffs if d.get("tk")})
+    if not tks:
+        return out
+    fees = fees if fees is not None else _trace_fees(conn, tks)
+    when = {d["tk"]: str(d.get("paid_on") or "")[:10] for d in diffs}
+    who: dict[str, tuple] = {}
+    own: dict[str, list] = defaultdict(list)            # payment -> [(claim key, claim id, status, paid)]
+    lines_of: dict[str, list] = defaultdict(list)       # claim key -> [(line key, code, date, paid)]
+    for part in _chunks(tks):
+        _temp(conn, "ec_jt", ["tk TEXT PRIMARY KEY"], [(x,) for x in part])
+        for tk, pid, pname in conn.execute("""SELECT transaction_key, payer_id, payer_name FROM transactions
+                                              WHERE transaction_key IN (SELECT tk FROM temp.ec_jt)"""):
+            who[tk] = (pid, pname)
+        for ck, tk, pcn, st, paid in conn.execute("""SELECT claim_key, transaction_key, patient_control_number,
+                                                            claim_status_code, COALESCE(paid_cents, 0)
+                                                     FROM claims WHERE transaction_key IN (SELECT tk FROM temp.ec_jt)"""):
+            own[tk].append((ck, pcn, str(st or "").strip(), int(paid or 0)))
+        for lk, ck, code, svc, paid in conn.execute("""SELECT line_key, claim_key, procedure_code,
+                                                              substr(COALESCE(service_date, service_period_start), 1, 10),
+                                                              COALESCE(paid_cents, 0)
+                                                       FROM lines WHERE transaction_key IN (SELECT tk FROM temp.ec_jt)"""):
+            lines_of[ck].append((lk, code, svc, int(paid or 0)))
+    _drop(conn, "ec_jt")
+    # the payer's other answers of the same claims (any payment): its last word on each claim, and the lines it paid again
+    pcns = sorted({pcn for v in own.values() for _ck, pcn, _st, _p in v if pcn})
+    procs: dict[str, list] = defaultdict(list)          # claim id -> [(payment, day, status, paid, (payer id, name), claim key)]
+    sent: dict[str, tuple] = {}                         # claim key -> (payer claim number, payment method): _one_payment
+    for part in _chunks(pcns):
+        _temp(conn, "ec_jp", ["pcn TEXT PRIMARY KEY"], [(x,) for x in part])
+        for pcn, tk, day, st, paid, pid, pname, ck, icn, method in conn.execute(
+                """SELECT c.patient_control_number, c.transaction_key, substr(t.payment_date, 1, 10), c.claim_status_code,
+                          COALESCE(c.paid_cents, 0), t.payer_id, t.payer_name, c.claim_key,
+                          trim(COALESCE(c.payer_claim_control_number, '')), upper(trim(COALESCE(t.payment_method, '')))
+                   FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
+                   WHERE c.patient_control_number IN (SELECT pcn FROM temp.ec_jp) AND COALESCE(t.superseded, 0) = 0"""):
+            procs[pcn].append((tk, day or "", str(st or "").strip(), int(paid or 0), (pid, pname), ck))
+            sent[ck] = (icn, method)
+        _drop(conn, "ec_jp")
+    other_cks = sorted({p[5] for v in procs.values() for p in v} - {ck for v in own.values() for ck, *_r in v})
+    b13: dict[str, int] = {}                            # claim key -> its claim-level B13 ('previously paid') amount
+    for part in _chunks(other_cks):
+        _temp(conn, "ec_jc", ["ck TEXT PRIMARY KEY"], [(x,) for x in part])
+        for lk, ck, code, svc, paid in conn.execute("""SELECT line_key, claim_key, procedure_code,
+                                                              substr(COALESCE(service_date, service_period_start), 1, 10),
+                                                              COALESCE(paid_cents, 0)
+                                                       FROM lines WHERE claim_key IN (SELECT ck FROM temp.ec_jc)"""):
+            lines_of[ck].append((lk, code, svc, int(paid or 0)))
+        for ck, cents in conn.execute("""SELECT claim_key, SUM(COALESCE(amount_cents, 0)) FROM adjustments
+                                         WHERE claim_key IN (SELECT ck FROM temp.ec_jc) AND line_key IS NULL
+                                           AND reason_code = 'B13' GROUP BY claim_key"""):
+            b13[ck] = int(cents or 0)
+        _drop(conn, "ec_jc")
+    # what later events took of each of the payments' lines
+    if taken is None:
+        taken = defaultdict(list)
+        if _table(conn, "ledger_taken"):
+            keys = sorted({lk for v in own.values() for ck, *_r in v for lk, *_l in lines_of.get(ck, ())})
+            for part in _chunks(keys):
+                _temp(conn, "ec_jl", ["lk TEXT PRIMARY KEY"], [(x,) for x in part])
+                for lk, cents, on in conn.execute("""SELECT line_key, taken_cents, taken_on FROM ledger_taken
+                                                     WHERE line_key IN (SELECT lk FROM temp.ec_jl)"""):
+                    taken[lk].append((str(on or "")[:10], int(cents or 0)))
+                _drop(conn, "ec_jl")
+
+    def taken_after(lk: str, day: str, cents: int) -> int:
+        # only what an event after the payment took: a reversal or recoupment the payment itself carries is in its sum
+        return min(cents, sum(int(c or 0) for d, c in taken.get(lk, ()) if str(d or "")[:10] > day))
+
+    def last_word(tk: str, pcn: str, day: str) -> tuple[int | None, str]:
+        """What the payer's later answers say the claim is worth, when they say it (None when they say nothing new), and how:
+        'reversed' (taken back, or taken back and answered again) or 'b13' (answered again at $0, 'previously paid')."""
+        mine = who.get(tk) or (None, None)
+        later = sorted((p for p in procs.get(pcn, ()) if p[0] != tk and p[1] > day and _same_835_payer(p[4], mine)),
+                       key=lambda p: (p[1], p[0], p[5]))
+        if not later:
+            return None, ""
+        answers = [p for p in later if p[2] != "22"]
+        if not answers:
+            # reversed since, and not answered again: the payer took the claim back
+            return 0, "reversed"
+        last = answers[-1]
+        if any(p[2] == "22" and p[1] <= last[1] for p in later):
+            return max(0, last[3]), "reversed"      # reversed, then answered again: the new answer is the payer's word
+        sum_lines = sum(x[3] for x in lines_of.get(last[5], ()))
+        if last[3] <= 0 and sum_lines > 0 and abs(b13.get(last[5], 0) - sum_lines) <= 100:
+            return sum_lines, "b13"     # answered again at $0, 'previously paid' for what its lines now come to
+        return None, ""
+    # EMA's side: the payments' checks, the bills' EMA claims and their insurance postings
+    checks_of: dict[str, set] = defaultdict(set)
+    for part in _chunks(tks):
+        _temp(conn, "ec_jk", ["tk TEXT PRIMARY KEY"], [(x,) for x in part])
+        for chk, payer, tk, pt in conn.execute("""SELECT check_no, payer, trace_key, pair_trace FROM ema_checks
+                                                  WHERE trace_key IN (SELECT tk FROM temp.ec_jk)
+                                                     OR pair_trace IN (SELECT tk FROM temp.ec_jk)"""):
+            for t in {tk, pt} & set(part):
+                checks_of[t].add((chk, payer))
+        _drop(conn, "ec_jk")
+    bills = sorted({_bill(pcn) for v in own.values() for _ck, pcn, _st, _p in v if pcn} - {None})
+    links_of: dict[str, set] = defaultdict(set)
+    for part in _chunks(bills):
+        _temp(conn, "ec_jb", ["bill TEXT PRIMARY KEY"], [(b,) for b in part])
+        for b, lk in conn.execute("""SELECT bill, link FROM ema_link_map WHERE bill IN (SELECT bill FROM temp.ec_jb)
+                                     AND COALESCE(conflict, 0) = 0 AND COALESCE(facility, 0) = 0"""):
+            links_of[b].add(lk)
+        _drop(conn, "ec_jb")
+    pays: dict[int, list] = defaultdict(list)           # link -> [(date, code, check, payer, posted, role, cents, in 835, trace)]
+    bal_of: dict[int, int] = {}                         # link -> EMA's open balance on its lines
+    for part in _chunks(sorted({lk for v in links_of.values() for lk in v})):
+        _temp(conn, "ec_jy", ["link INTEGER PRIMARY KEY"], [(x,) for x in part])
+        for row in conn.execute("""SELECT link, svc, cpt, COALESCE(check_no, ''), payer, posted, role, ins_paid,
+                                          COALESCE(in_835, 0), trace_key FROM ema_line_payments
+                                   WHERE link IN (SELECT link FROM temp.ec_jy) AND COALESCE(ins_paid, 0) <> 0"""):
+            pays[row[0]].append(tuple(row[1:]))
+        # what EMA leaves open on each EMA claim: a payment a person backed out of a claim with nothing open is an overpayment
+        for lk, bal in conn.execute("""SELECT link, SUM(COALESCE(balance, 0)) FROM ema_lines
+                                       WHERE link IN (SELECT link FROM temp.ec_jy) GROUP BY link"""):
+            bal_of[lk] = int(bal or 0)
+        _drop(conn, "ec_jy")
+    # the checks of the other payments that paid these claims (a payment made twice: EMA may hold the other one)
+    others = sorted({p[0] for v in procs.values() for p in v} - set(tks))
+    checks_other: dict[str, set] = defaultdict(set)
+    for part in _chunks(others):
+        _temp(conn, "ec_jo", ["tk TEXT PRIMARY KEY"], [(x,) for x in part])
+        for chk, payer, tk, pt in conn.execute("""SELECT check_no, payer, trace_key, pair_trace FROM ema_checks
+                                                  WHERE trace_key IN (SELECT tk FROM temp.ec_jo)
+                                                     OR pair_trace IN (SELECT tk FROM temp.ec_jo)"""):
+            for t in {tk, pt} & set(part):
+                checks_other[t].add((chk, payer))
+        _drop(conn, "ec_jo")
+    for tk in tks:
+        if not own.get(tk):
+            continue
+        day = when.get(tk) or ""
+        lo, hi = _add(day, -ELSEWHERE_BEFORE) or "", _add(day, ELSEWHERE_AFTER) or "~"
+        mine = checks_of.get(tk, set())
+        res = {"missing": 0, "kept": 0, "paid": 0, "taken_back": 0, "under_check": 0, "elsewhere": 0, "twice": 0, "fee": 0,
+               "copy": 0, "claims": 0, "claims_missing": 0, "overpaid": 0, "overpaid_on": "", "overpaid_how": []}
+        by_bill: dict[str, dict] = {}
+        for ck, pcn, st, paid in own[tk]:
+            b = _bill(pcn) or ck
+            x = by_bill.setdefault(b, {"paid": 0, "kept": 0, "statuses": set(), "lines": [], "pcns": set(), "word": False})
+            x["paid"] += paid
+            x["statuses"].add(st)
+            if pcn:
+                x["pcns"].add(pcn)
+            ls = lines_of.get(ck) or []
+            kept = paid - sum(lp for *_l, lp in ls)        # any part of the claim's payment its lines do not carry
+            for lk, code, svc, lp in ls:
+                k = lp - taken_after(lk, day, lp) if lp > 0 else lp
+                kept += k
+                if k > 0:
+                    x["lines"].append((code, svc, lp, k, pcn, ck))
+            word, via = last_word(tk, pcn, day) if pcn else (None, "")
+            # the payer reversed the claim since: its word is what all its processings add up to, and EMA's postings from the
+            # payer in all are checked against it (_final_word_gap), whatever this payment's own lines kept
+            x["word"] = x["word"] or via == "reversed"
+            if word is not None and word < kept:
+                kept = word
+            x["kept"] += kept
+            res["claims"] += 1
+        for b, x in by_bill.items():
+            kept = max(0, x["kept"])
+            res["paid"] += x["paid"]
+            res["kept"] += kept
+            res["taken_back"] += max(0, x["paid"] - kept)
+            links = links_of.get(b) or set()
+            rows = [r for lk in links for r in pays.get(lk, ())]
+            under = sum(r[6] for r in rows if (r[2], r[3]) in mine)
+            if links and (x["paid"] < 0 or x["word"]):
+                # the payer's later word lowered what this payment left on the claim, or this payment took money back: what
+                # EMA holds from the payer in all must still reach the payer's final word (the review's RIGHT checks: EMA
+                # took a reversal back twice, or posted a reprocessing's takeback beside a payment it had posted short)
+                gap = _final_word_gap(x, rows, under, procs, who.get(tk) or (None, None), mine, checks_other, lo, sent)
+                if gap > 100:
+                    res["missing"] += gap
+                    res["claims_missing"] += 1
+                continue
+            if kept <= 0:
+                continue
+            if not links:
+                res["missing"] += kept              # no EMA claim on file for it: nothing shows it posted
+                res["claims_missing"] += 1
+                continue
+            res["under_check"] += min(kept, max(0, under))
+            short = kept - under
+            if short <= 100:
+                continue
+            later_payer = bool(x["statuses"] & LATER_PAYER_STATUSES)
+            first_payer = bool(x["statuses"] & FIRST_PAYER_STATUSES)
+            wrong_role = {"primary"} if later_payer and not first_payer else {"secondary"} if first_payer and not later_payer else set()
+            paper = sum(r[6] for r in rows if (r[2], r[3]) not in mine and r[2] and not r[7] and lo <= str(r[4] or "")[:10] <= hi
+                        and (r[5] or "") not in wrong_role)
+            twice, twice_on, copy = 0, "", 0
+            used: set = set()
+            for code, svc, lp, k, pcn, ck in x["lines"]:
+                me_p = next((p for p in procs.get(pcn, ()) if p[5] == ck), None)
+                for p in procs.get(pcn, ()):
+                    if p[0] == tk or p[2] in ("22", "4") or not _same_835_payer(p[4], who.get(tk) or (None, None)):
+                        continue
+                    hit = next((lk2 for lk2, c2, s2, lp2 in lines_of.get(p[5], ()) if c2 == code and s2 == svc and lp2 == lp
+                                and lk2 not in used), None)
+                    if hit is None:
+                        continue
+                    theirs = checks_other.get(p[0], set())
+                    if sum(r[6] for r in rows if (r[2], r[3]) in theirs and r[0] == svc and r[1] == code) >= lp - 100:
+                        used.add(hit)
+                        if me_p is not None and _one_payment(me_p, p, sent, procs.get(pcn, ())):
+                            copy += k       # the other remittance of this very payment: EMA holds it, paid once
+                        else:
+                            twice += k
+                            twice_on = max(twice_on, p[1] or "")
+                        break
+            el = min(short, max(0, paper))
+            cp = min(short - el, copy)
+            dup = min(short - el - cp, twice)
+            res["elsewhere"] += el
+            res["copy"] += cp
+            res["twice"] += dup
+            left = short - el - cp - dup
+            if dup > 100:
+                # C04: the same payer paid the same lines twice and EMA holds the other payment: money the practice may owe
+                # back, dated by the later of the two payments
+                _overpaid(res, dup, max(day, twice_on), "twice")
+            if left > 100:
+                # C04: a person backed this payment out of EMA under its own check, and posting it again would leave the claim
+                # in credit: an overpayment the practice decided not to keep, never money to post
+                over, on = _backed_out(rows, mine, kept, left, sum(bal_of.get(lk, 0) for lk in links))
+                if over:
+                    _overpaid(res, over, on, "backed_out")
+                    left -= over
+            if left > 100:
+                res["missing"] += left
+                res["claims_missing"] += 1
+        fee = max(0, int((fees or {}).get(tk) or 0))
+        if 0 < res["missing"] <= fee + 100:
+            res["fee"] = res["missing"]         # what the payment's own fee took never arrived
+            res["missing"] = 0
+            res["claims_missing"] = 0
+        out[tk] = res
     return out
 
 
@@ -2345,6 +2870,44 @@ def _threshold(f: dict) -> int:
     return int(math.ceil(CLOSE_SHARE * e)) if e > 0 else 1
 
 
+def _paid_at_rank(conn: sqlite3.Connection, f: dict, o: dict, same: int) -> str | None:
+    """K9 of the review of 2026-12-01: whether the denied line's own payer's later payment in EMA (`same`, under a check no 835
+    carries) is the payer's share for the line at its rank, though under half of what the item is expected to bring: at
+    least what the payer's own 835 paid for the same code and day before (on any processing of the bill, one reversed
+    since included: the payer's share for that line), or, with EMA's line closed ($0 open) and another procedure of the
+    claim paid that day, RANKED_SHARE of what the item is expected to bring (a multiple procedure reduction ranked it
+    second). Returns the reason in words, or None. A denial only (a short payment is judged against its shortfall)."""
+    if f.get("category") not in ("denial", "bundling") or (f.get("paid_cents") or 0) > 0:
+        return None
+    b, code, svc = _bill(f.get("patient_control_number")), f.get("procedure_code"), str(f.get("service_date") or "")[:10]
+    if not (b and code and svc) or not _table(conn, "lines"):
+        return None
+    from .codes import payer_group_kind
+    best, ranked = 0, False
+    for lpcn, ck, lcode, lsvc, paid, st, payer, cfi in conn.execute(
+            """SELECT l.patient_control_number, l.claim_key, l.procedure_code,
+                      substr(COALESCE(l.service_date, l.service_period_start), 1, 10), COALESCE(l.paid_cents, 0),
+                      c.claim_status_code, c.payer_name, c.claim_filing_indicator
+               FROM lines l JOIN claims c ON c.claim_key = l.claim_key
+               WHERE l.patient_control_number >= ? AND l.patient_control_number < ?""", (b + "C", b + "D")):
+        if _bill(lpcn) != b or lsvc != svc or str(st or "") == "22" or (paid or 0) <= 0:
+            continue
+        # the item's own claim is its payer's; another processing must be the same payer's (its filing indicator decides a
+        # company's Medicare Advantage plan from its commercial one, as the items name them)
+        if ck != f.get("claim_key") and not _same_payer(payer_group_kind(payer or "", cfi)[0], f.get("payer_group")):
+            continue
+        if lcode == code:
+            best = max(best, int(paid))
+        elif ck == f.get("claim_key"):
+            ranked = True
+    if best > 0 and same >= best - 100:
+        return f"what its own 835 paid for this service before ({_usd(best)})"
+    e = f.get("expected_cents") or f.get("shortfall_cents") or 0
+    if ranked and e > 0 and (o.get("balance") or 0) <= 100 and same >= int(math.ceil(RANKED_SHARE * e)):
+        return "its share for a procedure ranked below another it paid that day, with nothing left open"
+    return None
+
+
 def _paid_with_patient(same: int, cover: int, f: dict) -> bool:
     """Whether the item's own payer's later payment pays the item (C6), the patient's money on the line counted: with
     nothing from the patient, the payment reaches _threshold (half of what the item is expected to bring); with the
@@ -2886,7 +3449,22 @@ def _used(p: dict) -> tuple:
     return (p["check"], p["posted"], p["link"], p.get("svc"), p.get("cpt"))
 
 
-def paid_in_ema(conn: sqlite3.Connection, findings: Iterable[dict], outcomes: dict, *, closes: bool = True) -> dict[str, dict]:
+def waiting_to_fold(det: Any) -> set[str]:
+    """The items the archive's rules fold this run into another listed item (archive_rules.hook_fold runs after the EMA
+    steps): repeats of a service whose carrier holds it. EMA's payment closes the service once, on its carrier, and the
+    repeat folds into it: never a closed item of its own beside it (the checker of 2026-12-02: three closures of one
+    service on one payment, two of them first seen that run). An item a person worked never folds: it is judged as ever."""
+    pending = [a for a in (getattr(det, "archive_folds", None) or []) if a.get("into") in det.findings
+               and a.get("finding_id") in det.findings]
+    if not pending:
+        return set()
+    from .archive_rules import worked_ids
+    worked = set(worked_ids(det.conn, [a["finding_id"] for a in pending]))
+    return {a["finding_id"] for a in pending if a["finding_id"] not in worked}
+
+
+def paid_in_ema(conn: sqlite3.Connection, findings: Iterable[dict], outcomes: dict, *, closes: bool = True,
+                folding: Iterable[str] = ()) -> dict[str, dict]:
     """C6 (amendment E5): close or confirm what EMA shows paid. A payment counts only when no 835 carries its check (not
     matched, not misnumbered), it is not the ASC's separate-payee money, it is on the item's own mapped line (not a
     facility claim), the claim carries the code once on that date, and EMA posted it after the item's own remittance.
@@ -2899,8 +3477,11 @@ def paid_in_ema(conn: sqlite3.Connection, findings: Iterable[dict], outcomes: di
     ('patient_cents', 'patient_date') for a proof row of its own.
     Returns {finding id: {'action': 'close'|'hint_other_payer'|'hint_partial'|'hint_paid_before', 'paid_cents', 'date',
     'check_tail', 'payer', 'note', 'hint', 'used': (check, posted, link, date of service, code)}}. The wiring calls _mark_paid for 'close' when
-    REMITWATCH_EMA_CLOSES is on, else sets the hint; with closes=False the note is worded as a hint."""
+    REMITWATCH_EMA_CLOSES is on, else sets the hint; with closes=False the note is worded as a hint. `folding`: the items
+    that fold into another this run (waiting_to_fold): their carrier is judged for them, never they on their own."""
     out: dict[str, dict] = {}
+    skip = set(folding or ())
+    findings = [f for f in findings if f.get("finding_id") not in skip]
     shared: dict[tuple, list] = defaultdict(list)
     for f in findings:
         fid = f.get("finding_id")
@@ -2921,6 +3502,18 @@ def paid_in_ema(conn: sqlite3.Connection, findings: Iterable[dict], outcomes: di
         # the patient's share beside the payer's payment (o['patient_cover']: what the patient paid on the line; none for a
         # short payment): the payer's payment is then judged against the share it owes (_paid_with_patient)
         cover = o.get("patient_cover") or 0
+        ranked = _paid_at_rank(conn, f, o, same) if same > 0 and not _paid_with_patient(same, cover, f) else None
+        if ranked:
+            # K9: the payer paid this line in EMA at its share for the line's rank, under a check no 835 carries: payment
+            first = min((p for p in rows if p["same"]), key=lambda p: (p["posted"] or "", p["check"] or ""))
+            payer = first["payer"] or first["group"]
+            note = (f"Paid per EMA: {payer} paid {_usd(same)} on {first['posted']} (check ending {_tail(first['check'])}, not in the "
+                    f"835 feed), {ranked}. Reopen it if that payment is for something else.")
+            out[fid] = {"action": "close", "paid_cents": same, "date": first["posted"], "check_tail": _tail(first["check"]),
+                        "payer": payer, "note": note if closes else f"Paid per EMA: {payer} paid {_usd(same)}, {ranked}: check before marking it paid",
+                        "hint": f"Paid per EMA: {payer} paid {_usd(same)} on {first['posted']} (no 835), {ranked}: check before marking it paid",
+                        "used": _used(first), "patient_cents": 0, "patient_date": None, "no835": True}
+            continue
         if _paid_with_patient(same, cover, f):
             first = min((p for p in rows if p["same"]), key=lambda p: (p["posted"] or "", p["check"] or ""))
             payer = first["payer"] or first["group"]

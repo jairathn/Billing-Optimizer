@@ -354,7 +354,10 @@ PAYER_RULES: list[tuple[str, str, str]] = [
     (r"MEDI?CAID", "Medicaid (other)", "medicaid"),
     (r"HUMANA CARE PLAN|HUMANA.*(MEDICARE|ADVANTAGE|GOLD)", "Humana Medicare Advantage", "medicare_advantage"),
     (r"^HUMANA", "Humana", "commercial"),
-    (r"AARP.*(ADVANTAGE)|UNITED.*MEDICARE ADV|UHC.*MEDICARE|AARP MEDICARE COMPLETE", "UHC Medicare Advantage", "medicare_advantage"),
+    # (Dual Complete is UnitedHealthcare's Medicare Advantage plan for people with Medicare and Medicaid, a D-SNP: EMA files
+    # claims under that name, and the content bridge must see it as the remittances' UHC Medicare Advantage, K9 of 2026-12-01)
+    (r"AARP.*(ADVANTAGE)|UNITED.*MEDICARE ADV|UHC.*MEDICARE|AARP MEDICARE COMPLETE|(?:UNITED|UHC).*DUAL COMPLETE",
+     "UHC Medicare Advantage", "medicare_advantage"),
     (r"AARP.*SUPPLEMENT|AARP MEDICARE SUPPLEMENT", "AARP Medicare Supplement (UHC)", "supplement"),
     (r"UNITED HEALTHCARE OF ALL STATES|^UHC$|UNITEDHEALTHCARE|UNITED HEALTHCARE$|UNITED HEALTH CARE", "UnitedHealthcare", "commercial"),
     (r"UNITEDHEALTH INTEGRATED|WAUSAU", "UHC Integrated Services (Wausau)", "commercial"),

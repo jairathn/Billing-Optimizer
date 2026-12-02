@@ -125,6 +125,11 @@ AUDIT_WASTED_ALERT = 10             # more than 10 new possibly wasted items rai
 # the week's money given up without a decision raises GIVEN_UP_RISING. There is no dollar floor to set.
 TRACK_ALERT_SHARE = 0.05            # a closure rule whose reopen rate passes 5% (with 20 closures at least)
 RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many cases, else the next level is used
+# the item states whose only work is a posting in EMA (states.py: a takeback EMA never posted, nothing owed back): worth 0
+# to recover, whatever the denial's dollars
+POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback"})
+# the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, worth 0 to recover
+OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund"})
 RATE_MATURE_DAYS = 90               # a denial younger than this (from the newest answer its source shows) has not had time to be paid
 RATE_BASIS_CHARS = 300              # the basis words kept on an item: a long payer name and a fallback still fit
 LATER_PAID_SHARE = 0.95             # a later payment of at least this share of the shortfall covers it (precision guard)
@@ -4282,6 +4287,12 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     cat, sig = item.get("category"), item.get("signal")
     if cat == "refund" or sig == "CREDIT_BALANCE":
         return 0, 0.0, "Money owed back, not money to recover"
+    if item.get("state_rule") in POSTING_ONLY_RULES:
+        # its state says what is left is a posting in EMA (a takeback EMA never posted: K9 of the review of 2026-12-01 ranked
+        # one at the denial's dollars times a recovery rate): nothing to recover, so it never ranks above money to get back
+        return 0, 0.0, "A posting in EMA: nothing is owed back and nothing is to recover"
+    if item.get("state_rule") in OWED_BACK_RULES:
+        return 0, 0.0, "Money owed back, not money to recover"
     if dollars <= 0:
         return 0, None, "Nothing at stake on this item"
     if cat not in ("denial", "bundling") or sig in CLAIM_SIGNALS:
@@ -4333,7 +4344,7 @@ def apply_expected_values(conn: sqlite3.Connection, rates: dict | None = None) -
     rates = rates if rates is not None else recovery_rates(conn)
     cols = set(_cols(conn, "findings"))
     want = ["finding_id", "category", "signal", "shortfall_cents", "expected_cents", "paid_cents", "carc", "payer_group",
-            "billed_code", "original_procedure_code", "procedure_code", "modifiers", "service_date", "line_key", "claim_key"]
+            "billed_code", "original_procedure_code", "procedure_code", "modifiers", "service_date", "line_key", "claim_key", "state_rule"]
     sel = [c if c in cols else f"NULL AS {c}" for c in want]
     # the evidence only where rarely_paid.item_codes reads an item's codes from it (a denial only EMA saw, a whole-claim
     # denial), so the run's facts are found for the codes the drawer shows; read in batches, never the whole table at once
