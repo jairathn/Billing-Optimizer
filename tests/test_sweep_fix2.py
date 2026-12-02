@@ -214,3 +214,105 @@ def test_p2_a_residue_on_a_paid_line_stays_a_small_balance_clean_up(store, ledge
     load(store, ledger, tmp_path, [charge(F.link_no(1), amount=83), pay(F.link_no(1), F.check_no(1), 80, posted=D(2026, 4, 2)),
                                    adj(F.link_no(1), "CO-45", 3, posted=D(2026, 4, 17), contractual=True), later(posted=D(2026, 5, 1))])
     assert st(store, "2026-05-03")["rule"] != "staff_writeoff"
+
+
+# ================================================================ P3: a share the patient's spending account paid (PR-187)
+import json  # noqa: E402
+import sqlite3  # noqa: E402
+
+import pytest  # noqa: E402
+
+from remitwatch import detect  # noqa: E402
+from tests import test_billed_second_payer_closes_or_stays_listed as B  # noqa: E402
+
+KINDS = ["file", "compact"]
+
+
+def _detection_env(monkeypatch) -> None:
+    """The settings of a detection run (tests/test_billed_second_payer_closes_or_stays_listed.py's own)."""
+    for k, v in (("REMITWATCH_MODE", "server"), ("REMITWATCH_EMA_STRICT", "1"), ("REMITWATCH_TZ", "America/New_York")):
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(B.er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_LEDGER",
+              "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES", "REMITWATCH_STATE_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    B.ec._LAST_POST.clear()
+    states._RESPONSE_CACHE.clear()
+    states._RECOVERY_CACHE.clear()
+
+
+def _account_world(s, lg, w, *, offset: bool) -> None:
+    """A commercial payer allowed 99214 at $55.03 and paid it all; its 835 put $11.01 of coinsurance on the patient (PR-2)
+    and, with the offset, took it off again at once (PR-187 -$11.01: the patient's spending account paid it through the
+    payer). EMA holds Testcare Health as the second payer, posted the payment and the CO-45 write-down, and shows $0 open."""
+    adj_ = [("CO", "45", 36.69), ("PR", "2", 11.01)] + ([("PR", "187", -11.01)] if offset else [])
+    paid = 55.03 if offset else 44.02
+    B.remit(s, trace="777000444", paid_on="2026-04-01",
+            claims=[{"pcn": F.claim_id(8), "last": "SAMPLE", "first": "DELTA",
+                     "lines": [(B.S, "99214", 91.72, paid, adj_, {"allowed_cents": 5503})]}])
+    kw = dict(patient=2, secondary=F.PAYERS["commercial"])
+    rows = [B.charge(F.link_no(8), cpt="99214", amount=91.72, **kw),
+            B.pay(F.link_no(8), "777000444", paid, cpt="99214", posted=D(2026, 4, 3), **kw),
+            B.adj(F.link_no(8), "CO-45", 36.69, cpt="99214", posted=D(2026, 4, 3), contractual=True, **kw)]
+    if not offset:
+        rows.append(B.adj(F.link_no(8), "CO-253", 11.01, cpt="99214", posted=D(2026, 4, 3), **kw))   # EMA closed the line
+    ar = [F.ar_row(claim=F.claim_id(8), link=F.link_no(8), status="Payment Pending", current=0, aging=D(2026, 4, 3), svc=B.SVC,
+                   patient=2, secondary=F.PAYERS["commercial"], cpt="99214")]
+    B.denial_world(s, lg, w, rows, ar_rows=ar)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_p3_an_open_second_payer_item_the_spending_account_settled_goes_to_done_with_its_proof(tmp_path, monkeypatch, kind):
+    """88ee2d4d, 7932af81, 149864c0: raised by a release that read PR-2 alone as the patient's share, then never raised
+    again once PR-187 was counted (guard A, C21), so the self-check kept them on Work now as items that vanished with no
+    reason. The next run closes such an item: done, rule share_paid_by_account, the 835's offset as its proof; never a new
+    item, and never kept by the self-check."""
+    _detection_env(monkeypatch)
+    s, lg = B._store(tmp_path, kind, monkeypatch)
+    _account_world(s, lg, tmp_path, offset=True)
+    # the earlier release: PR-187 not counted, and no state that closes such an item
+    monkeypatch.setattr(detect, "SNB_SHARE", ("1", "2", "3"))
+    if hasattr(states, "share_paid_by_account"):
+        monkeypatch.setattr(states, "share_paid_by_account", lambda fx: None)
+    B._run(s, B.DAY1, 1)
+    first = [f for f in B._snb(s) if not f["stale"]]
+    assert len(first) == 1 and first[0]["work_state"] == "work_now", [(f["work_state"], f["state_rule"]) for f in first]
+    fid = first[0]["finding_id"]
+    monkeypatch.undo()
+    _detection_env(monkeypatch)
+    if kind == "compact":
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_EMA_REPORTS", "all")
+    B._run(s, "2026-05-10", 2)
+    rows = {f["finding_id"]: f for f in B._snb(s)}
+    f = rows[fid]
+    assert not f["stale"] and (f["work_state"], f["state_rule"]) == ("done", "share_paid_by_account"), (f["work_state"], f["state_rule"], f["state_basis"])
+    assert "spending account" in f["state_basis"] and "PR-187" in f["state_basis"], f["state_basis"]
+    s.conn.row_factory = sqlite3.Row
+    x = states.state_of(s.conn, dict(s.conn.execute("SELECT * FROM findings WHERE finding_id=?", (fid,)).fetchone()), today="2026-05-10")
+    proof = x["evidence"]
+    assert proof and proof[0]["source"] == "835" and "PR-2 $11.01" in proof[0]["text"] and "-$11.01" in proof[0]["text"], proof
+    assert not s.conn.execute("SELECT 1 FROM finding_events WHERE finding_id=? AND kind='kept_by_selfcheck'", (fid,)).fetchone()
+    # stable: the next run closes it the same way
+    B._run(s, "2026-05-11", 3)
+    f = {x["finding_id"]: x for x in B._snb(s)}[fid]
+    assert (f["work_state"], f["state_rule"]) == ("done", "share_paid_by_account") and not f["stale"]
+    lg.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_p3_no_item_is_raised_for_the_offset_and_the_share_alone_is_still_listed(tmp_path, monkeypatch, kind):
+    """A first run with the offset raises nothing (no item to close: none is made). The control: PR-2 $11.01 alone, EMA
+    closed at $0 with the share written off, Testcare Health on file and never billed: still listed."""
+    found = {}
+    for offset in (True, False):
+        d = tmp_path / f"{kind}-{offset}"
+        d.mkdir()
+        _detection_env(monkeypatch)
+        s, lg = B._store(d, kind, monkeypatch)
+        _account_world(s, lg, d, offset=offset)
+        B._run(s, B.DAY1, 1)
+        found[offset] = [f for f in B._snb(s) if not f["stale"]]
+        lg.close()
+    assert found[True] == [], [(f["work_state"], f["state_rule"]) for f in found[True]]
+    assert len(found[False]) == 1 and found[False][0]["work_state"] == "work_now", [(f["work_state"], f["state_rule"]) for f in found[False]]
