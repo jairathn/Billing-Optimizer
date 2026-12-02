@@ -12822,8 +12822,16 @@ class Detector:
             for p, day, cents in rows:
                 taken[p["line_key"]].append((day or "", int(cents or 0)))
         gone: dict[str, str] = {}
-        self._emit_protos("unposted_remits", self._ema_step("unposted_remits", ec.unposted_remits, self.conn, today=self.today,
-                                                            taken=taken, gone=gone))
+        protos = self._ema_step("unposted_remits", ec.unposted_remits, self.conn, today=self.today, taken=taken, gone=gone) or []
+        keep = []
+        for p in protos:
+            if p.get("only_if_listed") and not self._listed_before(p):
+                # money the remittance added and took back itself (sweep fix 2, P4): no item is made for it; one an earlier
+                # release listed is made again for states.py to close as done, with its proof
+                self._retire(_fid(p.get("id_signal") or p["signal"], *p["key_parts"]), "posted_net_of_own_offset")
+                continue
+            keep.append(p)
+        self._emit_protos("unposted_remits", keep)
         # the payments C4 judged and no longer lists (their claims explain the difference, counted in meta ema:unposted):
         # retired on purpose, so the self-check does not keep their old items as vanished
         for tk, why in gone.items():

@@ -3975,6 +3975,10 @@ def _decide(fx: dict, today: str) -> dict:
         return put("work_now", "fees", "A takeback to match to the payer's overpayment letter, and to dispute if it was not owed"
                    if sig == "TAKEBACK" else "A payment fee the payer's vendor took: ask for standard EFT with no fee")
     if sig == "REMIT_NOT_POSTED":
+        own_off = posted_net_of_own_offset(f)
+        if own_off:
+            # what the remittance added to its lines it took back itself, and EMA holds the rest (sweep fix 2, P4)
+            return put("done", "posted_net_of_own_offset", own_off[0], own_off[1])
         if _ev(f).get("informational"):
             # an informational remittance (BPR04 'NON' or a $0 deposit) reported it paid and no money came with it or after
             # it (C54): money to ask the payer for, never a posting
@@ -4916,6 +4920,34 @@ def _lower(t: str) -> str:
     if w in _SENTENCE_WORDS and w != "EMA's":
         return t[:1].lower() + t[1:]
     return t
+
+
+def posted_net_of_own_offset(f: dict) -> tuple[str, list] | None:
+    """Sweep fix 2, P4: a REMIT_NOT_POSTED item whose payment added money to its own lines (a negative CAS) and took it back
+    on the same remittance (PLB), with EMA holding what the payer kept (ema_checks._own_offsets, its evidence 'own_offset'):
+    nothing to post. (basis, proof rows): the 835's add-on and the claims paid, the PLB and the deposit, each EMA posting."""
+    o = _ev(f).get("own_offset")
+    if not isinstance(o, dict) or int(o.get("cents") or 0) <= 0:
+        return None
+    x, on = int(o["cents"]), o.get("payment_date")
+    cas = [c for c in o.get("cas") or [] if isinstance(c, (list, tuple)) and len(c) >= 4]
+    plb = [p for p in o.get("plb") or [] if isinstance(p, (list, tuple)) and len(p) >= 2]
+    ema = [e for e in o.get("ema") or [] if isinstance(e, (list, tuple)) and len(e) >= 3]
+    codes = ", ".join(sorted({str(c[2]) for c in cas})) or "a negative adjustment"
+    reasons = ", ".join(sorted({str(p[0]) for p in plb})) or "an adjustment"
+    rows = [{"source": "835", "kind": "proof", "date": on,
+             "text": f"The 835 of {day(on)} paid {usd(o.get('claims_paid'))} on its claims; {usd(sum(int(c[3]) for c in cas))} of it the payer "
+                     "added to the lines (" + ", ".join(f"{c[0]} {c[2]} -{usd(c[3])}" for c in cas) + ")"},
+            {"source": "835", "kind": "proof", "date": on,
+             "text": f"On the same remittance the payer took {usd(x)} back (PLB {reasons}): the deposit was {usd(o.get('deposit_cents'))}"}]
+    rows += [{"source": "production", "kind": "payment", "date": e[0],
+              "text": f"EMA posted {usd(e[2])} on {day(e[0])} under a check ending {tail(e[1]) or '?'}"} for e in ema]
+    held = sum(int(e[2] or 0) for e in ema)
+    first = min((str(e[0]) for e in ema if e[0]), default=None)
+    lead = (f"EMA posted the {usd(held)} the payer kept" + (f" on {day(first)}" if first else "")
+            + (" under another check" if o.get("unmatched") else "")) if ema else "EMA holds what the payer kept"
+    return (f"{lead}. The {usd(x)} the remittance added to the line ({codes}) it took back on the same remittance (PLB "
+            f"{reasons}): nothing to post", rows)
 
 
 SHARE_CODES = ("1", "2", "3")

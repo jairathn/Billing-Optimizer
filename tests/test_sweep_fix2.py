@@ -316,3 +316,113 @@ def test_p3_no_item_is_raised_for_the_offset_and_the_share_alone_is_still_listed
         lg.close()
     assert found[True] == [], [(f["work_state"], f["state_rule"]) for f in found[True]]
     assert len(found[False]) == 1 and found[False][0]["work_state"] == "work_now", [(f["work_state"], f["state_rule"]) for f in found[False]]
+
+
+# ========================================================== P4: money a remittance added and took back on the same remittance
+from remitwatch import ema_checks as ec  # noqa: E402
+from tests import test_guard_unposted_claims as U  # noqa: E402
+
+T1 = "880077230"                        # the payment's trace (invented)
+
+
+def _unposted_store(tmp_path, monkeypatch, kind):
+    """A store of either kind with the readers' settings of tests/test_guard_unposted_claims.py."""
+    monkeypatch.setattr(U.er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
+    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_LEDGER",
+              "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES"):
+        monkeypatch.delenv(k, raising=False)
+    ec._LAST_POST.clear()
+    states._RESPONSE_CACHE.clear()
+    states._RECOVERY_CACHE.clear()
+    if kind == "compact":
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_EMA_REPORTS", "all")
+    s, lg = B._store(tmp_path, kind, monkeypatch)
+    detect.ensure_schema(s.conn)
+    return s, lg
+
+
+def _added_and_taken_back(s, lg, tmp_path, *, ema=77.23, neg_cas=True, ref="ZZ1", other_claim=False) -> str:
+    """One payment (deposit $77.23): claim 1's line paid $150.00, its CAS CO-45 $36.63 and CO-100 -$72.77 (the payer added
+    $72.77 to the line), and a PLB WO of $72.77 on the same remittance took it back. EMA linked the claim, posted `ema` from
+    the payer under a check no 835 carries ('P9') six days later, and shows $0 open. Twins: no negative CAS on the line (a
+    $186.63 charge paid $150.00), or the reference naming another claim on file (claim 7, paid before)."""
+    if other_claim:
+        U.remit(s, trace="880000071", paid_on="2026-02-10",
+                claims=[{"pcn": F.claim_id(7), "lines": [U.ln("99212", 120, 72.77, [("CO", "45", 47.23)])]}])
+    lines = ([U.ln("99214", 113.86, 150.00, [("CO", "45", 36.63), ("CO", "100", -72.77)])] if neg_cas else
+             [U.ln("99214", 186.63, 150.00, [("CO", "45", 36.63)])])
+    tk = U.remit(s, trace=T1, paid_on="2026-03-28", plb=[("WO", ref, 72.77)], claims=[{"pcn": F.claim_id(1), "lines": lines}])
+    rows = [U.charge(F.link_no(1), cpt="99214", amount=113.86 if neg_cas else 186.63),
+            U.pay(F.link_no(1), "P9", ema, cpt="99214", posted=D(2026, 4, 3)),
+            U.F.production_row(link=F.link_no(1), cpt="99214", reason="CO-45", contractual=36.63 if neg_cas else 109.40,
+                               posted=D(2026, 4, 3), status="Resolved/Other")]
+    if other_claim:
+        rows += [U.charge(F.link_no(7), cpt="99212", amount=120), U.pay(F.link_no(7), "880000071", 72.77, cpt="99212", posted=D(2026, 2, 12))]
+    U.load(s, lg, tmp_path, rows + [U.later()], U.pairs(1, 7) if other_claim else U.pairs(1))
+    return tk
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_p4_money_added_and_taken_back_on_the_same_remittance_is_nothing_to_post(tmp_path, monkeypatch, kind):
+    """d63b9851: the payment's claim paid $150.00, but $72.77 of it the payer added to the line (CO-100 -$72.77) and took
+    back on the same remittance (PLB WO $72.77, naming no claim): the deposit was $77.23, and EMA posted the $77.23 under
+    another check six days later. Nothing to post: no item, the $72.77 counted apart (offset_self)."""
+    s, lg = _unposted_store(tmp_path, monkeypatch, kind)
+    tk = _added_and_taken_back(s, lg, tmp_path)
+    U.run(s)
+    assert U.unposted(s, tk) == [], [(f["title"], f["shortfall_cents"]) for f in U.unposted(s, tk)]
+    got = U.summary(s)
+    assert got["offset_self_n"] == 1 and got["offset_self_cents"] == 7277, got
+    assert got["n"] == 0 and got["short_n"] == 0, got
+    lg.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_p4_an_item_listed_before_is_closed_as_done_with_the_remittance_and_emas_postings_as_proof(tmp_path, monkeypatch, kind):
+    """The item an earlier release listed at $72.77 ('not posted in EMA') is not dropped: the next run closes it as done
+    (posted_net_of_own_offset) with the 835's add-on, the PLB that took it back and EMA's posting as its proof rows."""
+    s, lg = _unposted_store(tmp_path, monkeypatch, kind)
+    tk = _added_and_taken_back(s, lg, tmp_path)
+    if hasattr(ec, "_own_offsets"):
+        monkeypatch.setattr(ec, "_own_offsets", lambda *a, **k: {})      # the earlier release: no own offset
+    U.run(s)
+    before = U.unposted(s, tk)
+    assert len(before) == 1 and before[0]["shortfall_cents"] == 7277 and before[0]["work_state"] == "work_now", before
+    fid = before[0]["finding_id"]
+    monkeypatch.undo()
+    monkeypatch.setattr(U.er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
+    if kind == "compact":
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_EMA_REPORTS", "all")
+    U.run(s, today="2026-05-04")
+    after = {f["finding_id"]: f for f in U.unposted(s, tk)}
+    assert fid in after, "the item left with no state and no proof"
+    f = after[fid]
+    assert (f["work_state"], f["state_rule"]) == ("done", "posted_net_of_own_offset"), (f["work_state"], f["state_rule"], f["state_basis"])
+    assert "$72.77" in f["state_basis"] and "PLB WO" in f["state_basis"] and "nothing to post" in f["state_basis"], f["state_basis"]
+    s.conn.row_factory = sqlite3.Row
+    x = states.state_of(s.conn, dict(s.conn.execute("SELECT * FROM findings WHERE finding_id=?", (fid,)).fetchone()), today="2026-05-04")
+    sources = [r["source"] for r in x["evidence"]]
+    assert sources.count("835") == 2 and "production" in sources, x["evidence"]
+    assert any("CO-100" in r["text"] for r in x["evidence"]) and any("ending P9" in r["text"] for r in x["evidence"]), x["evidence"]
+    assert not s.conn.execute("SELECT 1 FROM finding_events WHERE finding_id=? AND kind='kept_by_selfcheck'", (fid,)).fetchone()
+    lg.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("twin, cents", [("ema_short", 3723), ("other_claim", 7277), ("no_cas", 7277)])
+def test_p4_the_twins_that_must_still_be_listed(tmp_path, monkeypatch, kind, twin, cents):
+    """EMA posted only $40.00: $37.23 is still to post. The PLB names another claim on file (claim 7): a recoupment of
+    that claim, never this line's add-on: listed. No negative CAS on the line: the PLB took back something else: listed."""
+    s, lg = _unposted_store(tmp_path, monkeypatch, kind)
+    kw = {"ema_short": dict(ema=40.00), "other_claim": dict(other_claim=True, ref=F.claim_id(7)), "no_cas": dict(neg_cas=False)}[twin]
+    tk = _added_and_taken_back(s, lg, tmp_path, **kw)
+    U.run(s)
+    got = U.unposted(s, tk)
+    assert len(got) == 1 and got[0]["shortfall_cents"] == cents and got[0]["work_state"] == "work_now", \
+        [(f["title"], f["shortfall_cents"], f["work_state"]) for f in got]
+    lg.close()
