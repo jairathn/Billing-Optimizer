@@ -3754,6 +3754,75 @@ def _lines_835_by_bill(conn: sqlite3.Connection, bills: Iterable[str]) -> dict[s
     return out
 
 
+# a payer's answer as a later payer (CLP02 2, 3, 20, 21): it shows that payer's decision, never the first payer's own
+LATER_PAYER_STATUSES = ("2", "3", "20", "21")
+
+
+def _later_payer_answers(conn: sqlite3.Connection, lines: Sequence[dict]) -> dict[tuple, set[str]]:
+    """E1 (guard-ML): for EMA lines an 835 line seems to answer, {(link, svc, cpt): the payer groups of those 835s} where
+    every 835 line for the EMA line's bill (and, for a professional line, its patient), date and code is on a claim a payer
+    processed as a later payer (LATER_PAYER_STATUSES). Such a remittance is the second payer's answer (OA-23: the first
+    payer's decision stands): it is no remittance of the first payer's, so it cannot stand for a denial the first payer
+    posted in EMA when that payer's own 835 is not on file. A line with any other 835 line (an answer as primary, a whole
+    claim denied, a reversal) is left out: the 835 decides there, as before. lines: dicts with link, svc, cpt, bill,
+    map_method, name_key, facility."""
+    found: dict[tuple, list] = defaultdict(list)       # (link, svc, cpt) -> [(claim status, 835 payer)]
+    if not lines or not _table(conn, "lines"):
+        return {}
+    by_bill: dict[str, list] = defaultdict(list)
+    for ln in lines:
+        if ln.get("bill") and ln.get("map_method") != "conflict":
+            by_bill[ln["bill"]].append(ln)
+    for part in _chunks(sorted(by_bill)):
+        _temp(conn, "ec_lp", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
+        for b, svc, code, ocode, st, payer in conn.execute("""SELECT b.bill, COALESCE(l.service_date, c.statement_from),
+                    l.procedure_code, l.original_procedure_code, c.claim_status_code, COALESCE(c.payer_name, t.payer_name)
+                FROM temp.ec_lp b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
+                JOIN transactions t ON t.transaction_key = c.transaction_key
+                JOIN lines l ON l.claim_key = c.claim_key
+                WHERE rw_bill(c.patient_control_number) = b.bill AND COALESCE(t.superseded, 0) = 0"""):
+            for ln in by_bill[b]:
+                if svc == ln["svc"] and ln["cpt"] in (code, ocode):
+                    found[(ln["link"], ln["svc"], ln["cpt"])].append((str(st or ""), payer))
+    _drop(conn, "ec_lp")
+    nks: dict[tuple, list] = defaultdict(list)
+    for ln in lines:
+        if not (ln.get("facility") or 0) and ln.get("name_key") is not None:
+            nks[(ln["name_key"], ln["svc"], ln["cpt"])].append((ln["link"], ln["svc"], ln["cpt"]))
+    if nks:
+        _temp(conn, "ec_lpd", ["svc TEXT PRIMARY KEY"], [(d,) for d in sorted({k[1] for k in nks if k[1]})])
+        _temp(conn, "ec_lpc", ["cpt TEXT PRIMARY KEY"], [(c,) for c in sorted({k[2] for k in nks if k[2]})])
+        for nk, cnk, svc, code, ocode, st, payer in conn.execute(
+                """SELECT rw_name_key(c.patient_last, c.patient_first),
+                          CASE WHEN c.corrected_patient_last IS NOT NULL OR c.corrected_patient_first IS NOT NULL
+                               THEN rw_name_key(COALESCE(c.corrected_patient_last, c.patient_last),
+                                                COALESCE(c.corrected_patient_first, c.patient_first)) END,
+                          l.service_date, l.procedure_code, l.original_procedure_code, c.claim_status_code,
+                          COALESCE(c.payer_name, t.payer_name)
+                   FROM lines l JOIN claims c ON c.claim_key = l.claim_key
+                   JOIN transactions t ON t.transaction_key = c.transaction_key
+                   WHERE COALESCE(t.superseded, 0) = 0 AND l.service_date IN (SELECT svc FROM temp.ec_lpd)
+                     AND (l.procedure_code IN (SELECT cpt FROM temp.ec_lpc) OR l.original_procedure_code IN (SELECT cpt FROM temp.ec_lpc))"""):
+            for n in {nk, cnk} - {None}:
+                for cd in {code, ocode} - {None}:
+                    for key in nks.get((n, svc, cd), ()):
+                        found[key].append((str(st or ""), payer))
+        _drop(conn, "ec_lpd", "ec_lpc")
+    from .codes import normalize_payer
+    return {key: {normalize_payer(p)[0] for _st, p in rows if p} for key, rows in found.items()
+            if rows and all(st in LATER_PAYER_STATUSES for st, _p in rows)}
+
+
+def _first_payers_own_denial(conn: sqlite3.Connection, ln: dict, dgrp: str | None, later: set[str]) -> bool:
+    """E1 (guard-ML): whether a denial EMA posted for a line whose only 835s are a later payer's (_later_payer_answers) is the
+    visit's first payer's own, which no remittance on file answers: the denying payer is the line's first payer, and none
+    of the 835s is that payer's (a payer's own denial with its own 835 on file stays the 835's)."""
+    if not dgrp or not ln.get("primary_payer"):
+        return False
+    first = er.payer_group_of(conn, ln["primary_payer"])[0]
+    return _same_payer(dgrp, first) and not any(_same_payer(dgrp, g) for g in later)
+
+
 def _class_category(cls: str, code: str | None) -> str:
     if cls == "bundling":
         return "bundling"
@@ -3863,6 +3932,19 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
     # code answers it only for its own part (part_fits: the TC paid never covers a denial of the reading, 26)
     own_parts = line_parts(conn, {(ln["link"], ln["svc"], ln["cpt"]) for ln in lines if ln["name_key"] is not None})
     paid_elsewhere = _paid_on_other_links(conn, nk_keys)
+
+    def covered_835(ln: dict, key: tuple) -> bool:
+        """2. an 835 line for the EMA line: by its patient, date and code (a professional line's part of the service: a
+        corrected claim under a new bill), or by its bill, date and code (or original code)."""
+        if not (ln["facility"] or 0) and ln["name_key"] is not None and part_fits(
+                own_part(own_parts.get(key)), seen_nk.get((ln["name_key"], ln["svc"], ln["cpt"])) or ()):
+            return True
+        return bool(ln["bill"] and ln["map_method"] != "conflict" and any(
+            x[0] == ln["svc"] and ln["cpt"] in (x[1], x[2]) for x in by_bill.get(ln["bill"], [])))
+    # E1: of the lines of a visit with a second payer that an 835 line covers, those whose every 835 line is only that later
+    # payer's answer: the first payer's own denial there is EMA's to show (decided once the denying payer is known, below)
+    later_only = _later_payer_answers(conn, [ln for ln in lines if ln.get("secondary_payer")
+                                             and covered_835(ln, (ln["link"], ln["svc"], ln["cpt"]))])
     claim_ids = _claim_id_of_links(conn, {ln["link"] for ln in lines})
     items: dict[tuple, dict] = {}
     sec_groups: dict[str, tuple] = {}
@@ -3908,14 +3990,11 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
         ar_row = ln.get("ar_denied")
         if net < DENIAL_MIN and not ar_row:
             continue
-        # 2. no 835 coverage (the patient-day key of a professional line too: a corrected claim under a new bill)
-        if not (ln["facility"] or 0) and ln["name_key"] is not None and part_fits(
-                own_part(own_parts.get(key)), seen_nk.get((ln["name_key"], ln["svc"], ln["cpt"])) or ()):
+        # 2. no 835 coverage (covered_835); an 835 that is only a later payer's answer is decided below (E1)
+        covered = covered_835(ln, key)
+        if covered and key not in later_only:
             continue
         if ln["bill"] and ln["map_method"] != "conflict":
-            codes = {ln["cpt"]}
-            if any(x[0] == ln["svc"] and (x[1] in codes or x[2] in codes) for x in by_bill.get(ln["bill"], [])):
-                continue
             if any(x[3] == "4" and (x[0] == ln["svc"] or x[0] is None) for x in by_bill.get(ln["bill"], [])):
                 continue
             if has_835_finding is not None:
@@ -3941,6 +4020,8 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
         cls = top[2]
         dgrp = dgrp or ln["payer_group"] or "Unknown"
         dkind = dkind or "other"
+        if covered and not _first_payers_own_denial(conn, ln, dgrp, later_only[key]):
+            continue                # the 835 on file is the denying payer's own, or the denial is not the first payer's (E1)
         # 3. not paid since; and what the line is expected to bring
         paid_after, paid_before = 0, []
         for p in pays.get(key, []):

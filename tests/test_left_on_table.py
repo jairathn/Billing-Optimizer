@@ -7,6 +7,10 @@ is a group here, with the rule that should have listed it:
   D1   a code billed on two lines of one bill (two lesions), the payer paid one line and denied the other as a duplicate
        on an answer of its own: the paid line was read as covering the denied one, because only the denied answer's
        own lines were counted. What the bill's claim file (837) billed for the code and date is what must be paid.
+  D2   a line the payer priced (its allowed amount reported) and paid nothing for a reason of its own: the zero-paid
+       line rule read only lines allowed nothing, the underpayment rule only paid lines.
+  E1   a denial only EMA saw, from the visit's first payer, beside an 835 that is only the second payer's answer: any
+       835 line of the bill and date counted as the denial's own remittance.
 
 Every claim, member number, amount and date here is invented (tests/test_remitwatch.remit, tests/test_features.svc).
 Each test runs on the server's store file and on the compact in-memory store the serverless cycle builds and analyses.
@@ -267,3 +271,169 @@ def test_d2_control_a_visit_paid_on_its_line_is_no_denial(tmp_path, kind):
     Detector(s, run_id="t", today="2026-11-24").run()
     assert not [r for r in _em_items(s) if r["signal"] == "EM_BUNDLED_MOD25"]
     s.close()
+
+
+# ============================================================================================================ E1
+# A denial only EMA saw, from the visit's first payer, while the only remittance on file for the line is the second payer's
+# (processed as secondary, CLP02 2: nothing paid, OA-23 for the first payer's decision). The EMA denial rule counted any
+# 835 line of the bill (or of the patient), date and code as the denial's own remittance, so the first payer's denial was
+# never listed; and no 835 rule lists a second payer's OA-23 either (sample DE11: a visit with 24 and 57 the first payer
+# denied in EMA, the second payer's 835 on file).
+from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er  # noqa: E402
+from remitwatch.store import Store  # noqa: E402
+from tests import ema_fixtures as F, test_ema_wiring as TW  # noqa: E402
+
+P = F.PAYERS
+LINK = F.link_no(2)
+
+
+@pytest.fixture
+def ema_env(monkeypatch):
+    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
+    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES",
+              "REMITWATCH_EMA_LEDGER", "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES"):
+        monkeypatch.delenv(k, raising=False)
+    ec._LAST_POST.clear()
+
+
+def _ema_world(tmp_path, kind: str):
+    s = _store(tmp_path, kind)
+    er.ensure_schema(s.conn)
+    s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (TW.SALT_HEX,))
+    s.conn.commit()
+    return s, el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+
+
+def _second_answer(s, svc: dt.date, *, status: str = "2", paid: float = 0.0, reasons=(("OA", "23", 150),),
+                   payer: str = "BLUE CROSS TEST") -> None:
+    """The second payer's 835 for the visit's 99213 (EMA claim 2's claim id, paid three weeks after the visit), and the
+    claim id tied to EMA claim 2 (the A/R's pairs)."""
+    on = (svc + dt.timedelta(days=21)).isoformat()
+    TW.remit(s, trace="SECOND-1", paid_on=on, status=status, payer=payer,
+             claims=[{"pcn": F.claim_id(2), "last": "SAMPLE", "first": "BRAVO", "lines": [(svc.isoformat(), "99213", 150, paid, list(reasons))]}])
+    s.conn.execute("INSERT INTO ema_claim_links (claim_id, link, bill, first_seen, last_seen) VALUES (?,?,?,?,?)",
+                   (F.claim_id(2), LINK, F.bill_id(2), on, on))
+    s.conn.commit()
+
+
+def _first_denial(svc: dt.date, *, payer: str = P["medicare"], reason: str = "CO-97", amount: float = 150, extra=()) -> list[dict]:
+    """EMA claim 2: the visit's 99213 (first payer Medicare, second Blue Cross), answered in EMA by `payer` 39 days after:
+    its $0 answer under its paper check, with its denial reason posted that day."""
+    kw = dict(patient=1, svc=svc, primary=P["medicare"], secondary=P["bcbs"])
+    on = svc + dt.timedelta(days=39)
+    return [TW.charge(LINK, payer=P["medicare"], **kw), TW.pay(LINK, "FIRST-PAPER-1", 0, posted=on, payer=payer, **kw),
+            TW.adj(LINK, reason, amount, posted=on, payer=payer, **kw)] + list(extra)
+
+
+def _load(s, lg, tmp_path, svc: dt.date, rows: list[dict], ar_rows=None) -> None:
+    """EMA's reports of the visit (and a later charge of another patient that carries Production's date 60 days on)."""
+    later = TW.charge(F.link_no(99), cpt="99212", patient=3, svc=svc + dt.timedelta(days=18), posted=svc + dt.timedelta(days=60),
+                      status="Payment Pending")
+    TW.load(s, lg, tmp_path, rows + [later], ar_rows)
+    ec.classify_checks(s.conn)
+
+
+def _c5(s, svc: dt.date) -> list[dict]:
+    today = (svc + dt.timedelta(days=62)).isoformat()
+    return [i for i in ec.ema_denials(s.conn, today=today) if i["key_parts"][0] == LINK]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("svc", [dt.date(2026, 3, 2), dt.date(2024, 2, 29), dt.date(2025, 12, 31)])
+@pytest.mark.parametrize("shape", ["reason", "ar_denied"])
+def test_e1_the_first_payers_ema_denial_beside_only_the_second_payers_835_is_listed(tmp_path, kind, svc, shape, ema_env):
+    """The first payer's denial in EMA (its CO-97 posted with its $0 answer; or, as in the sample, the A/R's Denied row
+    with the denial's amount and no reason posted); the only 835 for the line is the second payer's, processed as
+    secondary with nothing paid (OA-23): the denial is EMA's to show, and it is listed, the first payer's. (A leap day and
+    a year end as the visit: EMA's readers take no posting dated after today.)"""
+    s, lg = _ema_world(tmp_path, kind)
+    try:
+        _second_answer(s, svc)
+        if shape == "reason":
+            _load(s, lg, tmp_path, svc, _first_denial(svc))
+        else:
+            kw = dict(patient=1, svc=svc, primary=P["medicare"], secondary=P["bcbs"])
+            ar = [F.ar_row(claim=F.claim_id(2), link=LINK, status="Denied", denial=150, current=150, svc=svc, patient=1,
+                           primary=P["medicare"], secondary=P["bcbs"])]
+            _load(s, lg, tmp_path, svc, [TW.charge(LINK, payer=P["medicare"], status="Denied", **kw)], ar_rows=ar)
+        got = _c5(s, svc)
+        assert len(got) == 1, got
+        assert got[0]["signal"] == "EMA_DENIED" and got[0]["claim"]["payer_group"] == er.payer_group_of(s.conn, P["medicare"])[0]
+    finally:
+        lg.close()
+        s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["first_payers_835", "first_payers_own_835_as_secondary", "second_payers_own_denial",
+                                  "second_payers_own_denial_after_the_first_paid", "a_later_payers_denial_under_another_name",
+                                  "paid_since", "reversed", "nets_to_zero"])
+def test_e1_control_a_denial_the_835_on_file_answers_or_paid_since_is_not_listed(tmp_path, kind, case, ema_env):
+    """Guards: the 835 on file is a payer's answer as primary (CLP02 1: the 835 decides, as before); the first payer's own
+    835 on file, though it processed the claim as secondary (CO-22); EMA's denial is the second payer's own, and its 835 is
+    on file (with nothing paid by the first payer, and after the first payer paid its share); a later payer's denial under
+    a name the 835's payer is not (only the first payer's own denial is EMA's to show); the second payer paid the line
+    since (EMA posted its payment after the denial); the first payer's denial reversed in EMA; a denial that nets to $0."""
+    svc = dt.date(2026, 3, 2)
+    s, lg = _ema_world(tmp_path, kind)
+    try:
+        later = svc + dt.timedelta(days=45)
+        kw = dict(patient=1, svc=svc, primary=P["medicare"], secondary=P["bcbs"])
+        if case == "first_payers_835":
+            _second_answer(s, svc, status="1", reasons=(("CO", "97", 150),), payer="MEDICARE TEST REGION")
+            rows = _first_denial(svc)
+        elif case == "first_payers_own_835_as_secondary":
+            _second_answer(s, svc, reasons=(("CO", "22", 150),), payer="MEDICARE TEST REGION")
+            rows = _first_denial(svc)
+        elif case == "second_payers_own_denial":
+            _second_answer(s, svc, reasons=(("CO", "197", 150),))
+            rows = _first_denial(svc, payer=P["bcbs"], reason="CO-197")
+        elif case == "second_payers_own_denial_after_the_first_paid":
+            _second_answer(s, svc, reasons=(("CO", "197", 70),))
+            paid = svc + dt.timedelta(days=20)
+            rows = _first_denial(svc, payer=P["bcbs"], reason="CO-197", amount=70, extra=[
+                TW.pay(LINK, "FIRST-PAPER-0", 80, posted=paid, payer=P["medicare"], **kw)])
+        elif case == "a_later_payers_denial_under_another_name":
+            _second_answer(s, svc, reasons=(("CO", "197", 70),))
+            paid = svc + dt.timedelta(days=20)
+            rows = _first_denial(svc, payer=P["commercial"], reason="CO-197", amount=70, extra=[
+                TW.pay(LINK, "FIRST-PAPER-0", 80, posted=paid, payer=P["medicare"], **kw)])
+        elif case == "paid_since":
+            _second_answer(s, svc, paid=100.0, reasons=(("OA", "23", 50),))
+            rows = _first_denial(svc, extra=[TW.pay(LINK, "SECOND-1", 100, posted=later, payer=P["bcbs"], **kw)])
+        elif case == "reversed":
+            _second_answer(s, svc)
+            rows = _first_denial(svc, extra=[TW.adj(LINK, "CO-97", -150, posted=later, payer=P["medicare"], **kw)])
+        else:
+            _second_answer(s, svc)
+            rows = _first_denial(svc, amount=0)
+        _load(s, lg, tmp_path, svc, rows)
+        assert _c5(s, svc) == []
+    finally:
+        lg.close()
+        s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_e1_listed_on_the_billers_list_and_a_persons_decision_stands(tmp_path, kind, ema_env):
+    """The detection run lists the first payer's denial on the billers' list (an EMA_DENIED item, work now); a person
+    decides it (lost: the first payer's denial upheld), and the next run never reopens it."""
+    svc = dt.date(2026, 3, 2)
+    s, lg = _ema_world(tmp_path, kind)
+    try:
+        _second_answer(s, svc)
+        TW.denial_world(s, lg, tmp_path, _first_denial(svc))
+        TW.run(s, today="2026-05-03")
+        got = s.query("SELECT finding_id, status, work_state FROM findings WHERE signal='EMA_DENIED' AND ema_link=? AND COALESCE(stale,0)=0",
+                      (LINK,))
+        assert [(r["status"], r["work_state"]) for r in got] == [("open", "work_now")], got
+        apply_status(s.conn, got[0]["finding_id"], "lost", "the first payer's denial was upheld", actor="biller")
+        s.conn.commit()
+        TW.run(s, today="2026-05-04")
+        again = s.query("SELECT status FROM findings WHERE signal='EMA_DENIED' AND ema_link=? AND COALESCE(stale,0)=0", (LINK,))
+        assert [r["status"] for r in again] == ["lost"]
+    finally:
+        lg.close()
+        s.close()
