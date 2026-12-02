@@ -89,21 +89,26 @@ processing by the same payer leaving a share. A person's status on such an item 
 
 ## Measured on the private copy (world3, two cycles and the owner's 77600 rule, gold check)
 
-Final code (c537bfe; the later commits change words only): Work now 2,705 items, $288,847.98 (sort value $139,377.00).
-Gold: RIGHT left 68, the same 68 ids as the release's own measure (m_r2c); RIGHT kept 266; WRONG still listed 87, WRONG
-gone 636; AMOUNT_OFF left 13. Joined: the same 43 as the release's measure. The release's measure (m_r2c, 2,757 items) was
-taken just before the no-dollar-floor commit: 4 of the 723 wrong items ($1.50 J-code lines, cluster denia:C) that the old
-floor accepted are listed again on the release itself, which is why WRONG still listed reads 87 against its 86 (this unit
-took 3 wrong items off: the PR-187 pair, cluster C21, and the add-on taken back, C02).
+The live release (762a7e1), measured the same way today: Work now 2,770 items, $298,955.19 (sort value $140,935.57); gold:
+RIGHT left 68, WRONG still listed 91. (The figures of 2,757 items and 86 wrong in the handoff were measured just before the
+no-dollar-floor commit: 5 wrong $1.50 J-code lines, cluster denia:C, are listed again on the release itself.)
 
-Per pattern, the items the new rules decided (finding ids compared privately; counts only):
-- P1 clean-up read as a person's decision: 59 items, all on the original Work now; 37 are the sweep's (27 Humana MA
-  DENIED_MISSING_MODIFIER, 9 Humana MA EM_BUNDLED_MOD57_MAJOR, 1 Anthem EM_BUNDLED_MOD25); 22 others (20 CODE_CHANGED Anthem,
-  1 PROCEDURE_BUNDLED, 1 DENIED_NONCOVERED) were already off the release's list and are now named staff write-offs.
-- P2 whole small line: 6 items (5 Anthem J3301 DENIED_MISSING_INFO, 1 Medicare J-code), $5.56.
-- P3 share paid by the spending account: 3 items, $204.81 (2 UMR, 1 UHC Integrated Services); none kept by the self-check.
-- P4 added and taken back on the same remittance: 1 item, $72.77; C4 counts it apart (offset_self 1, $72.77).
-- P5 filed late by EMA's charge entry: 15 items, $5,631.63 (7 VA Community Care EMA_DENIED, 8 Anthem CLAIM_DENIED_UNPAID);
-  14 were on the original Work now.
-- P6 authorization on the claim, window closed: 213 items (137 UHC MA, 75 Anthem MA, 1 UHC), of which 4 ($611.92) were on
-  the original Work now; the other 209 were already past every window and are now named by this rule's words.
+This unit's final code (c537bfe; the later commits change words only): Work now 2,705 items, $288,847.98 (sort value
+$139,377.00). Gold: RIGHT left 68, the same 68 ids as the live release's; RIGHT kept 266; WRONG still listed 87, WRONG gone
+636 (4 more wrong items off the list than the release: the add-on taken back, C02; the PR-187 pair, C21; one $1.50 J-code
+written off whole, denia:C); AMOUNT_OFF left 13 (unchanged). Joined: the same 43 as the release. 65 items left the list that
+the release lists, every one by this unit's rules.
+
+Per pattern, items moved off the live release's list (by signal, against the release's own measure) and the items each
+rule decided in all (counts only; finding ids compared privately):
+- P1 clean-up read as a person's decision: 37 moved (27 Humana MA DENIED_MISSING_MODIFIER, 9 Humana MA EM_BUNDLED_MOD57_MAJOR,
+  1 Anthem EM_BUNDLED_MOD25: the sweep's 37). The rule decided 59 in all: 22 others (20 CODE_CHANGED Anthem, 1
+  PROCEDURE_BUNDLED, 1 DENIED_NONCOVERED) were already off the list and are now named staff write-offs.
+- P2 whole small line written off: 6 moved (5 Anthem J3301 DENIED_MISSING_INFO, the sweep's 5; 1 Medicare J-code
+  DENIED_MISSING_MODIFIER the gold calls wrong), $5.56.
+- P3 share paid by the spending account: 3 moved (2 UMR, 1 UHC Integrated Services), $204.81; none kept by the self-check.
+- P4 added and taken back on the same remittance: 1 moved, $72.77; C4 counts it apart (offset_self 1, $72.77).
+- P5 filed late by EMA's charge entry: 14 moved (7 VA Community Care EMA_DENIED, the sweep's 7; 7 Anthem CLAIM_DENIED_UNPAID,
+  the sweep counted 5); the rule decided 15 in all ($5,631.63).
+- P6 authorization on the claim, window closed: 4 moved ($611.92, the sweep's 4). The rule decided 213 in all: the other 209
+  were already past every window (expired) and are now named by this rule's words.
