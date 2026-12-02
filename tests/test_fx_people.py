@@ -1029,22 +1029,29 @@ def _share_taken_back_after(w, pcn: str, first: str | None) -> None:
 def test_f1need_a_second_payers_takeback_is_billed_to_the_patient_only_as_far_as_the_first_payer_left_it(tmp_path, tbkind, first):
     """Hand trace of the world copy: a second payer's payment taken back where the first payer's standing answer was a
     contractual denial (nothing on the patient), and one whose first payer's answer is not on file. Neither is the
-    patient's share on the remittances, so neither says bill the patient (never a bill on a guess): the takeback's own
-    work, with the reason, and the step offers no Billed the patient."""
+    patient's share on the remittances, so neither says bill the patient (never a bill on a guess), and the step offers
+    no Billed the patient. Where the first payer's answer is on file and left nothing on the patient, the second payer
+    owed no share: the takeback was correct, no work (the owner's rule of 2 Dec 2026, wave 2a C12: remitwatch.once; the
+    first payer's denial is its own item). With no first payer's answer on file it stays the takeback's own work, with
+    the reason."""
     from remitwatch import story
     w = World(tmp_path, tbkind)
     _share_taken_back_after(w, "CB0000302C017", first)
     w.run("r1", today="2026-09-20")
     (r,) = w.rows("signal='TAKEBACK' AND COALESCE(stale, 0) = 0")
-    assert (r["work_state"], r["state_rule"]) == ("work_now", "fees"), r["state_basis"]
     basis = r["state_basis"] or ""
-    assert "bill the patient" not in basis and basis.endswith("find out why, then dispute or bill the right payer"), basis
+    assert "bill the patient" not in basis, basis
     if first == "denied":
-        assert "the first payer (Medicare KY (CGS J15)) left $0.00 on the patient (it answered CO-50)" in basis, basis
+        assert (r["work_state"], r["state_rule"]) == ("done", "second_share_taken_back_correctly"), r["state_basis"]
+        assert "the first payer (Medicare KY (CGS J15)) answered this service last on 2026-04-15 with CO-50, nothing on the patient" in basis, basis
     else:
+        assert (r["work_state"], r["state_rule"]) == ("work_now", "fees"), r["state_basis"]
+        assert basis.endswith("find out why, then dispute or bill the right payer"), basis
         assert "the first payer's answer is not on file, so whether the patient owes it cannot be checked" in basis, basis
     nxt = story.explain(w.store.conn, r["finding_id"], today="2026-09-20")["next_step"]
-    assert nxt["route"] == "fees" and "billed_patient" not in nxt["buttons"] and "Bill the patient" not in nxt["action"], nxt
+    assert "billed_patient" not in nxt["buttons"] and "Bill the patient" not in nxt["action"], nxt
+    if first != "denied":
+        assert nxt["route"] == "fees", nxt
     w.store.close()
 
 

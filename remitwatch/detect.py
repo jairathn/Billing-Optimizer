@@ -12453,10 +12453,12 @@ class Detector:
                                                  rejected_payment=o.get("first_paid_after"), paid_after_same=0, paid_after_other=0)
                 self.ema_counts["state_person_reopened"] += 1
         got = self._ema_step("states", states.states_of, self.conn, items, outcomes=outcomes, today=self.today) or {}
-        # each dollar once (remitwatch.once, C10 and F): an item beside another listed item carrying the same money on the
-        # same service waits under it, named, at $0, until that item leaves the lists
+        # each dollar once (remitwatch.once, C10, F and Q): an item beside another listed item carrying the same money on the
+        # same service (or on one EMA line past what the line can still be owed) waits under it, named, at $0, until that item
+        # leaves the lists
         from . import once
-        self.ema_counts["listed_under"] += self._ema_step("listed_once", once.listed_once, items, got, today=self.today) or 0
+        self.ema_counts["listed_under"] += self._ema_step("listed_once", once.listed_once, items, got, today=self.today,
+                                                         conn=self.conn) or 0
         for r in items:
             # every item's Skin substitute label, whatever its category and state (a label only: nothing below reads it)
             r["skin_kind"] = states.skin_kind(r) or ""

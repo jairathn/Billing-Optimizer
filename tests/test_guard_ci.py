@@ -479,3 +479,102 @@ def test_k15_one_claim_level_item_per_bill_the_newest_answer_carries_it():
     same_day = dict(new, finding_id="3" * 24)          # two answers on one day: the higher id carries it, the other waits
     got = {"2" * 24: decided(), "3" * 24: decided()}
     assert once.listed_once([new, same_day], got) == 1 and got["2" * 24]["listed_under"] == "3" * 24
+
+
+# ------------------------------------------------- C10, F and Q: the rest of "the same money once" (second pass)
+def test_c10_a_claim_whose_remainder_sits_on_a_decided_denial_is_not_listed_for_it_again():
+    """77e83f2c: the second payer never answered; its claim's only value ($58.80 of 96904) is the first payer's denial EMA
+    shows, which expired before the review. Nothing of the claim's own is left: it waits under that denial, named, at $0,
+    and is decided again every run. Controls: money of its own left keeps it listed; a named item that is no longer on
+    file (stale) carries nothing."""
+    from remitwatch import once
+    no_answer = row("a" * 24, "NO_ANSWER", code="99213", cents=0, line=False,
+                    ev={"codes": ["99213", "96904"], "remainder_also_on": [{"finding_id": "c" * 24, "signal": "EMA_DENIED", "cents": 5880}]})
+    denial = row("c" * 24, "EMA_DENIED", code="96904", cents=5880, line=False)
+    got = {"a" * 24: decided(), "c" * 24: decided(state="expired", rule="expired")}
+    assert once.listed_once([no_answer, denial], got, today="2026-11-24") == 1
+    a = got["a" * 24]
+    assert (a["work_state"], a["rule"], a["listed_under"]) == ("waiting", "listed_under", "c" * 24), a
+    assert "c" * 24 in a["state_basis"] and "expired" in a["state_basis"] and a["follow_up_on"] == "2026-12-24", a
+    assert len(a["state_basis"]) <= 300 and "—" not in a["state_basis"]
+    assert got["c" * 24]["work_state"] == "expired"                     # the denial's own verdict is untouched
+    got = {"a" * 24: decided(), "c" * 24: decided(state="expired", rule="expired")}
+    assert once.listed_once([dict(no_answer, shortfall_cents=4000), denial], got) == 0 and got["a" * 24]["work_state"] == "work_now"
+    got = {"a" * 24: decided(), "c" * 24: decided(state="expired", rule="expired")}
+    assert once.listed_once([no_answer, dict(denial, stale=1)], got) == 0 and got["a" * 24]["work_state"] == "work_now"
+    got = {"a" * 24: decided()}
+    assert once.listed_once([no_answer], got) == 0 and got["a" * 24]["work_state"] == "work_now"
+
+
+def test_f_any_item_whose_state_is_the_credit_on_its_line_waits_under_the_credit_item():
+    """F beyond denials: an underpayment whose state is the credit on its line (credit_refund: insurance paid more than the
+    line was owed) and a whole-claim denial decided as the patient's payment of it (patient_paid_co, its codes in its
+    evidence, no line of its own) are the refund the credit balance item lists: they wait under it."""
+    from remitwatch import once
+    credit = row("d" * 24, "CREDIT_BALANCE", category="refund", code="17311", cents=6596, line=False,
+                 ev={"lines": [["17311", "2026-03-02", -6596, 39596], ["99213", "2026-03-02", -2000, 0]]})
+    under = row("e" * 24, "UNDERPAID_VS_OWN_RATE", category="underpayment", code="17311", cents=33000)
+    whole = row("f" * 24, "CLAIM_DENIED_UNPAID", code=None, line=False, cents=2000, ev={"codes": ["99213"]})
+    got = {"d" * 24: decided(rule="credit_refund"), "e" * 24: decided(rule="credit_refund"), "f" * 24: decided(rule="patient_paid_co")}
+    assert once.listed_once([credit, under, whole], got) == 2
+    assert got["e" * 24]["listed_under"] == "d" * 24 and got["f" * 24]["listed_under"] == "d" * 24
+    assert got["d" * 24]["work_state"] == "work_now"
+    # control: the same underpayment decided on its own (no credit on its line) stays listed
+    got = {"d" * 24: decided(rule="credit_refund"), "e" * 24: decided(rule="fees")}
+    assert once.listed_once([credit, under], got) == 0 and got["e" * 24]["work_state"] == "work_now"
+
+
+def two_answers(store, lg, tmp_path, *, n, svc, code="77437", charge_usd=97.40, units=(1,), ema_written_off=False):
+    """One claim whose line the payer denied CO-96 on its first answer, which a biller worked (a note: archive rule 7 never
+    folds a worked listing away), and again on the corrected claim's answer (frequency 7, a new payer claim number) six
+    weeks later; the claim is paired with its EMA claim, whose line holds the charge. units=(1, 1) bills the code on two
+    lines instead (two units, each denied once, nobody's note)."""
+    cid, link = F.claim_id(n), F.link_no(n)
+    day = svc.isoformat()
+    first = [ln(code, charge_usd, 0, [("CO", "96", charge_usd)], svc=day) for _u in units] + [ln("77436", 72.67, 65.87, [("CO", "45", 6.80)], svc=day)]
+    remit(store, trace=f"88000{n}01", paid_on=(svc + dt.timedelta(days=14)).isoformat(), claims=[{"pcn": cid, "icn": f"PC{n}01", "lines": first}])
+    ema = round(charge_usd * len(units), 2)
+    adj = {"noncontractual": ema} if ema_written_off else {}
+    rows = [charge(link, code, ema, svc=svc, units=len(units), **adj), charge(link, "77436", 72.67, svc=svc, contractual=6.80),
+            pay(link, f"88000{n}01", 65.87, "77436", svc=svc, posted=svc + dt.timedelta(days=16)),
+            charge(F.link_no(99), cpt="99212", patient=3, svc=svc, posted=svc + dt.timedelta(days=70), status="Payment Pending")]
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0 if ema_written_off else ema,
+                                              aging=svc + dt.timedelta(days=65))])
+    if len(units) == 1:
+        run(store, today=(svc + dt.timedelta(days=20)).isoformat())
+        store.conn.execute("UPDATE findings SET notes = 'Called the payer: corrected claim sent' WHERE patient_control_number = ? AND procedure_code = ?",
+                           (cid, code))
+        store.conn.commit()
+        remit(store, trace=f"88000{n}02", paid_on=(svc + dt.timedelta(days=58)).isoformat(), claims=[{"pcn": cid, "icn": f"PC{n}02", "freq": "7", "lines": [
+            ln(code, charge_usd, 0, [("CO", "96", charge_usd)], svc=day)]}])
+    return cid
+
+
+def test_q_two_answers_to_one_unit_claim_it_once_the_newest_answer_carries_it(world, tmp_path):
+    """Q (77437 answered CO-96 on the claim and again on its corrected claim): two denial items for one unit of service
+    claimed twice its $97.40. The newest answer's item stays listed; the older waits under it, named, at $0. Through a
+    detection run on both store kinds, across a leap day."""
+    store, lg = world
+    cid = two_answers(store, lg, tmp_path, n=31, svc=D(2024, 2, 29))
+    run(store, today="2024-06-01")
+    mine = [r for r in items(store, where=f"patient_control_number = '{cid}'") if r["procedure_code"] == "77437"]
+    on = [r for r in mine if r in listed(store, today="2024-06-01")]
+    assert len(mine) == 2 and len(on) == 1, brief(mine)
+    old = next(r for r in mine if r is not on[0] and r["finding_id"] != on[0]["finding_id"])
+    assert (old["work_state"], old["state_rule"]) == ("waiting", "listed_under"), brief(mine)
+    assert on[0]["finding_id"] in old["state_basis"] and (old["expected_value_cents"] or 0) == 0, old["state_basis"]
+    assert str(on[0]["payment_date"]) > str(old["payment_date"]), (on[0]["payment_date"], old["payment_date"])
+    from remitwatch import selfcheck
+    assert old["follow_up_on"] and old["follow_up_on"] > "2024-06-01"
+    assert selfcheck.check_followup_date(store.conn, "2024-06-01")["n"] == 0
+
+
+def test_q_controls_two_units_each_denied_once_and_a_line_ema_wrote_off_keep_both_items(world, tmp_path):
+    """Controls: the code billed on two lines (two units, $97.40 each, each denied once) is $194.80 the EMA line can still
+    be owed: both items stay listed. And a line EMA wrote off (balance $0) is still money a denial can recover: the cap
+    is what the line was never paid, never only its open balance (rule 2)."""
+    store, lg = world
+    cid = two_answers(store, lg, tmp_path, n=32, svc=D(2025, 12, 31), units=(1, 1), ema_written_off=True)
+    run(store, today="2026-03-01")
+    mine = [r for r in items(store, where=f"patient_control_number = '{cid}'") if r["procedure_code"] == "77437"]
+    assert len(mine) == 2 and all(r["state_rule"] != "listed_under" for r in mine), brief(mine)

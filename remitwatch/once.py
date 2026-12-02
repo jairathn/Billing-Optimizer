@@ -17,6 +17,9 @@ The review of 1,200 Work now items found the same money listed as work it was no
   credit balance on its line. One item carries it; the other waits under it, named, worth $0 in the totals, and is
   decided on its own again once the item carrying it leaves the lists (listed_once). A person's status on either item
   is never overwritten.
+- The items on one unit of service never claim more than it can still be owed (wave 2a Q): two answers to one EMA line
+  (the claim's and its corrected claim's, a denial and a rejection, an unanswered claim and its rejection) are one item,
+  the newest answer's; two units of a code each denied once are two (listed_once, its last pass).
 
 detect.py and states.py call these at small, commented hooks.
 """
@@ -240,6 +243,7 @@ def second_share_correct(fx: dict, res: dict, put) -> dict | None:
 # --------------------------------------------------------------------------- one piece of work, one item (C10, F)
 KEEPER_WORDS = {"CREDIT_BALANCE": "the credit balance item", "EMA_DENIED": "the denial EMA shows", "denial": "the payer's denial item",
                 "CLAIM_DENIED_UNPAID": "the item of the claim's newest answer"}
+STATE_WORDS = {"expired": "expired there", "done": "settled there", "accepted": "accepted there", "cant_check": "not checkable there"}
 YIELD_RULES = ("credit_refund", "patient_paid_co")       # a denial whose state is the credit on its line (F)
 
 
@@ -272,7 +276,7 @@ UNDER_CHECK_DAYS = 30           # an item waiting under another is decided again
                                 # waiting item has its follow-up day)
 
 
-def listed_once(items: list[dict], got: dict[str, dict], today: str | None = None) -> int:
+def listed_once(items: list[dict], got: dict[str, dict], today: str | None = None, conn: sqlite3.Connection | None = None) -> int:
     """C10 and F: one piece of work listed under two signals is one item. After every item's state is decided (detect's
     save, states.states_of), each item below that is listed (Work now or Waiting) beside a listed item carrying the same
     money on the same service (bill, date and code) waits under it: state waiting, rule 'listed_under', the kept item
@@ -287,7 +291,13 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
            lists every code the older one does: one claim-level item per bill;
       C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
            every code it lists has one, or its evidence names the items that already carry its remainder
-           (remainder_also_on) and nothing of its own is left.
+           (remainder_also_on) and nothing of its own is left. When the items it names were decided (expired, settled,
+           accepted), their verdict is this money's: it waits under the first of them all the same (77e83f2c), never
+           listed again for dollars counted there;
+      Q    with `conn` (the store: its EMA lines), the items still listed on one EMA line whose money together is more
+           than the line can still be owed (_line_caps): the newest answer's item carries the line, the others wait under
+           it as far as they go past what is left (two answers to one unit are one item; two units each denied once are
+           two). Any item but a credit balance (money owed back) takes part.
     Its follow-up day is the kept item's when that one waits too, else UNDER_CHECK_DAYS from `today` (every waiting item
     has its day). A person's status on the item that would wait (In progress, Appealed, or a state a person's status
     decided) is never overwritten. The kept item is never one that waits under another in this pass, so nothing waits in a circle; when it
@@ -321,11 +331,11 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
             for k in _svc_keys(f, None if f.get("line_key") else ev(fid)):
                 keepers[k].append(("denial", fid))
 
-    def wait(fid: str, keep: str) -> None:
+    def wait(fid: str, keep: str, why: str | None = None) -> None:
         k = rows[keep]
         what = KEEPER_WORDS.get(k.get("signal") or "") or KEEPER_WORDS["denial"]
-        text = (f"Listed under {what} ({keep}): the same money on this service, worked there and counted once. It comes back on "
-                "its own if that item leaves the lists")
+        text = why or (f"Listed under {what} ({keep}): the same money on this service, worked there and counted once. It comes "
+                       "back on its own if that item leaves the lists")
         st = dict(got.get(fid) or {})
         st.pop("paid_first_partial", None)
         ks = got.get(keep) or {}
@@ -339,7 +349,9 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         """A listed keeper of this kind on one of the item's services that is not itself waiting, the one with the most
         money (then the lowest id) when there are several."""
         f = rows[fid]
-        cands = {k for key in _svc_keys(f, ev(fid) if f.get("signal") in ("NO_ANSWER", "CREDIT_BALANCE") else None)
+        # a claim-level item (a claim nobody answered, a whole claim's denial) is about every code its evidence lists
+        whole_claim = f.get("signal") in ("NO_ANSWER", "CREDIT_BALANCE") or not f.get("line_key")
+        cands = {k for key in _svc_keys(f, ev(fid) if whole_claim else None)
                  for kd, k in keepers.get(key, ()) if kd == kind and k != fid and listed(k) and k not in under and ok(rows[k])}
         return min(cands, key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k)) if cands else None
 
@@ -357,8 +369,9 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
             # an older answer of the bill whose every code the newest answer lists again is that answer's history
             if fid != newest and may_wait(fid) and _svc_keys(rows[fid], ev(fid)) <= mine:
                 wait(fid, newest)
-    for fid in sorted(rows):                                            # F: a denial the credit on its line carries
-        if _is_denial(rows[fid]) and (got.get(fid) or {}).get("rule") in YIELD_RULES and may_wait(fid):
+    for fid in sorted(rows):                                            # F: an item the credit on its line carries
+        # a denial, or any other item (an underpayment) decided as the credit on its line: the refund is one piece of work
+        if rows[fid].get("signal") != "CREDIT_BALANCE" and (got.get(fid) or {}).get("rule") in YIELD_RULES and may_wait(fid):
             keep = find(fid, "credit", lambda k: True)
             if keep:
                 wait(fid, keep)
@@ -390,6 +403,16 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         named = [x.get("finding_id") for x in ev(fid).get("remainder_also_on") or [] if isinstance(x, dict)] \
             if int(f.get("shortfall_cents") or 0) <= TOLERANCE_CENTS else []
         keep = next((k for k in sorted(named) if k in rows and listed(k) and k not in under), None)
+        decided_on = None if keep is not None or not named else \
+            next((k for k in sorted(named) if k in rows and not rows[k].get("stale") and k not in under), None)
+        if decided_on is not None:
+            # the items carrying its remainder were decided (expired, settled, accepted): that verdict is this money's, and
+            # nothing of the claim's own is left; it is never listed again for the dollars counted there
+            st = str((got.get(decided_on) or {}).get("work_state") or "")
+            what = KEEPER_WORDS.get(rows[decided_on].get("signal") or "") or KEEPER_WORDS["denial"]
+            wait(fid, decided_on, f"Listed under {what} ({decided_on}), {STATE_WORDS.get(st, 'decided there')}: it carries this "
+                                  "claim's money, counted there once, and nothing of the claim's own is left. Decided again every run")
+            continue
         if keep is None:
             keys = _svc_keys(f, ev(fid))
             by_key = {}
@@ -403,7 +426,74 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
                 keep = min(set(by_key.values()), key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k))
         if keep:
             wait(fid, keep)
+    if conn is not None:
+        _one_line_once(rows, got, conn, listed, may_wait, wait, under)
     return len(under)
+
+
+def _claimed(f: dict) -> int:
+    """What an item claims on its line: its shortfall, or its charge where no amount was worked out (no rate on file)."""
+    v = f.get("shortfall_cents")
+    return max(0, int((v if v is not None else f.get("charge_cents")) or 0))
+
+
+def _answered_on(f: dict, e: dict) -> str:
+    """The day of the answer an item carries: its remittance's, or the status day of a rejection EMA shows."""
+    return str(f.get("payment_date") or (e.get("status_as_of") if f.get("signal") == "REJECTED_PRE_PAYER" else "") or "")[:10]
+
+
+def _one_line_once(rows: dict, got: dict, conn: sqlite3.Connection, listed, may_wait, wait, under: dict) -> None:
+    """Q (wave 2a): the items still listed on one EMA line never claim more than the line can still be owed. A claim-level
+    item takes part only where its claim has that one code. Newest answer first (then an answer over a claim nobody
+    answered, then the larger amount, then the id): each item is kept while the line still holds its money; the rest
+    wait under the first, the newest answer's."""
+    groups: dict[tuple, list] = defaultdict(list)
+    for fid, f in rows.items():
+        if f.get("signal") == "CREDIT_BALANCE" or f.get("category") == "refund" or not listed(fid) or fid in under:
+            continue
+        link, day, code = f.get("ema_link"), str(f.get("service_date") or "")[:10], str(f.get("procedure_code") or "")
+        if link is None or not day or not code:
+            continue
+        if not f.get("line_key") and {str(c) for c in (_ev(f).get("codes") or [code]) if c} != {code}:
+            continue                                  # a claim of several codes is about more than this line
+        groups[(link, day, code)].append(fid)
+    many = {k: v for k, v in groups.items() if len(v) > 1}
+    caps = _line_caps(conn, sorted(many))
+    for key in sorted(many):
+        cap = caps.get(key)
+        fids = many[key]
+        if cap is None or sum(_claimed(rows[k]) for k in fids) <= cap + TOLERANCE_CENTS:
+            continue
+        order = sorted(fids, key=lambda k: (_answered_on(rows[k], _ev(rows[k])), rows[k].get("signal") != "NO_ANSWER",
+                                            _claimed(rows[k]), k), reverse=True)
+        first, held = order[0], _claimed(rows[order[0]])
+        for fid in order[1:]:
+            cents = _claimed(rows[fid])
+            if held + cents <= cap + TOLERANCE_CENTS or not may_wait(fid):
+                held += cents                         # another unit's money the line still holds, or a person's item
+                continue
+            wait(fid, first, f"Listed under the item of this unit's newest answer ({first}): together they claimed more than "
+                             f"the line can still be owed ({_usd(cap)}). Counted once there; it comes back on its own if that item "
+                             "leaves the lists")
+
+
+def _line_caps(conn: sqlite3.Connection, keys: list[tuple]) -> dict[tuple, int]:
+    """What each EMA line (link, day, code) can still be owed: the larger of its open balance and its charges less every
+    insurer's and the patient's payments. A balance EMA wrote off is still money a denial can recover (the owner's rule 2),
+    so the open balance alone is never the cap. Voided and duplicate lines (flags 1 and 16) are left out, as everywhere."""
+    out: dict[tuple, int] = {}
+    try:
+        for link, day, code in keys:
+            r = conn.execute("""SELECT COUNT(*), SUM(COALESCE(balance, 0)),
+                                       SUM(COALESCE(charges, 0) - COALESCE(ins_paid, 0) - COALESCE(pat_paid_joined, 0))
+                                FROM ema_lines WHERE link = ? AND substr(svc, 1, 10) = ? AND cpt = ? AND (COALESCE(flags, 0) & 17) = 0""",
+                             (link, day, code)).fetchone()
+            if r and r[0]:
+                out[(link, day, code)] = max(int(r[1] or 0), int(r[2] or 0))
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "once.line_caps", level="warning")
+    return out
 
 
 # --------------------------------------------------------------------------------------- the -59 twin (wave 1 K4)
