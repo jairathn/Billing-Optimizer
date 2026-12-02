@@ -1814,7 +1814,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
             if off:
                 # EMA's postings that hold the payment (under its checks, or under a number no 835 carries in its time):
                 # the proof that EMA posted what the payer kept
-                ema_seen.extend((str(r[4] or "")[:10], str(r[2] or ""), int(r[6] or 0)) for r in rows
+                ema_seen.extend((str(r[4] or "")[:10], _tail(r[2]), int(r[6] or 0)) for r in rows
                                 if (r[2], r[3]) in mine or (r[2] and not r[7] and lo <= str(r[4] or "")[:10] <= hi
                                                             and (r[5] or "") not in wrong_role))
             if dup > 100:
