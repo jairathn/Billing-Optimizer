@@ -249,4 +249,9 @@ This unit's own route-outs are all named (the first measurement of this run had 
 - node tests/calc_model_check.js and node tests/lab_review_check.js: pass (static/policy.js changed).
 - The mend: tests/test_guard_jlm.py (90 tests) in the four environments: all pass. The 68 files that cover the changed
   functions (states' can't check, the whole-claim pass and its denials, the owner's enrollment and EM25 items), in
-  chunks of 10: python3 and 3.11.1 runs below; tests/test_docs.py passes. No page changed (no node check needed).
+  chunks of 10: python3 2,409 passed; the newest libraries 2,409 passed; 3.12.3 with SQLite 3.45.1 2,408 passed and one
+  test that reads the real clock (test_fx_people's billed-the-patient wait, [compact]) failed once under the loaded host,
+  then passed alone three times and in its whole file (114 passed), as on the commit before the mend; 3.11.1 with SQLite
+  3.40.0 2,283 passed, 21 skipped, and 88 tests that serialize a store image fail there (no Connection.serialize in that
+  build: the one failure CLAUDE.md allows). One chunk first ran while the shared disk was full (setup errors) and was run
+  again. tests/test_docs.py passes. No page changed (no node check needed).
