@@ -23,6 +23,59 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
+### Released 2026-12-02: the already-worked guard, first part (read this first)
+
+The owner (1 and 2 Dec): "I don't want a single claim to be 'already worked' when somebody checks." "Leave items saying
+they need to be worked only if they actually need to be worked." "If a payer denied something, it got worked, and the
+payer denied it again, it still needs to be worked." "No money left on the table." Usage is short this week: work lean.
+
+In this release (merged on `wip/integ`, local branches under the session's `fx/`; each unit failing tests first, both
+store kinds, an independent checker, a mend for every blocking finding, its own progress file in `plans/progress/`):
+- member-core: a member id with and without a plan prefix is one person when the name agrees (the practice manager's item).
+- owner-work: contract questions (CONTRACT_RATE_GAP, MA_BELOW_MEDICARE, the routine-rate patterns, EMA_DENIAL_AS_CONTRACTUAL,
+  FEE_SKIM) leave the billers' list and totals for one line "For the owner".
+- recovery-rates: the ranking rate comes from the payer's own answers for the code (835s and EMA), with whose count it is.
+- guard-F: "Already worked or paid?" on every item: the person's decision, off everyone's list at once; the Results tab's
+  "Listed by mistake" panel groups the reports by pattern with the similar items still listed.
+- code-policy: the owner's rule for a code from every payer. Not active until the owner makes it (below).
+- guard-A (`remitwatch/settled.py`): a person's work on file waits for the payer's answer to it (an A/R note, an EMA
+  appeal action, a rebill to any payer); a staff write-off posted in EMA after the answer goes to the owner's "Written off
+  by staff" list; charges EMA removed; lines a corrected claim dropped or recoded; work whose windows all closed expires;
+  the patient's side (paid by the patient, applied to the deductible, rule 8).
+- guard-B: what EMA posted, judged claim by claim (PLB, fees, backed-out postings); payments found on another claim.
+- tests/test_worked_again.py: worked once is never done (a new denial after the work brings the item back at once).
+
+Measured on the private copy (main's run of 2026-11-24, with the owner's rule for 77600 made as the owner would, the
+owner's work on the owner's line): the billers' Work now 4,454 items ($1,815,047) to 2,969 ($328,193). Of the 723 items
+the reviewers judged wrong, 575 left; 148 are still listed (the units not yet built, below). Of the reviewers' real items,
+274 stay; 63 left, each by design: 32 by the owner's 77600 rule, 20 to the owner's line, 10 to "Written off by staff"
+(the owner's switch), 1 shown paid (its review was wrong). 5 joined ($122, three of them rule 8 "bill the patient").
+
+The owner's steps after the release (the server's site, where the billers work):
+1. The 77600 rule: Write-off policy, box "Codes not pursued from any payer": type 77600 and the reason, press "See what
+   it lets go" (450 items, $196,155 on the copy), type the count back, press "Stop pursuing code 77600", the owner's
+   password. Undo: "Pursue it again" there, or "Show again" in the Hidden list.
+2. Two switches on the Write-off policy page, both on by default: staff_writeoffs (a write-off a person posted in EMA
+   after the payer's answer takes the item off the billers' list, onto the owner's counted list) and patient_paid_settles
+   (a patient's payment of the whole charge settles a payer's denial or missing answer).
+3. Owner questions with defaults built (the session's private `eit/w2_early_clusters.json` has each with its evidence):
+   codes a payer has paid 0 of 20 or more times stay listed, ranked last (decision 4); enrollment denials and G2211 items
+   to the owner's list (not built yet); token charges under $5 (not built yet); late first claims closed as lost (not built
+   yet); the contract facts (Ambetter HMO capitation and its 50% cut with modifier 25, Anthem MA corrected claims after 120
+   days, 29580 with 36471, Medicaid above the copay as second payer).
+
+Not in this release, in order (each with its spec in the session's workflow scripts and private cluster files):
+1. The trace of every item (`wip/guard-S`, workflow wf_0c65ccef-2e1): before an item is listed as needing work the app
+   checks everything on file for its claim; anything worked or settled waits visibly or closes with proof; the trace is
+   shown on the item; every miss is recorded with why. Then run it over the whole list and fix each kind of miss at its
+   detection rule.
+2. Money owed with no item: the A17 auditor counts about $68k of 2026 services ($32k denied, $25k never answered, $11k
+   short) that no item lists. Check a sample by hand, turn each real gap into a rule.
+3. The deferred guard units: C (takebacks in a correction, one claim item per bill, the -59 twin), D (same-day ranking),
+   E (amounts), and wave 2a's I (each dollar once), J (nothing at stake, late filing, enrollment), L (coding read right),
+   M (answers missed), plus owner-work 2 (G2211 and enrollment to the owner's list).
+4. The insurer map (`wip/insurer-map`, unit 1 of 9 done), then waves of review on the new list until a pass finds nothing.
+
 ### Running now (2026-12-01 01:30 UTC, session on `claude/epic-davinci-imb6tj`): every Work now item on trial
 
 **Why.** The owner's practice manager found a listed item that was already worked and correctly paid (owner, 12-01: "think
