@@ -157,8 +157,8 @@ remitwatch/
                   global period, one item for one piece of work (the other waits under it, named, worth $0), the items of one EMA
                   line never claiming more than it can still be owed, and a credit balance sized from the payers' 835s (a credit
                   only EMA's postings made is a posting to fix: nobody is owed)
-  stakes.py       what is really at stake on an item and whose question it is: nothing at stake under the owner's floor ($5 by
-                  default, set on the Write-off policy page), a timely-filing denial sent late, a part of a service already paid
+  stakes.py       what is really at stake on an item and whose question it is: nothing at stake (a line charged $0, the post-op
+                  visit 99024, or under a floor the owner sets; none by default), a timely-filing denial sent late, a part of a service already paid
                   whole, a post-op visit, can't check without the notes, the authorization or the EOB, EMA's Ready for Posting,
                   code changes read right, and the owner's own questions (G2211, enrollment, a payer's half rate for a visit with 25)
   story.py        each item's story (every event on its line, from the 835s and EMA, with a balance that reconciles to the cent or shows the gap), its verdict and its exact next step; never from EMA's claim status alone

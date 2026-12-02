@@ -42,9 +42,10 @@ from typing import Any
 
 # ------------------------------------------------------------------------------------------------ the owner's floor (C)
 FLOOR_KEY = "policy:nothing_at_stake_floor"
-FLOOR_DEFAULT_CENTS = 500           # the owner's default (2 Dec 2026): a line charged under $5 with no rate is a token charge
+FLOOR_DEFAULT_CENTS = 0             # the owner's decision (2 Dec 2026): no dollar floor; the owner may set one on the policy page
 FLOOR_MAX_CENTS = 10000             # a floor above $100 is a typing slip, never a policy: refused
 FLOOR_RULE = "nothing_at_stake"
+POST_OP_CODES = {"99024"}      # the post-op visit inside a global period: billed for the record, never paid
 
 
 def floor_record(conn: sqlite3.Connection) -> dict:
@@ -97,10 +98,16 @@ def floor_view(conn: sqlite3.Connection, run_at: Any = None) -> dict:
     except sqlite3.Error as exc:
         from . import runlog
         runlog.caught(exc, "stakes:floor_view", level="warning")       # the page shows the floor without its count
-    return dict(rec, pending=pending, title="Nothing at stake", items=int(n or 0), charged_cents=int(cents or 0),
-                words=(f"A line charged under {_usd(rec['cents'])} that no payer's rate gives an amount (a no-cost supply "
-                       "line charged a cent a unit, a $0 post-op visit) is not listed for work: it is accepted as nothing at "
-                       "stake, with that reason on the item and in its decision log, and counted with every accepted item."))
+    if not rec["cents"]:
+        words = ("There is no floor (the owner's decision of 2 Dec 2026): every line with money charged is listed, whatever its "
+                 "size. Only a line charged $0.00 that no payer's rate gives an amount (a $0 post-op visit) is accepted as "
+                 "nothing at stake, with that reason on the item and in its decision log, and counted with every accepted "
+                 "item. Set a floor below to accept small token charges as well.")
+    else:
+        words = (f"A line charged under {_usd(rec['cents'])} that no payer's rate gives an amount (a no-cost supply line charged "
+                 "a cent a unit, a $0 post-op visit) is not listed for work: it is accepted as nothing at stake, with that "
+                 "reason on the item and in its decision log, and counted with every accepted item.")
+    return dict(rec, pending=pending, title="Nothing at stake", items=int(n or 0), charged_cents=int(cents or 0), words=words)
 
 
 def _floor(fx: dict) -> int:
@@ -1260,11 +1267,22 @@ def _nothing_at_stake(fx, j, today, put, res, past_all):
                 "sequestration is no shortfall)")
         return put("accepted", FLOOR_RULE, text, [{"source": "835", "kind": "proof", "date": f.get("payment_date"), "text": text}])
     charge, exp = f.get("charge_cents"), f.get("expected_cents")
+    if str(f.get("procedure_code") or "") in POST_OP_CODES and (exp is None or int(exp) <= 0):
+        # a code no payer pays by its definition (the post-op visit inside a surgery's global period), whatever its token
+        # charge: nothing at stake by the code, not by a dollar floor (the owner's decision of 2 Dec 2026: no floor)
+        text = (f"Nothing at stake: {code} is the post-op visit inside a surgery's global period, which no payer pays "
+                f"(charged {_usd(charge or 0)}, {grp})")
+        return put("accepted", FLOOR_RULE, text, [{"source": f.get("source") or "835", "kind": "proof",
+                                                    "date": f.get("payment_date") or f.get("service_date"), "text": text}])
     floor = _floor(fx)
-    if charge is None or int(charge) >= floor or (exp is not None and int(exp) > 0):
+    # a line charged nothing has nothing at stake whatever the floor; any other charge only under a floor the owner set
+    if charge is None or (int(charge) > 0 and int(charge) >= floor) or (exp is not None and int(exp) > 0):
         return None
-    text = (f"Nothing at stake: {code} is charged {_usd(charge)}, under the owner's floor of {_usd(floor)}, and no payer's rate "
-            f"gives it an amount ({grp})")
+    if int(charge) <= 0:
+        text = f"Nothing at stake: {code} is charged {_usd(charge)} and no payer's rate gives it an amount ({grp})"
+    else:
+        text = (f"Nothing at stake: {code} is charged {_usd(charge)}, under the owner's floor of {_usd(floor)}, and no payer's "
+                f"rate gives it an amount ({grp})")
     return put("accepted", FLOOR_RULE, text, [{"source": f.get("source") or "835", "kind": "proof",
                                                 "date": f.get("payment_date") or f.get("service_date"), "text": text}])
 

@@ -3,7 +3,7 @@ Guard JLM (the item-by-item review of 1,200 Work now items, December 2026; wave 
 need to be worked only if they actually need to be worked, and leave no money on the table.
 
 Nothing at stake or nothing left to do
-  C    a line charged under the owner's floor ($5 by default) with no amount any rate gives it: not listed (accepted);
+  C    a line charged under the owner's floor (none by default, the owner's decision of 2 Dec) with no amount any rate gives it, or charged $0: accepted;
   C14  a Rejected claim its payer answered on an 835 all the same is judged by that 835's items; a $0.01 99024 is nothing;
   O    a timely-filing denial of a claim first sent after the payer's limit is lost (expired), the 837 dates its proof;
        an earlier send to any payer inside the limit keeps it listed (proof of timely filing);
@@ -569,6 +569,10 @@ def test_c_a_token_charge_with_no_rate_is_nothing_at_stake_under_the_owners_floo
     tk = TS.denied(store, code="J2327", charge_=1.50, reason=("CO", "197"))
     TS.item(store, signal="DENIED_AUTH", procedure_code="J2327", billed_code="J2327", charge_cents=150, expected_cents=None,
             shortfall_cents=0, line_key=TS.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    # the owner's decision (2 Dec 2026): no dollar floor; a line with money charged is listed until the owner sets a floor
+    assert TS.state(store)["rule"] != "nothing_at_stake"
+    stakes.record_floor(store.conn, {"cents": 500, "actor": "The Owner", "at": "2026-12-02T09:00:00+00:00"})
+    store.conn.commit()
     st = TS.state(store)
     assert (st["work_state"], st["rule"]) == ("accepted", "nothing_at_stake"), st["state_basis"]
     assert "$1.50" in st["state_basis"] and "$5.00" in st["state_basis"] and st["evidence"]
@@ -587,7 +591,23 @@ def test_c_a_token_charge_with_no_rate_is_nothing_at_stake_under_the_owners_floo
     store.conn.commit()
     assert TS.state(store)["rule"] != "nothing_at_stake"
     rec = stakes.floor_record(store.conn)
-    assert rec["cents"] == 500 and len(rec["history"]) == 2 and rec["by"] == "The Owner"
+    assert rec["cents"] == 500 and len(rec["history"]) == 3 and rec["by"] == "The Owner"
+
+
+def test_c_with_no_floor_only_a_line_charged_nothing_has_nothing_at_stake(store):
+    """The owner's decision (2 Dec 2026): no dollar floor. A line charged a cent or more is listed whatever its size; a line
+    charged $0.00 that no payer's rate gives an amount has nothing at stake and is accepted, named (99024, the post-op visit
+    no payer pays, is nothing at stake by its code, whatever its token charge)."""
+    tk = TS.denied(store, code="J2327", charge_=0.01, reason=("CO", "197"))
+    TS.item(store, signal="DENIED_AUTH", procedure_code="J2327", billed_code="J2327", charge_cents=1, expected_cents=None,
+            shortfall_cents=0, line_key=TS.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    assert stakes.floor_record(store.conn)["cents"] == 0
+    assert TS.state(store)["rule"] != "nothing_at_stake"
+    store.conn.execute("UPDATE findings SET charge_cents=0")
+    store.conn.commit()
+    st = TS.state(store)
+    assert (st["work_state"], st["rule"]) == ("accepted", "nothing_at_stake"), st["state_basis"]
+    assert "charged $0.00" in st["state_basis"] and "floor" not in st["state_basis"], st["state_basis"]
 
 
 def test_c_the_floor_refuses_what_is_no_floor(store):
@@ -600,13 +620,13 @@ from tests.test_skin_subs import XHR, site, site_world  # noqa: E402,F401  (site
 
 
 def test_c_the_owners_floor_is_shown_set_by_the_owner_alone_and_kept_with_who_and_when_on_both_hosts(site, monkeypatch):
-    """The Write-off policy page carries the owner's floor ($5 by default) with what it holds; only the owner changes it,
+    """The Write-off policy page carries the owner's floor (none by default) with what it holds; only the owner changes it,
     in whole cents from $0 to $100, kept with who and when; on the serverless site the change goes through the journal and
     the next run applies it (actions.apply, kind owner_floor), on a server it is recorded at once for the next run."""
     import json as _json
     from remitwatch import actions
     fl = site.c.get("/api/ema/policy").json()["floor"]
-    assert fl["cents"] == 500 and fl["default"] is True and fl["items"] == 0 and "$5.00" in fl["words"]
+    assert fl["cents"] == 0 and fl["default"] is True and fl["items"] == 0 and "no floor" in fl["words"], fl["words"]
     monkeypatch.setattr(site.api, "OWNER_PASSWORD", "owner-pass-for-tests-2026")
     owner = dict(XHR, **{"X-Owner-Password": "owner-pass-for-tests-2026"})
     assert site.c.post("/api/ema/policy/floor", json={"cents": 1000}, headers=XHR).status_code == 403
