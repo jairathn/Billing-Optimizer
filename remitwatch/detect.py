@@ -5289,6 +5289,10 @@ class Detector:
                 # Advantage: a year from the date of service): the later date is the payer's limit
                 rems = ",".join(x for x in [rarc or ""] + list(self.claim_rem.get(base.get("claim_key"), [])) if x)
                 alt = corrected_rule(grp, kind, rems, signal, carc, **facts)
+                if alt and self._auth_on_every_send(signal, carc, base, fid):
+                    # sweep fix 2, P6: every claim sent for the bill carried an authorization number and nobody worked the
+                    # item: a corrected claim has nothing new to add, so its window is no route (states.windows agrees)
+                    alt = None
                 if alt:
                     c_safe, c_legal = corrected_window(alt, self._first_service_day(base), pay_date)
                     cdate = c_legal or c_safe
@@ -12629,6 +12633,47 @@ class Detector:
             if isinstance(k, list) and len(k) == 2:
                 self._retire(_fid("EMA_DENIED", k[0], k[1]), "ema_paid_at_day_share")
         self.ema_counts["ema_paid_at_day_share"] = int(got.get("n") or 0)
+
+    def _auth_on_every_send(self, signal: str, carc: str | None, base: dict, fid: str) -> bool:
+        """Sweep fix 2, P6: an authorization denial (stakes.auth_denial) of a bill whose every claim sent (837, no voids)
+        carried an authorization number, on an item nobody worked in RemitWatch (a person's retro authorization, a note, a
+        status, a fax: stakes.person_acted reads the same). The bills' sends are read once per run."""
+        from . import stakes
+        from .results import SYSTEM_ACTORS
+        if not stakes.auth_denial({"signal": signal, "carc": carc}):
+            return False
+        sends = self.__dict__.get("_auth_sends")
+        if sends is None:
+            sends = {}
+            try:
+                cols = {r[1] for r in self.conn.execute("PRAGMA table_info(claims_837)")}
+                if "prior_auth" in cols:
+                    for pcn, pa, freq in self.conn.execute("""SELECT patient_control_number, prior_auth, TRIM(COALESCE(frequency_code, ''))
+                                                              FROM claims_837 WHERE patient_control_number IS NOT NULL"""):
+                        if freq != "8":
+                            got = sends.setdefault(bill_of(pcn), [0, 0])
+                            got[0] += 1
+                            got[1] += 1 if pa and str(pa).strip() else 0
+            except sqlite3.Error as exc:
+                from .runlog import caught
+                caught(exc, "detect.auth_sends", level="warning")      # no sends read: every corrected route stays open
+                sends = {}
+            self._auth_sends = sends
+        got = sends.get(bill_of(base.get("patient_control_number")))
+        if not got or not got[0] or got[1] != got[0]:
+            return False
+        try:
+            worked = self.conn.execute(f"""SELECT 1 FROM finding_events WHERE finding_id = ? AND COALESCE(actor, '') NOT IN
+                                           ('', {','.join('?' * len(SYSTEM_ACTORS))}) LIMIT 1""",
+                                       (fid, *sorted(SYSTEM_ACTORS))).fetchone() is not None
+            if not worked and self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='faxes'").fetchone():
+                worked = self.conn.execute("SELECT 1 FROM faxes WHERE finding_id = ? AND COALESCE(direction, 'out') = 'out' LIMIT 1",
+                                           (fid,)).fetchone() is not None
+        except sqlite3.Error as exc:
+            from .runlog import caught
+            caught(exc, "detect.auth_worked", level="warning")         # unknown: the corrected route stays open
+            return False
+        return not worked
 
     def _retire(self, fid: str, counter: str) -> None:
         """An item this run stops raising on purpose, named with the counter that holds it (meta ema:wiring), for the

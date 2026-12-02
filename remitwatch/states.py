@@ -2016,6 +2016,10 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
         cr = None
         if kind != "medicare" and (no_appeal or f.get("actionable") == "correct_and_resubmit" or sig in CORRECTABLE_SIGNALS or carc in AUTH_CARCS):
             cr = codes.corrected_rule(grp, kind, f.get("rarc"), sig, carc, **facts)
+            if cr and fx is not None:
+                from . import stakes
+                if stakes.auth_on_claim(fx):
+                    cr = None           # every claim sent carried an authorization number: a corrected claim adds nothing (P6)
         elif kind != "medicare" and (cat == "denial" or sig == "EMA_DENIED" or int(f.get("paid_cents") or 0) <= 0):
             # a payer that wants a denial its claim information caused corrected and sent again as a new claim before any review
             # (Indiana Medicaid, IHCP 'For Claim Denials'): that window is open whatever the item's route (deadlines review r2-6).

@@ -537,3 +537,71 @@ def test_p5_leap_day_and_year_end_services_turn_on_the_limits_last_day(store, le
                 assert (x["rule"] == "filed_late") is late, (dos, on, x["work_state"], x["rule"], x["state_basis"])
             finally:
                 lg.close()
+
+
+# ========================================== P6: an authorization denial past its window when the claim carried the number
+from tests import test_guard_jlm as J  # noqa: E402
+
+AUTH_DOS, AUTH_ANSWER, AUTH_TODAY = "2024-12-10", "2025-01-01", "2025-12-01"
+
+
+def _auth_world(s, *, prior_auth: str | None) -> None:
+    """Anthem's Medicare Advantage plan denied 11102 CO-197 on Jan 1, 2025 (its 120 days to dispute end May 1, 2025); a
+    corrected claim may go within a year of the Dec 10, 2024 service (Dec 10, 2025). The bill's 837 carried authorization
+    `prior_auth` (or none)."""
+    _tables_837(s)
+    _send837(s, "A0", F.claim_id(9), "2024-11-01", [("99212", "", 1, "2024-10-30")], sub="OTHER")    # the 837s reach back
+    _send837(s, "A1", F.claim_id(1), "2024-12-12", [("11102", "", 1, AUTH_DOS)], payer="ANTHEM BLUE CROSS", payer_id="00560",
+             sub="M-AUTH-1", prior_auth=prior_auth)
+    remit(s, trace=F.check_no(1), paid_on=AUTH_ANSWER, payer="ANTHEM BLUE CROSS", claims=[
+        {"pcn": F.claim_id(1), "cfi": "16", "received": "2024-12-16",
+         "lines": [ln("11102", 180, 0, [("CO", "197", 180)], svc=AUTH_DOS)]}])
+
+
+def _auth_item(s) -> dict:
+    rows = [r for r in J.run(s, "r1", AUTH_TODAY).values() if r["signal"] == "DENIED_AUTH"]
+    assert len(rows) == 1, [(r["signal"], r["work_state"]) for r in J.run(s, "r1b", AUTH_TODAY).values()]
+    return rows[0]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_p6_an_authorization_denial_past_its_window_when_the_claim_carried_one_is_lost(tmp_path, kind):
+    """The sweep's four items: the corrected-claim route ('a corrected claim with what was missing, such as the
+    authorization number, can still go') kept them listed past the dispute window, though every claim sent carried an
+    authorization number: a corrected claim has nothing new to add. Expired (auth_on_claim), with the 837, the CO-197 and
+    the dispute window as its proof."""
+    s = J._store(tmp_path, kind)
+    _auth_world(s, prior_auth="A1")
+    f = _auth_item(s)
+    assert "corrected claim" not in (f.get("deadline_basis") or ""), f["deadline_basis"]
+    assert (f["work_state"], f["state_rule"]) == ("expired", "auth_on_claim"), (f["work_state"], f["state_rule"], f["state_basis"])
+    assert "May 1, 2025" in f["state_basis"] and "nothing new to add" in f["state_basis"], f["state_basis"]
+    s.conn.row_factory = sqlite3.Row
+    x = states.state_of(s.conn, dict(s.conn.execute("SELECT * FROM findings WHERE finding_id=?", (f["finding_id"],)).fetchone()),
+                        today=AUTH_TODAY)
+    assert [r["source"] for r in x["evidence"]] == ["837", "835", "codes"], x["evidence"]
+    assert "authorization number" in x["evidence"][0]["text"] and "CO-197" in x["evidence"][1]["text"], x["evidence"]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_p6_no_number_on_the_claim_or_a_persons_retro_authorization_keeps_the_corrected_route(tmp_path, kind):
+    """No authorization number on the 837: a corrected claim with one is a real route, listed until Dec 10, 2025. And a
+    person who recorded a retro authorization on the item (an action on it): the corrected route reopens, listed."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    s = J._store(tmp_path / "a", kind)
+    _auth_world(s, prior_auth=None)
+    f = _auth_item(s)
+    assert f["work_state"] == "work_now" and f["state_rule"] != "auth_on_claim", (f["work_state"], f["state_rule"], f["state_basis"])
+    s.close()
+    s = J._store(tmp_path / "b", kind)
+    _auth_world(s, prior_auth="A1")
+    fid = _auth_item(s)["finding_id"]
+    assert actions.apply_event(s.conn, {"finding_id": fid, "event": "note", "note": "Retro authorization R-77 issued by the plan",
+                                        "actor": "Biller One", "at": "2025-11-20T15:00:00+00:00"})
+    s.conn.commit()
+    f = J.run(s, "r2", AUTH_TODAY)[fid]
+    assert f["work_state"] == "work_now" and f["state_rule"] != "auth_on_claim", (f["work_state"], f["state_rule"], f["state_basis"])
+    assert "corrected claim" in (f.get("deadline_basis") or ""), f["deadline_basis"]
+    s.close()

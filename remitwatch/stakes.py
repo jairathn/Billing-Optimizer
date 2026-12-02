@@ -1015,10 +1015,18 @@ def _shared_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
         o["own_bill"] = own
 
 
+def auth_denial(f: dict) -> bool:
+    """A denial for a missing authorization (CO-197, 198, 15 and the like)."""
+    return f.get("signal") == "DENIED_AUTH" or str(f.get("carc") or "") in AUTH_REASONS
+
+
 def _auth_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
-    """C16: whether any claim sent for an EMA authorization denial's bill carries an authorization number."""
+    """C16: whether any claim sent for an EMA authorization denial's bill carries an authorization number. P6 (sweep fix
+    2): for an authorization denial from a remittance, the bill's sends (no voids) and how many carry an authorization
+    number, with the days of those that do ('auth_sent')."""
     cand = [f for f in items if f.get("signal") == "EMA_DENIED" and str(f.get("carc") or "") in AUTH_REASONS]
-    if not cand or not _table(conn, "claims_837") or "prior_auth" not in _cols(conn, "claims_837"):
+    sent = [f for f in items if f.get("signal") != "EMA_DENIED" and f.get("payment_date") and auth_denial(f)]
+    if not (cand or sent) or not _table(conn, "claims_837") or "prior_auth" not in _cols(conn, "claims_837"):
         return
     for f in cand:
         b = _bill(f.get("patient_control_number"))
@@ -1026,6 +1034,33 @@ def _auth_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
         rows = conn.execute("SELECT prior_auth FROM claims_837 WHERE patient_control_number >= ? AND patient_control_number < ?",
                             (b, b + "~")).fetchall() if b else []
         out[f["finding_id"]]["auth"] = {"sends": len(rows), "with_number": sum(1 for r in rows if r[0] and str(r[0]).strip())}
+    for f in sent:
+        b = _bill(f.get("patient_control_number"))
+        if not b:
+            continue
+        rows = [(str(bht or "")[:10], bool(pa and str(pa).strip())) for pa, bht, freq in conn.execute(
+                    """SELECT prior_auth, bht_created, TRIM(COALESCE(frequency_code, '')) FROM claims_837
+                       WHERE patient_control_number >= ? AND patient_control_number < ?""", (b, b + "~")) if freq != "8"]
+        out[f["finding_id"]]["auth_sent"] = {"sends": len(rows), "with_number": sum(1 for _d, w in rows if w),
+                                             "dates": sorted(d for d, w in rows if w and d)}
+
+
+def person_acted(fx: dict) -> bool:
+    """A person did something on the item in RemitWatch: a status, a note or an event of their own, or a fax."""
+    from .results import SYSTEM_ACTORS
+    rw = fx.get("rw") or {}
+    return any((e.get("actor") or "") not in ("",) + tuple(SYSTEM_ACTORS) for e in rw.get("events") or []) \
+        or any((x.get("direction") or "out") == "out" for x in rw.get("faxes") or [])
+
+
+def auth_on_claim(fx: dict) -> dict | None:
+    """P6 (sweep fix 2): an authorization denial from a remittance whose every claim sent (837, no voids) carried an
+    authorization number, and nobody worked it in RemitWatch (a person's retro authorization, a note, a status): a corrected
+    claim has nothing new to add, so its window is no route. The bill's sends ('auth_sent'), or None."""
+    a = (fx.get("jlm") or {}).get("auth_sent")
+    if not isinstance(a, dict) or not a.get("sends") or a.get("with_number") != a.get("sends") or not auth_denial(fx["item"]):
+        return None
+    return None if person_acted(fx) else a
 
 
 TWIN_DAYS = 10                      # a 10-day global period, and the days in which one visit entered twice shows up again
@@ -1100,7 +1135,7 @@ def decide(fx: dict, today: str, put, res: dict, past_all: bool) -> dict | None:
     if cat not in MONEY and sig not in CLAIM_ITEMS:
         return None
     j = fx.get("jlm") or {}
-    for rule in (_global_answered, _postop_done, _filed_late, _ready_for_posting, _nothing_at_stake):
+    for rule in (_global_answered, _postop_done, _filed_late, _auth_window_closed, _ready_for_posting, _nothing_at_stake):
         got = rule(fx, j, today, put, res, past_all)
         if got:
             return got
@@ -1265,6 +1300,33 @@ def _filed_late_by_charge(fx, j, tp, put, res):
     res["closed_on"], res["closed_basis"] = limit, tp.get("label")
     return put("expired", "filed_late", f"Lost to timely filing: the charge first went into EMA on {_day(entered)}, after {grp}'s "
                f"limit of {_day(limit)}. Its CO-29 is right and no appeal can win it", rows)
+
+
+def _auth_window_closed(fx, j, today, put, res, past_all):
+    """P6 (sweep fix 2): an authorization denial past its dispute window, every claim sent having carried an authorization
+    number (auth_on_claim): no window is left, as a corrected claim has nothing new to add. Expired, with the 837 that
+    carried the number, the denial and the dispute window as proof."""
+    if not past_all:
+        return None
+    a = auth_on_claim(fx)
+    if not a:
+        return None
+    f = fx["item"]
+    lw = res.get("last_window") or {}
+    closed = lw.get("date")
+    grp = f.get("payer_group") or "The payer"
+    first = (a.get("dates") or [None])[0]
+    rule_words = lw.get("basis") or "the payer's rule"
+    rows = [{"source": "837", "kind": "proof", "date": first,
+             "text": f"Sent on {_day(first)} with an authorization number" + (f" (every one of its {a['sends']} sends carried one)"
+                                                                            if a.get("sends", 0) > 1 else "")},
+            {"source": "835", "kind": "proof", "date": f.get("payment_date"),
+             "text": f"{grp} denied it for authorization (CO-{f.get('carc')}) on {_day(f.get('payment_date'))}"},
+            {"source": "codes", "kind": "proof", "date": closed,
+             "text": f"The window to dispute it closed on {_day(closed)} ({rule_words})"}]
+    res["closed_on"], res["closed_basis"] = closed, lw.get("basis")
+    return put("expired", "auth_on_claim", f"Denied for authorization although the claim carried one. The window to dispute it "
+               f"closed on {_day(closed)}, and a corrected claim has nothing new to add", rows)
 
 
 def _grp_name(name: Any) -> str:
