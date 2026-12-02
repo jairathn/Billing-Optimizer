@@ -351,6 +351,26 @@ def test_k14_a_payers_routine_half_rate_for_a_visit_with_25_is_one_owners_questi
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_k14_the_payers_cut_is_weighed_code_by_code(tmp_path, kind):
+    """Ambetter's shape: it halves 99214-25 beside a minor procedure on 4 of 7 visits, and pays 99203-25 beside one in full
+    on 30 (its 99203 rate read from another schedule): pooled, the cut is 4 of 37 and looks like chance; code by code it
+    is the payer's routine for 99214, one owner's question. The 99203 visits are no part of it."""
+    s = _store(tmp_path, kind)
+    proc = svc("17000", "61.33", "40.00", "40.00", "CAS*CO*45*21.33~")
+    base = _visits(300, 25, "99214", "150.00", "108.63") + _visits(330, 25, "99203", "120.00", "94.00")
+    cut = [claim(400 + i, svc("99214", "150.00", "54.32", "54.32", "CAS*CO*45*95.68~", mods="25") + proc) for i in range(4)]
+    full = [claim(500 + i, svc("99214", "150.00", "108.63", "108.63", "CAS*CO*45*41.37~", mods="25") + proc) for i in range(3)]
+    other = [claim(600 + i, svc("99203", "120.00", "94.00", "94.00", "CAS*CO*45*26.00~", mods="25") + proc) for i in range(30)]
+    _remits(s, tmp_path, base + cut + full + other, "20260515", payer="AMBETTER", payer_id="68069")
+    rows = run(s)
+    pol = by_signal(rows, "EM25_REDUCTION_POLICY")
+    assert len(pol) == 1 and ev(pol[0])["codes"] == ["99214"], [ev(p) for p in pol]
+    assert ev(pol[0])["halved_of_visits_by_code"] == {"99214": [4, 7]} and pol[0]["shortfall_cents"] == 4 * (10863 - 5432)
+    assert not [r for r in by_signal(rows, "UNDERPAID_VS_OWN_RATE") if r["procedure_code"] == "99214"]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_k17_an_authorization_denial_on_a_line_allowed_at_nearly_nothing_is_a_denial(tmp_path, kind):
     """G6001 allowed $0.98 with CO-197 $152.00 (no authorization): an authorization denial, sized and dated as one, under
     the id the line had; never a $144 rate shortfall (UNDERPAID_VS_OWN_RATE)."""
@@ -363,6 +383,22 @@ def test_k17_an_authorization_denial_on_a_line_allowed_at_nearly_nothing_is_a_de
     assert len(lk) == 1 and lk[0]["signal"] == "DENIED_AUTH" and lk[0]["carc"] == "197", lk
     assert lk[0]["finding_id"] == _fid("UNDERPAID_VS_OWN_RATE", lk[0]["line_key"])
     assert not [r for r in by_signal(rows, "UNDERPAID_VS_OWN_RATE") if r["procedure_code"] == "G6001"]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_k17_a_line_the_payer_priced_with_a_late_authorization_cut_keeps_the_rate_rules(tmp_path, kind):
+    """G6001 allowed $102.00 of its $145.33 with CO-210 (authorization late) for the rest: the payer priced the line, it
+    did not deny it. It is never an authorization denial a line (seven such lines at one amount are the payer's routine
+    amount, the owner's question); alone, its shortfall is the rate rules' one-off."""
+    s = _store(tmp_path, kind)
+    base = _visits(800, 25, "G6001", "152.98", "145.33")
+    item = [claim(901, svc("G6001", "152.98", "102.00", "102.00", "CAS*CO*210*50.98~", mods="59"))]
+    _remits(s, tmp_path, base + item, "20260515", payer="HUMANA", payer_id="61101")
+    rows = run(s)
+    lk = [r for r in rows.values() if (r["patient_control_number"] or "").startswith("CB0000901")]
+    assert lk and all(r["signal"] != "DENIED_AUTH" for r in lk), [(r["signal"], r["title"]) for r in lk]
+    assert [r["signal"] for r in lk] == ["UNDERPAID_VS_OWN_RATE"] and lk[0]["shortfall_cents"] == 14533 - 10200
     s.close()
 
 
@@ -553,6 +589,55 @@ def test_o_an_earlier_send_to_another_payer_inside_the_limit_keeps_it_listed(sto
     assert st["work_state"] == "work_now" and st["rule"] != "filed_late", st["state_basis"]
 
 
+def test_o_a_rebill_counted_from_another_payers_answer_is_late_only_past_the_payers_own_limit_from_it(store):
+    """7ba216d6's shape: sent to Medicare on day 2, which answered on day 12 (not its patient); sent to UnitedHealthcare
+    (90 days from the service) only on day 110: later than its 90 days even counted from Medicare's answer (day 102).
+    Expired, filed late, with the first send, Medicare's answer, the send to the payer, the limit and the CO-29 as proof.
+    Sent on day 95 (inside 90 days of Medicare's answer): proof of timely filing, listed. With no other payer's answer on
+    file nothing is proven: listed."""
+    _tables_837(store)
+    _send837(store, "K0", F.claim_id(9), "2026-01-10", [("99212", "", 1, "2026-01-05")], sub="OTHER")
+    day = lambda n: (dt.date.fromisoformat(TS.S) + dt.timedelta(days=n)).isoformat()      # noqa: E731
+    _timely_item(store, dos=TS.S, paid_on=day(130))
+    _send837(store, "K1", F.claim_id(1), day(2), [("99213", "", 1, TS.S)], payer="MEDICARE KY", payer_id="15102")
+    _send837(store, "K2", F.claim_id(1, 2), day(110), [("99213", "", 1, TS.S)], payer="UNITEDHEALTHCARE", payer_id="87726")
+    assert TS.state(store, today=day(140))["rule"] != "filed_late"               # Medicare's answer is not on file yet
+    TS.remit(store, trace=F.check_no(2), paid_on=day(12), payer="MEDICARE KY", claims=[
+        {"pcn": F.claim_id(1), "lines": [TS.ln("99213", 150, 0, [("CO", "109", 150)], svc=TS.S)]}])
+    st = TS.state(store, today=day(140))
+    assert (st["work_state"], st["rule"]) == ("expired", "filed_late"), st["state_basis"]
+    assert "98 days after that answer" in st["state_basis"] and len(st["evidence"]) == 5, st["state_basis"]
+    store.conn.execute("UPDATE claims_837 SET bht_created=? WHERE claim_837_key='K2'", (day(95),))
+    store.conn.commit()
+    st = TS.state(store, today=day(140))
+    assert st["work_state"] == "work_now" and st["rule"] != "filed_late", st["state_basis"]
+
+
+def test_o_837s_that_begin_after_the_service_prove_the_first_send_when_no_payer_answered_before_it(store):
+    """6fb86c13's shape with the 835s on file before the service: the 837s on file begin on day 40 (after the service,
+    inside the 90-day limit) and the only claim of the bill went out on day 120; no payer answered the bill before it.
+    Lost. An answer of the bill before that send (an earlier send the 837s on file miss) proves nothing: listed. So do 835s
+    that begin after the service."""
+    _tables_837(store)
+    day = lambda n: (dt.date.fromisoformat(TS.S) + dt.timedelta(days=n)).isoformat()      # noqa: E731
+    TS.remit(store, trace=F.check_no(5), paid_on=day(-30), payer="AETNA", claims=[
+        {"pcn": F.claim_id(7), "lines": [TS.ln("99213", 150, 100, [("CO", "45", 50)], allowed=100, svc=day(-40))]}])
+    _send837(store, "K0", F.claim_id(9), day(40), [("99212", "", 1, day(35))], sub="OTHER")
+    _timely_item(store, dos=TS.S, paid_on=day(150))
+    _send837(store, "K1", F.claim_id(1), day(120), [("99213", "", 1, TS.S)], payer="UNITEDHEALTHCARE", payer_id="87726")
+    st = TS.state(store, today=day(160))
+    assert (st["work_state"], st["rule"]) == ("expired", "filed_late"), st["state_basis"]
+    tk = TS.remit(store, trace=F.check_no(6), paid_on=day(30), payer="AETNA", claims=[
+        {"pcn": F.claim_id(1), "lines": [TS.ln("99213", 150, 0, [("CO", "22", 150)], svc=TS.S)]}])
+    assert TS.state(store, today=day(160))["rule"] != "filed_late"
+    for t in ("claims", "lines", "adjustments"):
+        store.conn.execute(f"DELETE FROM {t} WHERE transaction_key=?", (tk,))
+    store.conn.execute("DELETE FROM transactions WHERE transaction_key=?", (tk,))
+    store.conn.execute("UPDATE transactions SET payment_date=? WHERE payment_date=?", (day(5), day(-30)))
+    store.conn.commit()
+    assert TS.state(store, today=day(160))["rule"] != "filed_late"
+
+
 def test_o_no_837_archive_before_the_service_or_no_send_at_all_proves_nothing(store):
     """A claim with no 837 on file, or an 837 archive that begins after the service, cannot show the first send: listed."""
     _tables_837(store)
@@ -632,6 +717,55 @@ def test_c16_an_ema_authorization_denial_with_no_authorization_on_file_is_cant_c
     store.conn.commit()
     st = TS.state(store, today="2026-05-15")
     assert st["rule"] == "authorization_not_on_file" and "no claim sent for this bill is on file" in st["state_basis"], st["state_basis"]
+
+
+def _ema_line(store, link, svc_day, cpt, charges, paid, name_key="NK-TEST-1"):
+    store.conn.execute("INSERT INTO ema_lines (link, svc, cpt, name_key, charges, ins_paid, payer_group) VALUES (?,?,?,?,?,?,?)",
+                       (link, svc_day, cpt, name_key, charges, paid, "UnitedHealthcare"))
+    store.conn.commit()
+
+
+def test_c16_an_ema_denial_whose_answer_needs_the_visit_notes_or_the_record_is_cant_check(store):
+    """787b7312's shape: EMA denied 10060 and 99212 billed six days after the same patient's 10060 and 99212 at the same
+    charges, which were paid: one visit entered twice, or a visit inside the 10-day global period. Only the visit notes can
+    tell, and the store holds none: can't check, saying so. Not paid the first time, another patient, other charges, or a
+    weekly treatment with no global period (radiation 77427): worked as before."""
+    er.ensure_schema(store.conn)
+    day = lambda n: (dt.date.fromisoformat(TS.S) + dt.timedelta(days=n)).isoformat()      # noqa: E731
+    _ema_line(store, 1, day(-6), "10060", 11884, 9899)
+    _ema_line(store, 1, day(-6), "99212", 5550, 2174)
+    _ema_line(store, 2, TS.S, "10060", 11884, 0)
+    _ema_line(store, 2, TS.S, "99212", 5550, 0)
+    TS.item(store, signal="EMA_DENIED", category="denial", carc=None, procedure_code="10060", billed_code="10060", ema_link=2,
+            line_key=None, claim_key=None, transaction_key=None, source="ema", payment_date=day(20), payer_group="UnitedHealthcare")
+    st = TS.state(store, today=day(40))
+    assert (st["work_state"], st["rule"]) == ("cant_check", "twin_visit_needs_notes"), st["state_basis"]
+    assert "6 day(s) earlier" in st["state_basis"] and "visit notes" in st["state_basis"]
+    for change, back in (("UPDATE ema_lines SET ins_paid=0 WHERE link=1", "UPDATE ema_lines SET ins_paid=100 WHERE link=1"),
+                         ("UPDATE ema_lines SET name_key='NK-TEST-2' WHERE link=1", "UPDATE ema_lines SET name_key='NK-TEST-1' WHERE link=1"),
+                         ("UPDATE ema_lines SET charges=charges+1 WHERE link=1 AND cpt='99212'",
+                          "UPDATE ema_lines SET charges=5550 WHERE link=1 AND cpt='99212'"),
+                         ("UPDATE ema_lines SET cpt='77427' WHERE cpt='10060'", "UPDATE ema_lines SET cpt='10060' WHERE cpt='77427'")):
+        store.conn.execute(change)
+        store.conn.commit()
+        assert TS.state(store, today=day(40))["rule"] != "twin_visit_needs_notes", change
+        store.conn.execute(back)
+        store.conn.commit()
+    assert TS.state(store, today=day(40))["rule"] == "twin_visit_needs_notes"
+
+
+def test_c16_an_ema_level_denial_with_no_remittance_is_cant_check_and_a_level_change_is_worked(store):
+    """6f13133f's shape: EMA shows CO-150 on a visit beside two shave removals and no remittance is on file: the payer's EOB
+    and the visit note decide, the store holds neither: can't check, saying what is missing. A level change (CO-186) is
+    the payer's own repricing and is worked as before."""
+    TS.item(store, signal="EMA_DENIED", category="denial", carc="150", procedure_code="99214", billed_code="99214",
+            line_key=None, claim_key=None, transaction_key=None, source="ema", payment_date="2026-04-30")
+    st = TS.state(store, today="2026-05-15")
+    assert (st["work_state"], st["rule"]) == ("cant_check", "level_needs_record"), st["state_basis"]
+    assert "EOB" in st["state_basis"] and "visit note" in st["state_basis"]
+    store.conn.execute("UPDATE findings SET carc='186'")
+    store.conn.commit()
+    assert TS.state(store, today="2026-05-15")["rule"] != "level_needs_record"
 
 
 # ============================================================================== C25: Ready for Posting

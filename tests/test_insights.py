@@ -211,7 +211,9 @@ def test_patterns_and_whole_claim_denials_count_the_same_on_the_home_screen_and_
     st = Store(db)
     Detector(st, run_id="mix").run()
     assert st.conn.execute("SELECT COUNT(*) FROM findings WHERE signal='SECOND_RATE'").fetchone()[0] == 1
-    assert st.conn.execute("SELECT COUNT(*) FROM findings WHERE signal='CLAIM_DENIED_UNPAID'").fetchone()[0] == 5
+    # the CO-208 claim (the clinician's NPI not matched) is an enrollment question on the owner's line (guard JLM)
+    assert st.conn.execute("SELECT COUNT(*) FROM findings WHERE signal='CLAIM_DENIED_UNPAID'").fetchone()[0] == 4
+    assert st.conn.execute("SELECT COUNT(*) FROM findings WHERE signal='DENIED_ENROLLMENT' AND carc='208'").fetchone()[0] == 1
     st.close()
     monkeypatch.setattr(api, "DB_PATH", db)
     monkeypatch.setattr(api, "PASSWORD", PW)

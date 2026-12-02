@@ -115,7 +115,9 @@ def test_every_number_on_a_category_page_opens_a_list_of_exactly_that_many(tmp_p
     assert listed("underpayment", owner_part=True, status="open,in_progress", deadline="week") == (1, 180000)
     assert listed("underpayment", owner_part=True, status="open", deadline="missed") == (1, 180000)
     owner = tc.get("/api/desk", params={"category": MONEY + ",owner"}, auth=auth).json()["tiles"]["owner"]
-    assert (owner["n"], owner["cents"]) == (1, 3 * 180000), owner                                   # its every claim, once
+    # its every claim, once; and the whole claim Anthem denied CO-208 (the clinician's NPI not matched), an enrollment
+    # question on the owner's line since 2 Dec 2026 (guard JLM), at Anthem's usual $117.60 for the visit
+    assert (owner["n"], owner["cents"]) == (2, 3 * 180000 + 11760), owner
     # the pages add up to Today: the badges are step 1, the window-open tiles the total, the to-decide and missed tiles too
     b = tc.get("/api/brief", auth=auth).json()
     w = b["work"]["total"]
