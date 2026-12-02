@@ -85,6 +85,7 @@ function rsTitle(key){
     owner_work: 'Contract questions for the owner, open now', 'owner_lost:since': "Contract questions for the owner: what their windows took since Jan 1, 2026"};
   if(fixed[key]) return fixed[key];
   const [a, b, ...rest] = String(key).split(':'), c = rest.join(':');
+  if(a === 'mistake') return rsMistakeTitle(b, c);
   if(a === 'state') return `Items now in ${ST[b] || b}`;
   if(a === 'closed') return `The open book, closed: ${CL[b] || b}`;
   if(a === 'cant') return `Cannot be checked: ${b}${c ? ':' + c : ''}`;
@@ -617,8 +618,9 @@ function rsDraw(v, d, score){
     ${rsSumHtml()}${RS_BOARD_HEAD}<div id="rsBoard"></div>
     ${(d.errors || []).length ? `<div class="warnbox">Part of these figures could not be worked out: ${esc(d.errors[0])}</div>` : ''}
     ${d.update_error ? `<div class="warnbox">The figures could not be brought up to date (${esc(d.update_error)}): these are the last ones worked out.</div>` : ''}
-    ${rsDueHtml(d)}${rsMoneyHtml(d)}${rsRoiHtml(d)}${rsScoreHtml(score)}${rsLiftHtml(d)}${rsWorkHtml(d)}${rsOutcomesHtml(d)}${rsHoursHtml(d)}${rsDenialsHtml(d)}${rsSpotHtml(d)}${rsCostsHtml(d)}</div>`;
+    ${rsDueHtml(d)}${rsMoneyHtml(d)}${rsRoiHtml(d)}${rsScoreHtml(score)}${rsLiftHtml(d)}${rsWorkHtml(d)}${rsOutcomesHtml(d)}${rsHoursHtml(d)}${rsDenialsHtml(d)}${rsSpotHtml(d)}<div id="rsMistakes"></div>${rsCostsHtml(d)}</div>`;
   rsBind(v, d);
+  rsMistakesLoad(v);
   // the money scoreboard and the items by state, under the week (moved here from Today: static/today.js tdBoard)
   if(typeof tdBoard === 'function') tdBoard(v.querySelector('#rsBoard'));
   state.rsScore = score; rsSumFill(v, score); rsChartWatch(); rsChartDraw(v.querySelector('#rsChart'), score, d.money);
@@ -731,4 +733,61 @@ function rsBind(v, d){
       box.innerHTML = `<div class="scroll"><table><thead><tr><th>Clinician</th><th class="num">Lines</th><th class="num">Denied</th><th class="num">Dollars denied</th></tr></thead><tbody>${(j.clinicians || []).map(c => `<tr><td>${esc(c.name || c.npi || 'Unknown')}</td><td class="num">${rsNum(c.answered)}</td><td class="num">${rsPct(c.line_rate)}</td><td class="num">${rsPct(c.dollar_rate)}</td></tr>`).join('')}</tbody></table></div>`;
     } catch(err){ box.innerHTML = `<div class="note">${esc(err.message)}</div>`; }
   };
+}
+
+
+// ---------------------------------------------------------------- Listed by mistake (remitwatch.mistakes)
+// Items a person said were already worked or paid ("Already worked or paid?", and the spot checks that said so): counted
+// apart, never as money recovered, written off, lost or given up. By reason, week by week, and by pattern, each pattern
+// with the items like it still on Work now and the link that opens exactly those in the Worklist. Every number opens the
+// list behind it (/api/results/list, the mistake:* keys).
+const RS_MIS_WEEKS = 8;
+function rsMistakeTitle(kind, rest){
+  const m = state.rsMistakes || {}, R = m.reasons || {};
+  if(kind === 'all') return 'Listed by mistake: every item a person said was already worked or paid';
+  if(kind === 'reason') return `Listed by mistake: ${R[rest] || rest}`;
+  if(kind === 'week'){ const [w, r] = rest.split(':'); return `Listed by mistake in the week of ${rsDate(w)}${r ? ': ' + (R[r] || r) : ''}`; }
+  if(kind === 'group'){
+    let g = []; try { g = JSON.parse(rest); } catch(e){}
+    const SG = ((state.rsData || {}).labels || {}).signals || {};
+    return `Listed by mistake: ${[SG[g[0]] || g[0], g[1] || 'payer not known', g[2] || 'no code', g[3] ? g[3] + ' reason' : '', R[g[4]] || g[4]].filter(Boolean).join(' · ')}`;
+  }
+  return 'Listed by mistake';
+}
+function rsMistakesHtml(m){
+  if(!m) return '<div class="panel" id="rs-mistakes"><h2>Listed by mistake</h2><div class="note">These figures could not be read just now. Reload the page in a minute.</div></div>';
+  const SG = ((state.rsData || {}).labels || {}).signals || {}, R = m.reasons || {};
+  const head = `<div class="panel-head"><h2>Listed by mistake</h2><span class="small muted">items people said were already worked or paid</span></div>`;
+  if(!m.n) return `<div class="panel" id="rs-mistakes">${head}<div class="note">No item has been reported as already worked or paid. The button is on every item on a list, and in each item's panel.</div></div>`;
+  const reasons = (m.by_reason || []).map(r => `<tr><td>${esc(r.label)}</td><td class="num">${rsLink(r.key, rsNum(r.n))}</td><td class="num">${rsLink(r.key, money(r.cents))}</td></tr>`).join('');
+  const weeks = (m.weeks || []).slice(0, RS_MIS_WEEKS).map(w => `<tr><td>${esc(rsDate(w.week))}</td><td class="num">${rsLink(w.key, rsNum(w.n))}</td><td class="num">${rsLink(w.key, money(w.cents))}</td>
+    <td>${Object.entries(w.by_reason || {}).map(([k, x]) => rsLink(x.key, `${esc(R[k] || k)} ${rsNum(x.n)}`)).join(' · ')}</td></tr>`).join('');
+  const pats = (m.patterns || []).map(p => { const sim = p.similar || {n: 0, cents: 0};
+    return `<tr><td>${esc(SG[p.signal] || p.signal)}</td><td>${esc(p.payer_group || 'Payer not known')}</td><td>${esc(p.procedure_code || 'No code')}</td><td>${esc(p.carc_group || 'None')}</td>
+      <td>${esc(p.label)}</td><td class="num">${rsLink(p.key, rsNum(p.n))}</td><td class="num">${rsLink(p.key, money(p.cents))}</td><td>${esc(rsDate(p.last))}</td>
+      <td class="small">${esc(p.rule || 'not recorded')}${p.rule_version ? ' <span class="muted">(rules ' + esc(p.rule_version) + ')</span>' : ''}</td>
+      <td>${sim.n ? `<a href="#worklist" class="rs-similar" data-pattern="${esc(p.pattern)}">${rsNum(sim.n)} similar ${sim.n === 1 ? 'item' : 'items'} still listed (${money(sim.cents)})</a>` : '<span class="muted">None still listed</span>'}</td></tr>`; }).join('');
+  return `<div class="panel" id="rs-mistakes">${head}
+    <div class="note">${esc(m.basis || '')}</div>
+    <div class="mt-2"><b>${rsLink(m.key, rsNum(m.n) + (m.n === 1 ? ' item' : ' items'))}</b> · <b>${rsLink(m.key, money(m.cents))}</b> since the first report. This week: ${rsNum((m.week_now || {}).n)} · ${money((m.week_now || {}).cents)}.</div>
+    <div class="scroll"><table class="small rs-mis-table"><thead><tr><th>Reason</th><th class="num">Items</th><th class="num">Dollars</th></tr></thead><tbody>${reasons}</tbody></table></div>
+    <h3 class="small">Week by week</h3>
+    <div class="scroll"><table class="small rs-mis-table"><thead><tr><th>Week of</th><th class="num">Items</th><th class="num">Dollars</th><th>By reason</th></tr></thead><tbody>${weeks}</tbody></table></div>
+    <h3 class="small">By pattern: what to turn into a rule next</h3>
+    <div class="small muted">One pattern is the same reason, payer group, code and group of the payer's reason. Similar items still listed are on Work now with all four the same: check them in EMA first.</div>
+    <div class="scroll"><table class="small rs-mis-table"><thead><tr><th>Reason listed</th><th>Payer</th><th>Code</th><th>Payer's reason group</th><th>What the person said</th><th class="num">Reports</th><th class="num">Dollars</th><th>Last</th><th>The rule that listed them</th><th>Still listed</th></tr></thead><tbody>${pats}</tbody></table></div>
+    ${m.patterns_more ? `<div class="small muted">${rsNum(m.patterns_more)} more patterns with fewer reports are in the lists above.</div>` : ''}</div>`;
+}
+async function rsMistakesLoad(v){
+  const slot = v.querySelector('#rsMistakes'); if(!slot) return;
+  let m = null; try { m = await api('/api/results/mistakes'); } catch(e){ m = null; }
+  if(!slot.isConnected) return;
+  state.rsMistakes = m;
+  slot.innerHTML = rsMistakesHtml(m);
+  rsBind(slot, state.rsData);
+  slot.querySelectorAll('a.rs-similar').forEach(a => a.onclick = e => { e.preventDefault();
+    // the Worklist with exactly the similar items: Work now and the follow-ups due, this pattern, nothing else left over
+    state.filt.worklist = {pattern: a.dataset.pattern, state: 'todo', status: 'all', deadline: '', sort: 'value'};
+    state.lim = state.lim || {}; state.lim.worklist = 20;
+    state.tab = 'worklist'; location.hash = 'worklist'; render(); });
 }

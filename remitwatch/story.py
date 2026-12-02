@@ -1414,7 +1414,7 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
     if rule in ("person_billed_paid",):
         ns = _mark(rows, "rw:manual", limit=1) + _mark(rows, "pay_no835", "pay_835", limit=2)
         return done(f"{st.get('state_basis')} {_refs(ns)}.", ns)
-    if rule in ("work_answered", "work_stale", "follow_up_due", "medicare_open"):
+    if rule in ("work_answered", "work_stale", "follow_up_due", "medicare_open", "person_reported_follow_up"):
         # Medicare's own answer still stands: its remittance is the row that proves it
         ns = (_mark(rows, "own_remit") if rule == "medicare_open" else []) + _mark(rows, "work", "fax", "ar_note", "rw:manual", limit=2)
         if st.get("answered"):
@@ -2087,7 +2087,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
     # the binding deadline: the earliest clock that is still the item's own (a first denial of the same service counts)
     first = next((c for c in clocks if c["what"] == "first denial of this service"), None)
     if first and deadline and first["date"] < deadline and route in ("appeal", "call", "decide", "rate", "corrected") \
-            and rule not in ("work_answered", "follow_up_due", "work_stale"):
+            and rule not in ("work_answered", "follow_up_due", "work_stale", "person_reported_follow_up"):
         deadline, basis = first["date"], first["basis"]
     if route == "nothing":
         expected, expected_basis = 0, None
@@ -2267,7 +2267,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             expected, expected_basis = int(sh.get("cents") or 0), ("what the payer put on the patient on its 835; RemitWatch cannot see "
                                                                    "whether the patient paid it")
             deadline, basis = None, "the next statement cycle, once EMA shows the share still open"
-        if rule in ("follow_up_due", "work_stale"):
+        if rule in ("follow_up_due", "work_stale", "person_reported_follow_up"):
             deadline, basis = (st.get("follow_up_on") if (st.get("follow_up_on") or "") >= t else t), "the follow-up is due"
         elif rule == "work_answered" and (st.get("answer_window") or {}).get("date"):
             aw = st["answer_window"]
@@ -2378,7 +2378,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         rs = _recovery_step(f, rec) if route in ("appeal", "corrected", "rate", "decide") and rule not in S.CHECK_RULES else None
         if rs and not (rec.get("paid") == 0 and route == "appeal" and _payer_paid_like(conn, f)):
             steps.append(rs)
-        if deadline and rule not in ("follow_up_due", "work_stale") and not late:
+        if deadline and rule not in ("follow_up_due", "work_stale", "person_reported_follow_up") and not late:
             left = S._days(t, deadline)
             legal = st.get("legal_deadline")
             if left is not None and left < 0 and legal and legal >= t:
@@ -2927,7 +2927,7 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
         if fallback:
             steps.append("The case for it: " + fallback)
         return (f"{grp} answered {wkind} on {day(a.get('date'))} without paying ({codes_}): work that answer.", steps, "A/R follow-up biller")
-    if rule in ("work_stale", "follow_up_due"):
+    if rule in ("work_stale", "follow_up_due", "person_reported_follow_up"):
         if work.get("kind") in ("follow_up", "note"):
             # the state's basis ends with the same instruction: said once
             said = re.sub(r"[:;] read the claim's notes in EMA, then follow up\.?$", "", (st.get("state_basis") or "").strip())

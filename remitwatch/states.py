@@ -1118,6 +1118,20 @@ def _rw(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                 d["number_tail"] = tail(d.pop("number", None))
                 out[d["finding_id"]]["faxes"].append(d)
         _drop(conn, "st_fx")
+    if _table(conn, "item_reports"):
+        # a person's report that the item was listed by mistake, while it is in force (remitwatch.mistakes.is_in_force), on
+        # the item as it is being decided: a run's own status change (a Paid on the payer's payment) is not in the stored
+        # row yet while the run decides the states
+        from .mistakes import is_in_force
+        item = {f["finding_id"]: f for f in items}
+        for part in _chunks(fids):
+            _temp(conn, "st_rp", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
+            for fid, rid, at, who, reason, follow in conn.execute(
+                    """SELECT r.finding_id, r.report_id, r.reported_at, r.who, r.reason, r.follow_up_on FROM item_reports r
+                       WHERE r.ended_at IS NULL AND r.finding_id IN (SELECT fid FROM temp.st_rp) ORDER BY r.reported_at, r.rowid"""):
+                if is_in_force(at, reason, item.get(fid) or {}):
+                    out[fid]["report"] = {"report_id": rid, "at": at, "who": who or "", "reason": reason, "follow_up_on": follow}
+            _drop(conn, "st_rp")
     for f in items:
         if f.get("status") == "in_progress" and not person_started(out[f["finding_id"]]["events"]):
             out[f["finding_id"]]["handoff"] = _handoff_of(conn, f, out[f["finding_id"]]["events"])
@@ -3188,7 +3202,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored"):
         return "bill_secondary"         # a stored state on the dashboard's copy keeps the signal's own work
     if rule in ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
-                "payment_never_arrived", "second_role_short"):
+                "payment_never_arrived", "second_role_short", "person_reported_follow_up"):
         return "call"
     if rule in ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread"):
         return "decide"
@@ -3522,6 +3536,11 @@ def _decide(fx: dict, today: str) -> dict:
     who = (last_manual or {}).get("actor") or "a person"
     when = (last_manual or {}).get("at") or f.get("status_changed_at")
     conflict = f" {proof['text']}: mark it Paid." if proof and proof.get("rule") not in ("moved_to_patient_open",) else ""
+    rep = fx["rw"].get("report")
+    if rep and st in ("resolved", "appealed") and not f.get("auto_note"):
+        # a person's report that it was listed by mistake ("Already worked or paid?"): their decision, as a Paid or a Sent
+        # is (the report set one of the two; a payment the run closed it on since is the run's Paid, decided below)
+        return _reported(res, fx, rep, today, put, past_all, expired)
     if st == "resolved":
         res["person"] = not f.get("auto_note")
         if f.get("auto_note"):
@@ -3911,6 +3930,40 @@ def _decide(fx: dict, today: str) -> dict:
         return put("work_now", "open_late", f"Past its deadline of {day(own_last)}, but {late['what']} is open until {day(late['date'])} "
                    f"({_short_label(late['basis'])}): " + _lower(_open_basis(fx, late=True)))
     return put("work_now", "open", _open_basis(fx))
+
+
+def _reported(res: dict, fx: dict, rep: dict, today: str, put, past_all: bool, expired) -> dict:
+    """The state of an item a person reported listed by mistake (remitwatch.mistakes): done, by their word; or, for
+    "Already worked, waiting on the payer", waiting until the follow-up day they chose, then back on Work now that day,
+    unless a payer answer dated after the report's day has come (a payment, a denial, a reversal: the payer answered the
+    work, and a new denial is listed as an item of its own), when it stays off the lists as done with that answer named.
+    Past every window with no answer, it is expired as any follow-up nobody made. Its basis never holds the person's note."""
+    from . import mistakes as m
+    res["person"] = True
+    reason, at = str(rep.get("reason") or ""), rep.get("at")
+    rday = _pday(at)
+    base = m.basis_text(rep.get("who"), at, reason)
+    row = {"source": "remitwatch", "kind": "status", "date": rday, "text": base}
+    if reason != m.WAITING:
+        return put("done", m.RULE_DONE, base, [row])
+    # a reversal alone is the payer taking its answer back, not an answer to the work: the follow-up day still decides
+    answers = [a for a in _payer_answers_after(fx, rday) if a.get("status") != "22"]
+    if answers:
+        a = answers[-1]
+        res["answered"] = a
+        what = f"paid {usd(a['paid'])}" if (a["paid"] or 0) > 0 else "answered " + (", ".join(a["codes"]) if a["codes"] else "with $0.00")
+        text = f"{base}; the payer answered on {day(a['date'])} ({what})"
+        return put("done", m.RULE_ANSWERED, text, [row, {"source": a["source"], "kind": "answer", "date": a["date"],
+                                                          "text": f"answer of {day(a['date'])}: {what}"}])
+    follow = str(rep.get("follow_up_on") or "")[:10] or None
+    res["work"] = {"date": rday, "kind": "follow_up", "text": base, "follow_up": follow}
+    if follow and follow > today:
+        res["appeal_block"] = "waiting"
+        return put("waiting", m.RULE_WAITING, m.waiting_basis(base, follow, False), [row], follow=follow)
+    if past_all:
+        return expired(m.waiting_basis(base, follow, True).rsplit(": follow up", 1)[0], [row])
+    res["appeal_block"] = "call"
+    return put("work_now", m.RULE_DUE, m.waiting_basis(base, follow, True), [row], follow=follow)
 
 
 def _work_seen(f: dict, ev: list, manual: list) -> tuple[list, list]:

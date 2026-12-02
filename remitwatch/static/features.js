@@ -185,7 +185,8 @@ async function progressTab(v){
     ${kpi('Window closed', money(p.expired.cents), p.expired.n.toLocaleString()+' items (filing rules partly estimated)', 'closed')}
     ${(p.owner_work||{}).n ? kpi('Contract questions for the owner', money(p.owner_work.cents), p.owner_work.n.toLocaleString()+' open, settled once with the payer or the vendor; in none of the figures beside it', '') : ''}
     ${g('lost').n ? kpi('Lost', money(g('lost').cents), g('lost').n.toLocaleString()+' upheld by the payer', '') : ''}
-    ${g('done').n ? kpi('Marked done', money(g('done').cents), g('done').n.toLocaleString()+' closed by a person with nothing from the payer (the patient billed, or given up)', '') : ''}</div>
+    ${g('done').n ? kpi('Marked done', money(g('done').cents), g('done').n.toLocaleString()+' closed by a person with nothing from the payer (the patient billed, or given up)', '') : ''}
+    ${g('reported').n ? kpi('Listed by mistake', money(g('reported').cents), g('reported').n.toLocaleString()+' items a person said were already worked or paid. Results counts them apart', '') : ''}</div>
     <div class="grid two">
       <div class="panel"><h2>Paid back by month</h2><div class="note">Money paid on a later remittance for lines that were first denied, bundled or cut. Counted automatically when the payment arrives.</div><canvas id="cRec"></canvas></div>
       <div class="panel"><h2>Share paid back, by month of the first payment</h2><div class="note">Of what went wrong in each month, how much has been paid back so far, worked or not. Recent months are still in play.</div><canvas id="cCoh"></canvas></div>

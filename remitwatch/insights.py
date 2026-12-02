@@ -1223,17 +1223,25 @@ def missed(conn: sqlite3.Connection, today: str, days: int = 30) -> dict:
 
 
 def done(conn: sqlite3.Connection, today: str) -> dict:
-    """What people moved today and this week (Monday on): items, and the dollars of those sent or recorded paid."""
+    """What people moved today and this week (Monday on): items, and the dollars of those sent or recorded paid. A report
+    that an item was listed by mistake, and its undo, are neither (remitwatch.mistakes.report_event_sql): its Paid is
+    $0.00 by a person's word and its Sent waits on work done elsewhere; the Results tab counts reports apart."""
     from .runtime import practice_date
     week = (date.fromisoformat(today) - timedelta(days=date.fromisoformat(today).weekday())).isoformat()
-    if "finding_events" not in _tables(conn):
+    tables = _tables(conn)
+    if "finding_events" not in tables:
         return {"today_n": 0, "week_n": 0, "week_cents": 0}
+    if "item_reports" in tables:
+        from .mistakes import report_event_sql
+        no_report = f"AND NOT {report_event_sql('e.')}"
+    else:
+        no_report = ""
     last: dict[str, tuple] = {}          # each item's last change by a person this week: an undo leaves nothing done
     # each change counts on the practice's day it was made (the history keeps UTC times, a day ahead from 7 PM Eastern)
     since = (date.fromisoformat(week) - timedelta(days=1)).isoformat()
-    for fid, at, to, cents, sig, payer in conn.execute("""SELECT e.finding_id, e.at, e.to_status, COALESCE(e.amount_cents,0), f.signal, f.payer_name
-                                                         FROM finding_events e LEFT JOIN findings f ON f.finding_id = e.finding_id
-                                                         WHERE e.kind='manual' AND substr(e.at,1,10) >= ? ORDER BY e.at, e.id""", (since,)):
+    for fid, at, to, cents, sig, payer in conn.execute(f"""SELECT e.finding_id, e.at, e.to_status, COALESCE(e.amount_cents,0), f.signal, f.payer_name
+                                                          FROM finding_events e LEFT JOIN findings f ON f.finding_id = e.finding_id
+                                                          WHERE e.kind='manual' AND substr(e.at,1,10) >= ? {no_report} ORDER BY e.at, e.id""", (since,)):
         day = practice_date(at)
         if day < week:
             continue
@@ -1246,6 +1254,16 @@ def done(conn: sqlite3.Connection, today: str) -> dict:
             "week_cents": sum(v[2] for v in moved if v[1] in ("appealed", "resolved")), "week_start": week}
 
 
+def report_kept_away(conn: sqlite3.Connection, alias: str = "") -> str:
+    """SQL (an AND clause) that keeps out of the Sent follow-ups a person's report "Already worked, waiting on the payer"
+    (remitwatch.mistakes) until its own follow-up day, and for good once the payer answered it: its state's rule says
+    which (the report's Sent is its status; the person's day, not the 30 days of a Sent, decides when it comes back)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    if "state_rule" not in cols:
+        return ""
+    return f"AND COALESCE({alias}state_rule, '') NOT IN ('person_reported_waiting', 'person_reported_answered')"
+
+
 def follow_ups(conn: sqlite3.Connection, newest: str | None, days: int = 30, today: str | None = None) -> dict:
     """Items marked sent to the payer more than `days` days ago and still not paid: sent before the practice's day
     `days` days before today. Counted to today, not to the newest payment, so they keep coming while the remittances
@@ -1253,7 +1271,8 @@ def follow_ups(conn: sqlite3.Connection, newest: str | None, days: int = 30, tod
     from . import runtime
     cut = runtime.practice_day_start((date.fromisoformat(today or utc_today()) - timedelta(days=days)).isoformat())
     r = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings WHERE status='appealed' AND COALESCE(stale,0)=0
-                         AND COALESCE(appealed_at, status_changed_at) < ? AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_billers()}""",
+                         AND COALESCE(appealed_at, status_changed_at) < ? AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_billers()}
+                         {report_kept_away(conn)}""",
                      (cut,) + MONEY_CATEGORIES).fetchone()
     return {"n": r[0], "cents": r[1], "days": days}
 

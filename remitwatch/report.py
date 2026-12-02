@@ -20,7 +20,8 @@ def money(c) -> str:
 
 # The words of the weekly summary (DESIGN 2.2 and P14, unit ui-words): a status as the pages say it, what an item is in
 # words (never its rule's code name), counts with their noun, and one date format. Every figure is the one it was.
-STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go"}
+STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go",
+                "reported": "Listed by mistake"}
 
 
 def say_what(signal: str | None) -> str:
@@ -66,20 +67,24 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     # the billers' money: it is said once, in its own section below. A closed status keeps every item
     from .detect import owner_work_sql
     own = owner_work_sql()
-    prog = q(f"""SELECT status, COUNT(*) n, SUM(shortfall_cents) cents, SUM(recovered_cents) rec FROM findings
+    # a person's report that an item was listed by mistake is a row of its own, never Paid or Sent (remitwatch.mistakes)
+    reported = mistakes_sql(store)
+    prog = q(f"""SELECT CASE WHEN {reported} THEN 'reported' ELSE status END status, COUNT(*) n, SUM(shortfall_cents) cents,
+                        SUM(recovered_cents) rec FROM findings
                  WHERE category IN ('downcoding','bundling','denial','underpayment') AND COALESCE(stale,0)=0
                    AND NOT (status IN ('open','in_progress','appealed') AND {own}) GROUP BY 1""")
     by = {r["status"]: r for r in prog}
     lines.append("## Items by status")
     lines.append("| status | items | dollars |")
     lines.append("|---|---:|---:|")
-    for st in ("open", "in_progress", "appealed", "resolved", "lost", "dismissed"):
+    for st in ("open", "in_progress", "appealed", "resolved", "lost", "dismissed", "reported"):
         if st in by:
             lines.append(f"| {STATUS_WORDS[st]} | {by[st]['n']:,} | {money(by[st]['rec'] if st == 'resolved' else by[st]['cents'])} |")
     lines.append("")
     from . import runtime
     yr = _year(store, runtime.practice_today())
     lines += year_section(store, yr)
+    lines += mistakes_section(store)
     # stale rows (worked findings the rules no longer produce, kept for their notes) are left out of every count here
     new = q("""SELECT category, signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings
                WHERE first_seen = (SELECT MAX(first_seen) FROM findings WHERE COALESCE(stale,0)=0) AND COALESCE(stale,0)=0
@@ -194,6 +199,26 @@ def owner_section(store: Store, today: str, yr: dict | None = None) -> list[str]
         runlog.caught(exc, "report.owner_section")
         return []
     return ["## For the owner", line, ""] if line else []
+
+
+def mistakes_sql(store: Store) -> str:
+    """'The item stands as a person's report that it was listed by mistake' (remitwatch.mistakes.reported_sql), or '0'
+    for a store that keeps no reports."""
+    from . import mistakes
+    has = store.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_reports'").fetchone()
+    return mistakes.reported_sql("findings.") if has else "0"
+
+
+def mistakes_section(store: Store) -> list[str]:
+    """One line: the items people reported as listed by mistake this week ("Already worked or paid?"), by reason, and the
+    top patterns, in counts and dollars (remitwatch.mistakes.week_line: no patient, claim, person or note). Nothing when
+    it cannot be read."""
+    from . import mistakes, runlog, runtime
+    try:
+        return [f"- {mistakes.week_line(store.conn, runtime.practice_today())}", ""]
+    except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
+        runlog.caught(exc, "report.mistakes_section")
+        return []
 
 
 def skin_section(store: Store, today: str) -> list[str]:

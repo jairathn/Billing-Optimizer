@@ -1868,6 +1868,36 @@ table.wl.wk button.clm:focus-visible { outline: 2px solid var(--focus); outline-
   -webkit-mask: var(--i-s-blind) center / contain no-repeat; mask: var(--i-s-blind) center / contain no-repeat; }
 /* one payer in one sitting: the payer's line with its count, its dollars and the list for the call */
 table.wl.wk tr.group-row td { height: auto; padding: 7px var(--sp-4); }
+/* "Already worked or paid?" (remitwatch.mistakes): a quiet button beside a listed item's second What line, never inside
+   it, so the line keeps its Skin substitute tag first and whole (review r-3). It shows only where the What column has room
+   for it whole beside the tag and the code (16.5rem: the button, its gap and the tag); beside the docked panel, on a narrow
+   laptop and on a phone's card the item's panel has it, and a card keeps its two lines (review r-4). The hint under an
+   item like one a person reported is a row of its own, the width of the list. */
+table.wl.wk td.what .wk-what { container: wk-what / inline-size; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+table.wl.wk td.what .wk-what > .l1 { grid-column: 1 / -1; }
+table.wl.wk td.what .wk-what > .l2 { grid-column: 1; }
+table.wl.wk button.wk-rep { grid-column: 2; grid-row: 2; height: 18px; margin-left: var(--sp-2); padding: 0 var(--sp-2); font-size: var(--fs-xs);
+  font-weight: var(--fw-regular); line-height: 16px; white-space: nowrap; color: var(--text-2); background: transparent;
+  border-color: var(--border-control); box-shadow: none; border-radius: var(--r-sm); }
+table.wl.wk button.wk-rep:hover { color: var(--text); background: var(--surface-2); }
+@container wk-what (max-width: 16.5rem) { table.wl.wk button.wk-rep { display: none; } }
+table.wl.wk tr.wk-hint td { padding: 4px var(--sp-4) 8px 52px; color: var(--warning); font-size: var(--fs-xs); line-height: var(--lh-xs);
+  border-top: 0; white-space: normal; }
+.wk-hint-mark { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: var(--r-full); background: var(--warning);
+  vertical-align: 1px; }
+/* the choice: one click each, with the note under them */
+.rep-choices { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-3) 0; }
+.rep-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.rep-choice .rep-pick { min-width: 260px; justify-content: flex-start; text-align: left; }
+.rep-follow input { margin-left: 4px; }
+#repNote { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
+.rep-note-l { display: block; margin-top: var(--sp-2); }
+.rep-box .actions { margin-top: var(--sp-2); }
+.rep-said { margin-top: 4px; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rep-hint { display: block; }
+/* Results: Listed by mistake */
+.rs-mis-table td.num, .rs-mis-table th.num { text-align: right; }
+.rs-mis-table td { vertical-align: top; }
 .wk-gname { color: var(--text); }
 .wk-copy { height: 24px; margin-left: var(--sp-3); padding: 0 var(--sp-2); font-size: var(--fs-xs); }
 .wk-owner td { color: var(--text-2); font-weight: var(--fw-medium); }
@@ -1879,6 +1909,10 @@ table.wl.wk tr.group-row td { height: auto; padding: 7px var(--sp-4); }
 .wk-all { margin-top: var(--sp-3); }
 .wk-none { padding: var(--sp-2) var(--sp-1); }
 @media (max-width: 640px) {
+  .rep-choice .rep-pick { min-width: 0; width: 100%; }
+  /* the hint belongs to the card above it: as specific as the group row's own margins (later in this block) and more */
+  table.wl.wk tr.group-row.wk-hint { margin: -4px 0 var(--sp-2); }
+  table.wl.wk tr.wk-hint td { width: auto; padding: 0 var(--sp-3) 2px; }      /* the whole card's width, never the tick's column */
   .wk-title { display: none; }                          /* one title on a phone: the header's */
   .wk-head { margin-bottom: var(--sp-2); }
   .list-head.wk-bar { padding: 6px var(--sp-4); }

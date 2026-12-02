@@ -182,7 +182,8 @@ _NAME_STOP = frozenset("the and for with from this that not none null true false
 # and the decisions that keep who made them. Staff names live there only; Scrubber.learn_people learns them from there.
 PEOPLE_COLUMNS = (("finding_events", "actor"), ("hide_rules", "actor"), ("payer_fax", "confirmed_by"), ("payer_fax", "checked_by"),
                   ("archive_requests", "actor"), ("ema_report_files", "decided_by"), ("selfcheck_baseline", "accepted_by"),
-                  ("spot_checks", "who"), ("uploads", "uploaded_by"), ("uploaded_notes", "uploaded_by"))
+                  ("spot_checks", "who"), ("uploads", "uploaded_by"), ("uploaded_notes", "uploaded_by"),
+                  ("item_reports", "who"), ("item_reports", "undone_by"))
 # meta records whose entries say who decided ({"by": ...} at any depth): the write-off policy, the owner's acceptances of
 # what the self-checks found, the Results settings
 PEOPLE_META = ("ema:writeoff_policy", "selfcheck:acceptances", "results:settings")
@@ -543,7 +544,7 @@ for _k in ("ts", "at", "started", "finished", "started_at", "finished_at", "firs
     KEY_SHAPES[_k] = _TS
 for _k in ("run_id", "previous_run", "killed_run"):
     KEY_SHAPES[_k] = re.compile(_RUN_ID)
-for _k in ("finding_id", "item", "fid", "alert_id", "upload_id", "carrier", "folded_into", "old_id", "new_id"):
+for _k in ("finding_id", "item", "fid", "alert_id", "upload_id", "carrier", "folded_into", "old_id", "new_id", "finding_ids"):
     KEY_SHAPES[_k] = _FID
 for _k in ("line_key", "claim_key", "transaction_key"):
     KEY_SHAPES[_k] = re.compile(_KEY)
@@ -2292,9 +2293,11 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
 
 
 def record_changes(conn: sqlite3.Connection, run_id: str, changes: Iterable[dict], *, step: str, rule_version: str | None = None,
-                   now: datetime | None = None) -> int:
+                   now: datetime | None = None, commit: bool = True) -> int:
     """Write decisions a module makes directly (the archive retiring an item, a self-check holding a closure): each
-    {"finding_id", "kind", "rule", "change": {field: [before, after]}, "evidence": [...]}. Scrubbed like the rest."""
+    {"finding_id", "kind", "rule", "change": {field: [before, after]}, "evidence": [...]}. Scrubbed like the rest.
+    commit=False leaves the commit to the caller: a person's report is written inside the request's one transaction
+    (remitwatch.mistakes), where a commit here would end it half way."""
     SCRUB.learn_people(conn)
     at = _iso(now)
     rows = []
@@ -2305,10 +2308,17 @@ def record_changes(conn: sqlite3.Connection, run_id: str, changes: Iterable[dict
         rows.append((fid, at, run_id, scrub(step, "step"), scrub(c.get("kind") or "status", "kind"), scrub(c.get("rule") or step, "rule"),
                      c.get("rule_version") or rule_version, _jl(_safe_change(c.get("change") or {})), _jl(scrub(c.get("evidence") or []))))
     if rows:
-        ensure_schema(conn)
+        if commit:
+            ensure_schema(conn)
+        else:
+            # the tables as ensure_schema makes them, without executescript (which commits whatever is open first)
+            for stmt in (RUN_LOG_DDL + DECISIONS_DDL).split(";"):
+                if stmt.strip():
+                    conn.execute(stmt)
         conn.executemany("INSERT INTO item_decisions (finding_id, at, run_id, step, kind, rule, rule_version, change, evidence) "
                          "VALUES (?,?,?,?,?,?,?,?,?)", rows)
-        conn.commit()
+        if commit:
+            conn.commit()
     return len(rows)
 
 

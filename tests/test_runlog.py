@@ -41,6 +41,10 @@ MRN = "MRNQ88213"                                  # an A/R record number
 DOB = dt.date(1960, 2, 29)                         # a leap-day birth date
 PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", UNI, MEMBER, MRN, "1960-02-29", "2/29/1960", "02/29/1960", "19600229",
            "29 Feb 1960"]
+# a person's free-text note on "Already worked or paid?" (remitwatch.mistakes) naming the planted patient: the store keeps it
+# (the item's history and its report), and no log line, event, manifest or bundle may hold a byte of it
+REPORT_NOTE = f"Spoke with {FIRST} {LAST}, born 02/29/1960, member {MEMBER}, MRN {MRN}: paid in EMA"
+REPORTER = "Quorvalda Tisbenwick"                   # an invented biller
 
 
 @pytest.fixture(autouse=True)
@@ -974,6 +978,14 @@ def _report_files(folder) -> list[str]:
     return [p_ar, p_prod]
 
 
+def _plant_report(conn: sqlite3.Connection) -> dict:
+    """A biller's report that an open item was listed by mistake, its note naming the planted patient: the journal entry a
+    serverless page writes, or what a server's request applies at once (actions.apply)."""
+    fid = conn.execute("SELECT finding_id FROM findings WHERE status='open' AND COALESCE(stale,0)=0 ORDER BY finding_id LIMIT 1").fetchone()[0]
+    return {"kind": "report", "finding_id": fid, "reason": "other", "note": REPORT_NOTE, "actor": REPORTER, "seen": "open",
+            "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+
+
 def _poisoned(*_a, log=print, **_kw):
     """A step that fails with the planted values in its log line and in its error message."""
     log(f"  EMA ERROR /uploads/{UNI}/{EMA_NAME}.xlsx: could not read '{MEMBER}' born {DOB.isoformat()}")
@@ -998,6 +1010,16 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_server(tmp_path, monkey
     monkeypatch.setattr(pipeline, "reread_waiting", _poisoned)
     printed: list = []
     pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=False, log=printed.append)   # its own run log
+    # "Already worked or paid?" with the planted note, applied to the store at once as a server's request does; the next
+    # cycle reads it (the states, the decision log, the track record, the Results figures) and logs as it goes
+    store = Store(db)
+    try:
+        from remitwatch import actions
+        assert actions.apply(store.conn, _plant_report(store.conn))
+        store.conn.commit()
+    finally:
+        store.close()
+    pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=False, log=printed.append)
     sink = runlog.DirSink(runlog.logs_dir_for(db))
     m, _events = runlog.read_run(sink, runlog.read_index(sink)[-1]["run_id"])
     assert any(e["type"] == "ValueError" and e["step"] == "ema_waiting" for e in m["errors"])   # the hook logged the contained error
@@ -1007,6 +1029,7 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_server(tmp_path, monkey
     try:
         assert store.conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0] >= 1
         assert store.conn.execute("SELECT COUNT(*) FROM ema_report_files").fetchone()[0] >= 2     # the reports were read
+        assert store.conn.execute("SELECT COUNT(*) FROM item_reports WHERE note=?", (REPORT_NOTE,)).fetchone()[0] == 1
         rl = runlog.start_run("cycle", trigger="test", db_path=db, host="server")
         with rl.step("broken", contain=True):
             raise RuntimeError(f"{EMA_NAME} {UNI} {MEMBER} {MRN} 1960-02-29")
@@ -1049,8 +1072,20 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_serverless_host(tmp_pat
         if not out.get("more"):
             break
     assert not outs[-1].get("more") and any("detect" in o for o in outs)
+    # "Already worked or paid?" with the planted note, as a serverless page writes it: a journal entry the next run folds in
     store, _existed = cloud.load_raw(state)
     try:
+        cloud.record_action(state, _plant_report(store.conn))
+    finally:
+        store.close()
+    for _ in range(6):
+        out = cloud.run_cloud_cycle(state, client, budget_s=600, email=False)
+        if not out.get("more"):
+            break
+    store, _existed = cloud.load_raw(state)
+    try:
+        # the run folded the report in: the item is the person's decision now, with the note kept in the store alone
+        assert store.conn.execute("SELECT COUNT(*) FROM item_reports WHERE note=?", (REPORT_NOTE,)).fetchone()[0] == 1
         assert store.conn.execute("SELECT COUNT(*) FROM ema_report_files").fetchone()[0] >= 2
         files = all_log_bytes(str(root / "RemitWatch-state" / "logs"))
         assert any(n.endswith(".jsonl.gz") for n in files)

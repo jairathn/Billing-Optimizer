@@ -439,7 +439,17 @@ def apply_status(conn: sqlite3.Connection, finding_id: str, status: str, notes: 
     conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note, run_id) VALUES (?,?,?,?,?,?,?,?,?)",
                  (finding_id, now, "manual", seen or r["status"], status, recovered if status == "resolved" else r["shortfall_cents"], actor, notes,
                   JOURNAL_RUN + entry if entry else None))
+    end_reports(conn, finding_id, now)
     return True
+
+
+def end_reports(conn: sqlite3.Connection, finding_id: str, at: str) -> None:
+    """A person's status set on an item ends the report of it that was in force (remitwatch.mistakes: "Already worked or
+    paid?"), whatever came first in the same second: the later decision wins and both stay on record. A report written
+    after this (mistakes.apply_report calls this first) is the one in force then."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_reports'").fetchone():
+        conn.execute("UPDATE item_reports SET ended_at=?, ended_how='changed' WHERE finding_id=? AND ended_at IS NULL AND reported_at <= ?",
+                     (at, finding_id, at))
 
 
 def apply_alert_ack(conn: sqlite3.Connection, alert_id: str, at: str | None = None) -> None:
@@ -533,6 +543,14 @@ def apply(conn: sqlite3.Connection, action: dict) -> bool:
         return True
     if kind == "skin_policy":
         return apply_skin_policy(conn, action)
+    if kind == "report":
+        # "Already worked or paid?": a person's report that the item was listed by mistake (remitwatch.mistakes)
+        from . import mistakes
+        return mistakes.apply_report(conn, action)
+    if kind == "report_undo":
+        # the report put back: the item returns to the list as it was before it (remitwatch.mistakes)
+        from . import mistakes
+        return mistakes.apply_undo(conn, action)
     if kind == "trizetto_hold":
         # the /setup test on a serverless host: a sign-in that worked ends the hold, a refusal starts one (remitwatch.trizetto)
         from . import trizetto

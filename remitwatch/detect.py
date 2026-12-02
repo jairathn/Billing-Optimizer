@@ -13250,7 +13250,7 @@ class Detector:
             # a person's own lines (their Started or Sent, their notes) and the item's faxes go with the line's money to its
             # new id BEFORE the states are decided, so the heir is judged on them in this very run, as the old id was: never
             # as To do for one run with a hand-off's words (review r1 of replay-fix-2a). carry_to_heirs moves the rest below
-            for table in ("finding_events", "faxes"):
+            for table in ("finding_events", "faxes", "item_reports"):
                 if table in have_tables:
                     c.executemany(f"UPDATE {table} SET finding_id=? WHERE finding_id=?", [(n, o) for o, n in moved])
         self._set_states(out_rows)
@@ -13495,7 +13495,8 @@ def carry_to_heirs(c: sqlite3.Connection, moved: list[tuple[str, str]], at: str,
     if not pairs:
         return
     have = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    for table in ("faxes", "appeal_packets", "finding_events"):
+    # (a person's report that it was listed by mistake goes with it too: remitwatch.mistakes, the heir's state reads it)
+    for table in ("faxes", "appeal_packets", "finding_events", "item_reports"):
         if table in have:
             c.executemany(f"UPDATE {table} SET finding_id=? WHERE finding_id=?", [(n, o) for o, n in pairs.items()])
     if "faxes" in have:         # a payer's letter tied to several items (or offered to some) names them in its record

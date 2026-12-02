@@ -180,6 +180,17 @@ CREATE INDEX IF NOT EXISTS ix_ema_bill_item ON ema_rows(bill_item_id);
 CREATE INDEX IF NOT EXISTS ix_ema_svc ON ema_rows(service_date);
 CREATE INDEX IF NOT EXISTS ix_ema_cpt ON ema_rows(cpt);
 CREATE INDEX IF NOT EXISTS ix_ema_activity ON ema_rows(activity_type);
+
+-- a person's one-click report that a listed item was already worked or paid (remitwatch.mistakes owns its rules): here,
+-- so every store, the serverless store image and the dashboard's copy make it the same way
+CREATE TABLE IF NOT EXISTS item_reports (
+    report_id TEXT PRIMARY KEY, finding_id TEXT, reported_at TEXT, who TEXT, reason TEXT, note TEXT, follow_up_on TEXT,
+    undone_at TEXT, undone_by TEXT, ended_at TEXT, ended_how TEXT, source TEXT, spot_day TEXT,
+    status_before TEXT, recovered_before INTEGER, state_before TEXT,
+    signal TEXT, payer_group TEXT, procedure_code TEXT, carc_group TEXT, cents INTEGER, rule TEXT, rule_version TEXT,
+    state TEXT, basis TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_item_reports_finding ON item_reports(finding_id);
 """
 
 
