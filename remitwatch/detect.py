@@ -8359,7 +8359,7 @@ class Detector:
         f["hint"] = f"{f['hint']}. {note}" if f.get("hint") else note
 
     def price_unanswered_lines(self, grp: str | None, kind: str | None, year: str, lines, tier: str | None = None,
-                               ema: dict | None = None, bases: list | None = None) -> list[list]:
+                               ema: dict | None = None, bases: list | None = None, where: dict | None = None) -> list[list]:
         """What each billed line of a claim no payer answered is worth at its payer, for NO_ANSWER and REJECTED_PRE_PAYER
         (and for any pass that prices billed lines the same way, such as one reading the 837s): from (code, date, charge,
         units, modifiers) per line, [code, date, charge, cents or None] in date and code order. Each line at the payer's own
@@ -8372,13 +8372,17 @@ class Detector:
         `tier`: the clinician's type where the claim names its clinician (the 837's rendering NPI): a PA's or NP's line at
         the payer's PA/NP rate, or at Medicare's 85 percent where Medicare's fee prices it. `ema`: the patient's keys and
         EMA's payer group of the claim's EMA lines ({'person', 'group'}), for a payer whose own yardstick is EMA's postings
-        (_unanswered_rate). `bases`: filled with each line's yardstick and why, in the order returned (the item's proof)."""
+        (_unanswered_rate). `bases`: filled with each line's yardstick and why, in the order returned (the item's proof).
+        `where`: the claim's clinician (rendering_provider_npi) and claim id (patient_control_number), with each line's date
+        the office's state of the visit (_office_state), for a payer that pays PAs and NPs by it (b23ad740: an NP's Kentucky
+        visit was priced at the lower, Indiana, rate)."""
         priced = []
         for cpt, dos, charge, units, mods in sorted(lines, key=lambda x: (x[1] or "", x[0] or "")):
             if isinstance(mods, str):
                 mods = re.findall(r"[A-Za-z0-9]{2}", mods)      # EMA's JSON list or a comma list: modifiers are two characters
             line = {"payer_group": grp, "payer_kind": kind, "year": year, "provider_tier": tier or "unknown", "pos_class": "office",
-                    "modifiers_list": list(mods or [])}
+                    "modifiers_list": list(mods or []), "service_date": dos,
+                    **{k: v for k, v in (where or {}).items() if k in ("rendering_provider_npi", "patient_control_number") and v}}
             rate, basis = self._unanswered_rate(line, cpt, ema)
             u = max(1, int(abs(units))) if units else 1
             whole = None                # a line with no rate: its size by the payer's own level, ranked by it per unit
@@ -8520,9 +8524,14 @@ class Detector:
     def _tier_of_837(self, r8) -> str | None:
         """The clinician's type (provider_tier) of the clinician an 837 claim names (its rendering NPI, the claim's or its
         first line's), when the remittances tell that clinician's type; None otherwise."""
+        return self._clinician_of_837(r8)[1]
+
+    def _clinician_of_837(self, r8) -> tuple[str | None, str | None]:
+        """The clinician an 837 claim names (its rendering NPI, the claim's or its first line's) and their type where the
+        remittances tell it: (npi, 'physician' or 'nonphysician' or None)."""
         key = r8[7] if r8 is not None and len(r8) > 7 else None
         if not key:
-            return None
+            return None, None
         try:
             got = self.conn.execute("SELECT rendering_npi, patient_control_number FROM claims_837 WHERE claim_837_key=?", (key,)).fetchone()
             npi = got[0] if got else None
@@ -8534,9 +8543,9 @@ class Detector:
         except sqlite3.Error as exc:
             from . import runlog
             runlog.caught(exc, "tier_of_837", level="warning")
-            return None
+            return None, None
         tier = self.provider_tier.get(npi or "")
-        return tier if tier in ("physician", "nonphysician") else None
+        return npi or None, (tier if tier in ("physician", "nonphysician") else None)
 
     def _emit_open_claim(self, cd: dict, items: list[tuple], newest: str) -> bool:
         """One claim no payer answered (run_ema_open_claims): its payer group, size, filing date and item. A claim still in
@@ -8578,10 +8587,12 @@ class Detector:
                               key=lambda x: (x[1] or "", x[0] or ""))
         # the clinician's type where the claim's 837 names its clinician (a PA's or NP's claim at the PA/NP rate, K14), and
         # the patient's EMA keys for a payer priced by EMA's postings (_unanswered_rate)
-        tier = self._tier_of_837(cd.get("s837"))
+        npi, tier = self._clinician_of_837(cd.get("s837"))
         bases: list = []
+        # (the clinician and the claim id: the office's state of the visit, where the payer pays PAs and NPs by it, is read as
+        # for an answered line, from the clinician's Medicare claims of that day or the claim's EMA location)
         lines = self.price_unanswered_lines(grp, kind, year, billed_lines, tier=tier, ema=self._ema_keys_of(cd.get("ema_link")),
-                                            bases=bases)
+                                            bases=bases, where={"rendering_provider_npi": npi, "patient_control_number": cd.get("pcn")})
         for ln, src in zip(lines, billed_lines):
             comp = component_of(src[4])
             if comp:

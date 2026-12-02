@@ -447,6 +447,39 @@ def test_a_nurse_practitioners_unanswered_claim_is_priced_at_the_payers_pa_np_ra
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("day, npi_known, expected", [
+    ("2026-04-08", True, 11043),     # a Kentucky day (the NP's Medicare claims that day went to Kentucky's carrier): in full
+    ("2026-05-08", True, 9387),      # an Indiana day: 85 percent
+    ("2026-06-15", True, 9387),      # a day of no known state: the lower
+    ("2026-04-08", False, 9387),     # the claim names no clinician: the state cannot be read, the lower
+])
+def test_an_unanswered_np_claim_is_priced_at_the_rate_of_the_state_of_the_visit(tmp_path, kind, day, npi_known, expected):
+    """The review's b23ad740 (as measured after the K14 change): UnitedHealthcare pays its NPs in full in Kentucky's
+    offices and 85 percent ($93.87 of $110.43) in Indiana's. An NP's claim no payer answered was priced at the lower rate
+    for want of the visit's state, though the NP's Medicare claims of that day show Kentucky. The priced line carries the
+    claim's clinician and date, so the state is read as for an answered line."""
+    from tests.test_plan_rates import DR, NR, medicare, visit
+    from tests.test_sizes_and_rates import DOC, NP, World as RateWorld
+    w = RateWorld(tmp_path, kind)
+    ky = [f"202604{d:02d}" for d in range(1, 21)]
+    ind = [f"202605{d:02d}" for d in range(1, 21)]
+    w.remit(medicare(1, 25, DOC, "127.80", DR) + [visit(40 + k, "99214", "223.65", "108.63", npi=NP, prov=NR, cfi="MB", dos=d)
+                                                  for k, d in enumerate(ky)], "20260601", payer="KY MEDICARE", payer_id="15102")
+    w.remit([visit(70 + k, "99214", "223.65", "108.63", npi=NP, prov=NR, cfi="MB", dos=d) for k, d in enumerate(ind)],
+            "20260601", payer="IN MEDICARE", payer_id="00630")
+    uhc = ([visit(100 + k, "99214", "223.65", "110.43", dos="20260410") for k in range(20)]
+           + [visit(200 + k, "99214", "223.65", "110.43", npi=NP, prov=NR, dos=d) for k, d in enumerate(ky[:15])]
+           + [visit(300 + k, "99214", "223.65", "93.87", npi=NP, prov=NR, dos=d) for k, d in enumerate(ind[:12])])
+    w.remit(uhc, "20260610", payer="UNITEDHEALTHCARE", payer_id="UHCTEST")
+    det = w.run(today="2026-07-15")
+    grp = next(l["payer_group"] for l in det.lines if l.get("payer_id") == "UHCTEST")
+    where = {"rendering_provider_npi": NP} if npi_known else None
+    got = det.price_unanswered_lines(grp, "commercial", "2026", [("99214", day, 22365, 1, None)], tier="nonphysician", where=where)
+    assert got[0][3] == expected, got
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_a_payer_with_no_remittance_and_nothing_in_ema_has_no_yardstick(tmp_path, kind):
     """A claim to a payer no remittance of which is on file, with no EMA postings of its answers: no amount of its own
     prices it, so the item says it has no yardstick and ranks last (rule 4). Before: other commercial plans' typical
