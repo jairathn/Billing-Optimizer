@@ -509,6 +509,10 @@ def test_c10_a_claim_whose_remainder_sits_on_a_decided_denial_is_not_listed_for_
     assert once.listed_once([no_answer, dict(denial, stale=1)], got) == 0 and got["a" * 24]["work_state"] == "work_now"
     got = {"a" * 24: decided()}
     assert once.listed_once([no_answer], got) == 0 and got["a" * 24]["work_state"] == "work_now"
+    # control (tests/test_gap_unseen.py, review gapfix r1-4): a remainder a person wrote off in EMA (accepted, on the owner's
+    # list of staff write-offs, still recoverable) is no answer from the second payer: its claim stays work
+    got = {"a" * 24: decided(), "c" * 24: decided(state="accepted", rule="staff_writeoff")}
+    assert once.listed_once([no_answer, denial], got) == 0 and got["a" * 24]["work_state"] == "work_now"
 
 
 def test_f_any_item_whose_state_is_the_credit_on_its_line_waits_under_the_credit_item():

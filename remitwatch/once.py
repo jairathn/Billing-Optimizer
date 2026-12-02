@@ -322,7 +322,8 @@ def second_share_correct(fx: dict, res: dict, put) -> dict | None:
 # --------------------------------------------------------------------------- one piece of work, one item (C10, F)
 KEEPER_WORDS = {"CREDIT_BALANCE": "the credit balance item", "EMA_DENIED": "the denial EMA shows", "denial": "the payer's denial item",
                 "CLAIM_DENIED_UNPAID": "the item of the claim's newest answer"}
-STATE_WORDS = {"expired": "expired there", "done": "settled there", "accepted": "accepted there", "cant_check": "not checkable there"}
+STATE_WORDS = {"expired": "expired there", "done": "settled there"}
+CARRIER_DECIDED = tuple(STATE_WORDS)     # the states of a decided carrier a claim nobody answered waits under (C10)
 YIELD_RULES = ("credit_refund", "patient_paid_co")       # a denial whose state is the credit on its line (F)
 
 
@@ -370,9 +371,9 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
            lists every code the older one does: one claim-level item per bill;
       C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
            every code it lists has one, or its evidence names the items that already carry its remainder
-           (remainder_also_on) and nothing of its own is left. When the items it names were decided (expired, settled,
-           accepted), their verdict is this money's: it waits under the first of them all the same (77e83f2c), never
-           listed again for dollars counted there;
+           (remainder_also_on) and nothing of its own is left. When the items it names were decided by the clock or the
+           payer (expired, settled), their verdict is this money's: it waits under the first of them all the same
+           (77e83f2c), never listed again for dollars counted there; a person's write-off in EMA (accepted) is no answer;
       Q    with `conn` (the store: its EMA lines), the items still listed on one EMA line whose money together is more
            than the line can still be owed (_line_caps): the newest answer's item carries the line, the others wait under
            it as far as they go past what is left (two answers to one unit are one item; two units each denied once are
@@ -482,11 +483,14 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         named = [x.get("finding_id") for x in ev(fid).get("remainder_also_on") or [] if isinstance(x, dict)] \
             if int(f.get("shortfall_cents") or 0) <= TOLERANCE_CENTS else []
         keep = next((k for k in sorted(named) if k in rows and listed(k) and k not in under), None)
+        # the items carrying its remainder were decided by the clock or the payer (expired, settled): that verdict is this
+        # money's, and nothing of the claim's own is left; it is never listed again for the dollars counted there. A
+        # remainder a person wrote off in EMA (accepted, on the owner's list of staff write-offs, still recoverable) is no
+        # answer from this claim's payer: the claim stays its own work (tests/test_gap_unseen.py, review gapfix r1-4)
         decided_on = None if keep is not None or not named else \
-            next((k for k in sorted(named) if k in rows and not rows[k].get("stale") and k not in under), None)
+            next((k for k in sorted(named) if k in rows and not rows[k].get("stale") and k not in under
+                  and (got.get(k) or {}).get("work_state") in CARRIER_DECIDED), None)
         if decided_on is not None:
-            # the items carrying its remainder were decided (expired, settled, accepted): that verdict is this money's, and
-            # nothing of the claim's own is left; it is never listed again for the dollars counted there
             st = str((got.get(decided_on) or {}).get("work_state") or "")
             what = KEEPER_WORDS.get(rows[decided_on].get("signal") or "") or KEEPER_WORDS["denial"]
             wait(fid, decided_on, f"Listed under {what} ({decided_on}), {STATE_WORDS.get(st, 'decided there')}: it carries this "
