@@ -656,3 +656,23 @@ def test_p6_no_number_on_the_claim_or_a_persons_retro_authorization_keeps_the_co
     assert f["work_state"] == "work_now" and f["state_rule"] != "auth_on_claim", (f["work_state"], f["state_rule"], f["state_basis"])
     assert "corrected claim" in (f.get("deadline_basis") or ""), f["deadline_basis"]
     s.close()
+
+
+def test_p6_an_appeal_recorded_in_emas_ar_keeps_the_item_with_its_work(store, ledger, tmp_path):
+    """Work recorded in EMA's A/R after the denial (a billing note: the plan called, an appeal sent) is a person's work on
+    the item, whoever did it: the corrected route stays open and the item is decided by its work, never closed as lost by
+    this rule. Without the note the same item is expired (auth_on_claim)."""
+    _auth_world(store, prior_auth="A1")
+    tk = store.conn.execute("SELECT transaction_key FROM transactions WHERE trace_number=?", (F.check_no(1),)).fetchone()[0]
+    item(store, signal="DENIED_AUTH", carc="197", procedure_code="11102", billed_code="11102", service_date=AUTH_DOS,
+         payment_date=AUTH_ANSWER, payer_name="ANTHEM BLUE CROSS", payer_group="Anthem / BCBS Medicare Advantage",
+         payer_kind="medicare_advantage", charge_cents=18000, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk,
+         appeal_deadline="2025-05-01")
+    x = st(store, AUTH_TODAY)
+    assert (x["work_state"], x["rule"]) == ("expired", "auth_on_claim"), (x["work_state"], x["rule"], x["state_basis"])
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="11102", amount=180, svc=D(2024, 12, 10), posted=D(2024, 12, 11)),
+                                   later(posted=D(2025, 11, 20))],
+         ar_rows=[F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=180, current=180, aging=D(2025, 11, 20),
+                           svc=D(2024, 12, 10), cpt="11102", note="11/18/2025 called the plan, appeal sent with the retro authorization")])
+    y = st(store, AUTH_TODAY)
+    assert y["rule"] != "auth_on_claim" and y["work_state"] in ("work_now", "waiting"), (y["work_state"], y["rule"], y["state_basis"])

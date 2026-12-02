@@ -1065,14 +1065,23 @@ def person_acted(fx: dict) -> bool:
         or any((x.get("direction") or "out") == "out" for x in rw.get("faxes") or [])
 
 
+def worked_since_answer(fx: dict) -> bool:
+    """Work on the item recorded anywhere the rules read it, on or after its answer (states._work_seen: RemitWatch's
+    marks, EMA's claim actions, the A/R's actions and billing notes): whoever did it may hold what the payer asked for."""
+    from .states import _evidence, _work_seen
+    manual = [e for e in (fx.get("rw") or {}).get("events") or [] if e.get("kind") == "manual"]
+    return bool(_work_seen(fx["item"], _evidence(fx), manual)[0])
+
+
 def auth_on_claim(fx: dict) -> dict | None:
     """P6 (sweep fix 2): an authorization denial from a remittance whose every claim sent (837, no voids) carried an
-    authorization number, and nobody worked it in RemitWatch (a person's retro authorization, a note, a status): a corrected
-    claim has nothing new to add, so its window is no route. The bill's sends ('auth_sent'), or None."""
+    authorization number, and nobody worked it (a person's retro authorization, a note, a status or a fax in RemitWatch;
+    an appeal, a call or a resubmission EMA or its A/R records since the answer): a corrected claim has nothing new to
+    add, so its window is no route. The bill's sends ('auth_sent'), or None."""
     a = (fx.get("jlm") or {}).get("auth_sent")
     if not isinstance(a, dict) or not a.get("sends") or a.get("with_number") != a.get("sends") or not auth_denial(fx["item"]):
         return None
-    return None if person_acted(fx) else a
+    return None if person_acted(fx) or worked_since_answer(fx) else a
 
 
 TWIN_DAYS = 10                      # a 10-day global period, and the days in which one visit entered twice shows up again
