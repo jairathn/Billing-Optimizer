@@ -302,6 +302,17 @@ def test_a_run_reads_at_most_the_set_number_of_new_notes_and_the_rest_wait_for_t
     assert (line["notes"], line["ai"], line["keywords"], line["left"]) == (3, 3, 0, 0), line
 
 
+def test_a_limit_of_zero_turns_the_reading_off_and_the_data_tab_says_so(store, ledger, tmp_path, claude, monkeypatch):
+    """REMITWATCH_AR_NOTES_PER_RUN=0 on a site with a key: nothing is sent, every note keeps the keywords' reading, and the
+    Data tab says the reading is off there (never that notes wait for a next report that will not read them either)."""
+    monkeypatch.setenv("REMITWATCH_AR_NOTES_PER_RUN", "0")
+    fake = claude(lambda n: reading(["call"], said="Called the payer."))
+    load(store, ledger, tmp_path, [], ar_rows=ar_rows(["Phoned insurer re claim one", "Phoned insurer re claim two"]))
+    assert fake.calls == []
+    line = NR.notes_line(store.conn)
+    assert (line["notes"], line["ai"], line["keywords"], line["off"], line["left"], line["no_key"]) == (2, 0, 2, True, 0, False), line
+
+
 def test_an_api_outage_stops_the_reading_after_one_failed_round_and_the_rest_wait(store, ledger, tmp_path, claude):
     """The API fails every note of the first round (eight at once): the reader stops there instead of waiting on each of
     twenty notes in turn, and the twelve not sent wait for the next A/R report, as the Data tab says."""

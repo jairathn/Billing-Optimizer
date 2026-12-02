@@ -372,7 +372,7 @@ notes (400); the rest are read when the next A/R report brings them. `REMITWATCH
 the new ones.
 
 The Data tab says how many of the newest A/R's notes the AI read and how many the keywords alone, and why: no key on that
-site, notes waiting for the next A/R report, or notes the AI could not read (each is sent again with the next A/R
+site, the reading turned off there (`REMITWATCH_AR_NOTES_PER_RUN=0`), notes waiting for the next A/R report, or notes the AI could not read (each is sent again with the next A/R
 report). The reading of one A/R report stops early, the rest left for the next report, when the API fails a whole round
 of eight notes (it is down, or refuses the key) or when its time runs out (90 seconds on Vercel, 15 minutes on the
 server), so a slow or failing API never holds up a run. Until a note is read by the AI, the keywords' reading stands for it, exactly as before.

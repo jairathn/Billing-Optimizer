@@ -405,20 +405,26 @@ def read_and_fill(conn: sqlite3.Connection, acct: Any, as_of: str | None) -> dic
     fill_stage(conn, as_of)
     n, ai = conn.execute("""SELECT COUNT(DISTINCT note_hash), COUNT(DISTINCT CASE WHEN note_by = 'ai' THEN note_hash END)
                             FROM temp.ema_ar_stage WHERE has_note = 1 AND note_hash IS NOT NULL""").fetchone()
-    no_key = getattr(acct, "note_why", None) == "no_key"
+    why = getattr(acct, "note_why", None)
+    no_key, off = why == "no_key", why == "off"
     failed = dict(got["failed"])
-    if getattr(acct, "note_why", None) == "api_error":
+    if why == "api_error":
         failed["api_error"] = failed.get("api_error", 0) + int(getattr(acct, "notes_unread", 0) or 0)
-    left = 0 if (no_key or client is None) else max(int(getattr(acct, "notes_unread", 0) or 0) - len(texts), 0)
+    left = 0 if client is None else max(int(getattr(acct, "notes_unread", 0) or 0) - len(texts), 0)
     return {"at": _now(), "as_of": as_of, "notes": int(n or 0), "ai": int(ai or 0), "keywords": int((n or 0) - (ai or 0)),
-            "no_key": no_key, "failed": failed, "left": left, "stopped": got["stopped"], "sent": got["sent"], "read": got["read"],
-            "per_run": per_run(), "model": model()}
+            "no_key": no_key, "off": off, "failed": failed, "left": left, "stopped": got["stopped"], "sent": got["sent"],
+            "read": got["read"], "per_run": per_run(), "model": model()}
 
 
 def prepare_account(conn: sqlite3.Connection, acct: Any) -> None:
     """Before the A/R reader reads a file: which client reads its notes (none without a key), how many new notes this run
     may still send, and the notes already read (by hash), so the reader keeps the text of new notes only."""
     acct.note_client, acct.note_room, acct.notes_read, acct.note_why = None, 0, set(), None
+    if per_run() == 0:
+        # the site's owner turned the reading off here (REMITWATCH_AR_NOTES_PER_RUN=0): no client is made, nothing is sent,
+        # and the Data tab says it is off, never that the notes wait for a next report that would not read them either
+        acct.note_why = "off"
+        return
     try:
         client = client_for_host()
     except Exception as exc:        # noqa: BLE001  (the SDK cannot be made here: every note keeps the keywords' reading)

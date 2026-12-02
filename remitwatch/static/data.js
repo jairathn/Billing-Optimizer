@@ -208,6 +208,7 @@ function dtNotesHtml(n){
   if(!n || n.error || !n.notes) return '';
   const kw = n.keywords || 0, fails = Object.values(n.failed || {}).reduce((a, b) => a + (Number(b) || 0), 0);
   const why = [];
+  if(n.off) why.push('the AI reading is turned off on this site: REMITWATCH_AR_NOTES_PER_RUN is 0');
   if(n.no_key) why.push('this site has no Anthropic API key, so the AI reads none');
   if(n.left) why.push(`${pl(n.left, 'note')} ${n.left === 1 ? 'waits' : 'wait'} for the next A/R report (one run reads at most ${Number(n.per_run || 0).toLocaleString()} new notes)`);
   if(fails) why.push(`the AI could not read ${pl(fails, 'note')}: ${fails === 1 ? 'it is' : 'they are'} sent again with the next A/R report`);

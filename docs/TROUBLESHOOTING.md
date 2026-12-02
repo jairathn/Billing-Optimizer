@@ -242,7 +242,8 @@ folded from Vercel's journal after that run is a `not_applied` line in the item'
 only"). The A/R note reader (remitwatch/note_reader.py) reads each new billing note once, when the A/R report is read,
 on a site whose `ANTHROPIC_API_KEY` is set. A note it did not read keeps the keyword reader's kind, exactly as before
 the reader: work can hide in it, so its item says what the keywords found, or to read the note first. The line says
-why: no key on that site (set `ANTHROPIC_API_KEY` there, or leave that site to the keywords); notes waiting for the next
+why: no key on that site (set `ANTHROPIC_API_KEY` there, or leave that site to the keywords); the reading turned
+off on that site (`REMITWATCH_AR_NOTES_PER_RUN=0`); notes waiting for the next
 A/R report (a run reads at most `REMITWATCH_AR_NOTES_PER_RUN` new notes, 400; they are read when the next report
 brings them); notes not sent this time (the API failed a whole round of eight, or the reading's time ran out: 90
 seconds on Vercel, 15 minutes on the server); or notes the AI could not read, by kind (the API failed, it declined, its
