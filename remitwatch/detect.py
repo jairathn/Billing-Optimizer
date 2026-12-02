@@ -12668,6 +12668,13 @@ class Detector:
         protos = self._ema_step("ema_denials", ec.ema_denials, self.conn, today=self.today, rate=self._rate, ratio=self._ratio,
                                 has_835_finding=self._has_835_finding, paid_share=self._paid_share,
                                 share=lambda g: self.mppr_pct({"payer_group": g, "surg_rank": 2})[0]) or []
+        # C5 names the weekly exports' chase of the claim it answers (EMA_OPEN_CLAIM, its claim id); the 837 pass chases the
+        # same claim under its own id signal, so the denial answers that chase too and takes its work (catch-up review A-7)
+        for p in protos:
+            hs = [tuple(h) for h in p.get("heir_keys") or []]
+            more = [(OPEN_837_ID, *h[1:]) for h in hs if len(h) > 1 and h[0] == "EMA_OPEN_CLAIM"]
+            if more:
+                p["heir_keys"] = hs + [h for h in more if h not in hs]
         self._emit_protos("ema_denials", protos)
         stakes.retire_remainders(self)          # guard JLM (C17): a pricing remainder is no denial; its item leaves by rule
         self._retire_paid_at_day_share()
@@ -12677,12 +12684,21 @@ class Detector:
         # a claim listed as unanswered whose denial EMA posted: C5's item is the claim's answer (it inherits the chase's work
         # through its heir keys), so the chase is not listed beside it
         for p in protos:
+            into = _fid(p.get("id_signal") or p["signal"], *p["key_parts"])
             for h in p.get("heir_keys") or []:
                 fid = _fid(*h)
                 f = self.findings.get(fid)
-                if f is not None and f.get("signal") == "NO_ANSWER" and _fid(p.get("id_signal") or p["signal"], *p["key_parts"]) in self.findings:
+                if f is not None and f.get("signal") == "NO_ANSWER" and into in self.findings:
                     del self.findings[fid]
-                    self.ema_counts["export_answered_by_ema_denial"] += 1
+                    if h[0] == OPEN_837_ID:
+                        self.ema_counts["837_answered_by_ema_denial"] += 1
+                        # named on the denial as folded into it: where the chase went, for the self-check (both items may
+                        # have been listed by an earlier run), the decision log and Results
+                        self._fold_into(into, fid, "ema_denial_answers",
+                                        f"EMA shows claim {h[1]} denied: the denial is worked here instead of chasing an answer",
+                                        gone_item=f)
+                    else:
+                        self.ema_counts["export_answered_by_ema_denial"] += 1
 
     def _retire_paid_at_day_share(self) -> None:
         """EMA-only denials the C5 check now finds paid as the later procedure of their day (ema_checks.ema_denials,
