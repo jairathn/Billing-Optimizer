@@ -2624,7 +2624,10 @@ class Detector:
         cnt = per.get(ck)
         if cnt is None:
             cnt = per[ck] = Counter((x.get("service_date"), x.get("procedure_code")) for x in self.lines_by_claim.get(ck, []))
-        return cnt[(l.get("service_date"), l.get("procedure_code"))] <= 1
+        n = cnt[(l.get("service_date"), l.get("procedure_code"))]
+        # and the bill's claim file billed it no more often: a second lesion the payer answered on an answer of its own is a
+        # second service, whose EMA rows are not this line's own (guard-ML D1)
+        return n <= 1 and self._billed_on_837(l, l.get("procedure_code")) <= max(n, self.billed_units_of(l))
 
     def usual_rate(self, l: dict, code: str) -> tuple[int | None, str, dict | None]:
         """The payer's usual allowed amount per unit for this code, the part of it the line bills (26, TC or the whole), the
@@ -3309,6 +3312,30 @@ class Detector:
                    and (part is None or component_of(ln.get("modifiers_list")) == part)
                    and ((ln.get("charge_cents") or 0) != 0 or self.adj.get(ln["line_key"]))) or 1
 
+    @staticmethod
+    def _denied_as_priced(adj: list, top: str | None, allowed: int, status: str | None) -> bool:
+        """A line the payer priced (an allowed amount reported, AMT*B6) and paid nothing for a reason of its own: its denial
+        reasons (CO, PI or OA, the routine reductions left out) take at least what it allowed, on a claim processed as
+        primary (CLP02 1 or 19). The zero-paid line rule reads it as the denial it is: a visit bundled into the same-day
+        procedure with the payer's fee for it shown fell through every rule (the auditor's money left on the table,
+        guard-ML D2). Nothing on the patient is checked by the caller. A duplicate's denial is left to the rule that reads
+        the service's payments as it was (DUP_CARCS), so a priced copy of a paid service is never listed."""
+        if status not in ("1", "19") or not top or top in DUP_CARCS:
+            return False
+        return sum(a for g, rc, a in adj if g in ("CO", "PI", "OA") and rc not in IGNORE_CARCS) >= allowed > 0
+
+    def _billed_on_837(self, l: dict, code: str | None, part: str | None = None) -> float:
+        """The units the bill's claim file (837) billed for a line's code, date and part (archive_rules.claim_file_units:
+        the largest single send, a dose code and a misread count left out): a payer may answer the lines of one bill on
+        answers of their own, and one lesion's payment must not cover a second lesion the payer denied as its duplicate
+        (guard-ML D1). 0 for a code paid at most once a day (a second line of it is a charge posted twice), as before."""
+        from .archive_rules import claim_file_units
+        if code in getattr(self, "once_codes", ()):
+            return 0
+        return claim_file_units(self.conn, bill_of(l.get("patient_control_number")), code, l.get("service_date"),
+                                part if part is not None else component_of(l.get("modifiers_list")),
+                                cache=self.__dict__.setdefault("_billed_837", {}))
+
     def _units_from_bill(self, l) -> float | None:
         """The units a line billed when its remittance does not say (SVC05 empty or 0): SVC07, else the 837 line or EMA's
         charge line of its claim id, code and date. Read only where the line's adjustments and payment account for its whole
@@ -3607,7 +3634,9 @@ class Detector:
         first = min(events)
         if not (l.get("paid_cents") or 0) or rest_of:
             # the bill's payments still standing for this code, date and part must cover every unit its claim billed of them
-            need, got = self.units_billed(l["claim_key"], code, l.get("service_date"), part), self.units_paid(standing, part)
+            # (and every unit the bill's claim file billed of them, where the payer answered the bill's lines apart: D1)
+            need = max(self.units_billed(l["claim_key"], code, l.get("service_date"), part), self._billed_on_837(l, code, part))
+            got = self.units_paid(standing, part)
             if got < need:
                 if got > 0:
                     self.partly_paid[l["line_key"]] = (first, got, need)
@@ -5046,8 +5075,8 @@ class Detector:
             shown: dict[tuple, tuple] = {}          # (code, date) -> (amount EMA shows paid, its date or None, where)
             for ln in ls:
                 key = (ln["procedure_code"], ln["service_date"])
-                if per_code[(key[1], key[0])] > 1:
-                    continue
+                if per_code[(key[1], key[0])] > 1 or not self._code_once(ln):
+                    continue                # (_code_once: nor a code the bill's claim file billed twice that day, D1)
                 part, seen = share.get(key) or 0, shown.get(key)
                 for h in self.handling.get(ln["line_key"], []):
                     amt, when = h.get("payments_cents") or 0, h.get("transaction_date") or ""
@@ -5526,8 +5555,9 @@ class Detector:
                     continue
                 self.__dict__.setdefault("_co45_cands", []).append((l, rarc))
                 continue
-            # ---- zero-paid lines (silent denials inside paid claims)
-            if paid == 0 and allowed == 0 and pr == 0 and (l.get("charge_cents") or 0) > 0 and top:
+            # ---- zero-paid lines (silent denials inside paid claims), and a line the payer priced and then denied (D2)
+            if paid == 0 and (allowed == 0 or self._denied_as_priced(adj, top, allowed, status)) and pr == 0 \
+                    and (l.get("charge_cents") or 0) > 0 and top:
                 cat = code_category(code)
                 if code == "99024" or code == "G2211" or (l.get("charge_cents") or 0) <= 100:
                     continue
@@ -5646,7 +5676,9 @@ class Detector:
                     continue
                 if top in DUP_CARCS:
                     have = self.paid_cover(bill_of(l["patient_control_number"]), code, l.get("service_date"), exp)
-                    if self.units_paid(have) < dup_units(l, code):
+                    # the units the bill's claim file billed count too: a second lesion denied as the first's duplicate on an
+                    # answer of its own is unpaid though the first was paid (guard-ML D1)
+                    if self.units_paid(have) < max(dup_units(l, code), self._billed_on_837(l, code)):
                         self._emit("DENIED_DUPLICATE_UNPAID", "denial", "medium", "review", f"{code} denied as duplicate but never paid", l, exp, exp, top, rarc, {"basis": basis})
                     self._emit = emit
                     continue

@@ -3763,6 +3763,155 @@ def _lines_835_by_bill(conn: sqlite3.Connection, bills: Iterable[str]) -> dict[s
     return out
 
 
+def _later_payer_answers(conn: sqlite3.Connection, lines: Sequence[dict]) -> dict[tuple, set[str]]:
+    """E1 (guard-ML): for EMA lines an 835 line seems to answer, {(link, svc, cpt): the payer groups of those 835s} where
+    every 835 line for the EMA line's bill (and, for a professional line, its patient), date and code is on a claim a payer
+    processed as a later payer (LATER_PAYER_STATUSES). Such a remittance is the second payer's answer (OA-23: the first
+    payer's decision stands): it is no remittance of the first payer's, so it cannot stand for a denial the first payer
+    posted in EMA when that payer's own 835 is not on file. A line with any other 835 line (an answer as primary, a whole
+    claim denied, a reversal) is left out: the 835 decides there, as before. lines: dicts with link, svc, cpt, bill,
+    map_method, name_key, facility."""
+    found: dict[tuple, list] = defaultdict(list)       # (link, svc, cpt) -> [(claim status, 835 payer)]
+    if not lines or not _table(conn, "lines"):
+        return {}
+    by_bill: dict[str, list] = defaultdict(list)
+    for ln in lines:
+        if ln.get("bill") and ln.get("map_method") != "conflict":
+            by_bill[ln["bill"]].append(ln)
+    for part in _chunks(sorted(by_bill)):
+        _temp(conn, "ec_lp", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
+        for b, svc, code, ocode, st, payer in conn.execute("""SELECT b.bill, COALESCE(l.service_date, c.statement_from),
+                    l.procedure_code, l.original_procedure_code, c.claim_status_code, COALESCE(c.payer_name, t.payer_name)
+                FROM temp.ec_lp b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
+                JOIN transactions t ON t.transaction_key = c.transaction_key
+                JOIN lines l ON l.claim_key = c.claim_key
+                WHERE rw_bill(c.patient_control_number) = b.bill AND COALESCE(t.superseded, 0) = 0"""):
+            for ln in by_bill[b]:
+                if svc == ln["svc"] and ln["cpt"] in (code, ocode):
+                    found[(ln["link"], ln["svc"], ln["cpt"])].append((str(st or ""), payer))
+    _drop(conn, "ec_lp")
+    nks: dict[tuple, list] = defaultdict(list)
+    for ln in lines:
+        if not (ln.get("facility") or 0) and ln.get("name_key") is not None:
+            nks[(ln["name_key"], ln["svc"], ln["cpt"])].append((ln["link"], ln["svc"], ln["cpt"]))
+    if nks:
+        _temp(conn, "ec_lpd", ["svc TEXT PRIMARY KEY"], [(d,) for d in sorted({k[1] for k in nks if k[1]})])
+        _temp(conn, "ec_lpc", ["cpt TEXT PRIMARY KEY"], [(c,) for c in sorted({k[2] for k in nks if k[2]})])
+        for nk, cnk, svc, code, ocode, st, payer in conn.execute(
+                """SELECT rw_name_key(c.patient_last, c.patient_first),
+                          CASE WHEN c.corrected_patient_last IS NOT NULL OR c.corrected_patient_first IS NOT NULL
+                               THEN rw_name_key(COALESCE(c.corrected_patient_last, c.patient_last),
+                                                COALESCE(c.corrected_patient_first, c.patient_first)) END,
+                          l.service_date, l.procedure_code, l.original_procedure_code, c.claim_status_code,
+                          COALESCE(c.payer_name, t.payer_name)
+                   FROM lines l JOIN claims c ON c.claim_key = l.claim_key
+                   JOIN transactions t ON t.transaction_key = c.transaction_key
+                   WHERE COALESCE(t.superseded, 0) = 0 AND l.service_date IN (SELECT svc FROM temp.ec_lpd)
+                     AND (l.procedure_code IN (SELECT cpt FROM temp.ec_lpc) OR l.original_procedure_code IN (SELECT cpt FROM temp.ec_lpc))"""):
+            for n in {nk, cnk} - {None}:
+                for cd in {code, ocode} - {None}:
+                    for key in nks.get((n, svc, cd), ()):
+                        found[key].append((str(st or ""), payer))
+        _drop(conn, "ec_lpd", "ec_lpc")
+    from .codes import normalize_payer
+    return {key: {normalize_payer(p)[0] for _st, p in rows if p} for key, rows in found.items()
+            if rows and all(st in LATER_PAYER_STATUSES for st, _p in rows)}
+
+
+def _first_payers_own_denial(conn: sqlite3.Connection, ln: dict, dgrp: str | None, later: set[str]) -> bool:
+    """E1 (guard-ML): whether a denial EMA posted for a line whose only 835s are a later payer's (_later_payer_answers) is the
+    visit's first payer's own, which no remittance on file answers: the denying payer is the line's first payer, and none
+    of the 835s is that payer's (a payer's own denial with its own 835 on file stays the 835's)."""
+    if not dgrp or not ln.get("primary_payer"):
+        return False
+    first = er.payer_group_of(conn, ln["primary_payer"])[0]
+    return _same_payer(dgrp, first) and not any(_same_payer(dgrp, g) for g in later)
+
+
+# E2 and N1 (guard-ML): how long after the payer answered the visit a line it left unpaid, with nothing on the patient and
+# no reason posted, is listed (EMA posts the rest of an answer within weeks; the auditor's sample lines waited 3 to 7 months)
+UNPAID_WAIT_DAYS = 60
+NOTHING_PAID = "Nothing paid"           # an E2/N1 line's reason on the item (no reason was posted)
+TAKEN_BACK = "Payment taken back"       # an N1 line the payer paid and took back, nothing paid since
+
+
+def _left_unpaid(conn: sqlite3.Connection, today: str, have: set[tuple]) -> list[dict]:
+    """E2 and N1 (guard-ML): professional lines EMA shows open with insurance (Payment Pending, or Denied with no reason
+    posted), nothing paid on them by insurance, no denial reason and nothing paid or adjusted on the patient's side, after
+    the visit's first payer answered:
+      E2  the payer paid the claim's other lines of that day (after this line was charged) and nothing at all is posted
+          on this one (the payer's answer of the line, a denial most often, was never posted);
+      N1  the payer's own answer of this line (its write-down, under its check) left the rest open and paid nothing; or
+          the payer paid the line and took the payment back, and nothing was paid since.
+    A line still Payment Pending is listed UNPAID_WAIT_DAYS after that answer (EMA posts the rest of an answer within
+    weeks, and a payer may hold one line for its records); one EMA shows Denied is listed at once, as the A/R's Denied row
+    with an amount is. Money the payer has not paid that no one worked, wrote off or moved to the patient: with no
+    remittance on file only EMA shows it, so EMA_DENIED lists it (the caller checks that no 835 covers it). Returns the
+    lines as ema_denials reads them, each with 'unpaid_after': (the date of the payer's answer, 'other_lines',
+    'write_down' or 'taken_back'). have: the (link, date, code) keys already read (a reason or the A/R's Denied row)."""
+    cols = _LINE_COLS + ("nonroutine", "name_key", "map_method", "secondary_payer", "primary_payer")
+    cut = _add(today, -UNPAID_WAIT_DAYS) or ""
+    rows = conn.execute(f"""SELECT {', '.join('l.' + c for c in cols)}, COALESCE(l.ins_answer_rows, 0) FROM ema_lines l
+                            WHERE COALESCE(l.ins_paid, 0) = 0 AND COALESCE(l.nonroutine, 0) < ? AND COALESCE(l.noncontractual, 0) = 0
+                              AND COALESCE(l.balance, 0) >= ? AND COALESCE(l.status_class, '') IN ('pending', 'denied')
+                              AND COALESCE(l.pat_paid_joined, 0) = 0 AND COALESCE(l.pat_adj_joined, 0) = 0
+                              AND COALESCE(l.facility, 0) = 0 AND (COALESCE(l.flags, 0) & 17) = 0 AND COALESCE(l.charges, 0) > 100
+                              AND l.cpt NOT IN ('G2211', '99024')""", (DENIAL_MIN, DENIAL_MIN)).fetchall()
+    out: list[dict] = []
+    groups: dict = {}
+
+    def group(name: Any) -> str | None:
+        if name not in groups:
+            groups[name] = er.payer_group_of(conn, name)[0] if name else None
+        return groups[name]
+    for r in rows:
+        ln = dict(zip(cols, r[:len(cols)]))
+        key = (ln["link"], ln["svc"], ln["cpt"])
+        first = group(ln["primary_payer"]) or ln["payer_group"]
+        if key in have or not first:
+            continue
+        # a line EMA shows Denied waits for nothing more; one still pending waits UNPAID_WAIT_DAYS after the answer
+        until = today if ln["status_class"] == "denied" else cut
+        paid = conn.execute("""SELECT posted, payer FROM ema_line_payments WHERE link = ? AND svc = ? AND cpt = ?
+                               AND COALESCE(ins_paid, 0) <> 0""", key).fetchall()
+        if paid:
+            # N1: paid and taken back (the line's net insurance payment is 0), by the first payer, nothing paid since
+            on = max((p for p, _payer in paid if p), default=None)
+            if not on or on > until or not all(_same_payer(group(payer), first) for _p, payer in paid):
+                continue
+            ln["unpaid_after"] = (on, "taken_back")
+        elif (ln["contractual"] or 0) > 0:
+            # N1: every reason on the line is the first payer's own (a write-down another payer posted is not this answer)
+            whose = {group(p) for (p,) in conn.execute("SELECT payer FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?", key)}
+            if not r[len(cols)] or not ln["last_posted"] or ln["last_posted"] > until or not whose \
+                    or not all(_same_payer(g, first) for g in whose):
+                continue
+            ln["unpaid_after"] = (ln["last_posted"], "write_down")
+        else:
+            # E2: the first payer's own payment of another line of the claim that day, after this line was charged
+            # (a line whose payment the payer took back since holds no answer: its net insurance payment must stand)
+            paid_on = [p for p, payer in conn.execute(
+                """SELECT y.posted, y.payer FROM ema_line_payments y JOIN ema_lines o ON o.link = y.link AND o.svc = y.svc AND o.cpt = y.cpt
+                   WHERE y.link = ? AND y.svc = ? AND y.cpt <> ? AND COALESCE(y.ins_paid, 0) > 0 AND COALESCE(o.ins_paid, 0) > 0""", key)
+                if p and _same_payer(group(payer), first)]
+            on = max(paid_on, default=None)
+            if not on or on > until or on < (ln["first_charge_posted"] or ""):
+                continue
+            ln["unpaid_after"] = (on, "other_lines")
+        out.append(ln)
+    return out
+
+
+def _reason_text(top: tuple, ln: dict) -> str:
+    """The reason a line of an EMA_DENIED item shows: the payer's group and code, the A/R's Denied status when no reason was
+    posted, or for a line left unpaid after the payer answered (E2/N1) NOTHING_PAID, or TAKEN_BACK."""
+    if top[0]:
+        return f"{top[0]}-{top[1]}"
+    if ln.get("unpaid_after") and not ln.get("ar_denied"):
+        return TAKEN_BACK if ln["unpaid_after"][1] == "taken_back" else NOTHING_PAID
+    return "A/R Denied"
+
+
 def _class_category(cls: str, code: str | None) -> str:
     if cls == "bundling":
         return "bundling"
@@ -3896,6 +4045,8 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                 ln["ar_denied"] = ar_info[(ln["link"], ln["svc"], ln["cpt"])]
                 lines.append(ln)
         _drop(conn, "ec_ax")
+    # E2/N1: lines the payer left unpaid after it answered the visit, no reason posted (_left_unpaid)
+    lines += _left_unpaid(conn, t, {(ln["link"], ln["svc"], ln["cpt"]) for ln in lines})
     if not lines:
         _set_meta(conn, C5_LEFT_OUT_KEY, {"at": t})
         return []
@@ -3929,6 +4080,19 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
     own_parts = line_parts(conn, {(ln["link"], ln["svc"], ln["cpt"]) for ln in lines if ln["name_key"] is not None})
     paid_elsewhere = _paid_on_other_links(conn, nk_keys)
     day_paid = _paid_day_procedures(conn, [ln for ln in lines if _reducible(ln["cpt"])])
+
+    def covered_835(ln: dict, key: tuple) -> bool:
+        """2. an 835 line for the EMA line: by its patient, date and code (a professional line's part of the service: a
+        corrected claim under a new bill), or by its bill, date and code (or original code)."""
+        if not (ln["facility"] or 0) and ln["name_key"] is not None and part_fits(
+                own_part(own_parts.get(key)), seen_nk.get((ln["name_key"], ln["svc"], ln["cpt"])) or ()):
+            return True
+        return bool(ln["bill"] and ln["map_method"] != "conflict" and any(
+            x[0] == ln["svc"] and ln["cpt"] in (x[1], x[2]) for x in by_bill.get(ln["bill"], [])))
+    # E1: of the lines of a visit with a second payer that an 835 line covers, those whose every 835 line is only that later
+    # payer's answer: the first payer's own denial there is EMA's to show (decided once the denying payer is known, below)
+    later_only = _later_payer_answers(conn, [ln for ln in lines if ln.get("secondary_payer")
+                                             and covered_835(ln, (ln["link"], ln["svc"], ln["cpt"]))])
     claim_ids = _claim_id_of_links(conn, {ln["link"] for ln in lines})
     items: dict[tuple, dict] = {}
     sec_groups: dict[str, tuple] = {}
@@ -3972,16 +4136,16 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             by_reason[(r[0], r[1], r[2], r[3])] += r[4] + r[5]
         net = sum(by_reason.values())
         ar_row = ln.get("ar_denied")
-        if net < DENIAL_MIN and not ar_row:
+        unpaid = ln.get("unpaid_after") if net < DENIAL_MIN and not ar_row else None
+        if net < DENIAL_MIN and not ar_row and not unpaid:
             continue
-        # 2. no 835 coverage (the patient-day key of a professional line too: a corrected claim under a new bill)
-        if not (ln["facility"] or 0) and ln["name_key"] is not None and part_fits(
-                own_part(own_parts.get(key)), seen_nk.get((ln["name_key"], ln["svc"], ln["cpt"])) or ()):
+        # 2. no 835 coverage (covered_835); an 835 that is only a later payer's answer is decided below (E1)
+        covered = covered_835(ln, key)
+        if unpaid and (covered or ln["link"] in link_835):
+            continue                # E2/N1: any remittance of the visit on file decides
+        if covered and key not in later_only:
             continue
         if ln["bill"] and ln["map_method"] != "conflict":
-            codes = {ln["cpt"]}
-            if any(x[0] == ln["svc"] and (x[1] in codes or x[2] in codes) for x in by_bill.get(ln["bill"], [])):
-                continue
             if any(x[3] == "4" and (x[0] == ln["svc"] or x[0] is None) for x in by_bill.get(ln["bill"], [])):
                 continue
             if has_835_finding is not None:
@@ -3992,7 +4156,12 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                     pass
         elif ln["link"] in link_835:
             continue
-        if ar_row and net < DENIAL_MIN:
+        if unpaid:
+            # E2/N1: the first payer answered the visit and paid nothing on this line; dated by that answer
+            top = ("", "", "other", ln["primary_payer"], 0)
+            first_denial = unpaid[0]
+            dgrp, dkind = er.payer_group_of(conn, ln["primary_payer"]) if ln["primary_payer"] else (ln["payer_group"], None)
+        elif ar_row and net < DENIAL_MIN:
             top = ("", "", "other", ar_row[7], 0)
             first_denial = ar_row[4] or ar_row[9]
             dgrp, dkind = ar_row[5], ar_row[6]
@@ -4007,6 +4176,8 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
         cls = top[2]
         dgrp = dgrp or ln["payer_group"] or "Unknown"
         dkind = dkind or "other"
+        if covered and not _first_payers_own_denial(conn, ln, dgrp, later_only[key]):
+            continue                # the 835 on file is the denying payer's own, or the denial is not the first payer's (E1)
         # 3. not paid since; and what the line is expected to bring
         paid_after, paid_before = 0, []
         for p in pays.get(key, []):
@@ -4051,6 +4222,8 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             else:
                 expected, basis = int(round(charge * FALLBACK_SHARE)), "45% of the charge"
         expected = min(expected, charge) if charge > 0 else expected
+        if unpaid:
+            expected = min(expected, ln["balance"] or 0)      # never more than the line still holds open (E2/N1)
         if ar_row and net < DENIAL_MIN and (ar_row[3] or 0) > 0 and expected and expected > ar_row[3]:
             expected, basis = ar_row[3], "the denial amount on EMA's A/R"      # never worth more than the A/R says was denied
         other_first = [p for p in paid_before if not _same_payer(p[3], dgrp)]
@@ -4070,7 +4243,7 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                     lo = left_out.setdefault(why, {"n": 0, "cents": 0, "by_reason": {}})
                     lo["n"] += 1
                     lo["cents"] += expected or 0
-                    rk = f"{top[0]}-{top[1]}" if top[0] else "A/R Denied"
+                    rk = _reason_text(top, ln)
                     lo["by_reason"][rk] = lo["by_reason"].get(rk, 0) + 1
                     continue
         if other_first:
@@ -4134,7 +4307,7 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                                    "bill": ln["bill"] if ln["map_method"] != "conflict" else None, "link": ln["link"],
                                    "claim_id": claim_ids.get(ln["link"]), "first": first_denial, "reasons": Counter(),
                                    "expected": 0, "charge": 0, "bases": set(), "status": ln["status"]})
-        it["lines"].append([ln["cpt"], ln["svc"], charge, f"{top[0]}-{top[1]}" if top[0] else "A/R Denied", first_denial,
+        it["lines"].append([ln["cpt"], ln["svc"], charge, _reason_text(top, ln), first_denial,
                             sum(r[4] for r in rs), expected])
         it["reasons"][f"{top[0]}-{top[1]}" if top[0] else ""] += top[4]
         it["expected"] += expected
@@ -4171,6 +4344,10 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
         top_line = max(ls, key=lambda x: x[2] or 0)
         word = _CLASS_WORDS.get(cls, "another reason")
         title = f"Denied in EMA ({top_reason or 'A/R Denied'}: {word}), no remittance on file: {label} on {ls[0][1]}"
+        if all(x[3] in (NOTHING_PAID, TAKEN_BACK) for x in ls):
+            why = ("the payer took its payment back and has not paid again" if any(x[3] == TAKEN_BACK for x in ls) else
+                   "the payer answered the visit and paid nothing here")
+            title = f"Not paid in EMA ({why}), no remittance on file: {label} on {ls[0][1]}"
         if it["facility"]:
             title = f"ASC facility claim: denied in EMA ({top_reason or 'A/R Denied'}: {word}): {label} on {ls[0][1]}"
         pcn = it["claim_id"] or it["bill"]

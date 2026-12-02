@@ -1775,8 +1775,27 @@ def code_once(fx: dict) -> bool:
     if not own:
         return True
     ck, svc = own[0]["claim_key"], own[0]["svc"]
-    return len([x for x in fx["r835"]["rows"] if x["claim_key"] == ck and x.get("line_key") and x["svc"] == svc
-                and (x.get("charge") or 0) != 0]) <= 1
+    n = len([x for x in fx["r835"]["rows"] if x["claim_key"] == ck and x.get("line_key") and x["svc"] == svc
+             and (x.get("charge") or 0) != 0])
+    # and the bill's claim file billed it no more often: a second lesion the payer denied as the first's duplicate on an
+    # answer of its own is a second service, so a payment of the code that day on another answer is not this line's own
+    # (guard-ML D1)
+    return n <= 1 and _filed_units(fx, own[0]) <= max(n, abs(own[0].get("ounits") or own[0].get("units") or 1))
+
+
+def _filed_units(fx: dict, row: dict) -> float:
+    """The units the bill's claim file (837) billed for the row's code, date and part (archive_rules.claim_file_units),
+    0 where the claim file is not on file or no store is at hand."""
+    conn = fx.get("_conn")
+    code = row.get("ocode") or row.get("code")
+    if conn is None or not code:
+        return 0
+    from .archive_rules import claim_file_units
+    from .codes import component_of
+    # the claim file's units per bill, kept for the run's items in their shared context (one store, one run)
+    ctx = fx.get("ctx")
+    cache = ctx.setdefault("_claim_file_units", {}) if isinstance(ctx, dict) else None
+    return claim_file_units(conn, bill_of(row.get("pcn")), code, row.get("svc"), component_of(row.get("modifiers")), cache=cache)
 
 
 def _code_once_rule(conn: sqlite3.Connection, fallback: Any = None):
@@ -2335,6 +2354,11 @@ def paid_proof(fx: dict) -> dict | None:
              if not (_taken_unlisted(x) and x["taken"] >= (x["paid"] or 0) > 0)]
     own = own_rows(fx)
     once = code_once(fx)
+    # a code the bill's claim file billed on more units that day than the item's answer carries (a second lesion: D1) is
+    # paid on another answer of the bill only once every unit the claim file billed is paid
+    filed = _filed_units(fx, own[0]) if own and not once else 0
+    filed_paid = bool(filed) and sum(abs(x.get("units") or 1) for x in stand if (x["paid"] or 0) > 0 and x["status"] in ("1", "19")
+                                     and x["svc"] == own[0]["svc"] and (own[0].get("ocode") or own[0]["code"]) in (x["code"], x["ocode"])) >= filed
     lcns = {x.get("lcn") for x in own if x.get("lcn")}
     if not lcns and own:
         # a re-adjudication often drops the line control number: the same claim's earlier answer of the code carries it
@@ -2354,7 +2378,7 @@ def paid_proof(fx: dict) -> dict | None:
         covers = abs(x.get("units") or 1) >= units
         if lcns and x.get("lcn") in lcns and x["pcn"] == (own[0]["pcn"] if own else x["pcn"]):
             return covers
-        return once and x["claim_key"] != f.get("claim_key") and covers
+        return (once or filed_paid) and x["claim_key"] != f.get("claim_key") and covers
     # the detection run found fewer units paid than billed (its hint 'partly paid'): the 835 has decided it is short
     short_units = "partly_paid" in _ev(f)
     # a claim nobody answered (a never-answered claim's item): only a payment made after the claim went out answers it, and
