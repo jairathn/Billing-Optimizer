@@ -905,3 +905,21 @@ def test_c15_a_claim_waiting_only_for_paper_checks_leaves_by_that_rule_never_van
     stakes.paper_wait(det, "CB0000P05C017", "Paper Payer", "2028-02-29", "2028-02-27", "2028-05-15", "2028-04-12", 10000)
     assert det.retired.get(_fid(detect.OPEN_837_ID, "CB0000P05C017")) == stakes.PAPER_WAIT
     s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_c15_the_longer_wait_is_only_where_the_claim_is_known_sent_and_not_rejected(tmp_path, kind):
+    """2a3cbc58's shape: a claim only the 837s know, which EMA shows rejected, was put on the waiting view for VA's paper
+    checks (78 days): a claim that never reached the payer is never waited on for the payer's checks. The pass that cannot
+    see a rejection keeps the 835s' time; the exports' pass (sent, not rejected) waits as long as the checks take."""
+    s = _store(tmp_path, kind)
+    det = Detector(s, run_id="w")
+    det.__dict__["_jlm_no835"] = {"Paper Payer": 78}
+    base = det._turnaround_days("Other Payer", paper=False)             # the 835s' time (the store's default here)
+    assert 0 < base < 78 and det._turnaround_days("Other Payer") == base
+    assert det._turnaround_days("Paper Payer") == 78 and det._turnaround_days("Paper Payer", paper=False) == base
+    import inspect
+    src = inspect.getsource(Detector)
+    i = src.index("if not cb and (not due or due > (through or newest)):")
+    assert "self._turnaround_days(grp, paper=False)" in src[i - 900:i], "the 837 pass keeps the 835s' time"
+    s.close()

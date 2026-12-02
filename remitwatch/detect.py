@@ -8490,7 +8490,9 @@ class Detector:
             grp, kind = group_of(r)
             due = _add_days(sent, NO_ANSWER_DAYS)
             if self.ema_on and due:
-                usual = _add_days(days[0], self._turnaround_days(grp))
+                # guard JLM (C15): the 835s' time here: this pass cannot see whether EMA shows the claim rejected, and a
+                # claim that never reached the payer is never waited on for the payer's paper checks
+                usual = _add_days(days[0], self._turnaround_days(grp, paper=False))
                 if usual and usual > due:
                     due = usual
             through = self._answers_through(grp, newest) if self.ema_on else newest
@@ -8499,8 +8501,6 @@ class Detector:
                 # after a coordination denial applied the primary's): on no list until then, so shown waiting with its due day.
                 # Its EMA claim is looked up all the same (run_ema_report_claims): the report checks leave it to this pass
                 self._note_waiting(pcn, grp, sent, due, sum(x[2] or 0 for x in items))
-                # guard JLM (C15): waiting only for a payer's paper checks: its item, listed before, leaves by that rule
-                stakes.paper_wait(self, pcn, grp, sent, days[0], due, through or newest, sum(x[2] or 0 for x in items))
                 self._waiting_claim({"pcn": pcn, "k": {"payer_ids": Counter({r[4]: 1}) if r[4] else Counter(), "member": r[8]},
                                      "b": b, "items": items, "sent": sent, "grp": grp, "kind": kind, "ema_payer": r[5] or grp,
                                      "s837": r, "match_group": self._ema_group(r[5]), "first_sent": r[1] or sent})
@@ -10697,14 +10697,15 @@ class Detector:
             self._f835 = got
         return (bill, svc, code) in self._f835 or (bill, svc, None) in self._f835
 
-    def _turnaround_days(self, group: str | None) -> int:
+    def _turnaround_days(self, group: str | None, paper: bool = True) -> int:
         cache = self.__dict__.setdefault("_tat", {})
         if group not in cache:
             from . import ema_checks as ec
             base = self._ema_step("turnaround_days", ec.turnaround_days, self.conn, group, "svc_p95") or NO_ANSWER_DAYS
-            # guard JLM (C15): a payer whose checks reach EMA with no 835 is waited for as long as those take
-            cache[group] = self._ema_step("answer_wait", stakes.answer_wait, self, group, base) or base
-        return cache[group]
+            # guard JLM (C15): a payer whose checks reach EMA with no 835 is waited for as long as those take (paper),
+            # where EMA's exports show the claim sent and not rejected; elsewhere its 835s' time (paper False)
+            cache[group] = (base, self._ema_step("answer_wait", stakes.answer_wait, self, group, base) or base)
+        return cache[group][1 if paper else 0]
 
     def _answers_through(self, group: str | None, newest: str) -> str:
         cache = self.__dict__.setdefault("_through", {})

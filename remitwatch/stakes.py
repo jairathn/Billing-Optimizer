@@ -686,11 +686,12 @@ PAPER_WAIT = "no_answer_waits_for_paper_checks"
 
 def paper_wait(det: Any, pcn: str, group: str | None, sent: str | None, first_day: str | None, due: str | None,
                through: str | None, billed: Any) -> None:
-    """C15: a claim the never-answered passes put on the waiting view only because its payer's checks with no 835 take
-    longer than its 835s (answer_wait) would have been listed under the 835 wait: its item, if it was listed, leaves by
-    this named rule with its dollars counted (Detector.retired, meta ema:wiring), never kept as vanished; the waiting view
-    shows the claim with its due day, and it is listed again under the same id once that day passes unanswered. Called
-    from both passes' waiting branches; a claim not due under either wait is not touched."""
+    """C15: a claim the exports' never-answered pass puts on the waiting view only because its payer's checks with no 835
+    take longer than its 835s (answer_wait) would have been listed under the 835 wait: its item, if it was listed, leaves
+    by this named rule with its dollars counted (Detector.retired, meta ema:wiring), never kept as vanished; the waiting
+    view shows the claim with its due day, and it is listed again under the same id once that day passes unanswered. Only
+    that pass waits longer (it knows the claim was sent and not rejected; the 837 pass keeps the 835s' time), and a claim
+    not due under either wait is not touched."""
     from .detect import NO_ANSWER_DAYS, OPEN_837_ID, _add_days, _fid
     base = (det.__dict__.get("_jlm_base_wait") or {}).get(group or "")
     if base is None or not sent or not due or not through:
