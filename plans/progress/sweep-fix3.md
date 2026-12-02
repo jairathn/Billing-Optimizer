@@ -157,3 +157,31 @@ band (the 25% control fails); no 10-line minimum; no contract class in the key. 
 Real data (the spec's sweep, release run store): 6 MPPR_EXCESS items match (5 of 17000, 1 of 69100; the product rate on
 11 to 371 lines, 84% of the yardstick); the 7th (gold RIGHT, 25%) matches only the product's half rate, 42% of the
 yardstick, and stays.
+
+## B. A second payer's denial priced at its own primary rate when the first payer's payment is in EMA only
+
+The rule (remitwatch/states.py `second_payer_share` and `_second_payer_share_state`, read after P5's in `_decide`): the
+item's payer answered this bill as second payer on its own 835 (claim status 2 or 20, or a corrected priority payer it
+named: `_r835` now reads claims.corrected_payer_name), EMA's primary for the lines is another company that paid first,
+its payment known only from EMA (posted before the denial under a check no 835 carries; payments on 835s stay with the
+archive's other_payer_paid_first), and the second payer has not paid or put the service on the patient since. The share
+the first payer left = EMA's charges less its payments, less the write-downs posted under its name before this answer,
+less what the patient paid. Nothing left: done (second_payer_share_none). Else work now, rule second_payer_share, route
+corrected ("Send <payer> the claim again with <first payer>'s EOB attached"), sized at that share: detect's `_set_states`
+stores the state's `size_cents` for the rules in `states.SIZED_RULES` (P5's bill_patient and this one). Past every window
+the usual expiry decides. Proof rows: the second payer's processing as second payer, EMA's first-payer payment row.
+
+A limit to know: EMA keeps write-downs by reason code, not by payer (ema_line_reasons), so a write-down the second payer
+posted under the first payer's own reason code counts as the first payer's and makes the share read smaller (never
+larger than what EMA shows of the charge).
+
+Tests: the pattern (fails on 762a7e1: $261.65 at the second payer's own rates; now $48.05, route corrected); controls:
+the payer is EMA's primary and answered as primary; the first payer's payment on an 835; the second payer paid its share
+since. Break checks: the rule off; the 'paid since' check off (that control fails); the sizing hook off (this and P5's
+sizing tests fail). Dropping the 'payment known only from EMA' condition is not caught by a test: in the test world a
+first payment on an 835 closes the claim earlier as paid elsewhere; on the release's run store the gold RIGHT item of
+this kind (a payment on an 835) is untouched by the rule.
+
+States on the release's run store (all Work now items, read-only): 1 CLAIM_DENIED_UNPAID moves from open to
+second_payer_share ($234.28 listed; stays on Work now, resized to the share). The spec counted 2; the other did not meet
+every condition here.

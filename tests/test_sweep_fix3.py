@@ -953,3 +953,108 @@ def test_p4_controls_a_deeper_cut_a_thin_record_or_another_product_stay_listed(w
     cid = p4_world(store, n=82, **kw)
     run(store, TODAY_P4)
     assert [r["work_state"] for r in mppr(store, cid)] == ["work_now"], brief(items(store))
+
+
+# ============== B: a second payer's denial priced at its own primary rate when the first payer's payment is in EMA only
+SVC_B = D(2026, 2, 2)
+
+
+def b_world(store, lg, tmp_path, *, n, second=True, first_835=False, paid_later=False):
+    """Bill n (99214 $281.76 and 17110 $200.00, $481.76) went first to Cigna, whose payments EMA posted ($72.52 and $50.00,
+    $122.52, under a check no 835 carries) with its write-downs ($159.24 and $111.95, $271.19); the patient paid $40.00.
+    Blue Cross (its usual rates $150.00 and $111.65 on other patients' claims) processed it as second payer (status 2 on
+    17110, OA-23), then denied the claim CO-252 MA04 naming Cigna as the payer that pays first, then CO-226 N706. EMA
+    shows Blue Cross's $3.10 write-off (CO-253) between the two and $44.95 open. (EMA keeps write-downs by reason code,
+    not by payer: one under the first payer's own reason code would count as the first payer's.) second=False: Blue Cross is EMA's primary, it answered
+    the claim as primary (status 1) and denied it the same way, and Cigna paid nothing. first_835: Cigna's payment came on
+    an 835 (the archive's rule reads it). paid_later: Blue Cross then paid its $48.05 as second payer."""
+    cid, link = F.claim_id(n), F.link_no(n)
+    after = lambda d: SVC_B + dt.timedelta(days=d)      # noqa: E731
+    day = SVC_B.isoformat()
+    rates = [{"pcn": F.claim_id(n * 100 + i), "lines": [ln("99214", 281.76, 150, [("CO", "45", 131.76)], svc=after(-40).isoformat(), allowed=150),
+                                                        ln("17110", 200, 111.65, [("CO", "45", 88.35)], svc=after(-40).isoformat(), allowed=111.65)]}
+             for i in range(25)]
+    remit(store, trace=f"8891{n:02d}100", paid_on=after(-20).isoformat(), claims=rates)
+    if first_835:
+        remit(store, trace="CIGNAEMA01", paid_on=after(18).isoformat(), payer="CIGNA", claims=[
+            {"pcn": cid, "icn": f"CIG{n:03d}A", "received": after(5).isoformat(), "lines": [
+                ln("99214", 281.76, 72.52, [("CO", "45", 159.24), ("PR", "1", 50.00)], svc=day, allowed=122.52),
+                ln("17110", 200, 50.00, [("CO", "45", 111.95), ("PR", "2", 38.05)], svc=day, allowed=88.05)]}])
+    if paid_later:
+        remit(store, trace=f"8891{n:02d}104", paid_on=after(135).isoformat(), claims=[
+            {"pcn": cid, "status": "2", "icn": f"BCB{n:03d}D", "received": after(125).isoformat(),
+             "lines": [ln("99214", 281.76, 48.05, [("OA", "23", 233.71)], svc=day), ln("17110", 200, 0, [("OA", "23", 200)], svc=day)]}])
+    if second:
+        remit(store, trace=f"8891{n:02d}101", paid_on=after(42).isoformat(), claims=[
+            {"pcn": cid, "status": "2", "icn": f"BCB{n:03d}A", "received": after(28).isoformat(),
+             "lines": [ln("17110", 200, 0, [("OA", "23", 200)], svc=day)]}])
+    remit(store, trace=f"8891{n:02d}102", paid_on=after(77).isoformat(), claims=[
+        {"pcn": cid, "status": "4", "icn": f"BCB{n:03d}B", "received": after(60).isoformat(), "corrected_payer": "CIGNA" if second else None,
+         "claim_adj": [("CO", "252", 481.76)], "crmk": ["MA04"], "lines": [ln("99214", 281.76, 0, [("CO", "252", 281.76)], svc=day),
+                                                                         ln("17110", 200, 0, [("CO", "252", 200)], svc=day)]}])
+    remit(store, trace=f"8891{n:02d}103", paid_on=after(119).isoformat(), claims=[
+        {"pcn": cid, "status": "4", "icn": f"BCB{n:03d}C", "received": after(100).isoformat(),
+         "claim_adj": [("CO", "226", 481.76)], "crmk": ["N706"], "lines": [ln("99214", 281.76, 0, [("CO", "226", 281.76)], svc=day, rmk=["N706"]),
+                                                                          ln("17110", 200, 0, [("CO", "226", 200)], svc=day, rmk=["N706"])]}])
+    first, second_payer = ("Cigna", P["bcbs"]) if second else (P["bcbs"], "Cigna")
+    rows = [charge(link, "99214", 281.76, svc=SVC_B, primary=first, secondary=second_payer),
+            charge(link, "17110", 200.00, svc=SVC_B, primary=first, secondary=second_payer),
+            F.production_row(payer="Patient", link=None, cpt="99214", svc=SVC_B, posted=after(30), pat_paid=40.00)]
+    if second:
+        pp = {"primary": first, "secondary": second_payer}
+        rows += [pay(link, "CIGNAEMA01", 72.52, "99214", svc=SVC_B, posted=after(20), payer="Cigna", **pp),
+                 pay(link, "CIGNAEMA01", 50.00, "17110", svc=SVC_B, posted=after(20), payer="Cigna", **pp),
+                 F.production_row(link=link, cpt="99214", svc=SVC_B, posted=after(20), payer="Cigna", reason="CO-45", contractual=159.24, **pp),
+                 F.production_row(link=link, cpt="17110", svc=SVC_B, posted=after(20), payer="Cigna", reason="CO-45", contractual=111.95, **pp),
+                 F.production_row(link=link, cpt="17110", svc=SVC_B, posted=after(80), payer=P["bcbs"], reason="CO-253", noncontractual=3.10, **pp)]
+    rows.append(later(SVC_B, after(140)))
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=SVC_B, current=44.95, aging=after(130), cpt="99214",
+                                              primary=first, secondary=second_payer)])
+    return cid
+
+
+TODAY_B = "2026-07-01"
+
+
+def b_items(store, cid):
+    return [r for r in items(store) if r["patient_control_number"] == cid and r["category"] in ("denial", "bundling")]
+
+
+def test_b_a_second_payers_denial_is_worth_the_share_the_first_payer_left_never_its_own_rate(world, tmp_path):
+    """The pattern (2 items listed at $286.61 where a second payer could owe $48.05): Cigna paid first ($122.52, in EMA
+    only) and wrote down $271.19; the patient paid $40.00. Blue Cross processed the bill as second payer, then asked for the
+    primary's payment (CO-252 MA04, naming Cigna) and denied it again (CO-226 N706). What it can owe is the share Cigna
+    left, $48.05 ($481.76 - $122.52 - $271.19 - $40.00), never its own primary rates ($261.65): work now, sized at that
+    share, the next step a corrected claim with Cigna's EOB."""
+    store, lg = world
+    cid = b_world(store, lg, tmp_path, n=91)
+    run(store, TODAY_B)
+    listed = [r for r in b_items(store, cid) if r["work_state"] == "work_now"]
+    assert len(listed) == 1, brief(b_items(store, cid))
+    r = listed[0]
+    assert (r["state_rule"], r["shortfall_cents"]) == ("second_payer_share", 4805), (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert "Cigna" in r["state_basis"] and "EOB" in r["state_basis"], r["state_basis"]
+    from remitwatch import story
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY_B)["next_step"]
+    assert nxt["route"] == "corrected", nxt["route"]
+
+
+def test_b_control_a_payer_that_is_emas_primary_keeps_its_own_sizing(world, tmp_path):
+    """Control: Blue Cross is EMA's primary and answered the claim as primary (status 1); nobody else paid. Its denial
+    keeps today's sizing (its own rates), never the second-payer share."""
+    store, lg = world
+    cid = b_world(store, lg, tmp_path, n=92, second=False)
+    run(store, TODAY_B)
+    assert not [r for r in b_items(store, cid) if r["state_rule"] == "second_payer_share"], brief(b_items(store, cid))
+
+
+@pytest.mark.parametrize("variant", ["first_835", "paid_later"])
+def test_b_controls_a_first_payment_on_an_835_or_the_second_payer_paying_since_keep_todays_rules(world, tmp_path, variant):
+    """Controls: Cigna's payment came on an 835 (the archive's own rule, other_payer_paid_first, reads such payments: a
+    reviewed item of this kind is right as listed today); and Blue Cross paid its $48.05 as second payer since (its own
+    answer decides). Neither is sized by this rule."""
+    store, lg = world
+    cid = b_world(store, lg, tmp_path, n=93, **{variant: True})
+    run(store, TODAY_B)
+    assert not [r for r in b_items(store, cid) if r["state_rule"] == "second_payer_share"], brief(b_items(store, cid))

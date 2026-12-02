@@ -724,6 +724,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
     freq = "c.claim_frequency_code" if "claim_frequency_code" in ccols else "NULL"
     pccn = "c.payer_claim_control_number" if "payer_claim_control_number" in ccols else "NULL"
     xover = "c.crossover_carrier_name" if "crossover_carrier_name" in ccols else "NULL"
+    corr = "c.corrected_payer_name" if "corrected_payer_name" in ccols else "NULL"
     cpat = "c.patient_responsibility_cents" if "patient_responsibility_cents" in ccols else "NULL"
     lcn = "l.line_control_number" if "line_control_number" in lcols else "NULL"
     units = "l.paid_units" if "paid_units" in lcols else "NULL"
@@ -745,7 +746,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                     t.payment_date, {trace}, {method}, {recv}, {freq}, {pccn}, {xover}, c.charge_cents, c.paid_cents, {cpat},
                     l.line_key, COALESCE(l.service_date, c.statement_from), l.procedure_code, l.original_procedure_code, {mods},
                     l.charge_cents, l.paid_cents, {allowed}, {units}, {ounits}, {lcn}, c.transaction_key, c.claim_filing_indicator,
-                    {read}
+                    {read}, {corr}
                 FROM temp.st_b b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
                 JOIN transactions t ON t.transaction_key = c.transaction_key
                 {read_join}
@@ -825,7 +826,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                          "method": r[7], "received": r[8], "freq": r[9], "pccn": r[10], "crossover": r[11], "claim_charge": r[12],
                          "claim_paid": r[13], "claim_pr": r[14], "line_key": r[15], "svc": r[16], "code": r[17], "ocode": r[18],
                          "modifiers": r[19], "charge": r[20], "paid": r[21], "allowed": r[22], "units": r[23], "ounits": r[24],
-                         "lcn": r[25], "tk": r[26], "cfi": r[27], "read": r[28],
+                         "lcn": r[25], "tk": r[26], "cfi": r[27], "read": r[28], "corrected": r[29],
                          "taken": (taken_l.get(r[15]) or (0, False))[0] if r[15] else 0,
                          "taken_listed": (taken_l.get(r[15]) or (0, 0))[1] if r[15] else 0,
                          "adj": adj_l.get(r[15], []) if r[15] else [], "rmk": rmk_l.get(r[15], []) if r[15] else [],
@@ -3526,8 +3527,81 @@ def _reversed_share_state(fx: dict, res: dict, put) -> dict | None:
     if tot["n"] and not tot["several"]:
         left = max(rs["share"] - max(tot["pat_paid"], 0) - max(tot["pat_adj"], 0), 0)
     res["appeal_block"] = "patient_share"
-    res["patient_share_cents"] = left
+    res["size_cents"] = left
     return put("work_now", "bill_patient", f"{lead}: bill the patient {usd(left)}", rows)
+
+
+# the rules whose state sizes the item (res['size_cents']): detect's save stores that size (Detector._set_states)
+SIZED_RULES = frozenset({"bill_patient", "second_payer_share"})
+
+
+def second_payer_share(fx: dict) -> dict | None:
+    """A denial by a payer that answered this bill as second payer on its own 835 (claim status 2 or 20, or a corrected
+    priority payer it named), where EMA's primary for the lines is another company that paid first, its payment known
+    only from EMA (posted before the denial under a check no 835 carries: the archive's other_payer_paid_first reads the
+    payments on 835s). What the second payer can owe is the share the first payer left: EMA's charges less the first
+    payer's payments and the write-downs posted under its name before this answer, less what the patient paid (sweep fix 3,
+    B). None when the second payer has since paid or put the service on the patient (its later answer decides), or a
+    surgery center's line. {'left', 'first', 'paid', 'written', 'rows'}."""
+    f = fx["item"]
+    if f.get("category") not in ("denial", "bundling") or f.get("signal") in OWN_RULES or f.get("signal") in EMA_ONLY:
+        return None
+    from .settled import same_company
+    grp, mine = f.get("payer_group"), str(f.get("payment_date") or "")[:10]
+    rows = fx["r835"]["rows"]
+    ours = [x for x in rows if same_company(row_group(x)[0], grp)]
+    second = [x for x in ours if x["status"] in ("2", "20") or str(x.get("corrected") or "").strip()]
+    if not second or not mine:
+        return None
+    lines = fx["ema"]["lines"]
+    if not lines or any(ln.get("facility") for ln in lines):
+        return None
+    prim = {str(ln.get("primary_payer") or "").strip() for ln in lines}
+    if len(prim) != 1 or not next(iter(prim)):
+        return None
+    first = next(iter(prim))
+    fgrp = _grp_kind(first)[0]
+    if same_company(fgrp, grp):
+        return None             # the denying payer is EMA's primary: its own rates size its denial
+    paid = [p for p in fx["ema"]["pays"] if (p["cents"] or 0) != 0 and (p["posted"] or "") < mine and same_company(_grp_kind(p["payer"])[0], fgrp)]
+    if sum(p["cents"] for p in paid) <= 0 or any(p.get("in_835") for p in paid):
+        return None
+    if any(((x["paid"] or 0) > 0 or any(g == "PR" and a > 0 for g, _c, a in x["adj"])) and (x["date"] or "") > mine
+           for x in standing_rows(ours)):
+        return None             # the second payer paid, or put the service on the patient, since: its answer decides
+    tot = _ema_line_totals(fx)
+    written = sum((z["contr"] or 0) + (z["nonc"] or 0) for z in fx["ema"]["reasons"]
+                  if same_company(_grp_kind(z["payer"])[0], fgrp) and (z["first"] or "") < mine)
+    got = sum(p["cents"] for p in paid)
+    left = max(0, tot["charges"] - got - written - max(tot["pat_paid"], 0))
+    x = max(second, key=lambda x: (x["date"] or "", x.get("line_key") or ""))
+    how = f"named {x['corrected']} as the payer that pays first" if str(x.get("corrected") or "").strip() else "processed it as second payer"
+    p0 = min(paid, key=lambda p: (p["posted"] or "", p["check"]))
+    out = [{"source": "835", "kind": "answer", "date": x["date"], "text": f"{row_group(x)[0]} {how} on {day(x['date'])}"},
+           {"source": "production", "kind": "payment", "date": p0["posted"],
+            "text": f"EMA posted {usd(got)} from {first} on {day(p0['posted'])} (check ending {p0['check_tail'] or '?'}, no 835), "
+                    f"{usd(written)} written down under its name, {usd(tot['pat_paid'])} paid by the patient: {usd(left)} left of the charge"}]
+    return {"left": left, "first": first, "paid": got, "written": written, "rows": out}
+
+
+def _second_payer_share_state(fx: dict, res: dict, put, past_all: bool) -> dict | None:
+    """B's state (second_payer_share): nothing left of the share: done; else work now, sized at the share the first payer
+    left, the next step the claim again with the first payer's EOB (a corrected claim). Past every window the usual expiry
+    decides."""
+    sp = second_payer_share(fx)
+    if not sp or past_all:
+        return None
+    f = fx["item"]
+    who = f.get("payer_group") or "the payer"
+    if sp["left"] <= 100:
+        res["appeal_block"] = "paid"
+        return put("done", "second_payer_share_none", f"{sp['first']} paid first and the patient paid the rest: nothing is left of the "
+                   f"share {who} could owe as second payer", sp["rows"])
+    res["appeal_block"] = "corrected"
+    res["size_cents"] = sp["left"]
+    return put("work_now", "second_payer_share", f"{sp['first']} paid first ({usd(sp['paid'])}, EMA only): {who} can owe only the share "
+               f"{sp['first']} left, {usd(sp['left'])}. Send {who} the claim again with {sp['first']}'s EOB attached (it asked for the "
+               "primary's payment information)", sp["rows"])
 
 
 def _pending_action(fx: dict) -> str | None:
@@ -3731,6 +3805,8 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "refund"
     if rule in ("bill_patient", "bill_patient_denial", "patient_unpaid"):
         return "bill_patient"
+    if rule == "second_payer_share":
+        return "corrected"
     if rule == "rebill_covering_payer":
         return "cob"
     if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored"):
@@ -4347,7 +4423,7 @@ def _decide(fx: dict, today: str) -> dict:
     # sweep fix 3 (P5): the payer's own answer of this claim, since reversed, put all it allowed on the patient's share:
     # the payer owes nothing for the service, so it is the patient's (done when EMA shows nothing open), never an appeal
     if cat in ("denial", "bundling"):
-        got = _reversed_share_state(fx, res, put)
+        got = _reversed_share_state(fx, res, put) or _second_payer_share_state(fx, res, put, past_all)
         if got:
             return got
     # guard A (remitwatch.settled), in this order: the payer's own processing put the service on the patient's share; EMA
