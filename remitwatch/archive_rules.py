@@ -72,7 +72,7 @@ from functools import lru_cache
 from statistics import median
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .codes import carc_text, code_category, component_of, is_unlisted, payer_group_kind, rarc_text
+from .codes import DRUG_RE, SKIN_SUBSTITUTE_RE, carc_text, code_category, component_of, is_unlisted, payer_group_kind, rarc_text
 
 CHUNK = 500
 PAYMENT_STATUSES = ("1", "2", "3", "19", "20", "21")
@@ -716,6 +716,38 @@ def _units_billed(a: Ans, gm: tuple | None = None) -> float:
     line; a line the payer split into pieces is one)."""
     groups, _mine = gm or _groups(a)
     return sum(max(x.billed_units for x in v) for v in groups.values()) or 1
+
+
+CLAIM_FILE_MAX_UNITS = 20       # a count past this is a misread quantity (detect.MAX_UNITS): the claim file is not read then
+
+
+def claim_file_units(conn: sqlite3.Connection, bill: str | None, code: str | None, dos: str | None, part: str = "",
+                     cache: dict | None = None) -> float:
+    """The units the bill's claim file (837) billed for a code, date and part ('26', 'TC' or '' for the whole service):
+    the largest single send of the bill, never the sum of its sends (a resend repeats the visit). A payer may answer the
+    lines of one bill on answers of their own (a claim split in two, one line denied as an exact duplicate of the other):
+    the answers' own lines are then not all that was billed, and a payment of one lesion must not be read as paying a
+    second lesion the payer denied (the auditor's money left on the table, guard-ML D1). 0 where the bill has no claim
+    file, for a dose code (a drug, a skin substitute) and for a count past CLAIM_FILE_MAX_UNITS: what the payer's answers
+    show stands then. A $0.00 line bills nothing (T-N7). `cache`: {bill: {(code, date, part): units}} kept by the caller."""
+    if not (bill and code and dos) or DRUG_RE.match(code) or SKIN_SUBSTITUTE_RE.match(code):
+        return 0
+    got = cache.get(bill) if cache is not None else None
+    if got is None:
+        got = {}
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lines_837'").fetchone():
+            per_send: Counter = Counter()
+            for key, pcn, cpt, mods, units, day, chg in conn.execute(
+                    """SELECT claim_837_key, patient_control_number, procedure_code, modifiers, units, service_date, charge_cents
+                       FROM lines_837 WHERE patient_control_number >= ? AND patient_control_number < ?""", (bill, bill + "~")):
+                if bill_of(pcn) == bill and cpt and day and (chg or 0):
+                    per_send[(key, cpt, str(day)[:10], component_of(mods))] += abs(units or 0) or 1
+            for (_key, cpt, day, p), u in per_send.items():
+                got[(cpt, day, p)] = max(got.get((cpt, day, p), 0), u)
+        if cache is not None:
+            cache[bill] = got
+    u = got.get((code, str(dos)[:10], part or ""), 0)
+    return u if u <= CLAIM_FILE_MAX_UNITS else 0
 
 
 def _group_of(a: Ans, x: Ans, gm: tuple) -> tuple | None:
@@ -1431,10 +1463,17 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: 
     items = list(items)
     arch = archive or load_archive(conn, items, standing=standing)
     out = []
+    billed_837: dict = {}
     for f, a in _line_items(items, arch):
         gm = _groups(a)
         groups, mine = gm
-        need = _units_billed(a, gm)
+        answered = need = _units_billed(a, gm)
+        # the bill's claim file billed more of the code and date than the payer's answers show (a second lesion the payer
+        # denied as the first's duplicate on an answer of its own: guard-ML D1): every unit it billed must be paid, and a
+        # payment can no longer be tied to this line because the answers bill the code once
+        filed = claim_file_units(conn, a.bill, a.billed_code, a.dos, component_of(a.mods), cache=billed_837) \
+            if not (f.get("paid_cents") or 0) and code_category(a.billed_code or "") not in ONCE_A_DAY else 0
+        need = max(need, filed)
         if (f.get("paid_cents") or 0) > 0:
             exp = f.get("expected_cents") or 0
             paid_sibs = [x for x in a.claim.lines if x.line_key != a.line_key and x.billed_code == a.billed_code and x.dos == a.dos
@@ -1472,7 +1511,7 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: 
         other = [x for x in pays if tag[x.line_key] == "other"]
         proof = [_proof(x, "payment", True) for x in pays] + [_proof(a, _kind(a), False)]
         who = pays[0].payer_name or "the payer"
-        if own and _units_paid(own) >= a.billed_units:
+        if own and _units_paid(own) >= a.billed_units and (need <= answered or _units_paid(pays) >= need):
             later = [x for x in own if not _before(x, a)]
             if not later:
                 continue                # paid before: rule 1
