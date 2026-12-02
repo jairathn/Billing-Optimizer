@@ -339,6 +339,7 @@ def test_a_second_procedure_sized_by_the_payers_few_own_amounts_stays_at_its_sha
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("member,last,first,other,why", [
     ("Q99887766A", "OTHERPERSON", "JOHN", ("14021", "2500.00", "900.00"), "another person's claim that day"),
+    ("Q99887766A", "SAMPLE", "MARY", ("14021", "2500.00", "900.00"), "the same name under another member number: two people"),
     ("XQZ482913570", "SAMPLE", "MARY", ("11102", "250.00", "100.00"), "the other procedure is worth less"),
 ])
 def test_a_denied_procedure_keeps_its_full_rate_when_it_is_the_days_highest(tmp_path, kind, member, last, first, other, why):
@@ -668,6 +669,63 @@ def test_a_medicare_advantage_plans_own_few_amounts_come_before_medicares_fee(tm
     w.store.close()
 
 
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("cas, expected", [
+    ("CAS*CO*45*67.06~CAS*OA*4*110.50~", 12073),     # its own answer priced it $110.50: not the day's later procedure
+    ("CAS*OA*4*177.56~", 6036),                       # the whole charge denied: the day's ranking, half of $120.73
+    ("CAS*CO*45*67.06~CAS*CO*59*55.25~CAS*OA*4*55.25~", 6036),   # priced, and cut as the later procedure (CO-59): half
+])
+def test_a_denied_procedure_its_own_answer_priced_as_a_first_is_not_cut_by_the_days_ranking(tmp_path, kind, cas, expected):
+    """A 17110 denied for its modifier (OA-4) beside the claim's 11312, which is worth more: the day's ranking makes it the
+    second procedure, sized at half its $120.73 rate. Where its own answer shows the payer priced it ($177.56 less its $67.06
+    write-down, $110.50: more than half the rate), the payer did not take it as a later procedure: sized at the rate, as
+    before (the review's 3f6980bf; the day's ranking had cut it to $60.36, below what the payer itself priced)."""
+    w = World(tmp_path, kind)
+    w.remit(usual("17110", "177.56", "120.73", 100) + usual("11312", "242.80", "150.38", 150), "20260320")
+    lines = sv("11312", "242.80", "150.38", 1, "CAS*CO*45*92.42~", DOS, allowed="150.38") + sv("17110", "177.56", "0.00", 1, cas, DOS, mods="59")
+    w.remit([clm("CB0000760C017", "1", "420.36", "150.38", lines, who=who(760), payer_ctl="DN760", dos=DOS)], "20260420")
+    w.run()
+    got = w.rows("patient_control_number='CB0000760C017' AND procedure_code='17110'")
+    print([(r["signal"], r["shortfall_cents"], ev(r).get("basis")) for r in got])
+    assert [r["shortfall_cents"] for r in got] == [expected]
+    w.store.close()
+
+
+AETNA = {"payer": "AETNA", "payer_id": "AETTEST"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("own_years, expected, words", [
+    (("20240229",) * 3, 34782, "Aetna's own 2024 amount for 13121"),             # its own lines of a leap day, two years back
+    (("20250310",) * 2 + ("20240310",) * 3, 34782, "Aetna's own 2025 amount"),  # the nearest year first
+    (("20271231",) * 3, 34782, "Aetna's own 2027 amount"),                      # a later year's, where no earlier one agrees
+    (("20240310", "20240310", "20240310"), 34782, "none of its own for 2026"),
+    ((), 44400, "typical 2026 allowed for 13121 among commercial plans"),        # control: nothing of its own, other plans'
+    (("20240310",), 44400, "typical 2026 allowed"),                              # one line of its own is no amount of its own
+])
+def test_a_denial_is_sized_by_the_payers_own_agreeing_amounts_of_another_year_before_other_plans(tmp_path, kind, own_years,
+                                                                                                    expected, words):
+    """The review's d498a3c9 (denials R): Aetna has no rate of its own for 13121, and its two 2026 lines disagree ($345.57,
+    $218.98); its own lines of another year agree on $347.82. A 13121 Aetna denied in 2026 is sized at its own $347.82, its
+    year named, never at other commercial plans' typical $444.00 (before). Controls: no lines of its own in any other year,
+    or only one, keep the typical amount."""
+    w = World(tmp_path, kind)
+    w.remit(usual("13121", "676.04", "444.00", 100), "20260320")                    # other plans: a typical $444.00
+    own = []
+    for i, d in enumerate(own_years):
+        own += usual("13121", "676.04", "347.82", 300 + i, n=1, dos=d)
+    if own:
+        w.remit(own, "20280115", **AETNA)
+    w.remit(usual("13121", "676.04", "345.57", 320, n=1) + usual("13121", "676.04", "218.98", 321, n=1), "20260320", **AETNA)
+    w.remit([_denied("13121", "676.04", "CB0000750C017", 750)], "20260420", **AETNA)
+    w.run()
+    got = w.rows("patient_control_number='CB0000750C017'")
+    print([(r["signal"], r["shortfall_cents"], ev(r).get("basis")) for r in got])
+    assert [r["shortfall_cents"] for r in got] == [expected]
+    assert words in ev(got[0])["basis"], ev(got[0])["basis"]
+    w.store.close()
+
+
 def _pworld(tmp_path, kind):
     from tests.test_plan_rates import World as PWorld
     return PWorld(tmp_path, kind)
@@ -676,14 +734,15 @@ def _pworld(tmp_path, kind):
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_line_paid_its_own_products_amount_is_no_underpayment(tmp_path, kind):
     """The review's 86207008 and ae8d0b34 (coding K12): Anthem pays 17311 $660.00 on its PPO claims (filing indicator 12),
-    but its HMO product (HM) pays $511.54 in full (three lines in the same office's state). An HMO line allowed $511.54 was
-    paid its product's own amount: no underpayment (before: $148.46 short against $660.00). Control: a PPO line allowed
-    $511.54 is short its $148.46."""
+    but its HMO product (HM) pays $511.54 in full (two other lines in the same office's state). An HMO line allowed $511.54
+    was paid its product's own amount: no underpayment to appeal (before: $148.46 short against $660.00). Control: a PPO line
+    allowed $511.54 is short its $148.46. (Five lines or more at one amount are the owner's routine-rate review, which this
+    never takes away.)"""
     from tests.test_plan_rates import DR, many, pcn, types, visit
     from tests.test_sizes_and_rates import DOC
     w = _pworld(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))            # (Medicare's carrier that day: the office is in Kentucky)
-    w.remit(many(100, 25, "17311", "1500.00", "660.00") + many(200, 3, "17311", "1500.00", "511.54", cfi="HM"), "20260420")
+    w.remit(many(100, 25, "17311", "1500.00", "660.00") + many(200, 2, "17311", "1500.00", "511.54", cfi="HM"), "20260420")
     w.remit([visit(800, "17311", "1500.00", "511.54", cfi="HM"), visit(801, "17311", "1500.00", "511.54")], "20260425")
     det = w.run(today="2026-06-15")
     got = {r["patient_control_number"]: r["shortfall_cents"] for r in w.rows("signal='UNDERPAID_VS_OWN_RATE'")}
@@ -761,6 +820,105 @@ def test_a_second_procedure_billed_from_a_surgery_center_is_measured_against_the
     got = [(r["signal"], r["procedure_code"]) for r in w.rows("patient_control_number=?".replace("?", f"'{pcn(800)}'"))
            if r["category"] == "underpayment"]
     assert got == ([("MPPR_EXCESS", "11102")] if listed else []), got
+    w.store.close()
+
+
+def _humana_11102_day(w, pos_837: str, *, year: str = "2025"):
+    """Humana Medicare Advantage pays 11102 $82.33 at the office (25 lines) and has no facility line of it; a claim of 17311
+    paid in full and 11102 (59) allowed $16.38, the remittance giving an office (POS 13); its 837 billed from `pos_837`."""
+    from remitwatch.x12_837 import DDL as DDL_837
+    from tests.test_plan_rates import DR, claim, many, pcn, types
+    from tests.test_sizes_and_rates import DOC, sv as psv
+    types(w, (DOC, "127.80", DR, 1))
+    hum = dict(payer="HUMANA", payer_id="HUMTEST")
+    w.remit(many(100, 25, "11102", "120.00", "82.33", cfi="16", dos=f"{year}0105")
+            + many(300, 25, "17311", "900.00", "585.12", cfi="16", dos=f"{year}0105"), f"{year}0201", **hum)
+    lines = psv("17311", "900.00", "585.12", "585.12", "1", "CAS*CO*45*314.88~", f"{year}0401") + \
+        psv("11102", "120.00", "16.38", "16.38", "1", "CAS*CO*45*103.62~", f"{year}0401", "59")
+    w.remit([claim(800, lines, "1020.00", "601.50", cfi="16", pos="13")], f"{year}0410", **hum)
+    w.store.conn.executescript(DDL_837)
+    w.store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, place_of_service, service_date) "
+                         "VALUES ('k837-800', ?, ?, ?)", (pcn(800), pos_837, f"{year}-04-01"))
+    w.store.conn.commit()
+    return pcn(800)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("pos_837, listed", [("24", False), ("11", True)])
+def test_a_surgery_centers_second_procedure_with_no_facility_rate_on_file_is_measured_at_the_fee_schedules_facility_share(
+        tmp_path, kind, pos_837, listed):
+    """The review's abb636ed as it is on file (coding K6): Humana has no facility line of 11102, so no facility rate of its
+    own. Its office rate, $82.33, at the 2025 fee schedule's facility share of it (Kentucky: $34.47 of $86.66) is $32.75:
+    the 11102 billed from the surgery center was allowed $16.38, half of that, its share as the second procedure: not short
+    (before: MPPR_EXCESS at 20 percent of the office rate). Control: billed from the office, the cut is too deep."""
+    w = _pworld(tmp_path, kind)
+    pc = _humana_11102_day(w, pos_837)
+    w.run(today="2025-09-15")
+    got = [(r["signal"], r["procedure_code"]) for r in w.rows(f"patient_control_number='{pc}'") if r["category"] == "underpayment"]
+    assert got == ([("MPPR_EXCESS", "11102")] if listed else []), got
+    w.store.close()
+
+
+def _old_listed(w, pc: str, code: str, signal: str, grp: str, shortfall: int, notes: str | None = None) -> str:
+    """The item an earlier release made for this line, open on Work now (as that release's run stored it)."""
+    from remitwatch.detect import _fid
+    lk, ck, dos = w.store.conn.execute("SELECT line_key, claim_key, service_date FROM lines WHERE patient_control_number=? AND procedure_code=?",
+                                       (pc, code)).fetchone()
+    fid = _fid(signal, lk)
+    w.store.conn.execute("""INSERT OR REPLACE INTO findings (finding_id, signal, category, severity, actionable, title, line_key, claim_key,
+                            patient_control_number, payer_group, procedure_code, service_date, expected_cents, shortfall_cents, status,
+                            notes, stale, work_state, first_seen, last_seen)
+                            VALUES (?, ?, 'underpayment', 'medium', 'appeal', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, 0, 'work_now',
+                                    '2025-06-01', '2025-06-01')""",
+                         (fid, signal, f"{code} allowed less than usual", lk, ck, pc, grp, code, dos, shortfall * 2, shortfall, notes))
+    w.store.conn.commit()
+    return fid
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["facility", "product", "np_by_837"])
+def test_an_item_these_rules_settle_leaves_by_a_route_the_self_check_knows_and_a_worked_one_stays(tmp_path, kind, case):
+    """An item an earlier release listed for a line these rules now settle (the facility's second procedure, a line paid its
+    own product's amount, a PA's or NP's line by its 837 paid the PA/NP rate) is no longer made: it leaves Work now by the
+    retired route, with the counter that holds it, never kept as one that vanished for no reason. With a person's note on
+    it, it stays listed, the note intact (a person's work is never dropped by a rule)."""
+    from remitwatch.x12_837 import DDL as DDL_837
+    from tests.test_day_ranking import no_clinician
+    from tests.test_plan_rates import DR, NR, many, pcn, types, visit
+    from tests.test_sizes_and_rates import DOC, NP
+    w = _pworld(tmp_path, kind)
+    if case == "facility":
+        pc, code, signal, grp, counter, today = _humana_11102_day(w, "24"), "11102", "MPPR_EXCESS", "Humana Medicare Advantage", \
+            "mppr_at_facility_rate", "2025-09-15"
+    elif case == "product":
+        types(w, (DOC, "127.80", DR, 1))
+        w.remit(many(100, 25, "17311", "1500.00", "660.00") + many(200, 2, "17311", "1500.00", "511.54", cfi="HM"), "20260420")
+        w.remit([visit(800, "17311", "1500.00", "511.54", cfi="HM")], "20260425")
+        pc, code, signal, grp, counter, today = pcn(800), "17311", "UNDERPAID_VS_OWN_RATE", "Anthem / BCBS", "paid_product_own_amount", "2026-06-15"
+    else:
+        types(w, (DOC, "127.80", DR, 1), (NP, "108.63", NR, 100))
+        w.remit([no_clinician(c) for c in many(300, 25, "99213", "156.66", "100.00")], "20260420", payer="UMWA TEST FUND", payer_id="52180")
+        w.remit([no_clinician(visit(800, "99213", "156.66", "85.00"))], "20260425", payer="UMWA TEST FUND", payer_id="52180")
+        w.store.conn.executescript(DDL_837)
+        w.store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, place_of_service, service_date, rendering_npi) "
+                             "VALUES ('k837-800', ?, '11', '2026-04-01', ?)", (pcn(800), NP))
+        w.store.conn.commit()
+        pc, code, signal, grp = pcn(800), "99213", "UNDERPAID_VS_OWN_RATE", "UMWA Health & Retirement Funds"
+        counter, today = "paid_np_rate_by_837", "2026-06-15"
+    w.run(today=today)
+    fid = _old_listed(w, pc, code, signal, grp, 1500)
+    det = w.run(today=today)
+    assert det.retired.get(fid) == counter, det.retired
+    row = w.store.conn.execute("SELECT stale, work_state FROM findings WHERE finding_id=?", (fid,)).fetchone()
+    assert row is None or row["stale"] or row["work_state"] not in ("work_now", "waiting"), dict(row)
+    assert (det.selfcheck or {}).get("kept", 0) == 0, det.selfcheck
+    w.store.conn.execute("DELETE FROM findings WHERE finding_id=?", (fid,))
+    w.store.conn.commit()
+    fid = _old_listed(w, pc, code, signal, grp, 1500, notes="Asked the payer to reprocess")
+    w.run(today=today)
+    row = w.store.conn.execute("SELECT stale, work_state, notes FROM findings WHERE finding_id=?", (fid,)).fetchone()
+    assert row is not None and row["notes"] == "Asked the payer to reprocess"
+    assert not row["stale"] and row["work_state"] in ("work_now", "waiting"), dict(row)
     w.store.close()
 
 

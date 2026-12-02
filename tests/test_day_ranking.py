@@ -104,6 +104,25 @@ def test_the_same_day_under_another_persons_name_still_leaves_the_mohs_short(tmp
     w.store.close()
 
 
+@pytest.mark.parametrize("member, one_person", [
+    ("M000008001", True),           # a person code of one digit after the member number
+    ("M0000080002", True),          # of two digits
+    ("M00000800123", False),        # three more characters: another number, not a person code
+    ("M00000801", False),           # another member number of the same length
+    ("Q55500800", False),           # another member number altogether
+])
+def test_the_same_whole_name_is_one_persons_day_only_under_a_related_member_number(tmp_path, kind, member, one_person):
+    """Two people can share a name: the same whole name joins the day only where the member numbers are one person's
+    (the same core, or one the other's with a person code of one or two digits after it). Under another member number the
+    14021 is someone else's, and the Mohs at half is the day's only procedure: $330 short."""
+    w = World(tmp_path, kind)
+    site = visit(801, "14021", "1200.00", "743.19", pat=800, dos="20260302", pos="24").replace("MI*M00000800~", f"MI*{member}~")
+    _anthem_day(w, site)
+    w.run(today="2026-06-15")
+    assert short_items(w) == ([] if one_person else [("UNDERPAID_VS_OWN_RATE", pcn(800), "17311", 66000, 33000)])
+    w.store.close()
+
+
 def _humana_second_rate_world(w: World) -> None:
     """Humana Medicare Advantage: 17311 $574.99 at the office, 14060 $662.44 there; five other patients' Mohs paid $287.50
     as second procedures beside a 14060 (so $287.50 is an amount the payer uses often: a routine-rate review groups a

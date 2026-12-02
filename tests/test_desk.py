@@ -36,7 +36,9 @@ def _client(tmp_path, monkeypatch):
 
     def visit(n, allowed, dos, plan):
         co = f"{1200 - float(allowed):.2f}"
-        return clm(pcn(n), "1", sv("17311", "1200.00", allowed, allowed, f"CAS*CO*45*{co}~", dos=dos), dos=dos, charge="1200.00", paid=allowed, plan=plan)
+        # each visit its own patient: one patient's claims of one day are one day of procedures, ranked together (K12)
+        return clm(pcn(n), "1", sv("17311", "1200.00", allowed, allowed, f"CAS*CO*45*{co}~", dos=dos), dos=dos, charge="1200.00", paid=allowed, plan=plan,
+                   who=f"SAMPLE*P{n:05d}****MI*M{n:08d}")
     for k, back in enumerate((190, 177, 30)):
         add_file(tmp_path, db, [visit(1000 + 100 * k + i, "700.00", paid(back + 10), "PPO") for i in range(25)]
                  + [visit(2000 + 100 * k + i, "400.00", paid(back + 10), "HMO SELECT") for i in range(6)], paid(back), payer="AETNA", payer_id="AETNA")

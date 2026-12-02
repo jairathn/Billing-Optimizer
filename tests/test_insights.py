@@ -195,7 +195,9 @@ def test_patterns_and_whole_claim_denials_count_the_same_on_the_home_screen_and_
 
     def visit(n, allowed, dos, plan):
         co = f"{1200 - float(allowed):.2f}"
-        return clm(pcn(n), "1", sv("17311", "1200.00", allowed, allowed, f"CAS*CO*45*{co}~", dos=dos), dos=dos, charge="1200.00", paid=allowed, plan=plan)
+        # each visit its own patient: one patient's claims of one day are one day of procedures, ranked together (K12)
+        return clm(pcn(n), "1", sv("17311", "1200.00", allowed, allowed, f"CAS*CO*45*{co}~", dos=dos), dos=dos, charge="1200.00", paid=allowed, plan=plan,
+                   who=f"SAMPLE*P{n:05d}****MI*M{n:08d}")
     # Aetna (180 days from the remittance) allows $700, but $400 on one plan: a routine second rate. Its claims' windows
     # closed ten days ago, close in three days, and close in five months. The usual visits sit beside each batch, so the
     # rate holds in whichever calendar year a batch falls.
