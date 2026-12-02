@@ -111,3 +111,27 @@ control); no COB exclusion (the CO-22 control). Each restored exactly.
 States on the release's run store (all Work now items, read-only), before the CO-22 exclusion: 6 items (the spec's
 six): 5 done ($991.65), 1 bill_patient ($53.72); 3 judged wrongly listed in gold, 3 not reviewed. With the exclusion the
 two UHC CO-22 items (gold W, $146.22) stay listed: 4 move.
+
+## P2. A credit made by joining patient money to a claim line whose charge was posted off the claim's link
+
+The rule: remitwatch/ema_ledger.py's Part A sums, beside the patient's money posted off the claim's link (link NULL,
+patient side), the charge those postings carry, and joins it to the one claim line of the patient's day and code as a
+new ema_lines column `pat_charge_joined` (when the join is to one line). The line's charges and balance are unchanged.
+remitwatch/states.py `credit_off_claim`, read first in the CREDIT_BALANCE branch: every credit line holds no charge, no
+insurer money and no write-down, its patient money is joined to it alone (pat_join 'one'), the postings off the link
+carry the charge and net to $0 (charge = patient paid + patient adjustments), and either no cash was paid or the payer's
+standing 835 answer put at least the patient's payment on the patient (PR, never PR-22): done, credit_settled_off_claim,
+with the postings off the link, the 835's PR answers as proof rows. `ema_ledger.KEEP_RULE` goes from "2" to "3" so every
+store (Vercel's through `behind()`) is summarized once more on release and the new column is filled.
+
+Deviation from the spec, with the evidence: the spec's root fix joins the charge into every line's charges and balance.
+On the private copy the wider shape (a zero-charge link, all patient money joined, the group netting to $0) is 37 links,
+and the spec itself says 30 of them must stay listed (patients who paid for a CO denial or a PR-22 hold may be owed a
+refund), two of them judged RIGHT in gold; the root fix would have erased all 37 credits at the source. The new column
+keeps every balance as it was and lets the rule pick the 7.
+
+Tests: the pattern on a leap-day service (fails on 762a7e1: listed as 'fix the posting'); controls (a CO-97 denial; PR-22
+only; a group netting to -$50.00; a second EMA claim of the same patient, day and codes: nothing joined); a store
+summarized under keep rule 2 is summarized again once and the column is filled. Break checks: the rule off; no PR check
+(the CO-97 and PR-22 controls fail); no net-to-zero check; the ledger not carrying the charge; keep rule left at 2. Each
+restored exactly.

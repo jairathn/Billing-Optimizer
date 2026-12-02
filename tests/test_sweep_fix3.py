@@ -793,6 +793,77 @@ def test_p5_a_later_payment_by_the_payer_brings_it_back_to_todays_rules(world, t
     assert not [r for r in p5_items(store, cid) if r["state_rule"] == "payer_share_was_patients"], brief(p5_items(store, cid))
 
 
+# ============== P2: a credit made by joining patient money to a claim line whose charge was posted without the claim's link
+SVC_P2 = D(2024, 2, 29)                 # a leap day
+
+
+def p2_world(store, lg, tmp_path, *, n, reason=("PR", "200"), paid=125.00, adj=98.65, unlinked_charge=223.65, twin=False):
+    """EMA claim n holds 99214 and G2211 with only the payer's $0 answer rows (no charge, no money on the claim's link).
+    The same patient's postings with no claim link carry the charges and the patient's side: 99214 charged $223.65, the
+    patient paid $125.00 and $98.65 was taken off their balance; G2211 charged $29.19, all taken off. On the 835 the payer
+    denied both lines with `reason` for the whole charge. twin: a second EMA claim of the same patient holds the same
+    date and codes (the patient's money cannot be tied to one claim)."""
+    cid, link, day = F.claim_id(n), F.link_no(n), SVC_P2.isoformat()
+    after = lambda d: SVC_P2 + dt.timedelta(days=d)      # noqa: E731
+    remit(store, trace=f"8871{n:02d}101", paid_on=after(20).isoformat(), payer="BLUE CROSS TEST", claims=[
+        {"pcn": cid, "icn": f"PCNP{n:03d}", "received": after(5).isoformat(), "lines": [
+            ln("99214", 223.65, 0, [(reason[0], reason[1], 223.65)], svc=day), ln("G2211", 29.19, 0, [(reason[0], reason[1], 29.19)], svc=day)]}])
+    rows = [pay(link, f"8871{n:02d}101", 0, "99214", svc=SVC_P2, posted=after(22)),
+            pay(link, f"8871{n:02d}101", 0, "G2211", svc=SVC_P2, posted=after(22)),
+            F.production_row(payer="Patient", link=None, cpt="99214", svc=SVC_P2, posted=after(1), charges=unlinked_charge),
+            F.production_row(payer="Patient", link=None, cpt="99214", svc=SVC_P2, posted=after(30), pat_paid=paid),
+            F.production_row(payer="Patient", link=None, cpt="99214", svc=SVC_P2, posted=after(31), pat_adj=adj),
+            F.production_row(payer="Patient", link=None, cpt="G2211", svc=SVC_P2, posted=after(1), charges=29.19),
+            F.production_row(payer="Patient", link=None, cpt="G2211", svc=SVC_P2, posted=after(31), pat_adj=29.19)]
+    if twin:
+        rows += [pay(F.link_no(n + 50), f"8871{n:02d}101", 0, code, svc=SVC_P2, posted=after(22)) for code in ("99214", "G2211")]
+    rows.append(later(SVC_P2, after(60)))
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=SVC_P2, current=0, aging=after(50), cpt="99214")])
+    return link
+
+
+TODAY_P2 = "2024-06-03"
+
+
+def p2_credit(store, link):
+    return [r for r in items(store, "CREDIT_BALANCE") if json.loads(r["evidence"]).get("ema_link") == link]
+
+
+def test_p2_a_credit_made_only_by_a_charge_posted_off_the_claim_is_no_credit(world, tmp_path):
+    """The pattern (7 items, $1,664.33 of credits listed as refunds): EMA holds the service's charge and the patient's
+    payments on postings without the claim's link, so the claim's line shows no charge and the patient's $223.65 as a
+    credit. The charge less the patient's payments and adjustments is $0, and the payer's 835 put the service on the
+    patient (PR-200): there is no credit. Done, with the postings that reconcile it as proof (a leap-day service)."""
+    store, lg = world
+    link = p2_world(store, lg, tmp_path, n=71)
+    run(store, TODAY_P2)
+    got = p2_credit(store, link)
+    assert all(r["work_state"] != "work_now" for r in got), brief(got)
+    if got:
+        r = got[0]
+        assert (r["work_state"], r["state_rule"]) == ("done", "credit_settled_off_claim"), (r["state_rule"], r["state_basis"])
+        assert "$223.65" in r["state_basis"] and "$125.00" in r["state_basis"] and "$98.65" in r["state_basis"], r["state_basis"]
+        st = state_now(store, r, TODAY_P2)
+        said = " ".join(e.get("text", "") for e in st["evidence"])
+        assert "PR-200" in said and "$29.19" in said, st["evidence"]
+
+
+@pytest.mark.parametrize("variant", ["co_denial", "pr22", "nets_negative", "twin"])
+def test_p2_controls_a_patient_who_may_be_owed_a_refund_stays_listed(world, tmp_path, variant):
+    """Controls: the payer denied the line CO-97 (the patient paid for the practice's denial); PR-22 only (held for another
+    payer); the patient paid $150.00 on a $100.00 charge (the group nets to -$50.00: a real credit); a second EMA claim
+    holds the same date and codes (the patient's money cannot be tied to one claim: nothing is joined, untouched). None
+    is closed by this rule."""
+    store, lg = world
+    kw = {"co_denial": {"reason": ("CO", "97")}, "pr22": {"reason": ("PR", "22")},
+          "nets_negative": {"unlinked_charge": 100.00, "paid": 150.00, "adj": 0.0}, "twin": {"twin": True}}[variant]
+    link = p2_world(store, lg, tmp_path, n=72, **kw)
+    run(store, TODAY_P2)
+    assert not [r for r in p2_credit(store, link) if r["state_rule"] == "credit_settled_off_claim"], brief(p2_credit(store, link))
+    if variant in ("co_denial", "pr22", "nets_negative"):
+        assert [r["work_state"] for r in p2_credit(store, link)] == ["work_now"], brief(p2_credit(store, link))
+
+
 def test_p5_control_a_coordination_of_benefits_denial_stays_a_task_to_find_the_first_payer(world, tmp_path):
     """Control (C13 of the money review, tests/test_story.py): the same reversed deductible answer, but the denial says
     another plan pays first (CO-22): finding that plan is a task of its own, whatever EMA shows. Not closed by this rule."""
@@ -800,3 +871,19 @@ def test_p5_control_a_coordination_of_benefits_denial_stays_a_task_to_find_the_f
     cid = p5_world(store, lg, tmp_path, n=65, reason="22")
     run(store, TODAY_P5)
     assert not [r for r in p5_items(store, cid) if r["state_rule"] in ("payer_share_was_patients", "bill_patient")], brief(p5_items(store, cid))
+
+
+def test_p2_a_store_summarized_before_the_charge_off_the_link_was_kept_is_summarized_again_once(world, tmp_path):
+    """On release: a store whose lines were summarized by the previous build (no pat_charge_joined, keep rule 2) and whose
+    ledger has not changed is summarized again at the next refresh, so the rule reads the charge at once; then not again."""
+    from remitwatch import ema_ledger as el_
+    store, lg = world
+    link = p2_world(store, lg, tmp_path, n=73)
+    store.conn.execute("UPDATE ema_lines SET pat_charge_joined = NULL")
+    store.conn.execute("UPDATE meta SET value = '2' WHERE key = 'ema:keep_rule'")
+    store.conn.commit()
+    out = el_.refresh(store, lg, parts="auto", log=Log())
+    assert out["part_a"], out
+    got = dict(store.conn.execute("SELECT cpt, pat_charge_joined FROM ema_lines WHERE link = ?", (link,)).fetchall())
+    assert got == {"99214": 22365, "G2211": 2919}, got
+    assert not el_.refresh(store, lg, parts="auto", log=Log())["part_a"]

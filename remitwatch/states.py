@@ -962,7 +962,7 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
                              "noncontractual", "pat_paid_joined", "pat_adj_joined", "pat_join", "pat_after_denial", "balance",
                              "status", "status_class", "action", "action_on", "as_of", "facility", "twin_link", "units", "allowed",
                              "first_charge_posted", "first_posted", "last_posted", "first_ins_posting", "payer_group", "payer_kind",
-                             "primary_payer", "secondary_payer", "denial_first_posted", "flags") if c in ecols]
+                             "primary_payer", "secondary_payer", "denial_first_posted", "flags", "pat_charge_joined") if c in ecols]
     lines: dict[tuple, dict] = {}
     exact = [k for k in all_keys if k[1] is not None and k[2] is not None]
     loose = sorted({k[0] for k in all_keys if k[1] is None or k[2] is None})
@@ -3037,6 +3037,47 @@ def takeback_rows(fx: dict, tb: dict, credit: int) -> list[dict]:
     return out
 
 
+def credit_off_claim(fx: dict) -> dict | None:
+    """A credit only the patient's money makes on an EMA claim whose lines hold no charge, where EMA posted the service's
+    charge off the claim's link, beside that money (sweep fix 3, P2): every credit line holds no charge, no insurer money
+    and no write-down, its patient money comes from the one claim line of the patient's day and code (pat_join 'one'), and
+    those postings off the link carry the charge and net to $0 (charge = patient paid + patient adjustments); and either no
+    cash was paid (adjustments only) or the payer's standing 835 answer put at least the patient's payment on the patient
+    (PR, never PR-22, which holds it for another payer). Then there is no credit. A patient who paid for a service the payer
+    put on the practice, or held for another payer, may be owed a refund: never here. {'text', 'rows'}, else None."""
+    f = fx["item"]
+    lines = fx["ema"]["lines"]
+    if f.get("signal") != "CREDIT_BALANCE" or not lines or (f.get("charge_cents") or 0) != 0:
+        return None
+    standing = [x for x in standing_rows(fx["r835"]["rows"]) if x.get("line_key")]
+    rows, parts = [], []
+    for ln in sorted(lines, key=lambda ln: -(ln.get("pat_charge_joined") or 0)):
+        ch = int(ln.get("pat_charge_joined") or 0)
+        pp, pa = int(ln.get("pat_paid_joined") or 0), int(ln.get("pat_adj_joined") or 0)
+        if ln.get("pat_join") != "one" or ch <= 0 or (ln.get("charges") or 0) != 0 or (ln.get("ins_paid") or 0) != 0 \
+                or (ln.get("contractual") or 0) != 0 or (ln.get("noncontractual") or 0) != 0 or ch - pp - pa != 0:
+            return None
+        if pp > 0:
+            prs = [(x, sum(a for g, c, a in x["adj"] if g == "PR" and c != "22" and a > 0)) for x in standing
+                   if (x["svc"] or "")[:10] == ln["svc"] and ln["cpt"] in (x["code"], x["ocode"])]
+            best = max(prs, key=lambda t: (t[1], t[0]["date"] or ""), default=None)
+            if best is None or best[1] + 1 < pp:
+                return None
+            x = best[0]
+            codes = ", ".join(sorted({f"PR-{c}" for g, c, a in x["adj"] if g == "PR" and c != "22" and a > 0}))
+            rows.append({"source": "835", "kind": "answer", "date": x["date"],
+                         "text": f"{row_group(x)[0]} put {usd(best[1])} of {ln['cpt']} on the patient ({codes}) on {day(x['date'])}"})
+        parts.append((ln, ch, pp, pa))
+        rows.append({"source": "production", "kind": "off_claim", "date": ln.get("as_of"),
+                     "text": f"{ln['cpt']} of {day(ln['svc'])}: EMA's postings without the claim's link carry the charge {usd(ch)}, "
+                             f"the patient's payments of {usd(pp)} and adjustments of {usd(pa)}, and nothing is left"})
+    ln, ch, pp, pa = parts[0]
+    more = f" (and {len(parts) - 1} more line{'s' if len(parts) > 2 else ''} alike)" if len(parts) > 1 else ""
+    text = (f"EMA holds this service's charge and the patient's payments on postings without the claim's link: charge {usd(ch)} = "
+            f"patient paid {usd(pp)} + patient adjustments {usd(pa)}, nothing left{more}. There is no credit")
+    return {"text": text, "rows": rows}
+
+
 def _credit_left(fx: dict, credit: int) -> tuple[int, dict]:
     """The part of a credit EMA shows that is money owed back, and the takebacks EMA never posted: a credit the unposted
     takebacks cover (within $1) is no refund at all, only a posting to fix."""
@@ -4230,6 +4271,11 @@ def _decide(fx: dict, today: str) -> dict:
     if sig == "CREDIT_BALANCE":
         e = _ev(f)
         res["appeal_block"] = "credit"
+        off = credit_off_claim(fx)
+        if off:
+            # sweep fix 3 (P2): the charge EMA posted off the claim's link cancels the patient's money: no credit at all
+            res["appeal_block"], res["credit_cents"] = "paid", 0
+            return put("done", "credit_settled_off_claim", off["text"], off["rows"])
         whole = int(e.get("credit_cents") or f.get("shortfall_cents") or 0)
         left, tb = _credit_left(fx, whole)
         if tb["cents"] and not left:
