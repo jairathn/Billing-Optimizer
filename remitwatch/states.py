@@ -1410,6 +1410,12 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
     ctx["ema_names"] = _ema_names(conn)
     # each payer group's answer time after a send, from the 837s (detect.ANSWER_DAYS_META): how long a bill sent again waits
     ctx["answer_837"] = _meta(conn, "detect:answer_days_837", {}) or {}
+    # the days the 837 feed on file runs from and to: only a feed that covers a stretch of time shows that no claim went
+    # in it (correction_lost)
+    ctx["span_837"] = (None, None)
+    if _table(conn, "claims_837"):
+        lo, hi = conn.execute("SELECT MIN(bht_created), MAX(bht_created) FROM claims_837 WHERE bht_created IS NOT NULL").fetchone()
+        ctx["span_837"] = (str(lo)[:10] if lo else None, str(hi)[:10] if hi else None)
     # guard A (remitwatch.settled): the owner's switches, and the days EMA posted a reason in bulk (no person's decision)
     from . import settled
     ctx["switches"] = settled.switches(conn)
@@ -3261,6 +3267,87 @@ def _pending_action(fx: dict) -> str | None:
     return next((a for a in acts if action_kind(a) in PENDING_ACTIONS), None)
 
 
+def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis: str | None, today: str) -> dict | None:
+    """P1 (the sweep of 2 Dec 2026): the item's only work is EMA's claim action for a corrected claim, already on the first
+    report that showed it (its own date unknown), and every window has closed. The 837s say whether a corrected claim
+    reached the payer after its answer: none went (no send of the bill to the payer's company after that answer), or the
+    payer answered the newest one. Either way the action is no claim still at the payer, and the money was lost to the
+    deadline. Only while the 837 feed on file runs from before the answer to the last window (a claim sent on paper or
+    through a portal leaves no 837, and a feed that ends early cannot show that none went), and only with no answer from
+    the payer, no new send and no person's To do since the report that first showed the action: worked once is never done.
+    An appeal, records or a reprocessing request filed in time waits for its answer: never decided here.
+    Returns {'basis', 'rows', 'work'} or None."""
+    f = fx["item"]
+    answer = str(f.get("payment_date") or "")[:10]
+    if not answer or not lastw or today <= lastw or not work:
+        return None
+    if not all(e.get("source") in ("production", "ar") and e.get("dated_by") == "first_report" and e["kind"] in ("corrected", "resubmitted")
+               for e in work):
+        return None
+    if action_kind(_pending_action(fx)) != "corrected":
+        return None
+    lo, hi = fx["ctx"].get("span_837") or (None, None)
+    if not lo or not hi or lo > answer or hi < lastw:
+        return None
+    anchor = max(str(e.get("date") or "")[:10] for e in work) or answer
+    if _payer_answers_after(fx, anchor):
+        return None             # the payer answered since the report that first showed the action: that answer is worked
+    if any(e["kind"] == "manual" and e.get("to") == "open" and _pday(e.get("at")) >= anchor for e in fx["rw"]["events"]):
+        return None             # a person set it To do since: their decision
+    from .detect import payer_company
+    mine = payer_company(f.get("payer_group"))
+    sends = fx.get("s837") or []
+    answered = {s["payer_id"] for s in sends if s["claim_id"] == f.get("patient_control_number") and s["date"] <= answer and s.get("payer_id")}
+    # every send of the bill to the payer, whatever services it carried (a corrected claim may bill the service under
+    # another code): a void is no claim
+    ours = sorted((s for s in sends if s.get("freq") != "8" and ((s.get("payer_id") in answered)
+                                                                  or (bool(mine) and _837_payer(s)[1] == mine))), key=lambda s: s["date"])
+    grp = f.get("payer_group") or "the payer"
+    later = [s for s in ours if s["date"] > answer]
+    rows: list[dict] = []
+    if later:
+        newest = later[-1]
+        got = _payer_answers_after(fx, newest["date"])
+        if not got:
+            # the corrected claim may bill the service under another code: the payer's answer of the bill's other lines
+            # of the same date after it answers that claim
+            from .settled import same_company
+            got = [{"date": x["date"], "source": "835", "paid": x.get("paid") or 0, "status": x.get("status"),
+                    "codes": [f"{g}-{c}" for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE]}
+                   for x in sorted(fx["r835"].get("day_rows") or [], key=lambda x: (x.get("date") or "", x.get("line_key") or ""))
+                   if (x.get("date") or "") > newest["date"] and same_company(row_group(x)[0], f.get("payer_group"))]
+        if not got:
+            return None         # a corrected claim the payer has not answered may still be at the payer
+        a = got[0]
+        how = f"the payer answered the newest one, sent on {day(newest['date'])}, on {day(a['date'])}"
+        what = (f"paid {usd(a['paid'])}" if (a.get("paid") or 0) > 0 else
+                "reversed its answer" if a.get("status") == "22" else "answered " + (", ".join(a.get("codes") or []) or "with $0"))
+        sent = f"837 claim files of this bill to {grp}: sent on " + ", ".join(day(s["date"]) for s in ours[-6:])
+        rows.append({"source": "837", "kind": "sends", "date": newest["date"], "text": sent})
+        rows.append({"source": a["source"], "kind": "answer", "date": a["date"], "text": f"answer of {day(a['date'])}: {what}"})
+        lead = f"The payer answered the corrected claim: EMA's claim action says one was sent, and {how}"
+    else:
+        sent = (f"837 claim files of this bill to {grp}: sent on " + ", ".join(day(s["date"]) for s in ours[-6:]) + "; none after the "
+                f"answer of {day(answer)}" if ours else f"837 claim files of this bill to {grp}: none after the answer of {day(answer)}")
+        rows.append({"source": "837", "kind": "sends", "date": (ours[-1]["date"] if ours else None),
+                     "text": sent + f" (the 837s on file run from {day(lo)} to {day(hi)})"})
+        lead = (f"No corrected claim reached the payer: EMA's claim action says one was sent, but no 837 of the bill went to "
+                f"{grp} after its answer of {day(answer)}")
+    own = [x for x in own_rows(fx) if str(x.get("date") or "")[:10] == answer and x["status"] != "22"]
+    if own:
+        said = sorted({f"{g}-{c}" for x in own for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE})
+        rmk = sorted({str(c) for x in own for c in x.get("rmk") or [] if c})
+        paid = sum(int(x.get("paid") or 0) for x in own)
+        rows.insert(0, {"source": "835", "kind": "answer", "date": answer,
+                        "text": f"answer of {day(answer)}: " + (", ".join(said) or "no reason given") + (f" {' '.join(rmk)}" if rmk else "")
+                                + (f", {usd(paid)} paid" if paid > 0 else ", $0 paid")})
+    rows += sorted(work, key=lambda e: str(e.get("date") or ""))
+    rows.append({"source": "remitwatch", "kind": "window", "date": lastw,
+                 "text": f"the last window closed on {day(lastw)}" + (f" ({_short_label(lastw_basis)})" if lastw_basis else "")})
+    return {"basis": f"{lead}, and every window closed on {day(lastw)}: lost to the deadline", "rows": rows,
+            "work": max(work, key=lambda e: str(e.get("date") or ""))}
+
+
 # words a period follows without ending the sentence ("ch. 12 sec. 40.2", "e.g. a modifier")
 _ABBREV = frozenset({"ch", "sec", "secs", "no", "nos", "vs", "e.g", "i.e", "approx", "p", "pp", "para", "art", "fig", "inc", "co", "corp",
                      "st", "dr", "mr", "mrs", "ms", "jr", "sr", "cf", "al", "dept", "vol", "rev", "ref", "u.s"})
@@ -4187,6 +4274,16 @@ def _decide(fx: dict, today: str) -> dict:
             pending = _pending_action(fx)
             if not pending:
                 return expired(f"{last['text']}; nothing shows that work was done in time or is still pending", [last])
+            # P1 (the sweep): a corrected claim the action names that the 837s show never reached the payer after its
+            # answer, or that the payer answered, is no work at the payer: lost, with the 837s as proof (a follow-up date a
+            # person set in EMA that is still ahead keeps it, as any person's work does)
+            lost = (correction_lost(fx, known, lastw, (lastw_ or {}).get("basis") or dbasis, today)
+                    if not (ema_follow and ema_follow >= today) else None)
+            if lost:
+                res["appeal_block"] = None
+                res["closed_on"], res["closed_basis"] = lastw, (lastw_ or {}).get("basis") or dbasis
+                res["work"] = lost["work"]
+                return put("expired", "work_unanswered_expired", lost["basis"], lost["rows"])
             # EMA's claim action still shows the work at the payer, and no answer to it is on file: follow it up, never
             # expire it while it may be pending
             text = f"{last['text']}; EMA's claim action still shows '{pending}' and every window has closed (the last on {day(lastw)})"
