@@ -674,3 +674,129 @@ def test_d_control_after_medicares_medical_necessity_denial_the_supplements_own_
     got = [r for r in items(store) if r["patient_control_number"] == F.claim_id(55, sub=2) and r["payer_group"] == "Medicare (other)"]
     assert len(got) == 1, brief(items(store))
     assert (got[0]["work_state"], got[0]["state_rule"]) == ("work_now", "work_answered"), (got[0]["state_rule"], got[0]["state_basis"])
+
+
+# ========================== P5: a denial sized at the payer's rate when its own reversed answer put the service on the deductible
+SVC_P5 = D(2026, 3, 16)
+
+
+def p5_world(store, lg, tmp_path, *, n, first_paid=0.0, reversed_=True, other_number=False, ema_open=False, paid_later=False,
+             noncovered=False, reason="129"):
+    """Claim n (88305, $190.00 charged), its payer claim number PCNY..: the payer's first answer allowed $98.00 and put all
+    of it on the deductible (PR-1 $98.00, CO-45 $92.00, paid $0); first_paid: it paid that much instead (PR-1 the rest);
+    noncovered: $50.00 of it went on the patient as not covered (PR-96), $48.00 on the deductible.
+    reversed_: later the payer reversed that answer (status 22) and denied the claim (status 4, CO-129 MA67); else it
+    denied the claim the same way with the first answer standing. other_number: the reversal and the denial carry another
+    payer claim number. EMA posted the denial's remittance: its $0 answer and the CO-129 $190.00 as an adjustment under its
+    check, balance $0; ema_open: EMA posted the $0 answer and nothing else, $190.00 open. paid_later: the payer then paid
+    the service $60.00 on a new answer. reason: the denial's reason (CO-129; CO-22, another plan pays first)."""
+    cid, link, day = F.claim_id(n), F.link_no(n), SVC_P5.isoformat()
+    icn = f"PCNY{n:03d}"
+    after = lambda d: (SVC_P5 + dt.timedelta(days=d)).isoformat()      # noqa: E731
+    pr = 98.00 - first_paid
+    # the payer's usual rate for 88305 on other patients' claims ($150.00): what the release sized the denial at
+    remit(store, trace=f"8861{n:02d}100", paid_on=after(10), payer="BLUE CROSS TEST", claims=[
+        {"pcn": F.claim_id(n * 100 + i), "lines": [ln("88305", 190, 150, [("CO", "45", 40)], svc=after(-5), allowed=150)]} for i in range(25)])
+    first = ([("PR", "1", 48), ("PR", "96", 50), ("CO", "45", 92)] if noncovered else
+             [("PR", "1", pr), ("CO", "45", 92)] if pr else [("CO", "45", 92)])
+    remit(store, trace=f"8861{n:02d}101", paid_on=after(20), payer="BLUE CROSS TEST", claims=[
+        {"pcn": cid, "icn": icn, "received": after(4), "lines": [ln("88305", 190, first_paid, first, svc=day, allowed=98)]}])
+    num = f"PCNZ{n:03d}" if other_number else icn
+    claims = [{"pcn": cid, "status": "4", "icn": num, "received": after(50), "claim_adj": [("CO", reason, 190)],
+               "crmk": ["MA67"] if reason == "129" else [],
+               "lines": [ln("88305", 190, 0, [("CO", reason, 190)], svc=day, rmk=["MA67"] if reason == "129" else [])]}]
+    if reversed_:
+        claims.insert(0, {"pcn": cid, "status": "22", "icn": num, "received": after(4), "lines": [
+            ln("88305", -190, -first_paid, [(g, c, -a) for g, c, a in first], svc=day, allowed=-98)]})
+    remit(store, trace=f"8861{n:02d}102", paid_on=after(60), payer="BLUE CROSS TEST", claims=claims)
+    if paid_later:
+        remit(store, trace=f"8861{n:02d}103", paid_on=after(90), payer="BLUE CROSS TEST", claims=[
+            {"pcn": F.claim_id(n, sub=2), "icn": f"PCNW{n:03d}", "received": after(70), "lines": [
+                ln("88305", 190, 60, [("PR", "1", 38), ("CO", "45", 92)], svc=day, allowed=98)]}])
+    rows = [charge(link, "88305", 190, svc=SVC_P5, posted=SVC_P5 + dt.timedelta(days=2), payer=P["bcbs"]),
+            pay(link, f"8861{n:02d}102", 0, "88305", svc=SVC_P5, posted=SVC_P5 + dt.timedelta(days=62))]
+    if not ema_open:
+        rows.append(F.production_row(link=link, cpt="88305", svc=SVC_P5, posted=SVC_P5 + dt.timedelta(days=62), payer=P["bcbs"],
+                                     reason=f"CO-{reason}", noncontractual=190, check=f"8861{n:02d}102"))
+    rows.append(later(SVC_P5, SVC_P5 + dt.timedelta(days=100)))
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=SVC_P5, current=190 if ema_open else 0,
+                                              aging=SVC_P5 + dt.timedelta(days=90), cpt="88305")])
+    return cid
+
+
+TODAY_P5 = "2026-07-01"
+
+
+def p5_items(store, cid):
+    return [r for r in items(store) if r["patient_control_number"] in (cid, F.claim_id(int(cid[5:9]), sub=2))
+            and r["category"] in ("denial", "bundling")]
+
+
+def p5_item(store, cid):
+    got = p5_items(store, cid)
+    assert len(got) == 1, brief(items(store))
+    return got[0]
+
+
+def test_p5_a_denial_whose_payers_own_reversed_answer_put_all_of_it_on_the_deductible_is_the_patients(world, tmp_path):
+    """The pattern (6 items, $1,045.37 listed): the payer's first answer allowed $98.00 and put all of it on the
+    deductible; it reversed that answer when the claim came again and denied it (CO-129 MA67). The denial was sized at the
+    payer's usual rate ($150.00), but the payer owes nothing for the service: the $98.00 is the patient's. EMA shows
+    nothing open (the remittance's posting took it off): done, with the reversed answer, the reversal and EMA's postings
+    as proof."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=61)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert (r["work_state"], r["state_rule"]) == ("done", "payer_share_was_patients"), (r["state_rule"], r["state_basis"])
+    assert "$98.00" in r["state_basis"] and "deductible" in r["state_basis"], r["state_basis"]
+    st = state_now(store, r, TODAY_P5)
+    kinds = [e.get("kind") for e in st["evidence"]]
+    assert "answer" in kinds and "reversal" in kinds and "ema" in kinds, st["evidence"]
+    assert any("PR-1" in e["text"] and "$98.00" in e["text"] for e in st["evidence"] if e["kind"] == "answer"), st["evidence"]
+
+
+def test_p5_with_the_patients_share_still_open_in_ema_the_work_is_billing_the_patient_never_the_payer(world, tmp_path):
+    """EMA still shows the line open: the work is billing the patient the $98.00 the payer put on the deductible, sized at
+    that share (never the payer's $150.00), kept out of every appeal."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=62, ema_open=True)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert (r["work_state"], r["state_rule"], r["appeal_block"]) == ("work_now", "bill_patient", "patient_share"), (r["state_rule"], r["state_basis"])
+    assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
+
+
+@pytest.mark.parametrize("variant", ["first_paid", "noncovered", "standing", "other_number"])
+def test_p5_controls_payer_money_a_standing_answer_or_another_claim_number_keep_todays_rules(world, tmp_path, variant):
+    """Controls: the first answer paid $50.00 (the payer's money is not $0: the item keeps it); it put $50.00 of the
+    allowed on the patient as not covered (PR-96), not all on the deductible; no reversal, the first answer standing (the
+    existing rule settles it: applied_to_patient_share); the reversal and the denial under another payer claim number (no
+    tie to the first answer: today's 'open')."""
+    store, lg = world
+    kw = {"first_paid": {"first_paid": 50}, "noncovered": {"noncovered": True}, "standing": {"reversed_": False},
+          "other_number": {"other_number": True}}[variant]
+    cid = p5_world(store, lg, tmp_path, n=63, **kw)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    want = {"first_paid": ("work_now", "open"), "noncovered": ("work_now", "open"), "standing": ("done", "applied_to_patient_share"),
+            "other_number": ("work_now", "open")}[variant]
+    assert (r["work_state"], r["state_rule"]) == want, (r["state_rule"], r["state_basis"])
+
+
+def test_p5_a_later_payment_by_the_payer_brings_it_back_to_todays_rules(world, tmp_path):
+    """What brings it back: the payer then paid the service ($60.00 on a new answer). The rule no longer applies: no item
+    says the payer's share was the patient's."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=64, paid_later=True)
+    run(store, TODAY_P5)
+    assert not [r for r in p5_items(store, cid) if r["state_rule"] == "payer_share_was_patients"], brief(p5_items(store, cid))
+
+
+def test_p5_control_a_coordination_of_benefits_denial_stays_a_task_to_find_the_first_payer(world, tmp_path):
+    """Control (C13 of the money review, tests/test_story.py): the same reversed deductible answer, but the denial says
+    another plan pays first (CO-22): finding that plan is a task of its own, whatever EMA shows. Not closed by this rule."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=65, reason="22")
+    run(store, TODAY_P5)
+    assert not [r for r in p5_items(store, cid) if r["state_rule"] in ("payer_share_was_patients", "bill_patient")], brief(p5_items(store, cid))

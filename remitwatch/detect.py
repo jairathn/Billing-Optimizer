@@ -13658,6 +13658,13 @@ class Detector:
                 getattr(self, "state_refs", {})[r["finding_id"]] = [{"source": "hindsight", "kind": t.get("kind"), "day": t.get("date"),
                                                                     "answer": t.get("answer")}]
             self._payer_work_size(r, st, states)
+            share = st.get("patient_share_cents")
+            if st.get("rule") == "bill_patient" and st.get("work_state") in ("work_now", "waiting") and share is not None \
+                    and r.get("shortfall_cents") != int(share):
+                # a denial the payer's own reversed answer put on the patient's deductible (sweep fix 3, P5): worth the share
+                # to bill the patient, never the payer's rate
+                r["shortfall_cents"] = r["expected_cents"] = int(share)
+                self.ema_counts["patient_share_sized"] += 1
             part = st.get("paid_first_partial") or {}
             if st.get("work_state") in ("work_now", "waiting") and int(part.get("owed") or 0) > 0 \
                     and r.get("shortfall_cents") != int(part["owed"]):

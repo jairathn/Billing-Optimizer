@@ -84,3 +84,30 @@ pattern; ignoring Medicare's standing payment fails that control; any denial ins
 
 States on the release's run store (all Work now items, read-only): the 2 DENIED_TIMELY_FILING items move from
 work_answered to expired ($856.73), both judged wrongly listed (W) in the gold review. No other Work now item changes.
+
+## P5. A denial sized at the payer's rate when its own reversed answer put the service on the deductible
+
+The rule (remitwatch/states.py `reversed_share` and `_reversed_share_state`, read in `_decide` just before guard A's
+chain): for every service of a denial, the payer's own earlier answer of the same claim (the same claim id and payer
+claim number), on or before this answer, since reversed, allowed the service and put all of it on the patient's
+deductible, coinsurance or copay, paying $0; no later standing answer of that payer pays the service; no payment came
+beside the reversal. The payer owes nothing for the service. EMA shows nothing open on its lines: done,
+payer_share_was_patients (proof rows: the reversed answers with their PR amounts, the reversals, EMA's line). Else
+work_now, bill_patient, appeal_block 'patient_share', and detect's `_set_states` sizes the item at the share left
+(`patient_share_cents`), never the payer's rate.
+
+Deviation from the spec, with the evidence: a coordination-of-benefits denial (CO-22) is left out. The money review's C13
+(tests/test_story.py, test_a_coordination_of_benefits_denial_is_a_task_to_find_the_first_payer) is this very shape and
+says finding the plan that pays first is a task of its own, whatever EMA shows (settled_in_ema holds the same). It
+failed under the spec's rule. So the two UnitedHealthcare CO-22 items of the six stay listed, though the gold review
+marks them wrongly listed: a question for the owner (should a reversed deductible answer settle a COB denial?).
+
+Tests: the pattern (fails on 762a7e1: open), the share still open in EMA (bill_patient at $98.00, never $150.00),
+controls (the first answer paid $50.00; part of it not covered, PR-96; no reversal: applied_to_patient_share; another
+claim number; a CO-22 denial), what brings it back (a later payment). Break checks: the rule unwired; the sizing hook off;
+no reversal required (the standing control fails); no claim-number match; not all on the patient's share (the PR-96
+control); no COB exclusion (the CO-22 control). Each restored exactly.
+
+States on the release's run store (all Work now items, read-only), before the CO-22 exclusion: 6 items (the spec's
+six): 5 done ($991.65), 1 bill_patient ($53.72); 3 judged wrongly listed in gold, 3 not reviewed. With the exclusion the
+two UHC CO-22 items (gold W, $146.22) stay listed: 4 move.

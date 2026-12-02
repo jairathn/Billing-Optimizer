@@ -3403,6 +3403,92 @@ def settled_in_ema(fx: dict) -> dict | None:
     return None
 
 
+def reversed_share(fx: dict) -> dict | None:
+    """A denial whose every service the payer's own earlier answer of the same claim (the same claim id and payer claim
+    number), on or before this answer and since reversed, allowed and put wholly on the patient's deductible, coinsurance
+    or copay, paying nothing; no later standing answer of that payer pays the service, and no payment came beside the
+    reversal (sweep fix 3, P5). The payer's money for the service is then $0: the allowed amount is the patient's. Never a
+    coordination-of-benefits denial (CO-22): finding the plan that pays first is a task of its own whatever the payer's
+    earlier answer or EMA shows (C13, as settled_in_ema). {'share': the patient's cents, 'rows': the reversed answers and
+    their reversals}, else None."""
+    f = fx["item"]
+    if f.get("category") not in ("denial", "bundling") or f.get("signal") in OWN_RULES or (f.get("paid_cents") or 0) > 0 \
+            or str(f.get("carc") or "") in COB_CARCS:
+        return None
+    own = own_rows(fx)
+    keys = set(_service_keys(f))
+    if not own or not keys:
+        return None
+    pcn, pccn = own[0].get("pcn"), str(own[0].get("pccn") or "").strip()
+    if not pcn or not pccn:
+        return None
+    from .settled import same_company
+    grp, mine = f.get("payer_group"), str(f.get("payment_date") or "")[:10]
+    rows = fx["r835"]["rows"]
+    ours = lambda x: same_company(row_group(x)[0], grp)      # noqa: E731
+    hits = []
+    for svc, code in sorted(keys):
+        ok = []
+        for x in rows:
+            if not x.get("line_key") or x["status"] not in ("1", "19", "2") or not x.get("reversed_by") or (x["paid"] or 0) != 0:
+                continue
+            if x["pcn"] != pcn or str(x.get("pccn") or "").strip() != pccn or (x["svc"] or "")[:10] != svc or code not in (x["code"], x["ocode"]):
+                continue
+            if (x["date"] or "") > mine or not ours(x):
+                continue
+            alw = x.get("allowed") or 0
+            share = sum(a for g, c, a in x["adj"] if g == "PR" and c in PATIENT_SHARE)
+            if alw > 0 and abs(share - alw) <= 100 and not any(a and g == "PR" and c not in PATIENT_SHARE for g, c, a in x["adj"]):
+                ok.append((x, share))
+        if not ok:
+            return None
+        hits.append(max(ok, key=lambda t: (t[0]["date"] or "", t[0].get("line_key") or "")))
+    if any((x["paid"] or 0) > 0 and ours(x) and ((x["svc"] or "")[:10], x["code"]) in keys for x in standing_rows(rows) if x.get("line_key")):
+        return None                 # the payer pays the service on an answer that stands: its own money, not the patient's
+    revs = [x for x in rows if x["status"] == "22" and (x.get("line_key") or x.get("claim_key")) in {h[0]["reversed_by"] for h in hits}]
+    tks = {x.get("tk") for x in revs}
+    if any(x["status"] != "22" and (x["paid"] or 0) > 0 and x.get("tk") in tks and ours(x) for x in rows):
+        return None                 # the reversal came with a payment on its own remittance: a reprocessing that paid
+    out = []
+    for x, share in hits:
+        out.append({"source": "835", "kind": "answer", "date": x["date"],
+                    "text": f"{row_group(x)[0]} answered {x['code']} on {day(x['date'])}" + (f" (check ending {x['check_tail']})" if x.get("check_tail") else "")
+                            + f": allowed {usd(x.get('allowed'))}, all of it on the patient ("
+                            + ", ".join(f"PR-{c} {usd(a)}" for g, c, a in x["adj"] if g == "PR" and a) + "), paid $0"})
+    for r in revs:
+        out.append({"source": "835", "kind": "reversal", "date": r["date"],
+                    "text": f"{row_group(r)[0]} reversed that answer on {day(r['date'])}" + (f" (check ending {r['check_tail']})" if r.get("check_tail") else "")})
+    return {"share": sum(s for _x, s in hits), "allowed": sum(x.get("allowed") or 0 for x, _s in hits),
+            "words": _pr_words([a for x, _s in hits for a in x["adj"]]), "rows": out}
+
+
+def _reversed_share_state(fx: dict, res: dict, put) -> dict | None:
+    """P5's state (reversed_share): EMA shows nothing open on the service's lines (the patient paid, or the share was taken
+    off): done, payer_share_was_patients; else the work is billing the patient that share, never asking the payer (bill_patient,
+    sized at the share, kept out of every appeal)."""
+    rs = reversed_share(fx)
+    if not rs:
+        return None
+    tot = _ema_line_totals(fx)
+    lead = (f"The payer's own first answer allowed {usd(rs['allowed'])} and put all of it on the patient's {rs['words']}; it "
+            "reversed that answer when the claim came again. The payer owes nothing for this service")
+    rows = list(rs["rows"])
+    if tot["n"]:
+        as_of = next((ln.get("as_of") for ln in fx["ema"]["lines"] if ln.get("as_of")), None)
+        rows.append({"source": "production", "kind": "ema", "date": as_of,
+                     "text": f"EMA shows {usd(tot['charges'])} charged, {usd(tot['pat_paid'])} paid by the patient, "
+                             f"{usd(tot['contractual'] + tot['noncontractual'] + tot['pat_adj'])} taken off, {usd(max(tot['balance'], 0))} open"})
+    if tot["n"] and not tot["facility"] and tot["balance"] <= 100:
+        res["appeal_block"] = "paid"
+        return put("done", "payer_share_was_patients", f"{lead}, and EMA shows nothing open on it", rows)
+    left = rs["share"]
+    if tot["n"] and not tot["several"]:
+        left = max(rs["share"] - max(tot["pat_paid"], 0) - max(tot["pat_adj"], 0), 0)
+    res["appeal_block"] = "patient_share"
+    res["patient_share_cents"] = left
+    return put("work_now", "bill_patient", f"{lead}: bill the patient {usd(left)}", rows)
+
+
 def _pending_action(fx: dict) -> str | None:
     """EMA's current claim action on the item's line when it shows work at the payer (an appeal, a corrected claim,
     records, a reprocessing request): the newest Production report's, else the newest A/R row's."""
@@ -4212,6 +4298,12 @@ def _decide(fx: dict, today: str) -> dict:
         pol = (ctx.get("policy") or {}).get(o.get("pattern") or "") or {}
         return put("accepted", "policy", f"The owner's write-off policy accepts {_policy_words(o.get('pattern') or '')}"
                    + (f" (set by {pol.get('by')} on {day(pol.get('at'))})" if pol.get("by") else ""))
+    # sweep fix 3 (P5): the payer's own answer of this claim, since reversed, put all it allowed on the patient's share:
+    # the payer owes nothing for the service, so it is the patient's (done when EMA shows nothing open), never an appeal
+    if cat in ("denial", "bundling"):
+        got = _reversed_share_state(fx, res, put)
+        if got:
+            return got
     # guard A (remitwatch.settled), in this order: the payer's own processing put the service on the patient's share; EMA
     # took the charge off the claim; the practice billed the date again under another code that was paid; a paper answer
     # EMA posted; a write-off a person posted in EMA after the payer's last answer; the patient paid the whole charge
