@@ -92,9 +92,11 @@ work. Nothing was skipped or deleted.
   rules: 83 files, 3,746 tests) on python3 3.13 with SQLite 3.53 after f94b134: 4 failed, all in
   tests/test_gap_unseen.py (a second payer's claim whose remainder a person wrote off): fixed by dcc3c69, then that file
   and tests/test_guard_ci.py again (130 passed). Before the second run's changes the same files showed only
-  tests/test_fx_people.py's superseded expectation (fixed in 182b4f1). The files touching the last changes ran again on
-  the final code (below).
-- tests/test_guard_ci.py and tests/test_gap_unseen.py in the four environments on the final code (below).
+  tests/test_fx_people.py's superseded expectation (fixed in 182b4f1). The 14 files touching the last changes (credits,
+  the posting rules, the states, the drawer, takebacks, tests/test_fx_people.py) ran again on the final code: 1,301
+  passed. tests/test_docs.py: 40 passed, 1 skipped.
+- tests/test_guard_ci.py and tests/test_gap_unseen.py in the four environments on the final code: 130 passed on each
+  (3.11.1 with SQLite 3.40.0, 3.12.3 with 3.45.1, the newest libraries, python3 3.13 with 3.53.1).
   tests/test_fx_people.py on 3.11.1 with SQLite 3.40.0: 9 failed, all "Connection has no attribute serialize" (a store
   image serialized: the allowed exception on that build), the same 9 as on dcc7194; 173 passed with test_guard_ci.py on
   3.12 with 3.45, the newest libraries and python3.
