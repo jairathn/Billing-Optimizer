@@ -206,7 +206,8 @@ def test_the_patients_identifiers_and_every_date_stay_out_of_the_request(store, 
     last, first = [p.strip() for p in name.split(",")]
     note = (f"Spoke w/ {first} {last}'s daughter, DOB 01/02/1950, born Jan 2, 1950, member W123456789, MRN {mrn}, claim "
             f"{F.claim_id(1)}, cb 502-555-0142, SSN 123-45-6789. Appeal faxed 4/20, allow 45 days")
-    fake = claude(lambda n: reading(["appeal"], date="D3", wait=45, said="Appeal faxed on [D3]; allow 45 days."))
+    # the birth dates are removed as [DOB] before dates become tokens, so the work's date is the note's first token
+    fake = claude(lambda n: reading(["appeal"], date="D1", wait=45, said="Appeal faxed on [D1]; allow 45 days."))
     bundled(store)
     ar_line(store, ledger, tmp_path, note=note)
     assert len(fake.calls) == 1
@@ -214,7 +215,7 @@ def test_the_patients_identifiers_and_every_date_stay_out_of_the_request(store, 
     for planted in (last, first, "01/02/1950", "Jan 2", "1950", "W123456789", mrn, F.claim_id(1), str(F.link_no(1)),
                     "502-555-0142", "123-45-6789", "4/20"):
         assert planted not in out, planted
-    assert "Appeal faxed [D3], allow 45 days" in sent(fake.calls[0])
+    assert "Appeal faxed [D1], allow 45 days" in sent(fake.calls[0]) and sent(fake.calls[0]).count("[DOB]") == 2
     (row,) = ar_notes(store)
     assert row[1:5] == ("ai", "appeal", "2026-04-20", 45)
 

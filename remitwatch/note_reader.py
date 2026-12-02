@@ -193,6 +193,8 @@ _DATE = re.compile(r"\b(?P<iy>\d{4})-(?P<im>\d{1,2})-(?P<id>\d{1,2})\b"
 _ALNUM_ID = re.compile(r"\b(?=(?:[A-Za-z-]*\d){3})(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]{4,}[A-Za-z0-9]\b")
 _LONG_NUM = re.compile(r"(?<![\w.$])\d(?:[- ]?\d){4,}(?!\w)")
 _TOKEN_IN_SAID = re.compile(r"\[?\b(D\d{1,3})\b\]?")
+_DOB = re.compile(r"(?i)\b(DOB|D\.O\.B\.?|date of birth|birth ?date|born)\s*[:#]?\s*(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|"
+                  r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{2,4})")
 _NAME_PART = re.compile(r"[^\W\d_][^\W\d_'\-]*(?:['\-][^\W\d_]+)*")
 
 
@@ -200,8 +202,23 @@ def identifiers(name: Any = None, mrn: Any = None, claim_id: Any = None, link: A
     """The A/R row's own identifiers, as notes.scrub takes them: the whole name and each part of it of two letters or
     more, the record number, the claim id and EMA's claim number."""
     out = [str(v) for v in (name, mrn, claim_id, link) if v not in (None, "")]
-    out += [p for p in _NAME_PART.findall(str(name or "")) if len(p) >= 2]
+    parts: list[str] = []
+    for p in _NAME_PART.findall(str(name or "")):
+        # each half of a hyphenated or apostrophe surname too: a note may write either half alone, or both with a space
+        parts += [q for q in [p, *re.split(r"['\-]", p)] if len(q) >= 2 and q not in parts]
+    out += parts
+    # the name and its parts as a note may write them: without their accents (Renée written Renee)
+    for v in ([str(name)] if name not in (None, "") else []) + parts:
+        f = _fold(v)
+        if f != v and f not in out:
+            out.append(f)
     return out
+
+
+def _fold(text: str) -> str:
+    """The text without its accents (NFKD, combining marks dropped)."""
+    import unicodedata
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
 
 
 def _valid(mo: int, dy: int) -> bool:
@@ -215,6 +232,8 @@ def prepare(text: str, idents: list[str]) -> tuple[str, dict[str, str]]:
     if len(t) > MAX_NOTE_CHARS:
         half = MAX_NOTE_CHARS // 2
         t = f"{t[:half]}\n[... {len(t) - 2 * half:,} characters left out ...]\n{t[-half:]}"
+    # a birth date is removed before dates become tokens: a token can come back into the sentence the item shows
+    t = _DOB.sub(lambda m: f"{m.group(1)}: [DOB]", t)
     dates: dict[str, str] = {}
 
     def token(m: re.Match) -> str:
