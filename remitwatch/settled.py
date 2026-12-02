@@ -829,6 +829,10 @@ def second_pending_in_ema(fx: dict, work_ev: list, today: str, put) -> dict | No
                     rows_, work, follow)
     # the second payer's claim the newest A/R no longer lists, last seen Payment Pending, with nothing paid by it since
     a = max(gone, key=lambda x: str(x.get("last_seen") or ""))
+    f_code, f_svc, bill = f.get("procedure_code"), str(f.get("service_date") or "")[:10], S.bill_of(f.get("patient_control_number"))
+    if any(r.get("cpt") == f_code and str(r.get("svc") or "")[:10] == f_svc and S.bill_of(r.get("claim_id")) == bill
+           and str(r.get("as_of") or "")[:10] >= str(a.get("absent_since") or "")[:10] for r in fx.get("ar") or []):
+        return None             # the newest A/R shows the line back on another coverage: no claim of its own is pending
     work = {"date": str(a.get("first_seen") or "")[:10] or None, "kind": "secondary", "source": "ar", "dated_by": "first_seen",
             "confirmed": False, "payer_group": second,
             "text": f"EMA's A/R showed {_poss(second)} claim for the share Payment Pending until {_day(a.get('last_seen'))}"}

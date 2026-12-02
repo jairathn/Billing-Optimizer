@@ -469,6 +469,17 @@ def test_p3_c_a_claim_the_newest_ar_no_longer_lists_with_nothing_paid_is_a_follo
     assert "no longer lists" in x["state_basis"] and x["evidence"][0]["kind"] == "secondary_gone", x["evidence"]
 
 
+def test_p3_c2_a_line_the_newest_ar_shows_back_on_another_coverage_is_never_billed_again(store, ledger, tmp_path):
+    """UMR's claim was Payment Pending on the A/R of day 45; the A/R of day 60 shows the line back on the Primary coverage
+    (the first payer's claim, open), with nothing from UMR: no claim of UMR's own is pending any more, so it is 'never
+    billed' again (open), never a follow-up of a claim EMA moved away."""
+    p3_item(store)
+    p3_ema(store, ledger, tmp_path, ar=[sec_row()])
+    load(store, ledger, tmp_path, [later(posted=dd(60))], ar_rows=[sec_row(coverage="Primary", sub=1, aging=dd(60)), other_row(dd(60))])
+    x = st(store, d(62))
+    assert (x["work_state"], x["rule"]) == ("work_now", "open"), (x["rule"], x["state_basis"])
+
+
 @pytest.mark.parametrize("case", ["primary", "rejected", "own_claim", "zero", "before_answer", "other_payer"])
 def test_p3_d_what_is_not_the_second_payers_claim_pending_stays_never_billed(store, ledger, tmp_path, case):
     """Controls, each 'never billed' as before (open): the share on the Primary coverage; a Secondary row EMA showed
