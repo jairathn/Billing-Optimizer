@@ -88,7 +88,7 @@ function rbDraw(){
       <tbody>${body || '<tr><td colspan="8" class="muted">Nothing matches. Clear a box to see more.</td></tr>'}</tbody></table>
       <div class="small muted">${rs.length > RB_CAP ? `Showing the first ${RB_CAP.toLocaleString()} of ${rs.length.toLocaleString()} rows. Type a code or insurer to narrow it.` : `${rs.length.toLocaleString()} rows.`}</div></div>
     <div class="panel"><b>Every line accounted for</b>
-      <p class="small muted">Each remittance line in the store is counted once, in the table or in the one reason it was left out. These add up to the store's ${(info.lines || 0).toLocaleString()} lines and ${money2(info.paid_cents)} paid, to the cent.</p>
+      <p class="small muted">Each remittance line in the store is counted once, in the table or in the one reason it was left out. These add up to the store's ${(info.lines || 0).toLocaleString()} lines and ${money2(info.paid_cents)} paid, to the cent.${info.copies_lines ? ` Not counted twice: ${info.copies_lines.toLocaleString()} line${info.copies_lines === 1 ? '' : 's'} (${money2(info.copies_paid_cents)} paid) on earlier copies of remittances the payer sent again. Their claims are counted once, on the copy that stands.` : ''}</p>
       <table class="tbl"><thead><tr><th>Lines</th><th class="num">Count</th><th class="num">Insurer paid</th></tr></thead><tbody>${recon}</tbody></table></div>`;
   const bind = (id, key) => { const el = document.getElementById(id); el.addEventListener('input', () => { rb[key] = el.value.trim(); rbDraw(); }); };
   bind('rbCode', 'code'); bind('rbPayer', 'payer'); bind('rbPlan', 'plan');

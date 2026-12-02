@@ -12,7 +12,10 @@ filing indicator: PPO, HMO, Medicare Advantage, Medicaid ...), over the lines a 
               counted as unexplained, line by line, because that is money the payer kept without saying why.
 
 Every line of the store is counted once, in the table or in exactly one reason it was left out; the reasons add up to
-the store's lines and its paid dollars to the cent (rule 1), and the build refuses to save tables that do not.
+the store's lines and its paid dollars to the cent (rule 1), and the build refuses to save tables that do not. A remittance
+the payer sent again (a later version with the same payer, trace and date, Store.mark_superseded) stands for the first: only
+the copy that stands is read, as every other reader of the store's money reads it, and the hidden copies' lines and dollars
+are named apart (info's copies_lines, copies_paid_cents), never dropped silently (review C-1).
 
 Aggregates only: codes, payer names, plan types, counts and cents. No patient, claim or check is kept.
 """
@@ -23,7 +26,7 @@ import sqlite3
 import statistics
 from datetime import datetime, timezone
 
-VERSION = "2"                   # bump when the tables or the way they are filled change; they are then rebuilt
+VERSION = "3"                   # bump when the tables or the way they are filled change; they are then rebuilt
 INFO_KEY = "ratebook:info"
 ERROR_KEY = "ratebook:error"
 MIN_LINES = 3                   # fewer lines for a code, payer and plan say too little to call it the payer's rate
@@ -128,10 +131,14 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
     groups: dict[tuple[str, str, str], list[tuple]] = {}
     counts = {b: [0, 0] for b in BUCKETS}
     total_lines = total_paid = 0
+    # the copies that stand: a remittance the payer sent again hides its first version (transactions.superseded), whose
+    # claims are all on the later one; a line whose transaction is not on file is read, never dropped (rule 1)
     q = """SELECT l.line_key, l.procedure_code, UPPER(TRIM(COALESCE(l.payer_name, ''))), COALESCE(k.claim_filing_indicator, ''),
                   COALESCE(l.allowed_cents, 0), COALESCE(l.paid_cents, 0), l.paid_units, l.modifiers, l.claim_status_code,
                   substr(l.service_date, 1, 4)
-           FROM lines l LEFT JOIN claims k ON k.claim_key = l.claim_key"""
+           FROM lines l LEFT JOIN claims k ON k.claim_key = l.claim_key
+           LEFT JOIN transactions t ON t.transaction_key = l.transaction_key
+           WHERE COALESCE(t.superseded, 0) = 0"""
     for key, code, payer, fi, allowed, paid, units, mods, status, yr in conn.execute(q):
         total_lines += 1
         total_paid += paid
@@ -183,8 +190,14 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
                      len(un), sum(x[7] for x in un)))
     lines_in = sum(c[0] for c in counts.values())
     paid_in = sum(c[1] for c in counts.values())
-    if lines_in != total_lines or paid_in != total_paid:
-        raise ValueError(f"rate book does not reconcile: {lines_in} of {total_lines} lines, {paid_in} of {total_paid} cents")
+    # the hidden copies, counted on their own: the standing lines and these together are every line of the store, which the
+    # check below counts apart, so a line read twice or missed fails the build
+    copies = conn.execute("""SELECT COUNT(*), COALESCE(SUM(l.paid_cents), 0) FROM lines l
+                             JOIN transactions t ON t.transaction_key = l.transaction_key WHERE COALESCE(t.superseded, 0) <> 0""").fetchone()
+    store_lines, store_paid = conn.execute("SELECT COUNT(*), COALESCE(SUM(paid_cents), 0) FROM lines").fetchone()
+    if lines_in != total_lines or paid_in != total_paid or total_lines + copies[0] != store_lines or total_paid + copies[1] != store_paid:
+        raise ValueError(f"rate book does not reconcile: {lines_in} of {total_lines} lines, {paid_in} of {total_paid} cents; "
+                         f"{total_lines} standing and {copies[0]} hidden of {store_lines} lines")
     conn.execute("DELETE FROM rate_book")
     conn.execute("DELETE FROM rate_book_recon")
     conn.executemany("INSERT INTO rate_book VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
@@ -192,6 +205,7 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
                      [(b, i, counts[b][0], counts[b][1]) for i, b in enumerate(BUCKETS)])
     meta = {"version": VERSION, "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "year": year,
             "lines": total_lines, "paid_cents": total_paid, "rows": len(rows),
+            "copies_lines": copies[0], "copies_paid_cents": copies[1],
             "last_payment": (conn.execute("SELECT MAX(payment_date) FROM lines").fetchone() or [None])[0]}
     conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (INFO_KEY, json.dumps(meta)))
     log(f"rate book: {len(rows)} rows from {counts[BUCKETS[0]][0]} of {total_lines} lines")
