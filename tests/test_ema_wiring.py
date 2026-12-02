@@ -792,9 +792,11 @@ def test_a_crossover_whose_ema_line_is_not_on_file_is_chased_from_the_remittance
     assert f["patient_control_number"] == F.claim_id(10) and f["shortfall_cents"] == 3000 and "crossed over" in f["title"]
     ev = json.loads(f["evidence"])
     assert ev["crossover"] is True and ev["ema_line_on_file"] is False and ev["second_payer_kind"] == "supplement"
-    # the carrier's limit, 1 year from the date of service as its rule says, with Medicare's remittance (March 28) giving the
-    # last day while how the carrier counts a second claim is not known (codes.second_claim_window: deadlines review r1-2)
-    assert f["appeal_deadline"] == "2027-03-02" and f["legal_deadline"] == "2027-03-28" and "Ask" in f["hint"]
+    # the carrier's limit, 1 year from the date of service as its rule says. How the carrier counts a second claim is not
+    # known, so a day counted from Medicare's remittance (March 28) is never its last day: the owner's default of 2 Dec 2026
+    # (guard JLM, C22: a second payer past its confirmed limit is lost, never listed until an unconfirmed day)
+    assert f["appeal_deadline"] == "2027-03-02" and f["legal_deadline"] is None and "Ask" in f["hint"]
+    assert "not confirmed" in json.dumps(ev) + str(f.get("deadline_basis") or ""), (ev, f.get("deadline_basis"))
 
 
 def test_a_second_payers_ema_denial_is_not_closed_by_the_first_payers_same_day_payment(store, ledger, tmp_path):

@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from remitwatch import detect  # noqa: E402
 from remitwatch.detect import Detector  # noqa: E402
 from tests.review3.r3helpers import clm, sv  # noqa: E402
 from tests.test_features import clean_visits  # noqa: E402
@@ -66,7 +67,10 @@ def test_a_second_payers_claim_denial_without_lines_names_the_primarys_payment(t
     w.remit([primary_answer()], "20260501", **HUMANA)
     w.remit([clm(f"{BILL}C018", "4", "172.00", "0.00", claim_cas="CAS*CO*208*172.00~", payer_ctl="MD1")], "20260511", **MEDICAID)
     run(w, "r1")
-    r = w.items()[f"{BILL}C018::CLAIM_DENIED_UNPAID"]
+    # CO-208 (the clinician's NPI not matched) is an enrollment question on the owner's line since 2 Dec 2026 (guard JLM,
+    # remitwatch.stakes): the same item, under the id it had, with its own dollars and windows
+    r = w.items()[f"{BILL}C018::DENIED_ENROLLMENT"]
+    assert r["signal"] in detect.OWNER_WORK_SIGNALS
     assert "Paid by HUMANA CARE PLAN as primary on 2026-05-01" in (r["hint"] or ""), r["hint"]
     assert r["shortfall_cents"] == 11100 and r["work_state"] == "work_now", (r["shortfall_cents"], r["work_state"], r["hint"])
     w.store.close()
@@ -82,7 +86,7 @@ def test_a_second_payers_claim_denial_after_its_share_was_paid_is_done(tmp_path,
                  sv("17000", "62.00", "6.00", 1, "CAS*OA*23*56.00~", mods="59") + sv("99203", "110.00", "105.00", 1, "CAS*OA*23*5.00~", mods="25"),
                  payer_ctl="MG1")], "20260520", payer="MUTUAL OF OMAHA", payer_id="MOOMA")
     run(w, "r1")
-    r = w.items()[f"{BILL}C018::CLAIM_DENIED_UNPAID"]
+    r = w.items()[f"{BILL}C018::DENIED_ENROLLMENT"]         # CO-208: the owner's enrollment question (guard JLM), done all the same
     assert r["work_state"] == "done" and "paid by HUMANA CARE PLAN as primary" in (r["state_basis"] or ""), (r["work_state"], r["state_basis"])
     w.store.close()
 

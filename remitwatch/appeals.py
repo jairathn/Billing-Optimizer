@@ -429,7 +429,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         ])
         ask = f"Requested action: reprocess CPT {code} and pay the allowed amount of {money(f.get('expected_cents'))}."
         attachments += ["Operative or procedure note(s) for the date of service", "Pathology report(s) if applicable", "NCCI PTP edit table excerpt for the code pair (showing no edit, or modifier indicator 1)"]
-    elif sig in ("DENIED_MEDICAL_NECESSITY", "DENIED_LEVEL_OF_SERVICE", "DENIED_FREQUENCY", "DENIED_AUTH", "DENIED_PROVIDER", "DENIED_NONCOVERED", "DENIED_OTHER", "CLAIM_DENIED_UNPAID", "DENIED_DUPLICATE_UNPAID", "DENIED_TIMELY_FILING", "DENIED_MISSING_PRIMARY"):
+    elif sig in ("DENIED_MEDICAL_NECESSITY", "DENIED_LEVEL_OF_SERVICE", "DENIED_FREQUENCY", "DENIED_AUTH", "DENIED_PROVIDER", "DENIED_ENROLLMENT", "DENIED_NONCOVERED", "DENIED_OTHER", "CLAIM_DENIED_UNPAID", "DENIED_DUPLICATE_UNPAID", "DENIED_TIMELY_FILING", "DENIED_MISSING_PRIMARY"):
         subject = f"Request for reconsideration of denial: {code or 'claim'} ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})"
         reasons = {
             "DENIED_MEDICAL_NECESSITY": "The service was medically necessary and is covered under the applicable coverage policy. The attached records document the diagnosis, the indication, the treatment plan and the clinical findings that support the service: [summarize].",
@@ -437,6 +437,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "DENIED_FREQUENCY": "The number of units or frequency billed reflects the services actually rendered and documented: [describe counts, sites, fractions or sessions and the policy that allows them].",
             "DENIED_AUTH": "The service [was authorized under reference number ___ / did not require prior authorization under the plan's policy / was urgent and authorization could not be obtained in advance]. We request retroactive authorization and reprocessing.",
             "DENIED_PROVIDER": "The rendering provider is enrolled and credentialed with the plan [effective date ___, provider ID ___]. We request that the provider record be corrected and the claim reprocessed.",
+            "DENIED_ENROLLMENT": "The rendering provider is enrolled and credentialed with the plan [effective date ___, provider ID ___]. We request that the provider record be corrected and the claim reprocessed.",
             "DENIED_NONCOVERED": "The service is a covered benefit under the member's plan [cite the plan document or coverage policy]. If the plan maintains the service is not covered, provide the specific exclusion and confirm the member may be billed.",
             "DENIED_DUPLICATE_UNPAID": "This service was denied as a duplicate; however, no payment was ever issued for it on any remittance. Please identify the original payment (check number and date) or reprocess the line for payment.",
             "DENIED_TIMELY_FILING": "The claim was submitted within the filing limit. Proof of timely submission is attached (clearinghouse acceptance report / 277CA with date). We request that the timely-filing denial be reversed.",

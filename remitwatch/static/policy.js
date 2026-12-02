@@ -216,6 +216,33 @@ function polBindSwitches(v, sws){
   });
 }
 
+// the owner's floor for nothing at stake (remitwatch.stakes, guard JLM): a line charged under it that no payer's rate gives an
+// amount is accepted, never listed; the owner's alone to change, kept with who and when, applied at the next analysis
+function polFloorHtml(fl){
+  if(!fl) return '';
+  const last = (fl.history || []).slice(-1)[0];
+  const said = fl.default ? `${money(fl.cents)} by default; never changed.` : `Set to ${money(fl.cents)} by ${esc((last && last.by) || fl.by || 'someone')} on ${esc(longDate(practiceDate((last && last.at) || fl.at)))}.`;
+  return `<div class="panel" id="polFloor"><div class="panel-head"><h2>${esc(fl.title || 'Nothing at stake')}: under ${money(fl.cents)}</h2></div>
+    <div class="small">${esc(fl.words || '')}${fl.pending ? ' <span class="small">(the next analysis applies it)</span>' : ''}</div>
+    <div class="small mt-1">Accepted by it now: ${esc(pl(fl.items || 0, 'item'))}, ${money(fl.charged_cents || 0)} charged.</div>
+    <div class="small muted mt-1">${said} <label>New floor in dollars <input id="polFloorIn" type="number" min="0" max="100" step="0.01" value="${((fl.cents || 0) / 100).toFixed(2)}" aria-label="The floor in dollars" class="w-6rem"></label>
+      <button class="ghost" id="polFloorSave">Save the floor</button></div>
+    <div class="small mt-1" id="polFloorAsk"></div><div class="todo-err sev-high small" id="polFloorErr" role="alert"></div></div>`;
+}
+function polBindFloor(v, fl){
+  const b = v.querySelector('#polFloorSave'), inp = v.querySelector('#polFloorIn'), err = v.querySelector('#polFloorErr'), ask = v.querySelector('#polFloorAsk');
+  if(!b || !inp) return;
+  b.onclick = async () => {
+    const cents = Math.round(parseFloat(inp.value) * 100);
+    if(!Number.isFinite(cents) || cents < 0 || cents > 10000){ if(err) err.textContent = 'Not changed: say an amount from $0 to $100.'; return; }
+    const ok = typeof RWShell === 'undefined' || await RWShell.ask(b, `Set the floor to ${money(cents)}? The next analysis applies it.`, {yes: 'Set it'});
+    if(!ok) return;
+    b.disabled = true; if(err) err.textContent = '';
+    try { await polOwnerPost('/api/ema/policy/floor', {cents, name: polName()}, ask || err); await policyTab(v); }
+    catch(e){ if(err) err.textContent = 'Not changed: ' + (e.message || 'no answer'); b.disabled = false; }
+  };
+}
+
 async function policyTab(v){
   const t = await api('/api/ema/policy');
   const pats = t.patterns || [];
@@ -223,6 +250,7 @@ async function policyTab(v){
     ${polSkinHtml(t.skin)}
     ${polCodesHtml(t.codes)}
     ${polSwitchesHtml(t.switches, t.staff)}
+    ${polFloorHtml(t.floor)}
     ${pats.length ? `<div class="panel" style="margin-top:0">
       <div class="wl-bar"><span class="small" id="polTotals">${polTotalsHtml(t, pats)}</span>
         <input id="polFind" data-f="q" type="search" maxlength="80" placeholder="Filter by payer, code or reason" aria-label="Filter the patterns by payer, code or reason" style="min-width:14rem">
@@ -237,6 +265,7 @@ async function policyTab(v){
   polBindSkin(v, t.skin);
   polBindCodes(v, t.codes);
   polBindSwitches(v, t.switches);
+  polBindFloor(v, t.floor);
   polBind(v, pats, t);
 }
 

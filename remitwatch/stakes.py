@@ -1,0 +1,1249 @@
+"""
+What is really at stake on an item, what the payer's answer really says, and whose question it is (guard JLM: the
+item-by-item review of December 2026, wave 2a's clusters of nothing at stake, coding read right, answers the app misses
+and the owner's own questions). The owner (1 and 2 Dec 2026): leave items saying they need to be worked only if they
+actually need to be worked; no money left on the table; nothing leaves the lists in secret.
+
+Rules only: nothing here reads text it cannot classify, and nothing closes on EMA's claim status alone.
+
+Detection (remitwatch.detect calls these at fixed points of its line rules):
+- a code change is a code the payer adjudicated instead of the billed one, never a second payer's echo of the first
+  payer's lines, a write-down or the patient's share reported as a line of another line's service, or a bundling answer
+  reported under the procedure's code (that last one is the visit's bundling denial, under the id it had) (K3);
+- CO-B20 on a procedure says another provider was paid for it: never a bundling denial (K7);
+- a visit with no modifier, denied as bundled, after the same clinician's 10- or 90-day procedure and with no procedure
+  that day is a post-op visit inside the global period (K9);
+- a payer's routine 50% cut of an E/M with 25 beside a minor procedure is one question for the owner a year (K14);
+- an authorization or coverage denial that makes up the shortfall of a line allowed at nearly nothing is that denial,
+  never a rate shortfall (K17); CO-16 N657 on an E/M with 24 or 57 is a modifier question, never a level denial (K19);
+  $0 allowed with the whole charge written down on an HMO product is a contract question for the owner (K20);
+- an enrollment or credentialing denial is the owner's question, under DENIED_ENROLLMENT with the id it had (N, C23);
+- the wait before a claim is 'not answered' is at least the time the payer's checks with no 835 take to reach EMA (C15).
+
+States (states._decide calls decide() after a person's own status, the payment proofs and guard A's settled rules, so a
+person's decision and a payment always come first):
+- the global service answered a part of it billed again (C18, K7): done, the global's 835 line as proof;
+- a post-op visit whose resend with modifier 24 was denied again (K9): done, included in the global period;
+- a timely-filing denial of a claim first sent after the payer's limit (O): expired, lost to timely filing;
+- a line of a claim id many patients share that no bill of the practice carries (T): can't check;
+- an EMA denial for authorization with no authorization number on any claim sent (C16): can't check;
+- EMA's Ready for Posting on a claim nobody answered (C25): the answer came; it waits for EMA's posting, then 'post it';
+- nothing at stake: a line charged under the owner's floor with no amount any rate gives it, or a code-change item with
+  nothing short (C, C14): accepted, the reason in the decision log and counted on the Results page.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+# ------------------------------------------------------------------------------------------------ the owner's floor (C)
+FLOOR_KEY = "policy:nothing_at_stake_floor"
+FLOOR_DEFAULT_CENTS = 500           # the owner's default (2 Dec 2026): a line charged under $5 with no rate is a token charge
+FLOOR_MAX_CENTS = 10000             # a floor above $100 is a typing slip, never a policy: refused
+FLOOR_RULE = "nothing_at_stake"
+
+
+def floor_record(conn: sqlite3.Connection) -> dict:
+    """The owner's floor as it stands: {'cents', 'by', 'at', 'default' (no change saved yet), 'history'}."""
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key=?", (FLOOR_KEY,)).fetchone()
+        rec = json.loads(row[0]) if row and row[0] else None
+    except (sqlite3.Error, ValueError) as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:floor", level="warning")       # unreadable: the default floor holds until the owner sets one
+        rec = None
+    if not isinstance(rec, dict) or not isinstance(rec.get("cents"), int):
+        return {"cents": FLOOR_DEFAULT_CENTS, "by": "", "at": "", "default": True, "history": []}
+    hist = [h for h in rec.get("history") or [] if isinstance(h, dict)]
+    return {"cents": int(rec["cents"]), "by": str(rec.get("by") or ""), "at": str(rec.get("at") or ""), "default": False,
+            "history": hist}
+
+
+def record_floor(conn: sqlite3.Connection, a: dict) -> bool:
+    """actions.apply's 'owner_floor' entry: {'cents', 'actor', 'at'}. Every change is kept with who and when; the newest
+    by its own time decides, so a replay, or an older entry read after a newer one, changes only the history."""
+    cents = a.get("cents")
+    if not isinstance(cents, int) or isinstance(cents, bool) or not 0 <= cents <= FLOOR_MAX_CENTS:
+        return True                 # nothing a later run could do with it either
+    conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    rec = floor_record(conn)
+    hist = list(rec["history"])
+    at = str(a.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds"))[:40]
+    entry = {"cents": cents, "by": str(a.get("actor") or "")[:80], "at": at}
+    if entry not in hist:
+        hist.append(entry)
+    hist = sorted(hist, key=lambda h: str(h.get("at") or ""))
+    top = hist[-1]
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                 (FLOOR_KEY, json.dumps({"cents": int(top.get("cents") or 0), "by": top.get("by"), "at": top.get("at"),
+                                         "history": hist})))
+    return True
+
+
+def floor_view(conn: sqlite3.Connection, run_at: Any = None) -> dict:
+    """The floor for the Write-off policy page: its record, its words, whether the newest analysis has applied it, and
+    the items it holds now (accepted by it, counted with their charges: every dollar stays on the record, rule 1)."""
+    rec = floor_record(conn)
+    pending = bool(rec["history"]) and (not run_at or str(rec["at"]) > str(run_at))
+    n, cents = 0, 0
+    try:
+        if _table(conn, "findings"):
+            n, cents = conn.execute("SELECT COUNT(*), COALESCE(SUM(charge_cents), 0) FROM findings WHERE COALESCE(stale, 0) = 0 "
+                                    "AND state_rule = ?", (FLOOR_RULE,)).fetchone()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:floor_view", level="warning")       # the page shows the floor without its count
+    return dict(rec, pending=pending, title="Nothing at stake", items=int(n or 0), charged_cents=int(cents or 0),
+                words=(f"A line charged under {_usd(rec['cents'])} that no payer's rate gives an amount (a no-cost supply "
+                       "line charged a cent a unit, a $0 post-op visit) is not listed for work: it is accepted as nothing at "
+                       "stake, with that reason on the item and in its decision log, and counted with every accepted item."))
+
+
+def _floor(fx: dict) -> int:
+    v = (fx.get("ctx") or {}).get("stake_floor")
+    return int(v) if isinstance(v, int) else FLOOR_DEFAULT_CENTS
+
+
+# --------------------------------------------------------------------------------------------------------- small helpers
+def _usd(cents: Any) -> str:
+    return f"${(int(cents or 0)) / 100:,.2f}"
+
+
+def _day(iso: Any) -> str:
+    try:
+        d = date.fromisoformat(str(iso)[:10])
+    except ValueError:
+        return str(iso or "")[:10]
+    return f"{d.strftime('%b')} {d.day}, {d.year}"
+
+
+def _d(iso: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(iso)[:10]) if iso else None
+    except ValueError:
+        return None
+
+
+def _days(a: Any, b: Any) -> int | None:
+    da, db = _d(a), _d(b)
+    return (db - da).days if da and db else None
+
+
+def _add(iso: Any, n: int) -> str | None:
+    d = _d(iso)
+    return (d + timedelta(days=n)).isoformat() if d else None
+
+
+def _mods(v: Any) -> set[str]:
+    if isinstance(v, (list, tuple, set)):
+        return {str(x).strip().upper() for x in v if str(x).strip()}
+    return {x for x in re.split(r"[^A-Z0-9]+", str(v or "").upper()) if x}
+
+
+def _rarcs(v: Any) -> set[str]:
+    return {x for x in re.split(r"[^A-Z0-9]+", str(v or "").upper()) if x}
+
+
+def _ev(f: dict) -> dict:
+    e = f.get("evidence")
+    if isinstance(e, dict):
+        return e
+    try:
+        e = json.loads(e or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return e if isinstance(e, dict) else {}
+
+
+def _table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def _cols(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _temp(conn: sqlite3.Connection, name: str, cols: list[str], rows: list) -> None:
+    conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
+    conn.execute(f"CREATE TEMP TABLE {name} ({', '.join(cols)})")
+    if rows:
+        conn.executemany(f"INSERT OR IGNORE INTO temp.{name} VALUES ({', '.join('?' * len(cols))})", rows)
+
+
+def _drop(conn: sqlite3.Connection, *names: str) -> None:
+    for n in names:
+        conn.execute(f"DROP TABLE IF EXISTS temp.{n}")
+
+
+# ======================================================================================================== detection
+WRITE_DOWN = frozenset({"23", "45", "253"})        # the prior payer's impact, a contractual write-down, sequestration
+BUNDLE_CARCS = frozenset({"97", "236", "234"})
+BUNDLE_RARCS = frozenset({"N19", "M15"})
+
+
+def code_change(det: Any, l: dict, orig: str, code: str, adj: list, rarcs: list, primary: bool) -> str | None:
+    """What a line the payer reports under another code than the one billed really is (K3): None (a code the payer
+    adjudicated instead: the usual rules weigh it), 'echo' (a second payer's processing that only repeats the first
+    payer's payment or write-down under a mismatched code pair), 'split' (a write-down or the patient's share of a service
+    another line of the claim carries, reported as a line of its own), or 'em_bundled' (a visit the payer bundled into the
+    procedure and reported under the procedure's code). A line the payer paid anything on is always a real answer."""
+    if (l.get("paid_cents") or 0) > 0:
+        return None
+    reasons = {rc for _g, rc, a in adj if a}
+    if not primary and reasons and reasons <= WRITE_DOWN:
+        return "echo"
+    others = [o for o in det.lines_by_claim.get(l["claim_key"], []) if o["line_key"] != l["line_key"]]
+    other_codes = {o.get("procedure_code") for o in others} | {o.get("original_procedure_code") for o in others}
+    if code not in other_codes:
+        return None
+    from .codes import EM_CODES
+    if orig in EM_CODES and (reasons & BUNDLE_CARCS or set(rarcs) & BUNDLE_RARCS):
+        return "em_bundled"
+    payer = {rc for g, rc, a in adj if a and g in ("CO", "PI", "OA")}
+    if payer <= WRITE_DOWN:
+        return "split"
+    return None
+
+
+def em_bundle_signal(code: str, mods: set[str], comp_codes: list[str], top: str | None, rarcs: list) -> tuple:
+    """The bundling signal of a visit, as detect's own bundling branch names it (K3's 'em_bundled': the payer reported the
+    visit under the procedure's code)."""
+    from .codes import GLOBAL_DAYS
+    globals_ = [GLOBAL_DAYS.get(c) for c in comp_codes]
+    if "25" in mods:
+        return "EM_BUNDLED_MOD25", "high", "appeal", f"{code}-25 bundled into same-day procedure"
+    if "57" in mods:
+        if any(g == 90 for g in globals_):
+            return "EM_BUNDLED_MOD57_MAJOR", "medium", "appeal", f"{code}-57 bundled; 90-day global procedure same day"
+        return "EM_BUNDLED_MOD57_MINOR", "high", "correct_and_resubmit", f"{code}-57 with 0/10-day global procedure: modifier 57 is wrong, use 25"
+    if "24" in mods:
+        return "EM_BUNDLED_MOD24", "medium", "appeal", f"{code}-24 denied inside a global period"
+    if not mods:
+        return "EM_BUNDLED_NO_MODIFIER", "high", "correct_and_resubmit", f"{code} billed with a procedure and no modifier 25"
+    return "EM_BUNDLED_MOD25", "medium", "appeal", f"{code} ({','.join(sorted(mods))}) bundled"
+
+
+def emit_em_bundled(det: Any, l: dict, orig: str, code: str, top: str | None, rarc: str | None, rarcs: list) -> None:
+    """K3 (d): the payer reported a bundled visit under the procedure's code (17313 billed as 99204-57, CO-97 N19). The
+    item is the visit's bundling denial, with the visit's own code and modifiers, under the id the line had (CODE_CHANGED):
+    the work a person did on it stays with it."""
+    # the visit's own modifiers as billed (SVC06), else the ones the payer repeated on the line
+    mods = _mods(l.get("original_modifiers")) or _mods(l.get("modifiers_list"))
+    view = dict(l, procedure_code=orig, modifiers_list=sorted(mods), original_procedure_code=None)
+    comp = sorted({o.get("procedure_code") for o in det.lines_by_claim.get(l["claim_key"], [])
+                   if o["line_key"] != l["line_key"] and o.get("procedure_code")} | {code})
+    sig, sev, act, title = em_bundle_signal(orig, mods, comp, top, rarcs)
+    exp, basis = det.line_expected(view, orig)
+    from .codes import GLOBAL_DAYS
+    det._emit(sig, "bundling", sev, act, f"{title} ({l.get('payer_group')}; reported under {code})", view, exp, exp, top, rarc,
+              {"basis": basis, "same_day_codes": comp, "global_days": [GLOBAL_DAYS.get(c) for c in comp],
+               "reported_as": code, "billed_code": orig}, id_signal="CODE_CHANGED")
+
+
+def n22_listed(det: Any, l: dict, short: int | None) -> bool:
+    """K3 (c): remark N22 lists a code change only when something is short and the claim is not a re-adjudication's
+    answer (B13): a copay or sequestration is never a shortfall."""
+    if not short or short <= 0:
+        return False
+    claim_lines = det.lines_by_claim.get(l["claim_key"], [])
+    if any(rc == "B13" for ln in claim_lines for _g, rc, _a in det.adj.get(ln["line_key"], [])) \
+            or any(rc == "B13" for _g, rc, _a in det.claim_adj.get(l["claim_key"], [])):
+        return False
+    return True
+
+
+def b20_title(code: str, l: dict) -> str:
+    """K7: CO-B20 on a procedure: the payer paid another provider (the lab, the surgery center) for it, or paid the whole
+    service on another claim."""
+    return (f"{code}: {l.get('payer_group') or 'the payer'} says another provider was paid for it (B20): check who billed "
+            "it, or whether the whole service was paid on another claim")
+
+
+def retire(det: Any, fid: str, counter: str, cents: Any = 0) -> None:
+    """An item this run stops raising on purpose (guard JLM's rules), named with the counter that holds it (meta
+    ema:wiring): the self-check's vanished and left_record checks read Detector.retired as the route out, and the decision
+    log names it as the rule. Nothing leaves the lists in secret."""
+    det._retire(fid, counter)
+    det.ema_counts[counter] += 1
+    det.ema_counts[counter + "_cents"] += max(0, int(cents or 0))
+
+
+def retire_answered_rejections(det: Any) -> None:
+    """C14: the claims rejected_claims left out because their payer answered them on an 835 (meta ema:rejected_answered)."""
+    from .detect import _fid
+    try:
+        row = det.conn.execute("SELECT value FROM meta WHERE key='ema:rejected_answered'").fetchone()
+        got = json.loads(row[0]) if row and row[0] else {}
+    except (sqlite3.Error, ValueError) as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:rejected_answered", level="warning")      # their items are then kept as before
+        return
+    for key in got.get("keys") or []:
+        retire(det, _fid("EMA_OPEN_CLAIM", key), "rejected_answered", 0)
+
+
+def retire_remainders(det: Any) -> None:
+    """C17: the EMA denial items ema_denials no longer raises because every line was a pricing remainder (meta
+    ema:c5_left_out, pricing_remainder keys)."""
+    from .detect import _fid
+    try:
+        row = det.conn.execute("SELECT value FROM meta WHERE key='ema:c5_left_out'").fetchone()
+        got = json.loads(row[0]) if row and row[0] else {}
+    except (sqlite3.Error, ValueError) as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:c5_left_out", level="warning")         # their items are then kept as before
+        return
+    for lk, cls in (got.get("pricing_remainder") or {}).get("keys") or []:
+        retire(det, _fid("EMA_DENIED", lk, cls), "ema_pricing_remainder", 0)
+
+
+# ------------------------------------------------------------------------------------- the same patient's other claims
+def _person_lines(det: Any) -> dict[str, list]:
+    """{claim key: the 835 lines of the same patient on the patient's other claims}, for the claims K9's rule asks about:
+    the same member id as written and the same first name (a family member under the subscriber's number has a first
+    name of their own). Built once a run, for those claims only."""
+    got = det.__dict__.get("_jlm_people")
+    if got is not None:
+        return got
+    from .codes import EM_CODES
+    want = sorted({l["claim_key"] for l in det.lines if l.get("procedure_code") in EM_CODES and not l.get("modifiers_list")
+                   and not (l.get("paid_cents") or 0) and not (l.get("allowed_cents") or 0)
+                   and l.get("claim_status_code") in ("1", "19")})
+    out: dict[str, list] = {}
+    det.__dict__["_jlm_people"] = out
+    if not want:
+        return out
+    c = det.conn
+    who: dict[str, tuple] = {}
+    for i in range(0, len(want), 500):
+        part = want[i:i + 500]
+        for ck, pid, first in c.execute(f"SELECT claim_key, patient_id, UPPER(TRIM(COALESCE(patient_first, ''))) FROM claims "
+                                        f"WHERE claim_key IN ({','.join('?' * len(part))})", part):
+            if pid and str(pid).strip():
+                who[ck] = (str(pid).strip(), first or "")
+    if not who:
+        return out
+    _temp(c, "jl_pp", ["pid TEXT PRIMARY KEY"], [(p,) for p in sorted({v[0] for v in who.values()})])
+    claims_of: dict[tuple, list] = defaultdict(list)
+    for ck, pid, first in c.execute("""SELECT c.claim_key, c.patient_id, UPPER(TRIM(COALESCE(c.patient_first, '')))
+                                       FROM claims c JOIN temp.jl_pp p ON p.pid = TRIM(c.patient_id)"""):
+        claims_of[(str(pid).strip(), first or "")].append(ck)
+    _drop(c, "jl_pp")
+    for ck, key in who.items():
+        out[ck] = [x for other in claims_of.get(key, ()) if other != ck for x in det.lines_by_claim.get(other, ())]
+    return out
+
+
+def postop_of(det: Any, l: dict, adj_of: Any = None) -> dict | None:
+    """K9: a visit billed with no modifier and denied as bundled, with no procedure that day on any of the patient's
+    claims, inside the global period of a 10- or 90-day procedure of the practice's (the same clinician's, or the group's
+    under the same billing number): a post-op visit. Returns the
+    procedure, its date and global days, and the patient's resend of this visit with modifier 24 when the payer denied it
+    again (its date, payer and reasons); None when the visit is not one."""
+    from .codes import EM_CODES, GLOBAL_DAYS
+    dos, npi, code = l.get("service_date"), l.get("rendering_provider_npi"), l.get("procedure_code")
+    if not dos or not npi or not code:
+        return None
+    rows = _person_lines(det).get(l["claim_key"], [])
+    same_claim = [o for o in det.lines_by_claim.get(l["claim_key"], []) if o["line_key"] != l["line_key"]]
+    for x in rows + same_claim:
+        xc = x.get("procedure_code")
+        if x.get("service_date") == dos and xc and xc not in EM_CODES and GLOBAL_DAYS.get(xc) in (0, 10, 90):
+            return None             # a procedure that day: the same-day visit's own question (modifier 25), not a post-op one
+    best = None
+    for x in rows:
+        xc = x.get("procedure_code")
+        g = GLOBAL_DAYS.get(xc)
+        # the global period covers the surgeon's group (the practice billing it), not the surgeon alone (CMS: physicians of the
+        # same group and specialty); every claim on these remittances is the practice's own
+        if g not in (10, 90) or "26" in (x.get("modifiers_list") or []):
+            continue
+        n = _days(x.get("service_date"), dos)
+        if n is None or not 1 <= n <= g:
+            continue
+        if not ((x.get("paid_cents") or 0) > 0 or (x.get("allowed_cents") or 0) > 0):
+            continue                # a procedure the payer never took as done is no proof of a global period
+        if best is None or (x.get("service_date") or "") > (best.get("service_date") or ""):
+            best = x
+    if best is None:
+        return None
+    out = {"procedure": best.get("procedure_code"), "procedure_date": best.get("service_date"),
+           "global_days": GLOBAL_DAYS.get(best.get("procedure_code")), "procedure_line": best.get("line_key"),
+           "procedure_paid_cents": best.get("paid_cents") or 0, "same_clinician": best.get("rendering_provider_npi") == npi}
+    for x in rows + same_claim:
+        if x.get("procedure_code") != code or x.get("service_date") != dos or "24" not in (x.get("modifiers_list") or []):
+            continue
+        if (x.get("paid_cents") or 0) > 0 or x.get("claim_status_code") not in ("1", "19"):
+            continue
+        reasons = {rc for g, rc, a in det.adj.get(x["line_key"], []) if a and g in ("CO", "PI", "OA")}
+        rems = set(det.rem.get(x["line_key"], []))
+        if reasons & (BUNDLE_CARCS | {"B20"}) or rems & {"M144", "N525", "M86"}:
+            out["resend_24"] = {"date": x.get("payment_date") or x.get("txn_payment_date"), "payer": x.get("payer_group"),
+                                "reasons": sorted(reasons) + sorted(rems), "line": x.get("line_key")}
+            break
+    return out
+
+
+def _whose(post: dict) -> str:
+    return "the same clinician's" if post.get("same_clinician", True) else "the practice's"
+
+
+def postop_title(code: str, post: dict) -> str:
+    return (f"{code} after {_whose(post)} {post['procedure']} of {_day(post['procedure_date'])} "
+            f"({post['global_days']}-day global period): a post-op visit; send it with 24 only if the note shows an unrelated problem")
+
+
+# --------------------------------------------------------------------------------------- K14: the payer's E/M-25 policy
+EM25_SHARE = 0.5                    # the cut: half the payer's own rate
+EM25_TOLERANCE = 0.01               # within 1 percent of it
+EM25_MIN_LINES = 3
+EM25_MIN_SHARE = 0.4                # of the payer's visits with 25 beside a minor procedure that year
+EM25_SIGNAL = "EM25_REDUCTION_POLICY"
+
+
+def _minor_procedure_beside(det: Any, l: dict) -> bool:
+    from .codes import EM_CODES, GLOBAL_DAYS
+    return any(o["line_key"] != l["line_key"] and o.get("procedure_code") not in EM_CODES
+               and GLOBAL_DAYS.get(o.get("procedure_code")) in (0, 10) and o.get("service_date") == l.get("service_date")
+               for o in det.lines_by_claim.get(l["claim_key"], []))
+
+
+def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tuple) -> bool:
+    """K14: an E/M with 25 beside a same-claim 0- or 10-day procedure allowed at half the payer's own rate: held until the
+    payer's whole year is seen (settle_em25 decides between one owner's question and one-offs)."""
+    from .codes import EM_CODES
+    code = l.get("procedure_code")
+    if code not in EM_CODES or "25" not in (l.get("modifiers_list") or []) or not rate:
+        return False
+    if abs(allowed / rate - EM25_SHARE) > EM25_TOLERANCE or not _minor_procedure_beside(det, l):
+        return False
+    det.__dict__.setdefault("_jlm_em25", []).append((l, allowed, rate, r, one_off))
+    return True
+
+
+def settle_em25(det: Any) -> None:
+    """K14: a payer that allows a visit code with 25 beside a minor procedure at half its own rate on EM25_MIN_LINES lines
+    or more, EM25_MIN_SHARE of such visits of that code it paid that year or more, does it as a policy: one item for the
+    owner per payer and year (in the owner's work, detect.OWNER_WORK_SIGNALS), with every line of those codes and its
+    dollars; never a one-off underpayment a biller appeals line by line. Weighed code by code: the payer's usual rate for
+    one code can be read wrong (a plan's own schedule), and its lines must not hide another code's routine cut. A code the
+    payer halved now and then: each line stays a one-off, as before."""
+    held = det.__dict__.pop("_jlm_em25", None) or []
+    if not held:
+        return
+    from .codes import EM_CODES
+    groups = {(h[0].get("payer_group"), h[0].get("year")) for h in held}
+    # every visit with 25 beside a minor procedure the payer paid that year, by code, and those it allowed at half its own
+    # rate (whatever list they are on: a routine amount of five lines or more is already the owner's own question)
+    seen: dict[tuple, int] = defaultdict(int)
+    cut: dict[tuple, int] = defaultdict(int)
+    for l in det.lines:
+        if (l.get("payer_group"), l.get("year")) not in groups or l.get("procedure_code") not in EM_CODES \
+                or "25" not in (l.get("modifiers_list") or []) or (l.get("paid_cents") or 0) <= 0 \
+                or l.get("claim_status_code") not in ("1", "19") or not _minor_procedure_beside(det, l):
+            continue
+        rate, _b, _r = det.usual_rate(l, l["procedure_code"])
+        if not rate:
+            continue
+        key = (l.get("payer_group"), l.get("year"), l["procedure_code"])
+        seen[key] += 1
+        if abs((l.get("allowed_cents") or 0) / rate - EM25_SHARE) <= EM25_TOLERANCE:
+            cut[key] += 1
+    by: dict[tuple, list] = defaultdict(list)
+    for h in held:
+        by[(h[0].get("payer_group"), h[0].get("year"))].append(h)
+    for (grp, year), all_hs in sorted(by.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
+        hs, n, den, per = [], 0, 0, {}
+        for code in sorted({h[0]["procedure_code"] for h in all_hs}):
+            mine = [h for h in all_hs if h[0]["procedure_code"] == code]
+            nc = max(cut.get((grp, year, code), 0), len(mine))
+            dc = max(seen.get((grp, year, code), 0), nc)
+            if nc < EM25_MIN_LINES or nc / dc < EM25_MIN_SHARE:
+                for l, allowed, _rate, r, one_off in mine:
+                    det._emit_underpaid(l, allowed, r, one_off)
+                continue
+            hs += mine
+            n += nc
+            den += dc
+            per[code] = [nc, dc]
+        if not hs:
+            continue
+        from .detect import _fid
+        for l, allowed, rate, _r, _o in hs:
+            # the line's one-off leaves by rule: its dollars are on the owner's question (key below)
+            retire(det, _fid("UNDERPAID_VS_OWN_RATE", l["line_key"]), "em25_policy", rate - allowed)
+        gap = sum(rate - allowed for _l, allowed, rate, _r, _o in hs)
+        codes = sorted({h[0].get("procedure_code") for h in hs})
+        base = {"payer_group": grp, "payer_kind": hs[0][0].get("payer_kind"), "payer_name": grp, "year": year}
+        ev = {"lines": n, "listed_lines": len(hs), "visits_with_25_beside_a_minor_procedure": den, "share": round(n / den, 3), "codes": codes,
+              "halved_of_visits_by_code": per,
+              "pct_of_rate": EM25_SHARE, "line_keys": sorted(h[0]["line_key"] for h in hs)[:200],
+              "cents_by_line": [[h[0]["line_key"], h[2] - h[1]] for h in sorted(hs, key=lambda h: h[0]["line_key"])][:200],
+              "note": "Check the contract: this payer allows a visit with modifier 25 billed with a minor procedure at half its "
+                      "rate as a routine practice. If the contract does not say so, it is one dispute for every claim listed."}
+        det._emit(EM25_SIGNAL, "contract", "medium", "renegotiate",
+                  f"{grp} {year}: a visit with modifier 25 beside a minor procedure allowed at half the payer's own rate on {n} "
+                  f"of {den} such visits", None, None, gap, None, None, ev, key_parts=(EM25_SIGNAL, grp, year), claim=base)
+
+
+# --------------------------------------------------------------------------------------------- K17, K19, K20: read right
+AUTH_REASONS = frozenset({"197", "198", "15", "39", "210", "243", "62"})
+NONCOV_REASONS = frozenset({"96", "204"})
+NEARLY_NOTHING = 0.10               # allowed at a tenth of the payer's rate or less: the line was denied, not priced
+
+
+def denial_instead(adj: list, short: int, code: str, allowed: int, grp: str | None) -> tuple | None:
+    """K17: a line allowed at nearly nothing (a tenth of the rate or less) whose authorization or coverage denial makes up
+    nine tenths of its shortfall or more (allowed $0.98 with CO-197 for the rest) is that denial: (signal, category,
+    severity, actionable, title, reason), sized, ranked and dated as one. None: a shortfall of its own. A line the payer
+    priced (allowed $32.78 of $46.83 with a late-authorization reduction) keeps the rate rules: its amount, when routine, is
+    the payer's pattern for the owner, never one denial a line."""
+    if short <= 0 or allowed > NEARLY_NOTHING * (allowed + short):
+        return None
+    by: dict[str, int] = defaultdict(int)
+    for g, rc, a in adj:
+        if g in ("CO", "PI", "OA") and (rc in AUTH_REASONS or rc in NONCOV_REASONS) and a > 0:
+            by[rc] += a
+    if not by or sum(by.values()) < 0.9 * short:
+        return None
+    rc = max(sorted(by), key=lambda k: by[k])
+    words = f"allowed only {_usd(allowed)} ({grp or 'the payer'})"
+    if rc in AUTH_REASONS:
+        return "DENIED_AUTH", "denial", "high", "appeal", f"{code} denied: authorization ({rc}); {words}", rc
+    return "DENIED_NONCOVERED", "denial", "low", "review", f"{code} not covered ({rc}); {words}", rc
+
+
+def modifier_question(carcs: set, rarcs: list, mods: list) -> bool:
+    """K19: CO-16 with N657 ('bill with the appropriate code') on a visit carrying 24 or 57: a modifier question on a
+    procedure day (resend with the right modifier and the note), never a denial of the visit's level."""
+    return "16" in carcs and "N657" in set(rarcs) and bool({"24", "57"} & set(mods or []))
+
+
+HMO_SIGNAL = "HMO_ZERO_ALLOWED"
+
+
+def hmo_zero(l: dict, adj: list, pr: int, allowed: int, paid: int) -> bool:
+    """K20: an HMO product's line with nothing allowed, nothing paid, nothing on the patient and the whole charge written
+    down as contractual (CO-45): capitation or another arrangement, the owner's contract question; never a level cut."""
+    charge = l.get("charge_cents") or 0
+    if str(l.get("claim_filing_indicator") or "").strip().upper() != "HM" or allowed or paid or pr or charge <= 0:
+        return False
+    return sum(a for g, rc, a in adj if rc == "45" and g in ("CO", "PI", "OA")) >= charge
+
+
+# ------------------------------------------------------------------------------------------------- A: G2211 answers
+def g2211_answer(l: dict, adj: list) -> str | None:
+    """A: how a G2211 line the payer paid nothing on counts toward the payer's G2211 question: 'covered' when the payer
+    allowed it and put it on the patient (a deductible, coinsurance or copay) or allowed it above $0 with a contractual
+    write-down; 'skip' for a duplicate (OA-18: the first answer counts); None, a denial."""
+    if (l.get("paid_cents") or 0) > 0:
+        return None
+    reasons = {(g, rc) for g, rc, a in adj if a}
+    if any(rc == "18" for _g, rc in reasons):
+        return "skip"
+    if (l.get("allowed_cents") or 0) > 0:
+        return "covered"
+    if reasons and all(g == "PR" and rc in ("1", "2", "3") for g, rc in reasons):
+        return "covered"
+    return None
+
+
+def g2211_route(det: Any, grp: str, year: str, d: dict, tot: int) -> None:
+    """A: a payer's G2211 question the earlier count raised (every zero line a denial) that the new count no longer raises
+    leaves with its rule named (det.retired), never kept as vanished."""
+    old_tot = int(d.get("old_tot") or 0)
+    was = old_tot >= 25 and int(d.get("old_zero") or 0) / max(old_tot, 1) >= 0.5
+    now = tot >= 25 and d["zero"] / max(tot, 1) >= 0.5
+    if was and not now:
+        from .detect import _fid
+        retire(det, _fid("G2211_DENIED", grp, year), "g2211_not_denials", 0)
+
+
+# ---------------------------------------------------------------------------------------------- N, C23: enrollment
+ENROLLMENT_SIGNAL = "DENIED_ENROLLMENT"
+_ENROLL_PAIRS = {"185": "N767", "147": "M16", "B7": "N570"}
+# items whose work is their own whatever reason they carry: a claim nobody answered or sent, a second payer to bill, a
+# takeback, a credit or a payment to post is never an enrollment question
+NOT_ENROLLMENT = frozenset({"NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT", "SECONDARY_NOT_BILLED", "TAKEBACK", "CREDIT_BALANCE",
+                            "REMIT_NOT_POSTED", "FORWARDED_TO_CARRIER", "FEE_SKIM"})
+
+
+def enrollment_reason(carc: Any, rarc: Any) -> bool:
+    """The owner's default (2 Dec 2026): CO-208 (the clinician's NPI not matched), N570 (credentialing data missing or
+    invalid, with B7 or any reason), CO-185 with N767 (not enrolled in the member's Medicaid state program), CO-147 with M16
+    (no contracted rate loaded for the clinician): an enrollment or credentialing question."""
+    c = str(carc or "").strip().upper()
+    rs = _rarcs(rarc)
+    if c == "208" or "N570" in rs:
+        return True
+    need = _ENROLL_PAIRS.get(c)
+    return bool(need and need in rs)
+
+
+def after_rules(det: Any) -> int:
+    """N, C23: every denial whose reason says the clinician is not enrolled or credentialed with the payer is the owner's
+    question (detect.OWNER_WORK_SIGNALS): one enrollment, retroactive where the payer allows it, then corrected claims inside
+    their windows. Its signal becomes DENIED_ENROLLMENT and its id stays the one it had, so a person's work stays with it;
+    its dollars and windows are its own, on the owner's line. Run once, after every rule emitted (detect.run)."""
+    n = 0
+    for f in det.findings.values():
+        if f.get("category") == "denial" and f.get("signal") not in NOT_ENROLLMENT and f.get("signal") != ENROLLMENT_SIGNAL \
+                and enrollment_reason(f.get("carc"), f.get("rarc")):
+            f["signal"] = ENROLLMENT_SIGNAL
+            n += 1
+    det.ema_counts["enrollment_to_owner"] += n
+    return n
+
+
+# ------------------------------------------------------------------------------------------ C14, C17: EMA's own items
+def pricing_remainder(conn: sqlite3.Connection, ln: dict, by_reason: dict) -> bool:
+    """C17: an EMA line the payer allowed and that was paid to that allowed amount, the insurer and the patient together
+    (within $1), carries no denial: a noncontractual reason EMA posted beside it is a pricing remainder (sequestration
+    posted under another reason, the charge above the allowed amount). A level change (CO-150, CO-186) is a denial still.
+    The allowed amount is the one a check posted on the line (ema_line_payments): EMA's line total adds it once a row."""
+    try:
+        row = conn.execute("SELECT MAX(COALESCE(allowed, 0)) FROM ema_line_payments WHERE link = ? AND svc = ? AND cpt = ?",
+                           (ln.get("link"), ln.get("svc"), ln.get("cpt"))).fetchone()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:pricing_remainder", level="warning")     # no allowed amount read: the line is judged as before
+        return False
+    allowed = int((row or [0])[0] or 0)
+    if allowed <= 0:
+        return False
+    codes = {k[1] for k, v in by_reason.items() if v > 0}
+    if codes & {"150", "186"}:
+        return False
+    return int(ln.get("ins_paid") or 0) + int(ln.get("pat_paid_joined") or 0) >= allowed - 100
+
+
+def rejected_answered(conn: sqlite3.Connection, claims: dict) -> dict[str, dict]:
+    """C14: the claims EMA calls Rejected whose payer (the same company) answered every line of the bill on an 835 all
+    the same: the claim reached the payer, and its lines are judged by that 835's own items. {claim key: {'date': the
+    newest such answer, 'payer'}}."""
+    from .detect import payer_company
+    from .states import _grp_kind, bill_of
+    want = {key: bill_of(k.get("claim_id")) for key, k in claims.items() if k.get("claim_id")}
+    want = {key: b for key, b in want.items() if b}
+    if not want or not _table(conn, "claims") or not _table(conn, "lines"):
+        return {}
+    _temp(conn, "jl_rb", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in sorted(set(want.values()))])
+    got: dict[str, list] = defaultdict(list)
+    for b, pcn, payer, dos, code, ocode, paid_on in conn.execute(
+            """SELECT b.bill, c.patient_control_number, c.payer_name, COALESCE(l.service_date, c.statement_from), l.procedure_code,
+                      l.original_procedure_code, c.payment_date
+               FROM temp.jl_rb b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
+               JOIN transactions t ON t.transaction_key = c.transaction_key JOIN lines l ON l.claim_key = c.claim_key
+               WHERE COALESCE(t.superseded, 0) = 0"""):
+        if bill_of(pcn) == b:
+            got[b].append((payer_company(_grp_kind(payer)[0]), str(dos or "")[:10], code, ocode, paid_on))
+    _drop(conn, "jl_rb")
+    out: dict[str, dict] = {}
+    for key, b in want.items():
+        k = claims[key]
+        mine = payer_company(k.get("group"))
+        rows = [x for x in got.get(b, []) if mine and x[0] == mine]
+        need = {(c, str(s or "")[:10]) for (c, s) in k.get("lines") or {} if c}
+        have = {(x[2], x[1]) for x in rows} | {(x[3], x[1]) for x in rows if x[3]}
+        if rows and need and need <= have:
+            out[key] = {"date": max(str(x[4] or "") for x in rows), "payer": k.get("group")}
+    return out
+
+
+# --------------------------------------------------------------------------------------------- C22: a second payer's day
+def second_limit(rule: dict | None, deadline: str | None, last: str | None, counted: str) -> tuple:
+    """C22 (the owner's default, 2 Dec 2026): a second payer whose own rule does not say how it counts a claim it gets
+    second keeps its limit from the date of service as its last day. The later day counted from the first payer's
+    remittance is not confirmed in its manual: an item past the confirmed limit is lost (expired), never listed until a
+    day nobody confirmed."""
+    if not rule or rule.get("cob") or not last:
+        return deadline, last, counted
+    return deadline, None, (counted + "; the day counted from the remittance is not confirmed for this payer, so the limit "
+                            "from the date of service is its last day")
+
+
+# --------------------------------------------------------------------------------------------- C15: the answer's wait
+NO835_MIN_LINES = 20                # a payer's payments with no 835 measured on at least this many lines
+NO835_SHARE = 0.5                   # ... and at least half of the lines it paid
+
+
+def answer_wait(det: Any, group: str | None, base: int) -> int:
+    """C15: how long a claim waits before 'no answer' is the payer's usual answer time from the 835s, or, for a payer whose
+    payments reach EMA with no 835 (on NO835_MIN_LINES lines or more, and NO835_SHARE of the lines it paid), the time those
+    take to be posted (95th percentile, from the date of service), whichever is longer: a claim paid by paper check is
+    never chased before its check comes."""
+    det.__dict__.setdefault("_jlm_base_wait", {})[group or ""] = base       # the 835 wait, for paper_wait's route out
+    lag = _no835_lags(det).get(group or "")
+    return max(base, lag) if lag else base
+
+
+PAPER_WAIT = "no_answer_waits_for_paper_checks"
+
+
+def paper_wait(det: Any, pcn: str, group: str | None, sent: str | None, first_day: str | None, due: str | None,
+               through: str | None, billed: Any) -> None:
+    """C15: a claim the exports' never-answered pass puts on the waiting view only because its payer's checks with no 835
+    take longer than its 835s (answer_wait) would have been listed under the 835 wait: its item, if it was listed, leaves
+    by this named rule with its dollars counted (Detector.retired, meta ema:wiring), never kept as vanished; the waiting
+    view shows the claim with its due day, and it is listed again under the same id once that day passes unanswered. Only
+    that pass waits longer (it knows the claim was sent and not rejected; the 837 pass keeps the 835s' time), and a claim
+    not due under either wait is not touched."""
+    from .detect import NO_ANSWER_DAYS, OPEN_837_ID, _add_days, _fid
+    base = (det.__dict__.get("_jlm_base_wait") or {}).get(group or "")
+    if base is None or not sent or not due or not through:
+        return
+    due0 = _add_days(sent, NO_ANSWER_DAYS)
+    usual0 = _add_days(first_day, base) if first_day else None
+    if usual0 and (not due0 or usual0 > due0):
+        due0 = usual0
+    if not due0 or not (due0 <= through < due):
+        return
+    # one claim, one item, whichever pass listed it before (the exports' pass or the 837s')
+    det._retire(_fid("EMA_OPEN_CLAIM", pcn), PAPER_WAIT)
+    retire(det, _fid(OPEN_837_ID, pcn), PAPER_WAIT, billed)
+
+
+def _no835_lags(det: Any) -> dict[str, int]:
+    got = det.__dict__.get("_jlm_no835")
+    if got is not None:
+        return got
+    out: dict[str, int] = {}
+    det.__dict__["_jlm_no835"] = out
+    c = det.conn
+    if not _table(c, "ema_lines") or not {"ins_paid_no835", "first_ins_paid", "svc", "payer_group"} <= _cols(c, "ema_lines"):
+        return out
+    paid = {g: int(n or 0) for g, n in c.execute("""SELECT payer_group, COUNT(*) FROM ema_lines WHERE COALESCE(ins_paid, 0) > 0
+                                                    AND payer_group IS NOT NULL GROUP BY 1""")}
+    by: dict[str, list] = defaultdict(list)
+    for grp, n in c.execute("""SELECT payer_group, CAST(julianday(first_ins_paid) - julianday(svc) AS INTEGER) FROM ema_lines
+                               WHERE COALESCE(ins_paid_no835, 0) > 0 AND first_ins_paid IS NOT NULL AND svc IS NOT NULL
+                                 AND payer_group IS NOT NULL"""):
+        if n is not None and 0 <= n <= 730:
+            by[grp].append(int(n))
+    for grp, xs in by.items():
+        # a payer whose payments arrive without an 835: most of them (a payer that sends 835s for most of its claims keeps
+        # their answer time; its few paper checks are no reason to hold back the rest)
+        if len(xs) >= NO835_MIN_LINES and len(xs) >= NO835_SHARE * max(paid.get(grp, 0), 1):
+            xs.sort()
+            out[grp] = xs[min(len(xs) - 1, int(round(0.95 * (len(xs) - 1))))]
+    return out
+
+
+# ============================================================================================================ states
+def facts(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
+    """The facts guard JLM's state rules read beyond states.facts_of's (gathered in bulk, once per chunk of items):
+    {finding id: {'global': the same service adjudicated as global on another claim (C18, K7), 'sends': the same
+    service's 837 sends on the patient's other bills (O), 'first_837': the store's first 837 (O), 'shared': the patients
+    an 835 claim id carries (T), 'own_bill': whether a bill of the practice carries the line (T), 'auth': whether a claim
+    sent carries an authorization number (C16), 'twin': the patient's earlier EMA claim that carried every code of this one at
+    the same charges and was paid (C16)}}."""
+    out: dict[str, dict] = {f["finding_id"]: {} for f in items}
+    try:
+        _global_facts(conn, items, out)
+        _timely_facts(conn, items, out)
+        _shared_facts(conn, items, out)
+        _auth_facts(conn, items, out)
+        _twin_facts(conn, items, out)
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:facts", level="warning")      # without them the items keep their usual states
+    return out
+
+
+def _bill(pcn: Any) -> str | None:
+    from .states import bill_of
+    return bill_of(pcn)
+
+
+def _split_codes(conn: sqlite3.Connection) -> frozenset:
+    try:
+        from .ema_checks import split_codes
+        return split_codes(conn)
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:split_codes", level="warning")
+        return frozenset()
+
+
+GLOBAL_SIGNALS = ("EMA_DENIED", "NO_ANSWER", "DENIED_OTHER", "PROCEDURE_BUNDLED")
+
+
+def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
+    """C18, K7: for a part (-26 or -TC) of a code billed in parts, the same patient's same code and date adjudicated as the
+    whole service (no 26 or TC) on another claim, for at least as many units: paid, or allowed and put on the patient."""
+    cand = [f for f in items if f.get("signal") in GLOBAL_SIGNALS and f.get("procedure_code") and f.get("service_date")]
+    if not cand or not _table(conn, "lines") or not _table(conn, "claims"):
+        return
+    split = _split_codes(conn)
+    cand = [f for f in cand if str(f.get("procedure_code")).upper() in split]
+    if not cand:
+        return
+    # each item's part, units and patient: its own 835 line (K7's B20), else its bill's 837 line (C18's EMA denial)
+    want: dict[str, dict] = {}
+    for f in cand:
+        if f.get("line_key"):
+            r = conn.execute("""SELECT l.modifiers, COALESCE(l.paid_units, l.original_units, 1), c.patient_id, l.claim_key
+                                FROM lines l JOIN claims c ON c.claim_key = l.claim_key WHERE l.line_key = ?""",
+                             (f["line_key"],)).fetchone()
+            if r and {"26", "TC"} & _mods(r[0]) and r[2]:
+                want[f["finding_id"]] = {"units": float(r[1] or 1), "pid": str(r[2]).strip(), "claim": r[3], "bill": _bill(f.get("patient_control_number"))}
+        elif f.get("signal") in ("EMA_DENIED", "NO_ANSWER") and _table(conn, "lines_837") and _table(conn, "claims_837"):
+            b = _bill(f.get("patient_control_number"))
+            if not b:
+                continue
+            for mods, units, sub in conn.execute(
+                    """SELECT l.modifiers, l.units, c.subscriber_id FROM lines_837 l JOIN claims_837 c ON c.claim_837_key = l.claim_837_key
+                       WHERE l.patient_control_number >= ? AND l.patient_control_number < ? AND l.procedure_code = ?
+                         AND COALESCE(l.service_date, c.service_date) = ? AND TRIM(COALESCE(c.frequency_code, '')) <> '8'""",
+                    (b, b + "~", f["procedure_code"], str(f["service_date"])[:10])):
+                if {"26", "TC"} & _mods(mods) and sub:
+                    want[f["finding_id"]] = {"units": float(units or 1), "pid": str(sub).strip(), "claim": None, "bill": b}
+                    break
+    if not want:
+        return
+    _temp(conn, "jl_gp", ["pid TEXT PRIMARY KEY"], [(w["pid"],) for w in want.values()])
+    # a line's date of service, else its claim's (a remittance that dates the claim only), as the detection run reads it
+    rows = conn.execute("""SELECT TRIM(c.patient_id), l.procedure_code, COALESCE(l.service_date, c.statement_from), l.modifiers,
+                                  l.paid_cents, l.allowed_cents,
+                                  COALESCE(l.paid_units, l.original_units, 1), t.payment_date, t.payer_name, l.claim_key,
+                                  l.patient_control_number, l.line_key
+                           FROM claims c JOIN temp.jl_gp p ON p.pid = TRIM(c.patient_id)
+                           JOIN lines l ON l.claim_key = c.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
+                           WHERE COALESCE(t.superseded, 0) = 0""").fetchall()
+    _drop(conn, "jl_gp")
+    by: dict[tuple, list] = defaultdict(list)
+    for pid, code, dos, mods, paid, allowed, units, paid_on, payer, ck, pcn, lk in rows:
+        if {"26", "TC"} & _mods(mods):
+            continue
+        by[(pid, code, str(dos or "")[:10])].append({"paid": paid or 0, "allowed": allowed or 0, "units": float(units or 1),
+                                                    "date": paid_on, "payer": payer, "claim": ck, "bill": _bill(pcn), "line": lk})
+    for f in cand:
+        w = want.get(f["finding_id"])
+        if not w:
+            continue
+        xs = [x for x in by.get((w["pid"], f["procedure_code"], str(f["service_date"])[:10]), [])
+              if x["claim"] != w["claim"] and (not w["bill"] or x["bill"] != w["bill"])]
+        paid, allowed = sum(x["paid"] for x in xs), sum(x["allowed"] for x in xs)
+        units = sum(x["units"] for x in xs if x["paid"] > 0 or x["allowed"] > 0)
+        if xs and (paid > 0 or allowed > 0) and units >= w["units"]:
+            first = min((x for x in xs if x["paid"] > 0 or x["allowed"] > 0), key=lambda x: str(x["date"] or ""))
+            out[f["finding_id"]]["global"] = {"paid_cents": paid, "allowed_cents": allowed, "units": units, "date": first["date"],
+                                              "payer": first["payer"], "line": first["line"], "part_units": w["units"]}
+
+
+def _timely_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
+    """O: the store's first 837 (an archive that starts after the service could miss the first send), and the same
+    service's sends on the patient's other bills (the same subscriber id as the bill's own sends)."""
+    cand = [f for f in items if (f.get("signal") == "DENIED_TIMELY_FILING" or str(f.get("carc") or "") == "29")
+            and f.get("procedure_code") and f.get("service_date")]
+    if not cand or not _table(conn, "claims_837") or not _table(conn, "lines_837"):
+        return
+    first = conn.execute("SELECT MIN(bht_created) FROM claims_837 WHERE bht_created IS NOT NULL").fetchone()[0]
+    # where the 835s begin: an archive of answers that reaches back before the service shows any payer that answered an
+    # earlier send of the bill (_filed_late's coverage when the 837s begin after the service)
+    first_835 = (conn.execute("SELECT MIN(payment_date) FROM transactions WHERE payment_date IS NOT NULL").fetchone()[0]
+                 if _table(conn, "transactions") else None)
+    for f in cand:
+        o = out[f["finding_id"]]
+        o["first_837"] = str(first or "")[:10] or None
+        o["first_835"] = str(first_835 or "")[:10] or None
+        b = _bill(f.get("patient_control_number"))
+        if not b:
+            continue
+        subs = sorted({str(r[0]).strip() for r in conn.execute(
+            "SELECT subscriber_id FROM claims_837 WHERE patient_control_number >= ? AND patient_control_number < ? AND subscriber_id IS NOT NULL",
+            (b, b + "~")) if r[0] and str(r[0]).strip()})
+        if not subs:
+            continue
+        sends = []
+        for pcn, bht, payer, freq in conn.execute(
+                f"""SELECT c.patient_control_number, c.bht_created, c.payer_name, TRIM(COALESCE(c.frequency_code, ''))
+                    FROM claims_837 c JOIN lines_837 l ON l.claim_837_key = c.claim_837_key
+                    WHERE TRIM(c.subscriber_id) IN ({','.join('?' * len(subs))}) AND l.procedure_code = ?
+                      AND COALESCE(l.service_date, c.service_date) = ?""",
+                subs + [f["procedure_code"], str(f["service_date"])[:10]]):
+            if bht and freq != "8" and _bill(pcn) != b:
+                sends.append({"date": str(bht)[:10], "payer": payer})
+        o["sends"] = sends
+
+
+SHARED_MIN = 5                      # an 835 claim id carried by this many patients or more is not one bill (T)
+
+
+def _shared_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
+    """T: how many patients an 835 claim id carries in the archive, and, for one many share, whether a bill of the
+    practice carries the line: an 837 line of the code and date for the patient (the member id of the 835 claim as the
+    837's subscriber), or an EMA line of the code and date on the claims EMA ties to it."""
+    cand = [f for f in items if f.get("claim_key") and f.get("patient_control_number") and f.get("procedure_code")]
+    if not cand:
+        return
+    pcns = sorted({f["patient_control_number"] for f in cand})
+    n_of: dict[str, int] = {}
+    for i in range(0, len(pcns), 500):
+        part = pcns[i:i + 500]
+        for pcn, n in conn.execute(
+                f"""SELECT patient_control_number, COUNT(DISTINCT COALESCE(TRIM(patient_id), '') || '|' ||
+                           UPPER(COALESCE(TRIM(patient_last), '')) || '|' || UPPER(COALESCE(TRIM(patient_first), '')))
+                    FROM claims WHERE patient_control_number IN ({','.join('?' * len(part))}) GROUP BY 1""", part):
+            n_of[pcn] = int(n or 0)
+    for f in cand:
+        n = n_of.get(f["patient_control_number"], 0)
+        if n < SHARED_MIN:
+            continue
+        o = out[f["finding_id"]]
+        o["shared"] = n
+        own = False
+        r = conn.execute("SELECT TRIM(patient_id) FROM claims WHERE claim_key = ?", (f["claim_key"],)).fetchone()
+        pid = r[0] if r else None
+        if pid and _table(conn, "claims_837") and _table(conn, "lines_837"):
+            own = conn.execute("""SELECT 1 FROM claims_837 c JOIN lines_837 l ON l.claim_837_key = c.claim_837_key
+                                  WHERE TRIM(c.subscriber_id) = ? AND l.procedure_code = ?
+                                    AND COALESCE(l.service_date, c.service_date) = ? LIMIT 1""",
+                               (pid, f["procedure_code"], str(f.get("service_date") or "")[:10])).fetchone() is not None
+        o["own_bill"] = own
+
+
+def _auth_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
+    """C16: whether any claim sent for an EMA authorization denial's bill carries an authorization number."""
+    cand = [f for f in items if f.get("signal") == "EMA_DENIED" and str(f.get("carc") or "") in AUTH_REASONS]
+    if not cand or not _table(conn, "claims_837") or "prior_auth" not in _cols(conn, "claims_837"):
+        return
+    for f in cand:
+        b = _bill(f.get("patient_control_number"))
+        # an EMA claim no bill of the 837s is tied to: no claim sent for it is on file either
+        rows = conn.execute("SELECT prior_auth FROM claims_837 WHERE patient_control_number >= ? AND patient_control_number < ?",
+                            (b, b + "~")).fetchall() if b else []
+        out[f["finding_id"]]["auth"] = {"sends": len(rows), "with_number": sum(1 for r in rows if r[0] and str(r[0]).strip())}
+
+
+TWIN_DAYS = 10                      # a 10-day global period, and the days in which one visit entered twice shows up again
+
+
+def _twin_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
+    """C16: for an EMA denial, the patient's other EMA claim dated within the TWIN_DAYS before it that carried every code
+    of this claim at the same charges and was paid, when a code among them is a procedure with a 10- or 90-day global
+    period that still covered the second day: one visit entered twice, or a visit inside that global period. Only the
+    visit notes can tell which (the store holds none to read). A series of the same treatment week after week (radiation,
+    phototherapy) carries no such global period and is never one."""
+    from .codes import GLOBAL_DAYS
+    cand = [f for f in items if f.get("signal") == "EMA_DENIED" and f.get("ema_link") is not None]
+    if not cand or not _table(conn, "ema_lines") \
+            or not {"name_key", "link", "svc", "cpt", "charges", "ins_paid"} <= _cols(conn, "ema_lines"):
+        return
+    for f in cand:
+        own = [r for r in conn.execute("SELECT name_key, svc, cpt, charges FROM ema_lines WHERE link = ?", (f["ema_link"],))
+               if r[0] is not None and r[1] and r[2] and (r[3] or 0) > 0]
+        reach = max((GLOBAL_DAYS.get(r[2]) or 0 for r in own if GLOBAL_DAYS.get(r[2]) in (10, 90)), default=0)
+        if not own or not reach:
+            continue
+        day = min(str(r[1])[:10] for r in own)
+        start = _add(day, -min(TWIN_DAYS, reach))
+        if not start:
+            continue
+        need: dict[tuple, int] = defaultdict(int)
+        for r in own:
+            need[(r[2], int(r[3]))] += 1
+        by: dict[tuple, list] = defaultdict(list)
+        for link, svc, cpt, charges, paid in conn.execute(
+                """SELECT link, svc, cpt, charges, ins_paid FROM ema_lines
+                   WHERE name_key = ? AND link <> ? AND svc >= ? AND svc < ?""", (own[0][0], f["ema_link"], start, day)):
+            by[(link, str(svc)[:10])].append((cpt, int(charges or 0), int(paid or 0)))
+        # the nearest earlier claim that carried every line again and was paid
+        for (link, svc), ls in sorted(by.items(), key=lambda kv: kv[0][1], reverse=True):
+            have: dict[tuple, int] = defaultdict(int)
+            for cpt, charges, _p in ls:
+                have[(cpt, charges)] += 1
+            paid = sum(p for _c, _ch, p in ls)
+            if paid > 0 and all(have[k] >= v for k, v in need.items()):
+                out[f["finding_id"]]["twin"] = {"days": _days(svc, day), "paid_cents": paid, "codes": sorted({k[0] for k in need})}
+                break
+
+
+def context(conn: sqlite3.Connection) -> dict:
+    """What every item's guard JLM rule shares: the owner's floor and EMA's posting lag by payer group."""
+    ctx = {"stake_floor": floor_record(conn)["cents"], "posting_lag": {}}
+    try:
+        from . import ema_checks as ec
+        if _table(conn, "ema_checks"):
+            ctx["posting_lag"] = ec._lags(conn)
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:posting_lag", level="warning")    # the default lag then holds
+    return ctx
+
+
+MONEY = ("denial", "bundling", "downcoding", "underpayment")
+CLAIM_ITEMS = ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT", "EMA_DENIED")
+# never 'nothing at stake' whatever their size: their money has rules of its own
+OWN_MONEY = frozenset({"SECONDARY_NOT_BILLED", "CREDIT_BALANCE", "TAKEBACK", "FEE_SKIM", "REMIT_NOT_POSTED"})
+
+
+def decide(fx: dict, today: str, put, res: dict, past_all: bool) -> dict | None:
+    """Guard JLM's states, in this order (states._decide calls it once, after a person's status, the payment proofs and
+    guard A's settled rules): the global answered a part billed again; a post-op visit's resend with 24 denied again; a
+    timely-filing denial filed late; a shared claim id's line no bill carries; an EMA denial needing an authorization
+    not on file, the visit notes of a twin visit, or the record of a level denial; EMA's Ready for Posting; nothing at
+    stake. None: the usual states decide."""
+    f = fx["item"]
+    sig, cat = f.get("signal") or "", f.get("category") or ""
+    if cat not in MONEY and sig not in CLAIM_ITEMS:
+        return None
+    j = fx.get("jlm") or {}
+    for rule in (_global_answered, _postop_done, _filed_late, _no_own_bill, _needs_authorization, _needs_notes, _needs_level_record,
+                 _ready_for_posting, _nothing_at_stake):
+        got = rule(fx, j, today, put, res, past_all)
+        if got:
+            return got
+    return None
+
+
+def _global_answered(fx, j, today, put, res, past_all):
+    g = j.get("global")
+    if not g:
+        return None
+    f = fx["item"]
+    code = f.get("procedure_code")
+    text = (f"Answered as the whole service: {g.get('payer') or 'the payer'} adjudicated {code} for {g['units']:g} unit(s) on "
+            f"{_day(g.get('date'))} on another claim (paid {_usd(g['paid_cents'])}, allowed {_usd(g['allowed_cents'])}); this "
+            f"part of it ({g['part_units']:g} unit(s)) billed again is not owed")
+    res["proof"] = {"rule": "global_answered", "cents": 0, "date": g.get("date"), "payer": g.get("payer"), "source": "835", "text": text}
+    res["appeal_block"] = "paid"
+    return put("done", "global_answered", text, [{"source": "835", "kind": "proof", "date": g.get("date"), "text": text}])
+
+
+def _postop_done(fx, j, today, put, res, past_all):
+    f = fx["item"]
+    post = _ev(f).get("postop")
+    if not isinstance(post, dict) or not isinstance(post.get("resend_24"), dict):
+        return None
+    r24 = post["resend_24"]
+    code = f.get("procedure_code") or "The visit"
+    text = (f"Included in the global period: {code} of {_day(f.get('service_date'))} came after {_whose(post)} "
+            f"{post.get('procedure')} of {_day(post.get('procedure_date'))} ({post.get('global_days')}-day global period), and "
+            f"its resend with modifier 24 was denied again on {_day(r24.get('date'))} ({', '.join(r24.get('reasons') or []) or 'bundled'})")
+    rows = [{"source": "835", "kind": "proof", "date": post.get("procedure_date"),
+             "text": f"{post.get('procedure')} on {_day(post.get('procedure_date'))}, {post.get('global_days')}-day global period"},
+            {"source": "835", "kind": "proof", "date": r24.get("date"), "text": f"{code}-24 denied again on {_day(r24.get('date'))}"}]
+    res["appeal_block"] = "decided"
+    return put("done", "included_in_global", text, rows)
+
+
+def _company(name: Any) -> str:
+    """The company behind a payer name as an 837 or an 835 writes it (one company's products are one payer here)."""
+    from .detect import payer_company
+    from .states import _grp_kind
+    return payer_company(_grp_kind(name)[0]) if name else ""
+
+
+def _filed_late(fx, j, today, put, res, past_all):
+    """O (the owner's default, 2 Dec 2026): a timely-filing denial is lost when the first claim for the service to any
+    payer went out after this payer's first-filing limit. An earlier send to another payer inside the limit keeps it listed
+    (proof of timely filing), unless the claim reached this payer only after its own limit counted again from that other
+    payer's answer (the most a rebill after a wrong payer's answer is given: the owner's question names it). Only where the
+    837s on file reach back far enough that no earlier send can hide before them: before the service, or before the
+    payer's limit when the 835s (which reach back before the service) show no payer answered the bill before the first
+    send on file. No 835 received date or EMA submission date inside the limit may contradict it."""
+    f = fx["item"]
+    if not (f.get("signal") == "DENIED_TIMELY_FILING" or str(f.get("carc") or "") == "29"):
+        return None
+    dos, code = str(f.get("service_date") or "")[:10], f.get("procedure_code")
+    first_837 = j.get("first_837")
+    if not dos or not code or not first_837:
+        return None
+    from .states import timely_proof
+    tp = timely_proof(f, fx)
+    limit = tp.get("limit")
+    window = _days(dos, limit)
+    if not limit or window is None or window <= 0:
+        return None
+    sends = sorted({(s["date"][:10], s.get("payer") or "") for s in fx.get("s837") or []
+                    if s.get("date") and s.get("freq") != "8" and (not s.get("services") or (dos, code) in s["services"])}
+                   | {(s["date"][:10], s.get("payer") or "") for s in j.get("sends") or [] if s.get("date")})
+    if not sends:
+        return None
+    first, payer = sends[0]
+    answers = sorted((str(x.get("date") or "")[:10], x.get("payer") or "", str(x.get("received") or "")[:10])
+                     for x in (fx.get("r835") or {}).get("rows") or [] if x.get("date"))
+    first_835 = j.get("first_835")
+    if not (first_837 <= dos or (first_837 <= limit and first_835 and first_835 <= dos
+                                 and not any(d < first for d, _p, _r in answers))):
+        return None             # an earlier send could lie before the 837s on file: nothing is proven
+    grp = f.get("payer_group") or "The payer"
+    sub = tp.get("submitted")
+    rows = [{"source": "837", "kind": "proof", "date": first, "text": f"First claim sent on {_day(first)} to {payer or 'a payer'}"},
+            {"source": "codes", "kind": "proof", "date": limit, "text": f"{grp}'s first-filing limit: {_day(limit)} ({tp.get('label')})"},
+            {"source": "835", "kind": "proof", "date": f.get("payment_date"),
+             "text": f"{grp} denied it as filed late (CO-29) on {_day(f.get('payment_date'))}"}]
+    if first > limit:
+        if any(d and d <= limit for d in (tp.get("received"), sub)):
+            return None
+        text = (f"Lost to timely filing: the first claim for {code} of {_day(dos)} went out on {_day(first)} (837, to "
+                f"{payer or 'a payer'}), after {grp}'s first-filing limit of {_day(limit)} ({tp.get('label')}); its CO-29 is "
+                "right and no appeal can win it")
+        res["closed_on"], res["closed_basis"] = limit, tp.get("label")
+        return put("expired", "filed_late", text, rows)
+    # an earlier send to another payer inside the limit: lost only when this payer got the claim after its own limit counted
+    # again from that payer's answer
+    mine = _company(f.get("payer_group"))
+    here = [d for d, p in sends if mine and _company(p) == mine]
+    if not mine or not here or here[0] <= limit:
+        return None
+    if any(r and r <= limit for d, p, r in answers if _company(p) == mine):
+        return None             # this payer itself received a claim of the bill inside its limit
+    other = [(d, p) for d, p, _r in answers if d <= here[0] and _company(p) not in ("", mine)]
+    if not other:
+        return None             # no other payer's answer on file: the proof of timely filing may still exist
+    oa, op = other[-1]
+    until = _add(oa, window)
+    if not until or here[0] <= until or (sub and oa < sub <= until):
+        return None
+    text = (f"Lost to timely filing: {code} of {_day(dos)} went first to {_grp_name(op)} on {_day(first)}, which answered on "
+            f"{_day(oa)}; the claim reached {grp} only on {_day(here[0])}, {_days(oa, here[0])} days after that answer and later "
+            f"than {grp}'s own limit ({window} days, {tp.get('label')}) even counted from it. Its CO-29 is right and no appeal "
+            "can win it")
+    rows.insert(1, {"source": "835", "kind": "proof", "date": oa, "text": f"{_grp_name(op)} answered on {_day(oa)}"})
+    rows.insert(2, {"source": "837", "kind": "proof", "date": here[0], "text": f"Sent to {grp} on {_day(here[0])}"})
+    res["closed_on"], res["closed_basis"] = until, tp.get("label")
+    return put("expired", "filed_late", text, rows)
+
+
+def _grp_name(name: Any) -> str:
+    from .states import _grp_kind
+    return _grp_kind(name)[0] if name else "another payer"
+
+
+def _no_own_bill(fx, j, today, put, res, past_all):
+    if not j.get("shared") or j.get("own_bill"):
+        return None
+    f = fx["item"]
+    code, dos = f.get("procedure_code"), f.get("service_date")
+    if any(ln.get("cpt") == code and str(ln.get("svc") or "")[:10] == str(dos or "")[:10] for ln in (fx.get("ema") or {}).get("lines") or []):
+        return None
+    text = (f"No bill of the practice carries this line: its 835 claim id is shared by {j['shared']} patients, and no claim sent "
+            f"(837) and no EMA line has {code} on {_day(dos)} for this patient. Check whose service it is before any work")
+    return put("cant_check", "no_own_bill", text)
+
+
+def _needs_authorization(fx, j, today, put, res, past_all):
+    a = j.get("auth")
+    if not isinstance(a, dict) or a.get("with_number"):
+        return None
+    f = fx["item"]
+    how = ("no claim sent for this bill is on file" if not a.get("sends") else
+           "no claim sent for this bill carries an authorization number")
+    text = (f"EMA shows {f.get('payer_group') or 'the payer'} denied it for authorization (CO-{f.get('carc')}), no remittance is on "
+            f"file, and {how}: whether an authorization existed cannot be checked here. Find the authorization (or confirm none was "
+            "needed) and the EOB before any appeal")
+    return put("cant_check", "authorization_not_on_file", text)
+
+
+def _needs_notes(fx, j, today, put, res, past_all):
+    """C16: an EMA denial of a claim whose every line was billed at the same charges on the patient's claim a few days
+    earlier, which was paid: one visit entered twice (nothing more is owed), or a visit inside the global period of a
+    procedure billed the first day. The visit notes of both days decide, and the store holds none: can't check."""
+    t = j.get("twin")
+    if not isinstance(t, dict):
+        return None
+    f = fx["item"]
+    text = (f"Can't check here: {', '.join(t.get('codes') or []) or 'the same codes'} at the same charges were billed {t.get('days')} "
+            f"day(s) earlier for this patient and paid ({_usd(t.get('paid_cents'))}): either one visit entered twice, or a visit "
+            f"inside the global period of a procedure billed that first day. The visit notes of both days decide; read them "
+            f"before any appeal to {f.get('payer_group') or 'the payer'}")
+    return put("cant_check", "twin_visit_needs_notes", text)
+
+
+LEVEL_REASONS = frozenset({"150", "151"})       # the payer says the record does not support the level or the number billed
+
+
+def _needs_level_record(fx, j, today, put, res, past_all):
+    """C16: an EMA denial of the level of service (CO-150, CO-151) with no remittance on file: the payer's EOB (its remark
+    codes) and the visit note decide whether the level stands, and the store holds neither: can't check, saying so."""
+    f = fx["item"]
+    carc = str(f.get("carc") or "")
+    if f.get("signal") != "EMA_DENIED" or carc not in LEVEL_REASONS:
+        return None
+    text = (f"Can't check here: EMA shows {f.get('payer_group') or 'the payer'} denied {f.get('procedure_code') or 'the service'} as "
+            f"not supported by the record (CO-{carc}), and no remittance is on file. The payer's EOB (its remark codes) and the "
+            "visit note decide whether to appeal; get both first")
+    return put("cant_check", "level_needs_record", text)
+
+
+def _ready_for_posting(fx, j, today, put, res, past_all):
+    """C25: EMA's Ready for Posting on a claim nobody answered, dated after the send, says the payer's remittance reached
+    EMA: the item waits for EMA's posting lag (95th percentile for the payer group), then asks for the posting. Never
+    closed on the status: the posting or the 835 closes it."""
+    f = fx["item"]
+    if f.get("signal") != "NO_ANSWER":
+        return None
+    sent = str(_ev(f).get("sent") or "")[:10]
+    lines = (fx.get("ema") or {}).get("lines") or []
+    ready = [ln for ln in lines if "READY FOR POSTING" in str(ln.get("status") or "").upper()]
+    if not ready:
+        return None
+    seen = [str(e.get("first_seen") or "")[:10] for e in (fx.get("ema") or {}).get("events") or []
+            if "READY FOR POSTING" in str(e.get("value") or "").upper() and e.get("first_seen")]
+    since = min(seen) if seen else min(str(ln.get("as_of") or "")[:10] for ln in ready)
+    if not since or (sent and since < sent):
+        return None
+    from .ema_checks import _lag
+    lag = _lag((fx.get("ctx") or {}).get("posting_lag") or {}, f.get("payer_group"))
+    follow = _add(since, lag)
+    grp = f.get("payer_group") or "the payer"
+    if follow and follow >= today:
+        res["appeal_block"] = "waiting"
+        return put("waiting", "ready_for_posting", f"EMA shows {grp}'s remittance Ready for Posting since {_day(since)}: the payer "
+                   f"answered. It waits for EMA's posting (usually within {lag} days); check on {_day(follow)} if it is not posted",
+                   follow=follow)
+    res["appeal_block"] = "post"
+    return put("work_now", "ready_for_posting", f"EMA has held {grp}'s remittance Ready for Posting since {_day(since)}, longer than "
+               f"EMA usually takes ({lag} days): post it in EMA; the posting or the 835 closes the item")
+
+
+def _nothing_at_stake(fx, j, today, put, res, past_all):
+    """C, C14 (the owner's default, 2 Dec 2026): a line charged under the owner's floor that no payer's rate gives an amount
+    (a no-cost supply line at a cent a unit, a $0 post-op visit) has nothing at stake; and a code-change or downcoding item
+    with nothing short is no shortfall (K3: a copay or sequestration is not one). Accepted, the reason in the decision
+    log, counted on the Results page by payer and code."""
+    f = fx["item"]
+    sig, cat = f.get("signal") or "", f.get("category") or ""
+    if sig in OWN_MONEY:
+        return None
+    code = f.get("procedure_code") or "the line"
+    grp = f.get("payer_group") or "the payer"
+    short = f.get("shortfall_cents")
+    if cat == "downcoding" and short is not None and int(short) <= 0:
+        text = (f"Nothing at stake: {grp}'s answer of {code} leaves nothing short of what it is due (the patient's share or "
+                "sequestration is no shortfall)")
+        return put("accepted", FLOOR_RULE, text, [{"source": "835", "kind": "proof", "date": f.get("payment_date"), "text": text}])
+    charge, exp = f.get("charge_cents"), f.get("expected_cents")
+    floor = _floor(fx)
+    if charge is None or int(charge) >= floor or (exp is not None and int(exp) > 0):
+        return None
+    text = (f"Nothing at stake: {code} is charged {_usd(charge)}, under the owner's floor of {_usd(floor)}, and no payer's rate "
+            f"gives it an amount ({grp})")
+    return put("accepted", FLOOR_RULE, text, [{"source": f.get("source") or "835", "kind": "proof",
+                                                "date": f.get("payment_date") or f.get("service_date"), "text": text}])
+
+
+def ready_step(f: dict, fx: dict, st: dict):
+    """The story's next step for EMA's Ready for Posting held past its usual lag (C25)."""
+    grp = f.get("payer_group") or "the payer"
+    action = f"Post {grp}'s remittance in EMA: EMA shows it Ready for Posting and has not posted it."
+    steps = ["Open the claim in EMA and post the remittance that is waiting: payment, adjustments and patient share as the EOB shows.",
+             "If the remittance is not there, get the EOB from the payer's portal and post it."]
+    return action, steps, "Payment poster", None, "Post it now: the payer has answered"
+
+
+def postop_step(f: dict) -> str | None:
+    """The corrected claim's words for a post-op visit (K9): modifier 24, and only for an unrelated problem."""
+    post = _ev(f).get("postop")
+    if not isinstance(post, dict):
+        return None
+    code = f.get("procedure_code") or "the visit"
+    return (f"{code} falls inside the {post.get('global_days')}-day global period of {_whose(post)} {post.get('procedure')} "
+            f"of {_day(post.get('procedure_date'))}: a post-op visit is included in the surgery's payment. Send a corrected claim "
+            f"with modifier 24 and the note only if the note shows a problem unrelated to that surgery")
