@@ -135,7 +135,9 @@ fix, a break of the fix that made the test fail, and an exact restore (`git diff
 Tests: tests/test_guard_a.py and tests/test_guard_a_settled.py, 144 cases, pass on python3 3.13 (SQLite 3.53), the newest
 libraries, 3.12 (SQLite 3.45) and 3.11.1 (SQLite 3.40.0). Eleven breaks, each failing its test: the reversal, the Pursue,
 the other payer's limit, J's limit, J's stated limit, and the recode's company, family, beside-codes (837 and 835 sides),
-first answer and payer.
+first answer and payer. The regression set on d0c7c5c (python3 3.13, SQLite 3.53): the 76 test files that read the states
+or name the changed rules, 4,276 passed and 1 skipped (as before); the 30 further files that read the story, the policy
+page or the switches, 988 passed; tests/test_docs.py 40 passed, 1 skipped. No page changed (static/ untouched).
 
 ### Measurement (private copy, main's run of 2026-11-24; one cycle of this tree, then every state recomputed by the final code)
 
