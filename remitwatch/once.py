@@ -161,8 +161,9 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
     the bill: payments (claim status 1, 19, 2, 3) less what the posting ledger took back from them (reversals, PLB
     recoupments: detect.standing), against the payer's newest full payment of it (its newest processing that paid the
     service). The 835s prove a duplicate returned ({'kind': '835', ...}) when what stands across the takeback's own services
-    is at least the sum of their newest full payments, every one of them short on its own was paid by at least two
-    processings (paid again: a corrected or replacement claim, or the payer's own reprocessing), and at least one was.
+    is at least the sum of their newest full payments, each of them still holds a standing payment, every one of them
+    short on its own was paid by at least two processings (paid again: a corrected or replacement claim, or the payer's
+    own reprocessing), and at least one was.
     Pooling only the takeback's own services absorbs how the ledger spread one recoupment over the lines it names; another
     code's payment on the same bill and day is never a payment of the service (a split claim's other payer claim number, a
     reprocessing that paid something else). Else, where EMA's postings of every service's lines (the bill, the day, its
@@ -204,7 +205,7 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
     net = full = paid = 0
     last = ""
     fulls: list[int] = []
-    again = short_once = False
+    again = short_once = bare = False
     for day, codes in svcs:
         pays = [l for l in rows if _day(l) == day and _codes(l) & codes and l.get("claim_status_code") in PAYING
                 and (l.get("paid_cents") or 0) > 0 and (pcn is None or l.get("patient_control_number") == pcn)
@@ -219,6 +220,10 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
         k = max(procs, key=lambda c: (when[c], c))
         s_full, s_net = procs[k], sum(int(standing.get(l["line_key"], 0)) for l in pays)
         again = again or len(procs) > 1
+        # each service needs a payment of its own still standing: another service's surplus (a payment it got twice) never
+        # stands in for a service whose every payment was taken back, and a service paid once and taken back was never paid
+        # again (the independent check of 2 Dec 2026)
+        bare = bare or not (s_net >= s_full - TOLERANCE_CENTS or s_net > TOLERANCE_CENTS)
         short_once = short_once or (s_net < s_full - TOLERANCE_CENTS and len(procs) < 2)
         keys |= set(procs)
         full, net, paid = full + s_full, net + s_net, paid + sum(procs.values())
@@ -230,7 +235,7 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
         out["replaced"] = {c: sorted(r) for c, r in sorted(replaced.items())}
     if full <= 0:
         return None
-    if again and not short_once and net >= full - TOLERANCE_CENTS:
+    if again and not short_once and not bare and net >= full - TOLERANCE_CENTS:
         return dict(out, kind="835")
     held = taken = 0
     for (day, codes), s_full in zip(svcs, fulls):

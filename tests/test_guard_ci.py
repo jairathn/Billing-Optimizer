@@ -280,6 +280,20 @@ def test_k10_a_service_paid_once_and_taken_back_is_never_covered_by_another_serv
     assert n and (n["kind"], n["net_cents"], n["full_cents"], n["codes"]) == ("835", 90000, 45000, ["17311"]), n
 
 
+def test_k10_a_service_whose_every_payment_was_taken_back_is_never_covered_by_another_services_surplus():
+    """correction_net on its own: the recoupment named the first answer (17311 $450.00 and 11102 $500.00). 17311 was paid
+    again by the corrected claim, and both of its payments were taken back: nothing of it stands. 11102 was paid three
+    times and none was taken back: $1,500.00 stands against its newest $500.00. Pooled, $1,500.00 passes the $950.00 of
+    newest payments; per service, 17311 has no standing payment, so the recoupment is work."""
+    from remitwatch import once
+    from remitwatch.detect import bill_of
+    o = [_pay("C1", "17311", 45000, "2026-01-20", 0), _pay("C1", "11102", 50000, "2026-01-20", 1)]
+    lines = o + [_pay("C2", "17311", 45000, "2026-02-20", 0), _pay("C2", "11102", 50000, "2026-02-20", 1),
+                 _pay("C3", "11102", 50000, "2026-03-20", 0)]
+    det = _Det(lines, {"C1-1": 50000, "C2-1": 50000, "C3-0": 50000}, {"C1": "PC1", "C2": "PC2", "C3": "PC3"})
+    assert once.correction_net(det, bill_of(F.claim_id(8)), o, once._company_of("Anthem / BCBS")) is None
+
+
 # ------------------------------------------------------------------------- C12: a second payer's share taken back
 def test_c12_a_second_payers_share_taken_back_after_the_first_payer_left_nothing_on_the_patient_is_correct(world):
     """The first payer's final answer of 17312 is CO-150 with nothing on the patient. The second payer paid $152.48 as
