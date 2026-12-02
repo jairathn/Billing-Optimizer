@@ -4,7 +4,9 @@ Branch wip/guard-JLM (from dcc7194, the base of wip/integ). Commits: 121b667 and
 the rules and their tests), d381faf (this run: O's rebill counted from another payer's answer and 837s that begin after
 the service, K14 weighed code by code, K17 only for a line allowed at nearly nothing, C16's twin visits and level
 denials, and the existing tests that now see the CO-208 claim on the owner's line), 5df247b (the owner's floor on the
-Write-off policy page, both hosts; README's layout), and this file.
+Write-off policy page, both hosts; README's layout), 2bfaa8a (existing tests that met the owner's enrollment
+question; this file), 376db6f and f4d90d2 (C15's waiting claims routed out by name, the longer wait only where EMA's
+exports show the claim sent and not rejected; the crossover test reads the owner's C22 default).
 
 Where the code is: `remitwatch/stakes.py` holds every rule. Hooks, each commented with its cluster:
 - `detect.py`: `run_line_rules` (K3 `code_change`/`emit_em_bundled`/`n22_listed`, K20 `hmo_zero`, K19 `modifier_question`,
@@ -96,9 +98,16 @@ the source was restored and `git diff --stat` matched. The earlier run's tests w
   counted); a $0.01 99024 is nothing at stake. Tests: both `test_c14_*`. All 3 WRONG gone; RIGHT 7247eced, c65af2ea,
   ff0f05f3, 8258d5e4 kept.
 - C15. Built as the default says, for a payer whose payments mostly reach EMA with no 835 (20 lines or more, half of what
-  it paid): the wait before NO_ANSWER is the 95th percentile of those payments' lag. Test: `test_c15_*`. No payer group of
-  the copy qualifies (Cigna sends 835s for most claims), so its three UNSURE items stay listed; RIGHT NO_ANSWER and
-  TAKEBACK items kept.
+  it paid): the wait before NO_ANSWER is the 95th percentile of those payments' lag from the service. Eleven payer groups
+  of the copy qualify (VA Community Care, Tricare, CHAMPVA, Medicaid (other) and seven smaller plans; 41 to 133 days
+  against the 835s' 45). Only the exports' never-answered pass waits longer, where EMA shows the claim sent and not
+  rejected; the 837 pass keeps the 835s' time (a claim that never reached the payer is never waited on for its checks:
+  the third measurement showed one, VA, RIGHT 2a3cbc58, now listed again). A claim due under the 835 wait and waiting
+  under the checks' leaves by name (`no_answer_waits_for_paper_checks`: 82 claims, $31,748.82 billed) and is listed again
+  under the same id once its due day passes unanswered; before that route out, the self-check kept 16 such items as
+  vanished. Tests: the three `test_c15_*`. Cigna is not one of the eleven, so the cluster's three UNSURE items stay
+  listed. RIGHT 10824cf9 (Imagine 360, paper checks up to 97 days after the service, its answers on file not yet reaching
+  that day) waits: owner question 8.
 - C16. Fixed. An EMA denial whose answer needs a document the store does not hold is can't check, saying what is missing:
   an authorization denial with no authorization number on any claim sent (`authorization_not_on_file`), a level denial
   with no remittance (`level_needs_record`: the EOB and the note), a claim billed again at the same charges inside the
@@ -136,19 +145,22 @@ the source was restored and `git diff --stat` matched. The earlier run's tests w
    120-day reconsideration window; Anthem commercial's own limit). Nothing changed.
 6. U: 29580 billed with 36471 on the same leg: mark never pursued, as 77600 is? Nothing changed.
 7. K14: is Ambetter's half rate for a visit with 25 in its contract? K20: is the HMO product capitated?
-8. C15: for a member whose payments come by paper check from a payer that mostly sends 835s, wait longer?
+8. C15: the wait for a payer paid by paper checks is the 95th percentile of their lag (built; RIGHT 10824cf9 waits for
+   it). A shorter percentile? And for a member whose payments come by paper check from a payer that mostly sends 835s
+   (the cluster's Cigna example), wait longer too?
 9. C23: work Medicaid crossover denials for enrollment (CO-208)? They are on the owner's line now.
 
-## Measurement (private copy of main's run of 2026-11-24, one cycle of 5df247b's detection code; aggregates only)
+## Measurement (private copy of main's run of 2026-11-24, one cycle of f4d90d2's detection code; aggregates only)
 
 The prescribed command (GOLD_EXCLUDE_AFTER = the owner-work list), base dcc7194 against this tree:
-- Work now after: base 3,300 items, sort value $228,834.68; this tree 3,171 items, $226,079.84.
-- WRONG still listed 343 -> 309; WRONG gone 380 -> 414; RIGHT left 34 -> 35 (b6565843, owner question 3); AMOUNT_OFF
-  unchanged (left 3, still off 50, now right 4).
+- Work now after: base 3,300 items, sort value $228,834.68; this tree 3,158 items, $224,659.73.
+- WRONG still listed 343 -> 309; WRONG gone 380 -> 414; RIGHT left 34 -> 36: b6565843 (C22, owner question 3) and
+  10824cf9 (C15, owner question 8), both by the owner's defaults, their evidence above; AMOUNT_OFF unchanged (left 3,
+  still off 50, now right 4).
 - Joined 6: EM25_REDUCTION_POLICY 1 ($369.44, the owner's item), the base's own 3 CLAIM_DENIED_UNPAID and 1
   REMIT_NOT_POSTED, and the K19 relabel above.
 With this unit's owner signals left out too (G2211_DENIED, DENIED_ENROLLMENT, EM25_REDUCTION_POLICY, HMO_ZERO_ALLOWED):
-3,104 items, $225,288.82; WRONG still listed 296; RIGHT left 40 and AMOUNT_OFF left 4 (the 35 and 3 above, and the 5
+3,091 items, $223,868.71; WRONG still listed 296; RIGHT left 41 and AMOUNT_OFF left 4 (the 36 and 3 above, and the 5
 RIGHT items and 1 AMOUNT_OFF item of A and N moved to the owner's line).
 This unit's clusters (denials A C J N O T U, ema-side C14 to C26, coding K3 to K20): all 52 WRONG items were on the
 original Work now; 41 left it (34 under the prescribed list, which still counts the 7 WRONG items of A and N moved to the
@@ -156,15 +168,20 @@ owner's line); the 11 still listed are K11 (2, owner question), U (2, owner ques
 unit), K17 (1, listed as an authorization denial by design), J (1, listed with the rebill route by design), K9 (3, no
 denied resend on file: listed with the post-op words by design) and O 6fb86c13 (the files on file cannot rule out an
 earlier send).
-What left, by rule (the base measurement's Work now -> this tree, owner signals left out, 176 items): enrollment to the
+What left, by rule (the base measurement's Work now -> this tree, owner signals left out, 189 items): enrollment to the
 owner 45; second payer past its limit 30; authorization not on file 21; code changes 18 retired and 8 with nothing short;
-nothing at stake 16; global answered 12; filed late 5; EM25 policy 5 one-offs; rejected but answered 5; no own bill 3;
-B20 closed elsewhere 2; EMA pricing remainders 2; level and twin can't check 2; Ready for Posting 1; HMO to the owner 1.
-None of the 176 is a RIGHT or AMOUNT_OFF item of the review but b6565843 (above) and the 6 moved to the owner's line
-(RIGHT e7de8752, 6ab1848f, 6363d94a of A, 811dc78e and 231c3098 of N; AMOUNT_OFF 2a62152d of N, $580.00).
-Counters (meta ema:wiring): code_change_echo 5, code_change_split 3,
-code_change_nothing_short 18, em25_policy 8 ($369.44), ema_pricing_remainder 4, enrollment_to_owner 205,
-g2211_not_denials 1, rejected_answered 12.
+nothing at stake 16; claims waiting for paper checks 13; global answered 12; filed late 5; EM25 policy 5 one-offs;
+rejected but answered 5; no own bill 3; B20 closed elsewhere 2; EMA pricing remainders 2; level and twin can't check 2;
+Ready for Posting 1; HMO to the owner 1. None of the 189 is a RIGHT or AMOUNT_OFF item of the review but b6565843 and
+10824cf9 (above) and the 6 moved to the owner's line (RIGHT e7de8752, 6ab1848f, 6363d94a of A, 811dc78e and 231c3098 of
+N; AMOUNT_OFF 2a62152d of N, $580.00).
+Counters (meta ema:wiring): code_change_echo 5, code_change_split 3, code_change_nothing_short 18, em25_policy 8
+($369.44), ema_pricing_remainder 4, enrollment_to_owner 205 ($17,913.19), g2211_not_denials 1, rejected_answered 12,
+no_answer_waits_for_paper_checks 82 ($31,748.82 billed).
+The run's self-check: vanished and left_record fail on 6 items that are not this unit's: three second-payer shares of
+the shape guard A's C21 rule settles (two of them its test's named examples) and three Anthem underpayments of 17311
+and 13101 that no rule of this unit reaches (no code change, no authorization or coverage reason, no visit with 25).
+This unit's own route-outs are all named (the first measurement of this run had 16 more, the C15 waits: 376db6f).
 
 ## Tests run
 

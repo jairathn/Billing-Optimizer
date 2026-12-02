@@ -326,8 +326,10 @@ def test_an_indiana_medicaid_npi_denial_stays_workable_while_its_corrected_claim
     book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi="MC", plan="", dos="20260801") + [denied]
     got = _run(tmp_path, compact, book, "20260824", "IN MEDICAID", "IHCP1", today="2026-11-01")
     store = got.pop("_store")
-    f = got.get("CLAIM_DENIED_UNPAID")
-    assert f is not None, sorted(got)
+    # CO-208 (the NPI not matched) is an enrollment question on the owner's line since 2 Dec 2026 (guard JLM,
+    # remitwatch.stakes): the same whole-claim item under the id it had, with its own windows, still work
+    f = got.get("DENIED_ENROLLMENT")
+    assert f is not None and "CLAIM_DENIED_UNPAID" not in got, sorted(got)
     assert f["payer_group"] == "Medicaid IN" and f["appeal_deadline"] == "2026-10-23", (f["payer_group"], f["appeal_deadline"])
     assert f["work_state"] == "work_now", (f["appeal_deadline"], f["state_basis"])
     assert "2027" in f["state_basis"] and "corrected" in f["state_basis"].lower(), f["state_basis"]
