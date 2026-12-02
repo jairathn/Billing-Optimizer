@@ -151,14 +151,18 @@ def test_the_kinds_under_a_tile_and_a_payment_window_open_lists_of_that_size(tmp
         d = tc.get("/api/desk", params=q, auth=auth).json()
         assert "tiles" not in d
         for k in d["scope"]["kinds"]:
-            p = dict(q, live=1, kind=k["key"], limit=2000)
+            # the list as the page asks for it (the owner's work last, counted apart): its count line, the billers' part,
+            # is the kind's number. The owner's work can sit in a billers' kind since 2 Dec 2026 (guard JLM: the CO-208
+            # claim, an enrollment question, is a 'check' item) and is never in the kind's count
+            p = dict(q, live=1, kind=k["key"], limit=2000, owner_last=1)
             p.pop("tiles")
             r = tc.get("/api/findings", params=p, auth=auth).json()
-            assert (r["total"], r["shortfall_cents"] or 0) == (k["n"], k["cents"]), (q, k)
+            assert r["work"]["n"] + r["owner_work"]["n"] == r["total"], r
+            assert (r["work"]["n"], r["work"]["cents"] or 0) == (k["n"], k["cents"]), (q, k)
             c = tc.get("/api/worklist/counts", params={x: y for x, y in p.items() if x != "limit"}, auth=auth).json()
             for s in c["signals"]:
                 one = tc.get("/api/findings", params=dict(p, signal=s["signal"]), auth=auth).json()
-                assert (one["total"], one["shortfall_cents"] or 0) == (s["n"], s["cents"]), (q, k["key"], s)
+                assert (one["work"]["n"], one["work"]["cents"] or 0) == (s["n"], s["cents"]), (q, k["key"], s)
             assert sum(s["n"] for s in c["signals"]) == k["n"]
         if paid and status != "all":
             every = tc.get("/api/desk", params=dict(q, paid=0), auth=auth).json()["scope"]
