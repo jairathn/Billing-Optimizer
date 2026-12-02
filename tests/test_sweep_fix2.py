@@ -104,6 +104,26 @@ def test_p1_a_persons_clean_up_of_unpaid_denied_lines_on_many_patients_is_their_
     assert fig is not None
 
 
+def test_p1_on_the_store_image_the_serverless_site_loads(ledger, tmp_path):
+    """The same clean-up on the compact image cloud.py builds from bytes (tests/test_runlog.py's compact_store): the
+    bulk query and the states read it the same way."""
+    from remitwatch import ema_reports as er
+    from tests.test_runlog import compact_store
+    from tests.test_states import SALT_HEX
+    s = compact_store()
+    er.ensure_schema(s.conn)
+    s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
+    s.conn.commit()
+    try:
+        sweep_world(s, ledger, tmp_path, extra_items=True)
+        day = SWEEP.isoformat()
+        batch, sweeps = settled.bulk_days(s.conn)
+        assert (day, "CO", "45") in batch and sweeps.get((day, "CO", "16")) == {"lines": 10, "patients": 10}, (batch, sweeps)
+        assert all(st(s, TODAY, f"F{i}")["rule"] == "staff_writeoff" for i in range(1, 11))
+    finally:
+        s.close()
+
+
 def test_p1_a_residue_written_off_on_paid_lines_in_bulk_stays_nobodys_decision(store, ledger, tmp_path):
     """The control: ten patients' lines paid $80 each, a $3 CO-45 left on each written off the same day (no payment that
     day). A bulk posting: never read as a person's decision."""
