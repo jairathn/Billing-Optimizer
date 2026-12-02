@@ -267,7 +267,12 @@ def _is_denial(f: dict) -> bool:
     return f.get("signal") == "EMA_DENIED" or (f.get("category") in ("denial", "bundling") and f.get("signal") not in ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT"))
 
 
-def listed_once(items: list[dict], got: dict[str, dict]) -> int:
+UNDER_CHECK_DAYS = 30           # an item waiting under another is decided again by every run; this day only shows it again
+                                # on the Waiting list as due when no run has looked at it for a month (selfcheck: every
+                                # waiting item has its follow-up day)
+
+
+def listed_once(items: list[dict], got: dict[str, dict], today: str | None = None) -> int:
     """C10 and F: one piece of work listed under two signals is one item. After every item's state is decided (detect's
     save, states.states_of), each item below that is listed (Work now or Waiting) beside a listed item carrying the same
     money on the same service (bill, date and code) waits under it: state waiting, rule 'listed_under', the kept item
@@ -283,9 +288,13 @@ def listed_once(items: list[dict], got: dict[str, dict]) -> int:
       C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
            every code it lists has one, or its evidence names the items that already carry its remainder
            (remainder_also_on) and nothing of its own is left.
-    A person's status on the item that would wait (In progress, Appealed, or a state a person's status decided) is never
-    overwritten. The kept item is never one that waits under another in this pass, so nothing waits in a circle; when it
+    Its follow-up day is the kept item's when that one waits too, else UNDER_CHECK_DAYS from `today` (every waiting item
+    has its day). A person's status on the item that would wait (In progress, Appealed, or a state a person's status
+    decided) is never overwritten. The kept item is never one that waits under another in this pass, so nothing waits in a circle; when it
     leaves the lists, the next run decides the other on its own again. Returns how many items wait under another."""
+    from datetime import date, timedelta
+    from .states import _today
+    soon = (date.fromisoformat(_today(today)) + timedelta(days=UNDER_CHECK_DAYS)).isoformat()
     rows = {f["finding_id"]: f for f in items if f.get("finding_id")}
     evs: dict[str, dict] = {}
 
@@ -319,7 +328,9 @@ def listed_once(items: list[dict], got: dict[str, dict]) -> int:
                 "its own if that item leaves the lists")
         st = dict(got.get(fid) or {})
         st.pop("paid_first_partial", None)
-        st.update(work_state="waiting", rule=UNDER_RULE, state_basis=text, follow_up_on=None, appeal_block="waiting",
+        ks = got.get(keep) or {}
+        follow = ks.get("follow_up_on") if ks.get("work_state") == "waiting" and str(ks.get("follow_up_on") or "") >= _today(today) else soon
+        st.update(work_state="waiting", rule=UNDER_RULE, state_basis=text, follow_up_on=follow, appeal_block="waiting",
                   listed_under=keep, evidence=[{"source": "item", "kind": "proof", "date": None, "text": text}])
         got[fid] = st
         under[fid] = keep

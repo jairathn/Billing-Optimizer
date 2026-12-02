@@ -12456,7 +12456,7 @@ class Detector:
         # each dollar once (remitwatch.once, C10 and F): an item beside another listed item carrying the same money on the
         # same service waits under it, named, at $0, until that item leaves the lists
         from . import once
-        self.ema_counts["listed_under"] += self._ema_step("listed_once", once.listed_once, items, got) or 0
+        self.ema_counts["listed_under"] += self._ema_step("listed_once", once.listed_once, items, got, today=self.today) or 0
         for r in items:
             # every item's Skin substitute label, whatever its category and state (a label only: nothing below reads it)
             r["skin_kind"] = states.skin_kind(r) or ""

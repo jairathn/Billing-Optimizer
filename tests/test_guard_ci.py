@@ -225,7 +225,7 @@ def test_c10_a_claim_nobody_answered_waits_under_the_denial_ema_shows_for_the_sa
     got = {"a" * 24: decided(rule="note_unread"), "b" * 24: decided(rule="note_unread")}
     assert once.listed_once(items, got) == 1
     assert (got["a" * 24]["work_state"], got["a" * 24]["rule"], got["a" * 24]["listed_under"]) == ("waiting", "listed_under", "b" * 24)
-    assert "b" * 24 in got["a" * 24]["state_basis"] and got["a" * 24]["follow_up_on"] is None
+    assert "b" * 24 in got["a" * 24]["state_basis"] and got["a" * 24]["follow_up_on"] > "2026-04-01"
     assert got["b" * 24]["work_state"] == "work_now"
 
 
@@ -311,6 +311,8 @@ def test_c10_a_takeback_of_a_payment_the_payer_reprocessed_into_a_denial_waits_u
     remit(store, trace="880000601", paid_on="2026-03-03", claims=[{"pcn": cid, "icn": "PC601", "lines": [
         ln("99213", 127.80, 74.57, [("CO", "186", 51.71), ("CO", "253", 1.52)], svc=svc)]}])
     store.conn.execute("UPDATE lines SET original_procedure_code='99214' WHERE patient_control_number=? AND procedure_code='99213'", (cid,))
+    store.conn.commit()
+    run(store, today="2026-03-10")          # the run before the takeback: the self-checks' last good run
     remit(store, trace="880000602", paid_on="2026-07-01", claims=[
         {"pcn": cid, "icn": "PC602", "status": "22", "lines": [ln("99213", -127.80, -74.57, [("CO", "186", -51.71), ("CO", "253", -1.52)], svc=svc)]},
         {"pcn": cid, "icn": "PC603", "lines": [ln("99214", 127.80, 0, [("CO", "97", 127.80)], svc=svc)]}])
@@ -323,7 +325,12 @@ def test_c10_a_takeback_of_a_payment_the_payer_reprocessed_into_a_denial_waits_u
     assert (tb[0]["work_state"], tb[0]["state_rule"]) == ("waiting", "listed_under"), brief(tb)
     assert den[0]["finding_id"] in tb[0]["state_basis"] and den[0]["work_state"] == "work_now", (tb[0]["state_basis"], brief(den))
     assert (tb[0]["expected_value_cents"] or 0) == 0, tb[0]["expected_value_cents"]
-    assert listed(store, "TAKEBACK") == []
+    assert listed(store, "TAKEBACK", today="2026-08-01") == []
+    # every waiting item keeps its follow-up day (a critical self-check: without it the run is held in safe mode)
+    from remitwatch import selfcheck
+    assert tb[0]["follow_up_on"] and tb[0]["follow_up_on"] > "2026-08-01", tb[0]["follow_up_on"]
+    assert selfcheck.check_followup_date(store.conn, "2026-08-01")["n"] == 0
+    assert not selfcheck.safe_mode(store.conn).get("on"), selfcheck.safe_mode(store.conn)
     # the drawer says where it is worked, and never that the newest data would list it alone
     from remitwatch import story
     store.conn.row_factory = None
