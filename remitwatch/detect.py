@@ -311,17 +311,6 @@ EXTRA_FINDING_COLS = {
 WORK_DAYS_KEEP = 400            # the newest days kept on one item (a year of daily work and more)
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
 AUTO_NOTE_PREFIX = "Paid on a later remittance"
-# a later payment that leaves part of a denied service denied for one of these reasons (ema_ledger.reason_class) paid only
-# part of it: the item stays open for the rest (Detector.later_payment). Contractual, the patient's share, another payer's
-# share (cob) and reasons of no known class never hold it open
-DENIAL_GROUPS = ("CO", "OA", "PI")
-DENIED_PART_CLASSES = ("information", "auth", "medical_necessity", "noncovered", "provider", "timely", "coding", "frequency",
-                       "duplicate")
-
-
-def _el_reason_class(grp: str | None, code: str | None) -> str:
-    from .ema_ledger import reason_class
-    return reason_class(grp, code)
 # items from EMA's reports alone, or carrying their own facts: the line outcome (ema_checks.line_outcomes) is worked out
 # for the denials only EMA saw, never for these (an EMA payment on their own line is what they are about)
 EMA_NATIVE_SIGNALS = ("NOT_SENT", "REMIT_NOT_POSTED", "EMA_DENIAL_AS_CONTRACTUAL", "SECONDARY_NOT_BILLED",
@@ -3154,14 +3143,6 @@ class Detector:
             if got < need:
                 if got > 0:
                     self.partly_paid[l["line_key"]] = (first, got, need)
-                return None
-            # and must not leave part of it denied: a later payment whose own line the payer also denied in part, for a
-            # reason a person can work (missing information, an authorization, coverage...), paid only part of it. The item
-            # stays open for the rest, never closed as paid (the owner, 2 Dec 2026: worked, then partly paid, comes back
-            # for the rest); the part paid is its hint
-            if any((amt or 0) > 0 and g in DENIAL_GROUPS and _el_reason_class(g, r) in DENIED_PART_CLASSES
-                   for e in events for g, r, amt in self.adj.get(e[8], ())):
-                self.partly_paid[l["line_key"]] = (first, got, need)
                 return None
         out = LaterPayment(first if len(events) == 1 else first[:2] + (sum(e[2] for e in events),) + first[3:5] + (self.units_paid(events, part),) + first[6:])
         bill = bill_of(l.get("patient_control_number"))

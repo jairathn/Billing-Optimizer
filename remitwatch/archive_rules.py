@@ -249,13 +249,6 @@ class Ans:
                 and abs(rs[0][2] - ((self.charge or 0) - allowed)) <= 1)
 
 
-def _denied_part(x: Any) -> bool:
-    """A paying answer that also denied part of the service for a reason a person can work (detect.DENIED_PART_CLASSES):
-    a part payment, never the whole service paid."""
-    from .detect import DENIAL_GROUPS, DENIED_PART_CLASSES, _el_reason_class
-    return any((c or 0) > 0 and g in DENIAL_GROUPS and _el_reason_class(g, r) in DENIED_PART_CLASSES for g, r, c in (x.adj or ()))
-
-
 class Claim:
     """One 835 claim (CLP) on an item's bill, with its remittance's date, trace and payer. `halves` are the claims the payer
     split the same submission into on the same remittance (MA15: the same claim id and trace); `same_id` are the payer's
@@ -1514,10 +1507,6 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: 
                     out.append(_reclass(R_UNITS, f, "second_role_short", f"Paid in part {role}", hint, due["left_cents"], "work_now",
                                         proof, "proven", second_role=dict(due, date=p.paid_on, role=role, text=hint, arrived_cents=arrived)))
                     continue
-            if any(_denied_part(x) for x in later):
-                # the later payment also denied part of the service for a reason a person can work: it paid only part of
-                # it, and the item stays listed for the rest (the owner, 2 Dec 2026: worked, then partly paid, comes back)
-                continue
             note = (f"Paid on this line: {p.payer_name or 'the payer'} paid it {_usd(amt)}"
                     + (f" {role}" if role == "as secondary" else "") + f" on {p.paid_on}"
                     + ("; the unit it denied was another line of the claim." if others_unpaid else "."))

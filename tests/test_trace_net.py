@@ -147,15 +147,22 @@ def test_worked_then_denied_again_in_ema_is_work_now_with_that_answer_and_the_ne
 
 def test_worked_then_partly_paid_comes_back_for_the_rest(world, tmp_path):
     store, lg = world
+    # the item the trace holds, on each store kind's own facts; then the payer pays part of it after the work
     open_denial(store, lg, tmp_path, [worked()])
-    denied_again(store, paid=60)
     run(store, today="2026-05-03")
-    listed_at_once(store)
-    # never closed as paid: the payer paid $60.00 and denied the rest (CO-16), which stays listed with its next step
     it = the_item(store)
-    assert (it["work_state"], it["state_rule"], it["status"]) == ("work_now", hindsight.RULE_ANSWERED, "open")
-    assert "Anthem / BCBS paid $60.00 on Apr 20, 2026: check what is still open" in it["state_basis"]
-    assert it["state_basis"].endswith("and appeal the rest.")
+    assert it["work_state"] == "waiting"
+    fx = states.facts_of(store.conn, [it], today="2026-05-03")[it["finding_id"]]
+    fx["r835"]["rows"].append({"claim_key": "later", "line_key": "later-0", "date": ANSWER, "svc": S, "code": "99213", "ocode": None,
+                               "paid": 3000, "status": "1", "payer": "BLUE CROSS TEST", "adj": [("CO", "16", 12000)], "rmk": [],
+                               "tk": "TXLATER", "trace": "LATER1"})
+    fx.pop("_touches", None)
+    st = _decide(fx)
+    # never held and never closed: Work now at once with what was paid and the next step for the rest
+    assert (st["work_state"], st["rule"]) == ("work_now", hindsight.RULE_ANSWERED)
+    assert st["state_basis"] == ("Worked since the payer's answer of Mar 28, 2026 (a contractual adjustment of $20.00 (CO-45) posted in "
+                                 "EMA on Apr 10, 2026), and Anthem / BCBS paid $30.00 on Apr 20, 2026: check what is still open "
+                                 "($130.00 is still open in EMA) and appeal the rest.")
 
 
 def test_worked_twice_and_denied_twice_the_same_way_stays_listed(world, tmp_path):
