@@ -3337,11 +3337,17 @@ class Detector:
         part = component_of(l.get("modifiers_list"))
         by_service = self.__dict__.get("_paid_by_service")
         if by_service is None:
-            # every answer that paid something, by service (bill, code, date): the payer's own payments of a service
+            # every answer that paid something, by service (bill, code, date): the payer's own payments of a service. Only the
+            # services of lines paid nothing are kept, the only ones this sizes (a full index held 64 MB more on the copy)
+            want = {(bill_of(x["patient_control_number"]), x.get("procedure_code"), x["service_date"]) for x in self.lines
+                    if not (x.get("paid_cents") or 0) and x.get("service_date")}
             by_service = self._paid_by_service = defaultdict(list)
             for x in self.lines:
                 if (x.get("paid_cents") or 0) > 0 and x.get("service_date"):
-                    by_service[(bill_of(x["patient_control_number"]), x.get("procedure_code"), x["service_date"])].append(x)
+                    k = (bill_of(x["patient_control_number"]), x.get("procedure_code"), x["service_date"])
+                    if k in want:
+                        by_service[k].append(x)
+            del want
         own = [x for x in by_service.get(key, ()) if x["line_key"] != l.get("line_key") and x.get("payer_group") == l.get("payer_group")
                and component_of(x.get("modifiers_list")) == part]
         taken = [x for x in own if self._gone(x)]
@@ -8458,7 +8464,12 @@ class Detector:
         who = (ema or {}).get("person")
         for level in (("person", "group") if who is not None else ("group",)):
             for g in groups:
-                years = by_person.get((who, g, cpt)) if level == "person" else by_group.get((g, cpt))
+                if level == "person":
+                    years = {}
+                    for y, cents in by_person.get((who, g, cpt)) or ():      # (kept as pairs: counted when asked)
+                        years.setdefault(y, Counter())[cents] += 1
+                else:
+                    years = by_group.get((g, cpt))
                 if not years:
                     continue
                 pick = years.get(year) or sum(years.values(), Counter())
@@ -8476,14 +8487,16 @@ class Detector:
 
     def _load_ema_allowed(self) -> tuple[dict, dict]:
         """EMA's allowed amounts per unit from its postings of the payers' payments (ema_line_payments: the allowed amount
-        posted with each payment of a line, over the line's units), counted by year: {(patient, EMA payer group, code):
-        {year: Counter(cents)}} and {(EMA payer group, code): {year: Counter(cents)}}. The payer's own payments as the
+        posted with each payment of a line, over the line's units): {(patient, EMA payer group, code): ((year, cents), ...)}
+        (pairs, counted when asked: a Counter per person held 65 MB on the copy) and {(EMA payer group, code): {year:
+        Counter(cents)}}. The payer's own payments as the
         line's first payer only (a second payer's allowed is its share of the first's), never more than the line's charge (a
         line's figures summed over several postings are no allowed amount: ema_lines' allowed column adds up every posting
         row, above the charge on most lines), and no facility claim (a surgery center's amount says nothing of a
         clinician's fee)."""
-        by_person: dict[tuple, dict] = {}
+        by_person: dict[tuple, list] = {}
         by_group: dict[tuple, dict] = {}
+        years: dict[str, str] = {}          # one string per year, shared by every pair
         try:
             rows = self.conn.execute("""SELECT l.person, COALESCE(p.name_key, l.name_key), p.payer_group, p.cpt, p.svc, p.allowed,
                                                l.units, l.charges
@@ -8495,11 +8508,12 @@ class Detector:
                     continue
                 cents = int(round(allowed / (units if units and units >= 1 else 1)))
                 y = str(svc or "")[:4]
+                y = years.setdefault(y, y)
                 by_group.setdefault((g, cpt), {}).setdefault(y, Counter())[cents] += 1
                 # (EMA's person number, else the keyed name: tagged, so a person number never meets a name key)
                 who = ("p", person) if person is not None else (("n", nk) if nk is not None else None)
                 if who is not None:
-                    by_person.setdefault((who, g, cpt), {}).setdefault(y, Counter())[cents] += 1
+                    by_person.setdefault((who, g, cpt), []).append((y, cents))
         except sqlite3.Error as exc:
             # no EMA Production summary in this store (an 835-only site): nothing priced from EMA
             from . import runlog
