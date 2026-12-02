@@ -38,3 +38,26 @@ States on the release's run store (read-only, the release's code against this br
 reversal lines carry no amounts so its PLB is the real takeback); 17 credit_refund items are resized smaller ($436.35);
 1 moves back to credit_refund ($36.45: EMA posted its takeback as four rows on one day). None of the 15 moved is in the
 gold review; the two gold RIGHT credits the spec names stay credit_refund, sized at what is left.
+
+## P3. A reversal filed under another payer group of the same company
+
+The rule (remitwatch/states.py `_pair_reversals`, remitwatch/results.py `_pair_group`, alike): a reversal's candidate
+also counts, whatever its payer group, when it carries the reversal's own non-empty payer claim number (CLP07) and claim
+id, with the same code and charge (`states._same_claim_number`). Among candidates, after the received date, the mirrored
+reasons and the opposite payment, an answer dated before the reversal beats one on the reversal's own remittance, then
+the same group. Detect's ledger already pairs money reversals across UMR and Wausau by the claim number within one
+company (LEDGER_COMPANIES); these reversals took no money, so the ledger is unchanged.
+
+With the right pairing the old PI-B10 answer is reversed and the existing proof closes the item: the payer reversed the
+denial and reprocessed it to the patient's deductible, EMA shows the patient paid (done, moved_to_patient, its 835 proof
+row). On one same-day edge the sibling rule paid_by_patient_after_first_payer closes it (done, settled by the patient).
+
+Tests: the pairing in states and in Results (fails on 762a7e1), an earlier answer beating the new answer on the
+reversal's own remittance (PI-B10 again), controls (another claim number, another claim id), the full run (fails on
+762a7e1), edges (the same day, two reversals of one claim number), controls (a new PI-B10 answer, another claim number:
+still 'appeal it, or refund the patient'). Break checks: dropping the claim-number candidacy (states: 8 failures; Results:
+2) and the old score order (states: 1; Results: 1), each restored exactly.
+
+States on the release's run store (all 3,222 Work now items, read-only, release code against this branch's): 7
+EM_BUNDLED_MOD25 move from patient_paid_co to done (moved_to_patient), $0.00 shortfall; no other Work now item changes
+for P3. None of the 7 is in the gold review.

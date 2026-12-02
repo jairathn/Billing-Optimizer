@@ -868,15 +868,25 @@ def _same_payer_name(a: dict, b: dict) -> bool:
     return na == nb and na != "Unknown"
 
 
+def _same_claim_number(a: dict, b: dict) -> bool:
+    """Two answers of one claim by the payer's own records, whatever payer group their names fall in: the same non-empty
+    payer claim number (CLP07) and the same claim id (sweep fix 3, P3)."""
+    na, nb = str(a.get("pccn") or "").strip(), str(b.get("pccn") or "").strip()
+    return bool(na) and na == nb and bool(a.get("pcn")) and a.get("pcn") == b.get("pcn")
+
+
 def _pair_reversals(recs: list[dict]) -> None:
     """Mark each status-22 line with the line it reverses, and that line as reversed. A reversal repeats the received
     date of the claim it reverses (or a later one, the date the payer received the request to reprocess), so a line the
     payer received after the reversal's received date is never its pair (the new answer that often comes on the same
     remittance); among the rest (same payer, code and charge, answered on or before the reversal): the same received
-    date first, then the line whose reasons the reversal negates exactly, then the opposite payment, then an earlier
-    remittance, then the newest. The same payer by name counts too when the filing indicator moved the claim to another of
-    its products (a reversal then carries the new product's indicator), the same group preferred after the reasons and the
-    amount, as Results pairs them (results._pair_group). A reversal of a claim the archive does not hold stays unpaired."""
+    date first, then the line whose reasons the reversal negates exactly, then the opposite payment, then an answer dated
+    before the reversal over one on its own remittance, then the same group, then the newest. The same payer by name
+    counts too when the filing indicator moved the claim to another of its products (a reversal then carries the new
+    product's indicator); and so does any payer group when the answer carries the reversal's own payer claim number
+    (CLP07) and claim id (a company that reverses under another of its names: UMR's reversal of an answer it gave as
+    Wausau, sweep fix 3 P3). Results pairs them alike (results._pair_group). A reversal of a claim the archive does not hold
+    stays unpaired."""
     for x in recs:
         x.setdefault("reversed_by", None)
         x.setdefault("reverses", None)
@@ -884,7 +894,8 @@ def _pair_reversals(recs: list[dict]) -> None:
         rx = x.get("received")
         gx = row_group(x)[0]
         cands = [o for o in recs if o is not x and o["status"] != "22" and not o.get("reversed_by")
-                 and (o["date"] or "") <= (x["date"] or "") and (_same_payer(row_group(o)[0], gx) or _same_payer_name(o, x))
+                 and (o["date"] or "") <= (x["date"] or "")
+                 and (_same_payer(row_group(o)[0], gx) or _same_payer_name(o, x) or _same_claim_number(o, x))
                  and o["code"] == x["code"] and abs(o["charge"] or 0) == abs(x["charge"] or 0)
                  and (o["pccn"] == x["pccn"] or not o["pccn"] or not x["pccn"] or o["pcn"] == x["pcn"])
                  and not (rx and o.get("received") and o["received"] > rx)]
@@ -894,7 +905,7 @@ def _pair_reversals(recs: list[dict]) -> None:
 
         def score(o: dict) -> tuple:
             return (bool(rx) and o.get("received") == rx, bool(mirror) and sorted(o["adj"]) == mirror,
-                    (o["paid"] or 0) == -(x["paid"] or 0), _same_payer(row_group(o)[0], gx), (o["date"] or "") < (x["date"] or ""),
+                    (o["paid"] or 0) == -(x["paid"] or 0), (o["date"] or "") < (x["date"] or ""), _same_payer(row_group(o)[0], gx),
                     o["date"] or "", o["line_key"] or "")
         pick = max(cands, key=score)
         pick["reversed_by"] = x["line_key"] or x["claim_key"]

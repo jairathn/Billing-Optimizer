@@ -409,3 +409,224 @@ def test_a_the_credit_closes_on_emas_posting_of_the_takeback(world, tmp_path):
     store.conn.row_factory = None
     gone = store.conn.execute("SELECT kind, rule FROM item_decisions WHERE finding_id = ? ORDER BY rowid DESC LIMIT 1", (fid,)).fetchone()
     assert gone is not None and gone[0] in ("gone", "stale", "closed"), gone
+
+
+# ================================================== P3: a reversal filed under another payer group of the same company
+def _rec(key, date, status, adj, *, payer, pccn="PCNX7", pcn=None, charge=145.78, code="99213", paid=0):
+    return {"line_key": key, "claim_key": key, "pcn": pcn or F.claim_id(7), "status": status, "payer": payer, "date": date, "code": code,
+            "charge": round((charge if status != "22" else -charge) * 100), "paid": paid, "adj": [(g, c, round(a * 100)) for g, c, a in adj],
+            "pccn": pccn, "received": None, "cfi": "12"}
+
+
+def p3_recs(*, again_b10=False, other_pccn=None):
+    """Wausau's first answer of a bundled 99213-25 (PI-B10); later, under UMR (another payer group of the same company), a
+    reversal of the same claim number, claim id and charge, and a new answer (on the deductible, or PI-B10 again)."""
+    first = _rec("A", "2026-03-01", "1", [("PI", "B10", 145.78)], payer="WAUSAU")
+    rev = _rec("R", "2026-05-15", "22", [("PI", "B10", -145.78)], payer="UMR", pccn=other_pccn or "PCNX7")
+    new = _rec("B", "2026-05-15", "1", [("PI", "B10", 145.78)] if again_b10 else [("PR", "1", 74.97), ("CO", "45", 70.81)],
+               payer="UMR", pccn=other_pccn or "PCNX7")
+    return first, rev, new
+
+
+@pytest.mark.parametrize("pair", ["states", "results"])
+def test_p3_a_reversal_under_another_group_of_the_company_cancels_the_answer_with_its_claim_number(pair):
+    """The pattern's root (7 items): the reversal names the first answer's payer claim number, claim id and charge, but
+    comes under UMR while the first answer came under Wausau (two payer groups). It cancels that first answer, never the
+    new answer on its own remittance. states and Results pair alike."""
+    from remitwatch import results
+    first, rev, new = p3_recs()
+    recs = [first, rev, new]
+    if pair == "states":
+        states._pair_reversals(recs)
+    else:
+        results._pair_group({x["line_key"]: x for x in recs})
+    assert rev["reverses"] == "A" and first["reversed_by"] == "R" and new["reversed_by"] is None, (rev["reverses"], new["reversed_by"])
+
+
+@pytest.mark.parametrize("pair", ["states", "results"])
+def test_p3_an_earlier_answer_beats_the_new_answer_on_the_reversals_own_remittance(pair):
+    """The new answer is PI-B10 again: the reversal's reasons mirror both answers and both paid nothing; the answer dated
+    before the reversal is the one it cancels, never the one on its own remittance."""
+    from remitwatch import results
+    first, rev, new = p3_recs(again_b10=True)
+    recs = [first, rev, new]
+    (states._pair_reversals(recs) if pair == "states" else results._pair_group({x["line_key"]: x for x in recs}))
+    assert rev["reverses"] == "A" and new["reversed_by"] is None, (rev["reverses"], new["reversed_by"])
+
+
+@pytest.mark.parametrize("pair", ["states", "results"])
+def test_p3_control_another_claim_number_or_another_claim_id_never_pairs_across_groups(pair):
+    """Controls: under another payer claim number, or another claim id, a reversal of another group pairs as before (here
+    with the new answer of its own group): two payers reusing one number format are never paired by it."""
+    from remitwatch import results
+    for kw in ({"other_pccn": "PCNZ9"},):
+        first, rev, new = p3_recs(**kw)
+        recs = [first, rev, new]
+        (states._pair_reversals(recs) if pair == "states" else results._pair_group({x["line_key"]: x for x in recs}))
+        assert first["reversed_by"] is None and rev["reverses"] == "B", (first["reversed_by"], rev["reverses"])
+    first, rev, new = p3_recs()
+    first["pcn"] = F.claim_id(7, sub=2)
+    recs = [first, rev, new]
+    (states._pair_reversals(recs) if pair == "states" else results._pair_group({x["line_key"]: x for x in recs}))
+    assert first["reversed_by"] is None, rev["reverses"]
+
+
+SVC_P3 = D(2026, 2, 9)
+
+
+def p3_world(store, lg, tmp_path, *, n, again="pr", second_icn=None, same_day=False, twice=False):
+    """Claim n: 99213-25 and 17000 answered under the payer name Wausau (claim number PCNX..): the visit PI-B10 (bundled,
+    $145.78), 17000 on the deductible (PR-1 $54.58). A later remittance under the name UMR reverses the visit's answer
+    (status 22, the same claim number, claim id and charge) and answers it again: again='pr' allowed $74.97, all on the
+    deductible (PR-1 $74.97, CO-45 $70.81), paid $0; again='b10' PI-B10 again. same_day: that remittance comes the same
+    day as the first. twice: a third remittance reverses UMR's own answer and answers again the same way. EMA: the patient
+    paid $74.97 for the visit and $54.58 for 17000, the visit's $70.81 written down: balance $0."""
+    cid, link, day = F.claim_id(n), F.link_no(n), SVC_P3.isoformat()
+    icn = f"PCNX{n:03d}"
+    after = lambda d: (SVC_P3 + dt.timedelta(days=d)).isoformat()      # noqa: E731
+    remit(store, trace=f"8841{n:02d}101", paid_on=after(20), payer="WAUSAU", claims=[{"pcn": cid, "icn": icn, "lines": [
+        ln("99213", 145.78, 0, [("PI", "B10", 145.78)], svc=day, mods='["25"]'),
+        ln("17000", 54.58, 0, [("PR", "1", 54.58)], svc=day, allowed=54.58)]}])
+    pr = [("PR", "1", 74.97), ("CO", "45", 70.81)]
+    new = lambda: [ln("99213", 145.78, 0, pr, svc=day, mods='["25"]', allowed=74.97)] if again == "pr" else \
+        [ln("99213", 145.78, 0, [("PI", "B10", 145.78)], svc=day, mods='["25"]')]       # noqa: E731
+    remit(store, trace=f"8841{n:02d}102", paid_on=after(20 if same_day else 75), payer="UMR", claims=[
+        {"pcn": cid, "status": "22", "icn": second_icn or icn, "lines": [ln("99213", -145.78, 0, [("PI", "B10", -145.78)], svc=day, mods='["25"]')]},
+        {"pcn": cid, "icn": second_icn or icn, "lines": new()}])
+    if twice:
+        remit(store, trace=f"8841{n:02d}103", paid_on=after(90), payer="UMR", claims=[
+            {"pcn": cid, "status": "22", "icn": icn, "lines": [ln("99213", -145.78, 0, [(g, c, -a) for g, c, a in pr], svc=day, mods='["25"]',
+                                                                  allowed=-74.97)]},
+            {"pcn": cid, "icn": icn, "lines": new()}])
+    rows = [charge(link, "99213", 145.78, svc=SVC_P3, contractual=70.81, payer="Umr", primary="Umr"),
+            charge(link, "17000", 54.58, svc=SVC_P3, payer="Umr", primary="Umr"),
+            F.production_row(payer="Patient", link=None, cpt="99213", svc=SVC_P3, posted=SVC_P3 + dt.timedelta(days=80), pat_paid=74.97),
+            F.production_row(payer="Patient", link=None, cpt="17000", svc=SVC_P3, posted=SVC_P3 + dt.timedelta(days=30), pat_paid=54.58),
+            later(SVC_P3, SVC_P3 + dt.timedelta(days=110))]
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=SVC_P3, current=0, aging=SVC_P3 + dt.timedelta(days=100),
+                                              primary="Umr")])
+    return cid
+
+
+TODAY_P3 = "2026-06-10"
+
+
+def p3_item(store, cid):
+    got = [r for r in items(store, "EM_BUNDLED_MOD25") if r["patient_control_number"] == cid]
+    assert len(got) == 1, brief(items(store))
+    return got[0]
+
+
+def test_p3_a_bundling_denial_the_payer_reversed_under_its_other_name_and_moved_to_the_patient_is_settled(world, tmp_path):
+    """The pattern (7 items listed under 'appeal it, or refund the patient'): the payer reversed its PI-B10 answer under
+    its other payer name and answered again, putting the whole $74.97 allowed on the deductible; EMA shows the patient
+    paid it, balance $0. Done (moved to the patient), with the reversal, the new answer and EMA's payment as proof."""
+    store, lg = world
+    cid = p3_world(store, lg, tmp_path, n=41)
+    run(store, TODAY_P3)
+    r = p3_item(store, cid)
+    assert (r["work_state"], r["state_rule"]) == ("done", "moved_to_patient"), (r["state_rule"], r["state_basis"])
+    st = state_now(store, r, TODAY_P3)
+    said = " ".join(e.get("text", "") for e in st["evidence"])
+    assert st["evidence"] and all(e.get("source") in ("835", "production") for e in st["evidence"]), st["evidence"]
+    assert "reversed" in said and "$74.97" in said and "deductible" in said and "patient paid" in said, said
+
+
+@pytest.mark.parametrize("variant", ["same_day", "twice"])
+def test_p3_edges_the_same_day_and_two_reversals_of_one_claim_number(world, tmp_path, variant):
+    """Edges: the reversal and the new answer come the same day as the first answer (no received dates to tell them
+    apart); and the payer reverses its own new answer once more and answers the same way again. Both settle."""
+    store, lg = world
+    cid = p3_world(store, lg, tmp_path, n=42, same_day=variant == "same_day", twice=variant == "twice")
+    run(store, TODAY_P3)
+    r = p3_item(store, cid)
+    assert r["work_state"] == "done" and r["state_rule"] in ("moved_to_patient", "paid_by_patient_after_first_payer"), \
+        (r["state_rule"], r["state_basis"])
+    assert "$74.97" in r["state_basis"], r["state_basis"]
+
+
+@pytest.mark.parametrize("variant", ["b10_again", "other_number"])
+def test_p3_controls_a_new_bundling_denial_or_another_claim_number_stay_listed(world, tmp_path, variant):
+    """Controls: the new answer is PI-B10 again (the payer still says the visit is bundled: the patient's payment is for
+    the practice's denial); or the reversal names another payer claim number (no pairing across groups by it). Both stay
+    'appeal it, or refund the patient'."""
+    store, lg = world
+    cid = p3_world(store, lg, tmp_path, n=43, again="b10" if variant == "b10_again" else "pr",
+                   second_icn="PCNZ043" if variant == "other_number" else None)
+    run(store, TODAY_P3)
+    # the new PI-B10 answer is an item of its own, the newest: the first answer's item waits under it (listed once)
+    listed = [r for r in items(store, "EM_BUNDLED_MOD25") if r["patient_control_number"] == cid and r["work_state"] == "work_now"]
+    assert [r["state_rule"] for r in listed] == ["patient_paid_co"], brief(items(store))
+
+
+# ================================================= D: a crossover payer's answer after Medicare's own final $0 denial
+SVC_D = D(2024, 3, 4)
+
+
+def d_world(store, *, n, medicare_paid=False):
+    """Medicare paid 14061 ($560.00 of $700.00 allowed, PR-2 $140.00) and crossed the claim over to Blue Cross, which paid
+    the $140.00. A year and a half later Medicare reversed its payment and denied the line again (CO-B12); the practice sent
+    a new claim, received 553 days after the service, which Medicare denied as filed late (CO-29, status 19: crossed over to
+    Blue Cross again). Blue Cross answered that crossover with $0 (OA-23) and later denied it (CO-16 N693), reversing its
+    own $140.00. medicare_paid: Medicare then paid the service again on a third claim (status 19, crossed over), and Blue
+    Cross's CO-16 answers that one: it owes the coinsurance."""
+    cid, day = F.claim_id(n), SVC_D.isoformat()
+    after = lambda d: (SVC_D + dt.timedelta(days=d)).isoformat()      # noqa: E731
+    paid_line = lambda: ln("14061", 800, 560, [("CO", "45", 100), ("PR", "2", 140)], svc=day, allowed=700)      # noqa: E731
+    remit(store, trace=f"8851{n:02d}101", paid_on=after(20), payer=MCR_835, claims=[
+        {"pcn": cid, "status": "19", "icn": f"MCR{n:03d}A", "received": after(8), "crossover": "BLUE CROSS TEST", "cfi": "MB", "lines": [paid_line()]}])
+    remit(store, trace=f"8851{n:02d}102", paid_on=after(40), payer="BLUE CROSS TEST", claims=[
+        {"pcn": cid, "status": "2", "icn": f"BCB{n:03d}A", "received": after(30), "lines": [ln("14061", 800, 140, [("OA", "23", 660)], svc=day)]}])
+    remit(store, trace=f"8851{n:02d}103", paid_on=after(546), payer=MCR_835, claims=[
+        {"pcn": cid, "status": "22", "icn": f"MCR{n:03d}A", "received": after(8), "cfi": "MB",
+         "lines": [ln("14061", -800, -560, [("CO", "45", -100), ("PR", "2", -140)], svc=day, allowed=-700)]},
+        {"pcn": cid, "status": "1", "icn": f"MCR{n:03d}B", "received": after(539), "cfi": "MB", "crmk": ["MA01"],
+         "lines": [ln("14061", 800, 0, [("CO", "B12", 800)], svc=day, rmk=["N199"])]}])
+    remit(store, trace=f"8851{n:02d}104", paid_on=after(557), payer=MCR_835, claims=[
+        {"pcn": F.claim_id(n, sub=2), "status": "19", "icn": f"MCR{n:03d}C", "received": after(553), "crossover": "BLUE CROSS TEST",
+         "cfi": "MB", "crmk": ["MA18"], "lines": [ln("14061", 800, 0, [("CO", "29", 800)], svc=day, rmk=["N211"])]}])
+    remit(store, trace=f"8851{n:02d}105", paid_on=after(564), payer="BLUE CROSS TEST", claims=[
+        {"pcn": F.claim_id(n, sub=2), "status": "1", "icn": f"BCB{n:03d}B", "received": after(561), "lines": [ln("14061", 800, 0, [("OA", "23", 800)], svc=day)]}])
+    last = F.claim_id(n, sub=3 if medicare_paid else 2)
+    if medicare_paid:
+        remit(store, trace=f"8851{n:02d}107", paid_on=after(600), payer=MCR_835, claims=[
+            {"pcn": last, "status": "19", "icn": f"MCR{n:03d}D", "received": after(590), "crossover": "BLUE CROSS TEST", "cfi": "MB",
+             "lines": [paid_line()]}])
+    remit(store, trace=f"8851{n:02d}106", paid_on=after(696), payer="BLUE CROSS TEST", claims=[
+        {"pcn": last, "status": "1", "icn": f"BCB{n:03d}C", "received": after(603 if medicare_paid else 561),
+         "lines": [ln("14061", 800, 0, [("CO", "16", 800)], svc=day, rmk=["N693"])]},
+        {"pcn": cid, "status": "22", "icn": f"BCB{n:03d}A", "received": after(30), "lines": [ln("14061", -800, -140, [("OA", "23", -660)], svc=day)]}])
+    return cid
+
+
+TODAY_D = "2026-11-24"
+
+
+def test_d_a_supplements_answer_after_medicares_own_late_filing_denial_is_no_work_and_the_item_expires(world):
+    """The pattern (2 items, $856.73): the supplement's crossover answers after Medicare's own final $0 denial were read
+    as an answer to work (Blue Cross's two-year window). A supplement pays only on what Medicare allowed, so the item is
+    decided on Medicare's own answer and window: Medicare's windows have closed, so it expired, with Medicare's CO-29 answer
+    (and the day Medicare received the claim) and the closed window as proof."""
+    store, _lg = world
+    cid = d_world(store, n=51)
+    run(store, TODAY_D)
+    got = [r for r in items(store, "DENIED_TIMELY_FILING") if r["patient_control_number"] == F.claim_id(51, sub=2)]
+    assert len(got) == 1, brief(items(store))
+    r = got[0]
+    assert r["work_state"] == "expired" and r["state_rule"] in ("expired", "filed_late"), (r["state_rule"], r["state_basis"])
+    assert "work its answer" not in (r["state_basis"] or ""), r["state_basis"]
+    st = state_now(store, r, TODAY_D)
+    said = " ".join(e.get("text", "") for e in st["evidence"])
+    assert "CO-29" in said and "received" in said and "closed" in said, st["evidence"]
+
+
+def test_d_control_after_medicare_paid_the_service_again_the_supplements_answer_is_not_closed_on_medicares_window(world):
+    """Control: after its CO-29, Medicare paid the service on a newer claim (crossed over), and Blue Cross denied that one
+    CO-16: Blue Cross owes the coinsurance. Medicare's newest answer paid, so the CO-29 item is never expired on Medicare's
+    own window by this rule."""
+    store, _lg = world
+    d_world(store, n=52, medicare_paid=True)
+    run(store, TODAY_D)
+    got = [r for r in items(store, "DENIED_TIMELY_FILING") if r["patient_control_number"] == F.claim_id(52, sub=2)]
+    assert len(got) == 1, brief(items(store))
+    assert got[0]["work_state"] != "expired", (got[0]["state_rule"], got[0]["state_basis"])
