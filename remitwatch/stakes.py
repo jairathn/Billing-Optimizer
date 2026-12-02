@@ -1314,7 +1314,7 @@ def _filed_late_by_charge(fx, j, tp, put, res):
                                            if ln.get("denial_first_posted")), default=None)
     rows = [{"source": "production", "kind": "proof", "date": entered,
              "text": f"Charge first entered in EMA on {_day(entered)} ({codes} of {_day(f.get('service_date'))}, on any of the "
-                     "patient's EMA claims), and no claim of it is on file sent or received before"},
+                     "patient's EMA claims); nothing on file shows a claim of it sent or received by the payer's limit"},
             {"source": "codes", "kind": "proof", "date": limit, "text": f"{grp}'s first-filing limit: {_day(limit)} ({tp.get('label')})"},
             {"source": "835" if f.get("payment_date") else "production", "kind": "proof", "date": denied,
              "text": f"{grp} denied it as filed late (CO-29)" + (f" on {_day(denied)}" if denied else "")}]
