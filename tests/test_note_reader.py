@@ -263,6 +263,9 @@ def test_without_a_reading_the_keywords_stand_and_the_data_tab_counts_it(store, 
     assert (line["notes"], line["ai"], line["keywords"]) == (1, 0, 1), line
     if case == "no_key":
         assert line["no_key"] and line["failed"] == {} and line["sent"] == 0
+        # no exception to catch here: the run's log says why the AI read nothing, as the Data tab does
+        assert [(e["counts"], e["detail"]) for e in run.events if e.get("step") == NR.STEP and e.get("event") == "notes_not_read"] \
+            == [({"unread": 1}, {"why": "no_key"})], run.events
     else:
         assert len(fake.calls) == 1 and not line["no_key"] and line["failed"] == {WHY[case]: 1}, line
         assert any(e.get("step") == NR.STEP and e.get("event") == "error" for e in run.events)
@@ -324,7 +327,7 @@ def test_a_run_reads_at_most_the_set_number_of_new_notes_and_the_rest_wait_for_t
     assert (line["notes"], line["ai"], line["keywords"], line["left"]) == (3, 3, 0, 0), line
 
 
-def test_a_limit_of_zero_turns_the_reading_off_and_the_data_tab_says_so(store, ledger, tmp_path, claude, monkeypatch):
+def test_a_limit_of_zero_turns_the_reading_off_and_the_data_tab_says_so(store, ledger, tmp_path, claude, monkeypatch, run):
     """REMITWATCH_AR_NOTES_PER_RUN=0 on a site with a key: nothing is sent, every note keeps the keywords' reading, and the
     Data tab says the reading is off there (never that notes wait for a next report that will not read them either)."""
     monkeypatch.setenv("REMITWATCH_AR_NOTES_PER_RUN", "0")
@@ -333,6 +336,8 @@ def test_a_limit_of_zero_turns_the_reading_off_and_the_data_tab_says_so(store, l
     assert fake.calls == []
     line = NR.notes_line(store.conn)
     assert (line["notes"], line["ai"], line["keywords"], line["off"], line["left"], line["no_key"]) == (2, 0, 2, True, 0, False), line
+    assert [(e["counts"], e["detail"]) for e in run.events if e.get("step") == NR.STEP and e.get("event") == "notes_not_read"] \
+        == [({"unread": 2}, {"why": "off"})], run.events
 
 
 def test_an_api_outage_stops_the_reading_after_one_failed_round_and_the_rest_wait(store, ledger, tmp_path, claude):

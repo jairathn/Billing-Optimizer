@@ -415,10 +415,15 @@ def read_and_fill(conn: sqlite3.Connection, acct: Any, as_of: str | None) -> dic
                             FROM temp.ema_ar_stage WHERE has_note = 1 AND note_hash IS NOT NULL""").fetchone()
     why = getattr(acct, "note_why", None)
     no_key, off = why == "no_key", why == "off"
+    unread = int(getattr(acct, "notes_unread", 0) or 0)
+    if client is None and unread and why in ("no_key", "off"):
+        # no exception to catch here: the run's log says why the AI read none of the new notes, as the Data tab does (a
+        # client that could not be made was logged with its stack by prepare_account)
+        runlog.event(STEP, "notes_not_read", counts={"unread": unread}, detail={"why": why})
     failed = dict(got["failed"])
     if why == "api_error":
-        failed["api_error"] = failed.get("api_error", 0) + int(getattr(acct, "notes_unread", 0) or 0)
-    left = 0 if client is None else max(int(getattr(acct, "notes_unread", 0) or 0) - len(texts), 0)
+        failed["api_error"] = failed.get("api_error", 0) + unread
+    left = 0 if client is None else max(unread - len(texts), 0)
     return {"at": _now(), "as_of": as_of, "notes": int(n or 0), "ai": int(ai or 0), "keywords": int((n or 0) - (ai or 0)),
             "no_key": no_key, "off": off, "failed": failed, "left": left, "stopped": got["stopped"], "sent": got["sent"],
             "read": got["read"], "per_run": per_run(), "model": model()}
