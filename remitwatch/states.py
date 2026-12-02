@@ -801,9 +801,9 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
         if pcns:
             _temp(conn, "st_pc", ["pcn TEXT PRIMARY KEY"], [(p,) for p in pcns])
             upper = sorted(((x.upper(), x) for x in pcns if x), key=lambda t: -len(t[0]))
-            for ref, rc, amt, paid_on, payer, tr in conn.execute(
-                    """SELECT p.reference, p.reason_code, p.amount_cents, p.payment_date, p.payer_name, p.trace_number FROM plb p
-                       WHERE p.reference IS NOT NULL AND p.reason_code IN ('WO','FB','72','J1','L6','CS')"""):
+            for ref, rc, amt, paid_on, payer, tr, ptk in conn.execute(
+                    """SELECT p.reference, p.reason_code, p.amount_cents, p.payment_date, p.payer_name, p.trace_number, p.transaction_key
+                       FROM plb p WHERE p.reference IS NOT NULL AND p.reason_code IN ('WO','FB','72','J1','L6','CS')"""):
                 text = str(ref or "").upper()
                 # the claim id in any letter case (the longest that fits: C1 is no match for C17), else the payer's number
                 hit = next((x for u, x in upper if u in text), None) if text else None
@@ -812,8 +812,9 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                     found = {x for w in words for x in by_number.get(w, ()) if len(by_number[w]) == 1}
                     hit = next(iter(found)) if len(found) == 1 else None
                 if hit:
+                    # 'tk' and 'trace': the check that carries it, kept only to pair it with a reversal on that check (never shown)
                     plb_by_bill.setdefault(bill_of(hit), []).append({"reason": rc, "cents": amt or 0, "date": paid_on, "payer": payer,
-                                                                      "check_tail": tail(tr), "claim_id": hit})
+                                                                      "check_tail": tail(tr), "claim_id": hit, "tk": ptk, "trace": tr})
             _drop(conn, "st_pc")
     for b, fs in want.items():
         recs = []
@@ -1039,6 +1040,23 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
             o["events"] += [dict(e, link=lk) for e in events.get(lk, [])]
         o["pays"].sort(key=lambda p: (p["posted"] or "", p["check"]))
         o["reasons"].sort(key=lambda z: (z["first"] or "", z["grp"], z["code"]))
+    # EMA's takebacks on the item's EMA claims, any line of them: a payer's recoupment naming the claim (a PLB) is posted on
+    # whichever line EMA chose, often split over several rows of one day (plb_unbooked)
+    neg_links = sorted({lk for o in out.values() for lk in o["links"]})
+    if neg_links and pcols:
+        negs: dict[int, list] = {}
+        for part in _chunks(neg_links):
+            _temp(conn, "st_nl", ["link INTEGER PRIMARY KEY"], [(x,) for x in part])
+            for lk, svc, cpt, chk, posted, payer, cents in conn.execute(
+                    """SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.ins_paid FROM temp.st_nl k
+                       JOIN ema_line_payments y ON y.link = k.link WHERE COALESCE(y.ins_paid, 0) < 0"""):
+                negs.setdefault(lk, []).append({"link": lk, "svc": svc, "cpt": cpt, "check": chk or "", "posted": posted,
+                                                "payer": payer or "", "cents": cents or 0})
+            _drop(conn, "st_nl")
+        for o in out.values():
+            if o["links"]:
+                o["link_negs"] = sorted((p for lk in o["links"] for p in negs.get(lk, [])),
+                                        key=lambda p: (p["posted"] or "", p["link"], p["svc"] or "", p["cpt"] or "", p["cents"]))
     # an item about a skin substitute's application code: every (date, code) EMA shows on its claims, so a product EMA holds
     # on the same claim and day is seen though no 835 carries it (skin_scope)
     from .codes import is_skin_substitute_application
@@ -2856,21 +2874,75 @@ def check_money(fx: dict) -> list[dict]:
     return sorted(by.values(), key=lambda d: (d["date"] or "", d["trace_tail"] or ""))
 
 
+def _ema_takebacks(fx: dict) -> list[dict]:
+    """EMA's takebacks (negative insurer postings) on the item's EMA claims, any line of them (_ema's 'link_negs'), else
+    on the item's own lines."""
+    negs = fx["ema"].get("link_negs")
+    if negs is None:
+        negs = [p for p in fx["ema"]["pays"] if (p["cents"] or 0) < 0]
+    return negs
+
+
 def plb_unbooked(fx: dict) -> list[dict]:
-    """Takebacks (PLB WO or 72) whose reference names the item's claim that EMA shows no takeback for on the line."""
+    """Takebacks (PLB WO or 72) whose reference names the item's claim that EMA shows no takeback for: no negative posting
+    on the item's EMA claims matches its amount within a cent, alone, summed by posting day (EMA often books one takeback
+    as several rows of one day, over several lines) or all of them together (sweep fix 3, A)."""
     plb = [p for p in fx["r835"].get("plb") or [] if p["reason"] in ("WO", "72")]
     if not plb:
         return []
-    neg = [p for p in fx["ema"]["pays"] if (p["cents"] or 0) < 0]
-    return [p for p in plb if not any(abs(abs(n["cents"]) - abs(p["cents"])) <= 1 for n in neg)]
+    neg = _ema_takebacks(fx)
+    if not neg:
+        return plb
+    by_day: dict[str, int] = {}
+    for n in neg:
+        by_day[str(n.get("posted") or "")[:10]] = by_day.get(str(n.get("posted") or "")[:10], 0) + (n["cents"] or 0)
+    booked = {abs(n["cents"] or 0) for n in neg} | {abs(c) for c in by_day.values()} | {abs(sum(n["cents"] or 0 for n in neg))}
+    return [p for p in plb if not any(abs(b - abs(p["cents"] or 0)) <= 1 for b in booked)]
+
+
+def plb_unposted(fx: dict, checks: list[dict] | None = None) -> list[dict]:
+    """The provider-level takebacks (PLB WO or 72) naming the item's claim that EMA never posted and no reversal of the
+    same payer company accounts for: each a takeback of its own (unposted_takebacks, the story's balance line). Payer
+    company by company (sweep fix 3, A): its PLBs on a check that carries its own reversal of the claim are that
+    reversal's recoupment; on its other checks they are the negative balance a reversal carried forward (FB), recouped
+    later and often in parts, as far as its reversals of the claim took back; a PLB of a negative amount gives money back
+    and nets against its takebacks. Another company's reversal accounts for none of them: a supplement's recoupment
+    beside Medicare's own reversal and reprocessing is a takeback of its own. What is left is listed newest first, the
+    last one cut to what is left."""
+    from .settled import same_company
+    checks = check_money(fx) if checks is None else checks
+    own = fx["r835"]["rows"] + list(fx["r835"].get("day_rows") or [])
+    by_co: list[tuple[str, list]] = []
+    for p in plb_unbooked(fx):
+        who = _grp_kind(p.get("payer"))[0] if p.get("payer") else ""
+        hit = next((ps for k, ps in by_co if who and k and same_company(k, who)), None)
+        if hit is None:
+            by_co.append((who, [p]))
+        else:
+            hit.append(p)
+    out: list[dict] = []
+    for who, ps in by_co:
+        revs = [d for d in checks if d["reversal"] and who and same_company(who, d["group"])]
+        rest = [p for p in ps if not any((p.get("tk") and p["tk"] == d["tk"])
+                                         or (p.get("trace") and d.get("trace") and _same_check(p["trace"], d["trace"])) for d in revs)]
+        took = sum(max(0, -sum(x["paid"] or 0 for x in own if x.get("tk") == d["tk"] and x["status"] == "22")) for d in revs)
+        left = sum(p["cents"] or 0 for p in rest) - took
+        for p in sorted((p for p in rest if (p["cents"] or 0) > 0), key=lambda p: (p["date"] or "", p["cents"]), reverse=True):
+            if left <= 1:
+                break
+            part = min(p["cents"], left)
+            out.append(p if part == p["cents"] else dict(p, cents=part))
+            left -= part
+    return out
 
 
 def unposted_takebacks(fx: dict) -> dict:
     """Takebacks on the payer's 835 that EMA never posted on the item's line (EMA then shows money the payer took back):
-    per check that carries a reversal of the line, EMA's money under that check less the 835's net under it; and, when no
-    reversal of the line is on file, each provider-level takeback (PLB WO or 72) naming the claim with no takeback in EMA
-    (a reversal and its PLB recoupment are one takeback, never counted twice). {'cents', 'rows': [{'cents', 'date',
-    'payer', 'check_tail', 'kind'}]}; nothing when EMA does not hold the line."""
+    per check that carries a reversal of the line, EMA's money under that check less the 835's net under it; and each
+    provider-level takeback (PLB WO or 72) naming the claim with no takeback in EMA, unless the same payer company's
+    reversal accounts for it (a reversal and its PLB recoupment are one takeback, never counted twice; another payer's
+    reversal on another check never hides it: sweep fix 3, A). {'cents', 'rows': [{'cents', 'date', 'payer',
+    'check_tail', 'kind'}]}; nothing when EMA does not hold the line."""
     if not fx["ema"]["lines"]:
         return {"cents": 0, "rows": []}
     rows = []
@@ -2879,10 +2951,40 @@ def unposted_takebacks(fx: dict) -> dict:
         if d["reversal"] and d["ema"] - d["net_835"] > 0:
             rows.append({"cents": d["ema"] - d["net_835"], "date": d["date"], "payer": d["payer"], "check_tail": d["trace_tail"],
                          "kind": "reversal"})
-    if not any(d["reversal"] for d in checks):
-        for p in plb_unbooked(fx):
-            rows.append({"cents": abs(p["cents"] or 0), "date": p["date"], "payer": p["payer"], "check_tail": p["check_tail"], "kind": "plb"})
+    for p in plb_unposted(fx, checks):
+        rows.append({"cents": abs(p["cents"] or 0), "date": p["date"], "payer": p["payer"], "check_tail": p["check_tail"], "kind": "plb",
+                     "reason": p["reason"]})
     return {"cents": sum(r["cents"] for r in rows), "rows": rows}
+
+
+def takeback_rows(fx: dict, tb: dict, credit: int) -> list[dict]:
+    """The proof of a credit that is only takebacks EMA never posted (credit_unposted_takeback): each takeback (payer, day,
+    amount, check), the 835 payments of the same payer that the takeback undoes or replaces, and EMA's credit with the day
+    its report reaches."""
+    from .settled import same_company
+    out: list[dict] = []
+    whos = set()
+    for r in tb.get("rows") or []:
+        who = _grp_kind(r.get("payer"))[0] if r.get("payer") else "The payer"
+        whos.add(who)
+        what = (f"a provider-level adjustment {r.get('reason') or 'WO'} naming this claim" if r.get("kind") == "plb" else "a reversal")
+        check = f"check ending {r['check_tail']}, " if r.get("check_tail") else ""
+        out.append({"source": "835", "kind": "takeback", "date": r.get("date"), "cents": r["cents"],
+                    "text": f"{who} took back {usd(r['cents'])} on {day(r.get('date'))} ({check}{what}); EMA shows no takeback"})
+    paid: dict = {}
+    for x in fx["r835"]["rows"]:
+        if x["status"] == "22" or (x["paid"] or 0) <= 0 or not any(same_company(w, row_group(x)[0]) for w in whos):
+            continue
+        k = x.get("tk") or x.get("claim_key")
+        p = paid.setdefault(k, {"date": x["date"], "cents": 0, "payer": row_group(x)[0], "check_tail": x.get("check_tail")})
+        p["cents"] += x["paid"] or 0
+    for p in sorted(paid.values(), key=lambda p: (p["date"] or "", p["check_tail"] or "")):
+        out.append({"source": "835", "kind": "payment", "date": p["date"], "cents": p["cents"],
+                    "text": f"{p['payer']} paid {usd(p['cents'])} on {day(p['date'])}" + (f" (check ending {p['check_tail']})" if p.get("check_tail") else "")})
+    as_of = next((ln.get("as_of") for ln in fx["ema"]["lines"] if ln.get("as_of")), None) or _ev(fx["item"]).get("ema_as_of")
+    out.append({"source": "production", "kind": "credit", "date": as_of, "cents": credit,
+                "text": f"EMA shows a credit of {usd(credit)}" + (f" (its report of {day(as_of)})" if as_of else "")})
+    return out
 
 
 def _credit_left(fx: dict, credit: int) -> tuple[int, dict]:
@@ -3997,7 +4099,7 @@ def _decide(fx: dict, today: str) -> dict:
         if tb["cents"] and not left:
             res["takeback"], res["credit_cents"] = tb, 0
             return put("work_now", "credit_unposted_takeback", f"EMA shows a credit of {usd(whole)} on this claim only because it never "
-                       f"posted {_takeback_words(tb)}: post the takeback; nothing is owed back")
+                       f"posted {_takeback_words(tb)}: post the takeback; nothing is owed back", takeback_rows(fx, tb, whole))
         due = f" Medicare expects it back by {day(deadline)}." if deadline and f.get("payer_kind") == "medicare" else ""
         # C03 (remitwatch.once): a credit the payers' 835s sized: nothing owed back is a posting to fix; else each part named
         from . import once as O
@@ -4050,7 +4152,7 @@ def _decide(fx: dict, today: str) -> dict:
         if tb["cents"] and not left:
             res["takeback"], res["credit_cents"] = tb, 0
             return put("work_now", "credit_unposted_takeback", f"EMA shows a credit of {usd(credit)} on this line only because it never "
-                       f"posted {_takeback_words(tb)}: post the takeback; nothing is owed back")
+                       f"posted {_takeback_words(tb)}: post the takeback; nothing is owed back", takeback_rows(fx, tb, credit))
         res["credit_cents"], res["takeback"] = left, (tb if tb["cents"] else None)
         part = f" {_takeback_words(tb)} of it is a takeback EMA never posted." if tb["cents"] else ""
         return put("work_now", "credit_refund", f"EMA shows a credit of {usd(credit)} on this line: insurance paid {usd(left)} more than the "

@@ -750,10 +750,10 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
             else:
                 gaps.append((-diff, f"EMA posted {usd(d['ema'])} under {tail_}, {usd(-diff)} less than the 835 of {day(d['date'])} paid "
                                     f"({usd(d['net_835'])})"))
-        if not any(d["reversal"] for d in S.check_money(fx)):
-            for p in S.plb_unbooked(fx):
-                gaps.append((abs(p["cents"] or 0), f"{p['payer']} took back {usd(abs(p['cents']))} on {day(p['date'])} (a provider-level "
-                                                   f"adjustment {p['reason']} naming this claim), and EMA shows no takeback on this line"))
+        # a PLB is one takeback with a reversal only when the same payer company made both (states.plb_unposted, sweep fix 3)
+        for p in S.plb_unposted(fx):
+            gaps.append((abs(p["cents"] or 0), f"{p['payer']} took back {usd(abs(p['cents']))} on {day(p['date'])} (a provider-level "
+                                               f"adjustment {p['reason']} naming this claim), and EMA shows no takeback on this line"))
         if tot["several"]:
             unj = sum(r["amount_cents"] or 0 for r in rows if "patient_unjoined" in r["tags"])
             why = ("patient money for this patient, date and code cannot be tied to one claim (the surgery center's facility claim, or "

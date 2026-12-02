@@ -1,0 +1,411 @@
+"""
+Sweep fix 3 (the sweep of every listed item for work already on file, December 2026): items the billers' Work now list
+showed that were already worked, paid or settled, by patterns the rules missed.
+
+  A   A second payer's takeback EMA never posted, beside the first payer's own reversal on another check: EMA's credit is
+      a posting to fix, never a refund to decide. A PLB is one takeback with a reversal only when the same payer company
+      made both on the same check; EMA's takebacks are summed per posting day, or in total, before a PLB reads as unposted.
+
+Controls stay listed as before: a payer's PLB of its own reversal on the same check is counted once; a takeback EMA
+posted as several rows on one day leaves the rest of a credit to decide. Every patient, claim, payer and amount is
+invented (tests/ema_fixtures.py); each test runs on the server's file store and on the compact in-memory image the
+serverless site builds.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import itertools
+import json
+
+import pytest
+
+from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er, states
+from remitwatch.detect import Detector
+from remitwatch.store import Store
+from tests import ema_fixtures as F
+
+D = dt.date
+P = F.PAYERS
+SALT_HEX = "ab" * 32
+SUPP_835 = "TESTGAP SUPPLEMENT"            # a Medicare supplement carrier (codes: Medicare Supplement carriers)
+SUPP_EMA = "Testgap Supplement"
+MCR_835 = "MEDICARE TEST"
+
+_N = itertools.count(1)
+_TX = itertools.count(1)
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
+    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES",
+              "REMITWATCH_EMA_LEDGER", "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES", "MODMED_CLIENT_ID"):
+        monkeypatch.delenv(k, raising=False)
+    ec._LAST_POST.clear()
+    states._RESPONSE_CACHE.clear()
+    states._RECOVERY_CACHE.clear()
+
+
+@pytest.fixture(params=["file", "compact"])
+def kind(request, monkeypatch):
+    if request.param == "compact":
+        # the serverless host: the store image in memory, the EMA reports read there too
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_EMA_REPORTS", "all")
+    return request.param
+
+
+@pytest.fixture
+def world(tmp_path, kind):
+    from remitwatch import detect
+    s = Store(str(tmp_path / "store.sqlite")) if kind == "file" else Store(":memory:", compact=True)
+    er.ensure_schema(s.conn)
+    detect.ensure_schema(s.conn)
+    s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
+    s.conn.commit()
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    yield s, lg
+    lg.close()
+    s.close()
+
+
+class Log(list):
+    def __call__(self, *a):
+        self.append(" ".join(str(x) for x in a))
+
+
+# ------------------------------------------------------------------------------------------------------- builders
+def ln(code="99213", charge=150, paid=0, adj=(), *, svc, allowed=None, rmk=(), mods=None, units=1):
+    """One 835 service line: money in dollars, adjustments as (group, reason, dollars)."""
+    return {"svc": svc, "code": code, "charge": charge, "paid": paid, "adj": list(adj), "allowed": allowed, "rmk": list(rmk),
+            "mods": mods, "units": units}
+
+
+def remit(store, *, trace, paid_on, claims, payer="BLUE CROSS TEST", payer_id=None, plb=()) -> str:
+    """One 835 payment written straight into the store. claims: dicts with pcn, lines (ln(...)), and optionally status,
+    freq, icn (the payer's claim number, CLP07), received, crossover, corrected_payer, cfi, contract_class, claim_adj
+    [(group, reason, dollars)], crmk, npi. plb: (reason, reference, dollars), the deposit less their sum. Returns the
+    payment's key."""
+    c = store.conn
+    tk = f"SF3X{next(_TX):05d}"
+    paid_of = [round(sum(x["paid"] for x in cl["lines"]) * 100) for cl in claims]
+    total = sum(paid_of)
+    plb_c = sum(round(a * 100) for _r, _ref, a in plb)
+    c.execute("INSERT INTO transactions (transaction_key, trace_number, payment_date, payer_name, payer_id, superseded, payment_method, "
+              "claim_paid_total_cents, payment_amount_cents, plb_total_cents) VALUES (?,?,?,?,?,0,'ACH',?,?,?)",
+              (tk, trace, paid_on, payer, payer_id, total, total - plb_c, plb_c))
+    for i, (cl, cpaid) in enumerate(zip(claims, paid_of)):
+        ck = f"{tk}-{i}"
+        lines = cl["lines"]
+        st = cl.get("status", "1")
+        c.execute("""INSERT INTO claims (claim_key, transaction_key, patient_control_number, patient_last, patient_first, patient_id,
+                     payment_date, trace_number, statement_from, claim_status_code, charge_cents, paid_cents, payer_name, payer_id,
+                     claim_filing_indicator, claim_frequency_code, payer_claim_control_number, received_date, crossover_carrier_name,
+                     corrected_payer_name, contract_class, rendering_provider_npi)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  (ck, tk, cl["pcn"], "TESTPATIENT", "ALPHA", "MEMBER-TEST-1", paid_on, trace, lines[0]["svc"], st,
+                   sum(round(x["charge"] * 100) for x in lines), cpaid, payer, payer_id, cl.get("cfi", "12"), cl.get("freq", "1"),
+                   cl.get("icn"), cl.get("received"), cl.get("crossover"), cl.get("corrected_payer"), cl.get("contract_class"),
+                   cl.get("npi")))
+        for g, r, amt in cl.get("claim_adj", ()):
+            c.execute("INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents) "
+                      "VALUES (?,?,?,?,?,?,?)", (tk, ck, None, "claim", g, r, round(amt * 100)))
+        for code in cl.get("crmk", ()):
+            c.execute("INSERT INTO remarks (transaction_key, claim_key, line_key, level, qualifier, code) VALUES (?,?,?,?,?,?)",
+                      (tk, ck, None, "claim", "MOA", code))
+        for j, x in enumerate(lines):
+            lk = f"{ck}-{j}"
+            c.execute("""INSERT INTO lines (line_key, claim_key, transaction_key, procedure_code, modifiers, service_date, charge_cents,
+                         paid_cents, allowed_cents, paid_units, patient_control_number, payment_date, payer_name, payer_id,
+                         claim_status_code, rendering_provider_npi) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      (lk, ck, tk, x["code"], x["mods"], x["svc"], round(x["charge"] * 100), round(x["paid"] * 100),
+                       None if x["allowed"] is None else round(x["allowed"] * 100), x["units"], cl["pcn"], paid_on, payer, payer_id,
+                       st, cl.get("npi")))
+            for g, r, amt in x["adj"]:
+                c.execute("INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents) "
+                          "VALUES (?,?,?,?,?,?,?)", (tk, ck, lk, "line", g, r, round(amt * 100)))
+            for code in x["rmk"]:
+                c.execute("INSERT INTO remarks (transaction_key, claim_key, line_key, level, qualifier, code) VALUES (?,?,?,?,?,?)",
+                          (tk, ck, lk, "line", "HE", code))
+    for reason, ref, amt in plb:
+        c.execute("INSERT INTO plb (transaction_key, reason_code, reference, amount_cents, payer_name, payment_date, trace_number) "
+                  "VALUES (?,?,?,?,?,?,?)", (tk, reason, ref, round(amt * 100), payer, paid_on, trace))
+    c.commit()
+    return tk
+
+
+def charge(link, cpt, amount, *, svc, posted=None, **kw):
+    return F.production_row(link=link, cpt=cpt, charges=amount, svc=svc, posted=posted or svc, **kw)
+
+
+def pay(link, check, amount, cpt, *, svc, posted, payer=P["bcbs"], **kw):
+    return F.production_row(link=link, cpt=cpt, ins_paid=amount, check=check, svc=svc, posted=posted, payer=payer, **kw)
+
+
+def later(svc, posted):
+    """A charge on another claim that carries Production's as_of to `posted` (EMA's report reaches that day)."""
+    return charge(F.link_no(99), "99212", 90, svc=svc, posted=posted, patient=3, status="Payment Pending")
+
+
+def load(store, ledger, tmp_path, rows, ar_rows=None):
+    """Read an A/R (when given) and a Production file through the real readers, refresh the summaries, as a cycle does."""
+    if ar_rows:
+        p = F.write(str(tmp_path / f"ar{next(_N)}.xlsx"), F.ar_xlsx(ar_rows))
+        r = er.ingest_file(store, p, via="test", log=Log())
+        assert r["status"] == "current", r
+    p = F.write(str(tmp_path / f"prod{next(_N)}.csv"), F.production_csv(rows))
+    r = er.ingest_file(store, p, via="test", ledger=ledger, log=Log())
+    assert r["status"] == "current", r
+    el.refresh(store, ledger, parts="AB", log=Log())
+
+
+def run(store, today):
+    det = Detector(store, run_id=f"r{next(_N)}", today=today)
+    det.run()
+    assert det.ema_errors == [], det.ema_errors
+    return det
+
+
+def items(store, signal=None):
+    store.conn.row_factory = None
+    cols = [r[1] for r in store.conn.execute("PRAGMA table_info(findings)")]
+    rows = [dict(zip(cols, r)) for r in store.conn.execute("SELECT * FROM findings WHERE COALESCE(stale, 0) = 0")]
+    return [r for r in rows if signal is None or r["signal"] == signal]
+
+
+def brief(rows):
+    return [(r["signal"], r["procedure_code"], r["shortfall_cents"], r["work_state"], r["state_rule"]) for r in rows]
+
+
+def one(store, signal, **match):
+    got = [r for r in items(store, signal) if all(r.get(k) == v for k, v in match.items())]
+    assert len(got) == 1, brief(items(store))
+    return got[0]
+
+
+def state_now(store, f, today):
+    store.conn.row_factory = None
+    return states.state_of(store.conn, f, today=today)
+
+
+# ============================================================================ A: a second payer's takeback EMA never posted
+SVC_A = D(2026, 1, 12)
+LINES_A = (("17311", 900.00), ("17312", 400.00), ("99213", 150.00))
+# Medicare's first answer (status 19, crossed over to the supplement) and its reprocessing after the reversal: (paid,
+# CO-45, PR-2) per line. The supplement pays the PR-2 each time.
+MCR_FIRST = ((400.00, 400.00, 100.00), (100.00, 275.00, 25.00), (54.21, 82.20, 13.59))        # $554.21 paid, $138.59 PR
+MCR_AGAIN = ((520.00, 250.00, 130.00), (125.00, 243.75, 31.25), (59.41, 75.69, 14.90))        # $704.41 paid, $176.15 PR
+
+
+def a_world(store, lg, tmp_path, *, n, supp_takeback=True, mcr_plb=False, mcr_plb_later=False, ema_negatives=(), ema_extra=0.0,
+            ema_reversal=False, supp_returned=False):
+    """One bill of three lines. Medicare pays $554.21 on check 1 (status 19, crossed over), the supplement pays the
+    $138.59 coinsurance on check 2 (status 2, its claim number SUPCLM..A). Medicare reverses its answer on check 3 (status
+    22) and pays $704.41 again; the supplement's replacement (frequency 7, SUPCLM..B) pays $176.15 on check 4 and, with
+    supp_takeback, takes its first $138.59 back there (PLB WO naming its first claim number). EMA posted every payment and
+    no takeback: a credit of $138.59. mcr_plb: no supplement replacement; Medicare's check 3 carries its own PLB WO for the
+    $554.21 it reversed, which EMA never posted (ema_reversal False: EMA holds both Medicare payments); mcr_plb_later: that
+    PLB comes on a later Medicare check paying another patient's claim (the balance carried forward). ema_negatives:
+    (dollars, code, posted) takebacks EMA posted under the supplement. ema_extra: dollars of supplement money EMA holds on
+    17311 that no 835 carries (a hand-keyed payment). supp_returned: the supplement gives its takeback back on a later check
+    (a PLB WO of -$138.59 naming the same claim number)."""
+    cid, link, day = F.claim_id(n), F.link_no(n), SVC_A.isoformat()
+    sup_a, sup_b, mcn = f"SUPCLM{n:03d}0A", f"SUPCLM{n:03d}0B", f"MCRCLM{n:03d}0A"
+    after = lambda d: (SVC_A + dt.timedelta(days=d)).isoformat()      # noqa: E731
+    first = [ln(c, ch, p, [("CO", "45", co), ("PR", "2", pr)], svc=day, allowed=p + pr) for (c, ch), (p, co, pr) in zip(LINES_A, MCR_FIRST)]
+    remit(store, trace=f"8831{n:02d}101", paid_on=after(14), payer=MCR_835, claims=[
+        {"pcn": cid, "status": "19", "icn": mcn, "received": after(3), "crossover": SUPP_835, "cfi": "MB", "lines": first}])
+    supp_first = MCR_FIRST if not mcr_plb else MCR_AGAIN
+    remit(store, trace=f"8831{n:02d}102", paid_on=after(30), payer=SUPP_835, claims=[
+        {"pcn": cid, "status": "2", "icn": sup_a, "received": after(16), "cfi": "CI",
+         "lines": [ln(c, ch, pr, [("OA", "23", ch - pr)], svc=day) for (c, ch), (_p, _co, pr) in zip(LINES_A, supp_first)]}])
+    rev = [ln(c, -ch, -p, [("CO", "45", -co), ("PR", "2", -pr)], svc=day, allowed=-(p + pr)) for (c, ch), (p, co, pr) in zip(LINES_A, MCR_FIRST)]
+    again = [ln(c, ch, p, [("CO", "45", co), ("PR", "2", pr)], svc=day, allowed=p + pr) for (c, ch), (p, co, pr) in zip(LINES_A, MCR_AGAIN)]
+    remit(store, trace=f"8831{n:02d}103", paid_on=after(60), payer=MCR_835,
+          plb=[("WO", mcn, 554.21)] if mcr_plb and not mcr_plb_later else (),
+          claims=[{"pcn": cid, "status": "22", "icn": mcn, "received": after(3), "cfi": "MB", "lines": rev},
+                  {"pcn": cid, "status": "1", "icn": f"MCRCLM{n:03d}0B", "received": after(3), "cfi": "MB", "lines": again}])
+    if supp_returned:
+        remit(store, trace=f"8831{n:02d}106", paid_on=after(95), payer=SUPP_835, plb=[("WO", sup_a, -138.59)],
+              claims=[{"pcn": F.claim_id(n + 50), "status": "1", "cfi": "CI", "lines": [ln("99212", 90, 60, [("CO", "45", 30)], svc=after(40))]}])
+    if mcr_plb_later:
+        remit(store, trace=f"8831{n:02d}105", paid_on=after(75), payer=MCR_835, plb=[("WO", mcn, 554.21)],
+              claims=[{"pcn": F.claim_id(n + 50), "status": "1", "cfi": "MB", "lines": [ln("99212", 90, 60, [("CO", "45", 30)], svc=after(40))]}])
+    if not mcr_plb:
+        remit(store, trace=f"8831{n:02d}104", paid_on=after(80), payer=SUPP_835,
+              plb=[("WO", sup_a, 138.59)] if supp_takeback else (),
+              claims=[{"pcn": cid, "status": "2", "freq": "7", "icn": sup_b, "received": after(66), "cfi": "CI",
+                       "lines": [ln(c, ch, pr, [("OA", "23", ch - pr)], svc=day) for (c, ch), (_p, _co, pr) in zip(LINES_A, MCR_AGAIN)]}])
+    rows = [charge(link, c, ch, svc=SVC_A, contractual=co) for (c, ch), (_p, co, _pr) in zip(LINES_A, MCR_AGAIN)]
+    for (c, _ch), (p1, _co1, _pr1), (p2, _co2, pr2) in zip(LINES_A, MCR_FIRST, MCR_AGAIN):
+        rows.append(pay(link, f"8831{n:02d}101", p1, c, svc=SVC_A, posted=SVC_A + dt.timedelta(days=16), payer=P["medicare"]))
+        if mcr_plb and not ema_reversal:
+            rows.append(pay(link, f"8831{n:02d}103", p2, c, svc=SVC_A, posted=SVC_A + dt.timedelta(days=62), payer=P["medicare"]))
+        else:
+            rows.append(pay(link, f"8831{n:02d}103", round(p2 - p1, 2), c, svc=SVC_A, posted=SVC_A + dt.timedelta(days=62), payer=P["medicare"]))
+        if mcr_plb:
+            rows.append(pay(link, f"8831{n:02d}102", pr2, c, svc=SVC_A, posted=SVC_A + dt.timedelta(days=32), payer=SUPP_EMA))
+        else:
+            rows.append(pay(link, f"8831{n:02d}102", dict(zip((x[0] for x in LINES_A), (y[2] for y in MCR_FIRST)))[c], c, svc=SVC_A,
+                            posted=SVC_A + dt.timedelta(days=32), payer=SUPP_EMA))
+            rows.append(pay(link, f"8831{n:02d}104", pr2, c, svc=SVC_A, posted=SVC_A + dt.timedelta(days=82), payer=SUPP_EMA))
+    for dollars, code, posted in ema_negatives:
+        rows.append(pay(link, f"8831{n:02d}104", -dollars, code, svc=SVC_A, posted=posted, payer=SUPP_EMA))
+    if ema_extra:
+        rows.append(pay(link, f"HANDKEY{n:03d}", ema_extra, "17311", svc=SVC_A, posted=SVC_A + dt.timedelta(days=84), payer=SUPP_EMA))
+    rows.append(later(SVC_A, SVC_A + dt.timedelta(days=100)))
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=SVC_A, current=0, aging=SVC_A + dt.timedelta(days=90),
+                                              primary=P["medicare"], secondary=SUPP_EMA)])
+    return cid, link
+
+
+def credit_of(store, link):
+    got = [r for r in items(store, "CREDIT_BALANCE") if json.loads(r["evidence"]).get("ema_link") == link]
+    assert len(got) == 1, brief(items(store, "CREDIT_BALANCE"))
+    return got[0]
+
+
+TODAY_A = "2026-04-28"
+
+
+def test_a_a_second_payers_takeback_ema_never_posted_is_a_posting_beside_the_first_payers_own_reversal(world, tmp_path):
+    """The pattern (14 items on Work now as refunds to decide, $1,072.68): Medicare reversed and repaid its answer on its
+    own check; the supplement took its first $138.59 back on the check of its replacement (PLB WO naming its first claim
+    number). EMA posted both supplement payments and never the takeback, so it shows a credit of $138.59. That is a
+    posting to fix: nothing is owed back, no refund decision, no Medicare 60 days."""
+    store, lg = world
+    _cid, link = a_world(store, lg, tmp_path, n=31)
+    run(store, TODAY_A)
+    r = credit_of(store, link)
+    assert json.loads(r["evidence"])["credit_cents"] == 13859
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_unposted_takeback"), (r["state_rule"], r["state_basis"])
+    assert "$138.59" in r["state_basis"] and "nothing is owed back" in r["state_basis"], r["state_basis"]
+    assert "Medicare expects it back" not in r["state_basis"] and "decide refund" not in r["state_basis"], r["state_basis"]
+    st = state_now(store, r, TODAY_A)
+    assert st["credit_cents"] == 0 and st["takeback"]["cents"] == 13859, (st["credit_cents"], st["takeback"])
+    assert any(e.get("source") == "835" and "$138.59" in e.get("text", "") for e in st["evidence"]), st["evidence"]
+    from remitwatch import story
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY_A)["next_step"]
+    assert nxt["route"] == "post" and nxt["expected_cents"] == 0, (nxt["route"], nxt["expected_cents"])
+    assert "Nothing is owed back" in nxt["action"], nxt["action"]
+
+
+def test_a_control_a_payers_own_plb_of_its_reversal_on_the_same_check_is_one_takeback(world, tmp_path):
+    """Control (today's behaviour): Medicare's check 3 reverses its $554.21 and carries its own PLB WO of $554.21 naming
+    the claim; EMA posted neither. The reversal and the PLB are one takeback of $554.21, never $1,108.42."""
+    store, lg = world
+    _cid, link = a_world(store, lg, tmp_path, n=32, mcr_plb=True)
+    run(store, TODAY_A)
+    r = credit_of(store, link)
+    assert json.loads(r["evidence"])["credit_cents"] == 55421
+    assert r["state_rule"] == "credit_unposted_takeback", (r["state_rule"], r["state_basis"])
+    st = state_now(store, r, TODAY_A)
+    assert st["takeback"]["cents"] == 55421, st["takeback"]
+    assert "$1,108.42" not in r["state_basis"], r["state_basis"]
+
+
+def test_a_control_a_payers_reversal_recouped_on_a_later_check_is_one_takeback(world, tmp_path):
+    """Control: Medicare reverses its $554.21 on check 3 and recoups that amount on a later check (PLB WO naming the
+    claim); EMA posted neither. One takeback of $554.21: the same company's recoupment of its own reversal."""
+    store, lg = world
+    _cid, link = a_world(store, lg, tmp_path, n=35, mcr_plb=True, mcr_plb_later=True)
+    run(store, TODAY_A)
+    r = credit_of(store, link)
+    assert r["state_rule"] == "credit_unposted_takeback", (r["state_rule"], r["state_basis"])
+    assert state_now(store, r, TODAY_A)["takeback"]["cents"] == 55421
+
+
+def test_a_control_a_takeback_the_payer_gave_back_is_no_takeback(world, tmp_path):
+    """Control: the supplement took its $138.59 back and gave it back on a later check (PLB WO of -$138.59): nothing is
+    taken back, so EMA's $138.59 credit is the supplement's double payment, a refund to decide."""
+    store, lg = world
+    _cid, link = a_world(store, lg, tmp_path, n=36, supp_returned=True)
+    run(store, TODAY_A)
+    r = credit_of(store, link)
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), (r["state_rule"], r["state_basis"])
+    assert not state_now(store, r, TODAY_A).get("takeback")
+
+
+def forward_world(store, lg, tmp_path, *, n):
+    """Medicare paid 99213 $80.00 on check 1, reversed it on check 3 with nothing else paid there (its negative balance
+    carried forward, PLB FB) and paid $90.00 again on check 4; it recouped the $80.00 forwarded on two later checks of other
+    patients' claims (PLB WO $50.00 and $30.00 naming the claim). EMA posted the payments and the reversal, and holds a
+    $41.62 hand-keyed insurer payment no 835 carries: a credit of $21.62 (the patient's $20.00 still open) that is no
+    takeback."""
+    cid, link, day = F.claim_id(n), F.link_no(n), SVC_A.isoformat()
+    after = lambda d: (SVC_A + dt.timedelta(days=d)).isoformat()      # noqa: E731
+    mcn = f"MCRCLM{n:03d}0A"
+    remit(store, trace=f"8832{n:02d}101", paid_on=after(14), payer=MCR_835, claims=[
+        {"pcn": cid, "icn": mcn, "received": after(3), "cfi": "MB", "lines": [ln("99213", 150, 80, [("CO", "45", 50), ("PR", "2", 20)], svc=day)]}])
+    remit(store, trace=f"8832{n:02d}103", paid_on=after(45), payer=MCR_835, plb=[("FB", mcn, -80.00)], claims=[
+        {"pcn": cid, "status": "22", "icn": mcn, "received": after(3), "cfi": "MB",
+         "lines": [ln("99213", -150, -80, [("CO", "45", -50), ("PR", "2", -20)], svc=day)]}])
+    remit(store, trace=f"8832{n:02d}104", paid_on=after(52), payer=MCR_835, claims=[
+        {"pcn": cid, "icn": f"MCRCLM{n:03d}0B", "received": after(3), "cfi": "MB",
+         "lines": [ln("99213", 150, 90, [("CO", "45", 40), ("PR", "2", 20)], svc=day)]}])
+    for k, (d, amt) in enumerate(((60, 50.00), (67, 30.00))):
+        remit(store, trace=f"8832{n:02d}11{k}", paid_on=after(d), payer=MCR_835, plb=[("WO", mcn, amt)],
+              claims=[{"pcn": F.claim_id(n + 50 + k), "cfi": "MB", "lines": [ln("99212", 90, 60, [("CO", "45", 30)], svc=after(30))]}])
+    rows = [charge(link, "99213", 150, svc=SVC_A, contractual=40),
+            pay(link, f"8832{n:02d}101", 80, "99213", svc=SVC_A, posted=SVC_A + dt.timedelta(days=16), payer=P["medicare"]),
+            pay(link, f"8832{n:02d}103", -80, "99213", svc=SVC_A, posted=SVC_A + dt.timedelta(days=47), payer=P["medicare"]),
+            pay(link, f"8832{n:02d}104", 90, "99213", svc=SVC_A, posted=SVC_A + dt.timedelta(days=54), payer=P["medicare"]),
+            pay(link, f"HANDKEY{n:03d}", 41.62, "99213", svc=SVC_A, posted=SVC_A + dt.timedelta(days=58), payer=P["medicare"]),
+            later(SVC_A, SVC_A + dt.timedelta(days=100))]
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=SVC_A, current=0, aging=SVC_A + dt.timedelta(days=90),
+                                              primary=P["medicare"])])
+    return link
+
+
+def test_a_control_a_reversals_balance_recouped_in_parts_on_later_checks_is_no_takeback_of_its_own(world, tmp_path):
+    """Control (the shape of 12 credits the narrow 'same check' rule would have misread): Medicare's reversal carried its
+    negative balance forward and the recoupment came in two parts on later checks, $50.00 and $30.00 naming the claim.
+    EMA posted the reversal, so those PLBs are that reversal's own money, never a takeback EMA missed: the $21.62 credit
+    stays a refund to decide."""
+    store, lg = world
+    link = forward_world(store, lg, tmp_path, n=37)
+    run(store, TODAY_A)
+    r = credit_of(store, link)
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), (r["state_rule"], r["state_basis"])
+    st = state_now(store, r, TODAY_A)
+    assert not st.get("takeback") and st["credit_cents"] == 2162, (st.get("takeback"), st["credit_cents"])
+
+
+def test_a_a_takeback_ema_posted_as_four_rows_on_one_day_is_posted_and_the_rest_is_a_refund_to_decide(world, tmp_path):
+    """EMA posted the supplement's $138.59 takeback as four negative rows on one day ($40.00, $40.00, $40.00, $18.59, on
+    three lines) and holds $60.00 of supplement money no 835 carries: the takeback reads as posted, and the $60.00 credit
+    left is still a refund to decide."""
+    store, lg = world
+    posted = SVC_A + dt.timedelta(days=86)
+    _cid, link = a_world(store, lg, tmp_path, n=33, ema_extra=60.0,
+                         ema_negatives=((40.00, "17311", posted), (40.00, "17311", posted), (40.00, "17312", posted), (18.59, "99213", posted)))
+    run(store, TODAY_A)
+    r = credit_of(store, link)
+    assert json.loads(r["evidence"])["credit_cents"] == 6000
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), (r["state_rule"], r["state_basis"])
+    st = state_now(store, r, TODAY_A)
+    assert st["credit_cents"] == 6000 and not st.get("takeback"), (st["credit_cents"], st.get("takeback"))
+    assert "never posted" not in r["state_basis"], r["state_basis"]
+
+
+def test_a_the_credit_closes_on_emas_posting_of_the_takeback(world, tmp_path):
+    """What brings it back, or takes it off: EMA posts the supplement's takeback ($138.59 on one day, a later Production
+    report). The credit clears, so the next analysis no longer lists the item, and the decision log says the run took it
+    off on EMA's new postings (never silently)."""
+    store, lg = world
+    _cid, link = a_world(store, lg, tmp_path, n=34)
+    run(store, TODAY_A)
+    fid = credit_of(store, link)["finding_id"]
+    posted = SVC_A + dt.timedelta(days=104)
+    lines = dict(zip((x[0] for x in LINES_A), (y[2] for y in MCR_FIRST)))
+    load(store, lg, tmp_path, [pay(link, f"8831{34:02d}104", -lines[c], c, svc=SVC_A, posted=posted, payer=SUPP_EMA) for c in lines]
+         + [later(SVC_A, SVC_A + dt.timedelta(days=106))])
+    run(store, "2026-05-02")
+    assert not [r for r in items(store, "CREDIT_BALANCE") if json.loads(r["evidence"]).get("ema_link") == link
+                and r["work_state"] == "work_now"], brief(items(store, "CREDIT_BALANCE"))
+    store.conn.row_factory = None
+    gone = store.conn.execute("SELECT kind, rule FROM item_decisions WHERE finding_id = ? ORDER BY rowid DESC LIMIT 1", (fid,)).fetchone()
+    assert gone is not None and gone[0] in ("gone", "stale", "closed"), gone

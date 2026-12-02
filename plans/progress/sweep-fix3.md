@@ -1,0 +1,40 @@
+# Sweep fix 3: already-handled items the rules missed (progress)
+
+Brief: the sweep of every listed item (December 2026) found patterns of items on the billers' Work now list that were
+already worked, paid or settled. This unit builds seven of them (the spec's A, B, D, P2, P3, P4, P5). Branch
+`wip/sweep-fix-3` from 762a7e1 (the live release). Not pushed. Rules: CLAUDE.md. Two other builders work other patterns
+on wip/sweep-fix and wip/sweep-fix-2; this unit keeps to the functions its specs name.
+
+Tests: tests/test_sweep_fix3.py (invented data, every test on the server's file store and the compact in-memory image).
+
+## A. A second payer's takeback EMA never posted, hidden by the first payer's own reversal
+
+The rule (remitwatch/states.py):
+- `plb_unbooked`: a PLB (WO or 72) naming the claim is booked in EMA when a negative insurer posting on the item's EMA
+  claims (any line of them: `_ema`'s new `link_negs`) matches its amount within a cent, alone, summed by posting day, or
+  all together. EMA books one takeback as several rows of one day, over several lines.
+- `plb_unposted` (new), payer company by company: a PLB on a check that carries that company's own reversal of the claim
+  is the reversal's recoupment; on its other checks it is the negative balance a reversal carried forward (FB), recouped
+  later and often in parts, as far as the company's reversals took back; a negative PLB gives money back and nets against
+  its takebacks. Another company's reversal never accounts for a PLB.
+- `unposted_takebacks` counts the reversal gaps as before and `plb_unposted`'s PLBs (no more blanket suppression when any
+  reversal is on file). `credit_unposted_takeback` carries proof rows (`takeback_rows`: each takeback, the same payer's
+  835 payments, EMA's credit and its report's day). story.py's balance line reads `plb_unposted` too.
+
+Deviation from the spec, with the evidence: the spec pairs a PLB with a reversal only on the same check. On the private
+copy that narrow rule moved 12 more credits ($3,907) to "post the takeback" that are not: Medicare (and one UHC plan)
+reversed on one check, EMA posted the reversal, the check's negative balance was carried forward (PLB FB) and recouped on
+later checks in two or three WO installments adding up to the reversal. Those installments are the reversal's own money.
+The company-by-company absorption keeps them out; the controls test it.
+
+Tests: the pattern (fails on 762a7e1), the same-check control, the later-check recoupment control, a takeback given back
+(negative PLB), a forwarded balance recouped in parts, four EMA rows on one day, and the item leaving when EMA posts it.
+Break checks (each restored exactly, `cmp` against the kept file): the old blanket suppression fails the pattern test;
+the narrow same-check rule fails both forwarded-balance controls; no netting fails the given-back control; no per-day
+sums fails the four-rows test.
+
+States on the release's run store (read-only, the release's code against this branch's, CREDIT_BALANCE Work now items):
+14 move from credit_refund to credit_unposted_takeback ($1,602.27 listed; 13 beside another company's reversal, 1 whose
+reversal lines carry no amounts so its PLB is the real takeback); 17 credit_refund items are resized smaller ($436.35);
+1 moves back to credit_refund ($36.45: EMA posted its takeback as four rows on one day). None of the 15 moved is in the
+gold review; the two gold RIGHT credits the spec names stay credit_refund, sized at what is left.
