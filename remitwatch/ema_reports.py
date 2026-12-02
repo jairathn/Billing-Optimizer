@@ -241,6 +241,7 @@ class Account(dict):
         self.notes_unread = 0
         self.note_client: Any = None
         self.note_why: str | None = None
+        self.note_deadline: float | None = None     # the run's own deadline for reading its files (time.time())
 
 
 # ------------------------------------------------------------------------------------------------------ the layouts
@@ -2626,7 +2627,7 @@ def _ingest_one(store: Any, path: str, rec: Recognized, file_id: str, *, via: st
         return _record_refusal(store, file_id, ReportRefused("missing_columns", _missing_message(rec), rec.report), path=path,
                                rec=rec, via=via, origin=origin, log=log)
     if rec.report == "ar_report":
-        return apply_ar(store, path, rec, file_id=file_id, via=via, origin=origin, force=force, log=log)
+        return apply_ar(store, path, rec, file_id=file_id, via=via, origin=origin, force=force, deadline=deadline, log=log)
     return _ingest_production(store, path, rec, file_id, via=via, origin=origin, force=force, ledger=ledger, deadline=deadline,
                               log=log, wait_reason=wait_reason)
 
@@ -3017,7 +3018,7 @@ ON CONFLICT(claim_id) DO UPDATE SET link = excluded.link, bill = excluded.bill,
 
 
 def apply_ar(store: Any, path: str, rec: Recognized, *, file_id: str, via: str, origin: dict | None = None, force: bool = False,
-             log: Any = print) -> dict:
+             deadline: float | None = None, log: Any = print) -> dict:
     """Read an A/R file and apply it as a snapshot: the file adapter of apply_ar_snapshot (it reads the rows with iter_ar
     and hands them on, with the file's name, layout and origin)."""
     conn = store.conn
@@ -3028,7 +3029,7 @@ def apply_ar(store: Any, path: str, rec: Recognized, *, file_id: str, via: str, 
         return _record_refusal(store, file_id, ReportRefused("missing_columns", _missing_message(rec), "ar_report"), path=path,
                                rec=rec, via=via, origin=origin, log=log)
     acct = Account()
-    note_reader.prepare_account(conn, acct)
+    note_reader.prepare_account(conn, acct, deadline=deadline)
     return apply_ar_snapshot(store, file_id, None, iter_ar(path, rec, salt=salt, account=acct), source_kind=source_kind_of(via),
                              account=acct, path=path, rec=rec, via=via, origin=origin, force=force, log=log)
 

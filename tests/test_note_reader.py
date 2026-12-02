@@ -340,6 +340,29 @@ def test_one_a_r_reading_stops_when_its_time_is_up_and_the_rest_wait(store, ledg
     assert (line["notes"], line["ai"], line["keywords"], line["stopped"]) == (12, 8, 4, 4), line
 
 
+@pytest.mark.parametrize("left_s, sent", [(30, 8), (-5, 0)])
+def test_the_reading_ends_by_the_runs_own_deadline_and_the_rest_wait(store, ledger, tmp_path, claude, monkeypatch, left_s, sent):
+    """A serverless run gives the reading of its files a deadline (half of its time) so that it can still save what it
+    read. A first report read late in the run has its notes read only until then, though the reading's own time is not
+    up: one round when 30 seconds are left, none when the deadline has passed. The rest wait for the next A/R report, and
+    the A/R itself is applied all the same."""
+    import time as _time
+    from remitwatch import ema_reports as er
+    clock = [0.0]
+    monkeypatch.setattr(NR, "_clock", lambda: clock[0])
+
+    def slow(note):
+        clock[0] += 20
+        return reading(["call"], said="Called the payer.")
+    fake = claude(slow)
+    p = F.write(str(tmp_path / "ar_late.xlsx"), F.ar_xlsx(ar_rows([f"Phoned insurer re claim {i}" for i in range(12)])))
+    r = er.ingest_file(store, p, via="test", deadline=_time.time() + left_s, log=lambda *a, **k: None)
+    assert r["status"] == "current", r
+    assert len(fake.calls) == sent
+    line = NR.notes_line(store.conn)
+    assert (line["notes"], line["ai"], line["keywords"], line["stopped"]) == (12, sent, 12 - sent, 12 - sent), line
+
+
 # ================================================================================================ shown on the item
 def test_the_reading_is_shown_on_the_item_on_both_hosts(store, ledger, tmp_path, claude):
     """The drawer's story says what the note was read as, and by what: on the store (the server) and on the dashboard's

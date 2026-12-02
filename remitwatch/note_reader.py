@@ -330,17 +330,22 @@ def _keep(conn: sqlite3.Connection, h: int, r: dict) -> None:
                   int(r["says_paid"]), int(r["says_denied"]), r["said"]))
 
 
-def read_new(conn: sqlite3.Connection, texts: dict[int, tuple[str, list[str]]], *, client: Any) -> dict:
+def read_new(conn: sqlite3.Connection, texts: dict[int, tuple[str, list[str]]], *, client: Any,
+             deadline: float | None = None) -> dict:
     """Read the notes not read before ({note hash: (text, the row's identifiers)}, at most the run's room, as the A/R
     reader kept them) and keep each reading by its hash, eight at a time (a round). Returns {'sent', 'read', 'failed':
     {why: n}, 'stopped'}. A note not read keeps the keywords' reading; the first failure of each kind is logged with its
     stack, never its message. The reading stops, the rest left for the next A/R report ('stopped'), when its time is up
-    (SECONDS) or when the API failed every note of a round (it is down, or refuses the key): never one wait per note."""
+    (SECONDS), at the run's own deadline for reading its files (deadline, a time.time() value: a serverless run keeps the
+    rest of its time to save what it read) or when the API failed every note of a round (it is down, or refuses the key):
+    never one wait per note."""
     out: dict = {"sent": 0, "read": 0, "failed": {}, "stopped": 0}
     todo = list(texts.items())
     if not todo or client is None:
         return out
     until = _clock() + _seconds()
+    if deadline is not None:
+        until = min(until, _clock() + (deadline - time.time()))
     with ThreadPoolExecutor(max_workers=min(WORKERS, len(todo))) as pool:
         at = 0
         while at < len(todo) and _clock() < until:
@@ -401,7 +406,7 @@ def read_and_fill(conn: sqlite3.Connection, acct: Any, as_of: str | None) -> dic
     snapshot is applied)."""
     client = getattr(acct, "note_client", None)
     texts = getattr(acct, "note_texts", None) or {}
-    got = read_new(conn, texts, client=client)
+    got = read_new(conn, texts, client=client, deadline=getattr(acct, "note_deadline", None))
     fill_stage(conn, as_of)
     n, ai = conn.execute("""SELECT COUNT(DISTINCT note_hash), COUNT(DISTINCT CASE WHEN note_by = 'ai' THEN note_hash END)
                             FROM temp.ema_ar_stage WHERE has_note = 1 AND note_hash IS NOT NULL""").fetchone()
@@ -416,10 +421,12 @@ def read_and_fill(conn: sqlite3.Connection, acct: Any, as_of: str | None) -> dic
             "read": got["read"], "per_run": per_run(), "model": model()}
 
 
-def prepare_account(conn: sqlite3.Connection, acct: Any) -> None:
+def prepare_account(conn: sqlite3.Connection, acct: Any, *, deadline: float | None = None) -> None:
     """Before the A/R reader reads a file: which client reads its notes (none without a key), how many new notes this run
-    may still send, and the notes already read (by hash), so the reader keeps the text of new notes only."""
+    may still send, the notes already read (by hash), so the reader keeps the text of new notes only, and the run's
+    deadline for reading its files (None: the reading's own time, SECONDS, is the only limit)."""
     acct.note_client, acct.note_room, acct.notes_read, acct.note_why = None, 0, set(), None
+    acct.note_deadline = deadline
     if per_run() == 0:
         # the site's owner turned the reading off here (REMITWATCH_AR_NOTES_PER_RUN=0): no client is made, nothing is sent,
         # and the Data tab says it is off, never that the notes wait for a next report that would not read them either
