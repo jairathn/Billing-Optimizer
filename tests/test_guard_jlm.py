@@ -16,17 +16,19 @@ Coding and bundling read right
   K7   CO-B20 on a procedure: another provider was paid, never a bundling appeal; the whole service paid on another claim
        closes it (C18: a part billed after the global was answered is not owed);
   K14  a payer's routine half rate for a visit with 25 beside a minor procedure: one owner's question, not one-offs;
+       a one-off a person already worked keeps its own item and dollars;
   K19  CO-16 N657 on a visit with 24 or 57: a modifier question, never a level denial;
   K20  $0 allowed, the whole charge written down, on an HMO product: a contract question for the owner;
   C17  an EMA 'denial' on a line paid to its allowed amount is a pricing remainder.
 Answers the app misses
   C15  a payer paid by checks with no 835 is waited for as long as those take;
-  C16  an EMA authorization denial with no authorization number on file: can't check;
+  C16  an EMA authorization denial with no authorization number on file: can't check (past every window: expired);
   C25  EMA's Ready for Posting: the payer answered; wait for the posting, then post it;
   T    a claim id many patients share: a line no bill of the practice carries is can't check.
 The owner's own questions
   A    G2211_DENIED is the owner's line; a zero line counts as denied only when its reason is a denial;
-  N    an enrollment or credentialing denial (CO-208, N570, CO-185 N767, CO-147 M16) is the owner's question, id kept.
+  N    an enrollment or credentialing denial (CO-208, N570, CO-185 N767, CO-147 M16) is the owner's question, id kept;
+       a whole claim's is followed on every later run (closed by a later payment on the bill, never vanished).
 
 Every patient, member number, claim, payer and amount is invented. Each test runs on the server's file store and on the
 compact in-memory store the serverless cycle builds.
@@ -371,6 +373,42 @@ def test_k14_the_payers_cut_is_weighed_code_by_code(tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_k14_a_one_off_a_person_already_worked_stays_theirs_never_folded_into_the_owners_question(tmp_path, kind, monkeypatch):
+    """Five 99214-25 lines beside 17000 at half the payer's $108.63 were one-off underpayments before the K14 rule, and a
+    biller appealed one of them. With the rule, the other four are the owner's question; the appealed one keeps its own
+    item, its status and its place on the lists (a person's decision is never overwritten by an automatic one), and the
+    owner's item neither carries its dollars nor lists its claim. It still counts as one of the payer's halved visits."""
+    s = _store(tmp_path, kind)
+    proc = svc("17000", "61.33", "40.00", "40.00", "CAS*CO*45*21.33~")
+    base = _visits(300, 25, "99214", "150.00", "108.63")
+    amts = ["54.32", "54.10", "54.50", "54.00", "54.70"]              # about half, never one routine amount (that is SECOND_RATE)
+    cut = [claim(400 + i, svc("99214", "150.00", a, a, f"CAS*CO*45*{150 - float(a):.2f}~", mods="25") + proc) for i, a in enumerate(amts)]
+    full = [claim(500 + i, svc("99214", "150.00", "108.63", "108.63", "CAS*CO*45*41.37~", mods="25") + proc) for i in range(2)]
+    _remits(s, tmp_path, base + cut + full, "20260515", payer="AMBETTER", payer_id="68069")
+    monkeypatch.setattr(stakes, "em25_hold", lambda *a, **k: False)        # the rules before K14: five one-offs
+    before = [r for r in by_signal(run(s, "r1", today="2026-06-01"), "UNDERPAID_VS_OWN_RATE") if r["procedure_code"] == "99214"]
+    monkeypatch.undo()
+    assert len(before) == 5, before
+    worked = sorted(before, key=lambda r: r["patient_control_number"])[0]
+    s.conn.execute("UPDATE findings SET status='appealed', appealed_at='2026-05-20T10:00:00', status_changed_at='2026-05-20T10:00:00' "
+                   "WHERE finding_id=?", (worked["finding_id"],))
+    s.conn.commit()
+    rows = run(s, "r2", today="2026-06-02")
+    mine = rows.get(worked["finding_id"])
+    assert mine is not None and (mine["signal"], mine["status"]) == ("UNDERPAID_VS_OWN_RATE", "appealed"), \
+        tuple(s.conn.execute("SELECT signal, status, stale FROM findings WHERE finding_id=?", (worked["finding_id"],)).fetchone() or ())
+    pol = by_signal(rows, "EM25_REDUCTION_POLICY")
+    assert len(pol) == 1 and ev(pol[0])["listed_lines"] == 4 and ev(pol[0])["lines"] == 5, [ev(p) for p in pol]
+    # the claim of 400 ($54.32) is the appealed one: the owner's item holds the other four gaps only
+    assert pol[0]["shortfall_cents"] == sum(10863 - int(round(float(a) * 100)) for a in amts[1:]), pol[0]["shortfall_cents"]
+    assert worked["line_key"] not in ev(pol[0])["line_keys"]
+    assert ev(pol[0])["lines_worked_apart"] == 1 and "already working" in ev(pol[0])["note"]
+    others = [r for r in by_signal(rows, "UNDERPAID_VS_OWN_RATE") if r["procedure_code"] == "99214"]
+    assert [r["finding_id"] for r in others] == [worked["finding_id"]]        # the four others are the owner's question
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_k17_an_authorization_denial_on_a_line_allowed_at_nearly_nothing_is_a_denial(tmp_path, kind):
     """G6001 allowed $0.98 with CO-197 $152.00 (no authorization): an authorization denial, sized and dated as one, under
     the id the line had; never a $144 rate shortfall (UNDERPAID_VS_OWN_RATE)."""
@@ -491,6 +529,36 @@ def test_n_the_enrollment_reasons_are_the_owners_list():
     assert stakes.enrollment_reason("185", "N767") and stakes.enrollment_reason("147", "M16,N290")
     assert not stakes.enrollment_reason("B7", None) and not stakes.enrollment_reason("185", None)
     assert not stakes.enrollment_reason("147", "N290") and not stakes.enrollment_reason(None, None) and not stakes.enrollment_reason("", "")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_n_a_whole_claim_enrollment_denial_is_followed_on_every_later_run(tmp_path, kind):
+    """A whole claim Cigna denied for the clinician's NPI (CO-208, $110.00 of 99213) is the owner's DENIED_ENROLLMENT under
+    the whole claim's id. The next run still knows it as a whole-claim denial listed before (and worked, once a person
+    works it). The enrollment fixed, the bill is sent again and paid $80.00: that run closes the item by the payment (done,
+    $80.00 recovered, the rule named), as it closes any whole-claim denial listed before; it never vanishes."""
+    from tests.review3.r3helpers import clm, sv
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, _visits(1800, 25, "99213", "110.00", "80.00"), "20260301", payer="CIGNA", payer_id="62308")
+    bill = "CB0001900"
+    _remits(s, tmp_path, [clm(f"{bill}C018", "4", "110.00", "0.00", sv("99213", "110.00", "0.00", 1, "CAS*CO*208*110.00~"),
+                              payer_ctl="CG1")], "20260511", payer="CIGNA", payer_id="62308")
+    rows = run(s, "r1", today="2026-06-01")
+    mine = [r for r in rows.values() if (r["patient_control_number"] or "").startswith(bill)]
+    assert [(r["signal"], r["line_key"], r["work_state"]) for r in mine] == [("DENIED_ENROLLMENT", None, "work_now")], mine
+    fid, ck = mine[0]["finding_id"], mine[0]["claim_key"]
+    assert fid == _fid("CLAIM_DENIED_UNPAID", ck)                           # the whole claim's id, kept
+    assert Detector(s, run_id="probe", today="2026-06-02").prev_claims[ck]["worked"] is False
+    s.conn.execute("UPDATE findings SET status='in_progress', status_changed_at='2026-06-02T10:00:00' WHERE finding_id=?", (fid,))
+    s.conn.commit()
+    assert Detector(s, run_id="probe", today="2026-06-02").prev_claims[ck]["worked"] is True
+    _remits(s, tmp_path, [clm(f"{bill}C019", "1", "110.00", "80.00", sv("99213", "110.00", "80.00", 1, "CAS*CO*45*30.00~", allowed="80.00"),
+                              payer_ctl="CG2")], "20260601", payer="CIGNA", payer_id="62308")
+    run(s, "r2", today="2026-06-15")
+    got = s.conn.execute("SELECT signal, work_state, state_rule, recovered_cents, COALESCE(stale,0) FROM findings WHERE finding_id=?",
+                         (fid,)).fetchone()
+    assert got is not None and tuple(got) == ("DENIED_ENROLLMENT", "done", "auto_closed", 8000, 0), tuple(got) if got else "no row"
+    s.close()
 
 
 # ======================================================================================== C, C14: nothing at stake
@@ -799,6 +867,46 @@ def test_c16_an_ema_level_denial_with_no_remittance_is_cant_check_and_a_level_ch
     store.conn.execute("UPDATE findings SET carc='186'")
     store.conn.commit()
     assert TS.state(store, today="2026-05-15")["rule"] != "level_needs_record"
+
+
+@pytest.mark.parametrize("shape", ["authorization_not_on_file", "level_needs_record", "twin_visit_needs_notes", "no_own_bill"])
+def test_c16_t_past_every_window_is_expired_never_cant_check(store, shape):
+    """What the app cannot check comes after what can no longer be recovered, as the base's own can't check does. Each
+    shape of C16 and T is can't check inside its windows; past every window it is expired, a loss the scoreboard counts,
+    never listed as can't check with 'before any appeal' for a claim no appeal can reach."""
+    _tables_837(store)
+    er.ensure_schema(store.conn)
+    day = lambda n: (dt.date.fromisoformat(TS.S) + dt.timedelta(days=n)).isoformat()      # noqa: E731
+    inside = "2026-05-15"
+    if shape == "authorization_not_on_file":
+        TS.item(store, signal="EMA_DENIED", category="denial", carc="197", procedure_code="96405", billed_code="96405",
+                line_key=None, claim_key=None, transaction_key=None, source="ema", payment_date="2026-04-30")
+        _send837(store, "K1", F.claim_id(1), "2026-03-05", [("96405", "", 1, TS.S)], payer="UNITEDHEALTHCARE", payer_id="87726")
+    elif shape == "level_needs_record":
+        TS.item(store, signal="EMA_DENIED", category="denial", carc="150", procedure_code="99214", billed_code="99214",
+                line_key=None, claim_key=None, transaction_key=None, source="ema", payment_date="2026-04-30")
+    elif shape == "twin_visit_needs_notes":
+        for link, when, paid in ((1, day(-6), (9899, 2174)), (2, TS.S, (0, 0))):
+            _ema_line(store, link, when, "10060", 11884, paid[0])
+            _ema_line(store, link, when, "99212", 5550, paid[1])
+        TS.item(store, signal="EMA_DENIED", category="denial", carc=None, procedure_code="10060", billed_code="10060", ema_link=2,
+                line_key=None, claim_key=None, transaction_key=None, source="ema", payment_date=day(20), payer_group="UnitedHealthcare")
+        inside = day(40)
+    else:
+        for i in range(6):
+            TS.remit(store, trace=F.check_no(10 + i), paid_on="2026-04-01", payer="AETNA", claims=[
+                {"pcn": "GEN1", "patient_id": f"M-SHARED-{i}", "lines": [TS.ln("99213", 150, 100, [("CO", "45", 50)], allowed=100)]}])
+        tk = TS.remit(store, trace=F.check_no(20), paid_on="2026-04-10", payer="AETNA", claims=[
+            {"pcn": "GEN1", "patient_id": "M-SHARED-0", "lines": [TS.ln("A9282", 249.99, 0, [("CO", "146", 249.99)], rmk=("M76",))]}])
+        TS.item(store, signal="DENIED_CODING", carc="146", procedure_code="A9282", billed_code="A9282", patient_control_number="GEN1",
+                line_key=TS.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, payer_group="Aetna", payer_name="AETNA",
+                payment_date="2026-04-10")
+        inside = "2026-05-01"
+    st = TS.state(store, today=inside)
+    assert (st["work_state"], st["rule"]) == ("cant_check", shape), st["state_basis"]
+    st = TS.state(store, today="2028-12-01")                # every window long closed
+    assert (st["work_state"], st["rule"]) == ("expired", "expired"), (st["work_state"], st["rule"], st["state_basis"])
+    assert "before any appeal" not in st["state_basis"]
 
 
 # ============================================================================== C25: Ready for Posting

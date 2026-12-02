@@ -1321,9 +1321,11 @@ class Detector:
         self.prev_claims: dict[str, dict] = {}
         manual_at = dict(store.conn.execute("""SELECT finding_id, MAX(at) FROM finding_events WHERE kind='manual' GROUP BY finding_id""").fetchall()) \
             if store.conn.execute("SELECT 1 FROM sqlite_master WHERE name='finding_events'").fetchone() else {}
-        for fid, ck, st, notes, appealed, auto, before, ev_raw in store.conn.execute(
-                """SELECT finding_id, claim_key, status, notes, appealed_at, auto_note, prev_status, evidence FROM findings
-                   WHERE signal='CLAIM_DENIED_UNPAID' AND claim_key IS NOT NULL AND COALESCE(stale,0)=0"""):
+        for fid, ck, st, notes, appealed, auto, before, ev_raw, sig in store.conn.execute(
+                """SELECT finding_id, claim_key, status, notes, appealed_at, auto_note, prev_status, evidence, signal FROM findings
+                   WHERE signal IN (?, ?) AND claim_key IS NOT NULL AND COALESCE(stale,0)=0""", stakes.WHOLE_CLAIM_SIGNALS):
+            if not stakes.whole_claim(fid, sig, ck):
+                continue        # guard JLM: the owner's enrollment denials keep the whole claim's id; a line's is no whole claim
             # worked: something a person did (an automatic closure is not, but what they did before it still is); changed:
             # when they last changed its status; codes: the codes its item listed (None when its evidence does not say)
             worked = bool(notes) or bool(appealed) or st in ("in_progress", "appealed", "lost", "dismissed") or (st == "resolved" and not auto) \

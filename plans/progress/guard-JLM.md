@@ -6,7 +6,8 @@ the service, K14 weighed code by code, K17 only for a line allowed at nearly not
 denials, and the existing tests that now see the CO-208 claim on the owner's line), 5df247b (the owner's floor on the
 Write-off policy page, both hosts; README's layout), 2bfaa8a (existing tests that met the owner's enrollment
 question; this file), 376db6f and f4d90d2 (C15's waiting claims routed out by name, the longer wait only where EMA's
-exports show the claim sent and not rejected; the crossover test reads the owner's C22 default).
+exports show the claim sent and not rejected; the crossover test reads the owner's C22 default), and the mend of the
+independent checker's three blocking problems (section Mend, below).
 
 Where the code is: `remitwatch/stakes.py` holds every rule. Hooks, each commented with its cluster:
 - `detect.py`: `run_line_rules` (K3 `code_change`/`emit_em_bundled`/`n22_listed`, K20 `hmo_zero`, K19 `modifier_question`,
@@ -14,10 +15,12 @@ Where the code is: `remitwatch/stakes.py` holds every rule. Hooks, each commente
   candidates), the G2211 block (A `g2211_answer`, `g2211_route`), `_answer_wait` (C15 `answer_wait`),
   `run_ema_report_claims` (C14 `retire_answered_rejections`), the EMA denials step (C17 `retire_remainders`),
   `run_secondary_not_billed` (C22 `second_limit`), `run` (N `after_rules`, after every rule, before the save),
+  `Detector.__init__` (N `whole_claim`: the whole-claim denials the next run follows, the owner's enrollment ones too),
   `OWNER_WORK_SIGNALS` (+ G2211_DENIED, DENIED_ENROLLMENT, EM25_REDUCTION_POLICY, HMO_ZERO_ALLOWED).
 - `ema_checks.py`: `rejected_claims` (C14 `rejected_answered`), `ema_denials` (C17 `pricing_remainder`).
 - `states.py`: `_context` (`stakes.context`: the floor, EMA's posting lag), `facts_of` (`stakes.facts`), `_decide` (one
-  call to `stakes.decide` after a person's status, the payment proofs and guard A's settled rules), `route_of`
+  call to `stakes.decide` after a person's status, the payment proofs and guard A's settled rules), `_cant_check`
+  (`stakes.cant_check`, C16 and T, after the base's own reasons: so after expiry and every rule that decides), `route_of`
   (ready_for_posting is a posting; DENIED_ENROLLMENT decides), `CONTRACT` (+ EM25_REDUCTION_POLICY, HMO_ZERO_ALLOWED).
 - `story.py` (`_corrected_change` K9, `_post_step` C25, `_appeal_needs` and `_decide_choices` for DENIED_ENROLLMENT),
   `insights.py` (labels), `appeals.py` (DENIED_ENROLLMENT's packet), `actions.apply` (kind `owner_floor`),
@@ -82,7 +85,9 @@ the source was restored and `git diff --stat` matched. The earlier run's tests w
   owner's line) when the payer halved a visit code with 25 beside a minor procedure on 3 lines or more and 40% of such
   visits of that code; weighed code by code (Ambetter: 99213 4 of 8, 99214 4 of 7; pooled with its 99203 visits, whose
   usual rate is read from another schedule, it looked like chance). Tests: both `test_k14_*`. WRONG 0cfb34f5 and UNSURE
-  54bff991 now sit on the owner's item ($369.44, 8 lines); RIGHT f1ceae8b (85% of the rate) untouched.
+  54bff991 now sit on the owner's item ($369.44, 8 lines); RIGHT f1ceae8b (85% of the rate) untouched. A one-off a person
+  already worked is never held: it keeps its own item, status and dollars, and the owner's item counts it only as one of
+  the payer's halved visits (lines_worked_apart, said in its note). Test: `test_k14_a_one_off_a_person_already_worked_*`.
 - K19 (CO-16 N657 with 24 or 57). Fixed (relabel). DENIED_MISSING_MODIFIER, correct and resubmit with the corrected-claim
   window, under its old id; never a level denial. Test: `test_k19_*`. One item the level appeal window had expired is
   listed again under the corrected-claim window (joined, $0 sort value).
@@ -113,11 +118,14 @@ the source was restored and `git diff --stat` matched. The earlier run's tests w
   with no remittance (`level_needs_record`: the EOB and the note), a claim billed again at the same charges inside the
   10- or 90-day global period of a paid one (`twin_visit_needs_notes`; a weekly treatment with no global period, such as
   radiation, never counts). Tests: the three `test_c16_*`. All 3 UNSURE items are can't check; RIGHT EMA_DENIED items
-  untouched (the twin rule first caught two radiation series; the global period condition keeps them).
+  untouched (the twin rule first caught two radiation series; the global period condition keeps them). Said only where
+  the base's own can't check is (`states._cant_check`, through `stakes.cant_check`): after expiry, a person's work, the
+  payment proofs and every rule that decides an item. Past every window it is expired, as in the base. Test:
+  `test_c16_t_past_every_window_is_expired_never_cant_check` (all four shapes of C16 and T).
 - C25. Fixed. EMA's Ready for Posting after the send: waiting for EMA's posting lag, then "post the remittance"; never
   closed on the status. Test: `test_c25_*`. WRONG gone (waiting).
 - T. Fixed. A line of an 835 claim id 5 patients or more share, that no 837 and no EMA line of the patient carries, is
-  can't check. Tests: both `test_t_*`. All 3 WRONG gone.
+  can't check (after expiry, as C16). Tests: both `test_t_*` and the four shapes' test above. All 3 WRONG gone.
 - C26. Left to the unit that owns REMIT_NOT_POSTED, as the task says.
 - J. Already in the base (`rebill_covering_payer`): a07b09c3 is listed with the rebill route, which is what its review
   asked; RIGHT 1a6034d8 still bills the patient, RIGHT 4c769e87 is rebilled.
@@ -130,7 +138,44 @@ the source was restored and `git diff --stat` matched. The earlier run's tests w
 - N and C23 (enrollment). Fixed. Every denial whose reason is CO-208, N570, CO-185 with N767 or CO-147 with M16 becomes
   DENIED_ENROLLMENT under the id it had (205 items, $17,913.19), on the owner's line with its own dollars and windows.
   Tests: both `test_n_*`, and the desk, home-screen and owner-work tests now count the CO-208 claim there. RIGHT 811dc78e and
-  231c3098 moved to the owner's list, not off it.
+  231c3098 moved to the owner's list, not off it. A whole claim's denial keeps the whole claim's id and is followed on
+  every later run as a whole-claim denial (`Detector.prev_claims` through `stakes.whole_claim`): listed before, worked,
+  closed by a later payment on the bill (done, the payment recovered). Test: `test_n_a_whole_claim_enrollment_*`.
+
+## Mend: the independent checker's three blocking problems (2 Dec 2026)
+
+Each confirmed with a failing test (invented data, [file] and [compact]), fixed, broken in place to see the test fail,
+and restored byte for byte (md5 and `git diff` identical).
+
+1. The enrollment relabel and the whole-claim pass. Confirmed: a whole-claim denial `after_rules` made DENIED_ENROLLMENT
+   was missing from the next run's `Detector.prev_claims` (read by the signal CLAIM_DENIED_UNPAID alone), so a later
+   payment on the bill could not close it: it vanished with no Done, no recovery and no rule. Fixed: `stakes.whole_claim`
+   names the stored findings the next run follows: every CLAIM_DENIED_UNPAID, and a DENIED_ENROLLMENT whose id is the
+   whole claim's (every whole-claim finding is keyed by its claim; a line's enrollment denial is not one). Test:
+   `test_n_a_whole_claim_enrollment_denial_is_followed_on_every_later_run`: the CO-208 claim is the owner's item; the next
+   run knows it as listed and, once a person works it, as worked; the bill paid $80.00 closes it (done, auto_closed,
+   $80.00 recovered), exactly as the base closes a CLAIM_DENIED_UNPAID (checked with the relabel off). The other readers
+   of the signal were checked: the archive's whole-claim rules run before `after_rules` in the same run; the patient-group
+   rules (settled.claim_on_patient, states.patient_denial and its sizing) are for PR answers, never an enrollment reason;
+   codes' clerical list and story's duplicate words name no enrollment reason; selfcheck.is_whole_claim reads no signal.
+   Private copy: 141 whole-claim enrollment items (27 open) are followed again, the checker's count.
+2. C16 and T said can't check before the base's expiry. Confirmed. Fixed: the four rules (`no_own_bill`,
+   `authorization_not_on_file`, `twin_visit_needs_notes`, `level_needs_record`) moved from `stakes.decide` to
+   `stakes.cant_check`, which `states._cant_check` asks after the base's own reasons. Expiry, a person's work, the payment
+   proofs, EMA's settled lines, the archive's hints and every other rule that decides an item now come first, as for the
+   base's own can't check. Test: `test_c16_t_past_every_window_is_expired_never_cant_check` (the four shapes). Private
+   copy: can't check is 103 items, $12,725.65: the base's own 77 ($9,636.01, unchanged) and the unit's 26 inside their
+   windows (authorization 21, no own bill 3, level 1, twin 1). The 43 items the checker found moved from expired (40
+   EMA_DENIED, 3 DENIED_OTHER) are expired again.
+3. K14 folded a one-off a person already worked. Confirmed. Fixed: `em25_hold` never holds a line in
+   `detect.worked_underpaid` (its status changed, a note, an appeal date), so `_emit_underpaid` keeps its own item, status
+   and dollars; `settle_em25` counts it only as one of the payer's halved visits (`lines_worked_apart`, said in the
+   owner's item's note) and never retires its one-off. Test: `test_k14_a_one_off_a_person_already_worked_stays_theirs_*`:
+   the appealed line stays appealed and listed, the owner's item holds the other four ($217.22). Private copy: no
+   instance (its 8 lines were all open); EM25_REDUCTION_POLICY unchanged (1 item, $369.44).
+
+The billers' list on the private copy is the same as f4d90d2's (below): the first fix acts only when a payment comes on
+a later run, the second moves items between expired and can't check (neither is Work now), the third had no instance.
 
 ## Owner questions (defaults built)
 
@@ -151,6 +196,10 @@ the source was restored and `git diff --stat` matched. The earlier run's tests w
 9. C23: work Medicaid crossover denials for enrollment (CO-208)? They are on the owner's line now.
 
 ## Measurement (private copy of main's run of 2026-11-24, one cycle of f4d90d2's detection code; aggregates only)
+
+Measured again with the mend's code (one cycle, the prescribed command): every figure below is the same (Work now
+3,158 items, $224,659.73; WRONG still listed 309, gone 414; RIGHT left 36; AMOUNT_OFF left 3, still off 50, now right
+4; joined 6; the counters), with can't check and expired as in the Mend section above.
 
 The prescribed command (GOLD_EXCLUDE_AFTER = the owner-work list), base dcc7194 against this tree:
 - Work now after: base 3,300 items, sort value $228,834.68; this tree 3,158 items, $224,659.73.
@@ -198,3 +247,11 @@ This unit's own route-outs are all named (the first measurement of this run had 
   passes, the EMA checks or the policy page, again on the final code: 2,024 passed, 1 skipped.
 - tests/test_docs.py passes (README's layout names stakes.py).
 - node tests/calc_model_check.js and node tests/lab_review_check.js: pass (static/policy.js changed).
+- The mend: tests/test_guard_jlm.py (90 tests) in the four environments: all pass. The 68 files that cover the changed
+  functions (states' can't check, the whole-claim pass and its denials, the owner's enrollment and EM25 items), in
+  chunks of 10: python3 2,409 passed; the newest libraries 2,409 passed; 3.12.3 with SQLite 3.45.1 2,408 passed and one
+  test that reads the real clock (test_fx_people's billed-the-patient wait, [compact]) failed once under the loaded host,
+  then passed alone three times and in its whole file (114 passed), as on the commit before the mend; 3.11.1 with SQLite
+  3.40.0 2,283 passed, 21 skipped, and 88 tests that serialize a store image fail there (no Connection.serialize in that
+  build: the one failure CLAUDE.md allows). One chunk first ran while the shared disk was full (setup errors) and was run
+  again. tests/test_docs.py passes. No page changed (no node check needed).

@@ -419,6 +419,10 @@ def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tupl
     code = l.get("procedure_code")
     if code not in EM_CODES or "25" not in (l.get("modifiers_list") or []) or not rate:
         return False
+    if l["line_key"] in det.worked_underpaid:
+        # a one-off a person already worked keeps its own item, never folded into the owner's question (detect's
+        # worked_underpaid; _emit_underpaid keeps it): their decision is never overwritten by an automatic one
+        return False
     if abs(allowed / rate - EM25_SHARE) > EM25_TOLERANCE or not _minor_procedure_beside(det, l):
         return False
     det.__dict__.setdefault("_jlm_em25", []).append((l, allowed, rate, r, one_off))
@@ -431,7 +435,8 @@ def settle_em25(det: Any) -> None:
     owner per payer and year (in the owner's work, detect.OWNER_WORK_SIGNALS), with every line of those codes and its
     dollars; never a one-off underpayment a biller appeals line by line. Weighed code by code: the payer's usual rate for
     one code can be read wrong (a plan's own schedule), and its lines must not hide another code's routine cut. A code the
-    payer halved now and then: each line stays a one-off, as before."""
+    payer halved now and then: each line stays a one-off, as before. A one-off a person already worked was never held: it
+    keeps its own item and dollars, and counts here only as one of the payer's halved visits (lines_worked_apart)."""
     held = det.__dict__.pop("_jlm_em25", None) or []
     if not held:
         return
@@ -441,6 +446,7 @@ def settle_em25(det: Any) -> None:
     # rate (whatever list they are on: a routine amount of five lines or more is already the owner's own question)
     seen: dict[tuple, int] = defaultdict(int)
     cut: dict[tuple, int] = defaultdict(int)
+    apart: dict[tuple, int] = defaultdict(int)         # halved lines a person works as one-offs (em25_hold leaves them be)
     for l in det.lines:
         if (l.get("payer_group"), l.get("year")) not in groups or l.get("procedure_code") not in EM_CODES \
                 or "25" not in (l.get("modifiers_list") or []) or (l.get("paid_cents") or 0) <= 0 \
@@ -453,6 +459,8 @@ def settle_em25(det: Any) -> None:
         seen[key] += 1
         if abs((l.get("allowed_cents") or 0) / rate - EM25_SHARE) <= EM25_TOLERANCE:
             cut[key] += 1
+            if l["line_key"] in det.worked_underpaid:
+                apart[key] += 1
     by: dict[tuple, list] = defaultdict(list)
     for h in held:
         by[(h[0].get("payer_group"), h[0].get("year"))].append(h)
@@ -478,13 +486,16 @@ def settle_em25(det: Any) -> None:
             retire(det, _fid("UNDERPAID_VS_OWN_RATE", l["line_key"]), "em25_policy", rate - allowed)
         gap = sum(rate - allowed for _l, allowed, rate, _r, _o in hs)
         codes = sorted({h[0].get("procedure_code") for h in hs})
+        worked = sum(apart.get((grp, year, code), 0) for code in per)
         base = {"payer_group": grp, "payer_kind": hs[0][0].get("payer_kind"), "payer_name": grp, "year": year}
         ev = {"lines": n, "listed_lines": len(hs), "visits_with_25_beside_a_minor_procedure": den, "share": round(n / den, 3), "codes": codes,
-              "halved_of_visits_by_code": per,
+              "halved_of_visits_by_code": per, "lines_worked_apart": worked,
               "pct_of_rate": EM25_SHARE, "line_keys": sorted(h[0]["line_key"] for h in hs)[:200],
               "cents_by_line": [[h[0]["line_key"], h[2] - h[1]] for h in sorted(hs, key=lambda h: h[0]["line_key"])][:200],
               "note": "Check the contract: this payer allows a visit with modifier 25 billed with a minor procedure at half its "
-                      "rate as a routine practice. If the contract does not say so, it is one dispute for every claim listed."}
+                      "rate as a routine practice. If the contract does not say so, it is one dispute for every claim listed."
+                      + (f" {worked} more such line(s) a biller is already working stay on their own item(s), with their dollars."
+                         if worked else "")}
         det._emit(EM25_SIGNAL, "contract", "medium", "renegotiate",
                   f"{grp} {year}: a visit with modifier 25 beside a minor procedure allowed at half the payer's own rate on {n} "
                   f"of {den} such visits", None, None, gap, None, None, ev, key_parts=(EM25_SIGNAL, grp, year), claim=base)
@@ -597,6 +608,20 @@ def after_rules(det: Any) -> int:
             n += 1
     det.ema_counts["enrollment_to_owner"] += n
     return n
+
+
+WHOLE_CLAIM_SIGNALS = ("CLAIM_DENIED_UNPAID", ENROLLMENT_SIGNAL)
+
+
+def whole_claim(fid: Any, signal: Any, claim_key: Any) -> bool:
+    """A stored finding the next run's whole-claim pass follows (detect.Detector.prev_claims: listed before, worked): every
+    CLAIM_DENIED_UNPAID, and a whole-claim denial after_rules made the owner's DENIED_ENROLLMENT, which keeps the whole
+    claim's id. Without it the next run would not know the claim was listed or worked, so a later payment on the bill
+    could not close it (it would vanish with no Done and no recovery). A line's enrollment denial is no whole claim."""
+    if signal == "CLAIM_DENIED_UNPAID":
+        return True
+    from .detect import _fid
+    return signal == ENROLLMENT_SIGNAL and bool(claim_key) and fid == _fid("CLAIM_DENIED_UNPAID", claim_key)
 
 
 # ------------------------------------------------------------------------------------------ C14, C17: EMA's own items
@@ -983,19 +1008,34 @@ OWN_MONEY = frozenset({"SECONDARY_NOT_BILLED", "CREDIT_BALANCE", "TAKEBACK", "FE
 
 
 def decide(fx: dict, today: str, put, res: dict, past_all: bool) -> dict | None:
-    """Guard JLM's states, in this order (states._decide calls it once, after a person's status, the payment proofs and
-    guard A's settled rules): the global answered a part billed again; a post-op visit's resend with 24 denied again; a
-    timely-filing denial filed late; a shared claim id's line no bill carries; an EMA denial needing an authorization
-    not on file, the visit notes of a twin visit, or the record of a level denial; EMA's Ready for Posting; nothing at
-    stake. None: the usual states decide."""
+    """Guard JLM's states that prove or decide, in this order (states._decide calls it once, after a person's status, the
+    payment proofs and guard A's settled rules): the global answered a part billed again; a post-op visit's resend with 24
+    denied again; a timely-filing denial filed late; EMA's Ready for Posting; nothing at stake. What the store cannot show
+    is said later, by cant_check. None: the usual states decide."""
     f = fx["item"]
     sig, cat = f.get("signal") or "", f.get("category") or ""
     if cat not in MONEY and sig not in CLAIM_ITEMS:
         return None
     j = fx.get("jlm") or {}
-    for rule in (_global_answered, _postop_done, _filed_late, _no_own_bill, _needs_authorization, _needs_notes, _needs_level_record,
-                 _ready_for_posting, _nothing_at_stake):
+    for rule in (_global_answered, _postop_done, _filed_late, _ready_for_posting, _nothing_at_stake):
         got = rule(fx, j, today, put, res, past_all)
+        if got:
+            return got
+    return None
+
+
+def cant_check(fx: dict) -> tuple[str, str] | None:
+    """C16, T: what the store cannot show, with what is missing, as (rule, text): a shared claim id's line no bill of the
+    practice carries; an EMA denial needing an authorization not on file, the visit notes of a twin visit, or the record of
+    a level denial. states._cant_check asks it after its own reasons, so the base's order holds: an item past every window
+    is expired (a loss no appeal can reach, never 'before any appeal'), and a person's work, the payment proofs and every
+    rule that decides an item come first. Can't check is said only of an item nothing else decides."""
+    f = fx["item"]
+    if (f.get("category") or "") not in MONEY and (f.get("signal") or "") not in CLAIM_ITEMS:
+        return None
+    j = fx.get("jlm") or {}
+    for rule in (_no_own_bill, _needs_authorization, _needs_notes, _needs_level_record):
+        got = rule(fx, j)
         if got:
             return got
     return None
@@ -1116,7 +1156,7 @@ def _grp_name(name: Any) -> str:
     return _grp_kind(name)[0] if name else "another payer"
 
 
-def _no_own_bill(fx, j, today, put, res, past_all):
+def _no_own_bill(fx, j):
     if not j.get("shared") or j.get("own_bill"):
         return None
     f = fx["item"]
@@ -1125,10 +1165,10 @@ def _no_own_bill(fx, j, today, put, res, past_all):
         return None
     text = (f"No bill of the practice carries this line: its 835 claim id is shared by {j['shared']} patients, and no claim sent "
             f"(837) and no EMA line has {code} on {_day(dos)} for this patient. Check whose service it is before any work")
-    return put("cant_check", "no_own_bill", text)
+    return ("no_own_bill", text)
 
 
-def _needs_authorization(fx, j, today, put, res, past_all):
+def _needs_authorization(fx, j):
     a = j.get("auth")
     if not isinstance(a, dict) or a.get("with_number"):
         return None
@@ -1138,10 +1178,10 @@ def _needs_authorization(fx, j, today, put, res, past_all):
     text = (f"EMA shows {f.get('payer_group') or 'the payer'} denied it for authorization (CO-{f.get('carc')}), no remittance is on "
             f"file, and {how}: whether an authorization existed cannot be checked here. Find the authorization (or confirm none was "
             "needed) and the EOB before any appeal")
-    return put("cant_check", "authorization_not_on_file", text)
+    return ("authorization_not_on_file", text)
 
 
-def _needs_notes(fx, j, today, put, res, past_all):
+def _needs_notes(fx, j):
     """C16: an EMA denial of a claim whose every line was billed at the same charges on the patient's claim a few days
     earlier, which was paid: one visit entered twice (nothing more is owed), or a visit inside the global period of a
     procedure billed the first day. The visit notes of both days decide, and the store holds none: can't check."""
@@ -1153,13 +1193,13 @@ def _needs_notes(fx, j, today, put, res, past_all):
             f"day(s) earlier for this patient and paid ({_usd(t.get('paid_cents'))}): either one visit entered twice, or a visit "
             f"inside the global period of a procedure billed that first day. The visit notes of both days decide; read them "
             f"before any appeal to {f.get('payer_group') or 'the payer'}")
-    return put("cant_check", "twin_visit_needs_notes", text)
+    return ("twin_visit_needs_notes", text)
 
 
 LEVEL_REASONS = frozenset({"150", "151"})       # the payer says the record does not support the level or the number billed
 
 
-def _needs_level_record(fx, j, today, put, res, past_all):
+def _needs_level_record(fx, j):
     """C16: an EMA denial of the level of service (CO-150, CO-151) with no remittance on file: the payer's EOB (its remark
     codes) and the visit note decide whether the level stands, and the store holds neither: can't check, saying so."""
     f = fx["item"]
@@ -1169,7 +1209,7 @@ def _needs_level_record(fx, j, today, put, res, past_all):
     text = (f"Can't check here: EMA shows {f.get('payer_group') or 'the payer'} denied {f.get('procedure_code') or 'the service'} as "
             f"not supported by the record (CO-{carc}), and no remittance is on file. The payer's EOB (its remark codes) and the "
             "visit note decide whether to appeal; get both first")
-    return put("cant_check", "level_needs_record", text)
+    return ("level_needs_record", text)
 
 
 def _ready_for_posting(fx, j, today, put, res, past_all):

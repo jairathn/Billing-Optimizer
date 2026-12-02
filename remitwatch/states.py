@@ -4075,8 +4075,8 @@ def _decide(fx: dict, today: str) -> dict:
         if got:
             return got
         # guard JLM (remitwatch.stakes.decide), in this order: the global service answered a part billed again; a post-op
-        # visit's resend with 24 denied again; a timely-filing denial filed late; a shared claim id's line no bill of the
-        # practice carries; an EMA authorization denial with no authorization on file; EMA's Ready for Posting; nothing at stake
+        # visit's resend with 24 denied again; a timely-filing denial filed late; EMA's Ready for Posting; nothing at stake
+        # (what the store cannot show waits for _cant_check, after expiry)
         from . import stakes
         got = stakes.decide(fx, today, put, res, past_all)
         if got:
@@ -4874,7 +4874,11 @@ def _cant_check(fx: dict, today: str) -> tuple[str, str] | None:
             and sig in ("NO_ANSWER", "EMA_DENIED"):
         return ("cant_check_facility", "The surgery center's facility claim: its remittances go to another payee, and EMA shows nothing "
                                        "posted. Check the facility's EOB.")
-    return None
+    # guard JLM (remitwatch.stakes.cant_check), after the base's own reasons and, like them, after expiry and every rule that
+    # decides an item: a shared claim id's line no bill carries; an EMA denial needing an authorization, a twin visit's
+    # notes or a level denial's record that the store does not hold
+    from . import stakes
+    return stakes.cant_check(fx)
 
 
 def _covered(ctx: dict, svc: Any) -> bool:
