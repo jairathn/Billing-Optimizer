@@ -3147,6 +3147,15 @@ def overpaid_state(f: dict, today: str) -> tuple | None:
             "or post it again if it was owed (owner)", row, None)
 
 
+
+def _patient_paid_may_settle(fx: dict) -> bool:
+    """Whether the patient's full payment may close an item no payer answered. One owner's switch governs every path that
+    closes a service on the patient's payment (settled.SWITCHES patient_paid_settles, the path in settled.settled_by_patient
+    too), and never for a Medicaid plan's member: what such a member paid is a refund question, so the item stays listed."""
+    from . import settled
+    f = fx.get("item") or {}
+    return settled.switch_on(fx, "patient_paid_settles") and not (f.get("payer_kind") == "medicaid" or medicaid_member(fx) == "yes")
+
 def settled_in_ema(fx: dict) -> dict | None:
     """A denial that EMA shows settled with money on the line, while the denying payer paid nothing on its 835 and no rule
     proves who paid: {'kind': 'insurer' (insurance money: find which payer paid), 'patient_pr' (the patient paid a share
@@ -4026,7 +4035,7 @@ def _decide(fx: dict, today: str) -> dict:
     se = settled_in_ema(fx)
     if se:
         res["settled"] = se
-        if se["kind"] == "patient_paid":
+        if se["kind"] == "patient_paid" and _patient_paid_may_settle(fx):
             text = (f"Settled by the patient: EMA shows {usd(se['pat'])} paid by the patient and the line closed, and no payer answered "
                     "this claim; a payment from the payer now would go back to the patient")
             pr = {"rule": "patient_paid_no_answer", "cents": 0, "date": None, "payer": None, "source": "production", "text": text}

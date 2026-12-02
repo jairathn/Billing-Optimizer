@@ -287,7 +287,22 @@ def test_c05_no_answer_and_the_patient_paid_the_visit_is_done(store, ledger, tmp
                                                                                      "lines": [["99213", S]], "ema_link": F.link_no(1)})
     load(store, ledger, tmp_path, [charge(F.link_no(1), amount=150), patient_pay(150, posted=D(2026, 3, 10)), later()])
     x = st(store, "2026-06-01")
-    assert (x["work_state"], x["rule"]) == ("done", "settled_by_patient"), x["state_basis"]
+    # with no payer answer the item closes on guard B's path (states.settled_in_ema's patient_paid), under the same owner's
+    # switch and Medicaid guard as settled.settled_by_patient (states._patient_paid_may_settle)
+    assert (x["work_state"], x["rule"]) == ("done", "patient_paid_no_answer"), x["state_basis"]
+
+
+def test_c05_with_the_owners_switch_off_the_patients_payment_closes_nothing(store, ledger, tmp_path):
+    """The owner's switch patient_paid_settles governs every path that closes a service on the patient's payment: switched
+    off, the claim no payer answered stays listed although the patient paid the whole charge."""
+    item(store, signal="NO_ANSWER", category="denial", carc=None, line_key=None, claim_key=None, transaction_key=None, payment_date=None,
+         procedure_code="99213", billed_code="99213", charge_cents=15000, evidence={"sent": "2026-03-04", "answer_due": "2026-04-03",
+                                                                                     "lines": [["99213", S]], "ema_link": F.link_no(1)})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), amount=150), patient_pay(150, posted=D(2026, 3, 10)), later()])
+    actions.apply(store.conn, {"kind": "owner_switch", "name": "patient_paid_settles", "on": False, "actor": "Owner"})
+    x = st(store, "2026-06-01")
+    assert x["work_state"] not in ("done", "accepted") and x["rule"] not in ("patient_paid_no_answer", "settled_by_patient"), \
+        (x["work_state"], x["rule"], x["state_basis"])
 
 
 def test_s2_the_whole_patient_share_taken_off_the_patients_balance_is_a_persons_decision(store, ledger, tmp_path):

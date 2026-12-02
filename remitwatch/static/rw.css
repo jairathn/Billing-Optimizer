@@ -2011,3 +2011,8 @@ tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left
 .rb-big .muted { font-size: var(--fs-md); font-weight: 400; }
 .rb-low { color: var(--danger); }
 .rb-high { color: var(--success); }
+
+/* the owner's rule for a code from every payer (policy.js): input widths, once, instead of inline styles */
+.w-6rem{width:6rem}
+.w-8rem{width:8rem}
+.minw-16rem{min-width:16rem}
