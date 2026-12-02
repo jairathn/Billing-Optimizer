@@ -3227,6 +3227,11 @@ def decide(fx: dict, today: str, conn: sqlite3.Connection | None = None) -> dict
     appeal, the appeal_block that keeps it out of a bulk appeal."""
     res = _decide(fx, today)
     _skin_policy(fx, res)
+    if (fx["item"].get("status") or "open") in ("open", "in_progress", "appealed"):
+        # what the trace checked and found on an open item, whatever rule decided it (remitwatch.hindsight.summary): the
+        # run keeps it on the item and the drawer shows it, so a person can hand-check it
+        from . import hindsight
+        res["trace"] = hindsight.summary(fx)
     if res.get("work_state") == "work_now":
         route = route_of(fx, res, conn)
         res["route"] = route
@@ -3887,11 +3892,23 @@ def _decide(fx: dict, today: str) -> dict:
     cc = _cant_check(fx, today)
     if cc:
         return put("cant_check", cc[0], cc[1])
+    touched = _touched(fx, res, today, put)
+    if touched is not None:
+        return touched
     late = res.get("late_window")
     if late:
         return put("work_now", "open_late", f"Past its deadline of {day(own_last)}, but {late['what']} is open until {day(late['date'])} "
                    f"({_short_label(late['basis'])}): " + _lower(_open_basis(fx, late=True)))
     return put("work_now", "open", _open_basis(fx))
+
+
+def _touched(fx: dict, res: dict, today: str, put) -> dict | None:
+    """The net under every named rule above, as the last fallback (remitwatch.hindsight.decide): an item that would be
+    untouched Work now ('open' or 'open_late') but shows activity of a handled-evidence kind since its listing evidence
+    closes as settled with EMA's proof, is Work now at once with a payer's answer dated on or after that activity (worked
+    once is never done), or else waits for that answer and comes back on its day. None leaves it to the fallbacks below."""
+    from . import hindsight
+    return hindsight.decide(fx, res, today, put)
 
 
 def _work_seen(f: dict, ev: list, manual: list) -> tuple[list, list]:

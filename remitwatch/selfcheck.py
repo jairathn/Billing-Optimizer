@@ -2388,6 +2388,7 @@ def after_detection(conn: sqlite3.Connection, ctx: dict | None = None, *, mode: 
         if r["contain"] == "hold" and len(nk) > r["tolerance"]:
             hold_ids.append(r["id"])
     kept = 0
+    misses: dict = {}
     accepted = _accepted(conn).get("vanished", set())
     van_new = [k for k, _c in (van or {}).get("keys", []) if k not in accepted] if van and van["status"] == "fail" else []
     held_info: dict = {}
@@ -2411,6 +2412,17 @@ def after_detection(conn: sqlite3.Connection, ctx: dict | None = None, *, mode: 
                 track = _update_track(conn, before, _after_rows(conn), t, rid)
             except Exception as exc:       # noqa: BLE001  (the track record waits for the next run; the checks stand)
                 _caught(exc, "track")
+        # the miss record (remitwatch.hindsight.record): the items that left the billers' list since the run before on
+        # evidence dated before they were listed, and the items people closed as already worked or paid. For people to fix
+        # rules: it changes no rule, state or ranking. A held run's worklist is the last good one's, so it records nothing
+        try:
+            from . import hindsight
+            misses = hindsight.record(conn, today=t, run_id=rid, now=at)
+            _log("misses", counts={"listed": misses.get("listed"), "left": misses.get("left"), "misses": misses.get("misses")},
+                 detail={"by_how": misses.get("by_how"), "by_kind": misses.get("by_kind")})
+        except Exception as exc:       # noqa: BLE001  (the next run compares against the list this run could not keep)
+            _caught(exc, "misses")
+            misses = {}
         conn.execute("DELETE FROM selfcheck_held")
         # the facts go with the worklist: the next run's vanished check compares against the facts of this run's items
         try:
@@ -2433,6 +2445,7 @@ def after_detection(conn: sqlite3.Connection, ctx: dict | None = None, *, mode: 
     _log("checks", counts={"failing": sum(1 for r in results if r["status"] == "fail"), "kept": kept, "held": int(held)},
          detail={r["id"]: r["status"] for r in results})
     return {"run_id": rid, "held": held, "first": first, "hold_checks": hold_ids, "kept": kept, "track": track,
+            "misses": {k: v for k, v in (misses if not held else {}).items() if k in ("listed", "left", "misses", "by_kind")},
             "failing": [r["id"] for r in results if r["status"] == "fail"], "errors": [r["id"] for r in results if r["status"] == "error"],
             "new": {k: len(v) for k, v in new_by.items()}, "checks": summary, "safe_mode": safe,
             "seconds": round(time.time() - ctx.get("t0", time.time()), 1)}
@@ -4088,6 +4101,11 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
                "new_wasted_n": len(new_wasted), "first": not bool(prev_id), "notes": notes,
                "alert": bool(big_new) or len(new_wasted) > wasted_alert,
                "thresholds": {"gap_cents": 0, "wasted_items": wasted_alert}}
+    try:        # the week's items listed but already handled, by the evidence that showed it (remitwatch.hindsight)
+        from . import hindsight
+        summary["misses"] = hindsight.week_summary(conn, t)
+    except sqlite3.Error as exc:
+        _caught(exc, "audit_misses")
     conn.execute("INSERT OR REPLACE INTO selfcheck_audits (audit_id, at, today, why, summary) VALUES (?,?,?,?,?)",
                  (audit_id, summary["at"], t, why, json.dumps(summary, default=str)))
     keep = [r[0] for r in conn.execute("SELECT audit_id FROM selfcheck_audits ORDER BY today DESC, at DESC LIMIT 3")]

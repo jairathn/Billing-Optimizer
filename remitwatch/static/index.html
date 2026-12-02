@@ -646,7 +646,9 @@ function xpFill(f, r, x, d, id, seq){
     xpRedrawBox(id, d, seq);
     const rs = d.querySelector('#xpRuleSlot');      // why the payer does not pay the code, where it almost never does
     if(rs && typeof xpPayerRuleHtml === 'function') rs.innerHTML = xpPayerRuleHtml(x.explain.why_unpaid);
-    d.querySelector('#xpStorySlot').innerHTML = xpStoryHtml(x.explain.story, (x.explain.verdict || {}).rows);
+    // the trace first (what was checked since the item's evidence, one short block), then the story it rests on
+    d.querySelector('#xpStorySlot').innerHTML = (typeof xpTraceHtml === 'function' ? xpTraceHtml(x.explain.trace) : '')
+      + xpStoryHtml(x.explain.story, (x.explain.verdict || {}).rows);
   }
   d.querySelector('#xpEmaSlot').innerHTML = xpEmaHtml(x.ema_block) + (x.ema_block_error ? `<div class="small muted">${esc(x.ema_block_error)}</div>` : '');
   if(state.meta && state.meta.decisions) xpDecisions(id, d.querySelector('#xpWhy'));      // the run's decision log, where this build keeps one

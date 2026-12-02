@@ -300,6 +300,9 @@ EXTRA_FINDING_COLS = {
     # for an item that involves none (NULL: a row saved before this column, which the API labels by the same rule). A
     # label only: no state, count, figure or ranking reads it, and the decision log does not track it (runlog.TRACKED)
     "skin_kind": "TEXT",
+    # what the trace checked and found since the evidence the item rests on, by source with dates (remitwatch.hindsight:
+    # JSON {since, found, kinds, text}), for an open item; the drawer shows its text. NULL for a closed item
+    "trace": "TEXT",
     # the days a person worked or decided the item (states.work_days: a JSON list of days), kept from every run, so an
     # A/R pull that holds only a line's newest note never erases the day an earlier note was seen: the scoreboard's Worked
     # column counts the items worked week by week from them (results.year_figures)
@@ -308,6 +311,17 @@ EXTRA_FINDING_COLS = {
 WORK_DAYS_KEEP = 400            # the newest days kept on one item (a year of daily work and more)
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
 AUTO_NOTE_PREFIX = "Paid on a later remittance"
+# a later payment that leaves part of a denied service denied for one of these reasons (ema_ledger.reason_class) paid only
+# part of it: the item stays open for the rest (Detector.later_payment). Contractual, the patient's share, another payer's
+# share (cob) and reasons of no known class never hold it open
+DENIAL_GROUPS = ("CO", "OA", "PI")
+DENIED_PART_CLASSES = ("information", "auth", "medical_necessity", "noncovered", "provider", "timely", "coding", "frequency",
+                       "duplicate")
+
+
+def _el_reason_class(grp: str | None, code: str | None) -> str:
+    from .ema_ledger import reason_class
+    return reason_class(grp, code)
 # items from EMA's reports alone, or carrying their own facts: the line outcome (ema_checks.line_outcomes) is worked out
 # for the denials only EMA saw, never for these (an EMA payment on their own line is what they are about)
 EMA_NATIVE_SIGNALS = ("NOT_SENT", "REMIT_NOT_POSTED", "EMA_DENIAL_AS_CONTRACTUAL", "SECONDARY_NOT_BILLED",
@@ -3140,6 +3154,14 @@ class Detector:
             if got < need:
                 if got > 0:
                     self.partly_paid[l["line_key"]] = (first, got, need)
+                return None
+            # and must not leave part of it denied: a later payment whose own line the payer also denied in part, for a
+            # reason a person can work (missing information, an authorization, coverage...), paid only part of it. The item
+            # stays open for the rest, never closed as paid (the owner, 2 Dec 2026: worked, then partly paid, comes back
+            # for the rest); the part paid is its hint
+            if any((amt or 0) > 0 and g in DENIAL_GROUPS and _el_reason_class(g, r) in DENIED_PART_CLASSES
+                   for e in events for g, r, amt in self.adj.get(e[8], ())):
+                self.partly_paid[l["line_key"]] = (first, got, need)
                 return None
         out = LaterPayment(first if len(events) == 1 else first[:2] + (sum(e[2] for e in events),) + first[3:5] + (self.units_paid(events, part),) + first[6:])
         bill = bill_of(l.get("patient_control_number"))
@@ -12099,6 +12121,14 @@ class Detector:
             late = st.get("late_window") or {}
             r["late_until"], r["late_kind"] = (late.get("date"), late.get("process")) if late.get("date") else (None, None)
             getattr(self, "state_rules", {})[r["finding_id"]] = st.get("rule")      # for the decision log
+            # what the trace checked and found since the item's listing evidence (remitwatch.hindsight.summary): the drawer
+            # shows it on both hosts, the dashboard's copy included, from this column
+            r["trace"] = json.dumps(st["trace"], separators=(",", ":"), default=str) if st.get("trace") else None
+            if st.get("touched"):
+                # the activity since its listing that moved it (remitwatch.hindsight): its kind and day go in the decision row
+                t = st["touched"]
+                getattr(self, "state_refs", {})[r["finding_id"]] = [{"source": "hindsight", "kind": t.get("kind"), "day": t.get("date"),
+                                                                    "answer": t.get("answer")}]
             self._payer_work_size(r, st, states)
             part = st.get("paid_first_partial") or {}
             if st.get("work_state") in ("work_now", "waiting") and int(part.get("owed") or 0) > 0 \
@@ -13031,6 +13061,9 @@ class Detector:
                 # the state it had before this run (never stored from here: not a column): the owner's skin substitute
                 # policy never takes an item that had already expired, lost to its deadline then (states._skin_policy)
                 f["_prev_work_state"] = prev.get("work_state")
+                # the rule and follow-up day of its last state: a wait for activity since its listing (remitwatch.hindsight)
+                # counts from the run that first saw the activity, never again from each run's day
+                f["_prev_state_rule"], f["_prev_follow_up_on"] = prev.get("state_rule"), prev.get("follow_up_on")
                 # the days a person worked it, seen by earlier runs (an heir's come with it): the states add this run's
                 f["work_days"] = prev.get("work_days")
             if f.get("auto_status"):
@@ -13157,6 +13190,7 @@ class Detector:
         from . import runlog, selfcheck
         # (H) the items as they are before this run, for the decision log ("Why did this change?"), and the rule of each state
         self.state_rules: dict[str, str] = {}
+        self.state_refs: dict[str, list] = {}
         self._decisions_before = runlog.snapshot_items(self.conn)
         # (G) the worklist as people see it now, for safe mode, the vanished check and the track record
         self._selfcheck_ctx = selfcheck.begin_detection(self.conn, run_id=self.run_id, today=self.today)
@@ -13300,7 +13334,7 @@ class Detector:
         try:
             self.decisions = runlog.record_decisions(self.conn, self.run_id, self._decisions_before,
                                                      rules=getattr(self, "state_rules", None), rule_version=DETECT_VERSION,
-                                                     retired=getattr(self, "retired", None))
+                                                     retired=getattr(self, "retired", None), state_refs=getattr(self, "state_refs", None))
             rl = runlog.current()
             if rl is not None:
                 rl.set("decisions", self.decisions)

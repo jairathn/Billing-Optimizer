@@ -3391,8 +3391,24 @@ def explain(conn: sqlite3.Connection, finding_id: str, *, ledger: Any = None, to
     # `action`, split at its first sentence end only, so nothing is said that the rules did not decide
     verdict["headline"], verdict["why"] = _headline(verdict.get("sentence"))
     nxt["headline"], nxt["why"] = _headline(nxt.get("action"))
-    return {"story": story, "verdict": verdict, "next_step": nxt, "state": {k: v for k, v in st.items() if k != "evidence"},
+    return {"story": story, "verdict": verdict, "next_step": nxt, "state": {k: v for k, v in st.items() if k not in ("evidence", "trace")},
+            "trace": _trace(f, st),
             "why_unpaid": why}
+
+
+def _trace(f: dict, st: dict) -> dict | None:
+    """What the trace checked and found on an open item (remitwatch.hindsight.summary), for the drawer's one short block:
+    the run's own (findings.trace: the same on the dashboard's copy, whose EMA facts are summaries), else the live one."""
+    raw = f.get("trace")
+    if raw:
+        try:
+            got = json.loads(raw)
+            if isinstance(got, dict) and got.get("text"):
+                return got
+        except (TypeError, ValueError) as exc:
+            from . import runlog
+            runlog.caught(exc, "story:trace", level="warning")      # the live trace below stands in
+    return st.get("trace")
 
 
 HEADLINE_WORDS = 20        # the most words of the line a biller reads first (DESIGN rule 7)
