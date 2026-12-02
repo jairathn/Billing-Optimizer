@@ -4200,9 +4200,12 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             expected, basis = r_, f"the payer's usual rate for {ln['cpt']} x {max(1, int(abs(units)))}"
             # a later procedure of the day (K12): the payer paid a procedure worth more on the patient's claims that day, so this
             # one was owed the payer's share for a second procedure, never its full rate (a Mohs paid its share beside a repair
-            # paid in full read as a denial of its whole rate)
-            above = _worth_more_paid(ln, day_paid.get((ln["name_key"], ln["svc"]) if ln["name_key"] is not None else (-ln["link"], ln["svc"]), ()),
-                                     r_ / max(1, int(abs(units))), dgrp, rate)
+            # paid in full read as a denial of its whole rate). Only a procedure the rule ranks and reduces (_reducible): a visit,
+            # an add-on or a drug that day keeps its full rate (the checker's finding of 2026-12-02: a denied 99213 beside the
+            # day's paid procedures was cut to half, and one paid in part left the list as paid at the day's share)
+            above = (_worth_more_paid(ln, day_paid.get((ln["name_key"], ln["svc"]) if ln["name_key"] is not None else (-ln["link"], ln["svc"]), ()),
+                                      r_ / max(1, int(abs(units))), dgrp, rate)
+                     if _reducible(ln["cpt"]) else None)
             if above:
                 full_expected = expected
                 expected = int(round(expected * (share(dgrp) if share is not None else LATER_PROCEDURE_SHARE)))

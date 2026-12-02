@@ -5,6 +5,8 @@ Branch `wip/guard-DE`, from `wip/integ` at dcc7194. Not pushed, not merged. Comm
   it, `fx/guard-D` and `fx/guard-E`, read, ported onto wip/integ and changed where they were wrong).
 - ad357f4, f2e9c2e, 5cab348 (this run): what the earlier run left uncommitted (kept), the fixes the covering tests and
   the measurement on the private copy showed were needed (below, "What the mend changed"), and smaller indexes.
+- d17d23a (the second mend, 2026-12-02): the independent checker's two blocking findings on 2b4e25e (below, "The second
+  mend"). wip/integ already holds 2b4e25e; the integrator merges d17d23a and this file's update on top of it.
 
 Clusters: wave 1 K12, K13, K14 (`w1_causes.txt`); wave 2a `cluster:coding` K6 and K12, `cluster:denials` R (amounts).
 
@@ -130,6 +132,51 @@ Clusters: wave 1 K12, K13, K14 (`w1_causes.txt`); wave 2a `cluster:coding` K6 an
   day, which the new rule rightly ranks together. Each claim now has its own invented patient; the three files pass on the
   base too, so they test what they tested before.
 
+## The second mend (2026-12-02): the checker's two blocking findings
+An independent checker read 2b4e25e and found two blocking problems. Each was confirmed with a failing test on invented
+data (both store kinds), fixed, broken on purpose and restored (below).
+
+1. EMA-only denials (ema_checks.ema_denials, C5): the later-procedure share was applied to codes the multiple-procedure
+   rule never reduces. A visit, an add-on or a drug denied on a day that also held a reducible procedure the payer paid
+   beside a higher one was cut to half; paid in part, it was dropped as 'paid_at_day_share' (and an item listed before was
+   retired by that route). On the copy: dc45dc72 (EMA_DENIED 99213, UMR, reviewed right at $76.15) asked $38.08.
+   - Change: only a procedure the rule ranks and reduces (`_reducible`: no visit, add-on or drug) is ranked with its day.
+   - Test: tests/test_expected_amounts.py
+     `test_a_code_the_multiple_procedure_rule_never_reduces_keeps_its_full_rate_beside_the_days_procedures` (a 99213
+     denied whole; a 99213 paid $30.00 of its $90.00; a 17312 add-on stage; each on both store kinds: 6 cases, all failing
+     on 2b4e25e: $45.00, no item, $185.00).
+   - On the copy: dc45dc72 is back at $76.15, the reviewer's amount. No code the rule does not reduce is cut any more
+     (the checker's probe: none); the six lines left out as paid at the day's share are all reducible procedures.
+2. Claims no payer answered (detect.price_unanswered_lines): a procedure no yardstick prices dropped out of the
+   multiple-procedure order, so a lower procedure beside it was priced as the day's first, at its full rate; the claim's
+   size left the unpriced line out without saying so (the Production pass even wrote that line as $0.00), and the item
+   was ranked as if fully sized. On the copy: ee491fbf (NO_ANSWER, United Healthcare Shared Services, reviewed right)
+   $915.01: 14060 nothing, 17311 $747.92 at its full rate, 99204 $167.09.
+   - Change: `_unanswered_order`: every procedure of the claim takes its place. Where a yardstick prices only some, all
+     are ranked on one scale the payer's fees follow: Medicare's fee schedule (the line's year, else the nearest on
+     file), else the charges per unit; one neither scale places ranks first, so the priced lines take the later, smaller
+     share (an unknown is ranked low, never sized up). The later lines' basis says how they were ranked. The unpriced line
+     keeps no amount (None, never $0.00). `_unsized_lines`: both never-answered passes name the lines the size leaves out,
+     with their charges, in the item's evidence ('unsized_lines'), only where the size is the lines' own sum (a size set
+     by what the payer before it left, or by the claim's charges, covers every line). `selfcheck._sized_in_part`: such an
+     item's rank says so, on the amount's hover in Work now (both hosts: detection's save writes it): "Sized in part:
+     nothing prices 14060 (billed $1,263.03) at this payer, so its $541.05 counts only the lines that have a yardstick and
+     it is ranked by those; the claim may be worth more".
+   - Tests: tests/test_expected_amounts.py (both store kinds): `test_a_procedure_no_yardstick_prices_still_takes_its_place_
+     in_the_days_ranking` (a 14060 worth more on the fee schedule though charged less; an 11102 worth less; a 15824 the fee
+     schedule does not price, ranked by the charges both ways; one with no charge either), `test_an_unanswered_claim_sized_
+     in_part_says_so_and_is_ranked_by_the_part_it_can_size` (the Production pass, through the whole run),
+     `test_an_837_claim_sized_in_part_says_so` (the 837 pass), `test_a_later_payers_claim_sized_by_what_the_first_payer_
+     left_is_not_sized_in_part`, `test_the_rank_of_a_claim_sized_in_part_names_what_it_leaves_out` (a charge not known,
+     five lines, none).
+   - On the copy: ee491fbf is $541.05 (14060 not priced, named with its $1,263.03 charge; 17311 $373.96 as the second
+     procedure beside it; 99204 $167.09), and its rank says it was sized in part. It is the only claim on the billers' list
+     sized in part; 33 more listed claims have no yardstick at all (ranked last, as before), and one second payer's claim
+     sized by what the first payer left is not called sized in part.
+3. Also from the checker's notes (not blocking): its break B7 (a plan's own few amounts read after Medicare's fee) passed
+   because the test world had no Medicare rate on file. `test_a_medicare_advantage_plans_own_few_amounts_come_before_
+   medicares_fee` now has Kentucky's carrier's twelve 99213 lines ($89.52), and that break fails it.
+
 ## Owner question
 - A Medicaid plan's patient-group denial (PR-288, referral absent) is sized at what the plan put on the patient, the
   owner's decision 2 of 2026-11-26 ("Medicare and Medicaid follow the same rule"). The review says the plan pays $50.32
@@ -153,6 +200,13 @@ procedure ranked with its day, EMA's per-payment allowed amounts, a plan's own a
 product's own amount, the PA/NP rate by the 837, the facility second procedure, the three routes out, the facility share
 of the office rate, another year's own amounts, a denied line priced as a first, an unanswered NP's claim at its visit's
 state, EMA's day share, no yardstick ranked last.
+- The second mend (`fx/guard-DE_tools/breaks3.py`, on d17d23a, the same way): all 13 seen failing on both store kinds and
+  restored exactly: C5's later share for reducible procedures only (6 failed); an unpriced procedure keeps its place (8);
+  the fee schedule's scale (2); the charges' scale (2); neither scale, the unpriced first (2); an unpriced later line not
+  cut (6, a TypeError before); the 837 pass names the unpriced lines (2); only where the size is the lines' own sum (2);
+  the Production pass names them (2); keeps no amount, not $0.00 (2); the rank says sized in part (8); the rank reads the
+  evidence it needs (6); and the checker's B7, a plan's own few amounts read after Medicare's fee (2; it passed before the
+  test had Medicare's rate on file).
 
 ## Tests run
 - Python 3.13 / SQLite 3.53, the 93 test files that cover the rules this unit changes (grep for their signals and
@@ -166,6 +220,15 @@ state, EMA's day share, no yardstick ranked last.
 - This unit's test files (tests/test_day_ranking.py, tests/test_expected_amounts.py: 166 tests, both store kinds) in the
   four environments, one at a time, on the last commit: Python 3.13 / SQLite 3.53: 166 passed; 3.12 / 3.45: 166 passed;
   3.11.1 / 3.40.0: 166 passed; the newest libraries: 166 passed.
+- The second mend (d17d23a): its failing tests first, then, Python 3.13 / SQLite 3.53, the 16 files covering the changed
+  functions (test_day_ranking, test_expected_amounts, test_ema_checks, test_ema_wiring, test_recovery_rates,
+  test_selfcheck, test_837_sends, test_fx_837, test_gap_unseen, test_workable, test_one_answer_one_item,
+  test_guard_b_ema_side, test_fx_ema, test_m1_exports, test_code_policy, test_owner_work): 1,045 passed. After the last
+  change (the unpriced lines named only where the size is the lines' own sum): test_expected_amounts, test_day_ranking,
+  test_837_sends, test_fx_837 353 passed; test_gap_unseen, test_workable, test_one_answer_one_item, test_selfcheck,
+  test_recovery_rates, test_m1_exports, test_ema_checks 465 passed. This unit's two files (194 tests, both store kinds) in
+  the other three environments, one at a time: the newest libraries 194 passed; 3.12 / 3.45 194 passed; 3.11.1 / 3.40.0
+  194 passed. The SQL added (instr) is in SQLite 3.40.
 - No page changed: the node checks do not apply.
 
 ## Measurement (private copy, aggregates only)
@@ -208,3 +271,23 @@ applied, so its numbers differ from the handoff's). Each copy deleted once its n
 - Memory: the sizing rules' indexes held 139 MB more during detection on the copy; after the last commit 66 MB (the
   payer's payments only for the services paid nothing, EMA's per-person amounts as pairs). Detection's peak is 86 MB
   above the base's on the server's store. Not measured on Vercel's image: worth one run there before the release.
+
+### The second mend, measured
+The same way, one copy at a time, each deleted once its numbers were taken: the checker's measurement of 2b4e25e, and
+this mend's commit d17d23a (measured twice: before and after its last change, which names the unpriced lines only where
+the size is the lines' own sum; the two billers' lists are the same row for row).
+
+| | 2b4e25e (the checker's run) | d17d23a |
+|---|---|---|
+| the billers' Work now | 3,271 items, $447,558.00 | 3,271 items, $447,222.11 |
+| WRONG gone / still listed | 391 / 332 | 391 / 332 |
+| RIGHT kept / left | 294 / 40 | 294 / 40 |
+| AMOUNT_OFF now right / still off / left | 22 / 22 / 13 | 22 / 22 / 13 |
+| detection: seconds, peak memory | | 351 s, 1,289 MB |
+
+- No item left or joined the billers' list; exactly two changed amount: dc45dc72 $38.08 to $76.15 (the reviewer's) and
+  ee491fbf $915.01 to $541.05 (sized in part, said on its rank). No R or A item left; no wrong item of the clusters came
+  back. Against the base dcc7194 the first table's comparison stands (the same 45 left and 16 joined).
+- The rank words on the copy: ee491fbf alone says "Sized in part"; 33 listed claims with no yardstick at all keep "No
+  yardstick ... ranked last"; a second payer's claim sized by what the first payer left (77e83f2c) keeps the usual words.
+
