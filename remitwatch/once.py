@@ -276,13 +276,13 @@ def listed_once(items: list[dict], got: dict[str, dict]) -> int:
            that line: the credit item carries the refund or the appeal;
       C10  a TAKEBACK under the credit balance item of its service when EMA's line no longer holds the payment taken back
            (EMA posted the takeback, which made the credit);
-      C10  a TAKEBACK under the payer's denial of the same service (its code, or the code it was billed as) answered on or
-           after the payment taken back: the reprocessing's denial is the work;
+      C10  a TAKEBACK under the payer's denial of the same service (its code, or the code it was billed as) answered with the
+           takeback or after it: the reprocessing's denial is the work;
       K15  an older whole-claim denial (CLAIM_DENIED_UNPAID) of a bill and day under the newest one, when the newest
            lists every code the older one does: one claim-level item per bill;
       C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
-           every code it lists has one, or its evidence names the item that already carries its remainder
-           (remainder_also_on).
+           every code it lists has one, or its evidence names the items that already carry its remainder
+           (remainder_also_on) and nothing of its own is left.
     A person's status on the item that would wait (In progress, Appealed, or a state a person's status decided) is never
     overwritten. The kept item is never one that waits under another in this pass, so nothing waits in a circle; when it
     leaves the lists, the next run decides the other on its own again. Returns how many items wait under another."""
@@ -364,16 +364,20 @@ def listed_once(items: list[dict], got: dict[str, dict]) -> int:
                        and int((x[3] if len(x) > 3 else 0) or 0) < cents for x in ev(k["finding_id"]).get("lines") or [] if isinstance(x, (list, tuple)))
         keep = find(fid, "credit", posted)
         if not keep:
-            paid_on = str(((tb.get("paid") or {}).get("date")) or "")[:10]
+            # the reprocessing's denial: answered with the takeback or after it (a denial of another unit, answered before
+            # the payment was taken, is other money)
+            taken_on = str(tb.get("date") or "")[:10]
             keep = find(fid, "denial", lambda k: _same_payer(k.get("payer_group"), f.get("payer_group"))
-                        and str(k.get("payment_date") or "")[:10] >= paid_on)
+                        and bool(taken_on) and str(k.get("payment_date") or "")[:10] >= taken_on)
         if keep:
             wait(fid, keep)
     for fid in sorted(rows):                                            # C10: a claim nobody answered, and its denial
         f = rows[fid]
         if f.get("signal") != "NO_ANSWER" or not may_wait(fid):
             continue
-        named = [x.get("finding_id") for x in ev(fid).get("remainder_also_on") or [] if isinstance(x, dict)]
+        # the items its evidence says already carry its remainder, when nothing of its own is left after them
+        named = [x.get("finding_id") for x in ev(fid).get("remainder_also_on") or [] if isinstance(x, dict)] \
+            if int(f.get("shortfall_cents") or 0) <= TOLERANCE_CENTS else []
         keep = next((k for k in sorted(named) if k in rows and listed(k) and k not in under), None)
         if keep is None:
             keys = _svc_keys(f, ev(fid))

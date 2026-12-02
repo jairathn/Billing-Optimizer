@@ -237,6 +237,10 @@ def test_c10_a_claim_whose_evidence_names_the_item_carrying_its_remainder_waits_
              row("c" * 24, "EMA_DENIED", code="96904", cents=5880, line=False)]
     got = {"a" * 24: decided(), "c" * 24: decided()}
     assert once.listed_once(items, got) == 1 and got["a" * 24]["listed_under"] == "c" * 24
+    # control: money of its own left after the named item ($40.00): it stays listed for that
+    items[0] = dict(items[0], shortfall_cents=4000)
+    got = {"a" * 24: decided(), "c" * 24: decided()}
+    assert once.listed_once(items, got) == 0 and got["a" * 24]["work_state"] == "work_now"
 
 
 def test_c10_a_claim_with_a_code_no_denial_covers_stays_listed():
@@ -289,6 +293,10 @@ def test_c10_a_takeback_waits_under_the_credit_its_posted_takeback_made_but_not_
                  ev={"lines": [["88305", "2026-03-02", -19000, 0]]})
     got = {"t" * 24: decided(rule="fees"), "d" * 24: decided(rule="credit_refund")}
     assert once.listed_once([tb, credit], got) == 1 and got["t" * 24]["listed_under"] == "d" * 24
+    # control: a denial of the service by the payer answered before the takeback (another unit's) is other money
+    early = row("u" * 24, "DENIED_DUPLICATE_UNPAID", payer="Anthem / BCBS", paid_on="2026-04-01", cents=9800)
+    got = {"t" * 24: decided(rule="fees"), "u" * 24: decided()}
+    assert once.listed_once([tb, early], got) == 0 and got["t" * 24]["work_state"] == "work_now"
     held = dict(credit, evidence=json.dumps({"lines": [["88305", "2026-03-02", -9800, 9800]]}))
     got = {"t" * 24: decided(rule="fees"), "d" * 24: decided(rule="credit_unposted_takeback")}
     assert once.listed_once([tb, held], got) == 0 and got["t" * 24]["work_state"] == "work_now"
