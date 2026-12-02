@@ -1413,7 +1413,7 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
     # guard A (remitwatch.settled): the owner's switches, and the days EMA posted a reason in bulk (no person's decision)
     from . import settled
     ctx["switches"] = settled.switches(conn)
-    ctx["batch_days"] = settled.batch_days(conn)
+    ctx["batch_days"], ctx["sweep_days"] = settled.bulk_days(conn)
     # guard JLM (remitwatch.stakes): the owner's floor for nothing at stake, and EMA's posting lag by payer group
     from . import stakes
     ctx.update(stakes.context(conn))
