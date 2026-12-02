@@ -268,6 +268,21 @@ def test_d2_control_lines_the_payer_priced_for_another_reason_are_not_this_denia
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_d2_a_persons_decision_on_the_listed_bundling_denial_stands(tmp_path, kind):
+    """A person decides the listed bundling denial (lost: the visit note shows no separate visit); the next run never
+    reopens it."""
+    s = _bundled(tmp_path, kind, "CAS*CO*97*156.66~")
+    Detector(s, run_id="t1", today="2026-11-24").run()
+    got = s.query("SELECT finding_id FROM findings WHERE patient_control_number=? AND signal='EM_BUNDLED_MOD25' AND status='open'", (VISIT,))
+    assert len(got) == 1
+    apply_status(s.conn, got[0]["finding_id"], "lost", "the visit note shows no separate visit", actor="biller")
+    s.conn.commit()
+    Detector(s, run_id="t2", today="2026-11-25").run()
+    assert [r["status"] for r in _em_items(s) if r["signal"] == "EM_BUNDLED_MOD25"] == ["lost"]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_d2_control_a_visit_paid_on_its_line_is_no_denial(tmp_path, kind):
     """Guard: the visit paid at the allowed amount (nothing denied): no item."""
     s = _bundled(tmp_path, kind, "CAS*CO*45*118.29~", em_paid=True)
