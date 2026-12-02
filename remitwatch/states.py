@@ -3864,6 +3864,13 @@ def _decide(fx: dict, today: str) -> dict:
         return put("work_now", "repricing", f"{grp or 'The payer'} priced the services listed on its earlier fee schedule after its new "
                    "rates took effect: one repricing request covers every claim still inside its window")
     if sig in FEES:
+        if sig == "TAKEBACK":
+            # each dollar once (remitwatch.once): a takeback that is part of a correction (K10), or a second payer's share
+            # taken back after the first payer's final answer left nothing on the patient (C12), is no work
+            from . import once as O
+            got = O.takeback_settled(fx, res, put) or O.second_share_correct(fx, res, put)
+            if got:
+                return got
         tb = _ev(f).get("taken_back") if sig == "TAKEBACK" else None
         if isinstance(tb, dict) and tb.get("date"):
             # a service the recoupment left unpaid (detect._taken_back_items): its own payment came back to the payer. Paid

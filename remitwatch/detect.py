@@ -12702,7 +12702,10 @@ class Detector:
                                     f"The payment this {g.get('category')} measured was taken back in full on {day}: the "
                                     f"denial carries the service and the takeback", signal=g.get("signal") or "", gone_item=g)
                 continue
-            self._emit_taken_back(p, day, cents, entry)
+            # K10 (remitwatch.once): every processing of the service day netted; a takeback the day's newest full payment
+            # still covers returned a duplicate, its item decided done with that proof (states: takeback_netted)
+            from . import once
+            self._emit_taken_back(p, day, cents, entry, netted=once.line_netted(self, p))
         self.wo_partial_keys = {key for key, (name, _by) in (getattr(self, "plb_wo_by", None) or {}).items() if name in partial}
         return self._wo_listing_sizes(partial)
 
@@ -12839,14 +12842,17 @@ class Detector:
         return {"date": day, "cents": cents, "payer": entry.get("payer") or p.get("payer_name"), "reasons": entry.get("reasons") or [],
                 "paid": paid}
 
-    def _emit_taken_back(self, p, day: str, cents: int, entry: dict, resolved_by: tuple | None = None) -> None:
+    def _emit_taken_back(self, p, day: str, cents: int, entry: dict, resolved_by: tuple | None = None, netted: dict | None = None) -> None:
         """The TAKEBACK item of one paying line a recoupment took back in full (_taken_back_items). A second payer's share
-        taken back (claim status 2 or 3) says so: the coinsurance it had paid is open again (money-2)."""
+        taken back (claim status 2 or 3) says so: the coinsurance it had paid is open again (money-2). `netted`: the day's
+        processings netted (once.correction_net), kept as the proof its state reads."""
         grp = p.get("payer_group") or p.get("payer_name") or "the payer"
         code = p.get("procedure_code")
         base = dict(p, payment_date=day, txn_payment_date=day)
         ev = {"taken_back": self._taken_back_detail(p, day, cents, entry),
               "reference": entry.get("reference"), "reason_code": "/".join(entry.get("reasons") or []) or None}
+        if netted:
+            ev["netted"] = netted
         if p.get("claim_status_code") in ("2", "3"):
             ev["second_payer"] = True
             title = (f"{code}: {grp} paid its share as second payer, then took it back on {day}: bill the patient, or dispute the "
@@ -12924,6 +12930,12 @@ class Detector:
                 elif size < amt:
                     ev.update(withheld_cents=amt, not_applied_cents=size)
                     title += f": ${size/100:,.2f} of it takes back no payment on file"
+                # K10 (remitwatch.once): every processing of the claim it names netted; a recoupment the claim's newest full
+                # payment still covers returned a duplicate, decided done with that proof (states: takeback_netted)
+                from . import once
+                netted = once.wo_netted(self, key, r["payer_name"])
+                if netted:
+                    ev["netted"] = netted
                 self._emit("TAKEBACK", "fees", "high" if size >= 500000 else "medium", "review", title, None, None, size, None, None,
                            ev, key_parts=(r["transaction_key"], r["reference"], amt), claim=base)
         self._mark_taken_listed()
