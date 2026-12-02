@@ -3517,7 +3517,7 @@ def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None,
     paid/charge ratio (45% when none). High severity from $25,000. `skip_codes`: the codes the owner's rules for every payer
     name (actions.owner_codes): a reason with a write-off left on any other code (a G2211, a 99024 or a token charge too) is
     sized without them (its per-code table and its dollars), evidence 'not_pursued' saying what was left out; one wholly on
-    them (its other lines, if any, hold no written-off dollar) lists their lines alone, and the rule lets it go. The
+    them (no other code under it holds a written-off dollar) lists their lines alone, and the rule lets it go. The
     thresholds read every line, so a reason listed before stays listed."""
     _prepare(conn)
     t = _today(today)
@@ -3568,12 +3568,13 @@ def denial_as_contractual(conn: sqlite3.Connection, *, today: str | None = None,
         if it["all_cents"] < AS_CONTRACTUAL_MIN or len(it["all_lines"]) < AS_CONTRACTUAL_LINES:
             continue
         left = None
-        if it["skipped"] and it["cents"] <= 0:
-            # wholly on the owner's codes: no other line holds a written-off dollar (none, or a write-off and its reversal on
-            # another line). Listed on those codes' lines alone, with their figures, so the rule covers it and lets it go after
-            # the save. A write-off left on any other code keeps the reason listed for it, whatever the code or the amount:
-            # this check lists a reason on G2211 alone, and G2211, 99024 and token charges are in its dollars like any code
-            # (lines 'out by policy' are only a part of its split, never nothing), so letting such a reason go would hide them
+        if it["skipped"] and not any(v > 0 for v in it["codes"].values()):
+            # wholly on the owner's codes: no other code under it holds a written-off dollar (no other line, or each other
+            # code's write-offs reversed). Listed on those codes' lines alone, with their figures, so the rule covers it and
+            # lets it go after the save. A write-off left on any other code keeps the reason listed for it, whatever the code
+            # or the amount: this check lists a reason on G2211 alone, and G2211, 99024 and token charges are in its dollars
+            # like any code (lines 'out by policy' are only a part of its split, never nothing), so letting such a reason go
+            # would hide them. Judged code by code, as its table is: a reversal on one code never cancels another's write-off
             it["cents"], it["lines"], it["codes"] = sum(it["skipped"].values()), it["skipped_lines"], Counter(it["skipped"])
             it["split"], it["inside"] = Counter(), 0
             for lk, svc, cpt, _g, _code, payer, contr, first, charges, bill, method, nk, fac in it.get("skipped_rows") or []:

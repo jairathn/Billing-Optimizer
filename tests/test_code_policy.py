@@ -412,9 +412,10 @@ def test_a_reason_ema_posts_as_contractual_is_let_go_only_when_nothing_but_77600
     """The rule leaves out only its own codes, and lets a reason go whole only when nothing else is left (the independent
     check's case: a reason's G2211 write-offs, $9,104.50 on the private copy, went with its 77600s). C7 lists a reason on
     G2211 alone, so a reason's G2211, 99024 or token-charge write-offs beside its 77600s are something left: it stays
-    listed for them, its 77600s left out of its codes and dollars, and the rule does not cover it. Only a reason whose other
-    lines hold no written-off dollars (none, or a write-off and its reversal on another line) lists 77600 alone and is let
-    go. Every dollar of C7's totals is either listed or said apart as not pursued."""
+    listed for them, its 77600s left out of its codes and dollars, and the rule does not cover it. Only a reason where no
+    other code holds a written-off dollar (no other line, or a write-off and its reversal on another line) lists 77600 alone
+    and is let go; judged code by code, so a reversal on a 17311 never cancels a G2211's write-off. Every dollar of C7's
+    totals is either listed or said apart as not pursued."""
     from remitwatch import ema_checks as ec
     from tests.test_ema_checks import TODAY, denial_world
     store, ledger, posted = _c7_store(tmp_path, monkeypatch)
@@ -425,13 +426,16 @@ def test_a_reason_ema_posts_as_contractual_is_let_go_only_when_nothing_but_77600
         rows += posted(160 + i, CODE, 400, "CO-11", i)                                              # 77600 beside cents
         rows += posted(180 + i, CODE, 400, "CO-4", i)                                               # 77600, a G2211 reversed
         rows += posted(200 + i, CODE, 400, "CO-16", i)                                              # 77600 alone
+        rows += posted(220 + i, CODE, 400, "CO-96", i)                                              # 77600, a G2211, a reversal
     rows += posted(170, "99024", 0.11, "CO-11", 0, charged=0)            # a post-op visit billed at nothing, $0.11 written off
     for i in range(3):
         rows += posted(171 + i, "J3590", 1, "CO-11", i, charged=1)        # token drug lines, $1 each
     rows += posted(190, "G2211", 150, "CO-4", 0) + posted(191, "G2211", -150, "CO-4", 1, charged=150)   # reversed on another line
+    # a G2211 written off beside a 17311's reversal on another line: the reason's other lines net below zero, the G2211's do not
+    rows += posted(240, "G2211", 150, "CO-96", 0) + posted(241, "17311", -300, "CO-96", 1, charged=900)
     denial_world(store, ledger, tmp_path, rows)
     by = {it["key_parts"][1]: it for it in ec.denial_as_contractual(store.conn, today=TODAY, skip_codes={CODE})}
-    assert sorted(by) == ["CO-11", "CO-16", "CO-18", "CO-4", "CO-50"], sorted(by)
+    assert sorted(by) == ["CO-11", "CO-16", "CO-18", "CO-4", "CO-50", "CO-96"], sorted(by)
     rule = ar.hide_rule("*", code=CODE)
 
     def covered(ev: dict) -> bool:
@@ -446,12 +450,15 @@ def test_a_reason_ema_posts_as_contractual_is_let_go_only_when_nothing_but_77600
     ev = by["CO-11"]["evidence"]                # cents on a post-op visit and token charges are left too: listed for them
     assert (ev["codes"], ev["written_off_cents"], ev["lines"]) == (["99024", "J3590"], 311, 4), ev
     assert ev["not_pursued"] == left_out and not covered(ev), ev
+    ev = by["CO-96"]["evidence"]                # the G2211's $150 is left, whatever the 17311's reversal: listed, code by code
+    assert (ev["codes"], ev["written_off_cents"], ev["lines"]) == (["17311", "G2211"], 15000 - 30000, 2), ev
+    assert ev["not_pursued"] == left_out and not covered(ev), ev
     for reason in ("CO-4", "CO-16"):            # nothing left beside the 77600s: listed on them alone, the rule's whole
         ev = by[reason]["evidence"]
         assert (ev["codes"], ev["written_off_cents"], ev["lines"]) == ([CODE], 400000, 10), (reason, ev)
         assert "not_pursued" not in ev and covered(ev), (reason, ev)
     meta = json.loads(store.conn.execute("SELECT value FROM meta WHERE key=?", (ec.C7_KEY,)).fetchone()[0])
-    assert meta["not_pursued_cents"] == 4 * 400000 and meta["cents"] == 150000 + 150000 + 311 + 0, meta
+    assert meta["not_pursued_cents"] == 5 * 400000 and meta["cents"] == 150000 + 150000 + 311 + 0 + (15000 - 30000), meta
     ledger.close()
     store.close()
 
