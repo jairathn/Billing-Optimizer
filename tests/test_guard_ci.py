@@ -199,3 +199,116 @@ def test_c12_control_a_share_the_first_payer_left_on_the_patient_stays_work(worl
     run(store, today="2026-06-01")
     got = listed(store, "TAKEBACK")
     assert len(got) == 1 and got[0]["state_rule"] != "second_share_taken_back_correctly", brief(items(store, "TAKEBACK"))
+
+
+# --------------------------------------------------------------------------- C10 and F: one piece of work, one item
+def row(fid, signal, category="denial", code="88305", svc="2026-03-02", cents=6508, pcn=None, payer="Medicare KY (CGS J15)",
+        status="open", paid_on="2026-04-01", ev=None, ocode=None, line=True):
+    return {"finding_id": fid, "signal": signal, "category": category, "procedure_code": code, "original_procedure_code": ocode,
+            "service_date": svc, "shortfall_cents": cents, "patient_control_number": pcn or F.claim_id(5), "payer_group": payer,
+            "status": status, "stale": 0, "payment_date": paid_on, "line_key": f"L-{fid}" if line else None,
+            "evidence": json.dumps(ev or {})}
+
+
+def decided(state="work_now", rule="open", person=False):
+    return {"work_state": state, "rule": rule, "state_basis": "decided alone", "follow_up_on": None, "person": person}
+
+
+def test_c10_a_claim_nobody_answered_waits_under_the_denial_ema_shows_for_the_same_service():
+    """c264170b: NO_ANSWER for 88305 beside EMA_DENIED for the same 88305 ($65.08 each): one stays on Work now."""
+    from remitwatch import once
+    items = [row("a" * 24, "NO_ANSWER", line=False, ev={"codes": ["88305"]}), row("b" * 24, "EMA_DENIED", line=False)]
+    got = {"a" * 24: decided(rule="note_unread"), "b" * 24: decided(rule="note_unread")}
+    assert once.listed_once(items, got) == 1
+    assert (got["a" * 24]["work_state"], got["a" * 24]["rule"], got["a" * 24]["listed_under"]) == ("waiting", "listed_under", "b" * 24)
+    assert "b" * 24 in got["a" * 24]["state_basis"] and got["a" * 24]["follow_up_on"] is None
+    assert got["b" * 24]["work_state"] == "work_now"
+
+
+def test_c10_a_claim_whose_evidence_names_the_item_carrying_its_remainder_waits_under_it():
+    """77e83f2c: a second payer's NO_ANSWER whose remainder is already on an EMA_DENIED item (remainder_also_on)."""
+    from remitwatch import once
+    items = [row("a" * 24, "NO_ANSWER", code="99213", cents=0, line=False,
+                 ev={"codes": ["99213", "96904"], "remainder_also_on": [{"finding_id": "c" * 24, "signal": "EMA_DENIED", "cents": 5880}]}),
+             row("c" * 24, "EMA_DENIED", code="96904", cents=5880, line=False)]
+    got = {"a" * 24: decided(), "c" * 24: decided()}
+    assert once.listed_once(items, got) == 1 and got["a" * 24]["listed_under"] == "c" * 24
+
+
+def test_c10_a_claim_with_a_code_no_denial_covers_stays_listed():
+    """Control: the NO_ANSWER lists 88305 and 88312; only 88305 has a denial. The other code is still unanswered."""
+    from remitwatch import once
+    items = [row("a" * 24, "NO_ANSWER", line=False, cents=13000, ev={"codes": ["88305", "88312"]}), row("b" * 24, "EMA_DENIED", line=False)]
+    got = {"a" * 24: decided(), "b" * 24: decided()}
+    assert once.listed_once(items, got) == 0 and got["a" * 24]["work_state"] == "work_now"
+
+
+def test_f_a_denial_whose_state_is_the_credit_on_its_line_waits_under_the_credit_item():
+    """F: the patient paid a charge EMA zeroed; the credit balance item lists the refund. The denial (appeal it, or refund
+    the patient) is the same money: it waits under the credit item, whatever its own windows."""
+    from remitwatch import once
+    credit = row("d" * 24, "CREDIT_BALANCE", category="refund", code="99213", cents=15664, line=False,
+                 ev={"lines": [["99213", "2026-03-02", -8952, 0], ["17000", "2026-03-02", -6133, 0], ["17003", "2026-03-02", -579, 0]]})
+    items = [credit, row("e" * 24, "DENIED_MISSING_INFO", code="99213", cents=8952), row("f" * 24, "DENIED_MISSING_INFO", code="17000", cents=6133),
+             row("9" * 24, "DENIED_MISSING_INFO", code="17003", cents=579)]
+    got = {"d" * 24: decided(rule="credit_refund"), "e" * 24: decided(rule="patient_paid_co"), "f" * 24: decided(rule="patient_paid_co"),
+           "9" * 24: decided(rule="credit_refund")}
+    assert once.listed_once(items, got) == 3
+    assert {got[k]["listed_under"] for k in ("e" * 24, "f" * 24, "9" * 24)} == {"d" * 24}
+    assert got["d" * 24]["work_state"] == "work_now"
+
+
+def test_f_a_persons_status_and_a_closed_credit_keep_the_denial_as_decided():
+    """A person's In progress on the denial is never overwritten; a credit item no longer listed carries nothing; a stale
+    credit carries nothing; an empty run does nothing."""
+    from remitwatch import once
+    credit = row("d" * 24, "CREDIT_BALANCE", category="refund", code="99213", cents=8952, line=False, ev={"lines": [["99213", "2026-03-02", -8952, 0]]})
+    worked = row("e" * 24, "DENIED_MISSING_INFO", code="99213", cents=8952, status="in_progress")
+    got = {"d" * 24: decided(rule="credit_refund"), "e" * 24: decided(rule="patient_paid_co", person=True)}
+    assert once.listed_once([credit, worked], got) == 0 and got["e" * 24]["rule"] == "patient_paid_co"
+    alone = row("e" * 24, "DENIED_MISSING_INFO", code="99213", cents=8952)
+    got = {"d" * 24: decided(state="done", rule="moved_to_patient"), "e" * 24: decided(rule="patient_paid_co")}
+    assert once.listed_once([credit, alone], got) == 0
+    got = {"d" * 24: decided(rule="credit_refund"), "e" * 24: decided(rule="patient_paid_co")}
+    assert once.listed_once([dict(credit, stale=1), alone], got) == 0
+    assert once.listed_once([], {}) == 0
+
+
+def test_c10_a_takeback_waits_under_the_credit_its_posted_takeback_made_but_not_while_ema_still_holds_the_payment():
+    """5a6b38fb: the payer took back $98.00 of 88305 and EMA posted it; the patient's $190.00 is now a credit (the credit
+    balance item). The takeback waits under the credit. Control: EMA still holds the $98.00 (the takeback not posted):
+    the credit is a posting to fix, the takeback stays its own work."""
+    from remitwatch import once
+    tb = row("t" * 24, "TAKEBACK", category="fees", cents=9800, payer="Anthem / BCBS",
+             ev={"taken_back": {"cents": 9800, "date": "2026-05-29", "paid": {"date": "2026-03-22", "cents": 9800}}})
+    credit = row("d" * 24, "CREDIT_BALANCE", category="refund", cents=19000, line=False, payer="Anthem / BCBS",
+                 ev={"lines": [["88305", "2026-03-02", -19000, 0]]})
+    got = {"t" * 24: decided(rule="fees"), "d" * 24: decided(rule="credit_refund")}
+    assert once.listed_once([tb, credit], got) == 1 and got["t" * 24]["listed_under"] == "d" * 24
+    held = dict(credit, evidence=json.dumps({"lines": [["88305", "2026-03-02", -9800, 9800]]}))
+    got = {"t" * 24: decided(rule="fees"), "d" * 24: decided(rule="credit_unposted_takeback")}
+    assert once.listed_once([tb, held], got) == 0 and got["t" * 24]["work_state"] == "work_now"
+
+
+def test_c10_a_takeback_of_a_payment_the_payer_reprocessed_into_a_denial_waits_under_the_denial(world):
+    """08210ed1, through a detection run on both store kinds: the payer paid the visit as 99213 (billed 99214, its own
+    recode) $74.57, then reversed it and denied the billed 99214 (CO-97). The denial is the work; the takeback of its
+    first payment waits under it, named, at $0 in the totals."""
+    store, _lg = world
+    svc, cid = "2026-02-02", F.claim_id(6)
+    remit(store, trace="880000601", paid_on="2026-03-03", claims=[{"pcn": cid, "icn": "PC601", "lines": [
+        ln("99213", 127.80, 74.57, [("CO", "186", 51.71), ("CO", "253", 1.52)], svc=svc)]}])
+    store.conn.execute("UPDATE lines SET original_procedure_code='99214' WHERE patient_control_number=? AND procedure_code='99213'", (cid,))
+    remit(store, trace="880000602", paid_on="2026-07-01", claims=[
+        {"pcn": cid, "icn": "PC602", "status": "22", "lines": [ln("99213", -127.80, -74.57, [("CO", "186", -51.71), ("CO", "253", -1.52)], svc=svc)]},
+        {"pcn": cid, "icn": "PC603", "lines": [ln("99214", 127.80, 0, [("CO", "97", 127.80)], svc=svc)]}])
+    store.conn.execute("UPDATE lines SET original_procedure_code='99214' WHERE patient_control_number=? AND procedure_code='99213'", (cid,))
+    store.conn.commit()
+    run(store, today="2026-08-01")
+    tb = items(store, "TAKEBACK")
+    den = [r for r in items(store) if r["category"] in ("denial", "bundling") and r["procedure_code"] == "99214"]
+    assert len(tb) == 1 and len(den) == 1, (brief(tb), brief(den))
+    assert (tb[0]["work_state"], tb[0]["state_rule"]) == ("waiting", "listed_under"), brief(tb)
+    assert den[0]["finding_id"] in tb[0]["state_basis"] and den[0]["work_state"] == "work_now", (tb[0]["state_basis"], brief(den))
+    assert (tb[0]["expected_value_cents"] or 0) == 0, tb[0]["expected_value_cents"]
+    assert listed(store, "TAKEBACK") == []

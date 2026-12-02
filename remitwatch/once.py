@@ -235,3 +235,140 @@ def second_share_correct(fx: dict, res: dict, put) -> dict | None:
             f"owed no share of it ({_usd(tb.get('cents'))} taken back)")
     res["appeal_block"] = "paid"
     return put("done", SECOND_RULE, text, [{"source": "835", "kind": "proof", "date": str(x.get("date") or "")[:10] or None, "text": text}])
+
+
+# --------------------------------------------------------------------------- one piece of work, one item (C10, F)
+KEEPER_WORDS = {"CREDIT_BALANCE": "the credit balance item", "EMA_DENIED": "the denial EMA shows", "denial": "the payer's denial item"}
+YIELD_RULES = ("credit_refund", "patient_paid_co")       # a denial whose state is the credit on its line (F)
+
+
+def _bill(pcn: Any) -> str | None:
+    from .states import bill_of
+    return bill_of(pcn)
+
+
+def _svc_keys(f: dict, ev: dict | None = None) -> set[tuple]:
+    """The services (bill, date, code) an item is about: its code (and the code it was billed as) on its date; a claim
+    nobody answered, every code its evidence lists; a credit balance, every line its evidence lists."""
+    b, d = _bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10]
+    if not b:
+        return set()
+    if f.get("signal") == "CREDIT_BALANCE":
+        return {(b, str(x[1] or "")[:10], str(x[0])) for x in (ev or {}).get("lines") or [] if isinstance(x, (list, tuple)) and len(x) >= 2 and x[0]}
+    if f.get("signal") == "NO_ANSWER":
+        codes = [c for c in (ev or {}).get("codes") or [] if c] or [f.get("procedure_code")]
+        return {(b, d, str(c)) for c in codes if c} if d else set()
+    return {(b, d, str(c)) for c in (f.get("procedure_code"), f.get("original_procedure_code")) if c} if d else set()
+
+
+def _is_denial(f: dict) -> bool:
+    return f.get("signal") == "EMA_DENIED" or (f.get("category") in ("denial", "bundling") and f.get("signal") not in ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT"))
+
+
+def listed_once(items: list[dict], got: dict[str, dict]) -> int:
+    """C10 and F: one piece of work listed under two signals is one item. After every item's state is decided (detect's
+    save, states.states_of), each item below that is listed (Work now or Waiting) beside a listed item carrying the same
+    money on the same service (bill, date and code) waits under it: state waiting, rule 'listed_under', the kept item
+    named, worth $0 in the totals (selfcheck.expected_value). In this order:
+      F    a denial whose state is the credit on its line (credit_refund, patient_paid_co) under the credit balance item of
+           that line: the credit item carries the refund or the appeal;
+      C10  a TAKEBACK under the credit balance item of its service when EMA's line no longer holds the payment taken back
+           (EMA posted the takeback, which made the credit);
+      C10  a TAKEBACK under the payer's denial of the same service (its code, or the code it was billed as) answered on or
+           after the payment taken back: the reprocessing's denial is the work;
+      C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
+           every code it lists has one, or its evidence names the item that already carries its remainder
+           (remainder_also_on).
+    A person's status on the item that would wait (In progress, Appealed, or a state a person's status decided) is never
+    overwritten. The kept item is never one that waits under another in this pass, so nothing waits in a circle; when it
+    leaves the lists, the next run decides the other on its own again. Returns how many items wait under another."""
+    rows = {f["finding_id"]: f for f in items if f.get("finding_id")}
+    evs: dict[str, dict] = {}
+
+    def ev(fid: str) -> dict:
+        if fid not in evs:
+            evs[fid] = _ev(rows[fid])
+        return evs[fid]
+
+    def listed(fid: str) -> bool:
+        f, st = rows.get(fid), got.get(fid) or {}
+        return bool(f) and not f.get("stale") and f.get("status") in OPEN_STATUSES and st.get("work_state") in LISTED_STATES
+
+    def may_wait(fid: str) -> bool:
+        f, st = rows[fid], got.get(fid) or {}
+        return listed(fid) and f.get("status") == "open" and not st.get("person") and fid not in under
+    under: dict[str, str] = {}
+    keepers: dict[tuple, list] = defaultdict(list)          # (bill, date, code) -> [(kind, fid)]
+    for fid, f in rows.items():
+        sig = f.get("signal")
+        if sig == "CREDIT_BALANCE":
+            for k in _svc_keys(f, ev(fid)):
+                keepers[k].append(("credit", fid))
+        elif _is_denial(f):
+            for k in _svc_keys(f):
+                keepers[k].append(("denial", fid))
+
+    def wait(fid: str, keep: str) -> None:
+        k = rows[keep]
+        what = KEEPER_WORDS.get(k.get("signal") or "") or KEEPER_WORDS["denial"]
+        text = (f"Listed under {what} ({keep}): the same money on this service, worked there and counted once. It comes back on "
+                "its own if that item leaves the lists")
+        st = dict(got.get(fid) or {})
+        st.pop("paid_first_partial", None)
+        st.update(work_state="waiting", rule=UNDER_RULE, state_basis=text, follow_up_on=None, appeal_block="waiting",
+                  listed_under=keep, evidence=[{"source": "item", "kind": "proof", "date": None, "text": text}])
+        got[fid] = st
+        under[fid] = keep
+
+    def find(fid: str, kind: str, ok) -> str | None:
+        """A listed keeper of this kind on one of the item's services that is not itself waiting, the one with the most
+        money (then the lowest id) when there are several."""
+        f = rows[fid]
+        cands = {k for key in _svc_keys(f, ev(fid) if f.get("signal") in ("NO_ANSWER", "CREDIT_BALANCE") else None)
+                 for kd, k in keepers.get(key, ()) if kd == kind and k != fid and listed(k) and k not in under and ok(rows[k])}
+        return min(cands, key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k)) if cands else None
+
+    from .states import _same_payer
+    for fid in sorted(rows):                                            # F: a denial the credit on its line carries
+        if _is_denial(rows[fid]) and (got.get(fid) or {}).get("rule") in YIELD_RULES and may_wait(fid):
+            keep = find(fid, "credit", lambda k: True)
+            if keep:
+                wait(fid, keep)
+    for fid in sorted(rows):                                            # C10: a takeback EMA posted, the credit it made
+        f = rows[fid]
+        if f.get("signal") != "TAKEBACK" or not f.get("line_key") or not may_wait(fid):
+            continue
+        tb = ev(fid).get("taken_back") if isinstance(ev(fid).get("taken_back"), dict) else {}
+        cents = int(tb.get("cents") or f.get("shortfall_cents") or 0)
+        mine = {(_bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10], str(f.get("procedure_code") or ""))}
+
+        def posted(k: dict) -> bool:
+            return any((_bill(k.get("patient_control_number")), str(x[1] or "")[:10], str(x[0])) in mine
+                       and int((x[3] if len(x) > 3 else 0) or 0) < cents for x in ev(k["finding_id"]).get("lines") or [] if isinstance(x, (list, tuple)))
+        keep = find(fid, "credit", posted)
+        if not keep:
+            paid_on = str(((tb.get("paid") or {}).get("date")) or "")[:10]
+            keep = find(fid, "denial", lambda k: _same_payer(k.get("payer_group"), f.get("payer_group"))
+                        and str(k.get("payment_date") or "")[:10] >= paid_on)
+        if keep:
+            wait(fid, keep)
+    for fid in sorted(rows):                                            # C10: a claim nobody answered, and its denial
+        f = rows[fid]
+        if f.get("signal") != "NO_ANSWER" or not may_wait(fid):
+            continue
+        named = [x.get("finding_id") for x in ev(fid).get("remainder_also_on") or [] if isinstance(x, dict)]
+        keep = next((k for k in sorted(named) if k in rows and listed(k) and k not in under), None)
+        if keep is None:
+            keys = _svc_keys(f, ev(fid))
+            by_key = {}
+            for key in keys:
+                c = [k for kd, k in keepers.get(key, ()) if kd == "denial" and listed(k) and k not in under
+                     and (rows[k].get("signal") == "EMA_DENIED" or _same_payer(rows[k].get("payer_group"), f.get("payer_group")))]
+                if c:
+                    by_key[key] = min(c, key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k))
+            money = sum(int(rows[k].get("shortfall_cents") or 0) for k in set(by_key.values()))
+            if keys and len(by_key) == len(keys) and money + TOLERANCE_CENTS >= int(f.get("shortfall_cents") or 0):
+                keep = min(set(by_key.values()), key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k))
+        if keep:
+            wait(fid, keep)
+    return len(under)

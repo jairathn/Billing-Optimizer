@@ -1110,7 +1110,9 @@ def _state_of(conn: sqlite3.Connection, fx: dict, today: str | None) -> dict:
                state_basis=stored.get("state_basis") or "", follow_up_on=stored.get("follow_up_on"), proof=None, answered=None,
                person=live.get("person") or person, appeal_block=f.get("appeal_block") if "appeal_block" in f else live.get("appeal_block"))
     out["route"] = S.route_of(fx, out, conn)
-    if not _is_copy(conn):
+    if not _is_copy(conn) and srule != "listed_under":
+        # (an item waiting under the item that carries its money is decided beside that item, never alone: no "the
+        # newest data would say" for it)
         out["live"] = {"work_state": live["work_state"], "rule": live.get("rule"), "state_basis": live.get("state_basis"),
                        "label": live.get("label")}
     return out

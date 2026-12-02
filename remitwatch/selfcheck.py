@@ -4293,6 +4293,9 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
         return 0, 0.0, "A posting in EMA: nothing is owed back and nothing is to recover"
     if item.get("state_rule") in OWED_BACK_RULES:
         return 0, 0.0, "Money owed back, not money to recover"
+    if item.get("state_rule") == "listed_under":
+        # it waits under the item that carries the same money (remitwatch.once): counted there, once
+        return 0, 0.0, "Counted on the item it is listed under"
     if dollars <= 0:
         return 0, None, "Nothing at stake on this item"
     if cat not in ("denial", "bundling") or sig in CLAIM_SIGNALS:
