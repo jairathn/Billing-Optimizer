@@ -1086,6 +1086,56 @@ def check_facility_twin(conn: sqlite3.Connection, today: str) -> dict:
     return _result("facility_twin", offs)
 
 
+def _other_lesions_unpaid(conn: sqlite3.Connection, it: dict, cache: dict) -> bool:
+    """The payer answered the item's line apart from another lesion of the same code and has not paid them all (guard-ML
+    D1, the mend): the bill's claim file (837) billed the code that day on lines of their own (the units
+    archive_rules.claim_file_units counts), the item's own answer carries fewer of those units, and the item's payer has
+    paid fewer than the claim file billed. A payment of the code on another answer after the item's is then another
+    lesion's (the first lesion paid a week after the second was denied as its duplicate), and none of it is the item's own
+    money. Units paid count on the bill's standing answers of the item's payer (any payer's answers as primary when the
+    item names none), less its reversals. An item with no answer of its own, or whose answer carries every unit billed,
+    is read as before. `cache` is the caller's, for the run's bills."""
+    from .archive_rules import bill_of as bill_837, claim_file_units
+    from .codes import component_of
+    from .ema_checks import _same_payer
+    bill, svc, ck = bill_837(str(it.get("patient_control_number") or "")), str(it.get("service_date") or "")[:10], it.get("claim_key")
+    codes = set(_codes_of(it))
+    if not (bill and svc and codes and ck) or not (_has_table(conn, "claims") and _has_table(conn, "lines")):
+        return False
+    part = component_of(it.get("modifiers"))
+    files = cache.setdefault("_837", {})
+    filed = max(claim_file_units(conn, bill, c, svc, part, cache=files) for c in codes)
+    if not filed:
+        return False
+    rows = cache.get(bill)
+    if rows is None:
+        rows = cache[bill] = conn.execute(
+            """SELECT c.patient_control_number, l.service_date, l.procedure_code, l.original_procedure_code, l.modifiers,
+                      COALESCE(l.paid_cents, 0), l.paid_units, c.claim_status_code, c.payer_name, c.claim_filing_indicator,
+                      c.claim_key, COALESCE(l.charge_cents, 0), l.original_units
+               FROM claims c JOIN lines l ON l.claim_key = c.claim_key JOIN transactions t ON t.transaction_key = c.transaction_key
+               WHERE c.patient_control_number >= ? AND c.patient_control_number < ? AND COALESCE(t.superseded, 0) = 0""",
+            (bill, bill + "~")).fetchall()
+    own_group = it.get("payer_group")
+    answered = paid_units = 0.0
+    for pcn, sd, pc, opc, mods, paid, units, st, payer, cfi, claim, charge, ounits in rows:
+        if bill_837(pcn) != bill or is_facility(pcn) or str(sd or "")[:10] != svc or not ({pc, opc} & codes) \
+                or component_of(mods) != part:
+            continue
+        if claim == ck and charge:
+            answered += abs(ounits or 0) or abs(units or 0) or 1
+        if own_group:
+            if not _same_payer(_group_kind(payer, cfi)[0], own_group):
+                continue
+        elif st not in ("1", "19", "22"):
+            continue
+        if paid > 0 and st in ("1", "2", "3", "19", "20", "21"):
+            paid_units += abs(units or 0) or 1
+        elif paid < 0 and st == "22":
+            paid_units -= abs(units or 0) or 1
+    return answered < filed and paid_units < filed
+
+
 def later_payments(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
     """For each item (finding dicts with finding_id, patient_control_number, service_date, codes, payment_date, ema_link,
     transaction_key, category, payer_group, paid_cents), the money paid on the same bill, date of service and code AFTER
@@ -1132,6 +1182,7 @@ def later_payments(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dic
                 key=lambda r: (str(r[4] or ""), str(r[8] or "")))
     taken = _plb_taken(conn, rows_of)
     from .ema_checks import _same_payer, _same_payer_named
+    lesions: dict = {}
     for bill, its in by_bill.items():
         rows = rows_of.get(bill, [])
         for it in its:
@@ -1156,6 +1207,8 @@ def later_payments(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dic
                 if own_only and not mine:
                     continue                    # another payer's share, not this payer's rate or level
                 mine_rows.append((pcn, pd, paid, st, lk, mine))
+            if mine_rows and _other_lesions_unpaid(conn, it, lesions):
+                mine_rows = []                  # another lesion's payment: the claim file billed the code on lines of their own
 
             def repeat(pcn, paid, st) -> bool:
                 return own_paid > 0 and str(pcn) == own_pcn and paid == own_paid and st != "22"

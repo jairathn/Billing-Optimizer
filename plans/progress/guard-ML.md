@@ -7,7 +7,7 @@ CLAUDE.md. No clusters file: the groups come from the independent auditor's mone
 (plans/tools/claim_audit_a17.py, `left_on_table` in its summary), judged unit by unit.
 
 Commits: bb3a4cc and eb17d9d (D1, D2: an earlier run of this unit), ea48e8f (E1), f036f7b and 3cdd48b (E2, N1),
-fd61eba (a D2 test).
+fd61eba (a D2 test); c20f239, the mend after the independent check (D1: the run's check, one line of several units).
 
 ## The auditor on the base (dcc7194, one cycle on a fresh private copy, as of 2026-11-24, services of 2026)
 
@@ -109,6 +109,51 @@ By unit (the auditor's dollars):
   10, the archive's units rule 10, states' code-once 10, the paid-later proof 2, detect's code-once and the EMA closure 2
   each); restored exactly (git diff clean).
 
+### D1, the mend (2 Dec 2026: the independent check's two blocking problems)
+- Problem 1, the run's critical self-check. 'No item to work was already paid after its denial' (precision_guard:
+  critical, the run held above 5 new offenders) read the first lesion's payment, made a week after the second lesion's
+  duplicate denial, as payment of that denial: `selfcheck.later_payments` matched by bill, date and code only. On the
+  private copy 5 of D1's 12 items were offenders ($407.42), the check exactly at its limit: one more such item and the
+  run goes to safe mode (the last good worklist kept, automatic closures held). cycle_run.py runs no self-check, so the
+  unit's own measurement could not see it; the mend's measurement runs the check on the measured copy.
+  - Change: `selfcheck._other_lesions_unpaid`: the payer answered the item's line apart from another lesion of the code
+    and has not paid them all (the claim file billed the code on lines of their own, the item's own answer carries fewer
+    of those units, and the item's payer paid fewer units than the claim file billed, on its standing answers less its
+    reversals). Hook: `later_payments` counts none of the later 835 money of the code for such an item (EMA's postings
+    no 835 carries still count). later_payments feeds the run's check and the weekly audit's "paid after" reading.
+    Lesions the payer answered together keep the check's reading as before, so it stays as strict wherever nothing tells
+    the lesions apart.
+- Problem 2, one line of several units. `claim_file_units` counted a code billed on ONE claim-file line of several units
+  (11103 x 2, 17003 x 7) as that many lesions, and a denial often leaves its units unreported (SVC05 0 or empty), so
+  `states.code_once` turned false for a denial of a line another payer had paid in full, and every rule that reads it
+  stopped tying that payment to the line. On the copy 2 items moved from done (paid before by another payer) to
+  expired, $22.31 added to lost to deadlines (9948f664, a Medicare Supplement's denial of 11103 x 2; 17b03b03, 17003).
+  - Change: `archive_rules.claim_file_units` counts a code only where one send billed it on two lines or more (its new
+    `lines` argument, 2 by default): a second lesion is a line of its own. Every D1 hook reads it (detect's duplicate
+    rule, later payment and code-once; the archive's units rule; states.code_once; the self-check), so a line of several
+    units is read as before D1 in all of them at once. `lines=1` (the whole claim file, any lines) is kept for
+    `states.paid_proof`'s test "every unit the claim file billed is paid": a code the payer's answer carries on two lines
+    that the claim file billed once (the payer repeated the line) is paid by the payer's later payment of it. D1's first
+    commit closed 2 Humana MA 17263-79 CO-4 items that way (2e43b1b6, reviewed WRONG, and its twin 8b744a9d); the line
+    gate alone brought both back to the list (measurement 1 below); `lines=1` keeps them off.
+- Tests (tests/test_left_on_table.py, each on both store kinds): the listed second lesion passes the run's check, and the
+  check names it once the corrected claim's payment of the second lesion is on file; another payer's share of the first
+  lesion, and a payment of the second lesion the payer took back, pay nothing; the weekly audit's paid-after reading
+  agrees; lesions answered together keep the check's reading (the later $60.00 counts); another plan's denial of an
+  11103 x 2 line Medicare paid stays done (paid before by another payer) with its units reported as 0, 1 or not at all;
+  the same payer's later CO-16 copy of a 17003 x 7 line it paid is not listed; 17263-79 billed once and answered on two
+  lines is done once paid later; claim_file_units counts a second line, not a line's units; a line's own payment (its
+  line control number) before its duplicate denial still closes it (rule 1's reclass, done). On ddac591 16 of the 24
+  fail (the check, the own money, the audit, the 11103 and the claim-file tests); the 17003 case and the two controls
+  pass before and after (guards); the 17263 case passes on ddac591 and fails on the line gate alone.
+- Break check (each alone, restored exactly: cmp, git diff unchanged): no line gate fails 8 tests; the paid-later proof
+  on the line gate 2; the self-check hook off 8; every payer's units counted 2; reversals not subtracted 2; lesions
+  answered apart not required 2; units paid not read 2.
+- Not changed, the paid-first variant of D1 (a follow-up, below): where the payer paid the first lesion before it
+  denied the second as a duplicate, a paid-before rule closes the denial. A change to the archive's rule 1 alone was
+  tried and taken out: on the copy it would have listed five 77401 duplicates (a per-day code, not owed) and left the
+  states rule's closures as they are.
+
 ### D2 (sample DE10): a visit the payer priced, then denied
 - Verdict: real gap, fixed. The payer reported its allowed amount (AMT*B6 $38.37) and paid nothing, CO-97 taking the whole
   charge (or the allowed part beside CO-45), nothing on the patient. The zero-paid line rule read only lines allowed
@@ -202,6 +247,25 @@ By unit (the auditor's dollars):
 - Every C5 step ran without error on 3cdd48b (ema_error_steps empty); EMA_DENIED items 406 to 418 (12 more: some
   expired or waiting, 5 on the list).
 
+### The mend's measurement (c20f239, one cycle on a fresh private copy, the gold check, then the run's precision guard on
+### the measured copy; the copy deleted after)
+
+| | ddac591 (the checker's run) | measurement 1 (the line gate and the check, no lines=1) | the mend, c20f239 |
+|---|---|---|---|
+| precision guard ('No item to work was already paid after its denial') | fail, 5 offenders, $407.42 (all D1) | ok, 0 | ok, 0 |
+| Work now (billers' list) | 3,317 items, $464,864.01, sort value $229,568.14 | 3,319, $465,190.93, $229,757.04 | 3,317, $464,864.01, $229,568.14 |
+| WRONG gone / still listed | 381 / 342 | 380 / 343 (2e43b1b6 back) | 381 / 342 |
+| RIGHT left the list | 34 | 34 | 34 (the same 34 ids as the base) |
+| AMOUNT_OFF now right / still off / left | 4 / 50 / 3 | 4 / 50 / 3 | 4 / 50 / 3 |
+| auditor: denied, never answered, short, worked and waiting | 607 $30,833; 354 $24,877; 295 $10,696; 6 $4 | the same | the same |
+
+- Against ddac591 exactly two items changed state, both the checker's: 9948f664 and 17b03b03 went from expired back to
+  done (paid before by another payer, as on the base), $22.31 less lost to deadlines. The billers' list is the same
+  3,317 items; against the base it gained D1's 12, D2's 2, E1's 2 and E2/N1's 3 (19, $907.44) and lost the Humana MA
+  17263-79 pair (2e43b1b6 reviewed WRONG): no RIGHT or AMOUNT_OFF item left.
+- The 12 D1 items stay listed and the run's check passes: the five it named (c6eba7d1, c4a01b2a, be14c649, ddcc8d13,
+  633fd156) are second lesions whose payer answered them apart and paid one of the two lines.
+
 ## What is left of the auditor's in-scope list (3cdd48b, by where RemitWatch stands)
 - Denied, 607 units ($30,833): 87 ($19,109) on the same code and 54 more ($6,088) on the claim sit under open items
   (EMA_DENIED and others) the auditor cannot map; 287 EMA-only with no item ($2,140): 200 drug placeholder units ($370),
@@ -212,6 +276,14 @@ By unit (the auditor's dollars):
 - Never answered, 354 units ($24,877): 281 ($15,380) and 51 ($4,882) with no item: per the earlier trace, the waiting
   view (not yet due) and EMA's answers the auditor's bridge does not find (answered: auditor wrong).
 - Short, 295 units ($10,696): owner questions 1 and 2 (249 units, $7,766), the day's ranking (DE unit), the rest listed.
+- Follow-up, D1 paid first (found in the mend, not changed). On the copy (measurement 1 of the mend), 14
+  DENIED_DUPLICATE_UNPAID items are closed as paid before although the bill's claim file billed the code on two lines and
+  the payer paid fewer units than it billed: 5 are 77401 at Humana MA ($33.99 each: a per-day code, so the second line is
+  not owed), 2 17311 ($550.49 and $540.95), 3 69100, 2 17263, 1 11402 (Medica, $191.74), 1 40490. Seven are closed by
+  the archive's rule 1 (`same_payer_paid_before`, which ties the earlier payment to the line because the denial's answer
+  bills the code once) and seven by states' own paid_before_duplicate rule. Listing them needs both rules changed
+  together and a test that tells a code paid once a day (detect.once_codes measures it from the archive) from a second
+  lesion; the 77401 five must stay closed.
 
 ## Owner questions
 1. Lines whose allowed amount went to the patient's deductible, coinsurance or copay below the payer's usual rate (96
@@ -243,3 +315,13 @@ By unit (the auditor's dollars):
   python3: 1,535 passed, 1 skipped (one of those files' own conditional skips). D1 and D2's covering files (35
   files, the earlier run): 2,312 passed. No page changed (no node checks). The new SQL is plain selects and joins (no
   function newer than SQLite 3.40).
+- The mend (c20f239): tests/test_left_on_table.py has 152 tests. With test_selfcheck, test_precision_guard_counts_only_
+  standing_money, test_archive_rules and test_docs: Python 3.11.1 with SQLite 3.40.0 597 passed, 37 skipped (test_
+  selfcheck's store-image tests: that build cannot serialize; test_left_on_table alone 152 passed, none skipped), 3.12.3
+  with 3.45.1 633 passed, 1 skipped, the newest libraries (3.13.18 with 3.53.1) 633 passed, 1 skipped (a first run there
+  ended in 94 setup errors while the shared disk was full; rerun alone, then whole, clean). The 25 files covering the
+  changed functions (test_archive, test_archive_rules, test_decisions, test_decisions_review, test_ema_checks,
+  test_features, test_fx_837, test_fx_ema, test_fx_hosts, test_gap_one_claim, test_guard_a, test_guard_a_settled,
+  test_hotfix2d, test_left_on_table, the four test_medicare_window files, test_plan_rates, test_precision_guard_counts_
+  only_standing_money, test_selfcheck, test_sizes_and_rates, test_skin_subs, test_states, test_story) with python3:
+  1,976 passed. The new SQL is a plain select with joins (SQLite 3.40 and 3.45 alike).

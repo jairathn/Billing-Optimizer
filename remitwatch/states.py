@@ -1783,9 +1783,10 @@ def code_once(fx: dict) -> bool:
     return n <= 1 and _filed_units(fx, own[0]) <= max(n, abs(own[0].get("ounits") or own[0].get("units") or 1))
 
 
-def _filed_units(fx: dict, row: dict) -> float:
-    """The units the bill's claim file (837) billed for the row's code, date and part (archive_rules.claim_file_units),
-    0 where the claim file is not on file or no store is at hand."""
+def _filed_units(fx: dict, row: dict, lines: int = 2) -> float:
+    """The units the bill's claim file (837) billed for the row's code, date and part (archive_rules.claim_file_units:
+    by default only where one send billed it on lines of their own, `lines=1` whatever its lines), 0 where the claim file
+    is not on file or no store is at hand."""
     conn = fx.get("_conn")
     code = row.get("ocode") or row.get("code")
     if conn is None or not code:
@@ -1795,7 +1796,8 @@ def _filed_units(fx: dict, row: dict) -> float:
     # the claim file's units per bill, kept for the run's items in their shared context (one store, one run)
     ctx = fx.get("ctx")
     cache = ctx.setdefault("_claim_file_units", {}) if isinstance(ctx, dict) else None
-    return claim_file_units(conn, bill_of(row.get("pcn")), code, row.get("svc"), component_of(row.get("modifiers")), cache=cache)
+    return claim_file_units(conn, bill_of(row.get("pcn")), code, row.get("svc"), component_of(row.get("modifiers")), cache=cache,
+                            lines=lines)
 
 
 def _code_once_rule(conn: sqlite3.Connection, fallback: Any = None):
@@ -2355,8 +2357,9 @@ def paid_proof(fx: dict) -> dict | None:
     own = own_rows(fx)
     once = code_once(fx)
     # a code the bill's claim file billed on more units that day than the item's answer carries (a second lesion: D1) is
-    # paid on another answer of the bill only once every unit the claim file billed is paid
-    filed = _filed_units(fx, own[0]) if own and not once else 0
+    # paid on another answer of the bill only once every unit the claim file billed is paid; so is a code the answer
+    # carries on two lines (a line the payer repeated) that the claim file billed once: every line it billed counts here
+    filed = _filed_units(fx, own[0], lines=1) if own and not once else 0
     filed_paid = bool(filed) and sum(abs(x.get("units") or 1) for x in stand if (x["paid"] or 0) > 0 and x["status"] in ("1", "19")
                                      and x["svc"] == own[0]["svc"] and (own[0].get("ocode") or own[0]["code"]) in (x["code"], x["ocode"])) >= filed
     lcns = {x.get("lcn") for x in own if x.get("lcn")}

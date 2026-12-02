@@ -32,7 +32,7 @@ from remitwatch.actions import apply_status  # noqa: E402
 from remitwatch.detect import Detector  # noqa: E402
 from remitwatch.x12_837 import DDL as DDL_837  # noqa: E402
 from tests.test_features import NPI, claim, svc  # noqa: E402
-from tests.test_listed_once import KINDS, _add, _store  # noqa: E402
+from tests.test_listed_once import KINDS, MEDICARE_KY, MEDIGAP, _add, _store  # noqa: E402
 
 BILL = "CB0000500C017"
 SHAVE, CHARGE, RATE = "11302", "120.85", "60.00"
@@ -82,16 +82,17 @@ def _dups(store) -> list[dict]:
                        "WHERE signal='DENIED_DUPLICATE_UNPAID' AND patient_control_number=?", (BILL,))
 
 
-def _visit(tmp_path, kind: str, dos: str, *, billed: int, second_paid: bool = False, sends: int = 1):
+def _visit(tmp_path, kind: str, dos: str, *, billed: int, second_paid: bool = False, sends: int = 1, paid_first: bool = False):
     """The baseline, the bill's claim file (`billed` shave lines; `sends` sends of it), the payer's duplicate denial of one
-    line on an answer of its own, then its payment of the other line on a second answer a week later. `second_paid`: the
-    payer pays the denied lesion too, on the practice's corrected claim, a month later."""
+    line on an answer of its own, then its payment of the other line on a second answer a week later (`paid_first`: the
+    payment a week before the denial). `second_paid`: the payer pays the denied lesion too, on the practice's corrected
+    claim, a month later."""
     s = _store(tmp_path, kind)
     _add(s, tmp_path, _usual(dos), pay_date=dos)
     for n in range(sends):
         _send(s, dos, billed, key=f"s{n + 1}", day=_day(dos, 2 + 9 * n, iso=True))
-    _add(s, tmp_path, [_answer(False, dos)], pay_date=_day(dos, 17))
-    _add(s, tmp_path, [_answer(True, dos)], pay_date=_day(dos, 24))
+    for paid, day in ((True, 10), (False, 17)) if paid_first else ((False, 17), (True, 24)):
+        _add(s, tmp_path, [_answer(paid, dos)], pay_date=_day(dos, day))
     if second_paid:
         _add(s, tmp_path, [_answer(True, dos, cid="CB0000500C024")], pay_date=_day(dos, 55))
     return s
@@ -168,20 +169,22 @@ def test_d1_emas_payment_of_the_first_lesion_does_not_close_the_second(tmp_path,
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_d1_control_one_lesion_billed_and_its_copy_denied_is_not_listed(tmp_path, kind):
-    """Guard: the claim file billed the shave once; the payer denied a copy of the line as a duplicate and paid the line:
-    nothing is unpaid, and no denial is listed (the paid line covers the copy, as before)."""
-    s = _visit(tmp_path, kind, "20260914", billed=1)
+@pytest.mark.parametrize("paid_first", [False, True])
+def test_d1_control_one_lesion_billed_and_its_copy_denied_is_not_listed(tmp_path, kind, paid_first):
+    """Guard: the claim file billed the shave once; the payer denied a copy of the line as a duplicate and paid the line
+    (after the denial or before it): nothing is unpaid, and no denial is listed (the paid line covers the copy, as before)."""
+    s = _visit(tmp_path, kind, "20260914", billed=1, paid_first=paid_first)
     _run(s, "20260914")
     assert not [r for r in _dups(s) if r["status"] == "open"]
     s.close()
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_d1_control_the_bill_sent_twice_with_one_lesion_is_one_lesion(tmp_path, kind):
+@pytest.mark.parametrize("paid_first", [False, True])
+def test_d1_control_the_bill_sent_twice_with_one_lesion_is_one_lesion(tmp_path, kind, paid_first):
     """Guard: the bill went out twice, each send billing the shave once (a resend, not a second lesion): the largest single
     send is what was billed, never the sum of the sends, so the paid line covers the denied copy."""
-    s = _visit(tmp_path, kind, "20260914", billed=1, sends=2)
+    s = _visit(tmp_path, kind, "20260914", billed=1, sends=2, paid_first=paid_first)
     _run(s, "20260914")
     assert not [r for r in _dups(s) if r["status"] == "open"]
     s.close()
@@ -210,6 +213,201 @@ def test_d1_a_persons_decision_on_the_listed_denial_stands(tmp_path, kind):
     s.conn.commit()
     _run(s, "20260914", "t2", after=72)
     assert [r["status"] for r in _dups(s)] == ["lost"]
+    s.close()
+
+
+# ------------------------------------------------------------------------------------------------------ D1, the mend
+# An independent check of D1 found two faults. The run's critical self-check ('No item to work was already paid after its
+# denial') and the weekly self-audit matched a payment to an item by bill, date and code only, so the first lesion's
+# payment read as payment of the listed second lesion (five such items on the private copy put the run at the check's
+# limit). And a code billed on ONE claim-file line of several units (11103 x 2, 17003 x 7) was read as several lesions
+# whenever the payer's answer left its units unreported (SVC05 0 or empty, as denials often are): another payer's payment
+# of that line no longer closed the denial. A second lesion is a second LINE of the claim file; the units of one line are
+# what one answer of that line answers.
+
+def _one_line(store, code: str, cents: int, units: int, dos: str = "20260914") -> None:
+    """The bill's claim file: one send billing `code` on ONE line of `units` units (11103 x 2: two more lesions, one line)."""
+    iso = f"{dos[:4]}-{dos[4:6]}-{dos[6:]}"
+    store.conn.executescript(DDL_837)
+    store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id, "
+                       "total_charge_cents, service_date, line_count) VALUES (?,?,?,?,?,?,?,?,?)",
+                       ("u1", BILL, _day(dos, 2, iso=True), "1", "KY MEDICARE", "MCRKY", cents, iso, 1))
+    store.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
+                       "charge_cents, units, service_date) VALUES (?,?,?,?,?,?,?,?,?)", ("u1-0", "u1", BILL, 1, code, "", cents, units, iso))
+    store.conn.commit()
+
+
+def _one_claim(status: str, charge: str, paid: str, line: str, dos: str = "20260914") -> str:
+    return (f"CLP*{BILL}*{status}*{charge}*{paid}*0.00*12*PCN{BILL[4:9]}*11~NM1*QC*1*SAMPLE*PAT****MI*M00000500~"
+            f"NM1*82*2*TEST PROVIDER*****XX*{NPI}~DTM*232*{dos}~{line}")
+
+
+def _guard(s) -> dict:
+    from remitwatch import selfcheck
+    return selfcheck.run_checks(s.conn, today="2026-11-24", only=["precision_guard"])[0]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_d1_mend_the_listed_second_lesion_passes_the_runs_precision_guard(tmp_path, kind):
+    """The listed second lesion still lacks its money: the first lesion's payment a week after the denial is the first
+    lesion's own, and the run's critical self-check agrees with the list. The check is not blinded: once the corrected
+    claim's payment of the second lesion is on file (read after the run listed it), the listed denial is its offender."""
+    s = _visit(tmp_path, kind, "20260914", billed=2)
+    _run(s, "20260914")
+    assert [(r["status"], r["work_state"]) for r in _dups(s)] == [("open", "work_now")]
+    got = _guard(s)
+    assert (got["status"], got["n"]) == ("ok", 0), (got["status"], got["n"], got["info"].get("by_signal"))
+    _add(s, tmp_path, [_answer(True, "20260914", cid="CB0000500C024")], pay_date=_day("20260914", 55))
+    got = _guard(s)
+    assert (got["status"], got["n"], got["info"]["by_signal"]) == ("fail", 1, {"DENIED_DUPLICATE_UNPAID": 1})
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["another_payers_share", "taken_back"])
+def test_d1_mend_the_guard_counts_only_the_second_lesions_own_money(tmp_path, kind, case):
+    """The guard counts the units the item's own payer paid, net of what it took back: another payer's share of the first
+    lesion (a secondary paying its part) pays no second lesion, and a payment of the second lesion the payer then reversed
+    is no payment. Either way the listed denial still lacks its money and the check stays clear."""
+    s = _visit(tmp_path, kind, "20260914", billed=2)
+    _run(s, "20260914")
+    assert [(r["status"], r["work_state"]) for r in _dups(s)] == [("open", "work_now")]
+    if case == "another_payers_share":
+        _add(s, tmp_path, [_answer(True, "20260914", status="2")], pay_date=_day("20260914", 30), **MEDIGAP)
+    else:
+        cid = "CB0000500C024"
+        _add(s, tmp_path, [_answer(True, "20260914", cid=cid)], pay_date=_day("20260914", 55))
+        co = f"{float(CHARGE) - float(RATE):.2f}"
+        back = (f"CLP*{cid}*22*-{CHARGE}*-{RATE}*0.00*12*PCN{cid[4:9]}*11~NM1*QC*1*SAMPLE*PAT****MI*M00000500~"
+                f"NM1*82*2*TEST PROVIDER*****XX*{NPI}~DTM*232*20260914~"
+                f"SVC*HC:{SHAVE}*-{CHARGE}*-{RATE}**-1~DTM*472*20260914~CAS*CO*45*-{co}~AMT*B6*-{RATE}~")
+        _add(s, tmp_path, [back], pay_date=_day("20260914", 62))
+    got = _guard(s)
+    assert (got["status"], got["n"]) == ("ok", 0), (got["status"], got["n"], got["info"].get("by_signal"))
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_d1_mend_the_weekly_audit_reads_the_first_lesions_payment_as_its_own(tmp_path, kind):
+    """The weekly self-audit's test of the Work now list (its 'paid after' reading) takes the first lesion's payment, made
+    a week after the second lesion's denial, as the first lesion's: the listed denial is no item already paid."""
+    from remitwatch import selfcheck
+    s = _visit(tmp_path, kind, "20260914", billed=2)
+    _run(s, "20260914")
+    listed = [r["finding_id"] for r in _dups(s) if r["work_state"] == "work_now"]
+    assert len(listed) == 1
+    assert not [x for x in selfcheck._precision(s.conn, "2026-11-24") if x["finding_id"] in listed]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_d1_mend_control_lesions_answered_together_keep_the_guards_reading(tmp_path, kind):
+    """Guard: the payer answered both lesions on one answer (the first denied for missing information, the second allowed
+    on the deductible), then paid the shave on its next answer. Nothing says which lesion that payment is for, so the
+    guard's reading of later money (selfcheck.later_payments, the run's check and the weekly audit) counts it for the
+    denial as it always did: only lesions the payer answered apart are read as D1."""
+    from remitwatch import selfcheck
+    s = _store(tmp_path, kind)
+    _add(s, tmp_path, _usual("20260914"), pay_date="20260914")
+    _send(s, "20260914", 2, day=_day("20260914", 2, iso=True))
+    co = f"{float(CHARGE) - float(RATE):.2f}"
+    both = (f"SVC*HC:{SHAVE}*{CHARGE}*0.00**1~DTM*472*20260914~CAS*CO*16*{CHARGE}~"
+            f"SVC*HC:{SHAVE}*{CHARGE}*0.00**1~DTM*472*20260914~CAS*CO*45*{co}~CAS*PR*1*{RATE}~AMT*B6*{RATE}~")
+    _add(s, tmp_path, [_one_claim("1", "241.70", "0.00", both)], pay_date=_day("20260914", 17))
+    _run(s, "20260914")
+    _add(s, tmp_path, [_answer(True, "20260914", cid="CB0000500C024")], pay_date=_day("20260914", 40))
+    item = dict(s.query("SELECT * FROM findings WHERE patient_control_number=? AND carc='16'", (BILL,))[0])
+    assert selfcheck.later_payments(s.conn, [item])[item["finding_id"]]["r835"] == 6000
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("units", ["", "0", "1"])
+def test_d1_mend_another_plans_denial_of_a_two_unit_line_medicare_paid_stays_done(tmp_path, kind, units):
+    """One claim-file line of 11103 x 2. Medicare paid both units on that line (SVC05 2) and forwarded the claim; the
+    supplement then answered the same line as if it were primary and denied it (OA-A1), its units reported as 0, 1 or not
+    at all. The line is one service: Medicare's payment is its own, and the denial stays done (paid before by another
+    payer), as it was before D1."""
+    s = _store(tmp_path, kind)
+    _one_line(s, "11103", 8988, 2)
+    paid = "SVC*HC:11103*89.88*61.12**2~DTM*472*20260914~CAS*CO*45*13.48~CAS*PR*2*15.28~AMT*B6*76.40~"
+    _add(s, tmp_path, [_one_claim("19", "89.88", "61.12", paid)], pay_date=_day("20260914", 17), **MEDICARE_KY)
+    denied = f"SVC*HC:11103*89.88*0.00{'**' + units if units else ''}~DTM*472*20260914~CAS*OA*A1*89.88~"
+    _add(s, tmp_path, [_one_claim("1", "89.88", "0.00", denied)], pay_date=_day("20260914", 24), **MEDIGAP)
+    _run(s, "20260914")
+    got = s.query("SELECT work_state, state_rule FROM findings WHERE patient_control_number=? AND carc='A1'", (BILL,))
+    assert got and all((r["work_state"], r["state_rule"]) == ("done", "paid_before_other_payer") for r in got), got
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_d1_mend_the_same_payers_later_denial_of_a_seven_unit_line_it_paid_is_not_listed(tmp_path, kind):
+    """One claim-file line of 17003 x 7, paid by the payer (SVC05 7); the payer then answered another copy of the claim with
+    a missing-information denial whose units are reported as 0: its payment stands and nothing more is owed."""
+    s = _store(tmp_path, kind)
+    _one_line(s, "17003", 4130, 7)
+    paid = "SVC*HC:17003*41.30*35.14**7~DTM*472*20260914~CAS*CO*45*6.16~AMT*B6*35.14~"
+    _add(s, tmp_path, [_one_claim("1", "41.30", "35.14", paid)], pay_date=_day("20260914", 17))
+    denied = "SVC*HC:17003*41.30*0.00**0~DTM*472*20260914~CAS*CO*16*41.30~"
+    _add(s, tmp_path, [_one_claim("1", "41.30", "0.00", denied)], pay_date=_day("20260914", 40))
+    _run(s, "20260914")
+    got = s.query("SELECT work_state FROM findings WHERE patient_control_number=? AND carc='16'", (BILL,))
+    assert not [r for r in got if r["work_state"] == "work_now"], got
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_d1_mend_control_the_lines_own_payment_before_its_duplicate_denial_still_closes_it(tmp_path, kind):
+    """Guard: two lesions on the claim file, the second never answered yet. The payer paid the first lesion's line (its
+    line control number 1) and later denied a copy of that same line (number 1) as a duplicate: the payment names the
+    line, so the denial is of a line already paid (the archive's rule 1 says so with its proof), and nothing is listed.
+    (A second lesion denied as a duplicate after the first was paid, with no line number to tell them apart, is left to
+    a follow-up: plans/progress/guard-ML.md, the mend.)"""
+    from remitwatch.archive_rules import same_payer_paid_before
+    s = _store(tmp_path, kind)
+    _add(s, tmp_path, _usual("20260914"), pay_date="20260914")
+    _send(s, "20260914", 2, day=_day("20260914", 2, iso=True))
+    co = f"{float(CHARGE) - float(RATE):.2f}"
+    paid = f"SVC*HC:{SHAVE}*{CHARGE}*{RATE}**1~DTM*472*20260914~CAS*CO*45*{co}~REF*6R*1~AMT*B6*{RATE}~"
+    denied = f"SVC*HC:{SHAVE}*{CHARGE}*0.00**1~DTM*472*20260914~CAS*OA*18*{CHARGE}~REF*6R*1~"
+    _add(s, tmp_path, [_one_claim("1", CHARGE, RATE, paid)], pay_date=_day("20260914", 10))
+    _add(s, tmp_path, [_one_claim("1", CHARGE, "0.00", denied)], pay_date=_day("20260914", 17))
+    _run(s, "20260914")
+    assert not [r for r in _dups(s) if r["work_state"] == "work_now"], [dict(r) for r in _dups(s)]
+    items = [dict(r) for r in s.query("SELECT * FROM findings WHERE signal='DENIED_DUPLICATE_UNPAID' AND patient_control_number=?", (BILL,))]
+    assert [(x["reclass"], x["state_hint"]) for x in same_payer_paid_before(s.conn, items)] == [("paid_before", "done")]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_d1_mend_one_service_the_payer_answered_on_two_lines_is_paid_by_its_later_payment(tmp_path, kind):
+    """The claim file billed 17263-79 once; the payer's answer carried it twice, both denied CO-4 (the modifier), so the
+    answer alone cannot say which service a later payment pays. The claim file says there was one: the payer's payment of
+    17263 on its next answer pays every unit billed, and the denial is done (paid later), never on the billers' list."""
+    s = _store(tmp_path, kind)
+    _one_line(s, "17263", 17206, 1)
+    s.conn.execute("UPDATE lines_837 SET modifiers='79' WHERE line_837_key='u1-0'")
+    s.conn.commit()
+    denied = "SVC*HC:17263:79*172.06*0.00**1~DTM*472*20260914~CAS*CO*4*172.06~"
+    _add(s, tmp_path, [_one_claim("1", "344.12", "0.00", denied * 2)], pay_date=_day("20260914", 20))
+    paid = "SVC*HC:17263*172.06*120.99**1~DTM*472*20260914~CAS*CO*45*8.60*253*2.47~CAS*PR*3*40.00~AMT*B6*163.59~"
+    _add(s, tmp_path, [_one_claim("1", "172.06", "120.99", paid)], pay_date=_day("20260914", 68))
+    _run(s, "20260914", after=80)
+    got = s.query("SELECT work_state, state_rule FROM findings WHERE patient_control_number=? AND carc='4'", (BILL,))
+    assert got and not [r for r in got if r["work_state"] == "work_now"], [dict(r) for r in got]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_d1_mend_the_claim_file_counts_a_second_line_not_a_lines_units(tmp_path, kind):
+    """archive_rules.claim_file_units: a code the claim file billed on two lines of one send (two lesions) counts both; a
+    code billed on one line, whatever its units, counts nothing (the payer's answer of that line answers its units)."""
+    from remitwatch.archive_rules import bill_of, claim_file_units
+    s = _store(tmp_path, kind)
+    _one_line(s, "11103", 8988, 2)
+    _send(s, "20260914", 2)
+    assert claim_file_units(s.conn, bill_of(BILL), "11103", "2026-09-14") == 0
+    assert claim_file_units(s.conn, bill_of(BILL), SHAVE, "2026-09-14") == 2
     s.close()
 
 
