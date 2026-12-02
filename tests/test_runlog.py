@@ -45,6 +45,10 @@ PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", UNI, MEMBER, MRN, "1960-02
 # (the item's history and its report), and no log line, event, manifest or bundle may hold a byte of it
 REPORT_NOTE = f"Spoke with {FIRST} {LAST}, born 02/29/1960, member {MEMBER}, MRN {MRN}: paid in EMA"
 REPORTER = "Quorvalda Tisbenwick"                   # an invented biller
+# a biller's A/R note on the planted patient's line: the note reader sends a cleaned copy to the AI (a stand-in here, never
+# the API). No identifier may reach what it sends, and no byte of the note or of its reading a log, a manifest or a bundle
+AR_NOTE = f"Spoke w/ {EMA_NAME} re DOB 02/29/1960, member {MEMBER}, MRN {MRN}: Quorbantine reconsideration faxed 11/12"
+NOTE_WORDS = ["Quorbantine", "Zelphorine"]          # a word of the note, a word of its reading
 
 
 @pytest.fixture(autouse=True)
@@ -966,7 +970,7 @@ def _report_files(folder) -> list[str]:
     """An A/R workbook and a Production CSV whose patients are the planted ones."""
     os.makedirs(folder, exist_ok=True)
     ar = F.ar_xlsx([F.ar_row(patient=EMA_NAME, mrn=MRN, claim=F.claim_id(7), link=F.link_no(7), denial=40.0, status="Denied",
-                             svc=dt.date(2026, 11, 3)), F.ar_row(patient=0, svc=dt.date(2026, 11, 4))])
+                             svc=dt.date(2026, 11, 3), note=AR_NOTE), F.ar_row(patient=0, svc=dt.date(2026, 11, 4))])
     prod = F.production_csv([F.production_row(patient=EMA_NAME, dob=DOB, link=F.link_no(7), charges=150.0, svc=dt.date(2026, 3, 2)),
                              F.production_row(patient=f"{LAST}, {FIRST}", dob=DOB, link=F.link_no(8), charges=90.0)])
     p_ar = os.path.join(folder, "AR 2026.xlsx")
@@ -986,6 +990,21 @@ def _plant_report(conn: sqlite3.Connection) -> dict:
             "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
 
 
+def _note_reader(monkeypatch):
+    """A stand-in for the AI that reads the A/R's billing notes (remitwatch.note_reader): it keeps what it is sent."""
+    from remitwatch import note_reader
+    from tests.test_note_reader import FakeClaude, reading
+    fake = FakeClaude(lambda n: reading(["appeal"], said="Zelphorine reconsideration faxed on [D2]."))
+    monkeypatch.setattr(note_reader, "_CLIENT", fake)
+    return fake
+
+
+def _sent_clean(fake) -> None:
+    """The planted note was read, and nothing planted reached what was sent."""
+    assert len(fake.calls) == 1, len(fake.calls)
+    assert_clean({"requests": json.dumps(fake.calls, default=str, ensure_ascii=False).encode()})
+
+
 def _poisoned(*_a, log=print, **_kw):
     """A step that fails with the planted values in its log line and in its error message."""
     log(f"  EMA ERROR /uploads/{UNI}/{EMA_NAME}.xlsx: could not read '{MEMBER}' born {DOB.isoformat()}")
@@ -993,6 +1012,7 @@ def _poisoned(*_a, log=print, **_kw):
 
 
 def test_no_planted_identifier_reaches_any_log_byte_on_a_server(tmp_path, monkeypatch):
+    fake = _note_reader(monkeypatch)
     db = str(tmp_path / "data" / "remitwatch.sqlite")
     feed = tmp_path / "feed"
     denial_files(feed)
@@ -1042,10 +1062,12 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_server(tmp_path, monkey
     res = diagnose.build_bundle(db_path=db, days=2, known=PLANTED)
     files.update({f"bundle:{n}": b for n, b in diagnose.unpack(res["bytes"]).items()})
     files["bundle.zip"] = res["bytes"]
-    assert_clean(files)
+    _sent_clean(fake)
+    assert_clean(files, PLANTED + NOTE_WORDS)
 
 
 def test_no_planted_identifier_reaches_any_log_byte_on_a_serverless_host(tmp_path, monkeypatch):
+    fake = _note_reader(monkeypatch)
     root = tmp_path / "dbx"
     client = FakeDropbox(str(root))
     state = DropboxState(client, "/RemitWatch-state")
@@ -1094,7 +1116,8 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_serverless_host(tmp_pat
     finally:
         store.close()
     files.update({f"bundle:{n}": b for n, b in diagnose.unpack(res["bytes"]).items()})
-    assert_clean(files)
+    _sent_clean(fake)
+    assert_clean(files, PLANTED + NOTE_WORDS)
 
 
 # ====================================================================================== nothing is swallowed silently

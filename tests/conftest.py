@@ -23,3 +23,12 @@ def _own_scratch_folder(tmp_path_factory, monkeypatch):
     one run's serving copy could replace another's mid-test (tests/test_scratch_isolation.py). A test or fixture that sets
     REMITWATCH_TMP itself still decides: it does so after this."""
     monkeypatch.setenv("REMITWATCH_TMP", str(tmp_path_factory.mktemp("scratch")))
+
+
+@pytest.fixture(autouse=True)
+def _no_live_ai(monkeypatch):
+    """No test reaches Anthropic's API. The A/R note reader (remitwatch.note_reader) reads the notes of every A/R a test
+    reads wherever ANTHROPIC_API_KEY is set, so a key in the shell that runs the suite would send each invented note to
+    the real API, and the visit-note review and the fax reading would call it too. A test of a site with a key sets one
+    itself, after this, with a stand-in client."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)

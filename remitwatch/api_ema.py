@@ -50,7 +50,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from . import runtime
+from . import note_reader, runtime
 
 router = APIRouter()
 _security = HTTPBasic(auto_error=False)
@@ -615,8 +615,9 @@ def data(user: str = Depends(_user)):
                 u = {"error": _fault(exc)}
             return {"ready": False, "unseen": u} if u else {"ready": False}
         out: dict = {"ready": True, "today": _today(), "fresh": _freshness(c), "blind": blind_spot(c)}
+        # notes: the A/R's billing notes read by the AI and by keywords only, and why (remitwatch.note_reader)
         for name, fn in (("catalog", _catalog), ("reconcile", _reconcile), ("resend", lambda cc: _c1_rows(cc, {})),
-                         ("upper_bound", _upper_bound), ("unseen", unseen_summary)):
+                         ("upper_bound", _upper_bound), ("unseen", unseen_summary), ("notes", note_reader.notes_line)):
             try:
                 out[name] = fn(c)
             except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:

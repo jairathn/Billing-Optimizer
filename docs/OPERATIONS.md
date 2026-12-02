@@ -346,6 +346,37 @@ day any of its windows stays open: "Closes in 7 days", "Due soonest", at risk in
 closed windows before that day passes. With two later windows, the row shows the last day the counts use and names the
 nearer window beside it ("Act by Mar 20, late, in 60 days; correct by Dec 18 first").
 
+### What the A/R's billing notes say (the note reader)
+
+EMA's A/R report carries each line's latest billing note, as staff typed it. The words RemitWatch looks for (a call, an
+appeal, a resubmission, records sent, "allow 30 days") find something in only about one noted line in five, so a call or
+an appeal written another way was missed and the item looked untouched. The owner's decision of Dec 2, 2026: a
+lightweight AI (Claude Haiku) reads each note once. It returns fixed facts only: what was done (a call, an appeal,
+records sent, a resubmission or corrected claim, a write-off, the patient billed, the payer says paid, denied or still
+processing, waiting on the payer, nothing, or other), the date of the work if the note gives one, a wait the payer gave,
+whether it says paid or denied again, and one plain sentence of what it says.
+
+The rules still decide, as before: a note read as a call or an appeal holds its item like any work, until the payer
+answers after that work or the wait runs out, and a new denial brings the item back at once. A note that says the payer
+paid never closes an item: the item stays on Work now and its step says "A note says it was paid; EMA does not show the
+payment yet: check EMA". A note read as a write-off is a person's decision to read, not a write-off: only a write-off EMA
+posted is one. An item's story, in its panel, says what the note was read as: "Note of Nov 10, 2026 read as: Called the
+payer; the appeal is under review. (read by the AI)", or "(read by keywords only)".
+
+Where and when: each site reads its own notes when it reads an A/R report, and only where `ANTHROPIC_API_KEY` is set (the
+practice's business associate agreement with Anthropic covers it). The patient's name, record number and claim numbers,
+anything shaped like an id and every date are taken out of the note before it is sent; the note's text is never kept,
+only what it was read as. A note read once is never sent again. One run reads at most `REMITWATCH_AR_NOTES_PER_RUN` new
+notes (400); the rest are read when the next A/R report brings them. `REMITWATCH_AR_NOTE_MODEL` names the model
+(`claude-haiku-5-5`). The cost is small: about $0.07 for the 607 notes on file today, then a fraction of a cent a week for
+the new ones.
+
+The Data tab says how many of the newest A/R's notes the AI read and how many the keywords alone, and why: no key on that
+site, the reading turned off there (`REMITWATCH_AR_NOTES_PER_RUN=0`), notes waiting for the next A/R report, or notes the AI could not read (each is sent again with the next A/R
+report). The reading of one A/R report stops early, the rest left for the next report, when the API fails a whole round
+of eight notes (it is down, or refuses the key) or when its time runs out (90 seconds on Vercel, 15 minutes on the
+server; on Vercel also when the run's time for reading files is up, so that the run can still save what it read), so a slow or failing API never holds up a run. Each note is sent once and waits a minute at most; one the API does not answer is sent again with the next A/R report. People keep working in the app while the notes are read: the store is not held for the reading. Until a note is read by the AI, the keywords' reading stands for it, exactly as before.
+
 ### No appeal on old data
 
 When the remittances reach a day more than `REMITWATCH_STALE_APPEAL_DAYS` days ago (14), Appeal by fax holds every item: it may have been paid since. Get the remittances current (TriZetto direct, or the Dropbox upload) and send again; "Still unpaid in EMA: fax it anyway" in the item, or "Fax them anyway" after a batch, sends them when someone has checked in EMA that they are still unpaid. The follow-ups that say a claim is unpaid (second requests and payment requests) are not sent by the daily run until the remittances are current; the Faxes page lists them, and "Still unpaid in EMA: send it" sends one once someone has checked. Requests to the next level and records the payer asked for still go.

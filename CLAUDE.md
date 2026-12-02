@@ -26,7 +26,8 @@ product and the design in full; docs/OPERATIONS.md, docs/SERVER_RUNBOOK.md and d
 And: every verdict carries its proof (dated evidence reconciled to the cent and the rule that decided it); a person
 can hand-check any item in under two minutes; detection, outcomes, states, closures and audits are rules only (AI only
 reviews a visit note for an appeal, reads an incoming fax, or drafts a template on request, and always waits for a
-person); nothing is closed by EMA's claim status alone; a person's decision is never overwritten by an automatic one.
+person; and it reads an A/R note's text into fixed facts (the owner's decision of 2 Dec 2026), and the rules decide);
+nothing is closed by EMA's claim status alone; a person's decision is never overwritten by an automatic one.
 
 ## Privacy (hard rules)
 
@@ -55,7 +56,8 @@ Feeds and readers
   from TriZetto's SFTP. uploads.py, api_uploads.py, intake.py: files people upload in the app (chunked, resumable) and
   the hand-off to the cycle. x12_835.py, x12_837.py: the X12 parsers. ema_exports.py: EMA's weekly exports.
   ema_reports.py: EMA's A/R and Production reports (recognition, streaming readers, keyed hashes for names, the report
-  catalog). ema_ledger.py: the Production postings ledger and the summaries the store keeps. link.py: 835 lines to EMA rows.
+  catalog). note_reader.py: the A/R's billing notes read once each into fixed facts (Claude Haiku; the rules decide).
+  ema_ledger.py: the Production postings ledger and the summaries the store keeps. link.py: 835 lines to EMA rows.
 The store
 - store.py: the SQLite store (a file on a server; a compact in-memory image on Vercel). state.py: the serverless state
   folder (LocalState for tests, DropboxState live). cloud.py: the serverless cycle, the store image, the dashboard's copy

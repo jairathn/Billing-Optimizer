@@ -43,6 +43,7 @@ import re
 import sqlite3
 from typing import Any, Sequence
 
+from . import note_reader
 from . import states as S
 from .actions import OWNER_RULE_BACK
 from .states import day, tail, usd
@@ -545,8 +546,10 @@ def _rows_ar(fx: dict) -> list[dict]:
             first = a.get("hist_first_seen")
             bits.append("a billing note exists" + (f" (about {', '.join(S.WORK_WORDS.get(k, k.replace('_', ' ')) for k in kinds)})" if kinds else "")
                         + (f", first on the A/R of {day(first)}" if first else ""))
+        # what the note was read as, and by what (the note reader: the AI, or the keywords alone), as a person checks it
+        read = note_reader.describe(a)
         out.append(_row(a.get("as_of"), "ar", "ar_row", f"On EMA's A/R of {day(a.get('as_of'))} ({a.get('party') or 'insurance'}, "
-                        f"{a.get('coverage') or 'coverage not named'}): {label}: " + "; ".join(bits) + ".",
+                        f"{a.get('coverage') or 'coverage not named'}): {label}: " + "; ".join(bits) + "." + (f" {read}" if read else ""),
                         amount=a.get("exposure"), tags=["ar"] + (["ar_note"] if a.get("has_note") else []), line=label,
                         claim_id=a.get("claim_id")))
     return out
@@ -1428,6 +1431,11 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
     if rule == "note_unread":
         ns = _mark(rows, "ar_note", limit=1) + _mark(rows, "own_remit")
         return done(f"Read EMA's billing note first: {_lower(st.get('state_basis') or '')} {_refs(ns)}.{window}", ns)
+    if rule == "note_says_paid":
+        # a note's words never close an item: the payment on file does (the note reader, the owner's decision of 2 Dec 2026)
+        ns = _mark(rows, "ar_note", limit=1) + _mark(rows, "own_remit")
+        return done(f"Check first: {_lower(st.get('state_basis') or S.NOTE_PAID_WORDS)} {_refs(ns)}. A note is not the payment: post it in EMA "
+                    "if it came, or work the denial if it did not.", ns, "inferred", "a billing note read as saying the payer paid")
     if rule == "credit_unposted_takeback":
         ns = _mark(rows, "reversal", "takeback", "pay_835", "pay_no835", limit=4)
         return done(f"Not money owed back: {_lower(st.get('state_basis') or '')} {_refs(ns)}.", ns, "proven" if fx["r835"]["rows"] else "one_source")
@@ -3157,6 +3165,9 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
     if rule == "decided_no_appeal":
         return (f"{st.get('state_basis')}. If that decision stands, Let go with that reason; if not, appeal"
                 + (f" by {day(deadline)}." if deadline else "."), [], "Biller", std)
+    if rule == "note_says_paid":
+        return (f"{S.NOTE_PAID_WORDS}. If the payer's payment is there, post it and the item closes on it; if it is not, ask the "
+                "payer when and how it paid (check or EFT number, date, amount), or work the denial.", [], "Biller", check)
     if rule == "note_unread":
         base = dict(st, rule="open", route=None)
         nxt = S.route_of(fx, base, conn)
