@@ -171,6 +171,28 @@ def test_a_note_read_once_is_never_sent_again(store, ledger, tmp_path, claude):
     assert store.conn.execute("SELECT COUNT(*) FROM ema_note_readings").fetchone()[0] == 1
 
 
+def test_the_readings_go_with_the_store_image_and_a_note_is_never_sent_on_the_next_run(tmp_path, ledger, claude):
+    """The serverless site saves its whole store as an image at the end of a run and loads it at the next: the readings
+    (ema_note_readings) and the key the notes are hashed with go with it, so the next run's A/R takes the note's reading
+    from the image and sends nothing."""
+    from tests.test_runlog import compact_store
+    fake = claude(lambda n: reading(["call"], date=first_date(n), said=CALL_SAID))
+    first = compact_store()
+    try:
+        load(first, ledger, tmp_path, [], ar_rows=ar_rows([CALL_NOTE]))
+        image = first.to_bytes()
+    finally:
+        first.close()
+    assert len(fake.calls) == 1
+    nxt = Store.from_bytes(image)
+    try:
+        load(nxt, ledger, tmp_path, [], ar_rows=ar_rows([CALL_NOTE], aging=D(2026, 5, 5)))
+        assert len(fake.calls) == 1
+        assert {r[1] for r in ar_notes(nxt)} == {"ai"} and [tuple(r) for r in nxt.conn.execute("SELECT model FROM ema_note_readings")] == [("claude-haiku-5-5",)]
+    finally:
+        nxt.close()
+
+
 # ================================================================================================ what is sent
 def test_the_patients_identifiers_and_every_date_stay_out_of_the_request(store, ledger, tmp_path, claude):
     """The row's own name, record number and claim id, an id of any shape, a phone, and every date (a birth date too)
