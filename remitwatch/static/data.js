@@ -211,6 +211,7 @@ function dtNotesHtml(n){
   if(n.no_key) why.push('this site has no Anthropic API key, so the AI reads none');
   if(n.left) why.push(`${pl(n.left, 'note')} ${n.left === 1 ? 'waits' : 'wait'} for the next A/R report (one run reads at most ${Number(n.per_run || 0).toLocaleString()} new notes)`);
   if(fails) why.push(`the AI could not read ${pl(fails, 'note')}: ${fails === 1 ? 'it is' : 'they are'} sent again with the next A/R report`);
+  if(n.stopped) why.push(`${pl(n.stopped, 'note')} ${n.stopped === 1 ? 'was' : 'were'} not sent this time (the API failed a whole round, or the reading's time ran out): ${n.stopped === 1 ? 'it goes' : 'they go'} with the next A/R report`);
   const head = `${pl(n.notes, 'billing note')} on the A/R of ${dtDay(n.as_of)}: ${Number(n.ai || 0).toLocaleString()} read by the AI, ${Number(kw).toLocaleString()} by keywords only`;
   return `<div class="small ${kw ? 'sev-medium' : 'muted'}" id="dtNotes">${esc(head)}${why.length ? ' (' + esc(why.join('; ')) + ')' : ''}.`
     + (kw ? ' A note read by keywords only can hide work a person did: its item says what the keywords found in it, or to read the note first.' : '') + '</div>';

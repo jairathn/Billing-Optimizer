@@ -302,6 +302,33 @@ def test_a_run_reads_at_most_the_set_number_of_new_notes_and_the_rest_wait_for_t
     assert (line["notes"], line["ai"], line["keywords"], line["left"]) == (3, 3, 0, 0), line
 
 
+def test_an_api_outage_stops_the_reading_after_one_failed_round_and_the_rest_wait(store, ledger, tmp_path, claude):
+    """The API fails every note of the first round (eight at once): the reader stops there instead of waiting on each of
+    twenty notes in turn, and the twelve not sent wait for the next A/R report, as the Data tab says."""
+    fake = claude(raises=ConnectionError("the API could not be reached"))
+    load(store, ledger, tmp_path, [], ar_rows=ar_rows([f"Phoned insurer re claim {i}" for i in range(20)]))
+    assert len(fake.calls) == NR.WORKERS == 8
+    line = NR.notes_line(store.conn)
+    assert (line["notes"], line["ai"], line["keywords"], line["failed"], line["stopped"]) == (20, 0, 20, {"api_error": 8}, 12), line
+
+
+def test_one_a_r_reading_stops_when_its_time_is_up_and_the_rest_wait(store, ledger, tmp_path, claude, monkeypatch):
+    """A slow API (a minute an answer): the reading of one A/R has its own time (90 seconds here, a serverless host's), so
+    the first round goes and the rest wait for the next A/R report: a huge first report never stalls a run."""
+    clock = [0.0]
+    monkeypatch.setattr(NR, "_clock", lambda: clock[0])
+    monkeypatch.setattr(NR, "SECONDS", {"server": 90, "serverless": 90})
+
+    def slow(note):
+        clock[0] += 60
+        return reading(["call"], said="Called the payer.")
+    fake = claude(slow)
+    load(store, ledger, tmp_path, [], ar_rows=ar_rows([f"Phoned insurer re claim {i}" for i in range(12)]))
+    assert len(fake.calls) == 8
+    line = NR.notes_line(store.conn)
+    assert (line["notes"], line["ai"], line["keywords"], line["stopped"]) == (12, 8, 4, 4), line
+
+
 # ================================================================================================ shown on the item
 def test_the_reading_is_shown_on_the_item_on_both_hosts(store, ledger, tmp_path, claude):
     """The drawer's story says what the note was read as, and by what: on the store (the server) and on the dashboard's

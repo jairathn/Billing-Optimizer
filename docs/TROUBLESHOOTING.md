@@ -244,8 +244,9 @@ on a site whose `ANTHROPIC_API_KEY` is set. A note it did not read keeps the key
 the reader: work can hide in it, so its item says what the keywords found, or to read the note first. The line says
 why: no key on that site (set `ANTHROPIC_API_KEY` there, or leave that site to the keywords); notes waiting for the next
 A/R report (a run reads at most `REMITWATCH_AR_NOTES_PER_RUN` new notes, 400; they are read when the next report
-brings them); or notes the AI could not read, by kind (the API failed, it declined, its answer was cut short or not in
-the fixed form: each is sent again with the next A/R report). The run's log has the event `notes_read` at the step
+brings them); notes not sent this time (the API failed a whole round of eight, or the reading's time ran out: 90
+seconds on Vercel, 15 minutes on the server); or notes the AI could not read, by kind (the API failed, it declined, its
+answer was cut short or not in the fixed form: each is sent again with the next A/R report). The run's log has the event `notes_read` at the step
 `ar_note_reader` with the counts, and the first failure of each kind with its stack, never the note's words. Many API
 failures on one run: check the key and Anthropic's status page; the next A/R report tries again by itself. To check one
 reading by hand: the item's story says "Note of <date> read as: <sentence> (read by the AI)"; open the note in EMA and

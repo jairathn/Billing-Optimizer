@@ -92,7 +92,8 @@ text of each distinct note with no reading yet (by its keyed hash, `ema_ar.note_
 still send (`REMITWATCH_AR_NOTES_PER_RUN`, 400, counted per run id: a serverless host keeps the module between runs).
 `apply_ar_snapshot` hands them to `note_reader.read_and_fill` once the rows are known to be new (the same export saved
 again sends nothing). Each note goes to Claude (`REMITWATCH_AR_NOTE_MODEL`, `claude-haiku-5-5`; structured output checked
-with `notes.schema_problems`; effort low, 1,024 tokens; eight at once) after `prepare`: the line's own name, record
+with `notes.schema_problems`; effort low, 1,024 tokens; eight at once, a round, until the A/R's reading time is up,
+`SECONDS`, or the API failed a whole round) after `prepare`: the line's own name, record
 number, claim id and claim number through `notes.scrub`, anything shaped like an id, and every date as a token ([D1])
 the answer names; the date is resolved on the report's own date by the keyword reader's rules. A refusal, an answer cut
 short, one not in the fixed form or an API error leaves that note's keyword reading in place; the first of each kind is

@@ -32,6 +32,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
@@ -41,7 +42,10 @@ from . import runlog
 DEFAULT_MODEL = "claude-haiku-5-5"
 DEFAULT_PER_RUN = 400
 STEP = "ar_note_reader"
-WORKERS = 8                 # notes read at once: a first report's few hundred notes take about a minute
+WORKERS = 8                 # notes read at once (a round): a first report's few hundred notes take about a minute
+# how long the reading of one A/R report may go on before the rest wait for the next A/R report: a slow or failing API
+# must never stall a run (a serverless run has 300 seconds in all)
+SECONDS = {"server": 900, "serverless": 90}
 MAX_TOKENS = 1024
 TIMEOUT_S = 60              # one note's answer; the SDK tries a failed read twice more by itself
 MAX_NOTE_CHARS = 8000       # a longer note is sent as its first and last parts (EMA appends to a line's note)
@@ -136,6 +140,14 @@ def client_for_host(client: Any = None) -> Any:
         return None
     import anthropic
     return anthropic.Anthropic()
+
+
+_clock = time.monotonic
+
+
+def _seconds() -> int:
+    from .runtime import serverless
+    return SECONDS["serverless" if serverless() else "server"]
 
 
 # the run's own count (a serverless host keeps the module between runs: the run id tells one run from the next)
@@ -320,37 +332,49 @@ def _keep(conn: sqlite3.Connection, h: int, r: dict) -> None:
 
 def read_new(conn: sqlite3.Connection, texts: dict[int, tuple[str, list[str]]], *, client: Any) -> dict:
     """Read the notes not read before ({note hash: (text, the row's identifiers)}, at most the run's room, as the A/R
-    reader kept them) and keep each reading by its hash. Returns {'sent', 'read', 'failed': {why: n}}. A note not read
-    keeps the keywords' reading; the first failure of each kind is logged with its stack, never its message."""
-    out: dict = {"sent": 0, "read": 0, "failed": {}}
+    reader kept them) and keep each reading by its hash, eight at a time (a round). Returns {'sent', 'read', 'failed':
+    {why: n}, 'stopped'}. A note not read keeps the keywords' reading; the first failure of each kind is logged with its
+    stack, never its message. The reading stops, the rest left for the next A/R report ('stopped'), when its time is up
+    (SECONDS) or when the API failed every note of a round (it is down, or refuses the key): never one wait per note."""
+    out: dict = {"sent": 0, "read": 0, "failed": {}, "stopped": 0}
     todo = list(texts.items())
     if not todo or client is None:
         return out
-    _spend(len(todo))
-    out["sent"] = len(todo)
+    until = _clock() + _seconds()
     with ThreadPoolExecutor(max_workers=min(WORKERS, len(todo))) as pool:
-        futures = [(h, pool.submit(read_note, text, idents, client=client)) for h, (text, idents) in todo]
-        for h, fut in futures:
-            try:
-                r = fut.result()
-            except Unread as exc:
-                why = exc.why
-                if why not in out["failed"]:
-                    runlog.caught(RuntimeError(f"An A/R billing note was not read by the AI ({why})")
-                                  .with_traceback(exc.__traceback__), STEP, level="warning")
-                out["failed"][why] = out["failed"].get(why, 0) + 1
-                continue
-            except Exception as exc:        # noqa: BLE001  (the API failed for this note: the keywords' reading stands)
-                if "api_error" not in out["failed"]:
-                    # the type and the stack, never the message (an API error can quote what was sent)
-                    runlog.caught(RuntimeError(f"An A/R billing note could not be read by the AI ({type(exc).__name__})")
-                                  .with_traceback(exc.__traceback__), STEP, level="warning")
-                out["failed"]["api_error"] = out["failed"].get("api_error", 0) + 1
-                continue
-            _keep(conn, h, r)
-            out["read"] += 1
-    runlog.event(STEP, "notes_read", level="warning" if out["failed"] else "info",
-                 counts={"sent": out["sent"], "read": out["read"], **{f"failed_{k}": v for k, v in out["failed"].items()}})
+        at = 0
+        while at < len(todo) and _clock() < until:
+            wave = todo[at:at + WORKERS]
+            at += len(wave)
+            _spend(len(wave))
+            out["sent"] += len(wave)
+            failed_before = out["failed"].get("api_error", 0)
+            read_before = out["read"]
+            for h, fut in [(h, pool.submit(read_note, text, idents, client=client)) for h, (text, idents) in wave]:
+                try:
+                    r = fut.result()
+                except Unread as exc:
+                    why = exc.why
+                    if why not in out["failed"]:
+                        runlog.caught(RuntimeError(f"An A/R billing note was not read by the AI ({why})")
+                                      .with_traceback(exc.__traceback__), STEP, level="warning")
+                    out["failed"][why] = out["failed"].get(why, 0) + 1
+                    continue
+                except Exception as exc:        # noqa: BLE001  (the API failed for this note: the keywords' reading stands)
+                    if "api_error" not in out["failed"]:
+                        # the type and the stack, never the message (an API error can quote what was sent)
+                        runlog.caught(RuntimeError(f"An A/R billing note could not be read by the AI ({type(exc).__name__})")
+                                      .with_traceback(exc.__traceback__), STEP, level="warning")
+                    out["failed"]["api_error"] = out["failed"].get("api_error", 0) + 1
+                    continue
+                _keep(conn, h, r)
+                out["read"] += 1
+            if out["read"] == read_before and out["failed"].get("api_error", 0) - failed_before == len(wave):
+                break
+    out["stopped"] = len(todo) - out["sent"]
+    runlog.event(STEP, "notes_read", level="warning" if out["failed"] or out["stopped"] else "info",
+                 counts={"sent": out["sent"], "read": out["read"], "stopped": out["stopped"],
+                         **{f"failed_{k}": v for k, v in out["failed"].items()}})
     return out
 
 
@@ -387,8 +411,8 @@ def read_and_fill(conn: sqlite3.Connection, acct: Any, as_of: str | None) -> dic
         failed["api_error"] = failed.get("api_error", 0) + int(getattr(acct, "notes_unread", 0) or 0)
     left = 0 if (no_key or client is None) else max(int(getattr(acct, "notes_unread", 0) or 0) - len(texts), 0)
     return {"at": _now(), "as_of": as_of, "notes": int(n or 0), "ai": int(ai or 0), "keywords": int((n or 0) - (ai or 0)),
-            "no_key": no_key, "failed": failed, "left": left, "sent": got["sent"], "read": got["read"], "per_run": per_run(),
-            "model": model()}
+            "no_key": no_key, "failed": failed, "left": left, "stopped": got["stopped"], "sent": got["sent"], "read": got["read"],
+            "per_run": per_run(), "model": model()}
 
 
 def prepare_account(conn: sqlite3.Connection, acct: Any) -> None:
