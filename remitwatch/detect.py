@@ -311,6 +311,49 @@ EXTRA_FINDING_COLS = {
 WORK_DAYS_KEEP = 400            # the newest days kept on one item (a year of daily work and more)
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
 AUTO_NOTE_PREFIX = "Paid on a later remittance"
+# a later answer that pays a denied service and denies part of it again, for a reason of one of these classes
+# (ema_ledger.reason_class), paid only part of it: the denial closes as paid for the part that came, and the rest is an item
+# of its own (rest_denied, Detector._emit_rests). Contractual reductions, the patient's share, another payer's share, a
+# level or bundling cut (the paying line's own items) and a duplicate (paid elsewhere) are never a rest to work
+REST_GROUPS = ("CO", "OA", "PI")
+REST_SIGNALS = {"information": ("DENIED_MISSING_INFO", "medium", "correct_and_resubmit", "missing information"),
+                "coding": ("DENIED_CODING", "high", "correct_and_resubmit", "coding"),
+                "auth": ("DENIED_AUTH", "high", "appeal", "authorization"),
+                "medical_necessity": ("DENIED_MEDICAL_NECESSITY", "high", "appeal", "medical necessity / documentation"),
+                "frequency": ("DENIED_FREQUENCY", "medium", "appeal", "frequency/units"),
+                "timely": ("DENIED_TIMELY_FILING", "high", "review", "timely filing"),
+                "provider": ("DENIED_PROVIDER", "high", "review", "provider enrollment/credentialing"),
+                "noncovered": ("DENIED_NONCOVERED", "low", "review", "not covered")}
+REST_CLASSES = tuple(REST_SIGNALS)
+REST_MIN_CENTS = 100            # a rest under a dollar is no work
+
+
+def rest_denied(answers: list, expected: int | None) -> dict | None:
+    """What the first of the later answers that paid a denied service denied of it again (the owner, 2 Dec 2026: worked,
+    then partly paid, comes back for the rest). answers: [(date, cents paid and still standing, [(group, reason, cents)],
+    the paying line's key)]. The first such answer, never the newest: the rest keeps its line (its item, its id, a
+    person's work on it) from run to run, and a later answer that pays it closes that item with its proof (Detector.
+    _emit_rests) instead of the item leaving the lists unexplained. {'date', 'line', 'paid' (every answer's up to that
+    day), 'denied' (the payer's own amount that day), 'cents' (what is left to collect: the denied amount, never more
+    than the service is expected to bring less what was paid), 'reasons', 'top' and 'cls' (the reason with the most money,
+    and its class)}, or None when no answer denied anything a person can work, or what is left is under REST_MIN_CENTS."""
+    from .ema_ledger import reason_class
+    paid = 0
+    for d in sorted({str(a[0] or "") for a in answers}):
+        on = [a for a in answers if str(a[0] or "") == d]
+        paid += sum(int(a[1] or 0) for a in on)
+        rows = [(g, r, int(c), reason_class(g, r), a[3]) for a in on for g, r, c in (a[2] or ())
+                if (c or 0) > 0 and g in REST_GROUPS and reason_class(g, r) in REST_CLASSES]
+        if not rows:
+            continue
+        denied = sum(x[2] for x in rows)
+        left = min(denied, max(int(expected) - paid, 0)) if expected else denied
+        if left < REST_MIN_CENTS:
+            continue
+        top = max(rows, key=lambda x: (x[2], x[1]))
+        return {"date": d, "line": top[4], "paid": paid, "denied": denied, "cents": left,
+                "reasons": sorted({f"{g}-{r}" for g, r, _c, _k, _l in rows}), "top": top[1], "cls": top[3]}
+    return None
 # items from EMA's reports alone, or carrying their own facts: the line outcome (ema_checks.line_outcomes) is worked out
 # for the denials only EMA saw, never for these (an EMA payment on their own line is what they are about)
 EMA_NATIVE_SIGNALS = ("NOT_SENT", "REMIT_NOT_POSTED", "EMA_DENIAL_AS_CONTRACTUAL", "SECONDARY_NOT_BILLED",
@@ -1349,6 +1392,7 @@ class Detector:
                WHERE t.superseded = 0 AND TRIM(cl.claim_frequency_code) = '8'""")}
         self.standing = self._build_ledger()
         self.partly_paid: dict[str, tuple] = {}         # line_key -> (first later payment, units paid, units billed)
+        self.rest_denied: dict[str, dict] = {}          # line_key -> what a later part payment left denied (rest_denied)
         self.used_payments: set[tuple] = set()          # payments already counted as recovered on a finding (EMA's, by date)
         # an 835 payment counted as recovered, by its paying line: [units of it used, cents credited from it]. Each unit pays
         # one finding (trace finding T-C5: keyed by date, trace, claim and code, a second line paid on the same claim
@@ -3116,7 +3160,8 @@ class Detector:
             cache[claim_key] = ((r[0] or "").strip() or None) if r else None
         return cache[claim_key]
 
-    def later_payment(self, l: dict, code: str | None = None, expected: int | None = None, min_paid: int | None = None) -> tuple | None:
+    def later_payment(self, l: dict, code: str | None = None, expected: int | None = None, min_paid: int | None = None,
+                      rest_of: bool = False) -> tuple | None:
         """The later remit that paid this bill, code and date of service (a reworked or appealed line), as one event: its
         date, trace and claim are the earliest payment's; amount and units are those of every payment counted.
         A primary payment counts; a secondary payment counts only when it covers at least half the expected amount.
@@ -3137,13 +3182,22 @@ class Detector:
         if not events:
             return None
         first = min(events)
-        if not (l.get("paid_cents") or 0):
+        if not (l.get("paid_cents") or 0) or rest_of:
             # the bill's payments still standing for this code, date and part must cover every unit its claim billed of them
             need, got = self.units_billed(l["claim_key"], code, l.get("service_date"), part), self.units_paid(standing, part)
             if got < need:
                 if got > 0:
                     self.partly_paid[l["line_key"]] = (first, got, need)
                 return None
+            # a later answer of the payer that denied it, paying it and denying part of it again for a reason a person can
+            # work, paid only part of it: the denial closes for the part that came (its recovery counts), and the rest
+            # becomes an item of its own on that answer (_emit_rests), never dropped with the closure. Only that payer's
+            # answers: another payer's answer (a second plan paying the patient's share and calling the rest not covered
+            # because the first plan paid it) is that payer's own word on its own share, not a denial again
+            me = l.get("payer_id") or l.get("payer_name")
+            rest = rest_denied([(e[0], e[2], self.adj.get(e[8], ()), e[8]) for e in events if e[6] == me], expected)
+            if rest:
+                self.rest_denied[l["line_key"]] = rest
         out = LaterPayment(first if len(events) == 1 else first[:2] + (sum(e[2] for e in events),) + first[3:5] + (self.units_paid(events, part),) + first[6:])
         bill = bill_of(l.get("patient_control_number"))
         out.wants = [((bill, code, l.get("service_date")), self.billed_units_of(l),
@@ -5156,6 +5210,45 @@ class Detector:
         self._settle_mppr_candidates()
         self._settle_co45_candidates()
         self._settle_unpaid_lines()
+        self._emit_rests()
+
+    def _emit_rests(self) -> None:
+        """The rest of a part payment as an item of its own (the owner, 2 Dec 2026: worked, then partly paid, comes back for
+        the rest; worked once is never done). A denial whose later answer paid part of it and denied the rest again
+        (rest_denied) closed as paid for the part that came; the rest is listed on that answer's line, with its own dollars,
+        the payer's new answer as its evidence and the reason's next step, and its own deadline from that answer. A line
+        that already has an item of its own keeps it (the money is listed once). A later answer that pays the rest closes
+        it, and one that pays part of the rest and denies the rest of that again lists that in turn."""
+        if not self.rest_denied:
+            return
+        by_key = {x["line_key"]: x for x in self.lines}
+        listed = {f.get("line_key") for f in self.findings.values() if f.get("line_key")}
+        of = {f.get("line_key"): f["finding_id"] for f in self.findings.values() if f.get("line_key") and f.get("finding_id")}
+        todo = sorted(self.rest_denied.items())
+        while todo:
+            lk, rest = todo.pop(0)
+            l2 = by_key.get(rest.get("line") or "")
+            if l2 is None or l2["line_key"] in listed:
+                continue
+            listed.add(l2["line_key"])
+            sig, sev, act, words = REST_SIGNALS.get(rest.get("cls") or "", ("DENIED_OTHER", "low", "review", "denied"))
+            code = l2.get("procedure_code")
+            rarcs = self.rem.get(l2["line_key"], [])
+            seen = set(self.rest_denied)
+            closed = self.later_payment(l2, code, expected=rest["cents"], rest_of=True)
+            todo += sorted((k, v) for k, v in self.rest_denied.items() if k not in seen)
+            self._emit(sig, "denial", sev, act, f"{code} paid in part, the rest denied: {words} ({rest.get('top')})", l2,
+                       rest["cents"], rest["cents"], rest.get("top"), ",".join(rarcs) if rarcs else None,
+                       {"basis": "the rest the payer denied again when it paid part of the service", "rest_denied": rest,
+                        "rest_of": of.get(lk)}, resolved_by=closed)
+            # the item just listed is what a rest of this rest names as the item it came from
+            of[l2["line_key"]] = next((fid for fid, f in self.findings.items() if f.get("line_key") == l2["line_key"]), None)
+            # the closed item says where its rest went, so a person reading why it closed finds the money still owed
+            orig = self.findings.get(of.get(lk) or "")
+            if orig is not None and orig.get("auto_status") == "resolved" and orig.get("auto_notes"):
+                orig["auto_notes"] = (orig["auto_notes"].rstrip(". ") + f"; the {_usd(rest['cents'])} it denied again is an item of its "
+                                      f"own (paid in part, the rest denied)")
+            self.ema_counts["rest_listed"] += 1
 
     def _answer_copies(self) -> set[str]:
         """The lines of an answer the payer delivered again the same day (trace finding T-I3): two remittances (two checks,

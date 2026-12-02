@@ -1053,6 +1053,11 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
     arch = archive or load_archive(conn, items, standing=standing)
     out = []
     for f, a in _line_items(items, arch):
+        if (f.get("paid_cents") or 0) > 0 and _ev(f).get("rest_denied"):
+            # the rest of a part payment (detect.rest_denied): the payer's earlier payments of the service are the part its
+            # dollars already leave out (what it denied, never more than the service brings less what was paid), not a
+            # second payment of it
+            continue
         ans = arch.answers_of(a)
         gm = _groups(a)
         same = [x for x in ans if x.line_key != a.line_key and _same_payer(x, a) and x.status != REVERSAL_STATUS]

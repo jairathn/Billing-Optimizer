@@ -96,6 +96,9 @@ SOURCE_OF = {k: s for s, _label, kinds in SOURCES for k in kinds}
 # and the trace still shows them on the item
 HANDLED_KINDS: frozenset = frozenset({"ema_contractual", "next_payer_billed"})
 
+# the kinds that bring money in: a settlement needs one of them since the listing (_settled)
+MONEY_KINDS = ("payer_paid", "ema_payment", "patient_payment")
+
 PATIENT_GROUPS = ("PR",)                            # EMA's group of a reason that moves money to the patient
 NEXT_PAYER_SIGNALS = ("SECONDARY_NOT_BILLED",)      # items whose work is billing the next payer
 SIGNALS_SKIPPED = ("CREDIT_BALANCE", "EMA_DENIAL_AS_CONTRACTUAL", "MIPS_ADJUSTMENT", "SEQUESTRATION")
@@ -105,9 +108,14 @@ OPEN = ("open", "in_progress", "appealed")
 
 
 def _d(iso: Any) -> date | None:
+    s = _day10(iso)
+    if not s:
+        return None                     # no day at all (None, a blank): nothing went wrong
     try:
-        return date.fromisoformat(str(iso)[:10])
-    except (TypeError, ValueError):
+        return date.fromisoformat(s)
+    except ValueError as exc:           # a day of the right shape that is no date (Feb 30): read as none, and logged
+        from .runlog import caught
+        caught(exc, "hindsight.day")
         return None
 
 
@@ -239,9 +247,11 @@ def _touches(fx: dict) -> list[dict]:
             continue
         if keys and s.get("services") and not (set(s["services"]) & keys):
             continue
-        grp = S._837_payer(s)[0]
+        grp, company = S._837_payer(s)
         if (f.get("signal") or "") in NEXT_PAYER_SIGNALS:
-            kind = "next_payer_billed"
+            # the work is the next payer's bill: the claim sent back to the first payer is not that work (the named rules count
+            # only work that reached the second payer, states._decide), so it is the claim sent again, which never holds the item
+            kind = "claim_resent" if _to_first_payer(fx, s, grp, company) else "next_payer_billed"
         else:
             kind = "claim_resent" if grp == (f.get("payer_group") or "") else "claim_sent_other"
         add(kind, s["date"], "837", payer=grp or s.get("payer") or "", group=grp or None)
@@ -260,11 +270,8 @@ def _touches(fx: dict) -> list[dict]:
         d = _day10(z.get("last"))
         if not d or d <= post:
             continue
-        cents = int(z.get("contr") or 0) + int(z.get("nonc") or 0)
+        kind, cents = _reason_kind(z)
         grp = str(z.get("grp") or "").upper()
-        # an adjustment netting below zero put money back on the balance: the opposite of settling it
-        kind = ("ema_adjustment_back" if cents < 0 else "ema_to_patient" if grp in PATIENT_GROUPS else
-                "ema_contractual" if (z.get("cls") == "routine" and int(z.get("contr") or 0)) else "ema_writeoff")
         add(kind, d, "ema", cents=cents, code=f"{grp}-{z.get('code')}" if grp else str(z.get("code") or ""))
         seen_days.add(d)
     for ln in fx["ema"]["lines"]:
@@ -316,6 +323,37 @@ def _touches(fx: dict) -> list[dict]:
             seen.add(k)
             uniq.append(t)
     return uniq
+
+
+def _reason_kind(z: dict) -> tuple[str, int]:
+    """(the trace's kind of one EMA reason row, its cents): money put back on the balance, moved to the patient, a routine
+    contractual adjustment, else a write-off."""
+    cents = int(z.get("contr") or 0) + int(z.get("nonc") or 0)
+    grp = str(z.get("grp") or "").upper()
+    # an adjustment netting below zero put money back on the balance: the opposite of settling it
+    kind = ("ema_adjustment_back" if cents < 0 else "ema_to_patient" if grp in PATIENT_GROUPS else
+            "ema_contractual" if (z.get("cls") == "routine" and int(z.get("contr") or 0)) else "ema_writeoff")
+    return kind, cents
+
+
+def _to_first_payer(fx: dict, s: dict, grp: str, company: str) -> bool:
+    """Whether an 837 of an item about billing the next payer went back to the first payer (the payer whose answer the item
+    rests on): its group or company, or the payer id of the claim that payer answered. A send to the second payer the
+    evidence names is never the first payer's, even when one company carries both."""
+    from . import states as S
+    from .detect import payer_company
+    f = fx["item"]
+    second = S._ev(f).get("second_payer")
+    if second and grp and S._same_payer(grp, second):
+        return False
+    first = f.get("payer_group") or ""
+    if grp and S._same_payer(grp, first):
+        return True
+    if company and company == payer_company(first):
+        return True
+    answered = {x.get("payer_id") for x in fx.get("s837") or [] if x.get("payer_id") and x.get("date")
+                and x["date"] <= (f.get("payment_date") or "") and x.get("claim_id") == f.get("patient_control_number")}
+    return bool(s.get("payer_id")) and s.get("payer_id") in answered
 
 
 def describe(t: dict) -> str:
@@ -380,6 +418,17 @@ def _settled(fx: dict, newest: str, ts: list[dict]) -> dict | None:
     lines = fx["ema"]["lines"]
     if not lines or any(t["kind"] == "ema_writeoff" for t in ts):
         return None
+    # a settlement is money that came in since the listing: the listing's own payment is part of what the item rests on, and a
+    # $0 reached by adjustments alone (a denied rest adjusted off with a routine contractual code) is money still recoverable
+    if not any(t["kind"] in MONEY_KINDS and int(t.get("cents") or 0) > 0 for t in ts):
+        return None
+    # a write-off posted on the listing's own posting day is left out of the activities (it is the listing's evidence), but it
+    # is money written off all the same: a person's decision, never a settlement
+    base = anchor(fx)
+    for z in fx["ema"]["reasons"]:
+        kind, cents = _reason_kind(z)
+        if kind == "ema_writeoff" and cents > 0 and (_day10(z.get("last")) or _day10(z.get("first"))) >= base:
+            return None
     rows = []
     for ln in lines:
         parts = {k: int(ln.get(k) or 0) for k in ("charges", "ins_paid", "contractual", "noncontractual", "pat_paid_joined",
@@ -448,13 +497,31 @@ def _answer_words(a: dict) -> str:
     return f"{who} answered again on {day(a['date'])}" + (f" ({', '.join(codes[:3])})" if codes else " with $0.00")
 
 
+def held_of(fx: dict) -> list[dict]:
+    """The activities that can hold the item: the handled-evidence kinds since its listing evidence, less those dated on or
+    before the day a person last set the item back to To do. A person's To do is theirs (states._skin_policy; _work_seen drops
+    RemitWatch's own marks the same way): what they had on file when they chose it never holds the item again, and only an
+    activity dated after it can."""
+    held = [t for t in touches(fx) if t["kind"] in HANDLED_KINDS]
+    todo = _todo_day(fx)
+    return [t for t in held if t["date"] > todo] if todo else held
+
+
+def _todo_day(fx: dict) -> str:
+    """The practice day a person last set the item to To do (a manual status line to 'open'), else ''."""
+    from . import states as S
+    rw = fx.get("rw")
+    events = rw.get("events") if isinstance(rw, dict) else None
+    return max((S._pday(e.get("at")) for e in events or [] if e.get("kind") == "manual" and e.get("to") == "open"), default="")
+
+
 def decide(fx: dict, res: dict, today: str, put) -> dict | None:
     """The last fallback of states._decide, after every named rule: an item with activity of a handled-evidence kind since
     its listing evidence is not untouched Work now. Settled with proof: done. A payer's answer on or after that activity:
     Work now at once with the answer and the next step. Else it waits WAIT_DAYS from the newest such activity, then is
     Work now again. None when there is no such activity (the item stays as the named rules left it)."""
     ts = touches(fx)
-    held = [t for t in ts if t["kind"] in HANDLED_KINDS]
+    held = held_of(fx)
     if not held:
         return None
     base = anchor(fx)
@@ -479,12 +546,43 @@ def decide(fx: dict, res: dict, today: str, put) -> dict | None:
                             "text": _answer_words(a)}])
     lead = f"Something happened on this claim since {day(base)}: {_what(held)}. Check it before working it."
     follow = _follow_day(fx["item"], newest, today)
-    if follow >= today:
+    due = _due_by(res, today)
+    if due and due[0] < follow:
+        # a wait never costs a window: like the named waits (states._follow), the item is back on Work now FOLLOW_UP_MARGIN
+        # days before its next deadline, or at once when that is closer than the margin (an item held past every window
+        # would go from Waiting straight to Expired: states._decide expires it before this hook runs)
+        follow, dl = due
+        if follow > today:
+            res["appeal_block"] = "waiting"
+            return put("waiting", RULE, (lead + f" It comes back on {day(follow)}, {_margin_words()} before its deadline of "
+                                                f"{day(dl)}, unless something settles it.")[:300], rows, follow=follow)
+        return put("work_now", RULE_BACK, (f"Its deadline of {day(dl)} is too near to wait for an answer. " + lead
+                                           + " Then work what is still open.")[:300], rows, follow=follow)
+    if follow > today:
         res["appeal_block"] = "waiting"
         return put("waiting", RULE, (lead + f" It comes back on {day(follow)} unless something settles it.")[:300], rows,
                    follow=follow)
     return put("work_now", RULE_BACK, (f"Nothing settled it by {day(follow)}. " + lead + " Then work what is still open.")[:300],
                rows, follow=follow)
+
+
+def _margin_words() -> str:
+    from . import states as S
+    return "two weeks" if S.FOLLOW_UP_MARGIN == 14 else f"{S.FOLLOW_UP_MARGIN} days"
+
+
+def _due_by(res: dict, today: str) -> tuple[str, str] | None:
+    """(the day a held item must be back on Work now, the deadline it is for): FOLLOW_UP_MARGIN days before the item's next
+    deadline still ahead (its own, or its last window once its own has passed), the cap states._follow puts on the named
+    waits. None when the item has no deadline ahead (no dates at all; past every window it is expired before the hook)."""
+    from . import states as S
+    own = _day10(res.get("deadline"))
+    last = _day10((res.get("last_window") or {}).get("date"))
+    ahead = [d for d in (own, last) if d and d >= today]
+    if not ahead:
+        return None
+    dl = min(ahead)
+    return (_add(dl, -S.FOLLOW_UP_MARGIN) or dl), dl
 
 
 def _follow_day(f: dict, newest: str, today: str) -> str:
@@ -590,6 +688,30 @@ def _rows_of(conn: sqlite3.Connection, fids: list[str]) -> dict[str, dict]:
     return out
 
 
+def _moved_by(row: dict, fx: dict | None, ts: list[dict]) -> dict | None:
+    """The activity that took an item off the billers' list, as far as the trace can tell: for the trace's own wait, the
+    newest handled activity that holds it (held_of); for any other rule (its settled closure included), the newest
+    activity of any kind on file, since anything dated after the listing can be what moved it. None when there is none."""
+    pool = held_of(fx) if (row.get("state_rule") == RULE and fx is not None) else ts
+    return max(pool, key=lambda t: (t["date"], t["kind"])) if pool else None
+
+
+def _acted_since(conn: sqlite3.Connection, listed: dict[str, str]) -> set[str]:
+    """The items a person acted on (any line of its history not the run's own) on or after the day each was listed."""
+    from . import states as S
+    out: set[str] = set()
+    if not listed or not _table(conn, "finding_events"):
+        return out
+    fids = sorted(listed)
+    for i in range(0, len(fids), 500):
+        part = fids[i:i + 500]
+        for fid, at in conn.execute(f"""SELECT finding_id, MAX(at) FROM finding_events WHERE finding_id IN ({','.join('?' * len(part))})
+                                        AND COALESCE(actor, '') != 'system' GROUP BY finding_id""", part):
+            if at and S._pday(at) >= listed[fid]:
+                out.add(fid)
+    return out
+
+
 def _meta(conn: sqlite3.Connection, key: str) -> Any:
     if not _table(conn, "meta"):
         return None
@@ -599,8 +721,9 @@ def _meta(conn: sqlite3.Connection, key: str) -> Any:
 
 def record(conn: sqlite3.Connection, *, today: str, run_id: str | None = None, now: str | None = None) -> dict:
     """The run's miss record (selfcheck.after_detection, a run that was not held). An item that was on the billers' list
-    after the run before and is off it now, other than by its deadline or a person's status, whose trace shows evidence
-    dated on or before the day it was listed: listed on what the rules could have known (how 'rules'). An item a person
+    after the run before and is off it now, other than by its deadline or a person's status or work since its listing,
+    because of evidence dated on or before the day it was listed (_moved_by: what took it off the list, never merely
+    something else on file): listed on what the rules could have known (how 'rules'). An item a person
     closed since the last record with a note that says already paid or worked (or a one-click report): how 'person' or
     'one_click', with the newest evidence on file before its listing, or none_on_file. One row per item and way; the
     billers' list is kept for the next run. Counts for the run's manifest."""
@@ -609,7 +732,9 @@ def record(conn: sqlite3.Connection, *, today: str, run_id: str | None = None, n
     conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
     try:
         after_id = int(_meta(conn, LAST_META) or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        from .runlog import caught
+        caught(exc, "hindsight.last_event")
         after_id = 0                    # a value this build did not write: read every closure again (the rows are kept once)
     last_id = conn.execute("SELECT MAX(id) FROM finding_events").fetchone()[0] if _table(conn, "finding_events") else None
     prev = {r[0]: {"listed_on": r[1]} for r in conn.execute("SELECT finding_id, listed_on FROM hindsight_listed")}
@@ -625,6 +750,8 @@ def record(conn: sqlite3.Connection, *, today: str, run_id: str | None = None, n
         rows = _rows_of(conn, part)
         present = [dict(rows[f]) for f in part if f in rows]
         facts = S.facts_of(conn, present, today=today) if present else {}
+        acted = _acted_since(conn, {f: _day10((prev.get(f) or {}).get("listed_on")) or _day10((rows.get(f) or {}).get("first_seen"))
+                                    or today for f in part if f in left and f not in people})
         for fid in part:
             row = rows.get(fid)
             if row is None:
@@ -634,12 +761,18 @@ def record(conn: sqlite3.Connection, *, today: str, run_id: str | None = None, n
             before = [t for t in ts if t["date"] <= listed_on]
             how, said, on_day = people.get(fid) or (None, None, today)
             if how is None:
-                # left by the rules: a miss when the evidence was on file before the listing; an item past its last
-                # window, or closed by a person's own status, did not leave on evidence
-                if not before or row.get("work_state") == "expired" or (row.get("status") or "open") not in OPEN:
+                # left by the rules: a miss only when what moved it off the list is evidence dated on or before the day it was
+                # listed (a late feed, or a source the rules did not read). An item past its last window, closed by a
+                # person's status, or acted on by a person since its listing (a Sent, a Start, a note) did not leave on
+                # that evidence; nor did one whose evidence is dated after its listing (the rules could not have known it)
+                if row.get("work_state") == "expired" or (row.get("status") or "open") not in OPEN or fid in acted:
+                    continue
+                k = _moved_by(row, facts.get(fid), ts)
+                if k is None or k["date"] > listed_on:
                     continue
                 how = "rules"
-            k = max(before, key=lambda t: (t["date"], t["kind"])) if before else None
+            else:
+                k = max(before, key=lambda t: (t["date"], t["kind"])) if before else None
             out.append((fid, how, on_day or today, listed_on, row.get("signal") or "", row.get("payer_group") or "",
                         row.get("procedure_code") or "", _reason(row.get("carc")), said, int(row.get("shortfall_cents") or 0),
                         k["kind"] if k else "none_on_file", k["date"] if k else None,
