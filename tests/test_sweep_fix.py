@@ -257,8 +257,9 @@ def restate(s, today: str) -> dict:
     from remitwatch.detect import Detector
     rows = [dict(r) for r in s.conn.execute("SELECT * FROM findings WHERE COALESCE(stale,0)=0")]
     Detector(s, run_id="sweep", today=today)._set_states(rows)
-    s.conn.executemany(f"UPDATE findings SET {', '.join(c + '=?' for c in STATE_COLS)} WHERE finding_id=?",
-                       [tuple(r.get(c) for c in STATE_COLS) + (r["finding_id"],) for r in rows])
+    cols = STATE_COLS + ("shortfall_cents",)
+    s.conn.executemany(f"UPDATE findings SET {', '.join(c + '=?' for c in cols)} WHERE finding_id=?",
+                       [tuple(r.get(c) for c in cols) + (r["finding_id"],) for r in rows])
     s.conn.commit()
     return {r["finding_id"]: r for r in rows}
 
@@ -630,3 +631,100 @@ def test_a_change_to_the_states_own_rule_files_reanalyses_the_archive_on_both_ho
     after a deploy until new data arrives (the sweep's rules live in settled.py)."""
     from remitwatch import detect
     assert {"settled.py", "stakes.py", "states.py"} <= set(detect.RULE_FILES)
+
+
+# ================================================================================================================= P5
+def p5_world(s, *, code_new: str = "99213", base: dt.date = SVC, second_unpaid: bool = False, send_day: int = 77) -> str:
+    """Anthem: the claim of day 6 billed 99203 ($182.95); its 835 of day 15 paid $54.22. The practice's corrected claim
+    (837 frequency 7, day `send_day`) billed `code_new` only. The 835 of day 113 reversed the 99203 payment, denied 99203
+    CO-97 on the claim the item is about (a whole-claim denial), and paid the new code $26.00 on the corrected claim. With
+    second_unpaid, the denied claim also billed 17000, which no later claim replaced. Returns the denied claim's key."""
+    svc = base.isoformat()
+    codes = ["99203"] + (["17000"] if second_unpaid else [])
+    for c in codes:
+        send(s, day=d(6, base), payer=BLUE, payer_id="BCBS1", code=c, svc=svc)
+    send(s, day=d(send_day, base), payer=BLUE, payer_id="BCBS1", sub=2, freq="7", code=code_new, svc=svc)
+    first_lines = [ln("99203", 182.95, 54.22, [("CO", "45", 128.73)], lcn="1", svc=svc)]
+    remit(s, trace=F.check_no(1), paid_on=d(15, base), payer=BLUE, claims=[
+        {"pcn": F.claim_id(1), "pccn": "PCN-P5", "received": d(8, base), "lines": first_lines}])
+    denied_lines = [ln("99203", 182.95, 0, [("CO", "97", 182.95)], lcn="1", svc=svc)]
+    if second_unpaid:
+        denied_lines.append(ln("17000", 95, 0, [("CO", "97", 95)], lcn="2", svc=svc))
+    tk = remit(s, trace=F.check_no(2), paid_on=d(113, base), payer=BLUE, claims=[
+        {"pcn": F.claim_id(1), "status": "22", "pccn": "PCN-P5", "received": d(8, base),
+         "lines": [ln("99203", -182.95, -54.22, [("CO", "45", -128.73)], lcn="1", svc=svc)]},
+        {"pcn": F.claim_id(1), "status": "4", "pccn": "PCN-P5", "received": d(8, base), "lines": denied_lines},
+        {"pcn": F.claim_id(1, sub=2), "freq": "7", "pccn": "PCN-P5B", "received": d(send_day + 2, base),
+         "lines": [ln(code_new, 120, 26.00, [("CO", "45", 70), ("PR", "2", 24)], lcn="1", svc=svc)]}])
+    unpaid = [["99203", svc]] + ([["17000", svc]] if second_unpaid else [])
+    item(s, signal="CLAIM_DENIED_UNPAID", category="denial", carc="97", rarc=None, procedure_code=None, billed_code=None,
+         modifiers=None, line_key=None, claim_key=f"{tk}-1", transaction_key=tk, service_date=svc, payment_date=d(113, base),
+         charge_cents=18295 + (9500 if second_unpaid else 0), expected_cents=11000 + (6000 if second_unpaid else 0),
+         shortfall_cents=11000 + (6000 if second_unpaid else 0), appeal_deadline=d(113 + 365, base),
+         evidence={"codes": codes, "unpaid": unpaid, "claim_charge_cents": 18295,
+                   "rate_expected": {f"99203 {svc}": 11000, **({f"17000 {svc}": 6000} if second_unpaid else {})}})
+    return tk
+
+
+def test_p5_a_whole_claim_denial_whose_code_a_paid_corrected_claim_replaced_is_done_recoded(store):
+    """45ec62cf: the payer denied the claim (99203, CO-97, its earlier payment reversed) after the practice's corrected
+    claim replaced 99203 with 99213, which the payer paid. A whole-claim denial carries its codes only in its evidence; the
+    recode rule now reads each unpaid service of it: done, recoded, with the 837 and the payment as proof."""
+    p5_world(store)
+    x = st(store, d(120))
+    assert (x["work_state"], x["rule"]) == ("done", "recoded"), (x["rule"], x["state_basis"])
+    assert "99213" in x["state_basis"] and "99203" in x["state_basis"], x["state_basis"]
+    kinds = [(r["source"], r["kind"]) for r in x["evidence"]]
+    assert ("837", "rebill") in kinds and ("835", "proof") in kinds, x["evidence"]
+    assert any("no 99203" in r["text"] for r in x["evidence"] if r["source"] == "837"), x["evidence"]
+    assert any("99213 paid $26.00" in r["text"] for r in x["evidence"] if r["source"] == "835"), x["evidence"]
+
+
+def test_p5_b_only_some_services_recoded_stays_work_now_with_the_recoded_one_named_and_its_money_off(store):
+    """Two unpaid services, 99203 (replaced by 99213, paid) and 17000 (nothing replaced it): the item stays work now for
+    17000, its words name the recoded 99203, and the run sizes it without 99203's $110.00."""
+    p5_world(store, second_unpaid=True)
+    x = st(store, d(120))
+    assert x["work_state"] == "work_now" and x["rule"] != "recoded", (x["rule"], x["state_basis"])
+    assert "99203" in x["state_basis"] and "99213" in x["state_basis"], x["state_basis"]
+    assert (x.get("recoded_part") or {}).get("cents") == 11000, x.get("recoded_part")
+    restate(store, d(120))
+    assert store.conn.execute("SELECT shortfall_cents FROM findings WHERE finding_id='F1'").fetchone()[0] == 6000
+
+
+def test_p5_c_a_reversal_of_the_replacements_payment_or_the_old_code_billed_again_brings_it_back(store):
+    """Worked once is never done: the payer took the 99213 payment back on day 140 (status 22) with no new payment, or the
+    practice billed 99203 again on day 150: either way the item is work again, never recoded."""
+    p5_world(store)
+    remit(store, trace=F.check_no(3), paid_on=d(140), payer=BLUE, claims=[
+        {"pcn": F.claim_id(1, sub=2), "status": "22", "freq": "7", "pccn": "PCN-P5B", "received": d(79),
+         "lines": [ln("99213", -120, -26.00, [("CO", "45", -70), ("PR", "2", -24)], lcn="1")]}])
+    x = st(store, d(145))
+    assert x["rule"] != "recoded" and x["work_state"] != "done", (x["rule"], x["state_basis"])
+    store.conn.execute("DELETE FROM transactions WHERE trace_number=?", (F.check_no(3),))
+    store.conn.commit()
+    assert st(store, d(145))["rule"] == "recoded"
+    send(store, day=d(150), payer=BLUE, payer_id="BCBS1", sub=3, freq="7", code="99203")
+    y = st(store, d(155))
+    assert y["rule"] != "recoded" and y["work_state"] != "done", (y["rule"], y["state_basis"])
+
+
+def test_p5_d_a_replacement_of_another_family_or_one_sent_the_day_of_the_first_answer_is_no_recode(store):
+    """Controls: 11102 (a biopsy) is never a visit's recode; a corrected claim sent the same day as the payer's first
+    answer of 99203 (day 15, not after it) is not either. Both stay listed."""
+    p5_world(store, code_new="11102")
+    assert st(store, d(120))["rule"] != "recoded"
+    store.conn.execute("DELETE FROM findings")
+    store.conn.execute("DELETE FROM claims_837")
+    store.conn.execute("DELETE FROM lines_837")
+    store.conn.commit()
+    p5_world(store, send_day=15)
+    x = st(store, d(120))
+    assert x["rule"] != "recoded", (x["rule"], x["state_basis"])
+
+
+def test_p5_e_a_leap_day_service(store):
+    """Edge date: the service on Feb 29, 2024, the same story: done, recoded."""
+    p5_world(store, base=dt.date(2024, 2, 29))
+    x = st(store, d(120, dt.date(2024, 2, 29)))
+    assert (x["work_state"], x["rule"]) == ("done", "recoded"), (x["rule"], x["state_basis"])

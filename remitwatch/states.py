@@ -3911,8 +3911,13 @@ def _decide(fx: dict, today: str) -> dict:
     past_all = bool(lastw) and today > (_add(lastw, EXPIRE_GRACE_DAYS) or lastw)
 
     handed: list = []           # a Started the run handed on (below): the sentence its basis ends with, and its row
+    noted: list = []            # what a rule adds to whichever state decides the item (P5's partial recode): words, rows
 
     def put(state: str, rule: str, basis: str, rows: list | None = None, follow: str | None = None) -> dict:
+        if noted:
+            tail = f". {noted[0]}"
+            basis = basis.rstrip(" .")[:max(300 - len(tail), 0)] + tail
+            rows = list(rows or []) + list(noted[1])
         if handed:
             tail = f". {handed[0]}"
             basis = basis.rstrip(" .")[:max(300 - len(tail), 0)] + tail
@@ -4029,6 +4034,13 @@ def _decide(fx: dict, today: str) -> dict:
     if f.get("stale"):
         return put("done", "stale", "No longer listed: the rules that raised it no longer find it on the newest data; its notes are kept")
     # ------------------------------------------------------------------ automatic states
+    if cat in MONEY or sig in EMA_ONLY:
+        # P5 (the sweep): a whole-claim denial some of whose services the practice billed again under another code that the
+        # payer paid: whatever decides the rest, its words name them, and the run sizes it without their money
+        part = G.recoded_note(fx)
+        if part:
+            noted[:] = [part["text"], part["rows"]]
+            res["recoded_part"] = {"cents": part["cents"], "codes": part["codes"]}
     if sig in INFO_ONLY:
         return put("accepted", "info_only", "For information: nothing to recover")
     if sig == "EMA_DENIAL_AS_CONTRACTUAL":

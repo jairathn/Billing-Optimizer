@@ -13666,6 +13666,14 @@ class Detector:
                 # still owes (its rate less the first payment, capped at EMA's open balance), not its whole rate (money-9)
                 r["shortfall_cents"] = int(part["owed"])
                 self.ema_counts["paid_first_partial_sized"] += 1
+            rp = st.get("recoded_part") or {}
+            if st.get("work_state") in ("work_now", "waiting") and int(rp.get("cents") or 0) > 0:
+                # a whole-claim denial some of whose services were billed again under another code and paid (states, P5 of the
+                # sweep): what is left to work is the rest, never the recoded services' money a second time
+                left = max(int(r.get("shortfall_cents") or 0) - int(rp["cents"]), 0)
+                if r.get("shortfall_cents") != left:
+                    r["shortfall_cents"] = left
+                    self.ema_counts["recoded_part_sized"] += 1
             self.ema_counts["state_" + str(st.get("work_state"))] += 1
 
     def _payer_work_size(self, r: dict, st: dict, states) -> None:

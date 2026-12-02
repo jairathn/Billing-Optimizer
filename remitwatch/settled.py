@@ -948,28 +948,26 @@ def _beside(fx: dict, code: str, svc: str) -> set:
     return out - {code}
 
 
-def recoded_on_837(fx: dict, put) -> dict | None:
-    """G: the practice's own later bill of the date (its corrected claim, or a bill to the item's own company under any
-    claim id of the bill, sent after the payer first answered the item's code) left that code off and billed a code of
-    its family that no claim had carried beside it, which that payer paid: the line was billed again under that code.
-    Done, with the 837 and the payment as proof. The new bill may go out before the item's own answer (the payer's
-    reprocessing that took the old code to $0). A bill to another company is that payer's claim (a second payer, a
-    covering plan), and a code billed beside the item's is another service of the visit: never a recode."""
+def _recode_of(fx: dict, code: str, svc: str) -> dict | None:
+    """One service's recode (G): the newest later bill of the date (a corrected claim, or a bill to the item's own company
+    under any claim id of the bill, sent after the payer first answered the code) that left the code off and billed a code
+    of its family no claim had carried beside it, which that payer paid on an 835 dated on or after the send, and that no
+    send after it billed the old code again (the practice wants the old code paid: work again). The payer's reversal of
+    that payment leaves nothing standing: no recode. {'send', 'on_day', 'new', 'paid'} or None."""
     f = fx["item"]
-    code, svc, after = f.get("procedure_code"), str(f.get("service_date") or "")[:10], str(f.get("payment_date") or "")[:10]
-    if not code or not svc or not after or f.get("category") not in ("denial", "bundling"):
-        return None
-    fam = code_family(code)
     mine = f.get("payer_group")
+    fam = code_family(code)
     beside = _beside(fx, code, svc)
-    # the payer's first answer of the item's code: a recode answers it, whenever the payer's own reprocessing came
+    sends = [s for s in fx.get("s837") or [] if s.get("freq") != "8"]
+    # the payer's first answer of the code: a recode answers it, whenever the payer's own reprocessing came
     first = min((str(x["date"])[:10] for x in fx["r835"]["rows"] if x.get("date") and str(x.get("svc") or "")[:10] == svc
-                 and code in (x.get("code"), x.get("ocode"))), default=after)
-    for s in sorted(fx.get("s837") or [], key=lambda s: s["date"], reverse=True):
-        if s["date"] <= first or s.get("freq") == "8":
-            continue
-        grp, _company_of = S._837_payer(s)
-        if s.get("freq") != "7" and not same_company(grp, mine):
+                 and code in (x.get("code"), x.get("ocode"))), default=str(f.get("payment_date") or "")[:10])
+
+    def ours(s: dict) -> bool:
+        return s.get("freq") == "7" or same_company(S._837_payer(s)[0], mine)
+
+    for s in sorted(sends, key=lambda s: s["date"], reverse=True):
+        if s["date"] <= first or not ours(s):
             continue
         on_day = {b for a, b in s["services"] if str(a)[:10] == svc}
         if not on_day or code in on_day:
@@ -977,20 +975,97 @@ def recoded_on_837(fx: dict, put) -> dict | None:
         new = sorted(c for c in on_day if c != code and c not in beside and code_family(c) == fam)
         if not new:
             continue
+        grp = S._837_payer(s)[0]
         paid = [x for x in S.standing_rows(fx["r835"]["rows"] + list(fx["r835"].get("day_rows") or [])) if x.get("line_key") and x.get("code") in new
                 and str(x.get("svc") or "")[:10] == svc and (x.get("paid") or 0) > 0 and (x.get("date") or "") >= s["date"]
                 and (same_company(S.row_group(x)[0], grp) or same_company(S.row_group(x)[0], mine))]
         if not paid:
             continue
-        x = max(paid, key=lambda r: r.get("date") or "")
-        text = (f"The practice billed this date again on {_day(s['date'])} without {code} and with {', '.join(new)}, which "
+        if any(t["date"] > s["date"] and ours(t) and code in {b for a, b in t["services"] if str(a)[:10] == svc} for t in sends):
+            return None         # the old code billed again since the recode: worked as that send's work
+        return {"send": s, "on_day": on_day, "new": new, "paid": max(paid, key=lambda r: r.get("date") or "")}
+    return None
+
+
+def _recode_rows(code: str, g: dict) -> list[dict]:
+    s, x = g["send"], g["paid"]
+    return [{"source": "837", "kind": "rebill", "date": s["date"], "text": f"837 of {_day(s['date'])}: {', '.join(sorted(g['on_day']))} on this date, no {code}"},
+            {"source": "835", "kind": "proof", "date": x.get("date"), "text": f"{x.get('code')} paid {_usd(x.get('paid'))} on {_day(x.get('date'))}"}]
+
+
+def recoded_on_837(fx: dict, put) -> dict | None:
+    """G: the practice's own later bill of the date (its corrected claim, or a bill to the item's own company under any
+    claim id of the bill, sent after the payer first answered the item's code) left that code off and billed a code of
+    its family that no claim had carried beside it, which that payer paid: the line was billed again under that code.
+    Done, with the 837 and the payment as proof. The new bill may go out before the item's own answer (the payer's
+    reprocessing that took the old code to $0). A bill to another company is that payer's claim (a second payer, a
+    covering plan), and a code billed beside the item's is another service of the visit: never a recode. A whole-claim
+    denial carries its services only in its evidence ('unpaid'): each is checked so (P5 of the sweep), and the item is done
+    only when every one was recoded; with only some, it stays to work for the rest, the recoded ones named on it and their
+    money off its size (res 'recoded_part', detect._set_states) through settled.recoded_note."""
+    f = fx["item"]
+    svc, after = str(f.get("service_date") or "")[:10], str(f.get("payment_date") or "")[:10]
+    if not svc or not after or f.get("category") not in ("denial", "bundling"):
+        return None
+    code = f.get("procedure_code")
+    if code:
+        g = _recode_of(fx, code, svc)
+        if not g:
+            return None
+        x = g["paid"]
+        text = (f"The practice billed this date again on {_day(g['send']['date'])} without {code} and with {', '.join(g['new'])}, which "
                 f"{S.row_group(x)[0]} paid {_usd(x.get('paid'))} on {_day(x.get('date'))}: the service was billed again under the "
                 "new code, so nothing is left on this one")
-        return put("done", "recoded", text, [{"source": "837", "kind": "rebill", "date": s["date"],
-                                              "text": f"837 of {_day(s['date'])}: {', '.join(sorted(on_day))} on this date, no {code}"},
-                                             {"source": "835", "kind": "proof", "date": x.get("date"),
-                                              "text": f"{x.get('code')} paid {_usd(x.get('paid'))} on {_day(x.get('date'))}"}])
-    return None
+        return put("done", "recoded", text, _recode_rows(code, g))
+    services = claim_services(f)
+    if not services:
+        return None
+    got = [(c, d, _recode_of(fx, c, d)) for c, d in services]
+    if not all(g for _c, _d, g in got):
+        return None
+    x = got[0][2]["paid"]
+    each = "; ".join(f"{c} as {', '.join(g['new'])} (837 of {_day(g['send']['date'])}, paid {_usd(g['paid'].get('paid'))} on "
+                     f"{_day(g['paid'].get('date'))})" for c, _d, g in got)
+    text = (f"Billed again under other codes, which {S.row_group(x)[0]} paid: {each}; nothing is left on this claim's denial")
+    return put("done", "recoded", text, [r for c, _d, g in got for r in _recode_rows(c, g)])
+
+
+def claim_services(f: dict) -> list[tuple]:
+    """A whole-claim item's unpaid services, (code, date) in its evidence's order ('unpaid'; the item's date of service
+    where a service has none); [] for an item about one line."""
+    if f.get("procedure_code") or f.get("line_key"):
+        return []
+    svc = str(f.get("service_date") or "")[:10]
+    out = []
+    for p in S._list(S._ev(f).get("unpaid")):
+        if isinstance(p, (list, tuple)) and len(p) == 2 and p[0] and str(p[0]) != "*":
+            k = (str(p[0]), str(p[1] or svc)[:10])
+            if k[1] and k not in out:
+                out.append(k)
+    return out
+
+
+def recoded_note(fx: dict) -> dict | None:
+    """P5: a whole-claim denial some of whose unpaid services (not all) were billed again under another code that the
+    payer paid: the words that name them, their proof rows, and the money they took off the item (the claim's own rate
+    for each, its evidence's 'rate_expected'; 0 where none is kept). None when no service, or every one, was so recoded
+    (recoded_on_837 decides that)."""
+    f = fx["item"]
+    if f.get("category") not in ("denial", "bundling") or not f.get("payment_date"):
+        return None
+    services = claim_services(f)
+    if len(services) < 2:
+        return None
+    got = [(c, d, _recode_of(fx, c, d)) for c, d in services]
+    done = [(c, d, g) for c, d, g in got if g]
+    if not done or len(done) == len(got):
+        return None
+    rates = S._ev(f).get("rate_expected") or {}
+    cents = sum(int(rates.get(f"{c} {d}") or 0) for c, d, _g in done if isinstance(rates, dict))
+    text = ("Billed again under another code and paid, so no longer owed here: "
+            + "; ".join(f"{c} as {', '.join(g['new'])} ({_usd(g['paid'].get('paid'))} on {_day(g['paid'].get('date'))})" for c, _d, g in done))
+    return {"text": text, "rows": [r for c, _d, g in done for r in _recode_rows(c, g)], "cents": cents,
+            "codes": [c for c, _d, _g in done]}
 
 
 # ---------------------------------------------------------------------- the owner's report of staff write-offs
