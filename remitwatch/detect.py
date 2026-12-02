@@ -13658,6 +13658,14 @@ class Detector:
                 getattr(self, "state_refs", {})[r["finding_id"]] = [{"source": "hindsight", "kind": t.get("kind"), "day": t.get("date"),
                                                                     "answer": t.get("answer")}]
             self._payer_work_size(r, st, states)
+            gp = st.get("global_part") or {}
+            if st.get("work_state") != "done" and gp.get("left_cents") is not None and r.get("shortfall_cents") is not None \
+                    and int(gp["left_cents"]) < int(r["shortfall_cents"]):
+                # a claim the global service answered in part on another claim is worth what its codes still owed are
+                # worth, never the whole claim (JLM follow-up 2; the answer is named among the item's evidence)
+                self.ema_counts["global_part_sized"] += 1
+                self.ema_counts["global_part_sized_cents"] += int(r["shortfall_cents"]) - int(gp["left_cents"])
+                r["shortfall_cents"] = int(gp["left_cents"])
             part = st.get("paid_first_partial") or {}
             if st.get("work_state") in ("work_now", "waiting") and int(part.get("owed") or 0) > 0 \
                     and r.get("shortfall_cents") != int(part["owed"]):

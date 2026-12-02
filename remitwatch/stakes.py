@@ -795,42 +795,86 @@ def _split_codes(conn: sqlite3.Connection) -> frozenset:
 
 
 GLOBAL_SIGNALS = ("EMA_DENIED", "NO_ANSWER", "DENIED_OTHER", "PROCEDURE_BUNDLED")
+CLAIM_GLOBAL_SIGNALS = ("EMA_DENIED", "NO_ANSWER")       # an item about a whole claim: every line it lists is asked
+
+
+def claim_lines(f: dict) -> list[tuple]:
+    """The lines an item about a whole claim lists, as (code, date of service, charge, what it is worth) in cents: the
+    evidence's 'lines' (a claim no payer answered: [code, date, charge, priced amount, ...]; EMA's denial: [code, date,
+    charge, ...] with 'line_expected' beside them), else the item's one code. A worth nothing gave is None."""
+    ev = _ev(f)
+    lines = [ln for ln in ev.get("lines") or [] if isinstance(ln, (list, tuple)) and len(ln) >= 2 and ln[0]]
+    dos = str(f.get("service_date") or "")[:10]
+    if not lines:
+        return [(f.get("procedure_code"), dos, f.get("charge_cents"), f.get("shortfall_cents"))]
+    per = ev.get("line_expected") if f.get("signal") == "EMA_DENIED" and isinstance(ev.get("line_expected"), list) else None
+    out = []
+    for i, ln in enumerate(lines):
+        charge = ln[2] if len(ln) > 2 and isinstance(ln[2], (int, float)) and not isinstance(ln[2], bool) else None
+        if per is not None:
+            worth = per[i] if i < len(per) else None
+        else:
+            worth = ln[3] if f.get("signal") == "NO_ANSWER" and len(ln) > 3 else None
+        worth = int(worth) if isinstance(worth, (int, float)) and not isinstance(worth, bool) else None
+        out.append((str(ln[0]), str(ln[1] or dos)[:10], charge, worth))
+    return out
 
 
 def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
     """C18, K7: for a part (-26 or -TC) of a code billed in parts, the same patient's same code and date adjudicated as the
-    whole service (no 26 or TC) on another claim, for at least as many units: paid, or allowed and put on the patient."""
+    whole service (no 26 or TC) on another claim, for at least as many units: paid, or allowed and put on the patient. An
+    item about one line (K7's B20) asks it of that line: 'global'. An item about a whole claim (C18's EMA denial, a claim
+    no payer answered) asks it of every line the claim lists (JLM follow-up 2: a claim of 88305-26 and 88312-26 is not
+    answered by 88305's global alone): 'global' only when every line with money on it is a part so answered; when some
+    are and others are still owed, 'global_part': the parts answered, and what the lines still owed are worth (the item
+    stays listed for them, at that amount). A line billed at nothing is owed nothing either way."""
     cand = [f for f in items if f.get("signal") in GLOBAL_SIGNALS and f.get("procedure_code") and f.get("service_date")]
     if not cand or not _table(conn, "lines") or not _table(conn, "claims"):
         return
     split = _split_codes(conn)
-    cand = [f for f in cand if str(f.get("procedure_code")).upper() in split]
-    if not cand:
+    if not split:
         return
-    # each item's part, units and patient: its own 835 line (K7's B20), else its bill's 837 line (C18's EMA denial)
+    have_837 = _table(conn, "lines_837") and _table(conn, "claims_837")
+    # each item's parts {(code, date): units}, its patient, and the claim and bill an answer must not come from: its own 835
+    # line (K7's B20), else every line of its bill's 837 (C18's EMA denial, a claim no payer answered)
     want: dict[str, dict] = {}
     for f in cand:
         if f.get("line_key"):
+            if str(f.get("procedure_code")).upper() not in split:
+                continue
             r = conn.execute("""SELECT l.modifiers, COALESCE(l.paid_units, l.original_units, 1), c.patient_id, l.claim_key
                                 FROM lines l JOIN claims c ON c.claim_key = l.claim_key WHERE l.line_key = ?""",
                              (f["line_key"],)).fetchone()
             if r and {"26", "TC"} & _mods(r[0]) and r[2]:
-                want[f["finding_id"]] = {"units": float(r[1] or 1), "pid": str(r[2]).strip(), "claim": r[3], "bill": _bill(f.get("patient_control_number"))}
-        elif f.get("signal") in ("EMA_DENIED", "NO_ANSWER") and _table(conn, "lines_837") and _table(conn, "claims_837"):
+                want[f["finding_id"]] = {"parts": {(f["procedure_code"], str(f["service_date"])[:10]): float(r[1] or 1)},
+                                         "pids": {str(r[2]).strip()}, "claim": r[3], "bill": _bill(f.get("patient_control_number")),
+                                         "lines": None}
+        elif f.get("signal") in CLAIM_GLOBAL_SIGNALS and have_837:
             b = _bill(f.get("patient_control_number"))
-            if not b:
+            lines = claim_lines(f)
+            mine = {(str(c), d) for c, d, _ch, _w in lines if str(c).upper() in split}
+            if not b or not mine:
                 continue
-            for mods, units, sub in conn.execute(
-                    """SELECT l.modifiers, l.units, c.subscriber_id FROM lines_837 l JOIN claims_837 c ON c.claim_837_key = l.claim_837_key
-                       WHERE l.patient_control_number >= ? AND l.patient_control_number < ? AND l.procedure_code = ?
-                         AND COALESCE(l.service_date, c.service_date) = ? AND TRIM(COALESCE(c.frequency_code, '')) <> '8'""",
-                    (b, b + "~", f["procedure_code"], str(f["service_date"])[:10])):
-                if {"26", "TC"} & _mods(mods) and sub:
-                    want[f["finding_id"]] = {"units": float(units or 1), "pid": str(sub).strip(), "claim": None, "bill": b}
-                    break
+            # a part's units: the most any one send of the bill carried for its code and date (two lines of 88305-TC on one
+            # 837 are one part of 2 units; the same line sent again is not two)
+            per_send: dict[tuple, dict] = defaultdict(lambda: defaultdict(float))
+            subs: set[str] = set()
+            for key837, code, mods, units, dos, sub in conn.execute(
+                    """SELECT c.claim_837_key, l.procedure_code, l.modifiers, l.units, COALESCE(l.service_date, c.service_date),
+                              c.subscriber_id
+                       FROM lines_837 l JOIN claims_837 c ON c.claim_837_key = l.claim_837_key
+                       WHERE l.patient_control_number >= ? AND l.patient_control_number < ?
+                         AND TRIM(COALESCE(c.frequency_code, '')) <> '8'""", (b, b + "~")):
+                k = (str(code or ""), str(dos or "")[:10])
+                if k in mine and {"26", "TC"} & _mods(mods) and sub and str(sub).strip():
+                    per_send[k][key837] += float(units or 1)
+                    subs.add(str(sub).strip())
+            parts = {k: max(v.values()) for k, v in per_send.items()}
+            if parts:
+                want[f["finding_id"]] = {"parts": parts, "pids": subs, "claim": None, "bill": b, "lines": lines}
     if not want:
         return
-    _temp(conn, "jl_gp", ["pid TEXT PRIMARY KEY"], [(w["pid"],) for w in want.values()])
+    _temp(conn, "jl_gp", ["pid TEXT PRIMARY KEY"], [(p,) for w in want.values() for p in sorted(w["pids"])])
     # a line's date of service, else its claim's (a remittance that dates the claim only), as the detection run reads it
     rows = conn.execute("""SELECT TRIM(c.patient_id), l.procedure_code, COALESCE(l.service_date, c.statement_from), l.modifiers,
                                   l.paid_cents, l.allowed_cents,
@@ -846,18 +890,40 @@ def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
             continue
         by[(pid, code, str(dos or "")[:10])].append({"paid": paid or 0, "allowed": allowed or 0, "units": float(units or 1),
                                                     "date": paid_on, "payer": payer, "claim": ck, "bill": _bill(pcn), "line": lk})
+    from .detect import _no_charge
     for f in cand:
         w = want.get(f["finding_id"])
         if not w:
             continue
-        xs = [x for x in by.get((w["pid"], f["procedure_code"], str(f["service_date"])[:10]), [])
-              if x["claim"] != w["claim"] and (not w["bill"] or x["bill"] != w["bill"])]
-        paid, allowed = sum(x["paid"] for x in xs), sum(x["allowed"] for x in xs)
-        units = sum(x["units"] for x in xs if x["paid"] > 0 or x["allowed"] > 0)
-        if xs and (paid > 0 or allowed > 0) and units >= w["units"]:
-            first = min((x for x in xs if x["paid"] > 0 or x["allowed"] > 0), key=lambda x: str(x["date"] or ""))
-            out[f["finding_id"]]["global"] = {"paid_cents": paid, "allowed_cents": allowed, "units": units, "date": first["date"],
-                                              "payer": first["payer"], "line": first["line"], "part_units": w["units"]}
+        answered: dict[tuple, dict] = {}
+        for (code, dos), need in sorted(w["parts"].items()):
+            xs = [x for pid in sorted(w["pids"]) for x in by.get((pid, code, dos), [])
+                  if x["claim"] != w["claim"] and (not w["bill"] or x["bill"] != w["bill"])]
+            paid, allowed = sum(x["paid"] for x in xs), sum(x["allowed"] for x in xs)
+            units = sum(x["units"] for x in xs if x["paid"] > 0 or x["allowed"] > 0)
+            if xs and (paid > 0 or allowed > 0) and units >= need:
+                first = min((x for x in xs if x["paid"] > 0 or x["allowed"] > 0), key=lambda x: str(x["date"] or ""))
+                answered[(code, dos)] = {"code": code, "service_date": dos, "paid_cents": paid, "allowed_cents": allowed,
+                                         "units": units, "date": first["date"], "payer": first["payer"], "line": first["line"],
+                                         "part_units": need}
+        if not answered:
+            continue
+        parts = [answered[k] for k in sorted(answered)]
+        if w["lines"] is None:
+            out[f["finding_id"]]["global"] = dict(parts[0])
+            continue
+        lines = w["lines"]
+        left = [ln for ln in lines if (ln[0], ln[1]) not in answered and not _no_charge(ln[2])]
+        if not left:
+            out[f["finding_id"]]["global"] = dict(parts[0], parts=parts)
+            continue
+        # what is still owed: the lines the global does not answer, never more than the item itself is worth
+        worth = sum(ln[3] for ln in left if ln[3] is not None)
+        size = f.get("shortfall_cents")
+        out[f["finding_id"]]["global_part"] = {
+            "parts": parts, "left_cents": max(0, min(worth, int(size)) if size is not None else worth),
+            "left_codes": sorted({ln[0] for ln in left}), "unsized_codes": sorted({ln[0] for ln in left if ln[3] is None}),
+            "answered_cents": sum(ln[3] or 0 for ln in lines if (ln[0], ln[1]) in answered)}
 
 
 def _timely_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
@@ -1041,18 +1107,42 @@ def cant_check(fx: dict) -> tuple[str, str] | None:
     return None
 
 
+def _part_words(p: dict) -> str:
+    return (f"{p.get('payer') or 'the payer'} adjudicated {p['code']} for {p['units']:g} unit(s) on {_day(p.get('date'))} on "
+            f"another claim (paid {_usd(p['paid_cents'])}, allowed {_usd(p['allowed_cents'])})")
+
+
 def _global_answered(fx, j, today, put, res, past_all):
+    """C18, K7: done when the global answered every line of the item with money on it (_global_facts 'global'): each such
+    answer is a proof row. A claim the global answers only in part is never closed here (its 'global_part' keeps it on
+    the usual states for the codes still owed: states._global_part)."""
     g = j.get("global")
     if not g:
         return None
     f = fx["item"]
-    code = f.get("procedure_code")
-    text = (f"Answered as the whole service: {g.get('payer') or 'the payer'} adjudicated {code} for {g['units']:g} unit(s) on "
-            f"{_day(g.get('date'))} on another claim (paid {_usd(g['paid_cents'])}, allowed {_usd(g['allowed_cents'])}); this "
-            f"part of it ({g['part_units']:g} unit(s)) billed again is not owed")
+    parts = g.get("parts") or [dict(g, code=g.get("code") or f.get("procedure_code"))]
+    if len(parts) == 1:
+        p = parts[0]
+        text = f"Answered as the whole service: {_part_words(p)}; this part of it ({p['part_units']:g} unit(s)) billed again is not owed"
+        rows = [{"source": "835", "kind": "proof", "date": p.get("date"), "text": text}]
+    else:
+        text = (f"Answered as the whole service on other claims: {', '.join(p['code'] for p in parts)}; these parts of them "
+                "billed again are not owed, and no other line of the claim is owed")
+        rows = [{"source": "835", "kind": "proof", "date": p.get("date"), "text": f"Answered as the whole service: {_part_words(p)}"}
+                for p in parts]
     res["proof"] = {"rule": "global_answered", "cents": 0, "date": g.get("date"), "payer": g.get("payer"), "source": "835", "text": text}
     res["appeal_block"] = "paid"
-    return put("done", "global_answered", text, [{"source": "835", "kind": "proof", "date": g.get("date"), "text": text}])
+    return put("done", "global_answered", text, rows)
+
+
+def global_part_words(gp: dict) -> str:
+    """The words a claim the global answered in part carries (JLM follow-up 2): the parts answered on another claim, not
+    owed, and what is still owed for the other codes."""
+    done = ", ".join(f"{p['code']} ({p.get('payer') or 'the payer'}, {_day(p.get('date'))})" for p in gp.get("parts") or [])
+    left = ", ".join(gp.get("left_codes") or []) or "the other lines"
+    none = gp.get("unsized_codes") or []
+    return (f"{done} answered as the whole service on another claim: not owed; still owed: {left} ({_usd(gp.get('left_cents'))}"
+            + (f"; no amount known for {', '.join(none)}" if none else "") + ")")
 
 
 def _postop_done(fx, j, today, put, res, past_all):

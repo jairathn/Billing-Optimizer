@@ -3528,6 +3528,7 @@ def decide(fx: dict, today: str, conn: sqlite3.Connection | None = None) -> dict
     """The item's state (_decide) with the route its next step takes, and, for a work-now item whose route is not an
     appeal, the appeal_block that keeps it out of a bulk appeal."""
     res = _decide(fx, today)
+    _global_part(fx, res)
     _skin_policy(fx, res)
     if (fx["item"].get("status") or "open") in ("open", "in_progress", "appealed"):
         # what the trace checked and found on an open item, whatever rule decided it (remitwatch.hindsight.summary): the
@@ -3542,6 +3543,22 @@ def decide(fx: dict, today: str, conn: sqlite3.Connection | None = None) -> dict
     else:
         res["route"] = route_of(fx, res, conn)
     return res
+
+
+def _global_part(fx: dict, res: dict) -> None:
+    """JLM follow-up 2: a claim the global service answered only in part on another claim (remitwatch.stakes' global_part:
+    88305-26 answered, 88312-26 not) stays on the state the usual rules gave it, for the codes still owed. What it is worth
+    is what those codes are worth ('global_part', which the detection run stores as its size: detect._set_states), and the
+    answer that covers the others is among its evidence, so a person sees why the claim is worth less than its lines.
+    Nothing changes on an item that is done."""
+    gp = (fx.get("jlm") or {}).get("global_part")
+    if not gp or res.get("work_state") == "done":
+        return
+    from . import stakes
+    res["global_part"] = gp
+    first = (gp.get("parts") or [{}])[0]
+    res["evidence"] = list(res.get("evidence") or []) + [{"source": "835", "kind": "proof", "date": first.get("date"),
+                                                           "text": stakes.global_part_words(gp)}]
 
 
 # ------------------------------------------------------------------------------- the owner's skin substitute policy
@@ -5020,6 +5037,11 @@ def _open_basis(fx: dict, late: bool = False) -> str:
         tail_ = (f"; {part['payer'] or 'the first payer'} paid {usd(part['paid'])} first ({day(part['date'])}"
                  + ("" if part.get("in_835") else ", no 835") + f"), under the {usd(part['worth'])} this service should bring: "
                  f"Medicaid owes up to {usd(part['owed'])} as second payer ({usd(part['open'])} open in EMA)")
+    gp = (fx.get("jlm") or {}).get("global_part")
+    if gp:
+        # the global service answered some of the claim's codes on another claim (JLM follow-up 2): the rest is the work
+        from . import stakes
+        tail_ += "; " + stakes.global_part_words(gp)
     hint = _archive_hint(f)
     if hint and f.get("signal") not in CLAIM_SIGNALS and _hint_text(hint):
         # the 835 archive's reading of the item (a likely 'done' is never done without a person: check it first)

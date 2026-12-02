@@ -8,6 +8,11 @@ billers' list may be already worked or settled, and no money owed may be left on
    settled, or a CO denial the patient paid in EMA, could be shown as lost to timely filing, accepted as nothing at stake
    or waiting for a posting. Where the money is settled, the settlement rules decide; JLM's rules decide the rest exactly
    as before (and what the store cannot show is said only after both, by states._cant_check).
+2. The global answers only the codes it covers. A claim-level item (an EMA denial, a claim no payer answered) was closed
+   as done, 'not owed', when its one procedure code was answered as the whole service on another claim, though its other
+   codes (88312-26 beside 88305-26, a visit beside a pathology part) were still owed. Every line the claim lists is asked
+   now: done only when the global answers every line with money on it; otherwise the claim stays listed for the codes
+   still owed, worth what they are worth (the run stores that size), with the answer that covers the others named.
 
 Every patient, member number, claim, payer and amount is invented. Each test runs on the server's file store and on the
 compact in-memory store the serverless cycle builds.
@@ -129,3 +134,139 @@ def test_1_cant_check_is_said_only_of_money_nothing_settles(store, ledger, tmp_p
                                       TS.patient_pay(150, cpt="96405", posted=D(2026, 4, 20)), TS.later(posted=D(2026, 5, 10))])
     st = TS.state(store, today="2026-05-15")
     assert st["work_state"] != "cant_check" and st["rule"] in ("patient_paid_co", "settled_by_patient"), (st["rule"], st["state_basis"])
+
+
+# ================================================================ 2: the global answers only the codes it covers
+from remitwatch import detect, ema_reports as er, states  # noqa: E402
+from remitwatch.detect import Detector  # noqa: E402
+from remitwatch.store import Store  # noqa: E402
+from tests.test_837_sends import _remits, _visits, clm837, member_of, send  # noqa: E402
+from tests.test_features import svc  # noqa: E402
+from tests.test_guard_jlm import clp  # noqa: E402
+
+KINDS = ["file", "compact"]
+
+
+def _store(tmp_path, kind: str) -> Store:
+    if kind == "file":
+        return Store(str(tmp_path / "s.sqlite"))
+    s = Store(":memory:", compact=True)
+    er.ensure_schema(s.conn)
+    detect.ensure_schema(s.conn)
+    s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (TS.SALT_HEX,))
+    s.conn.commit()
+    return s
+
+
+def _parts_claim(store, lines, *, also=()):
+    """C18's shape on a claim of several lines: Cigna adjudicated 88305 x2 as the whole service (allowed $208.26, all on
+    the deductible) on one bill; the practice then billed parts again on a new bill (its 837: `lines`, as (code, modifier,
+    units, charge in cents, expected in cents)), which EMA shows denied. `also`: more whole services Cigna adjudicated on
+    other bills, as (bill number, code, paid in dollars)."""
+    _tables_837(store)
+    TS.remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer="CIGNA", claims=[
+        {"pcn": F.claim_id(2), "patient_id": "M-TEST-1", "lines": [TS.ln("88305", 380, 0, [("PR", "1", 208.26), ("CO", "45", 171.74)],
+                                                                         allowed=208.26, units=2)]}])
+    for n, code, paid in also:
+        TS.remit(store, trace=F.check_no(n), paid_on="2026-03-22", payer="CIGNA", claims=[
+            {"pcn": F.claim_id(n), "patient_id": "M-TEST-1", "lines": [TS.ln(code, 210, paid, [("CO", "45", 210 - paid)], allowed=paid)]}])
+    _send837(store, "K1", F.claim_id(1), "2026-04-15", [(code, mod, units, TS.S) for code, mod, units, _c, _e in lines])
+    charge = sum(c for _code, _m, _u, c, _e in lines)
+    worth = sum(e for _code, _m, _u, _c, e in lines)
+    top = max(lines, key=lambda x: x[3])[0]
+    TS.item(store, signal="EMA_DENIED", category="denial", procedure_code=top, billed_code=top, carc=None,
+            patient_control_number=F.claim_id(1), payment_date="2026-04-30", charge_cents=charge, expected_cents=worth,
+            shortfall_cents=worth, payer_group="Cigna", payer_name="CIGNA", line_key=None, claim_key=None, transaction_key=None,
+            source="ema", evidence={"lines": [[code, TS.S, c, "A/R Denied", "2026-04-30", c] for code, _m, _u, c, _e in lines],
+                                    "line_expected": [e for _code, _m, _u, _c, e in lines]})
+
+
+def test_2_a_claim_whose_one_code_the_global_answered_stays_listed_for_its_other_codes(store):
+    """88305-TC x2 and 88312-TC billed again, EMA denied the claim. The global Cigna adjudicated on another bill answers
+    88305's part only: the claim is never done as 'not owed' while 88312's $80.00 is still owed. It stays on its usual
+    state for 88312, worth $80.00 (what is still owed), with the answer that covers 88305 among its evidence and in its
+    basis. With 88312's whole service adjudicated on another bill too, the whole claim is done (both answers its proof)."""
+    _parts_claim(store, [("88305", "TC", 2, 10916, 10916), ("88312", "TC", 1, 8000, 8000)])
+    st = TS.state(store, today="2026-06-01")
+    assert st["work_state"] == "work_now" and st["rule"] != "global_answered", (st["rule"], st["state_basis"])
+    gp = st.get("global_part") or {}
+    assert gp.get("left_cents") == 8000 and gp.get("left_codes") == ["88312"], gp
+    assert [p["code"] for p in gp["parts"]] == ["88305"] and gp["parts"][0]["allowed_cents"] == 20826
+    assert any("88305" in e["text"] and "not owed" in e["text"] for e in st["evidence"]), st["evidence"]
+    assert "88312" in st["state_basis"] and "$80.00" in st["state_basis"], st["state_basis"]
+    TS.remit(store, trace=F.check_no(3), paid_on="2026-03-22", payer="CIGNA", claims=[
+        {"pcn": F.claim_id(3), "patient_id": "M-TEST-1", "lines": [TS.ln("88312", 210, 96.40, [("CO", "45", 113.60)], allowed=96.40)]}])
+    st = TS.state(store, today="2026-06-01")
+    assert (st["work_state"], st["rule"]) == ("done", "global_answered"), (st["rule"], st["state_basis"])
+    assert "88305" in st["state_basis"] and "88312" in st["state_basis"] and len(st["evidence"]) == 2, st["evidence"]
+    assert not st.get("global_part")
+
+
+def test_2_a_visit_beside_the_part_is_still_owed_and_a_line_billed_at_nothing_is_not(store):
+    """88305-TC x2 beside a 99213 ($70.00 expected): the global answers the part, never the visit, so the claim stays listed
+    at $70.00. A 99024 billed at nothing beside the part is owed nothing: the claim is done on the global's answer."""
+    _parts_claim(store, [("88305", "TC", 2, 10916, 10916), ("99213", "", 1, 15000, 7000)])
+    st = TS.state(store, today="2026-06-01")
+    assert st["work_state"] == "work_now" and (st.get("global_part") or {}).get("left_cents") == 7000, (st["rule"], st.get("global_part"))
+    store.conn.execute("DELETE FROM findings")
+    store.conn.execute("DELETE FROM lines_837")
+    store.conn.execute("DELETE FROM claims_837")
+    store.conn.commit()
+    _send837(store, "K1", F.claim_id(1), "2026-04-15", [("88305", "TC", 2, TS.S), ("99024", "", 1, TS.S)])
+    TS.item(store, signal="EMA_DENIED", category="denial", procedure_code="88305", billed_code="88305", carc=None,
+            patient_control_number=F.claim_id(1), payment_date="2026-04-30", charge_cents=10916, expected_cents=10916,
+            shortfall_cents=10916, payer_group="Cigna", payer_name="CIGNA", line_key=None, claim_key=None, transaction_key=None,
+            source="ema", evidence={"lines": [["88305", TS.S, 10916, "A/R Denied", "2026-04-30", 10916],
+                                              ["99024", TS.S, 0, "A/R Denied", "2026-04-30", 0]], "line_expected": [10916, 0]})
+    st = TS.state(store, today="2026-06-01")
+    assert (st["work_state"], st["rule"]) == ("done", "global_answered"), (st["rule"], st["state_basis"])
+
+
+def test_2_a_part_the_global_covers_for_fewer_units_is_still_owed(store):
+    """The global answered 88305 for 2 units; the claim billed 88305-TC for 3 units on two lines of its 837 (2 and 1) and
+    88312-TC: neither part is answered (the global covers fewer units than the part billed), so nothing is taken off."""
+    _parts_claim(store, [("88305", "TC", 2, 10916, 10916), ("88305", "TC", 1, 5458, 5458), ("88312", "TC", 1, 8000, 8000)])
+    st = TS.state(store, today="2026-06-01")
+    assert st["work_state"] == "work_now" and not st.get("global_part"), (st["rule"], st.get("global_part"))
+
+
+def test_2_the_run_stores_the_claim_at_what_is_still_owed(store):
+    """The detection run's save (Detector._set_states, on the server's file store and the serverless compact image) keeps
+    the claim of the first test listed and stores it at $80.00, what 88312's part is worth, never the whole claim's
+    $189.16; counted for the maintainers (meta ema:wiring global_part_sized). A claim the global answers wholly keeps its
+    size: it is done."""
+    _parts_claim(store, [("88305", "TC", 2, 10916, 10916), ("88312", "TC", 1, 8000, 8000)])
+    det = Detector(store, run_id="t", today="2026-06-01")
+    row = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+    det._set_states([row])
+    assert (row["work_state"], row["shortfall_cents"]) == ("work_now", 8000), (row["work_state"], row["shortfall_cents"], row["state_basis"])
+    assert "88312" in row["state_basis"] and det.ema_counts["global_part_sized"] == 1
+    assert det.ema_counts["global_part_sized_cents"] == 10916
+    TS.remit(store, trace=F.check_no(3), paid_on="2026-03-22", payer="CIGNA", claims=[
+        {"pcn": F.claim_id(3), "patient_id": "M-TEST-1", "lines": [TS.ln("88312", 210, 96.40, [("CO", "45", 113.60)], allowed=96.40)]}])
+    row = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+    det._set_states([row])
+    assert (row["work_state"], row["state_rule"], row["shortfall_cents"]) == ("done", "global_answered", 18916), row["state_basis"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_2_the_837_pass_lists_a_claim_only_for_the_codes_no_payer_answered(tmp_path, kind):
+    """The guard beside it: the 837s show 88305-26 ($120.00) and 88312-26 ($90.00) sent to Anthem for one patient's day and
+    no payer answered the bill; the same patient's 88305 was adjudicated as the whole service on another bill. The
+    never-answered pass already leaves the answered part out of the claim: one item, about 88312 alone, at its own amount,
+    Work now (never closed for 88305's answer, never sized with it)."""
+    s = _store(tmp_path, kind)
+    pcn = "CB0000G01C017"
+    send(s, tmp_path, [clm837(pcn, [("88305", "120.00", "20260914", "26"), ("88312", "90.00", "20260914", "26")])], "20260915")
+    _remits(s, tmp_path, [clp("CB0000G02C017", member_of(pcn), svc("88305", "180.00", "95.00", "95.00", "CAS*CO*45*85.00~",
+                                                                    dos="20260914"), dos="20260914", charge="180.00", paid="95.00")],
+            "20261001")
+    _remits(s, tmp_path, _visits(), "20261110")
+    Detector(s, run_id="t1").run()
+    rows = {r["patient_control_number"]: dict(r) for r in s.query("SELECT * FROM findings WHERE signal='NO_ANSWER' AND COALESCE(stale,0)=0")}
+    assert set(rows) == {pcn}, sorted(rows)
+    f = rows[pcn]
+    lines = json.loads(f["evidence"])["lines"]
+    assert [ln[0] for ln in lines] == ["88312"] and f["procedure_code"] == "88312", lines
+    assert f["work_state"] == "work_now" and f["shortfall_cents"] == lines[0][3], (f["work_state"], f["shortfall_cents"], f["state_basis"])
+    s.close()
