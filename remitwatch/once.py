@@ -730,8 +730,9 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     payment, a plan that sends no 835), a line no first payer's 835 answered, the patient's payments shared with other
     claims, a second payer paying above the share the first payer left (the owner's question of 2 Dec 2026: Medicaid
     paying up to its own allowed is not decided here), a reversal on the services (which payment stands is the correction
-    netting's question), or a payer's payments of other amounts or a newest answer of $0 beside a payment (an increment, a
-    repricing, a reprocessing: not the same payment twice)."""
+    netting's question), a payer's payments of other amounts or a newest answer of $0 beside a payment (an increment, a
+    repricing, a reprocessing: not the same payment twice), or money received above what the first payer's newest answer
+    allowed that none of this assigns (two payers paying one share)."""
     keys = {(b, str(s_ or "")[:10], str(c)) for b, s_, c in keys or () if b and s_ and c}
     if credit <= TOLERANCE_CENTS or not keys or shared:
         return None
@@ -760,6 +761,7 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     share: dict[tuple, int] = {}
     second: dict[tuple, int] = defaultdict(int)
     newest_first: dict[tuple, tuple] = {}
+    received = int(patient_paid or 0)                  # every payer's money still standing and the patient's
     for (comp, k), by_claim in procs.items():
         lines = [l for v in by_claim.values() for l in v]
         paying = [l for l in lines if l.get("claim_status_code") in PAYING and (l.get("paid_cents") or 0) > 0]
@@ -779,11 +781,12 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
         # each payment as it still stands after a recoupment the posting ledger applied (never above what it paid)
         held = sum(min(int(l.get("paid_cents") or 0), int(standing.get(l.get("line_key"), l.get("paid_cents") or 0) or 0)) for l in paying)
         over[comp] += max(0, held - final)
+        received += held
         if any(l.get("claim_status_code") in ("1", "19") for l in last):
             when = max(_when(l) for l in last)
             if k not in newest_first or when > newest_first[k][0]:
                 pr = sum(int(a or 0) for l in last for g, rc, a in adj.get(l.get("line_key"), ()) if g == "PR" and rc in SNB_SHARE)
-                newest_first[k] = (when, pr)
+                newest_first[k] = (when, pr, final)
         elif any(l.get("claim_status_code") in SECOND_PAYING for l in last):
             second[k] += final
     if any(k not in newest_first for k in keys):
@@ -809,6 +812,10 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     pat_over = max(0, int(patient_paid or 0) - left)
     pat_over = pat_over if pat_over > TOLERANCE_CENTS else 0
     owed_back = sum(payer_over.values()) + pat_over
+    allowed = sum(newest_first[k][2] + newest_first[k][1] for k in keys)       # the first payer's newest answer: paid + share
+    if received - allowed > owed_back + TOLERANCE_CENTS:
+        return None                                    # money above what was owed no rule here assigns (two payers paying
+                                                       # one share, a second payer's own reading of the share): not sized
     top = max(payer_over, key=lambda c: (payer_over[c], c)) if payer_over else None
     return {"payer_over": {names[c][0]: v for c, v in sorted(payer_over.items())}, "payer_over_cents": sum(payer_over.values()),
             "payer": names[top][0] if top else None, "payer_kind": names[top][1] if top else None,

@@ -757,3 +757,28 @@ def test_c12_control_the_same_part_on_two_bills_is_two_units_never_netted(world)
     run(store, today="2026-07-01")
     tb = [r for r in items(store, "TAKEBACK") if r["patient_control_number"] == one]
     assert len(tb) == 1 and tb[0]["state_rule"] != "takeback_netted", brief(items(store, "TAKEBACK"))
+
+
+def test_c03_control_two_payers_paying_one_share_keeps_todays_sizing(world, tmp_path):
+    """01d391ee: the first payer paid $60.00 and left $20.00 on the patient; the second payer paid that $20.00, and a third
+    plan, processing the claim as if it were first, paid the same $20.00 again. The money above what was owed ($20.00) is
+    one of two payers' to refund, which the 835s alone cannot tell: the credit keeps today's sizing and words (never
+    "nobody is owed")."""
+    store, lg = world
+    n, svc = 47, D(2026, 2, 9)
+    cid, link, day = F.claim_id(n), F.link_no(n), svc.isoformat()
+    remit(store, trace=f"88300{n}01", paid_on=(svc + dt.timedelta(days=12)).isoformat(), claims=[{"pcn": cid, "icn": f"PC{n}01", "lines": [
+        ln("99213", 100, 60, [("CO", "45", 20), ("PR", "2", 20)], svc=day)]}])
+    remit(store, trace=f"88300{n}02", paid_on=(svc + dt.timedelta(days=20)).isoformat(), payer="TESTCARE HEALTH", claims=[
+        {"pcn": cid, "icn": f"SC{n}01", "status": "2", "lines": [ln("99213", 20, 20, [], svc=day)]}])
+    remit(store, trace=f"88300{n}03", paid_on=(svc + dt.timedelta(days=30)).isoformat(), payer="OPTUM TEST NETWORK", claims=[
+        {"pcn": cid, "icn": f"TC{n}01", "lines": [ln("99213", 100, 20, [("CO", "45", 20), ("PR", "2", 60)], svc=day)]}])
+    rows = [charge(link, "99213", 100, svc=svc, contractual=20),
+            pay(link, f"88300{n}01", 60, "99213", svc=svc, posted=svc + dt.timedelta(days=14)),
+            pay(link, f"88300{n}02", 20, "99213", svc=svc, posted=svc + dt.timedelta(days=22), payer=P["commercial"]),
+            pay(link, f"88300{n}03", 20, "99213", svc=svc, posted=svc + dt.timedelta(days=32), payer=P["optum"]),
+            charge(F.link_no(99), cpt="99212", patient=3, svc=svc, posted=svc + dt.timedelta(days=60), status="Payment Pending")]
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=svc + dt.timedelta(days=50))])
+    run(store, today="2026-05-01")
+    r, ev = credit_item(store, cid)
+    assert ev["credit_cents"] == 2000 and "by_835" not in ev and r["state_rule"] == "credit_refund", (sorted(ev), r["state_rule"])
