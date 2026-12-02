@@ -588,6 +588,181 @@ def test_a_medicare_advantage_plans_own_fee_in_ema_comes_before_medicares_fee(tm
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("other, other_charge, first", [
+    ("14060", 130000, "14060"),     # worth more on the fee schedule, though charged less: the 17311 is the later procedure
+    ("11102", 25000, "17311"),      # worth less there: the 17311 stays the day's first
+    ("15824", 300000, "15824"),     # not on the fee schedule: the procedures ranked by their charges, the 15824's higher
+    ("15824", 90000, "17311"),      # by their charges, the 17311's higher
+    ("15824", None, "15824"),       # neither scale places it: the priced line takes the later share, the smaller amount
+])
+def test_a_procedure_no_yardstick_prices_still_takes_its_place_in_the_days_ranking(tmp_path, kind, other, other_charge, first):
+    """The checker's finding on this unit (2026-12-02, ee491fbf): a claim no payer answered, to a payer with no remittance on
+    file, held a 14060 that nothing prices and a 17311 EMA's postings price at $660.00. The 14060 was left out of the
+    multiple-procedure ranking, so the 17311 was priced as the day's first, at its full rate. The payer ranks every
+    procedure by its own fees, which are not on file for the 14060: the claim's procedures are ranked on one scale those
+    fees follow, Medicare's fee schedule, else the charges, and a procedure neither places ranks first (its size is not
+    known, so the priced line is held to the smaller, later share). The 14060 stays unpriced; its basis and the 17311's
+    say why."""
+    w = _ema_world(tmp_path, kind)
+    c = w.store.conn
+    net = "Ridgeway Test Network"
+    for i in range(3):
+        _ema_line(c, 6100 + i, "17311", 66000, group=net, person=55, svc=f"2026-04-0{i + 1}")
+    det = Detector(w.store, run_id="probe")
+    det.load()
+    det.build_baselines()
+    bases: list = []
+    got = det.price_unanswered_lines("Zephyr Test Plan", "other", "2026",
+                                     [(other, "2026-06-11", other_charge, 1, []), ("17311", "2026-06-11", 140000, 1, [])],
+                                     ema={"person": ("p", 55), "group": net}, bases=bases)
+    print(got, bases)
+    by, why = {x[0]: x[3] for x in got}, {x[0]: b for x, b in zip(got, bases)}
+    assert by[other] is None and "no yardstick" in why[other]
+    assert by["17311"] == (66000 if first == "17311" else 33000)
+    if first == "17311":
+        assert "rank" not in why["17311"], why["17311"]
+    else:
+        assert "rank 2 -> 50%" in why["17311"] and other in why["17311"].split("rank 2", 1)[1], why["17311"]
+    w.store.close()
+
+
+def _unsized_claim_world(tmp_path, kind: str, monkeypatch):
+    """EMA's postings, and no remittance of Testcare Health on file: the patient's earlier visit (EMA claim 7, January 5),
+    a 17311 Testcare allowed $660.00 and paid $528.00; then claim 8 (March 2), a 14060 charged $1,500.00 and a 17311
+    charged $1,400.00, never answered. Nothing prices Testcare's 14060."""
+    from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er
+    from tests import ema_fixtures as F
+    from tests.test_ema_wiring import adj, charge, denial_world, pay
+    import datetime as dt
+    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_LEDGER",
+              "REMITWATCH_EMA_REPORT_KEEP"):
+        monkeypatch.delenv(k, raising=False)
+    ec._LAST_POST.clear()
+    s = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
+    er.ensure_schema(s.conn)
+    s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", ("ab" * 32,))
+    s.conn.commit()
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    D = dt.date
+    kw = dict(payer=F.PAYERS["commercial"], primary=F.PAYERS["commercial"])
+    first = dict(svc=D(2026, 1, 5), patient=2, cpt="17311")
+    rows = [charge(F.link_no(7), amount=1400, posted=D(2026, 1, 6), **first, **kw),
+            pay(F.link_no(7), "PAPER-7", 528, posted=D(2026, 1, 20), allowed=660, **first, **kw),
+            adj(F.link_no(7), "CO-45", 740, posted=D(2026, 1, 20), contractual=True, **first, **kw)]
+    for code, amount in (("14060", 1500), ("17311", 1400)):
+        rows.append(charge(F.link_no(8), cpt=code, amount=amount, patient=2, svc=D(2026, 3, 2), posted=D(2026, 3, 4),
+                           status="Payment Pending", **kw))
+    # Testcare's answers to another patient reach April 20 in EMA's postings: claim 8 was due an answer by then
+    rows.append(pay(F.link_no(9), "PAPER-9", 80, patient=1, posted=D(2026, 4, 20), **kw))
+    denial_world(s, lg, tmp_path, rows)
+    lg.close()
+    return s, F
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_unanswered_claim_sized_in_part_says_so_and_is_ranked_by_the_part_it_can_size(tmp_path, kind, monkeypatch):
+    """The checker's finding on this unit (2026-12-02, ee491fbf), through the whole run: the claim's 14060 has no yardstick.
+    Its line keeps no amount (never $0.00, which reads as nothing owed), the evidence names it with its charge (a visible
+    gap, rule 1), the 17311 beside it is the day's later procedure ($330.00), and the item's rank says it was sized in part
+    (rule 4: ranked by the part it can size, with the basis shown). Before: the 14060 at $0.00, the 17311 at its full
+    $660.00, and a rank that read as if the claim were fully sized."""
+    s, F = _unsized_claim_world(tmp_path, kind, monkeypatch)
+    Detector(s, run_id="t1", today="2026-05-08").run()
+    s.conn.row_factory = None
+    cols = [r[1] for r in s.conn.execute("PRAGMA table_info(findings)")]
+    got = [dict(zip(cols, r)) for r in s.conn.execute("SELECT * FROM findings WHERE signal='NO_ANSWER' AND ema_link=?",
+                                                       (F.link_no(8),))]
+    assert len(got) == 1, [(g["signal"], g["ema_link"]) for g in got]
+    f = got[0]
+    e = ev(f)
+    print(f["expected_cents"], e["lines"], e.get("line_basis"), e.get("unsized_lines"), f["recovery_basis"])
+    assert sorted(tuple(x[:4]) for x in e["lines"]) == [("14060", "2026-03-02", 150000, None), ("17311", "2026-03-02", 140000, 33000)]
+    assert f["expected_cents"] == 33000
+    assert e["unsized_lines"] == [["14060", "2026-03-02", 150000]]
+    basis = f["recovery_basis"] or ""
+    assert basis.startswith("Sized in part") and "14060" in basis and "$1,500.00" in basis and "\u2014" not in basis, basis
+    assert f["expected_value_cents"] == 33000
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_837_claim_sized_in_part_says_so(tmp_path, kind):
+    """The same through the 837s' never-answered pass (_emit_open_claim): a claim sent to a Medicare carrier with no
+    remittance of its own on file, a 17311 Medicare's rate prices ($600.00, from Kentucky's carrier's remittances) and a
+    17380 nothing prices (Medicare pays no 17380 on file, and the fee schedule has no amount for it). By their charges the
+    17311 is the day's first, at the full $600.00; the 17380 is named with its charge."""
+    from tests.test_837_sends import _remits, _store
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, _visits(), "20261110")
+    med = [claim(700 + i, svc("17311", "1400.00", "480.00", "600.00", "CAS*CO*45*800.00*PR*2*120.00~", dos="20260810"),
+                 cfi="MB", dos="20260810") for i in range(12)]
+    _remits(s, tmp_path, med, "20261110", payer="MEDICARE OF KENTUCKY TEST", payer_id="MKY01")
+    send(s, tmp_path, [clm837("CB0000P50C017", [("17380", "300.00", "20260914"), ("17311", "1400.00", "20260914")],
+                              payer=("MEDICARE TEST REGION", "MT001"))], "20260915")
+    found = _chased(s, "t1")
+    r = found["CB0000P50C017"]
+    e = ev(r)
+    print(r["expected_cents"], e["lines"], e.get("line_basis"), e.get("unsized_lines"), r.get("recovery_basis"))
+    assert {x[0]: x[3] for x in e["lines"]} == {"17380": None, "17311": 60000}
+    assert e["unsized_lines"] == [["17380", "2026-09-14", 30000]]
+    assert (r.get("recovery_basis") or "").startswith("Sized in part") and "17380" in r["recovery_basis"], r.get("recovery_basis")
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("left, expected, in_part", [(50.00, 5000, False), (900.00, 60000, True)])
+def test_a_later_payers_claim_sized_by_what_the_first_payer_left_is_not_sized_in_part(tmp_path, kind, left, expected, in_part):
+    """The claim of test_an_837_claim_sized_in_part_says_so, sent to the Medicare carrier as the secondary payer after Anthem
+    paid and left the patient `left` (AMT*EAF). Left $50.00, under what its priced lines are worth ($600.00): its size is
+    what Anthem left, which covers every line, so nothing is left out and its rank does not say sized in part. Left
+    $900.00: its size is its lines' own sum, $600.00, which leaves the 17380 out, and it says so."""
+    from tests.test_837_sends import _remits, _store
+    from tests.test_fx_837 import clm837 as clm837_other
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, _visits(), "20261110")
+    med = [claim(700 + i, svc("17311", "1400.00", "480.00", "600.00", "CAS*CO*45*800.00*PR*2*120.00~", dos="20260810"),
+                 cfi="MB", dos="20260810") for i in range(12)]
+    _remits(s, tmp_path, med, "20261110", payer="MEDICARE OF KENTUCKY TEST", payer_id="MKY01")
+    send(s, tmp_path, [clm837_other("CB0000P51C017", [("17380", "300.00", "20260914"), ("17311", "1400.00", "20260914")],
+                                    payer=("MEDICARE TEST REGION", "MT001"), resp="S",
+                                    other={"payer": ("ANTHEM", "ANTHM"), "paid": 400.00, "left": left})], "20260915")
+    r = _chased(s, "t1")["CB0000P51C017"]
+    e = ev(r)
+    print(r["expected_cents"], r["shortfall_cents"], e.get("sent_as"), e.get("unsized_lines"), r.get("recovery_basis"))
+    assert r["shortfall_cents"] == expected
+    assert ("unsized_lines" in e) is in_part
+    assert (r.get("recovery_basis") or "").startswith("Sized in part") is in_part, r.get("recovery_basis")
+    s.close()
+
+
+@pytest.mark.parametrize("unsized, words", [
+    ([["15824", "2026-06-11", None]], "15824 (charge not known)"),
+    ([[f"1160{i}", "2026-06-11", 30000 + i] for i in range(1, 6)], "11604 (billed $300.04) and 1 more"),
+    ([], None),
+    (None, None),
+])
+def test_the_rank_of_a_claim_sized_in_part_names_what_it_leaves_out(unsized, words):
+    """selfcheck.expected_value's words for a claim no payer answered that a yardstick sizes only in part: each line it
+    leaves out with its charge ('charge not known' where the charge is not), four at most and how many more; an item with
+    no such line keeps the usual words; any other kind of item is not touched."""
+    import json as _json
+    from remitwatch.selfcheck import NO_HISTORY_WORDS, expected_value
+    ev_ = {"lines": []} if unsized is None else {"unsized_lines": unsized}
+    item = {"signal": "NO_ANSWER", "category": "denial", "shortfall_cents": 33000, "evidence": _json.dumps(ev_)}
+    cents, rate, basis = expected_value(item, {})
+    assert (cents, rate) == (33000, None)
+    if words is None:
+        assert basis == NO_HISTORY_WORDS
+    else:
+        assert basis.startswith("Sized in part: nothing prices ") and words in basis and "its $330.00 counts only" in basis, basis
+        assert len(basis) <= 300 and "\u2014" not in basis
+    other = dict(item, signal="UNDERPAID_VS_OWN_RATE", category="underpayment")
+    assert not expected_value(other, {})[2].startswith("Sized in part")
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_one_charge_two_exports_list_under_two_item_ids_is_one_line(tmp_path, kind):
     """The review's a9c6d34e: EMA's weekly exports listed the claim's three charges twice, each export under bill item ids
     of its own, and every line was counted twice ($504.62 billed for a $252.31 claim). A charge is one line however many
@@ -615,10 +790,13 @@ def test_one_charge_two_exports_list_under_two_item_ids_is_one_line(tmp_path, ki
 
 
 # ======================================================================== 4. a procedure EMA shows denied, ranked with its day (K12)
-def _ema_day_world(tmp_path, kind: str, monkeypatch, *, with_repair: bool = True, other_claim: bool = False):
+def _ema_day_world(tmp_path, kind: str, monkeypatch, *, with_repair: bool = True, other_claim: bool = False,
+                   denied: tuple | None = None):
     """EMA's postings of one patient's day, no remittance on file for it: on EMA claim 5 a 17311 charged $650.00, the payer
     allowed $330.00, paid $264.00 and took $20.00 by OA-274 (its non-routine reason: a denial EMA saw) on April 10; beside it,
-    the same day, a 14040 charged $750.00 and paid $560.00 (on claim 5, or with other_claim on the patient's claim 6)."""
+    the same day, a 14040 charged $750.00 and paid $560.00 (on claim 5, or with other_claim on the patient's claim 6).
+    `denied`: (code, charge, paid, denied) one more line on claim 5 that day, the payer's OA-96 for `denied` dollars posted
+    with its payment of `paid` (none when 0)."""
     from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er
     from tests import ema_fixtures as F
     from tests.test_ema_wiring import adj, charge, denial_world, pay
@@ -645,6 +823,12 @@ def _ema_day_world(tmp_path, kind: str, monkeypatch, *, with_repair: bool = True
         rows += [charge(lk, cpt="14040", amount=750, patient=2),
                  pay(lk, "PAPER-5", 560, cpt="14040", patient=2, posted=on, payer=payer),
                  adj(lk, "CO-45", 190, cpt="14040", patient=2, posted=on, contractual=True, payer=payer)]
+    if denied:
+        code, chg, paid, amount = denied
+        rows.append(charge(F.link_no(5), cpt=code, amount=chg, patient=2))
+        if paid:
+            rows.append(pay(F.link_no(5), "PAPER-5", paid, cpt=code, patient=2, posted=on, payer=payer))
+        rows.append(adj(F.link_no(5), "OA-96", amount, cpt=code, patient=2, posted=on, payer=payer))
     denial_world(s, lg, tmp_path, rows)
     lg.close()
     return s, ec
@@ -679,6 +863,27 @@ def test_a_procedure_ema_shows_denied_alone_on_its_day_keeps_its_full_rate(tmp_p
     s.close()
 
 
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("code, chg, rate, paid, denied", [("99213", 150, 9000, 0, 150), ("99213", 150, 9000, 30, 120),
+                                                           ("17312", 500, 37000, 0, 500)])
+def test_a_code_the_multiple_procedure_rule_never_reduces_keeps_its_full_rate_beside_the_days_procedures(
+        tmp_path, kind, monkeypatch, code, chg, rate, paid, denied):
+    """The checker's finding on this unit (2026-12-02): EMA shows the day's 14040 paid in full and its 17311 paid at its
+    share; a visit (99213) or a Mohs add-on stage (17312) the payer denied that day was cut to a later procedure's share as
+    if the multiple-procedure rule reduced it: a $90.00 visit asked $45.00, and one paid $30.00 left the list as paid at the
+    day's share. The rule ranks and reduces procedures only (detect.is_surgical: no visit, no add-on, no drug): the line
+    keeps its full rate, and it is listed while what was paid is under half of it."""
+    s, ec = _ema_day_world(tmp_path, kind, monkeypatch, denied=(code, chg, paid, denied))
+    rates = dict(RATES, **{code: rate})
+    items = ec.ema_denials(s.conn, today="2026-05-03", rate=lambda g, c, y: rates.get(c), share=lambda g: 0.5)
+    got = [i for i in items if i["claim"]["procedure_code"] == code]
+    print([(i["claim"]["procedure_code"], i["expected_cents"], i["evidence"]["expected_basis"]) for i in items])
+    assert [i["expected_cents"] for i in got] == [rate]
+    assert "later procedure" not in got[0]["evidence"]["expected_basis"]
+    assert not [i for i in items if i["claim"]["procedure_code"] == "17311"], "the 17311 is still paid at its share"
+    s.close()
+
+
 # ======================================================================== 5. the payer's own figures before anyone else's (K14, R, K6, K12)
 def _denied(code: str, charge: str, pcn: str, n: int, *, cas: str = "CAS*CO*16*{c}~", mods: str = "", dos: str = DOS) -> str:
     """A claim of one line the payer answered with nothing paid (CO-16 by default: missing information)."""
@@ -689,10 +894,13 @@ def _denied(code: str, charge: str, pcn: str, n: int, *, cas: str = "CAS*CO*16*{
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_medicare_advantage_plans_own_few_amounts_come_before_medicares_fee(tmp_path, kind):
     """K14: a Medicare Advantage plan with no rate of its own for a code but two lines of its own at one amount ($85.00 for
-    99213): a denial is sized at that amount, its own, never at Medicare's fee (before: Medicare's fee came first)."""
+    99213): a denial is sized at that amount, its own, never at Medicare's fee (before: Medicare's fee came first). Medicare's
+    own rate for 99213 is on file ($89.52 on Kentucky's carrier's twelve lines), so the order is what decides it (the
+    checker's break of 2026-12-02, Medicare's fee read first, passed while no Medicare rate was on file)."""
     w = World(tmp_path, kind)
     w.remit(usual("99214", "223.65", "130.00", 100, payer_cfi="16", n=12)
             + usual("99213", "156.66", "85.00", 150, payer_cfi="16", n=2), "20260320", **HUMANA_MA)
+    w.remit(usual("99213", "156.66", "89.52", 170, payer_cfi="MB", n=12), "20260320", **KY)
     w.remit([_denied("99213", "156.66", "CB0000750C017", 750).replace("*0.00*12*", "*0.00*16*", 1)], "20260420", **HUMANA_MA)
     w.run()
     got = w.rows("patient_control_number='CB0000750C017'")

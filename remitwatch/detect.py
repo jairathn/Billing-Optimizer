@@ -1090,6 +1090,13 @@ def _no_charge(charge) -> bool:
     return charge is not None and charge < NO_CHARGE_CENTS
 
 
+def _unsized_lines(lines: list) -> list:
+    """The lines of a claim no payer answered that no yardstick prices (price_unanswered_lines gave them no amount), as
+    [code, date, charge] (the charge None where it is not known): the part of the claim its size leaves out, named on the
+    item so the gap is seen with its amount (rule 1) and the rank says it was sized in part (selfcheck.expected_value)."""
+    return [[x[0], x[1], x[2]] for x in lines if len(x) > 3 and x[3] is None and not _no_charge(x[2])]
+
+
 _OWN = "own"        # an answer on the claim's own EMA claim: whatever part each of its lines bills, it is that line's
 
 
@@ -8373,8 +8380,9 @@ class Detector:
         a second and later surgical procedure at the payer's multiple-procedure share, never above the line's own charge (the
         payer allows the lesser of the two); a code with no rate of the payer's own nor of its product class at the payer's
         own share of the practice's charges (no_rate_size), ranked for the multiple-procedure share like any other (K14: a
-        claim's 11308 and two 11307s with no rate of the payer's own were each counted whole). The modifiers may be a list,
-        EMA's JSON list or a comma list.
+        claim's 11308 and two 11307s with no rate of the payer's own were each counted whole). A procedure nothing prices
+        keeps no amount (None) and still takes its place in that order (_unanswered_order), so a lower procedure beside it
+        is not priced as the day's first. The modifiers may be a list, EMA's JSON list or a comma list.
         `tier`: the clinician's type where the claim names its clinician (the 837's rendering NPI): a PA's or NP's line at
         the payer's PA/NP rate, or at Medicare's 85 percent where Medicare's fee prices it. `ema`: the patient's keys and
         EMA's payer group of the claim's EMA lines ({'person', 'group'}), for a payer whose own yardstick is EMA's postings
@@ -8397,16 +8405,17 @@ class Detector:
                 basis = why if whole is not None else basis
             worth = rate or (int(round(whole / u)) if whole else None)
             priced.append([cpt, dos, charge, rate, u, line, worth, whole, basis])
-        # a second and later surgical procedure at this payer's usual share, as the payer would price them
-        surg = sorted((p for p in priced if p[6] and is_surgical(p[0]) and not _no_charge(p[2])), key=lambda p: -p[6])
+        # a second and later surgical procedure at this payer's usual share, as the payer would price them; a procedure no
+        # yardstick prices still takes its place in the order (_unanswered_order)
+        surg, how = self._unanswered_order([p for p in priced if is_surgical(p[0]) and not _no_charge(p[2])], grp, year)
         for rank, p in enumerate(surg, 1):
             if rank >= 2:
                 pct = self.mppr_pct({"payer_group": grp, "surg_rank": 2 if rank == 2 else 3})[0]
                 if p[3]:
                     p[3] = int(round(p[3] * pct))
-                else:
+                elif p[7]:
                     p[7] = int(round(p[7] * pct))
-                p[8] = f"{p[8]}; multiple-procedure rank {2 if rank == 2 else 3} -> {int(pct * 100)}%"
+                p[8] = f"{p[8]}; multiple-procedure rank {2 if rank == 2 else 3} -> {int(pct * 100)}%" + (f" ({how})" if how else "")
         # a line whose known charge is $0, or a token under $1 (a post-operative visit EMA bills at a penny so the line goes
         # out), is worth nothing: the payer allows the lesser of its rate and the charge (answers-3). Only a line whose charge
         # is not known keeps the payer's rate.
@@ -8419,6 +8428,34 @@ class Detector:
                              f"{', capped at the line charge' if rate and charge is not None and cents == charge < rate * units else ''}")
             out.append([cpt, dos, charge, cents])
         return out
+
+    def _unanswered_order(self, procs: list, grp: str | None, year: str) -> tuple[list, str]:
+        """A claim's procedures (price_unanswered_lines' rows: code, date, charge, rate, units, line, worth, ...) in the order
+        the payer ranks them for the multiple-procedure share, and the words a later one's basis adds where the order was not
+        read from the payer's own figures. Every procedure priced: by what each is worth at the payer, as before. Where a
+        yardstick prices only some, the payer still ranks every one, by its own fees, and those are not on file for the
+        others: all are ranked on one scale such fees follow, Medicare's fee schedule (the line's year, else the nearest year
+        on file), else the charges per unit. One neither scale places ranks first: its worth is not known, so the priced lines
+        take the later, smaller share (an unknown is ranked low, never sized up). The checker's finding of 2026-12-02
+        (ee491fbf): a 14060 no yardstick priced was left out of the order, and the 17311 beside it was priced as the day's
+        first, at its full rate."""
+        if all(p[6] for p in procs):
+            return sorted(procs, key=lambda p: -p[6]), ""
+        from .mpfs import MPFS, medicare_amount
+        unpriced = ", ".join(sorted({str(p[0]) for p in procs if not p[6]}))
+        y = str(year or "")
+        fee_year = min(MPFS, key=lambda k: (abs(int(k) - int(y)), k)) if MPFS and y.isdigit() else (y if y in MPFS else None)
+        state = "IN" if " IN" in (grp or "") else "KY"
+        fee = {id(p): medicare_amount(fee_year, state, p[0]) for p in procs} if fee_year else {}
+        if fee and all(fee.values()):
+            return (sorted(procs, key=lambda p: -fee[id(p)]),
+                    f"ranked by Medicare's fee schedule: nothing prices {unpriced} at this payer")
+        per = {id(p): p[2] / p[4] for p in procs if p[2] and p[2] > 0}
+        if len(per) == len(procs):
+            return (sorted(procs, key=lambda p: -per[id(p)]),
+                    f"ranked by the charges: nothing prices {unpriced} at this payer, and the fee schedule has no amount for it")
+        return (sorted(procs, key=lambda p: (1 if p[6] else 0, -(p[6] or 0))),
+                f"ranked after {unpriced}: nothing prices it at this payer, and its worth is not known")
 
     def _has_835(self, grp: str | None) -> bool:
         """Whether any remittance of this payer group is on file (its lines, or rates the archive kept for a year it took)."""
@@ -8622,6 +8659,7 @@ class Detector:
             self.ema_counts["open_claim_billed_nothing"] += 1
             return False
         expected = sum(x[3] for x in lines if x[3]) if any(x[3] for x in lines) else None
+        by_lines, unsized = expected, _unsized_lines(lines)     # (the lines' own sum, and the lines nothing prices)
         if expected and billed and expected > billed:
             expected = billed               # never valued above what was billed for it
         codes = sorted({x[0] for x in items})
@@ -8775,6 +8813,10 @@ class Detector:
                                     visit_first, pcn)
         timely, deadline, dbasis, file_legal = dt["timely"], dt["deadline"], dt["basis"], dt["legal"]
         soon = bool(dt["first"]) and dt["first"] <= _add_days(newest, 30)
+        if unsized and (expected is None or expected == by_lines):
+            # sized in part: its size is its lines' own sum, which leaves these out (named with their charges). A size
+            # another figure set (what the payer before it left, the claim's charges) covers every line: nothing left out
+            ev["unsized_lines"] = unsized
         if rejected or unsent:
             made = f" (bill made {sent})" if cd["basis"] == SENT_BILLED else ""
             title = (f"In EMA's print batch, never sent to {grp}{made}: {label}" if unsent else
@@ -11832,14 +11874,22 @@ class Detector:
                                                   ema=self._ema_keys_of(lk), bases=bases) if billed else [])
             cents = {(x[0], x[1]): x[3] for x in priced}
             why = {(x[0], x[1]): b for x, b in zip(priced, bases)}
-            new_lines = [[ln[0], ln[1], ln[2], cents.get((ln[0], ln[1])) or 0] + ([part_of[(lk, ln[1], ln[0])]] if part_of.get((lk, ln[1], ln[0])) else [])
+            # a line no yardstick prices keeps no amount (None, never $0.00, which reads as nothing owed: the checker's finding
+            # of 2026-12-02, ee491fbf); a line billed at nothing is worth $0.00
+            new_lines = [[ln[0], ln[1], ln[2], cents[(ln[0], ln[1])] if (ln[0], ln[1]) in cents else 0]
+                         + ([part_of[(lk, ln[1], ln[0])]] if part_of.get((lk, ln[1], ln[0])) else [])
                          for ln in left]
             # each line's yardstick and why, in the order of 'lines' (the item's proof)
             ev["line_basis"] = [why.get((ln[0], ln[1]), "billed at nothing") for ln in left]
-            expected = sum(x[3] for x in new_lines) if any(x[3] for x in new_lines) else None
+            expected = sum(x[3] for x in new_lines if x[3]) if any(x[3] for x in new_lines) else None
+            by_lines, unsized = expected, _unsized_lines(new_lines)
             charges = sum(int(ln[2] or 0) for ln in left)
             if expected and charges and expected > charges:
                 expected = charges          # never valued above what was billed for it
+            if unsized and (expected is None or expected == by_lines):
+                ev["unsized_lines"] = unsized       # sized in part: its lines' own sum leaves these out (with their charges)
+            else:
+                ev.pop("unsized_lines", None)
             codes = sorted({ln[0] for ln in left})
             ev.update(lines=new_lines, codes=codes)
             title = p.get("title") or ""

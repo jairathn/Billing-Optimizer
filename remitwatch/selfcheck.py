@@ -4261,6 +4261,23 @@ def _claim_value(item: dict, dollars: int, grp: str, pairs: list[tuple[str, str 
     return int(round(dollars * rate)), rate, words
 
 
+def _sized_in_part(item: dict, dollars: int) -> str | None:
+    """The rank's words for a claim no payer answered that a yardstick sizes only in part (detect's 'unsized_lines': the
+    lines nothing prices, with their charges): its dollars count only the lines that have one and it is ranked by those (an
+    unknown is ranked low, never sized up: rule 4), the lines it leaves out named with their charges (rule 1). None for any
+    other item. The checker's finding of 2026-12-02 (ee491fbf): such a claim was ranked as if fully sized."""
+    if item.get("signal") not in CLAIM_SIGNALS or '"unsized_lines"' not in str(item.get("evidence") or ""):
+        return None
+    left = [x for x in _ev(item.get("evidence")).get("unsized_lines") or [] if isinstance(x, list) and x and x[0]]
+    if not left:
+        return None
+    named = ", ".join(f"{x[0]} (billed {usd(x[2])})" if len(x) > 2 and isinstance(x[2], (int, float)) and not isinstance(x[2], bool)
+                      else f"{x[0]} (charge not known)"
+                      for x in left[:4]) + (f" and {len(left) - 4} more" if len(left) > 4 else "")
+    return (f"Sized in part: nothing prices {named} at this payer, so its {usd(dollars)} counts only the lines that have a "
+            "yardstick and it is ranked by those; the claim may be worth more")
+
+
 def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     """(expected value in cents, the recovery rate, its basis) for an item: its dollars at stake x the share of denied
     dollars its pattern later recovered, the basis naming the level, whose count it is and any fallback. In this order:
@@ -4300,7 +4317,7 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
             return 0, None, "No yardstick: its size is not known (no rate of the payer's own prices it), so it is ranked last"
         return 0, None, "Nothing at stake on this item"
     if cat not in ("denial", "bundling") or sig in CLAIM_SIGNALS:
-        return dollars, None, NO_HISTORY_WORDS
+        return dollars, None, _sized_in_part(item, dollars) or NO_HISTORY_WORDS
     from . import rarely_paid as rp
     rates = rates or {}
     grp = str(item.get("payer_group") or "")
@@ -4352,7 +4369,9 @@ def apply_expected_values(conn: sqlite3.Connection, rates: dict | None = None) -
     sel = [c if c in cols else f"NULL AS {c}" for c in want]
     # the evidence only where rarely_paid.item_codes reads an item's codes from it (a denial only EMA saw, a whole-claim
     # denial), so the run's facts are found for the codes the drawer shows; read in batches, never the whole table at once
-    sel.append("CASE WHEN signal = 'EMA_DENIED' OR (line_key IS NULL AND claim_key IS NOT NULL) THEN evidence END AS evidence"
+    # (and a claim no payer answered that a yardstick sizes only in part, whose rank says so: _sized_in_part)
+    sel.append("CASE WHEN signal = 'EMA_DENIED' OR (line_key IS NULL AND claim_key IS NOT NULL) "
+               "OR (signal IN ('NO_ANSWER', 'REJECTED_PRE_PAYER') AND instr(evidence, '\"unsized_lines\"') > 0) THEN evidence END AS evidence"
                if {"evidence", "signal", "line_key", "claim_key"} <= cols else "NULL AS evidence")
     lines_on_file = _has_table(conn, "lines")
     cur = conn.execute(f"SELECT {', '.join(sel)} FROM findings WHERE COALESCE(stale, 0) = 0")
