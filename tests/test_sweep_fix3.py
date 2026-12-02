@@ -681,7 +681,7 @@ SVC_P5 = D(2026, 3, 16)
 
 
 def p5_world(store, lg, tmp_path, *, n, first_paid=0.0, reversed_=True, other_number=False, ema_open=False, paid_later=False,
-             noncovered=False, reason="129"):
+             noncovered=False, reason="129", payer="BLUE CROSS TEST"):
     """Claim n (88305, $190.00 charged), its payer claim number PCNY..: the payer's first answer allowed $98.00 and put all
     of it on the deductible (PR-1 $98.00, CO-45 $92.00, paid $0); first_paid: it paid that much instead (PR-1 the rest);
     noncovered: $50.00 of it went on the patient as not covered (PR-96), $48.00 on the deductible.
@@ -689,17 +689,18 @@ def p5_world(store, lg, tmp_path, *, n, first_paid=0.0, reversed_=True, other_nu
     denied the claim the same way with the first answer standing. other_number: the reversal and the denial carry another
     payer claim number. EMA posted the denial's remittance: its $0 answer and the CO-129 $190.00 as an adjustment under its
     check, balance $0; ema_open: EMA posted the $0 answer and nothing else, $190.00 open. paid_later: the payer then paid
-    the service $60.00 on a new answer. reason: the denial's reason (CO-129; CO-22, another plan pays first)."""
+    the service $60.00 on a new answer. reason: the denial's reason (CO-129; CO-22, another plan pays first). payer: the
+    payer's name on every 835 (a state Medicaid plan's for the Medicaid control)."""
     cid, link, day = F.claim_id(n), F.link_no(n), SVC_P5.isoformat()
     icn = f"PCNY{n:03d}"
     after = lambda d: (SVC_P5 + dt.timedelta(days=d)).isoformat()      # noqa: E731
     pr = 98.00 - first_paid
     # the payer's usual rate for 88305 on other patients' claims ($150.00): what the release sized the denial at
-    remit(store, trace=f"8861{n:02d}100", paid_on=after(10), payer="BLUE CROSS TEST", claims=[
+    remit(store, trace=f"8861{n:02d}100", paid_on=after(10), payer=payer, claims=[
         {"pcn": F.claim_id(n * 100 + i), "lines": [ln("88305", 190, 150, [("CO", "45", 40)], svc=after(-5), allowed=150)]} for i in range(25)])
     first = ([("PR", "1", 48), ("PR", "96", 50), ("CO", "45", 92)] if noncovered else
              [("PR", "1", pr), ("CO", "45", 92)] if pr else [("CO", "45", 92)])
-    remit(store, trace=f"8861{n:02d}101", paid_on=after(20), payer="BLUE CROSS TEST", claims=[
+    remit(store, trace=f"8861{n:02d}101", paid_on=after(20), payer=payer, claims=[
         {"pcn": cid, "icn": icn, "received": after(4), "lines": [ln("88305", 190, first_paid, first, svc=day, allowed=98)]}])
     num = f"PCNZ{n:03d}" if other_number else icn
     claims = [{"pcn": cid, "status": "4", "icn": num, "received": after(50), "claim_adj": [("CO", reason, 190)],
@@ -708,9 +709,9 @@ def p5_world(store, lg, tmp_path, *, n, first_paid=0.0, reversed_=True, other_nu
     if reversed_:
         claims.insert(0, {"pcn": cid, "status": "22", "icn": num, "received": after(4), "lines": [
             ln("88305", -190, -first_paid, [(g, c, -a) for g, c, a in first], svc=day, allowed=-98)]})
-    remit(store, trace=f"8861{n:02d}102", paid_on=after(60), payer="BLUE CROSS TEST", claims=claims)
+    remit(store, trace=f"8861{n:02d}102", paid_on=after(60), payer=payer, claims=claims)
     if paid_later:
-        remit(store, trace=f"8861{n:02d}103", paid_on=after(90), payer="BLUE CROSS TEST", claims=[
+        remit(store, trace=f"8861{n:02d}103", paid_on=after(90), payer=payer, claims=[
             {"pcn": F.claim_id(n, sub=2), "icn": f"PCNW{n:03d}", "received": after(70), "lines": [
                 ln("88305", 190, 60, [("PR", "1", 38), ("CO", "45", 92)], svc=day, allowed=98)]}])
     rows = [charge(link, "88305", 190, svc=SVC_P5, posted=SVC_P5 + dt.timedelta(days=2), payer=P["bcbs"]),
@@ -765,6 +766,27 @@ def test_p5_with_the_patients_share_still_open_in_ema_the_work_is_billing_the_pa
     r = p5_item(store, cid)
     assert (r["work_state"], r["state_rule"], r["appeal_block"]) == ("work_now", "bill_patient", "patient_share"), (r["state_rule"], r["state_basis"])
     assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
+    # the next step a person reads says the same: bill the patient the $98.00 (never $0, never the payer's rate), and take the
+    # rest of EMA's $190.00 off as the contractual reduction the payer's first answer named
+    from remitwatch import story
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY_P5)["next_step"]
+    assert (nxt["route"], nxt["expected_cents"]) == ("bill_patient", 9800), (nxt["route"], nxt["expected_cents"], nxt["action"])
+    assert nxt["action"].startswith("Bill the patient $98.00") and "deductible" in nxt["action"], nxt["action"]
+    assert "reversed" in nxt["expected_basis"] and "Medicaid" not in nxt["expected_basis"], nxt["expected_basis"]
+    assert any("$92.00" in s and "$190.00" in s for s in nxt["steps"]), nxt["steps"]
+    assert not [s for s in nxt["steps"] if "$0 " in s or "$0," in s or s.rstrip(".").endswith("$0")], nxt["steps"]
+
+
+def test_p5_control_a_medicaid_plans_reversed_answer_never_makes_a_bill_to_its_member(world, tmp_path):
+    """Control: the same reversed deductible answer from a state Medicaid plan, the line still open in EMA. A Medicaid member
+    is not billed beyond the plan's copay, so the rule never makes it a bill to the patient: today's rules decide."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=65, ema_open=True, payer="KENTUCKY MEDICAID TEST")
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert r["payer_kind"] == "medicaid", (r["payer_group"], r["payer_kind"])
+    assert r["state_rule"] not in ("bill_patient", "payer_share_was_patients"), (r["state_rule"], r["state_basis"])
 
 
 @pytest.mark.parametrize("variant", ["first_paid", "noncovered", "standing", "other_number"])
@@ -959,7 +981,7 @@ def test_p4_controls_a_deeper_cut_a_thin_record_or_another_product_stay_listed(w
 SVC_B = D(2026, 2, 2)
 
 
-def b_world(store, lg, tmp_path, *, n, second=True, first_835=False, paid_later=False):
+def b_world(store, lg, tmp_path, *, n, second=True, first_835=False, paid_later=False, last=("226", "N706")):
     """Bill n (99214 $281.76 and 17110 $200.00, $481.76) went first to Cigna, whose payments EMA posted ($72.52 and $50.00,
     $122.52, under a check no 835 carries) with its write-downs ($159.24 and $111.95, $271.19); the patient paid $40.00.
     Blue Cross (its usual rates $150.00 and $111.65 on other patients' claims) processed it as second payer (status 2 on
@@ -967,7 +989,8 @@ def b_world(store, lg, tmp_path, *, n, second=True, first_835=False, paid_later=
     shows Blue Cross's $3.10 write-off (CO-253) between the two and $44.95 open. (EMA keeps write-downs by reason code,
     not by payer: one under the first payer's own reason code would count as the first payer's.) second=False: Blue Cross is EMA's primary, it answered
     the claim as primary (status 1) and denied it the same way, and Cigna paid nothing. first_835: Cigna's payment came on
-    an 835 (the archive's rule reads it). paid_later: Blue Cross then paid its $48.05 as second payer."""
+    an 835 (the archive's rule reads it). paid_later: Blue Cross then paid its $48.05 as second payer. last: the reason and
+    remark of Blue Cross's newest denial (CO-226 N706; CO-50 with no remark, a denial of its own that asks for nothing)."""
     cid, link = F.claim_id(n), F.link_no(n)
     after = lambda d: SVC_B + dt.timedelta(days=d)      # noqa: E731
     day = SVC_B.isoformat()
@@ -994,8 +1017,9 @@ def b_world(store, lg, tmp_path, *, n, second=True, first_835=False, paid_later=
                                                                          ln("17110", 200, 0, [("CO", "252", 200)], svc=day)]}])
     remit(store, trace=f"8891{n:02d}103", paid_on=after(119).isoformat(), claims=[
         {"pcn": cid, "status": "4", "icn": f"BCB{n:03d}C", "received": after(100).isoformat(),
-         "claim_adj": [("CO", "226", 481.76)], "crmk": ["N706"], "lines": [ln("99214", 281.76, 0, [("CO", "226", 281.76)], svc=day, rmk=["N706"]),
-                                                                          ln("17110", 200, 0, [("CO", "226", 200)], svc=day, rmk=["N706"])]}])
+         "claim_adj": [("CO", last[0], 481.76)], "crmk": [x for x in last[1:] if x],
+         "lines": [ln("99214", 281.76, 0, [("CO", last[0], 281.76)], svc=day, rmk=[x for x in last[1:] if x]),
+                   ln("17110", 200, 0, [("CO", last[0], 200)], svc=day, rmk=[x for x in last[1:] if x])]}])
     first, second_payer = ("Cigna", P["bcbs"]) if second else (P["bcbs"], "Cigna")
     rows = [charge(link, "99214", 281.76, svc=SVC_B, primary=first, secondary=second_payer),
             charge(link, "17110", 200.00, svc=SVC_B, primary=first, secondary=second_payer),
@@ -1038,6 +1062,11 @@ def test_b_a_second_payers_denial_is_worth_the_share_the_first_payer_left_never_
     store.conn.row_factory = None
     nxt = story.explain(store.conn, r["finding_id"], today=TODAY_B)["next_step"]
     assert nxt["route"] == "corrected", nxt["route"]
+    # the next step a person reads: the claim again with the first payer's EOB, worth the share it left (never the rate)
+    assert nxt["action"].startswith("Send Anthem / BCBS the claim again with Cigna's EOB attached"), nxt["action"]
+    assert "$48.05" in nxt["action"], nxt["action"]
+    assert nxt["expected_cents"] == 4805 and nxt["expected_basis"].startswith("the share the first payer left"), (
+        nxt["expected_cents"], nxt["expected_basis"])
 
 
 def test_b_control_a_payer_that_is_emas_primary_keeps_its_own_sizing(world, tmp_path):
@@ -1047,6 +1076,17 @@ def test_b_control_a_payer_that_is_emas_primary_keeps_its_own_sizing(world, tmp_
     cid = b_world(store, lg, tmp_path, n=92, second=False)
     run(store, TODAY_B)
     assert not [r for r in b_items(store, cid) if r["state_rule"] == "second_payer_share"], brief(b_items(store, cid))
+
+
+def test_b_control_a_second_payers_denial_for_a_reason_of_its_own_keeps_todays_rules(world, tmp_path):
+    """Control: Blue Cross processed the bill as second payer, then denied it for a reason of its own (CO-50, no remark),
+    which asks for no payment information of the first payer. Sending the claim again with Cigna's EOB is not its step:
+    the rule leaves it to today's rules."""
+    store, lg = world
+    cid = b_world(store, lg, tmp_path, n=94, last=("50", None))
+    run(store, TODAY_B)
+    got = b_items(store, cid)
+    assert got and not [r for r in got if r["state_rule"] == "second_payer_share"], brief(got)
 
 
 @pytest.mark.parametrize("variant", ["first_835", "paid_later"])

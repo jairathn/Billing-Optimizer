@@ -219,3 +219,34 @@ Left Work now by this branch: 27 items (P3 7, D 2, P5 3, P2 9, P4 6). Still list
 
 Run health: no error steps; the keep-rule bump re-summarized the ledger once (cycle 1: 25 s, 105 MB peak), not again in
 cycle 2; detection's peak memory 1.41 GB (the release's 1.41 GB).
+
+## Follow-up: the next step a person reads for P5 and B (found reading the whole diff before the suites)
+
+What was wrong: the states were right, but the item's panel (remitwatch/story.py) said something else.
+
+- P5's bill_patient: the panel read "Bill the patient $0", its step "Put $0 on the patient's next statement", worth $0
+  "a Medicaid member is not billed beyond the plan's copay". The bill-the-patient step reads the share from a standing
+  835 answer (states.paid_proof), and P5's share is on an answer the payer reversed. Now the state keeps what the step
+  names (res['reversed_share']) and the panel says "Bill the patient $98.00: <payer>'s own first answer allowed $98.00
+  and put all of it on the patient's deductible; it reversed that answer ...", with the step to take the rest of EMA's
+  open balance off (the first answer's contractual reduction) before the bill, worth the share.
+- A Medicaid plan's member is never billed beyond the plan's copay (the existing bill-the-patient step says so), so P5
+  never makes a Medicaid item a bill to the patient: today's rules decide it (done still applies when EMA shows nothing
+  open).
+- B's corrected claim: the panel read the generic "Correct the claim as the reason and remark codes say ... frequency
+  7", worth "the payer's usual rate for the code less what it paid". Now it reads the spec's step, "Send <payer> the
+  claim again with <first payer>'s EOB attached (it asked for the primary's payment information): <first payer> paid
+  first ($122.52, posted in EMA only), and <payer> can owe only the share <first payer> left, $48.05", worth "the share
+  the first payer left". A Medicare second payer keeps this step (not Medicare's own reopening wording).
+- B only for a denial that asks for the first payer's payment information (states.PRIMARY_INFO_CARCS 22, 226, 252;
+  PRIMARY_INFO_RARCS MA04, N4, N479, N706): a second payer's denial for a reason of its own (CO-50) is worked as that
+  reason says, never "send the EOB".
+
+Tests (failed before, pass now, both store kinds): the P5 bill_patient test checks the panel (action, steps, $98.00
+worth, its basis); a Medicaid control; the B test checks the panel (the EOB step, $48.05 worth, "the share the first
+payer left"); a CO-50 control. Break checks, each restored exactly: the P5 step's dispatch off, the Medicaid guard off,
+the B reason check off, the B step off: each makes its test fail on both store kinds.
+
+Effect on the release's run store (read-only, all 3,222 Work now items): no state moves against the measured branch (the
+P5 item still billed to the patient is not a Medicaid plan's; B's item is a CO-226 N706 denial). The measurement above
+stands; the panel text is not part of the gold line.

@@ -3501,13 +3501,15 @@ def reversed_share(fx: dict) -> dict | None:
         out.append({"source": "835", "kind": "reversal", "date": r["date"],
                     "text": f"{row_group(r)[0]} reversed that answer on {day(r['date'])}" + (f" (check ending {r['check_tail']})" if r.get("check_tail") else "")})
     return {"share": sum(s for _x, s in hits), "allowed": sum(x.get("allowed") or 0 for x, _s in hits),
+            "co": sum(a for x, _s in hits for g, _c, a in x["adj"] if g == "CO" and a > 0),
             "words": _pr_words([a for x, _s in hits for a in x["adj"]]), "rows": out}
 
 
 def _reversed_share_state(fx: dict, res: dict, put) -> dict | None:
     """P5's state (reversed_share): EMA shows nothing open on the service's lines (the patient paid, or the share was taken
     off): done, payer_share_was_patients; else the work is billing the patient that share, never asking the payer (bill_patient,
-    sized at the share, kept out of every appeal)."""
+    sized at the share, kept out of every appeal; res['reversed_share'] holds what the story's step names). A Medicaid
+    plan's member is not billed beyond the plan's copay: for one, today's rules decide whatever is open."""
     rs = reversed_share(fx)
     if not rs:
         return None
@@ -3523,16 +3525,24 @@ def _reversed_share_state(fx: dict, res: dict, put) -> dict | None:
     if tot["n"] and not tot["facility"] and tot["balance"] <= 100:
         res["appeal_block"] = "paid"
         return put("done", "payer_share_was_patients", f"{lead}, and EMA shows nothing open on it", rows)
+    if fx["item"].get("payer_kind") == "medicaid":
+        return None
     left = rs["share"]
     if tot["n"] and not tot["several"]:
         left = max(rs["share"] - max(tot["pat_paid"], 0) - max(tot["pat_adj"], 0), 0)
     res["appeal_block"] = "patient_share"
     res["size_cents"] = left
+    res["reversed_share"] = {"left": left, "share": rs["share"], "allowed": rs["allowed"], "co": rs["co"], "words": rs["words"]}
     return put("work_now", "bill_patient", f"{lead}: bill the patient {usd(left)}", rows)
 
 
 # the rules whose state sizes the item (res['size_cents']): detect's save stores that size (Detector._set_states)
 SIZED_RULES = frozenset({"bill_patient", "second_payer_share"})
+# a second payer's denial that asks for the first payer's payment information (sweep fix 3, B): another plan pays first
+# (CARC 22), information or an attachment the payer asked for is missing (226, 252), the primary's payment or EOB is
+# missing (RARC MA04, N4, N479), documentation is missing (N706)
+PRIMARY_INFO_CARCS = frozenset({"22", "226", "252"})
+PRIMARY_INFO_RARCS = frozenset({"MA04", "N4", "N479", "N706"})
 
 
 def second_payer_share(fx: dict) -> dict | None:
@@ -3541,10 +3551,15 @@ def second_payer_share(fx: dict) -> dict | None:
     only from EMA (posted before the denial under a check no 835 carries: the archive's other_payer_paid_first reads the
     payments on 835s). What the second payer can owe is the share the first payer left: EMA's charges less the first
     payer's payments and the write-downs posted under its name before this answer, less what the patient paid (sweep fix 3,
-    B). None when the second payer has since paid or put the service on the patient (its later answer decides), or a
-    surgery center's line. {'left', 'first', 'paid', 'written', 'rows'}."""
+    B). Only a denial that asks for the first payer's payment information (PRIMARY_INFO_CARCS, PRIMARY_INFO_RARCS): one for a
+    reason of the second payer's own is worked as that reason says. None when the second payer has since paid or put the
+    service on the patient (its later answer decides), or a surgery center's line. {'left', 'first', 'paid', 'written',
+    'rows'}."""
     f = fx["item"]
     if f.get("category") not in ("denial", "bundling") or f.get("signal") in OWN_RULES or f.get("signal") in EMA_ONLY:
+        return None
+    said = {str(c).strip().rsplit("-", 1)[-1].upper() for c in f"{f.get('carc') or ''},{f.get('rarc') or ''}".split(",") if str(c).strip()}
+    if not said & (PRIMARY_INFO_CARCS | PRIMARY_INFO_RARCS):
         return None
     from .settled import same_company
     grp, mine = f.get("payer_group"), str(f.get("payment_date") or "")[:10]
@@ -3599,6 +3614,7 @@ def _second_payer_share_state(fx: dict, res: dict, put, past_all: bool) -> dict 
                    f"share {who} could owe as second payer", sp["rows"])
     res["appeal_block"] = "corrected"
     res["size_cents"] = sp["left"]
+    res["second_share"] = {"first": sp["first"], "paid": sp["paid"], "left": sp["left"]}
     return put("work_now", "second_payer_share", f"{sp['first']} paid first ({usd(sp['paid'])}, EMA only): {who} can owe only the share "
                f"{sp['first']} left, {usd(sp['left'])}. Send {who} the claim again with {sp['first']}'s EOB attached (it asked for the "
                "primary's payment information)", sp["rows"])
