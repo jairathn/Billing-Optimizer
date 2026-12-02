@@ -313,6 +313,10 @@ def test_p3_an_open_second_payer_item_the_spending_account_settled_goes_to_done_
     proof = x["evidence"]
     assert proof and proof[0]["source"] == "835" and "PR-2 $11.01" in proof[0]["text"] and "-$11.01" in proof[0]["text"], proof
     assert not s.conn.execute("SELECT 1 FROM finding_events WHERE finding_id=? AND kind='kept_by_selfcheck'", (fid,)).fetchone()
+    from tests.test_story import plain
+    out = story.explain(s.conn, fid, ledger=None, today="2026-05-10")
+    plain(out)
+    assert out["next_step"]["route"] == "nothing", out["next_step"]
     # stable: the next run closes it the same way
     B._run(s, "2026-05-11", 3)
     f = {x["finding_id"]: x for x in B._snb(s)}[fid]
@@ -430,6 +434,10 @@ def test_p4_an_item_listed_before_is_closed_as_done_with_the_remittance_and_emas
     assert sources.count("835") == 2 and "production" in sources, x["evidence"]
     assert any("CO-100" in r["text"] for r in x["evidence"]) and any("ending P9" in r["text"] for r in x["evidence"]), x["evidence"]
     assert not s.conn.execute("SELECT 1 FROM finding_events WHERE finding_id=? AND kind='kept_by_selfcheck'", (fid,)).fetchone()
+    from tests.test_story import plain
+    out = story.explain(s.conn, fid, ledger=None, today="2026-05-04")
+    plain(out)
+    assert out["next_step"]["route"] == "nothing", out["next_step"]
     lg.close()
 
 
@@ -676,3 +684,42 @@ def test_p6_an_appeal_recorded_in_emas_ar_keeps_the_item_with_its_work(store, le
                            svc=D(2024, 12, 10), cpt="11102", note="11/18/2025 called the plan, appeal sent with the retro authorization")])
     y = st(store, AUTH_TODAY)
     assert y["rule"] != "auth_on_claim" and y["work_state"] in ("work_now", "waiting"), (y["work_state"], y["rule"], y["state_basis"])
+
+
+def test_the_new_states_read_plainly_in_the_drawer(store, ledger, tmp_path):
+    """The drawer's story, verdict and next step of a clean-up (P1), a filed-late EMA denial (P5) and an authorization
+    denial whose window closed (P6) keep the wording rules (no em dashes, no ISO dates, zero as $0) and offer no work."""
+    from tests.test_story import plain
+    sweep_world(store, ledger, tmp_path, n=10)
+    out = story.explain(store.conn, "F1", ledger=None, today=TODAY)
+    plain(out)
+    assert out["next_step"]["route"] == "nothing", out["next_step"]
+    store.conn.execute("DELETE FROM findings")
+    store.conn.commit()
+    sub = tmp_path / "p5"
+    sub.mkdir()
+    from remitwatch import ema_ledger as el
+    lg = el.Ledger.open(str(sub / "ema_ledger.sqlite"))
+    try:
+        for t in ("ema_lines", "ema_line_payments", "ema_line_reasons", "ema_link_map", "ema_link_events"):
+            store.conn.execute(f"DELETE FROM {t}")
+        store.conn.commit()
+        ema_denied_late(store, lg, sub, dos=D(2025, 1, 10), entered=D(2025, 8, 23), denied=D(2025, 9, 4))
+        assert st(store, "2025-10-01")["rule"] == "filed_late"
+        out = story.explain(store.conn, "F1", ledger=None, today="2025-10-01")
+        plain(out)
+        assert out["next_step"]["route"] == "nothing", out["next_step"]
+    finally:
+        lg.close()
+    store.conn.execute("DELETE FROM findings")
+    store.conn.commit()
+    _auth_world(store, prior_auth="A1")
+    tk = store.conn.execute("SELECT transaction_key FROM transactions WHERE trace_number=?", (F.check_no(1),)).fetchone()[0]
+    item(store, signal="DENIED_AUTH", carc="197", procedure_code="11102", billed_code="11102", service_date=AUTH_DOS,
+         payment_date=AUTH_ANSWER, payer_name="ANTHEM BLUE CROSS", payer_group="Anthem / BCBS Medicare Advantage",
+         payer_kind="medicare_advantage", charge_cents=18000, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk,
+         appeal_deadline="2025-05-01")
+    assert st(store, AUTH_TODAY)["rule"] == "auth_on_claim"
+    out = story.explain(store.conn, "F1", ledger=None, today=AUTH_TODAY)
+    plain(out)
+    assert out["next_step"]["route"] == "nothing", out["next_step"]

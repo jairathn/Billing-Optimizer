@@ -4941,11 +4941,12 @@ def posted_net_of_own_offset(f: dict) -> tuple[str, list] | None:
     reasons = ", ".join(sorted({str(p[0]) for p in plb})) or "an adjustment"
     added = (f"; {usd(sum(int(c[3]) for c in cas))} of it the payer added to the lines ("
              + ", ".join(f"{c[0]} {c[2]} -{usd(c[3])}" for c in cas) + ")") if cas else ""
+    cash = lambda c: usd(c) if c else "$0"      # noqa: E731  (zero as $0)
     rows = [{"source": "835", "kind": "proof", "date": on,
-             "text": f"The 835 of {day(on)} paid {usd(o.get('claims_paid'))} on its claims{added}"},
+             "text": f"The 835 of {day(on)} paid {cash(o.get('claims_paid'))} on its claims{added}"},
             {"source": "835", "kind": "proof", "date": on,
              "text": f"On the same remittance the payer took {usd(x)} back (PLB {reasons}"
-                     + (", naming this payment's own claim" if not cas else "") + f"): the deposit was {usd(o.get('deposit_cents'))}"}]
+                     + (", naming this payment's own claim" if not cas else "") + f"): the deposit was {cash(o.get('deposit_cents'))}"}]
     rows += [{"source": "production", "kind": "payment", "date": e[0],
               "text": f"EMA posted {usd(e[2])} on {day(e[0])} under a check ending {tail(e[1]) or '?'}"} for e in ema]
     held = sum(int(e[2] or 0) for e in ema)
