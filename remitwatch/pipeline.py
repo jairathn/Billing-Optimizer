@@ -367,12 +367,49 @@ def _same_bytes(path: str | None, sha: str) -> bool:
         return False
 
 
+def reread_837_zip(conn, zf, want: dict[str, set[str]], read: set[str]) -> int:
+    """(insurer map unit 2) Read again the 837 files kept inside a zip a host holds (an archive of the folder, the
+    serverless site's first-load archive, a zip a person uploaded): each member whose own name (the last part of its path)
+    is the name a file to read again was read under is read, and read again only when its bytes' SHA-256 is that file's.
+    `want` ({lower-case name: {sha256}}) loses each file found, and `read` gains it. Returns the claims updated. A member
+    larger than any claim file, or damaged in the zip, is passed over (logged)."""
+    import hashlib
+    import zipfile
+    import zlib
+
+    from . import runlog, x12_837
+    from .dropbox_sync import MAX_X12_BYTES
+    updated = 0
+    for info in zf.infolist():
+        name = os.path.basename(info.filename.replace("\\", "/")).lower()
+        shas = want.get(name)
+        if not shas or info.is_dir() or info.file_size > MAX_X12_BYTES:
+            continue
+        try:
+            data = zf.read(info)
+        except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, OSError) as exc:
+            runlog.caught(exc, "reread_837_zip")       # an encrypted or damaged member: the others are still read
+            continue
+        sha = hashlib.sha256(data).hexdigest()
+        if sha not in shas:
+            continue                                    # the same name, other bytes: never read as that file
+        updated += int(x12_837.reread_837_bytes(conn, data).get("updated") or 0)
+        read.add(sha)
+        shas.discard(sha)
+        if not shas:
+            del want[name]
+        if not want:
+            break
+    return updated
+
+
 def reread_837(store, *, data_dir: str | None = None, deadline: float | None = None, log=print) -> dict:
     """(F3a's need) Read again, once, each 837 file whose claims were read before x12_837.READ_VERSION, from the copy this
     server read it from (the path its files row names) or, when that copy has moved, from a file of the same name and the
-    same bytes under the Dropbox mirror (REMITWATCH_DATA_DIR) or the kept uploads (uploads.upload_dir). Only bytes whose
-    SHA-256 is the file's are read; a file not found is counted ('missing') and kept as it was read, never guessed at.
-    Returns {'listed', 'read', 'claims' (claims updated), 'missing', 'remaining' (left for the next cycle by the
+    same bytes under the Dropbox mirror (REMITWATCH_DATA_DIR) or the kept uploads (uploads.upload_dir), or (the insurer
+    map's version 5: every 837 the server holds) from a member of that name and those bytes of a zip there. Only bytes
+    whose SHA-256 is the file's are read; a file not found is counted ('missing') and kept as it was read, never guessed
+    at. Returns {'listed', 'read', 'claims' (claims updated), 'missing', 'remaining' (left for the next cycle by the
     deadline)}; {} with nothing to do."""
     from . import x12_837
     conn = store.conn
@@ -400,6 +437,17 @@ def reread_837(store, *, data_dir: str | None = None, deadline: float | None = N
             rows[sha] = (path, name or (os.path.basename(path) if path else None), size)
     by_name: dict[str, list[str]] | None = None      # the data folder's files by name, listed once, when a copy moved
     read: set[str] = set()
+    not_found: list[str] = []                         # no loose copy: looked for in the zips the server holds
+
+    def listing() -> dict[str, list[str]]:
+        nonlocal by_name
+        if by_name is None:
+            by_name = {}
+            for root in roots:
+                for dp, _dirs, files in os.walk(root):
+                    for f in files:
+                        by_name.setdefault(f.lower(), []).append(os.path.join(dp, f))
+        return by_name
     for n, sha in enumerate(todo):
         if deadline is not None and time.time() > deadline:
             out["remaining"] = len(todo) - n
@@ -407,13 +455,7 @@ def reread_837(store, *, data_dir: str | None = None, deadline: float | None = N
         path, name, size = rows.get(sha, (None, None, None))
         found = path if _same_bytes(path, sha) else None
         if found is None and name:
-            if by_name is None:
-                by_name = {}
-                for root in roots:
-                    for dp, _dirs, files in os.walk(root):
-                        for f in files:
-                            by_name.setdefault(f.lower(), []).append(os.path.join(dp, f))
-            for p in by_name.get(name.lower(), []):
+            for p in listing().get(name.lower(), []):
                 try:
                     if size is not None and os.path.getsize(p) != size:
                         continue
@@ -423,7 +465,10 @@ def reread_837(store, *, data_dir: str | None = None, deadline: float | None = N
                     found = p
                     break
         if found is None:
-            missing.add(sha)
+            if name:
+                not_found.append(sha)
+            else:
+                missing.add(sha)
             continue
         with open(found, "rb") as fh:
             data = fh.read()
@@ -433,6 +478,29 @@ def reread_837(store, *, data_dir: str | None = None, deadline: float | None = N
         out["claims"] += int(r.get("updated") or 0)
         if out["read"] % 250 == 0:
             log(f"  837 files read again: {out['read']} of {len(todo)}")     # (the cycle's log also proves it is alive)
+    if not_found:
+        # (insurer map unit 2) a file with no loose copy left may be inside a zip the server holds: every zip of the data
+        # folder and the kept uploads is opened (its directory only) and its members of a wanted name are read
+        import zipfile
+
+        from . import runlog
+        want: dict[str, set[str]] = {}
+        for sha in not_found:
+            want.setdefault(str(rows[sha][1]).lower(), set()).add(sha)
+        for zp in sorted({p for f, ps in listing().items() if f.endswith(".zip") for p in ps}):
+            if not want:
+                break
+            if deadline is not None and time.time() > deadline:
+                out["remaining"] += sum(len(v) for v in want.values())
+                not_found = [s for s in not_found if s in read]     # left for the next cycle, not missing
+                break
+            try:
+                with zipfile.ZipFile(zp) as zf:
+                    out["claims"] += reread_837_zip(conn, zf, want, read)
+            except (OSError, zipfile.BadZipFile) as exc:
+                runlog.caught(exc, "reread_837_zip")    # a zip that does not open: the next one is looked in
+        out["read"] += sum(1 for s in not_found if s in read)
+        missing |= {s for s in not_found if s not in read}
     missing |= reread_stuck(conn, read)
     out["missing"] = len(missing)
     remember_reread(conn, "server", missing)

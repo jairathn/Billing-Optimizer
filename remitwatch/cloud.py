@@ -1123,16 +1123,29 @@ def apply_production_items(store, slot: ProductionSlot, items: list[tuple[dict, 
 REREAD_837_BATCH = 200          # 837 files fetched at once to be read again (about 7 MB on the real archive)
 
 
+def _fetch_to_file(client, path: str, dest: str, deadline: float) -> bool:
+    """Stream a Dropbox file to `dest`, a piece at a time: the first load's archive can be hundreds of MB, more than the
+    store image leaves free in memory. False when the deadline came first (the next run of the chain fetches it again)."""
+    with open(dest, "wb") as fh:
+        for chunk in client.download_chunks(path):
+            fh.write(chunk)
+            if time.time() > deadline:
+                return False
+    return True
+
+
 def reread_837(store, client, *, deadline: float, log=print) -> dict:
     """(F3a's need) This host's once-only read again of the 837 files whose claims were read before x12_837.READ_VERSION
     (pipeline.reread_837 is the server's): each is fetched from Dropbox by the name it was read under (the folder's files
-    this store has seen, dropbox_seen; never the first load's archive), and its bytes are read only when their SHA-256 is
-    the file's. Stops at the deadline ('remaining': the next run of the chain goes on). A file Dropbox no longer has, or
-    holds under that name with other bytes, is counted ('missing') and kept as it was read; a download that may work next
-    time ('download_errors') is tried again by a later run. Returns {} when there is nothing to read again."""
-    from . import x12_837
+    this store has seen, dropbox_seen), and its bytes are read only when their SHA-256 is the file's. A file read from the
+    first load's archive (ingest_zip) with no loose copy left is read from that archive (the insurer map's version 5:
+    every 837 this host holds is read again), streamed to the scratch folder once per run, never held in memory. Stops at
+    the deadline ('remaining': the next run of the chain goes on). A file Dropbox no longer has, or holds under that name
+    with other bytes, is counted ('missing') and kept as it was read; a download that may work next time
+    ('download_errors') is tried again by a later run. Returns {} when there is nothing to read again."""
+    from . import runlog, x12_837
     from .dropbox_sync import permanent_download_error
-    from .pipeline import REREAD_837_META, remember_reread, reread_memory, reread_stuck
+    from .pipeline import REREAD_837_META, remember_reread, reread_837_zip, reread_memory, reread_stuck
     conn = store.conn
     todo = x12_837.files_to_reread(conn)
     if not todo:
@@ -1157,6 +1170,13 @@ def reread_837(store, client, *, deadline: float, log=print) -> dict:
         if fid:
             where.setdefault(os.path.basename(str(path or "")).lower(), []).append(fid)
     left = {sha: list(where.get(names.get(sha) or "", [])) for sha in todo}
+    # the first load's archive: each member it gave is 'zip:<member>' with the path '<archive>!<member>' (ingest_zip)
+    archives: dict[str, set[str]] = {}
+    for fid, path in conn.execute("SELECT id, path FROM dropbox_seen WHERE id LIKE 'zip:%'"):
+        member, p = str(fid)[4:], str(path or "")
+        if member and p.endswith("!" + member):
+            archives.setdefault(os.path.basename(member.replace("\\", "/")).lower(), set()).add(p[:-len(member) - 1])
+    from_archive: set[str] = set()          # no loose copy (left): read from the archive after the loose files
 
     def fetch(job: tuple):
         sha, fid = job
@@ -1165,7 +1185,12 @@ def reread_837(store, client, *, deadline: float, log=print) -> dict:
         except Exception as exc:       # noqa: BLE001  (sorted below: gone for good, or worth another run)
             return sha, fid, exc
     pending = [s for s in todo if left[s]]
-    missing |= {s for s in todo if not left[s]}
+    for s in todo:
+        if not left[s]:
+            if archives.get(names.get(s) or ""):
+                from_archive.add(s)
+            else:
+                missing.add(s)
     read: set[str] = set()
     while pending:
         if time.time() > deadline:
@@ -1186,13 +1211,47 @@ def reread_837(store, client, *, deadline: float, log=print) -> dict:
                 out["read"] += 1
                 out["claims"] += int(r.get("updated") or 0)
                 continue
-            # gone from Dropbox, or that name holds other bytes now: the next file of the same name, if there is one
+            # gone from Dropbox, or that name holds other bytes now: the next file of the same name, if there is one, else
+            # the archive's copy, if the first load read one
             if left[sha]:
                 again.append(sha)
+            elif archives.get(names.get(sha) or ""):
+                from_archive.add(sha)
             else:
                 missing.add(sha)
         got = None
         pending = again + pending
+    late: set[str] = set()                  # the deadline came first: the next run of the chain goes on ('remaining')
+    retry: set[str] = set()                 # the archive could not be fetched this time: a later run asks again
+    for zp in sorted({z for s in from_archive for z in archives[names[s]]}):
+        want: dict[str, set[str]] = {}
+        for s in from_archive - read:
+            if zp in archives[names[s]]:
+                want.setdefault(names[s], set()).add(s)
+        if not want:
+            continue
+        if out["remaining"] or time.time() > deadline:
+            late |= set().union(*want.values())
+            continue
+        tmp = os.path.join(runtime.tmp_dir(), "reread-archive.zip")
+        try:
+            whole = _fetch_to_file(client, zp, tmp, deadline)
+            if whole:
+                with zipfile.ZipFile(tmp) as zf:
+                    out["claims"] += reread_837_zip(conn, zf, want, read)
+            else:
+                late |= set().union(*want.values())
+        except Exception as exc:       # noqa: BLE001  (sorted below: gone for good, or worth another run)
+            runlog.caught(exc, "reread_837_archive")
+            if not (permanent_download_error(exc) or isinstance(exc, zipfile.BadZipFile)):
+                out["download_errors"] += 1         # a timeout, a busy server, a full scratch folder: a later run asks again
+                retry |= set().union(*want.values())
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    out["read"] += len(from_archive & read)
+    out["remaining"] += len(late - read)
+    missing |= from_archive - read - late - retry
     missing |= reread_stuck(conn, read)     # read, and its claims are not the ones the file makes now: nothing to change
     out["missing"] = len(missing)
     out["noted"] = missing != known
