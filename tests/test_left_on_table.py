@@ -11,6 +11,9 @@ is a group here, with the rule that should have listed it:
        line rule read only lines allowed nothing, the underpayment rule only paid lines.
   E1   a denial only EMA saw, from the visit's first payer, beside an 835 that is only the second payer's answer: any
        835 line of the bill and date counted as the denial's own remittance.
+  E2   a line with nothing posted, open with insurance, long after the payer paid the claim's other lines, no 835 on
+  N1   file; and a line the payer's own write-down answered with nothing paid, the rest open with insurance: the
+       answered rule calls the claim answered and the EMA denial rule read only lines with a reason or the A/R's Denied.
 
 Every claim, member number, amount and date here is invented (tests/test_remitwatch.remit, tests/test_features.svc).
 Each test runs on the server's store file and on the compact in-memory store the serverless cycle builds and analyses.
@@ -433,6 +436,168 @@ def test_e1_listed_on_the_billers_list_and_a_persons_decision_stands(tmp_path, k
         s.conn.commit()
         TW.run(s, today="2026-05-04")
         again = s.query("SELECT status FROM findings WHERE signal='EMA_DENIED' AND ema_link=? AND COALESCE(stale,0)=0", (LINK,))
+        assert [r["status"] for r in again] == ["lost"]
+    finally:
+        lg.close()
+        s.close()
+
+
+# ============================================================================================================ E2 and N1
+# A line EMA shows open with insurance, nothing paid on it, no reason posted and nothing on the patient, long after the
+# visit's payer answered, with no remittance on file: E2, the payer paid the claim's other lines and nothing at all was
+# posted on this one (sample DE7: a biopsy beside a paid shave and visit); N1, the payer's own answer of the line (its
+# write-down under its check) left the rest open, nothing paid (sample NE7: a new patient visit of a Medicaid plan). The
+# answered rule calls the claim answered and the EMA denial rule read only lines with a denial reason or the A/R's Denied
+# row: no rule listed the money.
+LINK_E2, LINK_N1 = F.link_no(3), F.link_no(4)
+
+
+def _e2_rows(svc: dt.date, *, answered: int = 30, charged: dt.date | None = None, biopsy: float = 152.86,
+             status: str = "Payment Pending", extra=()) -> list[dict]:
+    """EMA claim 3, one visit of patient 2 (first payer Testcare): the payer paid the visit (99214) and the shave (11312)
+    `answered` days after it, with its write-downs; nothing at all is posted on the biopsy (11102)."""
+    kw = dict(patient=2, svc=svc, primary=P["commercial"], status=status)
+    on = svc + dt.timedelta(days=answered)
+    rows = [TW.charge(LINK_E2, cpt="99214", amount=223.65, payer=P["commercial"], **kw),
+            TW.charge(LINK_E2, cpt="11312", amount=242.80, payer=P["commercial"], **kw),
+            TW.charge(LINK_E2, cpt="11102", amount=biopsy, payer=P["commercial"], posted=charged, **kw),
+            TW.pay(LINK_E2, "PAPER-E2", 80.02, cpt="99214", posted=on, payer=P["commercial"], **kw),
+            TW.adj(LINK_E2, "CO-45", 108.63, cpt="99214", posted=on, contractual=True, payer=P["commercial"], **kw),
+            TW.pay(LINK_E2, "PAPER-E2", 124.87, cpt="11312", posted=on, payer=P["commercial"], **kw),
+            TW.adj(LINK_E2, "CO-45", 117.93, cpt="11312", posted=on, contractual=True, payer=P["commercial"], **kw)]
+    return rows + list(extra)
+
+
+def _n1_rows(svc: dt.date, *, answered: int = 40, by: str = P["optum"], extra=()) -> list[dict]:
+    """EMA claim 4, a new patient visit of patient 0 (99204, first payer Optum): the payer's $0 answer under its check with
+    its write-down (CO-45) `answered` days after the visit; nothing paid, $84.20 left open with insurance."""
+    kw = dict(patient=0, svc=svc, primary=P["optum"], status="Payment Pending")
+    on = svc + dt.timedelta(days=answered)
+    return [TW.charge(LINK_N1, cpt="99204", amount=293.16, payer=P["optum"], **kw),
+            TW.pay(LINK_N1, "PAPER-N1", 0, cpt="99204", posted=on, payer=by, **kw),
+            TW.adj(LINK_N1, "CO-45", 208.96, cpt="99204", posted=on, contractual=True, payer=by, **kw)] + list(extra)
+
+
+def _unpaid(s, link: int, today: dt.date) -> list[dict]:
+    return [i for i in ec.ema_denials(s.conn, today=today.isoformat()) if i["key_parts"][0] == link]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("svc", [dt.date(2026, 3, 2), dt.date(2024, 2, 29), dt.date(2025, 12, 31)])
+@pytest.mark.parametrize("shape", ["E2", "N1"])
+def test_e2_n1_a_line_left_unpaid_after_the_payer_answered_is_listed(tmp_path, kind, svc, shape, ema_env):
+    """E2: the biopsy, nothing posted, the payer's payment of the visit's other lines 90 days old; N1: the visit, the
+    payer's write-down 90 days old and nothing paid. Each is listed (an EMA_DENIED item, no remittance on file), sized at
+    no more than the line still holds open, and says what happened. (A leap day and a year end as the visit.)"""
+    s, lg = _ema_world(tmp_path, kind)
+    try:
+        link, rows, bal, answered = (LINK_E2, _e2_rows(svc), 15286, 30) if shape == "E2" else (LINK_N1, _n1_rows(svc), 8420, 40)
+        _load(s, lg, tmp_path, svc, rows)
+        got = _unpaid(s, link, svc + dt.timedelta(days=answered + 90))
+        assert len(got) == 1, got
+        it = got[0]
+        assert it["signal"] == "EMA_DENIED" and it["title"].startswith("Not paid in EMA (the payer answered the visit and paid nothing")
+        assert [x[0] for x in it["evidence"]["lines"]] == (["11102"] if shape == "E2" else ["99204"])
+        assert it["evidence"]["lines"][0][3] == ec.NOTHING_PAID
+        assert 0 < it["expected_cents"] <= bal
+        assert it["evidence"]["first_denial_posted"] == (svc + dt.timedelta(days=answered)).isoformat()
+    finally:
+        lg.close()
+        s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["answered_recently", "an_835_on_file", "the_visits_835_without_the_line", "the_patients_share",
+                                  "charged_after_the_answer",
+                                  "paid_since", "under_5_dollars", "settled_in_ema", "the_payment_taken_back",
+                                  "n1_answered_recently", "n1_another_payers_write_down", "n1_paid_since", "n1_payment_taken_back"])
+def test_e2_n1_control_a_line_answered_paid_moved_or_too_recent_is_not_listed(tmp_path, kind, case, ema_env):
+    """Guards: the payer's answer under UNPAID_WAIT_DAYS old (EMA may still post the rest); the visit's 835 on file (it
+    decides), with the line or without it (EMA's postings of the other lines are that 835's payment); the patient paid part of the line (the payer's answer went to the patient); the line charged after the payer
+    answered the others (a late charge the payer has not seen); the payer paid the line since; under $5 open; the claim
+    settled in EMA; the payer took its payment of the other lines back (no answer stands, and a line whose payment was
+    taken back is a takeback's story, not this one). N1: answered recently; the write-down posted by another payer than
+    the first; paid since; paid and then taken back."""
+    svc = dt.date(2026, 3, 2)
+    s, lg = _ema_world(tmp_path, kind)
+    try:
+        kw = dict(patient=2, svc=svc, primary=P["commercial"], status="Payment Pending")
+        today, link = svc + dt.timedelta(days=120), LINK_E2
+        if case == "answered_recently":
+            rows, today = _e2_rows(svc), svc + dt.timedelta(days=30 + 45)
+        elif case == "an_835_on_file":
+            TW.remit(s, trace="E2-835", paid_on=(svc + dt.timedelta(days=28)).isoformat(), claims=[{
+                "pcn": F.claim_id(3), "lines": [(svc.isoformat(), "99214", 223.65, 80.02, [("CO", "45", 108.63)]),
+                                                (svc.isoformat(), "11312", 242.80, 124.87, [("CO", "45", 117.93)]),
+                                                (svc.isoformat(), "11102", 152.86, 0, [("CO", "97", 152.86)])]}])
+            on = (svc + dt.timedelta(days=28)).isoformat()
+            s.conn.execute("INSERT INTO ema_claim_links (claim_id, link, bill, first_seen, last_seen) VALUES (?,?,?,?,?)",
+                           (F.claim_id(3), LINK_E2, F.bill_id(3), on, on))
+            s.conn.commit()
+            rows = _e2_rows(svc)
+        elif case == "the_visits_835_without_the_line":
+            on = (svc + dt.timedelta(days=30)).isoformat()
+            TW.remit(s, trace="PAPER-E2", paid_on=on, payer="TESTCARE HEALTH", claims=[{
+                "pcn": F.claim_id(3), "lines": [(svc.isoformat(), "99214", 223.65, 80.02, [("CO", "45", 108.63)]),
+                                                (svc.isoformat(), "11312", 242.80, 124.87, [("CO", "45", 117.93)])]}])
+            s.conn.execute("INSERT INTO ema_claim_links (claim_id, link, bill, first_seen, last_seen) VALUES (?,?,?,?,?)",
+                           (F.claim_id(3), LINK_E2, F.bill_id(3), on, on))
+            s.conn.commit()
+            rows = _e2_rows(svc)
+        elif case == "the_patients_share":
+            rows = _e2_rows(svc, extra=[F.production_row(payer="Patient", link=None, cpt="11102", patient=2, svc=svc,
+                                                         posted=svc + dt.timedelta(days=50), pat_paid=20)])
+        elif case == "charged_after_the_answer":
+            rows = _e2_rows(svc, charged=svc + dt.timedelta(days=40))
+        elif case == "paid_since":
+            rows = _e2_rows(svc, extra=[TW.pay(LINK_E2, "PAPER-E2B", 70, cpt="11102", posted=svc + dt.timedelta(days=95),
+                                               payer=P["commercial"], **kw)])
+        elif case == "under_5_dollars":
+            rows = _e2_rows(svc, biopsy=4.50)
+        elif case == "settled_in_ema":
+            rows = _e2_rows(svc, status="Resolved/Other")
+        elif case == "the_payment_taken_back":
+            back = svc + dt.timedelta(days=50)
+            rows = _e2_rows(svc, extra=[TW.pay(LINK_E2, "PAPER-E2", -80.02, cpt="99214", posted=back, payer=P["commercial"], **kw),
+                                        TW.pay(LINK_E2, "PAPER-E2", -124.87, cpt="11312", posted=back, payer=P["commercial"], **kw)])
+        else:
+            link, today = LINK_N1, svc + dt.timedelta(days=40 + 90)
+            nkw = dict(patient=0, svc=svc, primary=P["optum"], status="Payment Pending")
+            if case == "n1_answered_recently":
+                rows, today = _n1_rows(svc), svc + dt.timedelta(days=40 + 30)
+            elif case == "n1_another_payers_write_down":
+                rows = _n1_rows(svc, by=P["bcbs"])
+            elif case == "n1_paid_since":
+                rows = _n1_rows(svc, extra=[TW.pay(LINK_N1, "PAPER-N1B", 84.20, cpt="99204", posted=svc + dt.timedelta(days=100),
+                                                   payer=P["optum"], **nkw)])
+            else:
+                rows = _n1_rows(svc, extra=[TW.pay(LINK_N1, "PAPER-N1", 84.20, cpt="99204", posted=svc + dt.timedelta(days=40),
+                                                   payer=P["optum"], **nkw),
+                                            TW.pay(LINK_N1, "PAPER-N1C", -84.20, cpt="99204", posted=svc + dt.timedelta(days=60),
+                                                   payer=P["optum"], **nkw)])
+        _load(s, lg, tmp_path, svc, rows)
+        assert _unpaid(s, link, today) == []
+    finally:
+        lg.close()
+        s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_e2_listed_on_the_billers_list_and_a_persons_decision_stands(tmp_path, kind, ema_env):
+    """The detection run lists the biopsy left unpaid on the billers' list (work now); a person decides it (written off:
+    the payer's bundling edit upheld on the portal's EOB), and the next run never reopens it."""
+    svc = dt.date(2026, 3, 2)
+    s, lg = _ema_world(tmp_path, kind)
+    try:
+        _load(s, lg, tmp_path, svc, _e2_rows(svc))
+        TW.run(s, today="2026-07-01")
+        got = s.query("SELECT finding_id, status, work_state FROM findings WHERE signal='EMA_DENIED' AND ema_link=? AND COALESCE(stale,0)=0",
+                      (LINK_E2,))
+        assert [(r["status"], r["work_state"]) for r in got] == [("open", "work_now")], got
+        apply_status(s.conn, got[0]["finding_id"], "lost", "the payer's bundling edit was upheld", actor="biller")
+        s.conn.commit()
+        TW.run(s, today="2026-07-02")
+        again = s.query("SELECT status FROM findings WHERE signal='EMA_DENIED' AND ema_link=? AND COALESCE(stale,0)=0", (LINK_E2,))
         assert [r["status"] for r in again] == ["lost"]
     finally:
         lg.close()
