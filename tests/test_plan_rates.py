@@ -282,22 +282,24 @@ def test_the_higher_valued_procedure_halved_on_a_split_day_is_owed_its_half_net(
     w.store.close()
 
 
-def test_a_split_day_on_which_the_payer_cut_every_procedure_is_owed_the_least_missing_half(tmp_path, kind):
+def test_a_split_day_on_which_the_payer_cut_every_procedure_is_owed_the_top_procedures_missing_half(tmp_path, kind):
     """Humana MA paid both procedures of a split day as second ones: the Mohs $292.56 of $585.12 at the office, and the
-    surgery center's 14041 $294.73 of $589.45 (a facility rate a few lines show, too few to stand as a rate of its own, so
-    the 14041 is no item of its own). The 14041 is the higher-valued, so the Mohs is rightly the second, but nothing that day
-    was paid as the first procedure: one of the two is owed its missing half, at the least the Mohs's $292.56. Guards:
-    where the 14041 was paid in full, or above a second procedure's share (75%), the half Mohs is right (no item)."""
+    surgery center's 14041 $294.73 of $589.45 (a facility rate six lines of that year show, too few to stand as a rate of
+    its own, so the 14041 is no item of its own). The 14041 is the higher-valued, so the Mohs is rightly the second, but
+    nothing that day was paid as the first procedure: the 14041 is owed its missing half, $294.72, on its own line, the one
+    to reprocess (K13 of the review of 2026-12-01; before, the day was listed on the Mohs at the lesser half, $292.56).
+    Guards: where the 14041 was paid in full, or above a second procedure's share (75%), the half Mohs is right (no item)."""
     w = World(tmp_path, kind)
     _split_days(w, [("17311", "292.56", "14041", "294.73"), ("17311", "292.56", "14041", "589.45"),
                     ("17311", "292.56", "14041", "442.09")])
     w.run(today="2026-06-15")
     got = {k: (r["signal"], r["expected_cents"], r["shortfall_cents"]) for k, r in by_pcn(w, "category='underpayment'").items()}
-    assert got == {pcn(800): ("UNDERPAID_VS_OWN_RATE", 58512, 29256)}, got
-    f = w.one(f"patient_control_number='{pcn(800)}'")
-    assert f["ev"]["every_cut"] is True and "every procedure of the day" in f["title"]
+    assert got == {pcn(801): ("UNDERPAID_VS_OWN_RATE", 58945, 29472)}, got
+    f = w.one(f"patient_control_number='{pcn(801)}'")
+    assert f["ev"]["every_cut"] is True and "every procedure of the day" in f["title"] and f["procedure_code"] == "14041"
     day = {d["code"]: d for d in f["ev"]["same_day"]}
     assert day["14041"]["allowed_cents"] == 29473 and day["14041"]["rate_cents"] == 58945 and day["14041"]["claim"] == pcn(801)
+    assert day["17311"]["allowed_cents"] == 29256 and day["17311"]["claim"] == pcn(800)
     assert "$292.56" in f["ev"]["note"] and "$294.73" in f["ev"]["note"] and "$294.72" in f["ev"]["note"], f["ev"]["note"]
     w.store.close()
 
@@ -1122,8 +1124,8 @@ def test_a_dependants_day_is_not_ranked_by_the_subscribers_unanswered_837(tmp_pa
 def test_a_cut_day_with_two_lower_valued_procedures_is_owed_one_missing_half_once(tmp_path, kind):
     """fix7c-r2-6. A split day on three claims: the surgery center's 14041 ($589.45 facility rate, a few lines: no item of
     its own) paid $294.73, the office Mohs 17311 ($585.12) paid $292.56, and an office biopsy 11102 ($112.74) on a third
-    claim paid $56.37. The day is owed one missing half: listed once, at the least ($292.56 on the Mohs), not the biopsy's
-    half as well."""
+    claim paid $56.37. The day is owed one missing half: listed once, the 14041's ($294.72, on its own line: K13), not the
+    Mohs's or the biopsy's half as well."""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     hum = dict(payer="HUMANA", payer_id="HUMTEST")
@@ -1134,16 +1136,16 @@ def test_a_cut_day_with_two_lower_valued_procedures_is_owed_one_missing_half_onc
              visit(802, "11102", "150.00", "56.37", cfi="16", pat=800, dos="20260302")], "20260410", **hum)
     w.run(today="2026-06-15")
     got = {k: (r["signal"], r["shortfall_cents"], bool(r["ev"].get("every_cut"))) for k, r in by_pcn(w, "category='underpayment'").items()}
-    assert got == {pcn(800): ("UNDERPAID_VS_OWN_RATE", 29256, True)}, got
+    assert got == {pcn(801): ("UNDERPAID_VS_OWN_RATE", 29472, True)}, got
     w.store.close()
 
 
 @pytest.mark.parametrize("worked", [False, True])
 def test_a_cut_day_the_payer_fixes_as_asked_is_counted_recovered(tmp_path, kind, worked):
     """fix7c-r2-7. An every-procedure-cut day: the office Mohs paid $292.56 of $585.12 and the surgery center's 14041
-    $294.73 of $589.45. The item, on the Mohs line, says the 14041 is the higher-valued and was owed in full. The payer then
-    does exactly that: it reverses the 14041's payment and pays it $589.45. The day's missing half came in: the item is
-    closed with its recovery counted, whether or not a person had worked it."""
+    $294.73 of $589.45. The item, on the 14041's line (K13), says the 14041 is the higher-valued and was owed in full. The
+    payer then does exactly that: it reverses the 14041's payment and pays it $589.45. The day's missing half came in: the
+    item is closed with its recovery counted, whether or not a person had worked it."""
     from remitwatch.actions import apply_status
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
@@ -1154,7 +1156,7 @@ def test_a_cut_day_the_payer_fixes_as_asked_is_counted_recovered(tmp_path, kind,
              visit(801, "14041", "1800.00", "294.73", cfi="16", pat=800, dos="20260302", pos="24")], "20260410", **hum)
     w.run(today="2026-06-15")
     f = w.one("category='underpayment'")
-    assert f["ev"].get("every_cut") is True and f["shortfall_cents"] == 29256
+    assert f["ev"].get("every_cut") is True and f["shortfall_cents"] == 29472 and f["patient_control_number"] == pcn(801)
     if worked:
         apply_status(w.store.conn, f["finding_id"], "appealed", "Asked the payer to reprocess the day", actor="biller",
                      at="2026-06-16T15:00:00+00:00")

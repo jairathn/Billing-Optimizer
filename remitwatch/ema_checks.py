@@ -53,7 +53,8 @@ from . import ema_ledger as el
 from . import ema_reports as er
 from . import rarely_paid
 from . import stakes            # guard JLM: EMA's items read against the 835s (C14, C17)
-from .codes import EM_CODES, UNKNOWN_PART, appeal_rule, component_of, corrected_rule, filing_rule, part_fits, rule_at, window_end
+from .codes import (ADD_ON_CODES, EM_CODES, MPPR_CODES, UNKNOWN_PART, appeal_rule, component_of, corrected_rule, filing_rule,
+                    part_fits, rule_at, window_end)
 from .codes import legal_deadline as _legal_deadline
 from .ema_reports import status_class  # noqa: F401  (re-exported: the spec's ema_checks.status_class)
 
@@ -3784,9 +3785,61 @@ _CLASS_WORDS = {"auth": "no authorization", "medical_necessity": "medical necess
                 "provider": "the clinician's enrollment", "duplicate": "a duplicate", "timely": "filed too late", "other": "another reason"}
 
 
+LATER_PROCEDURE_SHARE = 0.5      # a payer's share for a second procedure where detection has not learned its own
+
+
+def _reducible(cpt: Any) -> bool:
+    """A procedure the multiple-procedure rule ranks and reduces (detect.is_surgical: the same lists)."""
+    return bool(cpt) and cpt in MPPR_CODES and cpt not in ADD_ON_CODES
+
+
+def _paid_day_procedures(conn: sqlite3.Connection, lines: list[dict]) -> dict[tuple, list[tuple]]:
+    """The reducible procedures a payer paid on the patients' professional EMA claims of these lines' days: {(name key, date)
+    or (-claim number, date) where EMA keys no patient: [(claim number, code, units, insurance paid, allowed, charge, payer
+    group)]}. The ASC's facility claims are the surgery center's own and never rank a clinician's day; voided lines none."""
+    out: dict[tuple, list[tuple]] = defaultdict(list)
+    if not lines:
+        return out
+    named = sorted({(ln["name_key"], ln["svc"]) for ln in lines if ln.get("name_key") is not None})
+    links = sorted({(ln["link"], ln["svc"]) for ln in lines if ln.get("name_key") is None})
+    cols = "l.link, l.svc, l.cpt, l.units, l.ins_paid, l.allowed, l.charges, l.payer_group, l.name_key"
+    keep = ("COALESCE(l.facility, 0) = 0 AND COALESCE(l.ins_paid, 0) > 0 AND COALESCE(l.status_class, '') <> 'void' "
+            "AND (COALESCE(l.flags, 0) & 17) = 0")
+    for part in _chunks(named):
+        _temp(conn, "ec_pd", ["name_key INTEGER", "svc TEXT"], part, ["name_key, svc"])
+        for lk, svc, cpt, units, paid, allowed, charges, grp, nk in conn.execute(
+                f"SELECT {cols} FROM temp.ec_pd x JOIN ema_lines l ON l.name_key = x.name_key AND l.svc = x.svc WHERE {keep}"):
+            if _reducible(cpt):
+                out[(nk, svc)].append((lk, cpt, units, paid, allowed, charges, grp))
+        _drop(conn, "ec_pd")
+    for part in _chunks(links):
+        _temp(conn, "ec_pl", ["link INTEGER", "svc TEXT"], part, ["link, svc"])
+        for lk, svc, cpt, units, paid, allowed, charges, grp, _nk in conn.execute(
+                f"SELECT {cols} FROM temp.ec_pl x JOIN ema_lines l ON l.link = x.link AND l.svc = x.svc WHERE {keep}"):
+            if _reducible(cpt):
+                out[(-lk, svc)].append((lk, cpt, units, paid, allowed, charges, grp))
+        _drop(conn, "ec_pl")
+    return out
+
+
+def _worth_more_paid(ln: dict, day: Iterable[tuple], per_unit: float, grp: str | None, rate: Callable | None) -> str | None:
+    """The code of a procedure the payer paid that day on the patient's claims that is worth more than this line (per unit
+    at the payer's usual rate, else what it was allowed, else its charge), the line itself left out; None where none is.
+    A tie never makes this line the later one."""
+    best = None
+    for lk, cpt, units, _paid, allowed, charges, pgrp in day:
+        if (lk, cpt) == (ln["link"], ln["cpt"]) or not _same_payer(pgrp, grp):
+            continue
+        u = max(1, int(abs(units or 1)))
+        w = _priced(rate, grp, [(cpt, ln["svc"], 1)]) or ((allowed or 0) / u) or ((charges or 0) / u)
+        if w > per_unit and (best is None or w > best[0]):
+            best = (w, cpt)
+    return best[1] if best else None
+
+
 def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Callable | None = None,
                 ratio: Callable | None = None, has_835_finding: Callable | None = None,
-                paid_share: Callable | None = None) -> list[dict]:
+                paid_share: Callable | None = None, share: Callable | None = None) -> list[dict]:
     """C5: denials only EMA saw. Per EMA line (claim, date, code), all of:
       1. a denial: the payer's non-routine adjustments (group not PR) net to at least $5, or an A/R Denied row carries a
          denial amount and no reason was posted;
@@ -3802,7 +3855,11 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
     Left out: G2211, 99024 and charges of $1 or less, products, patient-side rows, voided lines, denials that net to 0.
     One EMA_DENIED item per (claim number, reason class). Expected: the usual rate x units, else EMA's allowed amount,
     else the charge x the group's paid/charge ratio, else 45% of the charge, capped at the charge; when another payer
-    paid the line before the denial, the balance left at the denial (E17). Deadline: the first denial posting less the
+    paid the line before the denial, the balance left at the denial (E17). A reducible procedure that the payer paid
+    beside a procedure worth more on the patient's claims of that day (_paid_day_procedures: the same EMA claim, or the
+    patient's other professional claims that day) was a later procedure: it is expected at the payer's share for a
+    second procedure (`share(group)`, detection's learned share; 50% without it), and one paid that much since is no
+    item (counted under 'paid_at_day_share', with the claim numbers and reason classes for the self-check's route). Deadline: the first denial posting less the
     group's p95 posting lag, plus the appeal window. The ASC's facility claims are titled "ASC facility claim".
     Left out and counted (meta ema:c5_left_out): a second payer's denial when Medicaid is that payer or the first payer
     has not paid; and a code the denying payer pays on 5% or less of at least 20 answered 2025-2026 lines (its 835s via
@@ -3871,6 +3928,7 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
     # code answers it only for its own part (part_fits: the TC paid never covers a denial of the reading, 26)
     own_parts = line_parts(conn, {(ln["link"], ln["svc"], ln["cpt"]) for ln in lines if ln["name_key"] is not None})
     paid_elsewhere = _paid_on_other_links(conn, nk_keys)
+    day_paid = _paid_day_procedures(conn, [ln for ln in lines if _reducible(ln["cpt"])])
     claim_ids = _claim_id_of_links(conn, {ln["link"] for ln in lines})
     items: dict[tuple, dict] = {}
     sec_groups: dict[str, tuple] = {}
@@ -3966,8 +4024,19 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
         units = ln["units"] or 1
         expected, basis = None, None
         r_ = _priced(rate, dgrp, [(ln["cpt"], ln["svc"], units)])
+        full_expected = None            # what the line would bring as the day's first procedure, where it is a later one
         if r_:
             expected, basis = r_, f"the payer's usual rate for {ln['cpt']} x {max(1, int(abs(units)))}"
+            # a later procedure of the day (K12): the payer paid a procedure worth more on the patient's claims that day, so this
+            # one was owed the payer's share for a second procedure, never its full rate (a Mohs paid its share beside a repair
+            # paid in full read as a denial of its whole rate)
+            above = _worth_more_paid(ln, day_paid.get((ln["name_key"], ln["svc"]) if ln["name_key"] is not None else (-ln["link"], ln["svc"]), ()),
+                                     r_ / max(1, int(abs(units))), dgrp, rate)
+            if above:
+                full_expected = expected
+                expected = int(round(expected * (share(dgrp) if share is not None else LATER_PROCEDURE_SHARE)))
+                basis += (f"; a later procedure that day ({above} was worth more and paid): the payer's share for a second "
+                          "procedure")
         elif (ln["allowed"] or 0) > 0:
             expected, basis = ln["allowed"], "EMA's allowed amount"
         else:
@@ -4009,6 +4078,14 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             left = charge - sum(p[4] for p in paid_before) - max(0, routine_contr)
             expected, basis = max(0, left), "the balance left when this payer denied it, after the first payer's payment"
         if expected and paid_after >= PAID_SINCE_SHARE * expected:
+            if full_expected and paid_after < PAID_SINCE_SHARE * full_expected:
+                # paid as the later procedure it was: counted, and named for the self-check (an item an earlier release listed
+                # for it at its full rate leaves by this route: detect.run_ema_denials retires it)
+                lo = left_out.setdefault("paid_at_day_share", {"n": 0, "cents": 0, "keys": []})
+                lo["n"] += 1
+                lo["cents"] += paid_after
+                if [ln["link"], cls] not in lo["keys"]:
+                    lo["keys"].append([ln["link"], cls])
             continue
         if not expected:
             continue

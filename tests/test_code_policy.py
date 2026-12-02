@@ -61,9 +61,14 @@ def _env(monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------- the invented files
+def _who(pcn: str) -> str:
+    """Each claim its own invented patient: one patient's claims of one day are one day of procedures, ranked together (K12)."""
+    return f"ELM*P{pcn[2:9]}****MI*W{pcn[2:9]}"
+
+
 def _paid(pcn: str, code: str, charge: str, allowed: str) -> str:
     co = f"{float(charge) - float(allowed):.2f}"
-    return clm(pcn, "1", charge, allowed, sv(code, charge, allowed, 1, f"CAS*CO*45*{co}~", DOS, allowed=allowed), dos=DOS)
+    return clm(pcn, "1", charge, allowed, sv(code, charge, allowed, 1, f"CAS*CO*45*{co}~", DOS, allowed=allowed), who=_who(pcn), dos=DOS)
 
 
 def _files(payers=PAYERS) -> list[tuple]:
@@ -75,12 +80,13 @@ def _files(payers=PAYERS) -> list[tuple]:
         claims = [_paid(f"CB{base + i:07d}C017", CODE, "400.00", "150.00") for i in range(12)]
         claims += [_paid(f"CB{base + 20 + i:07d}C017", "17311", "900.00", "500.00") for i in range(12)]
         out.append((payer, pid, "20260410", claims))
+        b = [f"CB{base + n:07d}C017" for n in (50, 51, 52, 53)]
         out.append((payer, pid, "20260420", [
-            clm(f"CB{base + 50:07d}C017", "1", "400.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*50*400.00~", DOS), dos=DOS),
-            clm(f"CB{base + 51:07d}C017", "4", "1300.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*16*400.00~", DOS)
-                + sv("17311", "900.00", "0.00", 1, "CAS*CO*16*900.00~", DOS), dos=DOS),
-            clm(f"CB{base + 52:07d}C017", "4", "400.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*16*400.00~", DOS), dos=DOS),
-            clm(f"CB{base + 53:07d}C017", "1", "900.00", "0.00", sv("17311", "900.00", "0.00", 1, "CAS*CO*50*900.00~", DOS), dos=DOS)]))
+            clm(b[0], "1", "400.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*50*400.00~", DOS), who=_who(b[0]), dos=DOS),
+            clm(b[1], "4", "1300.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*16*400.00~", DOS)
+                + sv("17311", "900.00", "0.00", 1, "CAS*CO*16*900.00~", DOS), who=_who(b[1]), dos=DOS),
+            clm(b[2], "4", "400.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*16*400.00~", DOS), who=_who(b[2]), dos=DOS),
+            clm(b[3], "1", "900.00", "0.00", sv("17311", "900.00", "0.00", 1, "CAS*CO*50*900.00~", DOS), who=_who(b[3]), dos=DOS)]))
     return out
 
 
