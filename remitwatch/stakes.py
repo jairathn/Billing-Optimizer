@@ -885,43 +885,55 @@ def _charge_entry_facts(conn: sqlite3.Connection, cand: list[dict], out: dict) -
     """Sweep fix 2, P5: for a timely-filing denial, the day each of its codes was first charged in EMA for the patient on
     the date of service, on any of the patient's EMA claims (EMA's keyed person; a voided or re-created claim counts, so
     the earliest entry wins): out[fid]['ema_charge'] = {code: first day, or None where EMA holds no such line}. The
-    practice bills from EMA, so no claim of the service left before that day."""
+    practice bills from EMA, so no claim of the service left before that day. Read in one pass over EMA's lines for all
+    the items (the lines carry no index by person)."""
     if not cand or not _table(conn, "ema_lines") or not {"link", "svc", "cpt", "person", "first_charge_posted",
                                                           "first_posted"} <= _cols(conn, "ema_lines"):
         return
     use_map = _table(conn, "ema_link_map")
+    want: dict[str, tuple] = {}                         # fid -> (date, codes, links)
     for f in cand:
         dos, codes = str(f.get("service_date") or "")[:10], _timely_codes(f)
         if not dos or not codes:
             continue
         links: set = set()
         for v in (f.get("ema_link"), _ev(f).get("ema_link")):
-            try:
-                if v is not None:
-                    links.add(int(v))
-            except (TypeError, ValueError) as exc:
-                from . import runlog
-                runlog.caught(exc, "stakes:charge_entry", level="warning")     # a link that is no number names no EMA claim
+            if isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit()):
+                links.add(int(v))
         b = _bill(f.get("patient_control_number"))
         if not links and b and use_map:
             links = {r[0] for r in conn.execute("""SELECT link FROM ema_link_map WHERE bill = ? AND COALESCE(conflict, 0) = 0
                                                    AND COALESCE(facility, 0) = 0""", (b,))}
-        if not links:
-            continue
-        marks = ",".join("?" * len(links))
-        persons = sorted({r[0] for r in conn.execute(f"SELECT DISTINCT person FROM ema_lines WHERE link IN ({marks}) AND svc = ? "
-                                                    f"AND person IS NOT NULL", (*sorted(links), dos))})
-        got: dict = {}
-        for code in codes:
-            if persons:
-                pm = ",".join("?" * len(persons))
-                r = conn.execute(f"""SELECT MIN(SUBSTR(COALESCE(first_charge_posted, first_posted), 1, 10)) FROM ema_lines
-                                     WHERE person IN ({pm}) AND svc = ? AND cpt = ?""", (*persons, dos, code)).fetchone()
-            else:
-                r = conn.execute(f"""SELECT MIN(SUBSTR(COALESCE(first_charge_posted, first_posted), 1, 10)) FROM ema_lines
-                                     WHERE link IN ({marks}) AND svc = ? AND cpt = ?""", (*sorted(links), dos, code)).fetchone()
-            got[code] = (r[0] if r else None) or None
-        out[f["finding_id"]]["ema_charge"] = got
+        if links:
+            want[f["finding_id"]] = (dos, codes, links)
+    if not want:
+        return
+    first = "MIN(SUBSTR(COALESCE(l.first_charge_posted, l.first_posted), 1, 10))"
+    # the patient on each item's own EMA claims that day, then every line of that patient, day and code
+    _temp(conn, "jl_cl", ["link INTEGER", "svc TEXT"], sorted({(lk, d) for d, _c, ls in want.values() for lk in ls}))
+    person: dict[tuple, set] = defaultdict(set)
+    for lk, d, pk in conn.execute("""SELECT k.link, k.svc, l.person FROM temp.jl_cl k JOIN ema_lines l
+                                     ON l.link = k.link AND l.svc = k.svc WHERE l.person IS NOT NULL"""):
+        person[(lk, d)].add(pk)
+    of: dict[str, set] = {fid: set().union(*(person.get((lk, d), set()) for lk in ls)) for fid, (d, _c, ls) in want.items()}
+    _temp(conn, "jl_cp", ["person INTEGER", "svc TEXT", "cpt TEXT"],
+          sorted({(pk, d, c) for fid, (d, cs, _l) in want.items() for pk in of[fid] for c in cs}))
+    by_person = {(pk, d, c): day for pk, d, c, day in conn.execute(
+        f"""SELECT k.person, k.svc, k.cpt, {first} FROM ema_lines l
+            JOIN temp.jl_cp k ON k.person = l.person AND k.svc = l.svc AND k.cpt = l.cpt GROUP BY k.person, k.svc, k.cpt""")}
+    _temp(conn, "jl_cc", ["link INTEGER", "svc TEXT", "cpt TEXT"],
+          sorted({(lk, d, c) for fid, (d, cs, ls) in want.items() if not of[fid] for lk in ls for c in cs}))
+    by_link = {(lk, d, c): day for lk, d, c, day in conn.execute(
+        f"""SELECT k.link, k.svc, k.cpt, {first} FROM temp.jl_cc k JOIN ema_lines l
+            ON l.link = k.link AND l.svc = k.svc AND l.cpt = k.cpt GROUP BY k.link, k.svc, k.cpt""")}
+    _drop(conn, "jl_cl", "jl_cp", "jl_cc")
+    for fid, (d, codes, links) in want.items():
+        got = {}
+        for c in codes:
+            days = ([by_person.get((pk, d, c)) for pk in of[fid]] if of[fid] else [by_link.get((lk, d, c)) for lk in links])
+            days = [x for x in days if x]
+            got[c] = min(days) if days else None
+        out[fid]["ema_charge"] = got
 
 
 def _timely_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
