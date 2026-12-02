@@ -109,7 +109,7 @@ DETECT_RULES = "2.12"           # 2.12: push 2 (2.10, 2.11: EMA's reports, work 
 EMA_CLOSES = os.environ.get("REMITWATCH_EMA_CLOSES", "1") != "0"
 # the files whose rules a run applies: any change re-analyses the archive once (a module not in this release is left out)
 RULE_FILES = ("detect.py", "codes.py", "fees.py", "link.py", "pfs.py", "ema_reports.py", "ema_ledger.py", "ema_checks.py",
-              "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py",
+              "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py", "once.py",
               os.path.join("data", "payer_code_rules.json"))
 
 
@@ -117,8 +117,9 @@ def _rules_hash() -> str:
     """This file and the ones whose rules it applies: payer windows and reason codes (codes.py), CMS's global periods
     and multiple-procedure indicators (pfs.py), fee families (fees.py), how remittance lines are tied to EMA rows
     (link.py), EMA's reports and the checks on them (ema_reports.py, ema_ledger.py, ema_checks.py), the item states
-    (states.py), the item story (story.py), the archive-only rules (archive_rules.py) and the researched rules of codes
-    a payer almost never pays (rarely_paid.py, data/payer_code_rules.json)."""
+    (states.py), the item story (story.py), the archive-only rules (archive_rules.py), each dollar listed once (once.py:
+    the takeback netting, the credit sizing, one item per piece of work) and the researched rules of codes a payer almost
+    never pays (rarely_paid.py, data/payer_code_rules.json)."""
     h = hashlib.sha256()
     here = os.path.dirname(os.path.abspath(__file__))
     for name in RULE_FILES:
@@ -12727,9 +12728,10 @@ class Detector:
                                     f"The payment this {g.get('category')} measured was taken back in full on {day}: the "
                                     f"denial carries the service and the takeback", signal=g.get("signal") or "", gone_item=g)
                 continue
-            # K10 (remitwatch.once): every processing of the service day netted; a takeback the day's newest full payment
-            # still covers returned a duplicate, its item decided done with that proof (states: takeback_netted). C12: the
-            # same across the patient's other bills of the service (billed whole, then again in its parts)
+            # K10 (remitwatch.once): every processing of the service netted (its code, or the code that replaced it when the
+            # payer reversed and replaced the claim; never the day); a takeback the service's newest full payment still
+            # covers returned a duplicate, its item decided done with that proof (states: takeback_netted). C12: the same
+            # across the patient's other bills of the service (billed whole, then again in its parts)
             from . import once
             self._emit_taken_back(p, day, cents, entry, netted=once.line_netted(self, p) or once.person_net(self, p))
         self.wo_partial_keys = {key for key, (name, _by) in (getattr(self, "plb_wo_by", None) or {}).items() if name in partial}
@@ -12870,7 +12872,7 @@ class Detector:
 
     def _emit_taken_back(self, p, day: str, cents: int, entry: dict, resolved_by: tuple | None = None, netted: dict | None = None) -> None:
         """The TAKEBACK item of one paying line a recoupment took back in full (_taken_back_items). A second payer's share
-        taken back (claim status 2 or 3) says so: the coinsurance it had paid is open again (money-2). `netted`: the day's
+        taken back (claim status 2 or 3) says so: the coinsurance it had paid is open again (money-2). `netted`: the service's
         processings netted (once.correction_net), kept as the proof its state reads."""
         grp = p.get("payer_group") or p.get("payer_name") or "the payer"
         code = p.get("procedure_code")
@@ -12956,8 +12958,8 @@ class Detector:
                 elif size < amt:
                     ev.update(withheld_cents=amt, not_applied_cents=size)
                     title += f": ${size/100:,.2f} of it takes back no payment on file"
-                # K10 (remitwatch.once): every processing of the claim it names netted; a recoupment the claim's newest full
-                # payment still covers returned a duplicate, decided done with that proof (states: takeback_netted)
+                # K10 (remitwatch.once): the services of the answer it names netted, each against its newest full payment; a
+                # recoupment they still cover returned a duplicate, decided done with that proof (states: takeback_netted)
                 from . import once
                 netted = once.wo_netted(self, key, r["payer_name"])
                 if netted:

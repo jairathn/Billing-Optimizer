@@ -978,3 +978,11 @@ def test_c03_a_patients_refund_the_835s_read_above_emas_credit_keeps_todays_sizi
     r, ev = credit_item(store, cid)
     assert ev["credit_cents"] == 5000 and "by_835" not in ev, (sorted(ev), ev.get("by_835"))
     assert r["shortfall_cents"] == 5000 and r["state_rule"] == "credit_refund", (r["shortfall_cents"], r["state_rule"])
+
+
+def test_a_change_to_these_rules_reanalyses_the_archive_on_both_hosts():
+    """once.py holds detection rules (the takeback netting, the credit sizing, one item per piece of work): a change to it
+    must change the rules version, as a change to detect.py does, or neither host analyses again after a deploy until new
+    data arrives."""
+    from remitwatch import detect
+    assert "once.py" in detect.RULE_FILES
