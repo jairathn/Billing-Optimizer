@@ -141,6 +141,26 @@ def test_d1_the_lesion_paid_since_on_a_corrected_claim_closes_it(tmp_path, kind,
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_d1_emas_payment_of_the_first_lesion_does_not_close_the_second(tmp_path, kind):
+    """EMA's charge export and ERA lines show the shave paid on the bill that day (the first lesion's $60.00): with two
+    lesions on the claim file, EMA's figure for the code cannot say which lesion it paid, so it closes nothing and the
+    denial stays on the billers' list."""
+    s = _visit(tmp_path, kind, "20260914", billed=2)
+    s.conn.executemany("""INSERT INTO ema_rows (row_fingerprint, family, source_name, row_index, service_date, claim_id, cpt, units,
+                          charges_cents, activity_type, insurance_payments_cents, payments_cents, transaction_date, patient_id)
+                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       [("f1", "charge_lines", "Encounter & Charge Lines.xlsx", 1, "2026-09-14", BILL, SHAVE, 2, 24170, "Charge", 6000,
+                         None, None, None),
+                        ("e1", "era_lines", "ERA & Payment Lines.xlsx", 1, "2026-09-14", BILL, SHAVE, 1, 12085, None, None, 6000,
+                         "2026-10-08", None)])
+    s.conn.commit()
+    _run(s, "20260914")
+    got = _dups(s)
+    assert [(r["status"], r["work_state"]) for r in got] == [("open", "work_now")]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_d1_control_one_lesion_billed_and_its_copy_denied_is_not_listed(tmp_path, kind):
     """Guard: the claim file billed the shave once; the payer denied a copy of the line as a duplicate and paid the line:
     nothing is unpaid, and no denial is listed (the paid line covers the copy, as before)."""

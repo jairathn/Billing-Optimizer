@@ -4676,8 +4676,8 @@ class Detector:
             shown: dict[tuple, tuple] = {}          # (code, date) -> (amount EMA shows paid, its date or None, where)
             for ln in ls:
                 key = (ln["procedure_code"], ln["service_date"])
-                if per_code[(key[1], key[0])] > 1:
-                    continue
+                if per_code[(key[1], key[0])] > 1 or not self._code_once(ln):
+                    continue                # (_code_once: nor a code the bill's claim file billed twice that day, D1)
                 part, seen = share.get(key) or 0, shown.get(key)
                 for h in self.handling.get(ln["line_key"], []):
                     amt, when = h.get("payments_cents") or 0, h.get("transaction_date") or ""
