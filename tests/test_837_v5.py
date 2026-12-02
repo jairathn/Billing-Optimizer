@@ -125,10 +125,16 @@ def test_a_claim_with_a_service_facility_fills_the_facility_columns():
 
 
 def test_a_claim_with_no_service_facility_leaves_it_empty_and_keeps_the_billing_state():
-    body = billing(state="KY", zip9="40202") + subscriber(2) + clm("CB0000T07C017", facility=None)
-    c = x12_837.parse_837_bytes(file837(body))["claims"][0]
+    """A claim with no 2310C keeps its billing provider's state and ZIP; a second billing provider's loop in the same file
+    whose address cannot be read (no N4) never takes the first one's."""
+    second = "HL*9**20*1~NM1*85*2*TEST DERMATOLOGY*****XX*1777777772~"
+    body = (billing(state="KY", zip9="40202") + subscriber(2) + clm("CB0000T07C017", facility=None)
+            + second + subscriber(10).replace("HL*10*1*", "HL*10*9*") + clm("CB0000T07C024", facility=None))
+    got = {c["patient_control_number"]: c for c in x12_837.parse_837_bytes(file837(body))["claims"]}
+    c = got["CB0000T07C017"]
     assert (c["facility_npi"], c["facility_name"], c["facility_state"], c["facility_zip5"]) == (None, None, None, None)
     assert (c["billing_state"], c["billing_zip5"]) == ("KY", "40202"), "a 5-digit ZIP is kept as it is"
+    assert (got["CB0000T07C024"]["billing_state"], got["CB0000T07C024"]["billing_zip5"]) == (None, None)
 
 
 def test_a_facility_on_a_service_line_is_not_the_claims():
@@ -149,11 +155,15 @@ def test_the_rendering_taxonomy_is_prv_pe_of_2310b_never_prv_bi_of_2000a():
 
 
 def test_sbr03_and_sbr04_of_2000b_are_kept_those_of_2320_never_and_none_carries_to_the_next_subscriber():
+    """The subscriber loop's group is each of its claims' (a second claim after one with another payer's loop too); the
+    other payer's 2320 group is never a claim's, and a subscriber loop with none gives none."""
     body = (billing() + subscriber(2, group="G0000001", group_name="TEST GROUP PLAN") + clm("CB0000T12C017", other=True)
+            + clm("CB0000T12C024")
             + subscriber(3, group="", group_name="") + clm("CB0000T13C017", other=True))
     got = {c["patient_control_number"]: (c["sbr_group_number"], c["sbr_group_name"])
            for c in x12_837.parse_837_bytes(file837(body))["claims"]}
-    assert got == {"CB0000T12C017": ("G0000001", "TEST GROUP PLAN"), "CB0000T13C017": (None, None)}, got
+    assert got == {"CB0000T12C017": ("G0000001", "TEST GROUP PLAN"), "CB0000T12C024": ("G0000001", "TEST GROUP PLAN"),
+                   "CB0000T13C017": (None, None)}, got
 
 
 @pytest.mark.parametrize("zip9, state, want", [("46204-0001", "in", ("IN", "46204")), ("4620", "IN", ("IN", None)),
@@ -253,6 +263,34 @@ def test_the_server_reads_an_837_again_from_a_zip_it_holds_and_only_by_its_bytes
     out = pipeline.reread_837(s, data_dir=str(data_dir), deadline=time.time() + 60, log=lambda *a: None)
     assert out == {"listed": 1, "read": 0, "claims": 0, "missing": 1, "remaining": 0}, out
     assert _claims(s.conn)["CB0000T06C017"]["read_version"] == 4
+    s.close()
+
+
+@pytest.mark.parametrize("kind", ["file", "compact"])
+def test_the_server_stops_looking_in_its_zips_at_the_deadline_and_goes_on_later(tmp_path, monkeypatch, kind):
+    """Listing the data folder took the cycle past its deadline before the zips were opened: the file is left for the next
+    cycle ('remaining'), never counted missing, and read from the zip then."""
+    data_dir = tmp_path / "mirror"
+    (data_dir / "837s").mkdir(parents=True)
+    s = _store(tmp_path, kind)
+    p = data_dir / "837s" / "c0001.txt"
+    p.write_bytes(one_claim_file())
+    s.ingest_835_paths([str(p)])
+    _as_version_4(s.conn)
+    with zipfile.ZipFile(data_dir / "archive.zip", "w") as zf:
+        zf.writestr("837s/c0001.txt", p.read_bytes())
+    os.remove(p)
+    real = os.walk
+
+    def slow_walk(*a, **k):
+        time.sleep(1.2)
+        return real(*a, **k)
+    monkeypatch.setattr(os, "walk", slow_walk)
+    out = pipeline.reread_837(s, data_dir=str(data_dir), deadline=time.time() + 1, log=lambda *a: None)
+    assert out == {"listed": 1, "read": 0, "claims": 0, "missing": 0, "remaining": 1}, out
+    monkeypatch.setattr(os, "walk", real)
+    out = pipeline.reread_837(s, data_dir=str(data_dir), deadline=time.time() + 60, log=lambda *a: None)
+    assert out["read"] == 1 and _claims(s.conn)["CB0000T06C017"]["read_version"] == 5, out
     s.close()
 
 
