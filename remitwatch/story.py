@@ -1109,9 +1109,13 @@ def _state_of(conn: sqlite3.Connection, fx: dict, today: str | None) -> dict:
     srule = f.get("state_rule")
     person = f.get("status") in ("appealed", "in_progress") and stored["work_state"] == "work_now"
     rule = srule or ("stored_person" if person else "stored")
+    # the stored block, else the newest data's: a block the newest data shows is never lost before the next analysis stores
+    # it, whichever state it gives (a decision not to appeal recorded in EMA since is accepted, off Work now: the stored
+    # Work now must not offer its appeal to a bulk send meanwhile, P2 of the sweep)
+    block = (f.get("appeal_block") if "appeal_block" in f else None) or live.get("appeal_block")
     out = dict(live, stored=True, stored_differs=True, work_state=stored["work_state"], label=stored["label"], rule=rule,
                state_basis=stored.get("state_basis") or "", follow_up_on=stored.get("follow_up_on"), proof=None, answered=None,
-               person=live.get("person") or person, appeal_block=f.get("appeal_block") if "appeal_block" in f else live.get("appeal_block"))
+               person=live.get("person") or person, appeal_block=block)
     out["route"] = S.route_of(fx, out, conn)
     if not _is_copy(conn) and srule != "listed_under":
         # (an item waiting under the item that carries its money is decided beside that item, never alone: no "the
@@ -2089,7 +2093,9 @@ def _recovery_step(f: dict, rec: dict) -> str | None:
 
 
 CLOSE_RECOVERED = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forwarded_paid", "second_payer_paid", "claim_paid_in_ema")
-ACCEPT_REOPENS = ("person_let_go", "person_lost", "hidden_rule")
+# an accepted item a person's Reopen sets back to To do: their own status, a hide rule, and a decision a person recorded in
+# EMA's billing note (states._decided, P2 of the sweep)
+ACCEPT_REOPENS = ("person_let_go", "person_lost", "hidden_rule", "decided_no_appeal")
 
 
 def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: dict, today: str | None) -> dict:
@@ -2178,6 +2184,9 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             action = "Nothing to do: " + (st.get("state_basis") or "a loss someone accepted") + "."
             if rule in ACCEPT_REOPENS:
                 buttons.append("reopen")
+                if rule == "decided_no_appeal":
+                    steps.append("If that decision changes, press Reopen: it goes back on the list as To do and is worked while a "
+                                 "window is open.")
             elif rule == "policy":
                 steps.append("To work these again, change the decision on the Write-off policy page.")
             elif rule == S.SKIN_RULE and st.get("closed_on"):
@@ -2246,7 +2255,14 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         first_payer = ev.get("first_payer") or grp
         owed = int(f.get("shortfall_cents") or 0)
         share = ev.get("share") or "the patient's share"
-        if ev.get("crossover"):
+        na = (st.get("work") or {}).get("new_answer") if rule == "second_needs_new_answer" else None
+        if na:
+            # the second payer holds the first payer's older answer (states: P4 of the sweep): it gets the new one
+            action = (f"Send {second} {_poss(first_payer)} new answer of {day(na.get('date'))}: the patient's share is now "
+                      f"{usd(na.get('share_cents'))} (it was {usd(na.get('was_cents'))} when {second} was billed).")
+            steps.append(f"Send {second} a corrected claim (or the new EOB, as {second} asks) with {_poss(first_payer)} answer of "
+                         f"{day(na.get('date'))} attached" + (f", before {day(deadline)}" if deadline else "") + ".")
+        elif ev.get("crossover"):
             action = (f"Ask {second} for its payment: {first_payer} paid on {day(f.get('payment_date'))} and forwarded the claim, and nothing from "
                       f"{second} is on file ({usd(owed)}, {share}).")
             steps.append(f"Check {_poss(second)} portal or call about the claim; if it has no record of it, bill it from EMA with {_poss(first_payer)} "
@@ -2943,6 +2959,13 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
         return (f"Mark it Paid: {p.get('text') or 'the second payer paid'}. Log what happened > The payer paid, with that amount.", [facts],
                 "Biller")
     second = _second_name(fx) if f.get("signal") == "SECONDARY_NOT_BILLED" else None
+    if second and rule == "second_rejected_in_ema":
+        # EMA showed the second payer's claim pending, then rejected (states: settled.second_pending_in_ema, P3 of the sweep)
+        first = S._ev(f).get("first_payer") or grp
+        return (f"Correct {_poss(second)} claim and send it again: {_lower(st.get('state_basis') or '')}.",
+                [f"Open the claim in EMA and read why {second} rejected it (the claim's history, or the clearinghouse's report).",
+                 f"Correct it and send it to {second} again with {_poss(first)} remittance attached; keep the acceptance report.", facts],
+                "Biller")
     if second and rule in ("follow_up_due", "work_answered") and work.get("kind") in ("billed", "sent", "secondary"):
         share = S._ev(f).get("share") or "share"
         if rule == "work_answered" and a:

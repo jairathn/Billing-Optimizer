@@ -200,7 +200,7 @@ function polSwitchesHtml(sws, staff){
     : 'none now';
   const by = (st.rows || []).slice(0, 8).map(r => `${esc(r.payer_group)} ${esc(r.reason)}: ${esc(pl(r.items, 'item'))}, ${money(r.recoverable_cents)} recoverable`).join('; ');
   return `<div class="panel" id="polSwitches"><div class="panel-head"><h2>Decided by staff, settled by the patient</h2></div>
-    <div>Written off by staff in EMA, a charge taken off a claim, or a patient's share taken off: ${list}.${by ? ` <span class="small">${by}.</span>` : ''}</div>
+    <div>Written off by staff in EMA, a charge taken off a claim, a patient's share taken off, or a decision not to appeal in EMA's billing notes: ${list}.${by ? ` <span class="small">${by}.</span>` : ''}</div>
     ${rows}<div class="small mt-1" id="polSwAsk"></div><div class="todo-err sev-high small" id="polSwErr" role="alert"></div></div>`;
 }
 function polBindSwitches(v, sws){

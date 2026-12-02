@@ -1084,7 +1084,8 @@ def test_a_decision_or_a_note_a_person_recorded_on_the_ar_stays_theirs(store, le
     assert state(store)["rule"] == rule                           # control: the person's decision, or their note to read
     set_policy(store.conn, True, at="2026-11-28T17:00:00+00:00")
     st = state(store)
-    assert (st["work_state"], st["rule"]) == ("work_now", rule), st["state_basis"]
+    # the decision not to appeal is the person's, accepted off Work now (P2 of the sweep, Dec 2, 2026); the note to read stays
+    assert (st["work_state"], st["rule"]) == ("accepted" if note_kind == "no_appeal" else "work_now", rule), st["state_basis"]
 
 
 def test_an_item_already_lost_to_its_deadline_is_never_turned_into_the_policys(store, monkeypatch):

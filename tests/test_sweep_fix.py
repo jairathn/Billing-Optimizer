@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
+
 from remitwatch import codes, states
 from tests import ema_fixtures as F
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
@@ -244,3 +246,387 @@ def test_p1_e_a_leap_day_service_and_a_year_end_window(store, ledger, tmp_path):
     assert on_31["work_state"] != "expired", (on_31["rule"], on_31["state_basis"])
     x = st(store, "2025-01-02")
     assert (x["work_state"], x["rule"], x["closed_on"]) == ("expired", "work_unanswered_expired", "2024-12-31"), (x["rule"], x["state_basis"])
+
+
+# ================================================================================================================= P2
+STATE_COLS = ("work_state", "state_rule", "state_basis", "owner_policy", "follow_up_on", "late_until", "late_kind", "closes_on")
+
+
+def restate(s, today: str) -> dict:
+    """The run's own state step (detect.Detector._set_states) on the rows as stored, written back as its save writes them."""
+    from remitwatch.detect import Detector
+    rows = [dict(r) for r in s.conn.execute("SELECT * FROM findings WHERE COALESCE(stale,0)=0")]
+    Detector(s, run_id="sweep", today=today)._set_states(rows)
+    s.conn.executemany(f"UPDATE findings SET {', '.join(c + '=?' for c in STATE_COLS)} WHERE finding_id=?",
+                       [tuple(r.get(c) for c in STATE_COLS) + (r["finding_id"],) for r in rows])
+    s.conn.commit()
+    return {r["finding_id"]: r for r in rows}
+
+
+def p2_world(s, ledger, tmp_path, *, note: str, aging: dt.date = dt.date(2026, 4, 28)) -> str:
+    """Medicare KY answered 99212-57 CO-97 M144 on day 29 (Mar 31, 2026), $55.50 short. The first A/R (Apr 28) carries the
+    line's billing note, read by the A/R reader."""
+    tk = remit(s, trace=F.check_no(1), paid_on=d(29), payer=MEDICARE, claims=[
+        {"pcn": F.claim_id(1), "cfi": "MB", "received": d(5),
+         "lines": [ln("99212", 120, 0, [("CO", "97", 120)], rmk=("M144",), lcn="1", mods="57")]}])
+    item(s, signal="EM_BUNDLED_MOD57_MINOR", category="bundling", carc="97", rarc="M144", procedure_code="99212", billed_code="99212",
+         modifiers="57", charge_cents=12000, expected_cents=5550, shortfall_cents=5550, payer_name=MEDICARE, payer_group=MCARE,
+         payer_kind="medicare", payment_date=d(29), appeal_deadline=d(149), deadline_basis=MBASIS, line_key=line_key(s, tk),
+         claim_key=f"{tk}-0", transaction_key=tk)
+    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SVC, cpt="99212", current=120, denial=120, status="Denied",
+                   note=note, aging=aging, primary=P["medicare"])]
+    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt="99212", amount=120, status="Denied", payer=P["medicare"], primary=P["medicare"]),
+                               pay(F.link_no(1), F.check_no(1), 0, cpt="99212", posted=dd(31), payer=P["medicare"], primary=P["medicare"]),
+                               later(posted=aging)], ar_rows=ar)
+    return tk
+
+
+def test_p2_a_decision_not_to_appeal_in_emas_billing_note_is_accepted_never_work_now(store, ledger, tmp_path):
+    """eed747f7: EMA's billing note records a decision not to appeal ('per payer rules no appeal, adjust'), written after the
+    payer's answer, with no work, send or answer since. A person's decision in EMA: accepted (decided_no_appeal), off the
+    billers' Work now, the note and the denial as proof, and counted every week with the staff's decisions by payer and
+    reason, with what can still be recovered while the window is open; never 'given up without a decision'."""
+    p2_world(store, ledger, tmp_path, note="per payer rules no appeal, adjust")
+    x = st(store, "2026-05-01")
+    assert (x["work_state"], x["rule"]) == ("accepted", "decided_no_appeal"), (x["rule"], x["state_basis"])
+    assert not listed(x, "2026-05-01")
+    lw = x["last_window"]["date"]
+    assert "decided in EMA not to appeal" in x["state_basis"] and states.day(lw) in x["state_basis"], x["state_basis"]
+    note = [r for r in x["evidence"] if r.get("source") == "ar"]
+    assert note and note[0]["kind"] == "no_appeal" and "no_appeal" in (note[0].get("note_kinds") or []), x["evidence"]
+    assert any("CO-97" in r["text"] and "M144" in r["text"] for r in rows_of(x, "835")), x["evidence"]
+    from remitwatch import settled, story
+    from tests.test_story import plain
+    out = story.explain(store.conn, "F1", ledger=None, today="2026-05-01")
+    plain(out)
+    assert out["next_step"]["route"] == "nothing" and "reopen" in out["next_step"]["buttons"], out["next_step"]
+    restate(store, "2026-05-01")
+    fig = settled.staff_figure(store.conn, "2026-05-01")
+    assert (fig["items"], fig["recoverable_cents"], fig["lost_cents"]) == (1, 5550, 0), fig
+    assert fig["rows"][0]["payer_group"] == MCARE and fig["rows"][0]["reason"] == "97"
+    from remitwatch import selfcheck
+    week = selfcheck.given_up(store.conn, today="2026-05-01")
+    assert week["by_staff"]["items"] == 1 and week["weeks"][-1]["staff_items"] == 1
+
+
+def test_p2_a_past_every_window_the_decision_stays_the_persons_never_a_loss(store, ledger, tmp_path):
+    """The same decision after Medicare's window closed: still the person's decision (accepted), never lost to the
+    deadline; the staff figure counts it as past its window."""
+    p2_world(store, ledger, tmp_path, note="per payer rules no appeal, adjust")
+    lw = st(store, "2026-05-01")["last_window"]["date"]         # Medicare's reopening of a clerical error, a year on
+    today = (dt.date.fromisoformat(lw) + dt.timedelta(days=10)).isoformat()
+    x = st(store, today)
+    assert (x["work_state"], x["rule"]) == ("accepted", "decided_no_appeal"), (x["rule"], x["state_basis"])
+    assert f"every window closed on {states.day(lw)}" in x["state_basis"], x["state_basis"]
+    restate(store, today)
+    from remitwatch import settled
+    fig = settled.staff_figure(store.conn, today)
+    assert (fig["items"], fig["recoverable_cents"], fig["lost_cents"]) == (1, 0, 5550), fig
+
+
+def test_p2_b_a_payers_answer_after_the_decision_brings_it_back(store, ledger, tmp_path):
+    """Worked once is never done: Medicare answered the claim again on May 11, after the note: its answer is worked."""
+    p2_world(store, ledger, tmp_path, note="per payer rules no appeal, adjust")
+    remit(store, trace=F.check_no(2), paid_on="2026-05-11", payer=MEDICARE, claims=[
+        {"pcn": F.claim_id(1), "cfi": "MB", "received": d(5), "lines": [ln("99212", 120, 0, [("CO", "97", 120)], lcn="1", mods="57")]}])
+    x = st(store, "2026-05-15")
+    assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (x["rule"], x["state_basis"])
+
+
+def test_p2_c_a_persons_to_do_after_the_decision_is_work(store, ledger, tmp_path):
+    """A person who sets the item To do after the note (the drawer's Reopen) decides it is work again."""
+    p2_world(store, ledger, tmp_path, note="per payer rules no appeal, adjust")
+    event(store, "F1", "manual", at="2026-04-30T15:00:00+00:00", frm="open", to="open", note="Reopened")
+    x = st(store, "2026-05-01")
+    assert x["work_state"] == "work_now" and x["rule"] != "decided_no_appeal", (x["rule"], x["state_basis"])
+
+
+def test_p2_d_a_note_that_records_work_too_stays_for_a_person_to_read(store, ledger, tmp_path):
+    """Control: 'not appealed yet, sent records' records work (records) beside the words 'not appeal': a person reads the
+    note first, on Work now, as before."""
+    p2_world(store, ledger, tmp_path, note="not appealed yet, sent records")
+    x = st(store, "2026-05-01")
+    assert (x["work_state"], x["rule"]) == ("work_now", "decided_no_appeal"), (x["rule"], x["state_basis"])
+
+
+def test_p2_e_a_write_off_only_a_note_records_is_read_by_a_person_first(store, ledger, tmp_path):
+    """Control: a billing note that says the line was written off, with no write-off EMA posted, is no write-off (the note
+    reader's rule of Dec 2, 2026: only EMA's posting of a write-off is one, and guard A's staff write-off rule accepts a
+    posted one). A person reads it first, on Work now, as before."""
+    p2_world(store, ledger, tmp_path, note="written off, small balance")
+    x = st(store, "2026-05-01")
+    assert (x["work_state"], x["rule"]) == ("work_now", "decided_no_appeal"), (x["rule"], x["state_basis"])
+
+
+def test_p2_f_a_decision_dated_before_the_payers_answer_is_about_something_earlier(store, ledger, tmp_path):
+    """Control: the note's own date (Mar 15) is before the payer's answer of Mar 31: it decided something earlier, never
+    this denial."""
+    p2_world(store, ledger, tmp_path, note="3/15/2026 per payer rules no appeal")
+    x = st(store, "2026-05-01")
+    assert x["rule"] != "decided_no_appeal" and x["work_state"] == "work_now", (x["rule"], x["state_basis"])
+
+
+# ================================================================================================================= P3
+UMR = "UMR"                     # the second payer EMA holds (payer group UMR)
+
+
+def p3_item(s, *, base: dt.date = SVC, paid_on: int = 29) -> str:
+    """Medicare KY paid 11103 x4 on day `paid_on`, leaving $35.81 coinsurance (PR-2) on the patient; EMA holds UMR as the
+    second payer: the SECONDARY_NOT_BILLED item, as the detection run raises it."""
+    svc = base.isoformat()
+    tk = remit(s, trace=F.check_no(1), paid_on=d(paid_on, base), payer=MEDICARE, claims=[
+        {"pcn": F.claim_id(1), "cfi": "MB", "received": d(5, base),
+         "lines": [ln("11103", 200, 143.24, [("CO", "45", 20.95), ("PR", "2", 35.81)], lcn="1", units=4, allowed=179.05, svc=svc)]}])
+    item(s, signal="SECONDARY_NOT_BILLED", category="denial", severity="low", actionable="review", carc=None, rarc=None,
+         procedure_code="11103", billed_code="11103", service_date=svc, charge_cents=20000, paid_cents=14324, expected_cents=3581,
+         shortfall_cents=3581, payer_name=MEDICARE, payer_group=MCARE, payer_kind="medicare", payment_date=d(paid_on, base),
+         appeal_deadline=d(365, base), deadline_basis="UMR's filing limit", ema_link=F.link_no(1), line_key=line_key(s, tk),
+         claim_key=f"{tk}-0", transaction_key=tk, title="11103: Medicare KY paid and left $35.81 (coinsurance); UMR is on file",
+         evidence={"first_payer": MCARE, "second_payer": UMR, "second_payer_kind": "commercial", "share": "coinsurance",
+                   "patient_share_cents": 3581, "ema_link": F.link_no(1), "ema_line_on_file": True})
+    return tk
+
+
+def p3_ema(s, ledger, tmp_path, *, base: dt.date = SVC, ar: list | None = None, report: dt.date | None = None, extra=()) -> None:
+    """EMA's side: the line (Medicare's payment posted, UMR on file as the second payer) and, when given, an A/R."""
+    kw = dict(svc=base, cpt="11103", primary=P["medicare"], secondary=UMR)
+    rows = [charge(F.link_no(1), amount=200, units=4.0, **kw),
+            pay(F.link_no(1), F.check_no(1), 143.24, posted=base + dt.timedelta(days=31), payer=P["medicare"], **kw),
+            *extra, later(posted=report or (base + dt.timedelta(days=45)))]
+    load(s, ledger, tmp_path, rows, ar_rows=ar)
+
+
+def sec_row(*, coverage: str = "Secondary", status: str = "Payment Pending", balance: float = 35.81, sub: int = 24,
+            aging: dt.date = dd(45), second: str = UMR, svc: dt.date = SVC, note: str | None = None) -> dict:
+    """The A/R line of the share: the second payer's claim (submission `sub` of the bill) on `coverage`."""
+    return F.ar_row(claim=F.claim_id(1, sub=sub), link=F.link_no(1), svc=svc, cpt="11103", coverage=coverage, status=status,
+                    current=balance, aging=aging, primary=P["medicare"], secondary=second, note=note)
+
+
+def other_row(aging: dt.date) -> dict:
+    """Another patient's line, so an A/R without the share's line is still a whole A/R."""
+    return F.ar_row(claim=F.claim_id(7), link=F.link_no(7), svc=SVC, cpt="99213", aging=aging, patient=3)
+
+
+def test_p3_a_the_second_payers_claim_pending_in_emas_ar_waits_for_its_answer(store, ledger, tmp_path):
+    """The 34 items of the sweep: EMA's A/R (16 days after Medicare's payment) shows the $35.81 on UMR's claim (submission
+    C024, Secondary coverage, Payment Pending), no 837 to UMR on file. UMR was billed: the item waits for its answer, from
+    the A/R that first showed the claim, for UMR's answer time (a claim's week added); never 'never billed' on Work now.
+    That day passed with nothing from UMR: a follow-up with UMR ('ask UMR about its claim'), never 'bill it'. UMR's payment
+    in EMA closes it."""
+    p3_item(store)
+    p3_ema(store, ledger, tmp_path, ar=[sec_row(), sec_row()])          # a duplicate row of the line counts once
+    wait = states.response_days(store.conn, UMR, "secondary")
+    follow = (dd(45) + dt.timedelta(days=wait)).isoformat()
+    x = st(store, d(50))
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "second_pending_in_ema", follow), (x["rule"], x["state_basis"])
+    assert not listed(x, d(50)) and x["route"] == "wait"
+    assert "UMR" in x["state_basis"] and "Payment Pending" in x["state_basis"], x["state_basis"]
+    assert [r["kind"] for r in x["evidence"]] == ["secondary_pending"] and x["evidence"][0]["source"] == "ar", x["evidence"]
+    due = st(store, (dt.date.fromisoformat(follow) + dt.timedelta(days=1)).isoformat())
+    assert (due["work_state"], due["rule"], due["route"]) == ("work_now", "follow_up_due", "call"), (due["rule"], due["state_basis"])
+    from remitwatch import story
+    from tests.test_story import plain
+    today = (dt.date.fromisoformat(follow) + dt.timedelta(days=1)).isoformat()
+    out = story.explain(store.conn, "F1", ledger=None, today=today)
+    plain(out)
+    assert out["next_step"]["action"].startswith("Ask UMR whether it received the claim"), out["next_step"]["action"]
+    # UMR's payment in EMA closes it
+    load(store, ledger, tmp_path, [pay(F.link_no(1), "PAPER-24", 35.81, svc=SVC, cpt="11103", posted=dd(70), payer=UMR,
+                                       primary=P["medicare"], secondary=UMR)])
+    paid = st(store, d(75))
+    assert (paid["work_state"], paid["rule"]) == ("done", "second_payer_paid"), (paid["rule"], paid["state_basis"])
+
+
+def test_p3_b_a_newer_ar_that_shows_the_claim_rejected_is_work_now_and_the_newest_ar_wins(store, ledger, tmp_path):
+    """The A/R of day 45 shows UMR's claim Payment Pending; the A/R of day 60 shows it Rejected: work now, correct it and
+    send it to UMR again (second_rejected_in_ema). The newest A/R decides: Payment Pending again on day 75 waits again."""
+    p3_item(store)
+    p3_ema(store, ledger, tmp_path, ar=[sec_row()])
+    assert st(store, d(50))["rule"] == "second_pending_in_ema"
+    load(store, ledger, tmp_path, [later(posted=dd(60))], ar_rows=[sec_row(status="Rejected", aging=dd(60))])
+    x = st(store, d(62))
+    assert (x["work_state"], x["rule"], x["route"]) == ("work_now", "second_rejected_in_ema", "call"), (x["rule"], x["state_basis"])
+    assert "Rejected" in x["state_basis"] and "send it to UMR again" in x["state_basis"], x["state_basis"]
+    from remitwatch import story
+    from tests.test_story import plain
+    out = story.explain(store.conn, "F1", ledger=None, today=d(62))
+    plain(out)
+    assert out["next_step"]["action"].startswith("Correct UMR's claim"), out["next_step"]["action"]
+    load(store, ledger, tmp_path, [later(posted=dd(75))], ar_rows=[sec_row(aging=dd(75))])
+    assert st(store, d(77))["rule"] == "second_pending_in_ema"
+
+
+def test_p3_c_a_claim_the_newest_ar_no_longer_lists_with_nothing_paid_is_a_follow_up(store, ledger, tmp_path):
+    """UMR's claim was Payment Pending on the A/R of day 45; the A/R of day 60 no longer lists the line and nothing came
+    from UMR: a follow-up with UMR at once, never waiting on a claim EMA no longer holds."""
+    p3_item(store)
+    p3_ema(store, ledger, tmp_path, ar=[sec_row()])
+    load(store, ledger, tmp_path, [later(posted=dd(60))], ar_rows=[other_row(dd(60))])
+    x = st(store, d(62))
+    assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due"), (x["rule"], x["state_basis"])
+    assert "no longer lists" in x["state_basis"] and x["evidence"][0]["kind"] == "secondary_gone", x["evidence"]
+
+
+@pytest.mark.parametrize("case", ["primary", "rejected", "own_claim", "zero", "before_answer", "other_payer"])
+def test_p3_d_what_is_not_the_second_payers_claim_pending_stays_never_billed(store, ledger, tmp_path, case):
+    """Controls, each 'never billed' as before (open): the share on the Primary coverage; a Secondary row EMA showed
+    Rejected from the start; a Secondary row on the first payer's own claim (C001: EMA's next bucket, no claim of the
+    second payer's own); a $0 balance; a Secondary row of an A/R older than Medicare's answer; another payer named on it."""
+    p3_item(store)
+    row = {"primary": sec_row(coverage="Primary"), "rejected": sec_row(status="Rejected"), "own_claim": sec_row(sub=1),
+           "zero": sec_row(balance=0.0), "before_answer": sec_row(aging=dd(20)), "other_payer": sec_row(second="AETNA TEST")}[case]
+    p3_ema(store, ledger, tmp_path, ar=[row])
+    x = st(store, d(50))
+    assert (x["work_state"], x["rule"]) == ("work_now", "open"), (case, x["rule"], x["state_basis"])
+
+
+def test_p3_e_a_billing_note_on_the_line_is_read_when_it_comes_back(store, ledger, tmp_path):
+    """The five of the 34 with a billing note RemitWatch cannot read: the second payer's claim pending in EMA waits all the
+    same, and says the note is to be read when it comes back."""
+    p3_item(store)
+    p3_ema(store, ledger, tmp_path, ar=[sec_row(note="Test note: see attached")])
+    store.conn.execute("UPDATE ema_ar SET note_kind=NULL, note_date=NULL")
+    store.conn.commit()
+    x = st(store, d(50))
+    assert (x["work_state"], x["rule"]) == ("waiting", "second_pending_in_ema"), (x["rule"], x["state_basis"])
+    assert "billing note" in x["state_basis"], x["state_basis"]
+
+
+def test_p3_f_a_year_end_ar(store, ledger, tmp_path):
+    """The A/R of Dec 31, 2025 first shows the claim: the wait runs into the new year, and the follow-up falls due the day
+    after it."""
+    base = dt.date(2025, 11, 3)
+    p3_item(store, base=base)
+    p3_ema(store, ledger, tmp_path, base=base, ar=[sec_row(aging=dt.date(2025, 12, 31), svc=base)], report=dt.date(2025, 12, 31))
+    wait = states.response_days(store.conn, UMR, "secondary")
+    follow = (dt.date(2025, 12, 31) + dt.timedelta(days=wait)).isoformat()
+    x = st(store, "2026-01-05")
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "second_pending_in_ema", follow), (x["rule"], x["state_basis"])
+    assert follow.startswith("2026-")
+    y = st(store, (dt.date.fromisoformat(follow) + dt.timedelta(days=1)).isoformat())
+    assert (y["work_state"], y["rule"]) == ("work_now", "follow_up_due"), (y["rule"], y["state_basis"])
+
+
+# ================================================================================================================= P4
+BLUE, SECOND, SECOND_GRP = "BLUE CROSS TEST", "SECOND PAYER CO", "Second Payer Co"
+
+
+def p4_item(s, *, paid_on: str, share: float = 45.0, svc: str = S, extra_claims=()) -> str:
+    """Blue Cross (the payer that pays first) answered 99213 on `paid_on`: $60 paid, `share` left to the patient (PR-3);
+    Second Payer Co is on file as the second payer: the SECONDARY_NOT_BILLED item, as the detection run raises it."""
+    tk = remit(s, trace=F.check_no(9), paid_on=paid_on, payer=BLUE, claims=[
+        {"pcn": F.claim_id(1), "received": svc, "lines": [ln("99213", 150, 60, [("PR", "3", share), ("CO", "45", 90 - share)],
+                                                               lcn="1", svc=svc, allowed=60 + share)]}, *extra_claims])
+    item(s, signal="SECONDARY_NOT_BILLED", category="denial", severity="low", actionable="review", carc=None, rarc=None,
+         service_date=svc, charge_cents=15000, paid_cents=6000, expected_cents=round(share * 100), shortfall_cents=round(share * 100),
+         payment_date=paid_on, appeal_deadline=(dt.date.fromisoformat(paid_on) + dt.timedelta(days=365)).isoformat(),
+         deadline_basis="Second Payer Co's filing limit", line_key=line_key(s, tk), claim_key=f"{tk}-0", transaction_key=tk,
+         evidence={"first_payer": "Anthem / BCBS", "second_payer": SECOND_GRP, "share": "copay",
+                   "patient_share_cents": round(share * 100)})
+    return tk
+
+
+def second_wait(s) -> int:
+    """The second payer's answer time after a send (nothing is measured here: the default and a claim's week)."""
+    return states.response_days(s.conn, SECOND_GRP, "secondary")
+
+
+def test_p4_a_the_second_payer_billed_a_day_before_the_first_payers_payment_date_waits_for_its_answer(store):
+    """The 837 to Second Payer Co went out on Mar 27, the day before the payment date of Blue Cross's 835 (Mar 28: the ERA
+    was posted before the EFT's date), carrying Blue Cross's answer in its COB loop ($60 paid). Billed, never 'never
+    billed': it waits from the send for the second payer's answer time, then is a follow-up with Second Payer Co."""
+    p4_item(store, paid_on="2026-03-28")
+    assert st(store, "2026-04-07")["rule"] == "open"            # before the claim file is on file: never billed
+    send(store, day="2026-03-27", payer=SECOND, payer_id="SPC1", sub=24, other_payer=BLUE, other_paid=6000)
+    x = st(store, "2026-04-07")
+    follow = (dt.date(2026, 3, 27) + dt.timedelta(days=second_wait(store))).isoformat()
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "work_waiting", follow), (x["rule"], x["state_basis"])
+    assert "Billed to Second Payer Co as the second payer on Mar 27, 2026" in x["state_basis"], x["state_basis"]
+    assert "it carries Anthem / BCBS's answer" in x["state_basis"], x["state_basis"]
+    due = st(store, "2026-10-14")
+    assert (due["work_state"], due["rule"]) == ("work_now", "follow_up_due"), (due["rule"], due["state_basis"])
+    from remitwatch import story
+    from tests.test_story import plain
+    out = story.explain(store.conn, "F1", ledger=None, today="2026-10-14")
+    plain(out)
+    assert out["next_step"]["action"].startswith("Ask Second Payer Co whether it received the claim billed on Mar 27, 2026"), out["next_step"]
+
+
+def test_p4_a_three_days_before_the_first_answer_without_a_cob_loop_counts_and_four_do_not(store):
+    """Rule (a): a send to another company dated no earlier than 3 days before the first payer's first answer of the
+    service was built from that answer. Four days before it, with no COB loop naming the first payer, nothing says so:
+    'never billed', as before."""
+    p4_item(store, paid_on="2026-03-28")
+    send(store, day="2026-03-24", payer=SECOND, payer_id="SPC1", sub=24)
+    assert st(store, "2026-04-07")["rule"] == "open"
+    send(store, day="2026-03-25", payer=SECOND, payer_id="SPC1", sub=25)
+    assert st(store, "2026-04-07")["rule"] == "work_waiting"
+
+
+def test_p4_b_a_cob_loop_naming_the_first_payer_counts_whatever_the_date_and_a_zero_paid_too(store):
+    """Rule (b): the COB loop names the first payer's company with what it paid ($0 included): the claim was built from its
+    answer. Two sends on the same day are one bill."""
+    p4_item(store, paid_on="2026-03-28")
+    send(store, day="2026-03-10", payer=SECOND, payer_id="SPC1", sub=24, other_payer=BLUE, other_paid=0)
+    send(store, day="2026-03-10", payer=SECOND, payer_id="SPC1", sub=25, other_payer=BLUE, other_paid=0)
+    x = st(store, "2026-04-07")
+    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), (x["rule"], x["state_basis"])
+    store.conn.execute("UPDATE claims_837 SET other_payer_name='AETNA TEST'")       # another company named: not this answer
+    store.conn.commit()
+    assert st(store, "2026-04-07")["rule"] == "open"
+
+
+def test_p4_c_a_newer_first_payer_answer_that_changed_the_share_needs_sending_to_the_second_payer(store):
+    """The second payer was billed on Mar 29, the day after Blue Cross's first answer (Mar 28: $45 copay). Blue Cross then
+    reversed that answer and answered again on Aug 5 (the item's own answer), now $75 on the patient: the claim the second
+    payer holds carries the old answer. Work now: send Second Payer Co the new answer (second_needs_new_answer). The same
+    reprocessing with the share unchanged leaves the bill standing: its follow-up with the second payer, due since May."""
+    first = remit(store, trace=F.check_no(1), paid_on="2026-03-28", payer=BLUE, claims=[
+        {"pcn": F.claim_id(1), "received": S, "lines": [ln("99213", 150, 60, [("PR", "3", 45), ("CO", "45", 45)], lcn="1", allowed=105)]}])
+    assert first
+    send(store, day="2026-03-29", payer=SECOND, payer_id="SPC1", sub=24, other_payer=BLUE, other_paid=6000)
+    reversal = {"pcn": F.claim_id(1), "status": "22", "received": S,
+                "lines": [ln("99213", -150, -60, [("PR", "3", -45), ("CO", "45", -45)], lcn="1")]}
+    p4_item(store, paid_on="2026-08-05", share=75.0, extra_claims=[reversal])
+    x = st(store, "2026-08-10")
+    assert (x["work_state"], x["rule"]) == ("work_now", "second_needs_new_answer"), (x["rule"], x["state_basis"])
+    assert "Aug 5, 2026" in x["state_basis"] and "$75.00" in x["state_basis"] and "$45.00" in x["state_basis"], x["state_basis"]
+    from remitwatch import story
+    from tests.test_story import plain
+    out = story.explain(store.conn, "F1", ledger=None, today="2026-08-10")
+    plain(out)
+    assert out["next_step"]["action"].startswith("Send Second Payer Co"), out["next_step"]["action"]
+    # the same reprocessing with the share unchanged: the bill the second payer holds still stands
+    store.conn.execute("UPDATE adjustments SET amount_cents = 4500 WHERE reason_code='3' AND amount_cents = 7500")
+    store.conn.commit()
+    y = st(store, "2026-08-10")
+    assert (y["work_state"], y["rule"]) == ("work_now", "follow_up_due"), (y["rule"], y["state_basis"])
+    assert y["follow_up_on"] == (dt.date(2026, 3, 29) + dt.timedelta(days=second_wait(store))).isoformat()
+
+
+def test_p4_d_leap_day_and_year_end_payment_dates(store):
+    """Edge dates: Blue Cross's payment dated Feb 29, 2024 with the second payer billed Feb 28; and one dated Jan 2, 2026
+    with the bill sent Dec 31, 2025, across the year's end. Both wait on the second payer."""
+    p4_item(store, paid_on="2024-02-29", svc="2024-02-12")
+    send(store, day="2024-02-28", payer=SECOND, payer_id="SPC1", sub=24, svc="2024-02-12")
+    x = st(store, "2024-03-05")
+    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), (x["rule"], x["state_basis"])
+    assert x["follow_up_on"] == (dt.date(2024, 2, 28) + dt.timedelta(days=second_wait(store))).isoformat()
+    store.conn.execute("DELETE FROM findings")
+    store.conn.execute("DELETE FROM claims_837")
+    store.conn.execute("DELETE FROM lines_837")
+    store.conn.commit()
+    p4_item(store, paid_on="2026-01-02", svc="2025-12-15")
+    send(store, day="2025-12-31", payer=SECOND, payer_id="SPC1", sub=24, svc="2025-12-15")
+    y = st(store, "2026-01-08")
+    assert (y["work_state"], y["rule"]) == ("waiting", "work_waiting"), (y["rule"], y["state_basis"])
+
+
+# ======================================================================================== the rules version (all of them)
+def test_a_change_to_the_states_own_rule_files_reanalyses_the_archive_on_both_hosts():
+    """settled.py and stakes.py hold rules the states decide by (the second payer's bill, a decision on file, what is at
+    stake): a change to either changes the rules version, as a change to states.py does, or neither host analyses again
+    after a deploy until new data arrives (the sweep's rules live in settled.py)."""
+    from remitwatch import detect
+    assert {"settled.py", "stakes.py", "states.py"} <= set(detect.RULE_FILES)

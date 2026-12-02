@@ -1065,12 +1065,15 @@ def _ar(conn: sqlite3.Connection, items: list[dict], links: dict[str, list]) -> 
         return out
     acols = _cols(conn, "ema_ar")
     icols = _cols(conn, "ema_ar_items") if _table(conn, "ema_ar_items") else set()
-    extra = [c for c in ("note_kind", "note_date", "note_wait", "note_said", "note_by") if c in acols]
+    extra = [c for c in ("note_kind", "note_date", "note_wait", "note_said", "note_by", "note_hash") if c in acols]
+    # the line's own balance on its coverage and the payer group the row names (the second payer's on a Secondary row): what
+    # EMA holds on the second payer's claim (settled.second_pending_in_ema)
+    more = [(c, n) for c, n in (("balance_cents", "balance"), ("payer_group", "ar_payer_group")) if c in acols]
     sel = ["a.claim_id", "a.link", "a.svc", "a.cpt", "a.as_of", "a.exposure_cents" if "exposure_cents" in acols else "a.balance_cents",
            "a.denial_cents", "a.claim_status", "a.status_class", "a.claim_action", "a.follow_up", "a.has_note", "a.denial_category",
-           "a.party", "a.coverage", "a.item_key"] + [f"a.{c}" for c in extra]
+           "a.party", "a.coverage", "a.item_key"] + [f"a.{c}" for c in extra] + [f"a.{c}" for c, _n in more]
     names = ["claim_id", "link", "svc", "cpt", "as_of", "exposure", "denial", "status", "status_class", "action", "follow_up",
-             "has_note", "denial_category", "party", "coverage", "item_key"] + extra
+             "has_note", "denial_category", "party", "coverage", "item_key"] + extra + [n for _c, n in more]
     hist: dict[str, dict] = {}
     rows_by_cid: dict[str, list] = {}
     rows_by_link: dict[int, list] = {}
@@ -1092,7 +1095,8 @@ def _ar(conn: sqlite3.Connection, items: list[dict], links: dict[str, list]) -> 
     _drop(conn, "st_al")
     keys = sorted({d["item_key"] for v in list(rows_by_cid.values()) + list(rows_by_link.values()) for d in v if d.get("item_key")})
     if keys and icols:
-        isel = [c for c in ("item_key", "first_seen", "last_seen", "note_changed", "worked_on", "worked_how", "last_follow_up") if c in icols]
+        isel = [c for c in ("item_key", "first_seen", "last_seen", "note_changed", "worked_on", "worked_how", "last_follow_up",
+                            "first_status") if c in icols]
         for part in _chunks(keys):
             _temp(conn, "st_ai", ["k TEXT PRIMARY KEY"], [(x,) for x in part])
             for r in conn.execute(f"SELECT {', '.join('i.' + c for c in isel)} FROM temp.st_ai k JOIN ema_ar_items i ON i.item_key = k.k"):
@@ -1111,6 +1115,34 @@ def _ar(conn: sqlite3.Connection, items: list[dict], links: dict[str, list]) -> 
             rows.append(dict(d, **{f"hist_{a}": b for a, b in (hist.get(d.get("item_key")) or {}).items() if a != "item_key"}))
         rows.sort(key=lambda d: (d.get("as_of") or "", d.get("svc") or "", d.get("cpt") or ""))
         out[fid] = rows
+    return out
+
+
+def _ar_gone(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
+    """For each SECONDARY_NOT_BILLED item, the A/R lines of its bill that EMA's newest A/R no longer lists (ema_ar_items with
+    absent_since; ema_ar keeps the newest snapshot only): a second payer's claim that left the A/R (settled.second_pending_in_ema)."""
+    out: dict[str, list] = {f["finding_id"]: [] for f in items}
+    if not _table(conn, "ema_ar_items"):
+        return out
+    icols = _cols(conn, "ema_ar_items")
+    need = ("item_key", "party", "coverage", "claim_id", "link", "cpt", "svc", "first_seen", "last_seen", "absent_since", "first_status",
+            "last_status", "last_balance_cents")
+    if not set(need) <= icols:
+        return out
+    want: dict[str, list] = {}
+    for f in items:
+        b = bill_of(f.get("patient_control_number"))
+        if b and f.get("signal") == "SECONDARY_NOT_BILLED":
+            want.setdefault(b, []).append(f["finding_id"])
+    for part in _chunks(sorted(want)):
+        _temp(conn, "st_ag", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
+        for r in conn.execute(f"""SELECT b.bill, {', '.join('i.' + c for c in need)} FROM temp.st_ag b JOIN ema_ar_items i
+                                  ON i.claim_id >= b.bill AND i.claim_id < b.hi WHERE i.absent_since IS NOT NULL"""):
+            if bill_of(r[4]) != r[0]:
+                continue
+            for fid in want[r[0]]:
+                out[fid].append(dict(zip(need, r[1:])))
+        _drop(conn, "st_ag")
     return out
 
 
@@ -1268,17 +1300,21 @@ def _s837(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
     if not want:
         return out
     has_lines = _table(conn, "lines_837")
+    # the claim's COB loop (2330B and AMT*D): the payer that answered before the one it went to, and what that payer paid
+    # (settled.secondary_sends: a second payer's claim built from the first payer's answer)
+    ccols = _cols(conn, "claims_837")
+    cob = ", ".join(f"c.{c}" if c in ccols else "NULL" for c in ("other_payer_name", "other_paid_cents"))
     for part in _chunks(sorted(want)):
         _temp(conn, "st_8b", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
         sends: dict[str, dict] = {}
-        for b, key, cid, bht, freq, pid, pname in conn.execute(
-                """SELECT b.bill, c.claim_837_key, c.patient_control_number, c.bht_created, TRIM(COALESCE(c.frequency_code, '')),
-                          c.payer_id, c.payer_name
+        for b, key, cid, bht, freq, pid, pname, oname, opaid in conn.execute(
+                f"""SELECT b.bill, c.claim_837_key, c.patient_control_number, c.bht_created, TRIM(COALESCE(c.frequency_code, '')),
+                          c.payer_id, c.payer_name, {cob}
                    FROM temp.st_8b b JOIN claims_837 c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi"""):
             if bill_of(cid) != b or not bht:
                 continue
             sends[key] = {"bill": b, "claim_id": cid, "date": str(bht)[:10], "freq": freq, "payer_id": pid, "payer": pname,
-                          "services": set()}
+                          "services": set(), "other_payer": oname, "other_paid": opaid}
         if has_lines and sends:
             for key, dos, code in conn.execute(
                     """SELECT l.claim_837_key, l.service_date, l.procedure_code FROM temp.st_8b b
@@ -1451,13 +1487,15 @@ def facts_of(conn: sqlite3.Connection, items: list[dict], *, outcomes: dict | No
     ema = _ema(conn, items, outcomes)
     links = {fid: v["links"] for fid, v in ema.items()}
     ar = _ar(conn, items, links)
+    gone = _ar_gone(conn, items)
     rw = _rw(conn, items)
     ex = _export_rows(conn, items)
     s8 = _s837(conn, items)
     from . import stakes
     jl = stakes.facts(conn, items)          # guard JLM: the few facts its rules add (remitwatch.stakes.facts)
     return {f["finding_id"]: {"item": f, "outcome": outcomes.get(f["finding_id"]), "r835": r835[f["finding_id"]],
-                              "ema": ema[f["finding_id"]], "ar": ar[f["finding_id"]], "rw": rw[f["finding_id"]],
+                              "ema": ema[f["finding_id"]], "ar": ar[f["finding_id"]], "ar_gone": gone[f["finding_id"]],
+                              "rw": rw[f["finding_id"]],
                               "exports": ex[f["finding_id"]], "s837": s8[f["finding_id"]], "jlm": jl[f["finding_id"]],
                               "ctx": ctx} for f in items}
 
@@ -1561,7 +1599,10 @@ def _evidence(fx: dict) -> list[dict]:
                                 + (f"; it says to allow {a['note_wait']} days" if a.get("note_wait") else "")})
                 if "no_appeal" in kinds or "write_off" in kinds:
                     what = "no_appeal" if "no_appeal" in kinds else "write_off"
+                    # the note's every kind (a note that records work beside the decision is read by a person first) and
+                    # its keyed hash, which names the note without its words (_decide, P2)
                     out.append({"date": when, "kind": "no_appeal", "decided": what, "source": "ar", "dated_by": by, "confirmed": False,
+                                "note_kinds": kinds, "note_hash": a.get("note_hash"),
                                 "text": f"A/R billing note records {WORK_WORDS[what]}" + dated})
                 if "paid" in kinds:
                     # the note reader read that the payer paid: a person checks EMA first, never a closure (_decide)
@@ -3267,6 +3308,21 @@ def _pending_action(fx: dict) -> str | None:
     return next((a for a in acts if action_kind(a) in PENDING_ACTIONS), None)
 
 
+def answer_row(fx: dict) -> dict | None:
+    """The item's own answer as a proof row: its 835 lines of the item's payment date (reasons, remarks, what was paid), or
+    None when no 835 of that day is on file."""
+    answer = str(fx["item"].get("payment_date") or "")[:10]
+    own = [x for x in own_rows(fx) if str(x.get("date") or "")[:10] == answer and x["status"] != "22"] if answer else []
+    if not own:
+        return None
+    said = sorted({f"{g}-{c}" for x in own for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE})
+    rmk = sorted({str(c) for x in own for c in x.get("rmk") or [] if c})
+    paid = sum(int(x.get("paid") or 0) for x in own)
+    return {"source": "835", "kind": "answer", "date": answer,
+            "text": f"answer of {day(answer)}: " + (", ".join(said) or "no reason given") + (f" {' '.join(rmk)}" if rmk else "")
+                    + (f", {usd(paid)} paid" if paid > 0 else ", $0 paid")}
+
+
 def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis: str | None, today: str) -> dict | None:
     """P1 (the sweep of 2 Dec 2026): the item's only work is EMA's claim action for a corrected claim, already on the first
     report that showed it (its own date unknown), and every window has closed. The 837s say whether a corrected claim
@@ -3333,14 +3389,9 @@ def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis: 
                      "text": sent + f" (the 837s on file run from {day(lo)} to {day(hi)})"})
         lead = (f"No corrected claim reached the payer: EMA's claim action says one was sent, but no 837 of the bill went to "
                 f"{grp} after its answer of {day(answer)}")
-    own = [x for x in own_rows(fx) if str(x.get("date") or "")[:10] == answer and x["status"] != "22"]
+    own = answer_row(fx)
     if own:
-        said = sorted({f"{g}-{c}" for x in own for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE})
-        rmk = sorted({str(c) for x in own for c in x.get("rmk") or [] if c})
-        paid = sum(int(x.get("paid") or 0) for x in own)
-        rows.insert(0, {"source": "835", "kind": "answer", "date": answer,
-                        "text": f"answer of {day(answer)}: " + (", ".join(said) or "no reason given") + (f" {' '.join(rmk)}" if rmk else "")
-                                + (f", {usd(paid)} paid" if paid > 0 else ", $0 paid")})
+        rows.insert(0, own)
     rows += sorted(work, key=lambda e: str(e.get("date") or ""))
     rows.append({"source": "remitwatch", "kind": "window", "date": lastw,
                  "text": f"the last window closed on {day(lastw)}" + (f" ({_short_label(lastw_basis)})" if lastw_basis else "")})
@@ -3541,10 +3592,10 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "bill_patient"
     if rule == "rebill_covering_payer":
         return "cob"
-    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored"):
+    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer"):
         return "bill_secondary"         # a stored state on the dashboard's copy keeps the signal's own work
     if rule in ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
-                "payment_never_arrived", "second_role_short", "person_reported_follow_up"):
+                "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema"):
         return "call"
     if rule in ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid"):
         return "decide"
@@ -4238,12 +4289,19 @@ def _decide(fx: dict, today: str) -> dict:
                    or (e.get("action") and (e.get("date") or "") >= (f.get("payment_date") or ""))]
     if decided and (cat in MONEY or sig in EMA_ONLY):
         d = max(decided, key=lambda e: e.get("date") or "")
-        # work after the decision reopens it; Medicare's own crossover is nobody's work, so it never does (review 2)
-        if not [e for e in work_ev if (e.get("date") or "") > (d.get("date") or "") and e["kind"] not in ("note", "follow_up")
-                and not e.get("crossover")]:
-            res["appeal_block"] = "decided"
-            return put("work_now", "decided_no_appeal", f"EMA's billing note records {WORK_WORDS[d.get('decided') or 'no_appeal']}"
-                       + (f" (first on the A/R of {day(d['date'])})" if d.get("date") else ""), [d])
+        dday = str(d.get("date") or "")[:10]
+        # work after the decision reopens it; Medicare's own crossover is nobody's work, so it never does (review 2). A
+        # person's To do on or after it (the drawer's Reopen) is that person's newer decision: worked as any item is
+        todo = max((_pday(e["at"]) for e in manual if e.get("to") == "open"), default="")
+        if not [e for e in work_ev if (e.get("date") or "") > dday and e["kind"] not in ("note", "follow_up")
+                and not e.get("crossover")] and not (todo and dday and todo >= dday):
+            return _decided(res, fx, d, ev, today, deadline, lastw_, put)
+    if sig == "SECONDARY_NOT_BILLED" and not [e for e in work_ev if e["kind"] not in ("note", "follow_up")]:
+        # P3 (the sweep): EMA's A/R shows the share on the second payer's own claim, Payment Pending: billed, it waits for
+        # that payer's answer, then is a follow-up with it (settled.second_pending_in_ema). Work on file decides as before
+        got = G.second_pending_in_ema(fx, work_ev, today, put)
+        if got:
+            return got
     if work_ev and (cat in MONEY or sig in EMA_ONLY):
         known = [e for e in work_ev if e["kind"] not in ("note", "follow_up")]
         fus = [e for e in work_ev if e["kind"] == "follow_up"]
@@ -4287,6 +4345,18 @@ def _decide(fx: dict, today: str) -> dict:
             # EMA's claim action still shows the work at the payer, and no answer to it is on file: follow it up, never
             # expire it while it may be pending
             text = f"{last['text']}; EMA's claim action still shows '{pending}' and every window has closed (the last on {day(lastw)})"
+        na = last.get("new_answer") if sig == "SECONDARY_NOT_BILLED" and last.get("kind") == "secondary" else None
+        if na and not _payer_answers_after(fx, na["date"], [last.get("payer_group")], only=True):
+            # P4 (the sweep): the first payer answered again after the bill to the second payer went, and the patient's share
+            # changed: the second payer holds the old answer. Work now: send it the new one (never 'never billed')
+            to = last.get("payer_group") or "the second payer"
+            res["work"], res["appeal_block"] = last, "call"
+            first = _ev(f).get("first_payer") or grp or "the first payer"
+            return put("work_now", "second_needs_new_answer", f"The second payer needs the new answer: billed to {to} on {day(last['date'])} "
+                       f"(837 claim file), then {first} answered again on {day(na['date'])} and the patient's share is now "
+                       f"{usd(na['share_cents'])} (it was {usd(na['was_cents'])}); send {to} that new answer",
+                       [last, {"source": "835", "kind": "answer", "date": na["date"],
+                               "text": f"answer of {day(na['date'])}: the patient's share {usd(na['share_cents'])}, was {usd(na['was_cents'])}"}])
         return _follow(res, fx, ev, last.get("date"), work, text, today, deadline, confirmed=bool(last.get("confirmed")),
                        conflict="", person=False, put=put, ev_row=last, ema_follow=ema_follow, later=later)
     if hint and hint["state_hint"] == "done" and hint.get("strength") == "proven" and not credit:
@@ -4391,6 +4461,41 @@ def _decide(fx: dict, today: str) -> dict:
         return put("work_now", "open_late", f"Past its deadline of {day(own_last)}, but {late['what']} is open until {day(late['date'])} "
                    f"({_short_label(late['basis'])}): " + _lower(_open_basis(fx, late=True)))
     return put("work_now", "open", _open_basis(fx))
+
+
+def _decided(res: dict, fx: dict, d: dict, ev: list, today: str, deadline: str | None, lastw_: dict | None, put) -> dict:
+    """P2 (the sweep of 2 Dec 2026): EMA's billing note records a person's decision not to appeal, written from the payer's
+    answer on, with no work, send or To do since. That person's decision: accepted (decided_no_appeal), off the billers'
+    Work now, the denial and the note as proof; counted every week with the staff's decisions, by payer and reason, with
+    what can still be recovered while the window is open (settled.staff_figure), never as given up without a decision. A
+    payer's answer since the note is worked (worked once is never done). Read by a person first, on Work now, as before: a
+    note that records work beside the decision (records sent, a call, a resubmission, a follow-up), and a note that records
+    a write-off, since only EMA's posting of a write-off is one (the note reader's rule of 2 Dec 2026; a posted write-off is
+    accepted by guard A's staff write-off rule, before this)."""
+    f = fx["item"]
+    dday = str(d.get("date") or "")[:10]
+    answers = _payer_answers_after(fx, dday) if dday else []
+    if answers:
+        return _follow(res, fx, ev, dday, "call", d["text"], today, deadline, confirmed=False, conflict="", person=False, put=put,
+                       ev_row=d)
+    what = d.get("decided") or "no_appeal"
+    res["appeal_block"] = "decided"
+    if what != "no_appeal" or set(d.get("note_kinds") or []) & (set(_NOTE_WORK) | {"follow_up"}):
+        return put("work_now", "decided_no_appeal", f"EMA's billing note records {WORK_WORDS[what]}"
+                   + (f" (first on the A/R of {day(dday)})" if dday else ""), [d])
+    by = d.get("dated_by")
+    when = (f"billing note dated {day(dday)}" if by == "note_date" else
+            f"billing note already on the first A/R, {day(dday)}" if by == "first_report" else f"billing note first on the A/R of {day(dday)}")
+    lead = "A person decided in EMA not to appeal"
+    lastw = (lastw_ or {}).get("date")
+    if lastw and lastw >= today:
+        tail_ = f"; {f.get('payer_group') or 'the payer'}'s window closes on {day(lastw)} if that decision changes"
+    elif lastw:
+        tail_ = f"; every window closed on {day(lastw)}"
+    else:
+        tail_ = ""
+    own = answer_row(fx)
+    return put("accepted", "decided_no_appeal", f"{lead} ({when}){tail_}", ([own] if own else []) + [d])
 
 
 def _reported(res: dict, fx: dict, rep: dict, today: str, put, past_all: bool, expired) -> dict:
@@ -4706,10 +4811,12 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
     res["work"] = ev_row or {"date": anchor, "kind": work, "text": text}
     res["appeal_block"] = "waiting"
     from . import settled as G
-    if anchor and ev_row and ev_row.get("other_payer") and ev_row.get("payer_group"):
+    if anchor and ev_row and (ev_row.get("other_payer") or (ev_row.get("kind") == "secondary" and f.get("signal") == "SECONDARY_NOT_BILLED")) \
+            and ev_row.get("payer_group"):
         # K7: a bill to another payer waits on that payer's answer alone, under any group of its company and any claim id
         # of the bill (an Anthem Medicare Advantage bill answered under Anthem's own group); the first payer answering a
-        # copy again is no answer to it
+        # copy again is no answer to it. The second payer's bill too (C06): the first payer's answer it was built from,
+        # dated after it when the ERA came before the payment date, never answers it (P4 of the sweep)
         to = ev_row["payer_group"]
         grps = [to] + sorted({row_group(x)[0] for x in fx["r835"]["rows"] if G.same_company(row_group(x)[0], to)} - {to})
         answers = _payer_answers_after(fx, anchor, grps, only=True)

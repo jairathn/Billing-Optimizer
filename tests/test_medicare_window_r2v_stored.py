@@ -50,7 +50,8 @@ def test_v1a_a_decision_not_to_appeal_medicare_stays_a_hold_after_the_practice_b
     medicare_denial(store, reason=("CO", "50"), signal="DENIED_MEDICAL_NECESSITY", crossover=None, rmk=())
     ar_note(store, ledger, tmp_path, "03/31 per provider will not appeal Medicare, sent to Medicaid instead", D(2026, 4, 20))
     early = state(store, "2026-04-06")
-    assert (early["work_state"], early["rule"], early["appeal_block"]) == ("work_now", "decided_no_appeal", "decided"), early
+    # the decision is the person's (P2 of the sweep, Dec 2, 2026): accepted, off Work now, its block kept
+    assert (early["work_state"], early["rule"], early["appeal_block"]) == ("accepted", "decided_no_appeal", "decided"), early
     medicaid_answer(store, pcn=F.claim_id(1, sub=2), status="1", received="2026-04-09", paid_on="2026-04-14", reason=("CO", "96"))
     today = "2026-06-20"
     _save_states(store, today)
@@ -153,7 +154,8 @@ def test_v2_a_newer_block_in_the_data_still_stops_the_bulk_check_before_the_next
     # EMA's A/R read since the last analysis: the decision not to appeal (dated after every other piece of work)
     _ar_note_payer(store, ledger, tmp_path, "05/20 reviewed with the provider, will not appeal", D(2026, 5, 28), payer)
     live = state(store, today)
-    assert (live["work_state"], live["rule"], live["appeal_block"]) == ("work_now", "decided_no_appeal", "decided"), live
+    # the decision is the person's (P2 of the sweep, Dec 2, 2026): accepted, off Work now, its block kept
+    assert (live["work_state"], live["rule"], live["appeal_block"]) == ("accepted", "decided_no_appeal", "decided"), live
     assert _bulk_listed(store, today)                                  # the stored row still passes the bulk SQL
     nxt = story.next_step(store.conn, "F1", ledger=None, today=today)
     assert not nxt["appeal_ok"], (nxt["route"], nxt["appeal_block"], nxt["buttons"], nxt["action"][:160])

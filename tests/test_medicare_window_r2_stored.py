@@ -101,7 +101,8 @@ def test_a_block_the_newest_data_shows_still_stops_the_bulk_send_before_the_next
                        "state_basis='Not paid and nobody has worked it; act by Jul 31, 2026' WHERE finding_id='F1'")
     store.conn.commit()
     live = state(store, TODAY)
-    assert (live["work_state"], live["rule"], live["appeal_block"]) == ("work_now", "decided_no_appeal", "decided")
+    # the decision is the person's (P2 of the sweep, Dec 2, 2026): accepted, off Work now, its block kept
+    assert (live["work_state"], live["rule"], live["appeal_block"]) == ("accepted", "decided_no_appeal", "decided")
     from remitwatch import api
     assert store.conn.execute(f"SELECT 1 FROM findings WHERE finding_id='F1' AND {api.BULK_RULE}", (TODAY,)).fetchone()
     nxt = story.next_step(store.conn, "F1", ledger=None, today=TODAY)

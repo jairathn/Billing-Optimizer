@@ -114,7 +114,7 @@ DETECT_RULES = "2.12"           # 2.12: push 2 (2.10, 2.11: EMA's reports, work 
 EMA_CLOSES = os.environ.get("REMITWATCH_EMA_CLOSES", "1") != "0"
 # the files whose rules a run applies: any change re-analyses the archive once (a module not in this release is left out)
 RULE_FILES = ("detect.py", "codes.py", "fees.py", "link.py", "pfs.py", "ema_reports.py", "ema_ledger.py", "ema_checks.py",
-              "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py", "once.py",
+              "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py", "once.py", "settled.py", "stakes.py",
               os.path.join("data", "payer_code_rules.json"))
 
 
@@ -123,8 +123,9 @@ def _rules_hash() -> str:
     and multiple-procedure indicators (pfs.py), fee families (fees.py), how remittance lines are tied to EMA rows
     (link.py), EMA's reports and the checks on them (ema_reports.py, ema_ledger.py, ema_checks.py), the item states
     (states.py), the item story (story.py), the archive-only rules (archive_rules.py), each dollar listed once (once.py:
-    the takeback netting, the credit sizing, one item per piece of work) and the researched rules of codes a payer almost
-    never pays (rarely_paid.py, data/payer_code_rules.json)."""
+    the takeback netting, the credit sizing, one item per piece of work), the work and decisions already on file and what
+    is at stake (settled.py, stakes.py: the states' own rules) and the researched rules of codes a payer almost never pays
+    (rarely_paid.py, data/payer_code_rules.json)."""
     h = hashlib.sha256()
     here = os.path.dirname(os.path.abspath(__file__))
     for name in RULE_FILES:
