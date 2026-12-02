@@ -119,7 +119,7 @@ async function todayTab(v){
     <div class="today-head"><div><span class="eyebrow">${esc(day)}</span><h1 class="page-title">Today</h1></div></div>
     <div id="tdCountsSlot">${tdStripHtml(undefined, b)}</div>
     <div id="tdOwnerSlot">${tdOwnerHtml(b)}</div>
-    <div id="tdSkinSlot">${tdSkinHtml(b)}</div>
+    <div id="tdSkinSlot">${tdSkinHtml(b)}${tdOwnerRuleHtml(b)}</div>
     <div id="tdMoreSlot"></div>
     <div class="section-head"><h2 id="tdPlanHead">${tdPlanHead(steps)}</h2></div>
     <div class="plan" id="tdPlan">${tdPlanHtml(steps)}</div>
@@ -178,6 +178,13 @@ function tdSkinHtml(b){
   // analysis (after it, only those whose windows closed while it was on are held, none inside a window: the line below)
   if(s.on === false && s.recoverable_n) return `<div class="oneline"><a href="#" data-skin-go="1" title="${esc(s.basis || '')}">Skin substitutes: the owner turned the policy off</a>. The next analysis puts ${esc(pl(s.recoverable_n, 'item'))}, ${money(s.recoverable_cents)}, back in Work now.</div>`;
   return `<div class="oneline"><a href="#" data-skin-go="1" title="${esc(s.basis || '')}">Skin substitutes, not pursued: ${money(s.cents)} (${esc(pl(s.n, 'item'))})</a>, set aside by the owner's decision of Nov 28, 2026${s.recoverable_cents ? `; ${money(s.recoverable_cents)} of it still inside a window` : ''}. Not in Work now or the plan.</div>`;
+}
+// the owner's rule for a code from every payer (1 Dec 2026: 77600 is never pursued): what it lets go, in one quiet line
+// (results.owner_rule_figure, the one figure Results and the weekly summary show); never in Work now, given up or lost
+function tdOwnerRuleHtml(b){
+  const r = b && b.owner_rule;
+  if(!r || !(r.n || r.parts_n)) return '';
+  return `<div class="oneline"><a href="#policy" title="The owner's rule, on the Write-off policy page">${esc(r.words || '')}</a> Not in Work now or the plan, never counted as given up or lost.</div>`;
 }
 const TD_CHEV = '<svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#i-chev-r"/></svg>';
 

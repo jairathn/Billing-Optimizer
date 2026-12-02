@@ -2128,6 +2128,36 @@ def _hidden_now(conn: sqlite3.Connection, since: str) -> set[str]:
         return set()
 
 
+def _owner_rule_hidden(conn: sqlite3.Connection, since: str) -> set[str]:
+    """The items the owner's rule for a code from every payer let go since `since` (its line in their history,
+    actions.rule_event_note): the decision log names that rule, never the item's own payer and reason."""
+    from .actions import OWNER_RULE_NOTE
+    cur = conn.cursor()
+    cur.row_factory = None
+    try:
+        return {r[0] for r in cur.execute("SELECT DISTINCT finding_id FROM finding_events WHERE kind='hidden' AND at >= ? AND "
+                                          "substr(COALESCE(note, ''), 1, ?) = ?", (since, len(OWNER_RULE_NOTE), OWNER_RULE_NOTE))}
+    except sqlite3.Error as exc:
+        caught(exc, "decisions:owner_rule_hidden", level="warning")      # the rows then name the payer's hide instead
+        return set()
+
+
+def _owner_rule_back(conn: sqlite3.Connection, after_event: int | None, since: str) -> set[str]:
+    """The items the analysis listed again after the owner's rule for a code from every payer let them go (its line,
+    actions.OWNER_RULE_BACK, written after the snapshot: by id when the snapshot has one, else by time): the decision log
+    names that rule for them, never a payment that no longer stands nor a state rule."""
+    from .actions import OWNER_RULE_BACK
+    cur = conn.cursor()
+    cur.row_factory = None
+    after, arg = ("id > ?", after_event) if after_event is not None else ("at >= ?", since)
+    try:
+        return {r[0] for r in cur.execute(f"SELECT DISTINCT finding_id FROM finding_events WHERE kind='reopened' AND {after} AND "
+                                          "substr(COALESCE(note, ''), 1, ?) = ?", (arg, len(OWNER_RULE_BACK), OWNER_RULE_BACK))}
+    except sqlite3.Error as exc:
+        caught(exc, "decisions:owner_rule_back", level="warning")        # the rows then name the state the item came to
+        return set()
+
+
 def _latest_version(conn: sqlite3.Connection) -> str | None:
     try:
         r = conn.execute("SELECT version FROM detection_runs ORDER BY finished_at DESC LIMIT 1").fetchone()
@@ -2155,6 +2185,8 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
     since = before.prev_run_at or before.taken_at
     person = _person_touched(conn, since, getattr(before, "max_event", None))
     hidden = _hidden_now(conn, before.taken_at)
+    by_owner = _owner_rule_hidden(conn, before.taken_at) if hidden else set()
+    back = _owner_rule_back(conn, getattr(before, "max_event", None), before.taken_at)
     bcols, acols = before.cols, after.cols
 
     def rowd(snap_cols: tuple, tup: tuple) -> dict:
@@ -2241,6 +2273,8 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
     for f, ch in changed.items():
         a = rowd(acols, after.rows[f])
         kind = kinds[f]
+        if f in back and kind != "closed":
+            kind = "reopened"           # listed again by the analysis: the owner's rule no longer covers it (Detector.save)
         automatic_status = kind == "closed" or (kind == "reopened" and f not in person) or (kind == "hidden" and f in hidden)
         if f in person and not automatic_status and kind in ("state", "follow_up", "status", "hidden", "stale", "reopened"):
             if "stale" not in ch:
@@ -2259,9 +2293,14 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
         if kind == "closed":
             rule = _closed_rule(ev, a)
         elif kind == "reopened":
-            rule = "detect:payment_no_longer_stands"
+            if f in back:
+                from .actions import OWNER_RULE_BACK_RULE
+                rule = OWNER_RULE_BACK_RULE
+            else:
+                rule = "detect:payment_no_longer_stands"
         elif kind == "hidden":
-            rule = f"hide_rule:{a.get('payer_group') or 'payer'}|{a.get('signal') or 'signal'}"
+            rule = ("hide_rule:every payer|the owner's code rule" if f in by_owner else
+                    f"hide_rule:{a.get('payer_group') or 'payer'}|{a.get('signal') or 'signal'}")
         elif kind == "state" and "stale" in ch:
             # the run took the item off the lists (or listed it again): the state change follows from that, not a state rule
             rule = "detect:no_longer_listed" if (ch["stale"][1] or 0) else "detect:listed_again"

@@ -1127,7 +1127,7 @@ def policy_table(c: sqlite3.Connection) -> dict:
     wo = [p for p in out if p["kind"] == "write_off"]
     undecided = [p for p in out if p["kind"] == "payer_policy" and p["decision"] == "decide"]
     c7 = [p for p in out if p.get("contractual_items")]
-    return {"patterns": out, "run_at": run_at, "today": _today(), "skin": skin_view(c),
+    return {"patterns": out, "run_at": run_at, "today": _today(), "skin": skin_view(c), "codes": codes_view(c),
             "totals": {"items": sum(p["items"] for p in wo), "cents": sum(p["cents"] for p in wo),
                        "appealable": sum(p["appealable"] for p in wo), "appealable_cents": sum(p["appealable_cents"] for p in wo),
                        "legal_only": sum(p["legal_only"] for p in wo), "legal_only_cents": sum(p["legal_only_cents"] for p in wo),
@@ -1236,6 +1236,26 @@ def skin_view(c: sqlite3.Connection) -> dict:
     return dict(rec, pending=pending, basis=states.SKIN_BASIS, scope=SKIN_SCOPE_WORDS, owner_set=bool(_api().OWNER_PASSWORD),
                 items={k: fig[k] for k in ("n", "cents", "recoverable_n", "recoverable_cents", "written_off_cents")},
                 by_payer=fig["by_payer"][:10], by_reason=fig["by_reason"][:10])
+
+
+def codes_view(c: sqlite3.Connection) -> dict:
+    """The owner's rules for a code from every payer on the Write-off policy page (the owner's decision of 1 Dec 2026: 77600
+    is never pursued, from any payer): each rule in force with who made it, when and the owner's words; what they let go
+    (results.owner_rule_figure, the figure Today and Results show, with its part by code); and whether the site has an
+    owner's password (the panel says it is asked where it does). Made and taken back through POST /api/hide."""
+    from . import results
+    from .archive_rules import code_rule_ok, hide_rule
+    rules = []
+    if _table(c, "hide_rules") and {"code", "modifier", "reason"} <= _cols(c, "hide_rules"):
+        where = "removed_at IS NULL" if "removed_at" in _cols(c, "hide_rules") else "1=1"
+        for pg, sig, code, mod, reason, actor, at, note in c.execute(
+                f"""SELECT payer_group, signal, code, modifier, reason, actor, at, note FROM hide_rules WHERE payer_group='*'
+                    AND {where} ORDER BY at, code"""):
+            if code_rule_ok(hide_rule(pg, sig, code, mod, reason)):
+                rules.append({"code": code, "actor": actor, "at": at, "note": note})
+    fig = results.owner_rule_figure(c, _today())
+    return {"rules": rules, "owner_set": bool(_api().OWNER_PASSWORD), "by_code": fig["by_code"],
+            "figure": {k: fig[k] for k in ("n", "cents", "recoverable_n", "recoverable_cents", "parts_n", "parts_cents", "words", "codes")}}
 
 
 def _owner(request: Request, credentials: Optional[HTTPBasicCredentials] = Depends(_security)) -> str:

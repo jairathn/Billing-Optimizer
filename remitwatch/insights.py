@@ -423,14 +423,19 @@ def recovered(conn: sqlite3.Connection, today: str) -> dict:
 def contract_levers(conn: sqlite3.Connection, newest: str | None) -> dict:
     """Each commercial and Medicare Advantage payer's usual office rates against what Medicare pays the practice for the
     same codes, over the last full year of volume: the payer's mode times each code's lines, against Medicare's. Only
-    codes with at least 20 clean lines carry a rate. A payer below Medicare is a contract question, not an appeal."""
+    codes with at least 20 clean lines carry a rate. A payer below Medicare is a contract question, not an appeal. A code
+    the owner's rules for every payer name (actions.owner_codes: never pursued, from any payer) is left out of the lines and
+    the dollars: no contract talk is about money the practice does not chase."""
     if not newest or not {"payer_rates", "exposure"} <= _tables(conn):
         return {"year": None, "payers": []}
+    from .actions import owner_codes
+    skip = owner_codes(conn)
     year = str(int(newest[:4]) - 1)        # payments for December's visits arrive into the next year: the newest year is never full
     rates = {}
     for r in conn.execute("""SELECT payer_group, code, tier, mode_cents, medicare_cents FROM payer_rates
                              WHERE year=? AND pos_class='office' AND n >= 20 AND medicare_cents > 0 AND mode_cents > 0""", (year,)):
-        rates[(r[0], r[1], r[2])] = (r[3], r[4])
+        if str(r[1] or "").upper() not in skip:
+            rates[(r[0], r[1], r[2])] = (r[3], r[4])
     agg: dict[str, dict] = {}
     for grp, kind, code, tier, lines in conn.execute("""SELECT payer_group, payer_kind, code, tier, SUM(lines) FROM exposure
                                                       WHERE substr(month,1,4)=? AND pos_class='office' AND payer_kind IN ('commercial','medicare_advantage')

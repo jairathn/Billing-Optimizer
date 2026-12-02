@@ -2619,6 +2619,81 @@ def hide_key(rule: Mapping) -> str:
     return "|".join(r[k] for k in HIDE_DIMENSIONS)
 
 
+# The owner's rule for a code from every payer (the owner's decision of 1 Dec 2026: "Just ignore all the 77600s. We are not
+# supposed to chase any of those."): a hide rule whose payer is '*' (ANY_PAYER) and that names its codes, one or a comma
+# list, and nothing else. A rule for every payer by a reason, a modifier or a code family alone would let go far more than
+# the owner looked at, so it is never one (code_rule_ok). It covers the money the practice would chase on those codes from
+# any payer: an item whose money is wholly on them (code_rule_covers). A claim's item that holds them among other lines
+# keeps the other lines' money: the analysis leaves the rule's lines out of its amount (evidence 'not_pursued', remitwatch.
+# detect). Money owed back is never the rule's: a credit balance to refund, an 835 payment EMA never posted, an item whose
+# next step is a refund or a posting (states.SKIN_OWE_RULES, kept here as a copy: states imports this module).
+ANY_PAYER = "*"
+OWED_BACK_SIGNALS = frozenset({"CREDIT_BALANCE", "REMIT_NOT_POSTED"})
+OWED_BACK_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment", "patient_paid_co"})
+# an item about one code that names it nowhere else (a payer's G2211 denials, counted per year)
+SIGNAL_CODES = {"G2211_DENIED": "G2211"}
+_CODE_SHAPE = re.compile(r"[A-Z0-9]{3,7}")
+
+
+def every_payer(rule: Mapping) -> bool:
+    """Whether a hide rule is for every payer (the owner's rule for a code)."""
+    return str(rule.get("payer_group") or "").strip() == ANY_PAYER
+
+
+def rule_codes(rule: Mapping) -> frozenset[str]:
+    """The codes a rule names: one or a comma list. Empty for any code ('*') or a code family ('@...')."""
+    code = str(rule.get("code") or "").strip()
+    if not code or code == "*" or code.startswith("@"):
+        return frozenset()
+    return frozenset(c.strip().upper() for c in code.split(",") if _CODE_SHAPE.fullmatch(c.strip().upper()))
+
+
+def code_rule_ok(rule: Mapping) -> bool:
+    """A rule for every payer as the owner may make one: it names its codes and narrows nothing else (any reason, modifier
+    and payer's reason code)."""
+    r = hide_rule(**{k: rule.get(k) for k in HIDE_DIMENSIONS})
+    return every_payer(r) and bool(rule_codes(r)) and r["signal"] == "*" and r["modifier"] == "*" and r["reason"] == "*"
+
+
+def listed_codes(item: Mapping) -> frozenset[str]:
+    """The codes an item that is not one line lists as its money, from its evidence: a claim's codes and lines (a claim's
+    procedure_code names one of them only), a pattern's per-code table, a reason's codes EMA posts as contractual. Empty
+    when its evidence lists none."""
+    ev = _ev(item)
+    ev = ev if isinstance(ev, dict) else {}
+    got: set[str] = set()
+    codes = ev.get("codes")
+    if isinstance(codes, (list, dict)):
+        got |= {str(c).upper() for c in codes}
+    for key in ("unpaid", "lines"):
+        rows = ev.get(key)
+        if isinstance(rows, list):
+            got |= {str(x[0]).upper() for x in rows if isinstance(x, (list, tuple)) and x and isinstance(x[0], str)}
+    if not got and isinstance(ev.get("top_codes"), list):
+        got |= {str(x[0]).upper() for x in ev["top_codes"] if isinstance(x, (list, tuple)) and x}
+    return frozenset(c for c in got if _CODE_SHAPE.fullmatch(c))
+
+
+def code_rule_covers(rule: Mapping, item: Mapping) -> bool:
+    """Whether the owner's rule for a code from every payer covers an item: its money is wholly on the rule's codes and is
+    money the practice would chase. A line is on a code when the code it was billed under, answered under or billed as is
+    one of them (_item_codes, as a payer's rule reads it); an item that lists its services (a claim, a pattern) when every
+    code it lists is; an item about one code that lists none (a contract question on a code) by that code. Never money owed
+    back (OWED_BACK_SIGNALS, OWED_BACK_RULES), never an item about no code."""
+    if not code_rule_ok(rule):
+        return False
+    codes = rule_codes(rule)
+    if item.get("signal") in OWED_BACK_SIGNALS or str(item.get("state_rule") or "") in OWED_BACK_RULES:
+        return False
+    if item.get("line_key"):
+        return bool(_item_codes(item) & codes)
+    listed = listed_codes(item)
+    if listed:
+        return listed <= codes
+    own = {SIGNAL_CODES[item["signal"]]} if item.get("signal") in SIGNAL_CODES else _item_codes(item)
+    return bool(own) and own <= codes
+
+
 def _reason_code(v: str) -> tuple[str, str]:
     m = re.match(r"^(CO|PR|OA|PI|CR)-?(.+)$", v or "")
     return (m.group(1), m.group(2)) if m else ("", v or "")
@@ -2639,6 +2714,8 @@ def hide_match(rule: Mapping, item: Mapping) -> bool:
     """Whether a hide rule covers an item (a finding dict or a findings row): same payer group, and each dimension the
     rule names. Never an unanswered claim (NO_ANSWER, REJECTED_PRE_PAYER: money nobody has asked for yet)."""
     r = hide_rule(**{k: rule.get(k) for k in HIDE_DIMENSIONS})
+    if every_payer(r):
+        return code_rule_covers(r, item)        # the owner's rule for a code: its own test, whatever the item's signal
     if item.get("signal") in ("NO_ANSWER", "REJECTED_PRE_PAYER") or not r["payer_group"]:
         return False
     if (item.get("payer_group") or "") != r["payer_group"]:
@@ -2671,8 +2748,12 @@ def hide_match(rule: Mapping, item: Mapping) -> bool:
 def hide_sql(rule: Mapping, alias: str = "f") -> tuple[str, list]:
     """The SQL condition (and its parameters) for the findings rows a hide rule covers, for actions._hide_matching:
     one condition on the row's own columns, no subquery. A code family compares code_category, the family of the code
-    the payer answered, as hide_match does: the two cover exactly the same rows."""
+    the payer answered, as hide_match does: the two cover exactly the same rows. A rule for every payer is not one condition
+    (what a claim's evidence lists decides it): it is matched in Python (actions.code_rule_rows), and asking for its SQL is
+    a mistake that must not pass silently."""
     r = hide_rule(**{k: rule.get(k) for k in HIDE_DIMENSIONS})
+    if every_payer(r):
+        raise ValueError("a rule for every payer is matched by code_rule_covers (actions.code_rule_rows), never by SQL alone")
     a = alias
     cond, params = [f"{a}.payer_group = ?", f"{a}.signal NOT IN ('NO_ANSWER', 'REJECTED_PRE_PAYER')"], [r["payer_group"]]
     if r["signal"] != "*":

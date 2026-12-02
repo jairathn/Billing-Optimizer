@@ -147,6 +147,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines.append("")
     lines += owner_section(store, today, yr)
     lines += skin_section(store, today)
+    lines += owner_rule_section(store, today)
     lines += ema_section(store)
     info = q("SELECT title FROM findings WHERE category='info' AND COALESCE(stale,0)=0 ORDER BY signal, year")
     if info:
@@ -255,6 +256,23 @@ def skin_section(store: Store, today: str) -> list[str]:
         out += [f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} | {money(r['recoverable_cents'])} |" for r in sk["by_payer"][:10]]
         out += ["", "| reason | items | dollars |", "|---|---:|---:|"]
         out += [f"| {r['reason'] or 'none given'}{': ' + r['text'] if r.get('text') else ''} | {r['n']} | {money(r['cents'])} |" for r in sk["by_reason"][:10]]
+    out.append("")
+    return out
+
+
+def owner_rule_section(store: Store, today: str) -> list[str]:
+    """What the owner's rule for a code from every payer lets go (results.owner_rule_figure, the one figure Today and Results
+    show; the owner's decision of 1 Dec 2026: 77600 is never pursued, from any payer): on its own line, by payer; never
+    counted as given up or as lost. Nothing when no such rule has let anything go."""
+    from .results import owner_rule_figure
+    fig = owner_rule_figure(store.conn, today)
+    if not (fig["n"] or fig["parts_n"]):
+        return []
+    out = ["## Not pursued by the owner's rule", fig["words"],
+           "They are off the work lists and counted here, never as given up or lost."]
+    if fig["by_payer"]:
+        out += ["", "| payer | items | dollars |", "|---|---:|---:|"]
+        out += [f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} |" for r in fig["by_payer"][:10]]
     out.append("")
     return out
 

@@ -7,6 +7,7 @@ in the state folder (remitwatch.cloud) so that it survives and reaches the next 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
@@ -212,6 +213,14 @@ CREATE TABLE IF NOT EXISTS hide_rules (
 """
 HIDE_GRAIN = ("code", "modifier", "reason")
 HIDE_ACTOR = "hide rule"
+# the start of the line an item's history gets when the owner's rule for a code from every payer lets it go (rule_event_note)
+OWNER_RULE_NOTE = "Not pursued, the owner's rule"
+# The rule lets an item go only while its money is wholly on the rule's codes. An analysis that finds an item it let go
+# holding money on another code too (a reason EMA posts as contractual gains a G2211's write-off within its year; a claim
+# gains a line) lists it again (Detector.save): its history gets this line (owner_rule_back_note), the decision log this rule
+OWNER_RULE_BACK = "Listed again: it now holds money on codes other than"
+OWNER_RULE_BACK_RULE = "hide_rule:every payer|the owner's code rule no longer covers it"
+_OWNER_RULE_CODES = re.compile(r"for code (.+?) from every payer")
 # Never hidden wholesale for a payer: a claim no payer answered (or one rejected before reaching the payer, or one that
 # never left EMA) is not a reason the payer won't pay; neither is a payment EMA never posted, a second payer nobody
 # billed, or a credit to refund. Each is money nobody has asked for yet (or owed back), so each one is let go only by a
@@ -261,25 +270,92 @@ def _never(alias: str = "") -> str:
     return f"{a}signal NOT IN ({','.join(repr(x) for x in sorted(NEVER_HIDDEN))})"
 
 
+def rule_event_note(rule: dict, note: str) -> str:
+    """The line an item's history gets when a rule lets it go: the rule's note; for the owner's rule for a code from every
+    payer (archive_rules.code_rule_ok), what the rule is and the owner's words. The state (states.py), the Hidden list and
+    the figure of what the owner's rule lets go (results.owner_rule_figure) read it from there."""
+    from .archive_rules import every_payer, rule_codes
+    if every_payer(rule):
+        return f"{OWNER_RULE_NOTE} for code {', '.join(sorted(rule_codes(rule)))} from every payer: {note}".rstrip(": ")
+    return note
+
+
+# what code_rule_rows reads of an item: what archive_rules.hide_match tests, for the owner's rule and a payer's alike
+CODE_RULE_COLS = ("finding_id", "signal", "payer_group", "procedure_code", "original_procedure_code", "billed_code", "line_key",
+                  "evidence", "state_rule", "code_category", "modifiers", "carc", "shortfall_cents", "status")
+
+
+def code_rule_rows(conn: sqlite3.Connection, rule: dict, where: str = "1=1", params: tuple | list = ()) -> list[dict]:
+    """The findings rows the owner's rule for a code from every payer covers, among those `where` keeps (SQL over
+    `findings f` with its `params`): the rows that name one of its codes anywhere (a code column, the evidence's text, a
+    signal about one code), then archive_rules.code_rule_covers on each, which decides (a claim's evidence lists the codes
+    its money is on; one SQL condition cannot tell a claim of 77600 alone from one of 77600 and 17311). Each row a dict of
+    CODE_RULE_COLS the store has."""
+    from .archive_rules import SIGNAL_CODES, code_rule_covers, rule_codes
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    codes = sorted(rule_codes(rule))
+    if not codes or not cols:
+        return []
+    want = [c for c in CODE_RULE_COLS if c in cols]
+    q = ",".join("?" * len(codes))
+    pre: list[str] = []
+    args: list = []
+    for c in ("procedure_code", "original_procedure_code", "billed_code"):
+        if c in cols:
+            pre.append(f"f.{c} IN ({q})")
+            args += codes
+    if "evidence" in cols:
+        for code in codes:              # a code is letters and digits only (rule_codes): nothing in it is a LIKE pattern
+            pre.append("f.evidence LIKE ?")
+            args.append(f'%"{code}"%')
+    sigs = sorted(s for s, c in SIGNAL_CODES.items() if c in codes)
+    if sigs and "signal" in cols:
+        pre.append(f"f.signal IN ({','.join('?' * len(sigs))})")
+        args += sigs
+    if not pre:
+        return []
+    got = conn.execute(f"SELECT {', '.join('f.' + c for c in want)} FROM findings f WHERE ({' OR '.join(pre)}) AND {where}",
+                       (*args, *params)).fetchall()
+    return [x for x in (dict(zip(want, r)) for r in got) if code_rule_covers(rule, x)]
+
+
+def _still_covers(rule: dict, item: dict) -> bool:
+    """Whether a rule in force covers an item a removed rule had let go, so it stays let go: a payer's rule never covers a
+    kind of item it never lets go (NEVER_HIDDEN); the owner's rule for a code, as it lets go."""
+    from .archive_rules import every_payer, hide_match
+    return hide_match(rule, item) and (every_payer(rule) or item.get("signal") not in NEVER_HIDDEN)
+
+
 def hide_candidates(conn: sqlite3.Connection, payer_group: str, signal: str, at: str, code: str | None = "*",
                     modifier: str | None = "*", reason: str | None = "*") -> list[str]:
     """The open items one rule lets go now: what the hide preview counts and what _hide_matching moves. Never an item a
     person has changed (their decision stands), one whose status was decided after `at` (an entry applied again must not
-    undo what came after it), nor one of a kind that is let go only one at a time (NEVER_HIDDEN)."""
-    from .archive_rules import hide_sql
+    undo what came after it), nor one of a kind that is let go only one at a time (NEVER_HIDDEN). The owner's rule for a
+    code from every payer lets go what the practice would chase on its codes whatever the kind (a claim nobody answered or
+    never sent, a second payer never billed): archive_rules.code_rule_covers, never money owed back."""
+    from .archive_rules import code_rule_ok, every_payer, hide_sql
     have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "findings" not in have or signal in NEVER_HIDDEN:
+    if "findings" not in have:
         return []
     rule = hide_rule_of({"payer_group": payer_group, "signal": signal, "code": code, "modifier": modifier, "reason": reason})
-    if not rule["payer_group"]:
-        return []
-    cond, params = hide_sql(rule, alias="f")
-    touched = ""
+    touched, t_params = "", []
     if "finding_events" in have:
         touched = f"AND f.finding_id NOT IN (SELECT finding_id FROM finding_events WHERE kind='manual' OR (kind IN {DECIDING_KINDS} AND at > ?))"
-        params = list(params) + [at]
+        t_params = [at]
+    if every_payer(rule):
+        if not code_rule_ok(rule):
+            return []
+        # nothing is left to chase on an item that is done (paid, or settled by the patient or a second payer), and one
+        # another owner's policy accepted is that policy's: neither is the rule's to let go
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+        live = " AND COALESCE(f.work_state,'') NOT IN ('done','accepted')" if "work_state" in cols else ""
+        return [r["finding_id"] for r in code_rule_rows(conn, rule, f"f.status='open' AND COALESCE(f.stale,0)=0{live} {touched}",
+                                                       t_params)]
+    if signal in NEVER_HIDDEN or not rule["payer_group"]:
+        return []
+    cond, params = hide_sql(rule, alias="f")
     return [r[0] for r in conn.execute(f"""SELECT f.finding_id FROM findings f WHERE {cond} AND {_never('f')} AND f.status='open'
-                                           AND COALESCE(f.stale,0)=0 {touched}""", tuple(params))]
+                                           AND COALESCE(f.stale,0)=0 {touched}""", tuple(params) + tuple(t_params))]
 
 
 def _hide_matching(conn: sqlite3.Connection, payer_group: str, signal: str, note: str, at: str, code: str | None = "*",
@@ -289,21 +365,27 @@ def _hide_matching(conn: sqlite3.Connection, payer_group: str, signal: str, note
     have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     left_out = set(skip or ())
     ids = [i for i in hide_candidates(conn, payer_group, signal, at, code, modifier, reason) if i not in left_out]
+    said = rule_event_note(hide_rule_of({"payer_group": payer_group, "signal": signal, "code": code, "modifier": modifier,
+                                         "reason": reason}), note)
     for fid in ids:
         conn.execute("UPDATE findings SET status='dismissed', status_changed_at=? WHERE finding_id=?", (at, fid))
         if "finding_events" in have:
             conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note) "
-                         "VALUES (?,?,'hidden','open','dismissed',NULL,?,?)", (fid, at, HIDE_ACTOR, note))
+                         "VALUES (?,?,'hidden','open','dismissed',NULL,?,?)", (fid, at, HIDE_ACTOR, said))
     return len(ids)
 
 
 def apply_hide_rule(conn: sqlite3.Connection, a: dict) -> None:
     """Add a rule and hide what it covers, or remove one and reopen what it hid (and nothing a person has changed since,
     nor what another rule in force still covers). An entry older than the rule's last change (added or removed) is
-    skipped, so applying the journal again is harmless."""
-    from .archive_rules import hide_sql
+    skipped, so applying the journal again is harmless. An entry for every payer that does not name its codes alone
+    (archive_rules.code_rule_ok: the page and the API never send one) is never stored: it would let go far more than the
+    owner looked at."""
+    from .archive_rules import code_rule_ok, every_payer, hide_sql
     ensure_hide_rules(conn)
     r = hide_rule_of(a)
+    if every_payer(r) and not code_rule_ok(r):
+        return
     pg, sig, at = r["payer_group"], r["signal"], a.get("at") or _now()
     key = (pg, sig, r["code"], r["modifier"], r["reason"])
     where = "payer_group=? AND signal=? AND code=? AND modifier=? AND reason=?"
@@ -319,18 +401,34 @@ def apply_hide_rule(conn: sqlite3.Connection, a: dict) -> None:
         have = {x[0] for x in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "finding_events" not in have or "findings" not in have:
             return
-        cond, params = hide_sql(r, alias="f")
-        others = [hide_sql(o, alias="f") for o in _rules_now(conn) if (o["payer_group"], o["signal"], o["code"], o["modifier"], o["reason"]) != key]
-        # an item another rule in force covers stays hidden; a rule's test on a column the item lacks (no original or billed
-        # code, no reason code) is NULL there, not FALSE, and counts as not covering it: the item is reopened
-        still = (" AND NOT COALESCE((" + " OR ".join(f"({c})" for c, _p in others) + "), 0)") if others else ""
-        for (fid,) in conn.execute(f"""SELECT f.finding_id FROM findings f WHERE {cond} AND f.status='dismissed'
-                                         AND {LAST_DECISION}='hidden'{still}""", (*params, *[x for _c, p in others for x in p])).fetchall():
+        others = [o for o in _rules_now(conn) if (o["payer_group"], o["signal"], o["code"], o["modifier"], o["reason"]) != key]
+        cols = {x[1] for x in conn.execute("PRAGMA table_info(findings)")}
+        if every_payer(r):
+            # what the owner's rule let go and no other rule in force covers comes back (code_rule_covers decides, row by row;
+            # the items' last decisions read in one pass, last_decisions)
+            last = last_decisions(conn)
+            reopen = [x["finding_id"] for x in code_rule_rows(conn, r, "f.status='dismissed'")
+                      if (last.get(x["finding_id"]) or ("", ""))[0] == "hidden" and not any(_still_covers(o, x) for o in others)]
+        else:
+            cond, params = hide_sql(r, alias="f")
+            by_payer = [o for o in others if not every_payer(o)]
+            by_code = [o for o in others if every_payer(o)]
+            sql_others = [hide_sql(o, alias="f") for o in by_payer]
+            # an item another payer's rule in force covers stays hidden; a rule's test on a column the item lacks (no original
+            # or billed code, no reason code) is NULL there, not FALSE, and counts as not covering it: the item is reopened.
+            # One the owner's rule for a code from every payer covers stays hidden too (code_rule_covers, row by row)
+            still = (" AND NOT COALESCE((" + " OR ".join(f"({c})" for c, _p in sql_others) + "), 0)") if sql_others else ""
+            want = [c for c in CODE_RULE_COLS if c in cols]
+            got = conn.execute(f"""SELECT {', '.join('f.' + c for c in want)} FROM findings f WHERE {cond} AND f.status='dismissed'
+                                   AND {LAST_DECISION}='hidden'{still}""", (*params, *[x for _c, p in sql_others for x in p])).fetchall()
+            reopen = [x["finding_id"] for x in (dict(zip(want, g)) for g in got) if not any(_still_covers(o, x) for o in by_code)]
+        for fid in reopen:
             conn.execute("UPDATE findings SET status='open', status_changed_at=? WHERE finding_id=?", (at, fid))
             conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note) "
                          "VALUES (?,?,'unhidden','dismissed','open',NULL,?,?)", (fid, at, a.get("actor") or "", "rule removed"))
         return
-    note = (a.get("note") or "").strip()[:300] or f"Hidden: {pg} is not expected to pay these"
+    note = (a.get("note") or "").strip()[:300] or (f"Code {r['code']}: not pursued" if every_payer(r) else
+                                                    f"Hidden: {pg} is not expected to pay these")
     conn.execute("INSERT OR REPLACE INTO hide_rules (payer_group, signal, code, modifier, reason, actor, at, note, removed_at) "
                  "VALUES (?,?,?,?,?,?,?,?,NULL)", (*key, a.get("actor") or "", at, note))
     _hide_matching(conn, pg, sig, note, at, r["code"], r["modifier"], r["reason"],
@@ -341,6 +439,92 @@ def _rules_now(conn: sqlite3.Connection) -> list[dict]:
     """The rules in force, five-part, with their notes (remitwatch.archive_rules.read_hide_rules reads any grain)."""
     from .archive_rules import read_hide_rules
     return read_hide_rules(conn)
+
+
+def last_decisions(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """Each item's last decision in its history ({finding id: (kind, note)}, DECIDING_KINDS, newest by time then id, as
+    LAST_DECISION reads it), in one pass over the history: the compact store the serverless run holds has no index on it,
+    and a lookup per item would read the whole history once per item. Empty without the history."""
+    try:
+        got = conn.execute(f"SELECT finding_id, kind, note, at, id FROM finding_events WHERE kind IN {DECIDING_KINDS}").fetchall()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "actions:last_decisions", level="warning")      # no history in this copy: no decision is known
+        return {}
+    newest: dict[str, tuple] = {}
+    for fid, kind, note, at, eid in got:
+        key = (str(at or ""), int(eid or 0))
+        if fid not in newest or key > newest[fid][0]:
+            newest[fid] = (key, kind, note)
+    return {fid: (kind, str(note or "")) for fid, (_k, kind, note) in newest.items()}
+
+
+def owner_rule_ever(conn: sqlite3.Connection) -> bool:
+    """Whether an owner's rule for a code from every payer was ever made in this store (in force or taken back: hide_rules
+    keeps a removed rule). Without one no item can carry its line, so the figures that read the whole history for it
+    (owner_rule_ids, results.owner_rule_figure: Today reads it on every visit) skip that read."""
+    from .archive_rules import ANY_PAYER
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hide_rules'").fetchone():
+        return False        # no hide_rules table in this copy: no rule was ever made in it
+    return conn.execute("SELECT 1 FROM hide_rules WHERE payer_group = ? LIMIT 1", (ANY_PAYER,)).fetchone() is not None
+
+
+def owner_rule_ids(conn: sqlite3.Connection, prefix: str = OWNER_RULE_NOTE) -> set[str]:
+    """The items the owner's rule for a code from every payer let go and that stay let go by it: Let go, and the last
+    decision in the item's history is that rule's line (rule_event_note; `prefix` narrows it to one rule's codes). A
+    person's later status, Show again, or an analysis that lists it again (OWNER_RULE_BACK) takes an item out. Stale items
+    too (the caller leaves them out where it counts)."""
+    return set(_owner_rule_lines(conn, prefix))
+
+
+def _owner_rule_lines(conn: sqlite3.Connection, prefix: str = OWNER_RULE_NOTE) -> dict[str, str]:
+    """owner_rule_ids' items with the rule's line in their history ({finding id: the line}), read in one pass."""
+    if not owner_rule_ever(conn):
+        return {}
+    mine = {fid: note for fid, (kind, note) in last_decisions(conn).items() if kind == "hidden" and note.startswith(prefix)}
+    if not mine:
+        return {}
+    return {r[0]: mine[r[0]] for r in conn.execute("SELECT finding_id FROM findings WHERE status='dismissed'") if r[0] in mine}
+
+
+def owner_rule_held(conn: sqlite3.Connection) -> tuple[dict[str, str], list[dict]]:
+    """For an analysis's save (Detector.save): the items the owner's rule for a code from every payer let go and that stay
+    let go by it ({finding id: the codes its line names}, as owner_rule_ids reads them) and the hide rules in force, so the
+    save can list again one that no rule covers any more (still_covered). Nothing is read where no such rule was ever made."""
+    held = _owner_rule_lines(conn)
+    if not held:
+        return {}, []
+    out = {}
+    for fid, note in held.items():
+        m = _OWNER_RULE_CODES.search(note)
+        out[fid] = m.group(1) if m else ""
+    return out, _rules_now(conn)
+
+
+def still_covered(rules: list[dict], item: dict) -> bool:
+    """Whether a hide rule in force covers an item (a findings row or the analysis's own item) that the owner's rule let
+    go: the owner's rule for a code as it lets go (archive_rules.code_rule_covers: the item's money wholly on its codes), a
+    payer's rule never on a kind it never lets go (_still_covers)."""
+    return any(_still_covers(r, item) for r in rules)
+
+
+def owner_rule_back_note(codes: str) -> str:
+    """The line an item's history gets when an analysis lists it again after the owner's rule let it go (OWNER_RULE_BACK):
+    `codes` as the rule's own line named them ('77600', or '77600, 77610')."""
+    c = codes or "the owner's codes"
+    return f"{OWNER_RULE_BACK} {c}. The owner's rule lets go only what is wholly on {c}, and leaves {c} out of its amount."
+
+
+def owner_codes(conn: sqlite3.Connection) -> frozenset[str]:
+    """The codes the owner's rules for every payer name, in force now (archive_rules.code_rule_ok): what the analysis leaves
+    out of a claim's item that holds them among other lines (remitwatch.detect). Empty without the table."""
+    from .archive_rules import code_rule_ok, rule_codes
+    try:
+        return frozenset(c for r in _rules_now(conn) if code_rule_ok(r) for c in rule_codes(r))
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "actions:owner_codes", level="warning")      # no rule read: every claim keeps all its lines
+        return frozenset()
 
 
 def apply_hide_rules(conn: sqlite3.Connection) -> int:

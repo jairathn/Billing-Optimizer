@@ -255,6 +255,45 @@ rule is changed in the code with a test (CLAUDE.md, "Working on a problem"); the
 rule by themselves. When the new rule is out, the pattern's similar items leave Work now at the next analysis, and new
 reports of that pattern stop. A report is never counted as money recovered, written off, lost or given up.
 
+### A code not pursued from any payer (the owner's rule)
+
+The owner's decision of Dec 1, 2026: code 77600 is never pursued, from any payer. The owner makes such a rule on the
+Write-off policy page, in "Codes not pursued from any payer": type the code (or several, with commas) and why, press "See
+what it lets go", read the count and the dollars, type the count back and press "Stop pursuing code ...". Where the site
+has an owner's password it is asked for (the same one that opens the Providers tab); without one, anyone signed in can
+make it. A rule for every payer always names its codes: never a reason, a modifier or a code family alone. Each site
+keeps its own store, so the owner makes it on the server's site, where the billers work (and on the Vercel site too if
+it is used).
+
+What it does:
+- Every open item wholly on the code, from any payer, goes to Let go with the owner's words in its history, now and after
+  every analysis: denials, short payments, a second payer never billed, a claim no payer answered or that never left EMA,
+  and a contract question about the code. An item someone has started, sent or reopened stays as they left it, and so
+  does one already done (paid, or settled by the patient or a second payer) or held by another owner's policy.
+- A claim that holds the code among other codes stays listed for the others: the next analysis leaves the code's lines out
+  of its amount (whole-claim denials, claims no payer answered, EMA's never sent, rejected and denied claims, a repricing
+  request, and the reasons EMA posts as contractual), and the item's panel says what was left out and its dollars. A claim
+  whose other lines are nothing to chase (billed at $0 or under $1, a post-op visit, G2211) is wholly the code's: the next
+  analysis lists the code's lines alone and lets it go. A reason EMA posts as contractual is different: it lists G2211 and
+  every other code's write-offs, so it is let go only when no other code holds a written-off dollar under it. A G2211, a
+  99024 or a small charge written off beside the code keeps the reason listed for them, without the code's dollars.
+- The rule lets go only what is wholly on its codes, at every analysis. An item it let go that later holds money on another
+  code too (a reason EMA posts as contractual gains another code's write-off in the same year, a claim gains a line) is
+  listed again at the next analysis, To do, and its history says why. An item someone decided after the rule stays as they
+  left it.
+- The owner's contract questions leave the code out too: a contract question about the code itself goes to Let go, a
+  clinician's rate gap and a payer's multiple-procedure terms lose its claims and dollars (the panel says what was left
+  out), and the comparison with Medicare on Bigger wins and Contracts leaves its lines and dollars out.
+- Money owed back is never the rule's: a credit balance, a refund, an 835 payment EMA never posted stay listed.
+- What it lets go is an owner-approved policy: counted on its own line, "Not pursued by the owner's rule: N items, $X", on
+  Today, Results and in the weekly summary, never as given up without a decision, lost to a deadline or at risk. The dollars
+  left out of claims kept for their other codes are said on the same line.
+
+The Hidden list (beside the Worklist's count) shows it as "Every payer: code 77600 (not pursued, the owner's rule)" with
+the items it let go. "Show again" there, or "Pursue it again" on the Write-off policy page, takes the rule back (the owner's
+password again): what it let go comes back to the lists at once, and the next analysis gives the claims their lines back.
+On Vercel the rule goes through the journal like any change and the next analysis (Run the analysis now) applies it.
+
 ### Skin substitutes (the label, and the owner's policy)
 
 Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: first on the Work row's
