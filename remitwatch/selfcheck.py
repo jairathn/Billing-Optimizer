@@ -127,7 +127,7 @@ TRACK_ALERT_SHARE = 0.05            # a closure rule whose reopen rate passes 5%
 RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many cases, else the next level is used
 # the item states whose only work is a posting in EMA (states.py: a takeback EMA never posted, nothing owed back): worth 0
 # to recover, whatever the denial's dollars
-POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback"})
+POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback", "credit_posting_gap"})   # (remitwatch.once C03)
 # the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, worth 0 to recover
 OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund"})
 RATE_MATURE_DAYS = 90               # a denial younger than this (from the newest answer its source shows) has not had time to be paid
@@ -4306,6 +4306,9 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
         return 0, 0.0, "A posting in EMA: nothing is owed back and nothing is to recover"
     if item.get("state_rule") in OWED_BACK_RULES:
         return 0, 0.0, "Money owed back, not money to recover"
+    if item.get("state_rule") == "listed_under":
+        # it waits under the item that carries the same money (remitwatch.once): counted there, once
+        return 0, 0.0, "Counted on the item it is listed under"
     if dollars <= 0:
         return 0, None, "Nothing at stake on this item"
     if cat not in ("denial", "bundling") or sig in CLAIM_SIGNALS:

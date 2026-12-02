@@ -2012,7 +2012,7 @@ PAID_LATER = "The payer paid {amount} for this on {day} (the remittance on file)
 # run found paid before the item was listed ('paid': its next step says "Close it as Paid with $0.00 recovered"). The money
 # already came, or none is owed: such an item is never told to be marked Lost or Let go (review people-3)
 ZERO_PAID_BLOCKS = ("post", "credit", "paid")
-ZERO_PAID_RULES = ("post_payment", "credit_unposted_takeback")
+ZERO_PAID_RULES = ("post_payment", "credit_unposted_takeback", "credit_posting_gap")
 # a proof of payment that came after the item was listed, with the amount that arrived (remitwatch.story.CLOSE_RECOVERED)
 RECOVERED_PROOFS = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forwarded_paid", "second_payer_paid", "claim_paid_in_ema")
 # A person's Done (the owner's decision 2): a patient-group denial closed with $0 recovered, with who and when, by the

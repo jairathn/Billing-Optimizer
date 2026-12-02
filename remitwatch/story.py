@@ -1113,7 +1113,9 @@ def _state_of(conn: sqlite3.Connection, fx: dict, today: str | None) -> dict:
                state_basis=stored.get("state_basis") or "", follow_up_on=stored.get("follow_up_on"), proof=None, answered=None,
                person=live.get("person") or person, appeal_block=f.get("appeal_block") if "appeal_block" in f else live.get("appeal_block"))
     out["route"] = S.route_of(fx, out, conn)
-    if not _is_copy(conn):
+    if not _is_copy(conn) and srule != "listed_under":
+        # (an item waiting under the item that carries its money is decided beside that item, never alone: no "the
+        # newest data would say" for it)
         out["live"] = {"work_state": live["work_state"], "rule": live.get("rule"), "state_basis": live.get("state_basis"),
                        "label": live.get("label")}
     return out
@@ -1436,7 +1438,7 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
         ns = _mark(rows, "ar_note", limit=1) + _mark(rows, "own_remit")
         return done(f"Check first: {_lower(st.get('state_basis') or S.NOTE_PAID_WORDS)} {_refs(ns)}. A note is not the payment: post it in EMA "
                     "if it came, or work the denial if it did not.", ns, "inferred", "a billing note read as saying the payer paid")
-    if rule == "credit_unposted_takeback":
+    if rule in ("credit_unposted_takeback", "credit_posting_gap"):
         ns = _mark(rows, "reversal", "takeback", "pay_835", "pay_no835", limit=4)
         return done(f"Not money owed back: {_lower(st.get('state_basis') or '')} {_refs(ns)}.", ns, "proven" if fx["r835"]["rows"] else "one_source")
     if rule in ("person_billed_paid",):
@@ -2213,6 +2215,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         buttons += ["mark_posted", "copy_instructions"]
         if rule == "credit_unposted_takeback":
             expected, expected_basis = 0, "nothing to collect: a takeback to post"
+        elif rule == "credit_posting_gap":
+            expected, expected_basis = 0, "nothing to collect: a posting to fix"
         else:
             expected, expected_basis = int(f.get("paid_cents") or f.get("shortfall_cents") or 0), "the 835's payment"
     elif route == "bill_patient" and rule in ("bill_patient_denial", "patient_unpaid"):
@@ -2629,6 +2633,17 @@ def _post_step(f: dict, fx: dict, st: dict):
                  "Then post the payer's new answer on the same check if it has one, so the line shows what the payer finally paid.",
                  "Check the line afterwards: EMA's balance should match the 835 (the story's balance line)."]
         return action, steps, "Payment poster", None, "Post it now: EMA's credit is not money owed back"
+    if st.get("rule") == "credit_posting_gap":
+        # C03 (remitwatch.once): the payers' 835s and the patient's payments leave nothing owed back; EMA's postings made it
+        b = S._ev(f).get("by_835") or {}
+        credit = int(S._ev(f).get("credit_cents") or 0)
+        action = (f"Fix EMA's posting on this claim: EMA shows a credit of {usd(credit)}, but the payers' 835s show no payer paid more "
+                  "than it owed and the patient paid no more than their share. Nobody is owed it: do not refund it.")
+        steps = ["Compare EMA's postings of each line with the 835s (the rows below): a payment, an adjustment or a write-off posted "
+                 "twice, or an old contractual left in place after the payer reprocessed the claim.",
+                 f"Correct the posting so the claim's balance matches the 835s (the patient's share they left: {usd(b.get('patient_share_cents'))}).",
+                 "Then mark it posted."]
+        return action, steps, "Payment poster", None, "Fix it when convenient: nothing is owed back, the credit misstates the A/R"
     ev = S._ev(f)
     paid = f.get("paid_cents") or f.get("shortfall_cents")
     trace = ev.get("trace_tail") or next((x.get("check_tail") for x in S.own_rows(fx) if x.get("check_tail")), None)

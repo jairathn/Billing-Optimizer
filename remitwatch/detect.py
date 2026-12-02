@@ -109,7 +109,7 @@ DETECT_RULES = "2.12"           # 2.12: push 2 (2.10, 2.11: EMA's reports, work 
 EMA_CLOSES = os.environ.get("REMITWATCH_EMA_CLOSES", "1") != "0"
 # the files whose rules a run applies: any change re-analyses the archive once (a module not in this release is left out)
 RULE_FILES = ("detect.py", "codes.py", "fees.py", "link.py", "pfs.py", "ema_reports.py", "ema_ledger.py", "ema_checks.py",
-              "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py",
+              "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py", "once.py",
               os.path.join("data", "payer_code_rules.json"))
 
 
@@ -117,8 +117,9 @@ def _rules_hash() -> str:
     """This file and the ones whose rules it applies: payer windows and reason codes (codes.py), CMS's global periods
     and multiple-procedure indicators (pfs.py), fee families (fees.py), how remittance lines are tied to EMA rows
     (link.py), EMA's reports and the checks on them (ema_reports.py, ema_ledger.py, ema_checks.py), the item states
-    (states.py), the item story (story.py), the archive-only rules (archive_rules.py) and the researched rules of codes
-    a payer almost never pays (rarely_paid.py, data/payer_code_rules.json)."""
+    (states.py), the item story (story.py), the archive-only rules (archive_rules.py), each dollar listed once (once.py:
+    the takeback netting, the credit sizing, one item per piece of work) and the researched rules of codes a payer almost
+    never pays (rarely_paid.py, data/payer_code_rules.json)."""
     h = hashlib.sha256()
     here = os.path.dirname(os.path.abspath(__file__))
     for name in RULE_FILES:
@@ -3257,8 +3258,12 @@ class Detector:
         code = code or l.get("procedure_code")
         part = component_of(l.get("modifiers_list"))
         standing = self.paid_cover(bill_of(l.get("patient_control_number")), code, l.get("service_date"), expected, part=part)
-        # later: after this remittance, or in it on another claim of the bill (a corrected claim paid as the original was denied)
-        later = [e for e in standing if e[0] and (e[0] > mine or (e[0] == mine and e[4] != l.get("patient_control_number")))]
+        # later: after this remittance, or in it on another claim of the bill (a corrected claim paid as the original was denied),
+        # or in it on this claim's -59 twin line of the code (remitwatch.once.twin_paid: the code billed twice, the line with
+        # the distinct-service modifier paid)
+        from .once import twin_paid
+        later = [e for e in standing if e[0] and (e[0] > mine or (e[0] == mine and (e[4] != l.get("patient_control_number")
+                                                                                    or twin_paid(self, l, e, code))))]
         events = later if min_paid is None else [e for e in later if (e[2] or 0) >= min_paid]
         if not events:
             return None
@@ -12366,23 +12371,33 @@ class Detector:
             # the insurer's part is a lower bound: the payer is named only for it, and Medicare's 60 days only for it.
             ins_over = min(credit, max(0, ins - max(0, chg - contr - nonc - share)))
             pat_over = credit - ins_over
+            # C03 (remitwatch.once): where every insurer dollar EMA holds on the claim is on an 835, the credit is sized from
+            # the payers' 835s and the patient's share they set; what is left of EMA's credit is a posting nobody is owed
+            from . import once
+            by835 = once.credit_by_835(self, lk, line_keys.get(lk, []), credit, pat, shared)
+            if by835:
+                ins_over, pat_over = by835["payer_over_cents"], by835["patient_over_cents"]
             insurance = ins_over > 100
-            payer_name = (pays[0][0] or pays[0][1]) if pays else (grp or "insurance")
+            payer_name = (by835 or {}).get("payer") or ((pays[0][0] or pays[0][1]) if pays else (grp or "insurance"))
             if insurance and pat_over <= 100:
                 who = payer_name
             elif insurance:
                 who = f"{payer_name} ({_usd(ins_over)}) and the patient ({_usd(pat_over)})"
+            elif by835 and pat_over <= 100:
+                who = "nobody"                      # EMA's own postings made the credit
             elif shared or not pat:
                 who = "check who overpaid"          # the patient's money is shared by several claims, or nothing shows who
             else:
                 who = "the patient"
             age = _days_between(last, as_of) if last and as_of else None
-            medicare = kind == "medicare" and insurance
+            medicare = insurance and ((by835 or {}).get("payer_kind") == "medicare" if by835 else kind == "medicare")
             title = ((f"Credit of {_usd(credit)}: check who overpaid this claim" if who == "check who overpaid" else
-                      f"Credit of {_usd(credit)}: {who} paid more than this claim was owed")
+                      f"Credit of {_usd(credit)}: EMA's postings differ from the payers' 835s; nothing is owed back"
+                      if who == "nobody" else f"Credit of {_usd(credit)}: {who} paid more than this claim was owed")
                      + (f" ({age} days since the last posting)" if age is not None else ""))
-            claim = {"patient_control_number": cid or bill, "payer_name": payer_name if insurance else who,
-                     "payer_group": grp if insurance else "Patient", "payer_kind": kind if insurance else "other", "service_date": svc,
+            ema_side = insurance or who == "nobody"
+            claim = {"patient_control_number": cid or bill, "payer_name": (payer_name if insurance else grp or "insurance") if ema_side else who,
+                     "payer_group": grp if ema_side else "Patient", "payer_kind": kind if ema_side else "other", "service_date": svc,
                      "year": (svc or "")[:4] or None, "procedure_code": max(lines, key=lambda x: -x[2])[0] if lines else None,
                      "charge_cents": chg or None}
             ev = {"credit_cents": credit, "lines": lines, "overpaid_by": who, "insurance_paid_cents": ins, "patient_paid_cents": pat,
@@ -12392,8 +12407,13 @@ class Detector:
                   "days_since_last_posting": age,
                   "next_step": ("A refund or a recoupment is the owner's decision (with the compliance lead): check the payments, "
                                 "then refund the payer, or let it take the money back from a later payment.")}
+            size = credit
+            if by835:
+                # the money owed back as the 835s size it; a credit nobody is owed keeps EMA's amount, the posting to fix
+                ev["by_835"] = by835
+                size = (ins_over + pat_over) if ins_over + pat_over > 100 else credit
             self._emit("CREDIT_BALANCE", "refund", "high" if (medicare and (age or 0) > 60) or credit >= 50000 else "medium", "review",
-                       title, None, credit, credit, None, None, ev, key_parts=(lk,), claim=claim)
+                       title, None, size, size, None, None, ev, key_parts=(lk,), claim=claim)
             f = self.findings.get(_fid("CREDIT_BALANCE", lk))
             if f is None:
                 continue
@@ -12545,6 +12565,12 @@ class Detector:
                                                  rejected_payment=o.get("first_paid_after"), paid_after_same=0, paid_after_other=0)
                 self.ema_counts["state_person_reopened"] += 1
         got = self._ema_step("states", states.states_of, self.conn, items, outcomes=outcomes, today=self.today) or {}
+        # each dollar once (remitwatch.once, C10, F and Q): an item beside another listed item carrying the same money on the
+        # same service (or on one EMA line past what the line can still be owed) waits under it, named, at $0, until that item
+        # leaves the lists
+        from . import once
+        self.ema_counts["listed_under"] += self._ema_step("listed_once", once.listed_once, items, got, today=self.today,
+                                                         conn=self.conn) or 0
         for r in items:
             # every item's Skin substitute label, whatever its category and state (a label only: nothing below reads it)
             r["skin_kind"] = states.skin_kind(r) or ""
@@ -12806,7 +12832,12 @@ class Detector:
                                     f"The payment this {g.get('category')} measured was taken back in full on {day}: the "
                                     f"denial carries the service and the takeback", signal=g.get("signal") or "", gone_item=g)
                 continue
-            self._emit_taken_back(p, day, cents, entry)
+            # K10 (remitwatch.once): every processing of the service netted (its code, or the code that replaced it when the
+            # payer reversed and replaced the claim; never the day); a takeback the service's newest full payment still
+            # covers returned a duplicate, its item decided done with that proof (states: takeback_netted). C12: the same
+            # across the patient's other bills of the service (billed whole, then again in its parts)
+            from . import once
+            self._emit_taken_back(p, day, cents, entry, netted=once.line_netted(self, p) or once.person_net(self, p))
         self.wo_partial_keys = {key for key, (name, _by) in (getattr(self, "plb_wo_by", None) or {}).items() if name in partial}
         return self._wo_listing_sizes(partial)
 
@@ -12943,14 +12974,17 @@ class Detector:
         return {"date": day, "cents": cents, "payer": entry.get("payer") or p.get("payer_name"), "reasons": entry.get("reasons") or [],
                 "paid": paid}
 
-    def _emit_taken_back(self, p, day: str, cents: int, entry: dict, resolved_by: tuple | None = None) -> None:
+    def _emit_taken_back(self, p, day: str, cents: int, entry: dict, resolved_by: tuple | None = None, netted: dict | None = None) -> None:
         """The TAKEBACK item of one paying line a recoupment took back in full (_taken_back_items). A second payer's share
-        taken back (claim status 2 or 3) says so: the coinsurance it had paid is open again (money-2)."""
+        taken back (claim status 2 or 3) says so: the coinsurance it had paid is open again (money-2). `netted`: the service's
+        processings netted (once.correction_net), kept as the proof its state reads."""
         grp = p.get("payer_group") or p.get("payer_name") or "the payer"
         code = p.get("procedure_code")
         base = dict(p, payment_date=day, txn_payment_date=day)
         ev = {"taken_back": self._taken_back_detail(p, day, cents, entry),
               "reference": entry.get("reference"), "reason_code": "/".join(entry.get("reasons") or []) or None}
+        if netted:
+            ev["netted"] = netted
         if p.get("claim_status_code") in ("2", "3"):
             ev["second_payer"] = True
             title = (f"{code}: {grp} paid its share as second payer, then took it back on {day}: bill the patient, or dispute the "
@@ -13028,6 +13062,12 @@ class Detector:
                 elif size < amt:
                     ev.update(withheld_cents=amt, not_applied_cents=size)
                     title += f": ${size/100:,.2f} of it takes back no payment on file"
+                # K10 (remitwatch.once): the services of the answer it names netted, each against its newest full payment; a
+                # recoupment they still cover returned a duplicate, decided done with that proof (states: takeback_netted)
+                from . import once
+                netted = once.wo_netted(self, key, r["payer_name"])
+                if netted:
+                    ev["netted"] = netted
                 self._emit("TAKEBACK", "fees", "high" if size >= 500000 else "medium", "review", title, None, None, size, None, None,
                            ev, key_parts=(r["transaction_key"], r["reference"], amt), claim=base)
         self._mark_taken_listed()
