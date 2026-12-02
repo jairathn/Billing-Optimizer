@@ -105,13 +105,16 @@ def test_h_a_charge_ema_took_off_the_claim_is_a_persons_decision(store, ledger, 
 def test_h_a_line_that_never_carried_the_charge_proves_nothing_unless_the_payer_named_another(store, ledger, tmp_path):
     """e1b851d2 (judged right): EMA's line holds only the payer's $0 posting and the denial is a missing-information one:
     the charge may sit on a line EMA keys another way, so it is worked as before. The same line after a coverage denial
-    (the visit billed to the right payer on another claim) is the charge moved off this claim."""
+    is the charge moved off this claim only when the new bill is on file (the parametrized test below): with no new bill
+    and no reversal posted, nothing proves a person removed it (the independent check of guard A), so it is never closed
+    as a charge removed."""
     denial(store, reason=("CO", "16"), signal="DENIED_MISSING_INFO", cat="denial", evidence={"ema_link": F.link_no(1)})
     load(store, ledger, tmp_path, [pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 31), status="Resolved/Other", units=0.0), later()])
     assert st(store, "2026-06-01")["rule"] not in ("charge_removed", "charge_moved")
     store.conn.execute("UPDATE findings SET carc='27', signal='DENIED_COVERAGE_DATES'")
     store.conn.commit()
-    assert st(store, "2026-06-01")["rule"] in ("charge_removed", "charge_moved")
+    x = st(store, "2026-06-01")
+    assert x["rule"] not in ("charge_removed", "charge_moved") and listed(x, "2026-06-01"), (x["rule"], x["state_basis"])
 
 
 # =========================================================================================== a staff write-off (K1)
@@ -651,3 +654,182 @@ def test_e_a_denial_that_leaves_the_service_on_the_practice_keeps_what_the_patie
                                    patient_pay(600, cpt="17311", posted=D(2026, 4, 20)), later()])
     x = st(store, "2026-06-01")
     assert (x["work_state"], x["rule"]) == ("work_now", "patient_paid_co"), x["state_basis"]
+
+
+# ================================================================ the independent check of the guard (four findings)
+import pytest  # noqa: E402
+
+from tests.test_guard_a import E0, MBASIS, d, e  # noqa: E402
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_h_a_line_that_never_carried_the_charge_is_no_removal_the_covering_payer_is_billed(store, ledger, tmp_path, moved):
+    """676f6eef, 39260d35: a coverage denial (PR-27) on a line EMA never charged on this claim (only the payer's $0 posting
+    is on it) while EMA holds another company's plan as the claim's primary. No posting proves a person removed the
+    charge, so it is never closed as a charge removed: the claim is sent to the plan that covered the day (J). With the
+    same patient's line of the day and code charged on another EMA claim, the visit was billed there: done, moved."""
+    denial(store, code="99214", reason=("PR", "27"), amount=180, signal="DENIED_COVERAGE_DATES", cat="denial",
+           carc_group="PR", evidence={"carc_group": "PR", "ema_link": F.link_no(1)})
+    rows = [pay(F.link_no(1), F.check_no(1), 0, cpt="99214", posted=D(2026, 3, 31), status="Resolved/Other", units=0.0), later()]
+    if moved:
+        rows.append(charge(F.link_no(2), cpt="99214", amount=180, posted=D(2026, 4, 12), primary=P["medicare"]))
+    load(store, ledger, tmp_path, rows)
+    store.conn.execute("UPDATE ema_lines SET payer_group=? WHERE link=?", (MCARE, F.link_no(1)))
+    store.conn.commit()
+    x = st(store, "2026-06-01")
+    if moved:
+        assert (x["work_state"], x["rule"]) == ("done", "charge_moved"), x["state_basis"]
+        assert "took this charge off" not in x["state_basis"] and [r["kind"] for r in x["evidence"]][-1] == "rebill"
+    else:
+        assert (x["work_state"], x["rule"], x["route"]) == ("work_now", "rebill_covering_payer", "cob"), x["state_basis"]
+
+
+def test_k1_the_owners_pursue_on_the_write_off_pattern_keeps_staff_write_offs_on_work_now(store, ledger, tmp_path):
+    """The Write-off policy page's Pursue on a pattern ('the items stay in the work queue', the 'ema_policy' action) wins
+    over the staff write-off rule for every item of the pattern; a decision on another pattern changes nothing."""
+    staff_world(store, ledger, tmp_path)
+    assert st(store, "2026-10-05")["rule"] == "staff_writeoff"
+    grp = store.conn.execute("SELECT payer_group FROM findings WHERE finding_id='F1'").fetchone()[0]
+    assert actions.apply(store.conn, {"kind": "ema_policy", "pattern": f"{grp}|99214||CO-97", "decision": "pursue",
+                                      "at": "2026-10-02T15:00:00+00:00"})
+    store.conn.commit()
+    assert st(store, "2026-10-05")["rule"] == "staff_writeoff"
+    assert actions.apply(store.conn, {"kind": "ema_policy", "pattern": f"{grp}|99213||CO-97", "decision": "pursue",
+                                      "at": "2026-10-02T15:00:00+00:00"})
+    store.conn.commit()
+    x = st(store, "2026-10-05")
+    assert x["rule"] != "staff_writeoff" and listed(x, "2026-10-05"), (x["rule"], x["state_basis"])
+
+
+def test_p_a_bill_to_another_payer_is_lost_only_when_that_payers_own_limit_closes(store):
+    """61e864a5, 2bc40af8: Medicare answered CO-109 (the patient is another payer's) and the practice billed the patient's
+    Medicare Advantage plan on day 60; no answer came. The claim pending is that plan's: a follow-up while the plan's own
+    limit for the claim is open, though Medicare's windows closed; lost only once that limit closed too."""
+    tk = remit(store, trace=F.check_no(1), paid_on=e(8), payer=MEDICARE, claims=[
+        {"pcn": F.claim_id(1), "cfi": "MB", "received": e(1), "lines": [ln("17311", 615.62, 0, [("CO", "109", 615.62)], lcn="1", svc=E0)]}])
+    item(store, signal="DENIED_NONCOVERED", carc="109", procedure_code="17311", billed_code="17311", charge_cents=61562,
+         expected_cents=61562, shortfall_cents=61562, payer_name=MEDICARE, payer_group=MCARE, payer_kind="medicare", payment_date=e(8),
+         service_date=E0, appeal_deadline=e(128), deadline_basis=MBASIS, line_key=line_key(store, tk), claim_key=f"{tk}-0",
+         transaction_key=tk)
+    send_837(store, day=e(60), payer="HUMANA CARE PLAN TEST", payer_id="HUM1", sub=2, code="17311", svc=E0)
+    for n in (150, 250, 360):
+        x = st(store, e(n))
+        assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due"), (n, x["rule"], x["state_basis"])
+    x = st(store, e(420))
+    assert (x["work_state"], x["rule"]) == ("expired", "work_unanswered_expired"), x["state_basis"]
+
+
+def test_p_k7_d_the_bill_to_the_payer_that_pays_first_is_followed_up_inside_that_payers_limit(store):
+    """The K7-d world: the plan answered OA-A1 (another payer's EOB is missing) and the practice billed Medicare on day 140.
+    On day 330 the plan's windows have closed but Medicare's one-year limit for the claim is open: a follow-up, never
+    lost; after Medicare's limit closed, with no answer and nothing pending, lost."""
+    plan = "UMWA HEALTH AND RETIREMENT FUNDS"
+    remit(store, trace=F.check_no(1), paid_on=d(29), payer=plan, claims=[{"pcn": F.claim_id(1), "received": d(22), "cfi": "15",
+                                                                         "lines": [ln("15260", 900, 0, [("OA", "A1", 900)], rmk=("N479",))]}])
+    send_837(store, day=d(131), payer=plan, payer_id="UMWA1", code="15260")
+    send_837(store, day=d(140), payer=MEDICARE, payer_id="MCR15", sub=2, code="15260")
+    tk = remit(store, trace=F.check_no(2), paid_on=d(141), payer=plan, claims=[{"pcn": F.claim_id(1), "received": d(134), "cfi": "15",
+                                                                               "lines": [ln("15260", 900, 0, [("OA", "A1", 900)], rmk=("N479",))]}])
+    item(store, signal="DENIED_MISSING_PRIMARY", carc="A1", rarc="N479", procedure_code="15260", billed_code="15260", charge_cents=90000,
+         payer_name=plan, payer_group="UMWA Health & Retirement Funds", payer_kind="commercial", payment_date=d(141),
+         appeal_deadline=d(321), line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    x = st(store, d(330))
+    assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due"), x["state_basis"]
+    y = st(store, d(420))
+    assert (y["work_state"], y["rule"]) == ("expired", "work_unanswered_expired"), y["state_basis"]
+
+
+@pytest.mark.parametrize("case", ["other_company", "on_the_original_claim", "another_family", "paid_by_another", "the_recode"])
+def test_g_a_recode_is_the_practices_own_bill_of_a_new_code_of_the_family(store, case):
+    """On one claim Blue Cross paid one service and denied a biopsy (11102, CO-97). A later bill of the date that left
+    11102 off proves a recode only when it is the practice's corrected claim or a bill to the same company, the paid code
+    was not on the original claim already, it is of the biopsy's own family, and the payer it went to paid it. A bill to
+    another company, a service the original claim carried, a destruction (17000), or another company's payment of the
+    new code is no recode: the denial stays open."""
+    other = "17000" if case == "another_family" else "11104"
+    first = "11104" if case == "on_the_original_claim" else "17110"
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "received": "2026-03-05", "lines": [
+        ln(first, 100, 60, [("CO", "45", 40)], lcn="1"), ln("11102", 150, 0, [("CO", "97", 150)], lcn="2")]}])
+    item(store, signal="PROCEDURE_BUNDLED", category="bundling", carc="97", procedure_code="11102", billed_code="11102",
+         charge_cents=15000, payment_date="2026-03-28", line_key=line_key(store, tk, 0, 1), claim_key=f"{tk}-0", transaction_key=tk)
+    to, pid, freq, sub = (("HUMANA TEST", "HUM2", "1", 2) if case == "other_company" else
+                          ("BLUE CROSS TEST", "BCBS1", "1", 2) if case == "on_the_original_claim" else ("BLUE CROSS TEST", "BCBS1", "7", 1))
+    send_837(store, day="2026-04-20", payer=to, payer_id=pid, sub=sub, freq=freq, code=other)
+    by, psub, pfreq = ("HUMANA TEST", 2, "1") if case == "paid_by_another" else (to, sub, freq)
+    remit(store, trace=F.check_no(2), paid_on="2026-05-15", payer=by, claims=[{"pcn": F.claim_id(1, sub=psub), "freq": pfreq,
+                                                                              "received": "2026-04-22",
+                                                                              "lines": [ln(other, 100, 30, [("CO", "45", 70)])]}])
+    x = st(store, "2026-06-01")
+    if case == "the_recode":
+        assert (x["work_state"], x["rule"]) == ("done", "recoded"), x["state_basis"]
+    else:
+        assert x["rule"] != "recoded" and x["work_state"] not in ("done", "accepted", "expired"), (x["rule"], x["state_basis"])
+
+
+def test_j_the_covering_payer_is_billed_only_while_its_own_limit_is_open(store, ledger, tmp_path):
+    """J after H's fix: a coverage denial while EMA holds another company's plan is sent to that plan inside that plan's
+    own limit for the claim. Once that limit has closed the claim can no longer be sent: lost to the deadline (expired,
+    counted with the lost items), never a 'send it' on Work now, whatever window the plan that did not cover leaves open."""
+    denial(store, code="99214", reason=("PR", "27"), amount=180, signal="DENIED_COVERAGE_DATES", cat="denial",
+           carc_group="PR", evidence={"carc_group": "PR"})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99214", amount=180), later()])
+    store.conn.execute("UPDATE ema_lines SET payer_group=? WHERE link=?", (MCARE, F.link_no(1)))
+    store.conn.commit()
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"], x["route"]) == ("work_now", "rebill_covering_payer", "cob"), x["state_basis"]
+    late = st(store, "2027-06-01")       # Medicare's limit: a year from the date of service (Mar 2, 2027)
+    assert (late["work_state"], late["rule"]) == ("expired", "expired"), (late["rule"], late["state_basis"])
+    assert "Medicare" in late["state_basis"] and late["closed_on"] >= "2027-03-02"
+
+
+def test_j_a_covering_plans_limit_no_rule_states_never_closes_the_item(store, ledger, tmp_path):
+    """676f6eef, 39260d35: the covering plan (here a federal employee plan RemitWatch has no filing rule for) has a limit
+    nobody stated: the common limit is a guess, and a guess never makes a claim a loss. The item stays 'send it to the
+    plan' however old, and the biller checks the plan's own limit."""
+    denial(store, code="99214", reason=("PR", "27"), amount=180, signal="DENIED_COVERAGE_DATES", cat="denial",
+           carc_group="PR", evidence={"carc_group": "PR"})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99214", amount=180), later()])
+    store.conn.execute("UPDATE ema_lines SET payer_group='Mhbp' WHERE link=?", (F.link_no(1),))
+    store.conn.commit()
+    x = st(store, "2027-09-01")
+    assert (x["work_state"], x["rule"], x["route"]) == ("work_now", "rebill_covering_payer", "cob"), (x["rule"], x["state_basis"])
+
+
+def test_g_a_recode_billed_before_the_payers_reprocessing_under_the_same_claim_id_settles_the_old_code(store):
+    """6706a412, c4234eb0, f0bd442c: Medicare paid 14301; the practice then billed the visit again under the same claim id
+    with 14041 in place of 14301; Medicare's reprocessing took 14301 back to $0 (the item) and then paid 14041. The recode
+    went out before the item's own answer, after the payer's first; 14041 was never billed beside 14301. Done, recoded.
+    Control: the same world where the first claim carried 14041 beside 14301 (on the payer's answer, or on the 837 sent)
+    is no recode."""
+    for beside in (None, "835", "837"):
+        from remitwatch import x12_837
+        x12_837.ensure_schema(store.conn)
+        for t in ("findings", "lines", "claims", "transactions", "claims_837", "lines_837"):
+            store.conn.execute(f"DELETE FROM {t}")
+        first = [ln("14301", 900, 400, [("CO", "45", 500)], allowed=400, lcn="1")]
+        if beside == "835":
+            first.append(ln("14041", 700, 350, [("CO", "45", 350)], allowed=350, lcn="2"))
+        remit(store, trace=F.check_no(1), paid_on=d(30), payer=MEDICARE, claims=[{"pcn": F.claim_id(1), "cfi": "MB", "received": d(5),
+                                                                                  "lines": first}])
+        send_837(store, day=d(5), payer=MEDICARE, payer_id="MCR15", code="14301")
+        if beside == "837":
+            key = store.conn.execute("SELECT claim_837_key FROM claims_837").fetchone()[0]
+            store.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, "
+                               "service_date, units) VALUES (?,?,?,?,?,?,?)", (key + "-2", key, F.claim_id(1), 2, "14041", S, None))
+        send_837(store, day=d(60), payer=MEDICARE, payer_id="MCR15", code="14041")
+        tk = remit(store, trace=F.check_no(2), paid_on=d(90), payer=MEDICARE, plb=[("FB", F.claim_id(1), -400)], claims=[
+            {"pcn": F.claim_id(1), "status": "22", "cfi": "MB", "received": d(5),
+             "lines": [ln("14301", -900, -400, [("CO", "45", -500)], allowed=-400, lcn="1")]},
+            {"pcn": F.claim_id(1), "cfi": "MB", "received": d(62), "lines": [ln("14301", 900, 0, [("CO", "50", 900)], lcn="1")]}])
+        item(store, signal="DENIED_MEDICAL_NECESSITY", category="denial", carc="50", procedure_code="14301", billed_code="14301",
+             charge_cents=90000, payer_name=MEDICARE, payer_group=MCARE, payer_kind="medicare", payment_date=d(90),
+             line_key=line_key(store, tk, 1, 0), claim_key=f"{tk}-1", transaction_key=tk)
+        remit(store, trace=F.check_no(3), paid_on=d(100), payer=MEDICARE, claims=[{"pcn": F.claim_id(1), "cfi": "MB", "received": d(62),
+                                                                                   "lines": [ln("14041", 700, 350, [("CO", "45", 350)],
+                                                                                                allowed=350)]}])
+        x = st(store, d(120))
+        if beside:
+            assert x["rule"] != "recoded", x["state_basis"]
+        else:
+            assert (x["work_state"], x["rule"]) == ("done", "recoded"), (x["rule"], x["state_basis"])
+            assert "14041" in x["state_basis"]

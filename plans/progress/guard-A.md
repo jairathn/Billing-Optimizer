@@ -2,7 +2,8 @@
 
 Branch wip/guard-A (from 52cf5eb). Commits: f66525b (K6), b7f16df (K7, K11 failing tests), 32fe696 (the rules),
 d406309 (tests, the owner's switches, the weekly count), 8491d9b (C21), 7fa6c93 (the second pass the measurement asked
-for), 5693f14 (the third pass the regression set asked for), 961e329 (README's layout), and this file.
+for), 5693f14 (the third pass the regression set asked for), 961e329 (README's layout), and this file; then the mend after
+the independent check (below).
 
 Where the code is: `remitwatch/settled.py` holds the new rules; `states._decide` calls them at fixed, commented points
 (the hook after the owner's write-off policy, the patient-group branch, the SECONDARY_NOT_BILLED work filter, the fee
@@ -117,3 +118,60 @@ changed). The regression set (every test file that reads the states, the story o
 (12 failures, each traced to these rules and fixed or updated with the reason in 7fa6c93 and 5693f14) and again on
 5693f14: 4,789 passed, 1 skipped (as before), 1 failed (the README layout did not name remitwatch/settled.py; named in
 961e329, tests/test_docs.py then 40 passed, 1 skipped).
+
+## Mend after the independent check (2 Dec 2026)
+
+The check found four blocking problems in e679606. Each got a failing test first (invented data, both store kinds), the
+fix, a break of the fix that made the test fail, and an exact restore (`git diff` and `cmp` clean).
+
+| Finding | Change | Test (tests/test_guard_a_settled.py) |
+|---|---|---|
+| H pre-empted J | `charge_removed` needs a real reversal: every EMA line first carried the charge. A line that never carried it (only the payer's $0 posting) closes only as `charge_moved` when the new bill is on file; otherwise the later rules decide, so a coverage denial while EMA holds another company's plan is "send it to that plan" (J). The old H test's second half encoded the wrong removal and now asserts the corrected rule. | `test_h_a_line_that_never_carried_the_charge_is_no_removal_the_covering_payer_is_billed` (with and without the new bill) |
+| The owner's Pursue ignored | `staff_writeoff` stands down when the owner chose Pursue on the Write-off policy page for the item's pattern (EMA's outcome pattern, or the pattern of a write-off a person posted). The switch's words say so. | `test_k1_the_owners_pursue_on_the_write_off_pattern_keeps_staff_write_offs_on_work_now` |
+| A bill to another payer expired on the first payer's windows | `settled.other_payer_window`: a rebill to another payer (K7-d) or the second payer's bill (C06) expires only once that payer's own limit for the claim has closed too (`codes.second_claim_window`, the later of its safe date and its own last day). | `test_p_a_bill_to_another_payer_is_lost_only_when_that_payers_own_limit_closes`, `test_p_k7_d_the_bill_to_the_payer_that_pays_first_is_followed_up_inside_that_payers_limit` |
+| `recoded_on_837` closed wrongly by design | A recode is the practice's own bill (frequency 7, or the item's own company), sent after the payer first answered the item's code, carrying a code no claim of the date carried beside the item's code (837s and the claims the 835s answered), of the item's own narrow family (E/M; radiation treatment delivery; the skin's surgery by procedure: biopsy, shave, excision, repair and tissue transfer, destruction, Mohs; else the first three characters), paid by the payer it went to. Counting from the first answer found three real recodes billed before the payer's reprocessing (6706a412, c4234eb0, f0bd442c; e679606 found 6706a412 only through the supplement's 837). | `test_g_a_recode_is_the_practices_own_bill_of_a_new_code_of_the_family` (five cases), `test_g_a_recode_billed_before_the_payers_reprocessing_under_the_same_claim_id_settles_the_old_code` (three) |
+| J had no limit (new, from H's fix) | "Send it to the covering plan" expires once that plan's own stated limit closed (the denying plan's windows keep nothing open). A limit the filing table only guesses (a plan it does not know, such as a federal employee plan) never closes the item. | `test_j_the_covering_payer_is_billed_only_while_its_own_limit_is_open`, `test_j_a_covering_plans_limit_no_rule_states_never_closes_the_item` |
+
+Tests: tests/test_guard_a.py and tests/test_guard_a_settled.py, 144 cases, pass on python3 3.13 (SQLite 3.53), the newest
+libraries, 3.12 (SQLite 3.45) and 3.11.1 (SQLite 3.40.0). Eleven breaks, each failing its test: the reversal, the Pursue,
+the other payer's limit, J's limit, J's stated limit, and the recode's company, family, beside-codes (837 and 835 sides),
+first answer and payer.
+
+### Measurement (private copy, main's run of 2026-11-24; one cycle of this tree, then every state recomputed by the final code)
+
+Work now: 4,454 items before, 3,831 after; shortfall $1,815,046.53 to $1,517,355.95. 626 left ($72,227.28 of
+shortfall), 3 joined ($30.87, rule 8's "bill the patient", as before).
+
+Left by signal: DENIED_MEDICAL_NECESSITY 65 ($36,277.83), CODE_CHANGED 22 ($6,942.09), EMA_DENIED 36 ($6,146.94),
+NO_ANSWER 33 ($4,200.51), PROCEDURE_BUNDLED 38 ($3,126.46), DENIED_NONCOVERED 85 ($2,659.86), CLAIM_DENIED_UNPAID 42
+($2,445.08), DENIED_MISSING_INFO 24 ($1,813.74), EM_BUNDLED_MOD25 85 ($1,594.50), EM_BUNDLED_MOD57_MAJOR 44 ($1,135.13),
+DENIED_FREQUENCY 26 ($1,039.06), SECONDARY_NOT_BILLED 32 ($990.82), and smaller signals.
+Left by rule: expired 52 ($34,422.00), staff_writeoff 308 ($19,953.00), work_waiting 92 ($5,853.63), settled_by_patient
+58 ($2,442.69), paper_answer 13 ($2,016.12), patient_share_written_off 5 ($1,191.53), applied_to_patient_share 16
+($1,028.06), archive_dropped_on_correction 19 ($1,002.16), work_unanswered_expired 15 ($948.27), cant_check_patient 7
+($880.82), cant_check_facility 1 ($786.63), paid_on_correction 6 ($668.52), ema_follow_up 2 ($335.04),
+paid_by_patient_after_first_payer 16 ($250.82), recoded 3 ($195.65), charge_moved 3 ($128.63), charge_removed 5
+($111.99), fees_stopped 3 ($11.72), archive_recoded 2.
+
+Review's verdicts: WRONG gone 153 of 723 on the original Work now; RIGHT kept 319; RIGHT left 15 and AMOUNT_OFF left 1,
+all by staff_writeoff as before (owner question 1). This unit's clusters: WRONG gone 107, listed 37; UNSURE gone 9,
+listed 16.
+
+The fixes' rules on the copy: charge_removed 16 ($667.83; the check's run had 41, $4,014.47: the lines that never carried
+a charge no longer close), charge_moved 6 ($226.00), rebill_covering_payer 11 on Work now ($443.95), J expired on a
+stated limit 1 ($26.66), recoded 23 ($1,670.42: every one the payer's first answer, then the practice's bill to the same
+payer with a code of the family no claim carried beside, paid; 3 left Work now, all judged wrong (6706a412, 92b02bb2,
+f01b5fc8); 20 were expired on the original run, counted as lost, and are recodes the payer paid), work_unanswered_expired
+27 ($1,250.25), staff_writeoff 466 accepted.
+
+The check's named items: 676f6eef and 39260d35 (unsure, H) are "send it to the covering plan" on Work now (that plan's
+limit is not in the filing table: never expired on a guess). 61e864a5, 2bc40af8, 3f1f6080, 7e4797f2 stay expired: the
+other plan's own limit closed too (389 to 564 days before the run for the Medicare Advantage plans; 7e4797f2 is 95 days
+past the item's own later window). 31d5330a (wrong, H) moved from a wrong charge_removed to J's route: the service was
+billed only to the plan that denied it, and the review's "rebill paid" was the separate pathology claim's own bill.
+
+Owner questions added:
+11. P: a bill to another payer with no answer is lost once that payer's own limit and the item's windows closed. A
+    claim filed in time can often still be pursued with proof of timely filing: keep the P default (question 6)?
+12. J: the covering plan's limit decides; with no limit stated in the filing table (MHBP and other federal employee plans,
+    which run to the end of the next year) the item stays listed. The table's payer rules are another unit's work.

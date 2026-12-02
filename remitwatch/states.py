@@ -4019,6 +4019,16 @@ def _decide(fx: dict, today: str) -> dict:
                 # J: the claim went to a plan that no longer covered the patient while EMA holds the plan that did: that plan
                 # is billed, never the patient (rule 8 bills the patient only when no payer covered the day)
                 res["appeal_block"] = "cob"
+                end, ebasis, stated = G.payer_limit(fx, cover)
+                if stated and end and today > (_add(end, EXPIRE_GRACE_DAYS) or end):
+                    # ... inside that plan's own limit: once it closed, the claim can no longer reach it (lost). The denying
+                    # plan's own windows keep nothing open: the work was never a dispute with the plan that did not cover.
+                    # Only a limit the plan's own rule states: the common limit guessed for a plan the table does not know
+                    # (a federal employee plan runs to the end of the next year) never makes a claim a loss
+                    res["closed_on"], res["closed_basis"] = end, ebasis
+                    return put("expired", "expired", f"{f.get('payer_group') or 'The payer'} said the patient's coverage was not "
+                               f"in effect ({words}) while EMA holds {cover} as the claim's primary payer, and the last day to send "
+                               f"the claim to {cover} was {day(end)} ({_short_label(ebasis)}), with no bill to it on file")
                 return put("work_now", "rebill_covering_payer", f"{f.get('payer_group') or 'The payer'} said the patient's coverage "
                            f"was not in effect ({words}), but EMA holds {cover} as the claim's primary payer: send the claim to {cover} "
                            "inside its filing limit; do not bill the patient while another payer covered the day")
@@ -4490,13 +4500,18 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
                    rows, follow=follow)
     if not person:
         lw = (res.get("last_window") or {}).get("date")
+        lw_basis = (res.get("last_window") or {}).get("basis")
+        # guard A (P): a bill to another payer is pending at that payer, so its own limit for the claim must close too
+        other_end, other_basis = G.other_payer_window(fx, ev_row)
+        if lw and other_end and other_end > lw:
+            lw, lw_basis = other_end, other_basis
         legal = res.get("legal_deadline")
         if lw and today > lw and (not legal or today > legal) and not _pending_action(fx) and work not in ("appeal", "records", "sent", "fax"):
             # P: no answer came to a resend, a corrected claim or a call, every window has closed and EMA shows nothing still
             # at the payer: lost to the deadline (counted with the expired items), never a follow-up years on. An appeal or
             # records filed in time still wait for their answer whatever the filing windows say
             res["appeal_block"] = None
-            res["closed_on"], res["closed_basis"] = lw, (res.get("last_window") or {}).get("basis")
+            res["closed_on"], res["closed_basis"] = lw, lw_basis
             return put("expired", "work_unanswered_expired", f"{text}; no answer from the payer is on file, and the last window closed on "
                        f"{day(lw)}, with nothing pending at the payer", rows, follow=follow)
         tot = _ema_line_totals(fx)

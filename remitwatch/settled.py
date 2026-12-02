@@ -31,7 +31,8 @@ SWITCHES: dict[str, dict] = {
         "title": "Write-offs staff posted in EMA",
         "on": "A write-off a person posted in EMA after the payer's last answer, on a day no remittance was posted, is that "
               "person's decision: the item leaves the billers' Work now for the list of staff write-offs on this page, counted "
-              "every week with what can still be recovered. Pursue on an item brings it back to Work now.",
+              "every week with what can still be recovered. Pursue on an item, or on its pattern in the write-off policy on this page, "
+              "brings it back to Work now.",
         "off": "Write-offs staff posted in EMA stay on the billers' Work now while the money can still be recovered.",
     },
     "patient_paid_settles": {
@@ -332,26 +333,49 @@ def charge_reversed(fx: dict, put) -> dict | None:
     when = max(str(ln.get("last_posted") or "") for ln in lines) or None
     codes = ", ".join(sorted({str(ln.get("cpt") or "") for ln in lines}))
     first = min((str(ln["first_charge_posted"]) for ln in lines if ln.get("first_charge_posted")), default="")
-    rev = {"source": "production", "kind": "reversal", "date": when,
+    # a reversal only where every line carried the charge first: a line that never did holds no posting of a person's
+    # (the payer's $0 posting is its only row), so nothing on it proves the charge was taken off
+    reversed_ = all(ln.get("first_charge_posted") for ln in lines)
+    rev = {"source": "production", "kind": "reversal" if reversed_ else "ema_line", "date": when,
            "text": f"EMA's line of {codes} carries no charge and no units" + (f" (first charged {_day(first)})" if first else "")
                    + f", newest posting {_day(when)}: the {_usd(f.get('charge_cents'))} billed is off the claim and nothing is open on it"}
     new = _rebill(fx, fx.get("_conn"), lines)
     if new:
-        return put("done", "charge_moved", f"EMA took this charge off the claim ($0 left by {_day(when)}) and the service was "
-                   f"billed again: {new['text'][0].lower()}{new['text'][1:]}. Its money is followed on that bill", [rev, new])
+        took = (f"EMA took this charge off the claim ($0 left by {_day(when)})" if reversed_ else
+                f"EMA's line of this claim never carried the charge (only the payer's answer is posted on it, {_day(when)})")
+        return put("done", "charge_moved", f"{took} and the service was billed again: {new['text'][0].lower()}{new['text'][1:]}. "
+                   "Its money is followed on that bill", [rev, new])
+    if not reversed_:
+        # H pre-empted J here: with no reversal and no new bill on file, the later rules decide (a coverage denial while
+        # EMA holds another company's plan is sent to that plan, rebill_covering_payer)
+        return None
     return put("done", "charge_removed", f"EMA took this charge off the claim ($0 left by {_day(when)}) and no new bill of the "
                f"service is on file: a person removed the charge ({_usd(f.get('charge_cents'))}). It is on the owner's report of "
                "staff write-offs", [rev])
 
 
 # --------------------------------------------------------------------------- a write-off a person posted in EMA (K1)
+def _owner_pursues(fx: dict, late: list[dict]) -> bool:
+    """The owner chose Pursue on the Write-off policy page for the item's write-off pattern (the 'ema_policy' action, kept
+    in ema:writeoff_policy): the pattern EMA's outcome names, or one of the write-offs a person posted. That page promises
+    'the items stay in the work queue', and the owner's decision outranks a biller's write-off."""
+    pol = (fx.get("ctx") or {}).get("policy") or {}
+    if not pol:
+        return False
+    from .ema_checks import _pattern
+    f = fx["item"]
+    pats = {(fx.get("outcome") or {}).get("pattern")} | {_pattern(f, f"{z['grp']}-{z['code']}") for z in late}
+    return any((pol.get(p) or {}).get("decision") == "pursue" for p in pats if p)
+
+
 def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None = None) -> dict | None:
     """K1, L1, M, C19, K2: a write-off a person posted in EMA after the payer's last answer, on a day no remittance was
     posted on the line, that closed the line: that person's decision. The item leaves the billers' Work now (accepted)
     for the owner's list of staff write-offs, counted every week with what can still be recovered (rule 2: a person
     decided it). Not for a bulk posting (batch_days), a small-balance clean-up, a write-off older than the newest work on
-    the item (the work reopened it), or one a person set the item back to To do after (the owner's Pursue). The owner's
-    switch staff_writeoffs turns the rule off."""
+    the item (the work reopened it), one a person set the item back to To do after (the owner's Pursue on the item), or
+    one of a pattern the owner chose Pursue for on the Write-off policy page. The owner's switch staff_writeoffs turns the
+    rule off."""
     if not switch_on(fx, "staff_writeoffs"):
         return None
     f = fx["item"]
@@ -378,7 +402,7 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
         return None
     when = max(z["first"] for z in late)
     work = [e for e in work_ev if e.get("dated_by") != "first_report" and not e.get("crossover") and e.get("date")]
-    if any(e["date"] > when for e in work) or _manual_since(fx, when):
+    if any(e["date"] > when for e in work) or _manual_since(fx, when) or _owner_pursues(fx, late):
         return None
     codes = ", ".join(sorted({f"{z['grp']}-{z['code']}" for z in late}))
     rows = [{"source": "production", "kind": "write_off", "date": when,
@@ -655,6 +679,33 @@ def secondary_sends(fx: dict) -> list[dict]:
     return out
 
 
+def other_payer_window(fx: dict, row: dict | None) -> tuple[str | None, str]:
+    """P: the claim a bill to another payer left pending is that payer's (a rebill after a reason that names it, K7-d; the
+    second payer's bill, C06), so its own limit for the claim closes it, not only the denying payer's windows: (the last
+    day, its words), the later of the payer's safe date and its own last day (codes.second_claim_window, so a guess never
+    makes the claim a loss early). (None, '') for work at the item's own payer."""
+    to = (row or {}).get("payer_group")
+    f = fx["item"]
+    if not to or not (row.get("other_payer") or (row.get("kind") == "secondary" and not same_company(to, f.get("payer_group")))):
+        return None, ""
+    end, basis, _stated = payer_limit(fx, to)
+    return end, basis
+
+
+def payer_limit(fx: dict, to: str) -> tuple[str | None, str, bool]:
+    """The last day a claim of the item's service can reach payer `to` (its first-filing rule counted from the date of
+    service, or from the first payer's answer where the rule says or does not say: the later), with the rule's words and
+    whether the payer's own rule states it (False for the common limit the filing table guesses for a payer it does not
+    know, which sets 'earliest': a guess never makes a claim a loss)."""
+    f = fx["item"]
+    from .codes import filing_rule, normalize_payer, second_claim_window
+    rule = filing_rule(to, normalize_payer(to)[1])
+    safe, last, _how = second_claim_window(rule, str(f.get("service_date") or "")[:10] or None,
+                                           str(f.get("payment_date") or "")[:10] or None, f.get("payer_group"))
+    end = max((x for x in (safe, last) if x), default=None)
+    return end, rule.get("label") or f"{to}'s filing limit", not rule.get("earliest")
+
+
 # ---------------------------------------------------------------------------------- fees the payer stopped taking
 FEE_QUIET_DAYS = 60
 
@@ -689,43 +740,80 @@ def fees_stopped(fx: dict, today: str, put) -> dict | None:
 
 # ------------------------------------------------------------------------------- the line dropped or recoded (G)
 _EM = re.compile(r"^(99[2-4]\d\d|980(0\d|1[0-6]))$")
-_RAD = re.compile(r"^(77\d\d\d|039[45]T|G60(0\d|1[0-7]))$")
-_SKIN = re.compile(r"^1\d\d\d\d$")
+# radiation's treatment delivery: superficial (77401), electronic brachytherapy (0394T, 0395T) and the 2015 delivery codes;
+# the guidance (G6001, G6002), the planning and the management codes billed beside them are other services
+_RAD = re.compile(r"^(7740[1-9]|7741[0-2]|039[45]T|G60(0[3-9]|1[0-6]))$")
+# the skin's surgery by what is done: a recode keeps the procedure and changes its size, site or the pathology's answer
+_SKIN = (("biopsy", 11102, 11107), ("shave", 11300, 11313), ("excision", 11400, 11646), ("repair", 12001, 14350),
+         ("destruction", 17000, 17286), ("mohs", 17311, 17315))
 
 
 def code_family(code: Any) -> str:
-    """The family a recode stays in: E/M visits (98000 to 98016 and 99202 to 99499), radiation (77000s, 0394T, 0395T,
-    G6001 to G6017), the skin's surgery (10000s), else the code's first three characters."""
+    """The family a recode stays in: E/M visits (98000 to 98016 and 99202 to 99499), radiation treatment delivery, the
+    skin's surgery by procedure (biopsy, shave, excision benign or malignant, repair and tissue transfer, destruction,
+    Mohs), else the code's first three characters (a skin substitute's Q4 codes). A biopsy is never a destruction's recode."""
     c = str(code or "").upper()
     if _EM.match(c):
         return "em"
     if _RAD.match(c):
         return "radiation"
-    if _SKIN.match(c):
-        return "skin"
+    if c.isdigit() and len(c) == 5:
+        n = int(c)
+        for name, lo, hi in _SKIN:
+            if lo <= n <= hi:
+                return name
     return c[:3]
 
 
+def _beside(fx: dict, code: str, svc: str) -> set:
+    """The codes billed on the date on a claim that carried the item's code too (an 837 of the bill, or a claim an 835
+    answered, the payer's own change of the code included): services of the same visit billed beside it, never its
+    replacement."""
+    out = set()
+    for s in fx.get("s837") or []:
+        on = {b for a, b in s["services"] if str(a)[:10] == svc}
+        if code in on:
+            out |= on
+    rows = fx["r835"]["rows"] + list(fx["r835"].get("day_rows") or [])
+    claims = {x.get("claim_key") for x in rows if str(x.get("svc") or "")[:10] == svc and code in (x.get("code"), x.get("ocode"))}
+    for x in rows:
+        if x.get("claim_key") in claims and str(x.get("svc") or "")[:10] == svc:
+            out |= {c for c in (x.get("code"), x.get("ocode")) if c}
+    return out - {code}
+
+
 def recoded_on_837(fx: dict, put) -> dict | None:
-    """G: the practice's later bill of the date (an 837 under any claim id of the bill, after this answer) left the item's
-    code off and billed a code of the same family, which a payer paid: the line was billed again under that code. Done,
-    with the 837 and the payment as proof."""
+    """G: the practice's own later bill of the date (its corrected claim, or a bill to the item's own company under any
+    claim id of the bill, sent after the payer first answered the item's code) left that code off and billed a code of
+    its family that no claim had carried beside it, which that payer paid: the line was billed again under that code.
+    Done, with the 837 and the payment as proof. The new bill may go out before the item's own answer (the payer's
+    reprocessing that took the old code to $0). A bill to another company is that payer's claim (a second payer, a
+    covering plan), and a code billed beside the item's is another service of the visit: never a recode."""
     f = fx["item"]
     code, svc, after = f.get("procedure_code"), str(f.get("service_date") or "")[:10], str(f.get("payment_date") or "")[:10]
     if not code or not svc or not after or f.get("category") not in ("denial", "bundling"):
         return None
     fam = code_family(code)
+    mine = f.get("payer_group")
+    beside = _beside(fx, code, svc)
+    # the payer's first answer of the item's code: a recode answers it, whenever the payer's own reprocessing came
+    first = min((str(x["date"])[:10] for x in fx["r835"]["rows"] if x.get("date") and str(x.get("svc") or "")[:10] == svc
+                 and code in (x.get("code"), x.get("ocode"))), default=after)
     for s in sorted(fx.get("s837") or [], key=lambda s: s["date"], reverse=True):
-        if s["date"] <= after or s.get("freq") == "8":
+        if s["date"] <= first or s.get("freq") == "8":
+            continue
+        grp, _company_of = S._837_payer(s)
+        if s.get("freq") != "7" and not same_company(grp, mine):
             continue
         on_day = {b for a, b in s["services"] if str(a)[:10] == svc}
         if not on_day or code in on_day:
             continue
-        new = sorted(c for c in on_day if c != code and code_family(c) == fam)
+        new = sorted(c for c in on_day if c != code and c not in beside and code_family(c) == fam)
         if not new:
             continue
         paid = [x for x in S.standing_rows(fx["r835"]["rows"] + list(fx["r835"].get("day_rows") or [])) if x.get("line_key") and x.get("code") in new
-                and str(x.get("svc") or "")[:10] == svc and (x.get("paid") or 0) > 0 and (x.get("date") or "") >= s["date"]]
+                and str(x.get("svc") or "")[:10] == svc and (x.get("paid") or 0) > 0 and (x.get("date") or "") >= s["date"]
+                and (same_company(S.row_group(x)[0], grp) or same_company(S.row_group(x)[0], mine))]
         if not paid:
             continue
         x = max(paid, key=lambda r: r.get("date") or "")
