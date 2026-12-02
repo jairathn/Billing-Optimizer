@@ -185,8 +185,15 @@ This unit's own route-outs are all named (the first measurement of this run had 
 
 ## Tests run
 
-- tests/test_guard_jlm.py (74 tests) in the four environments: Python 3.11.1 with SQLite 3.40.0, 3.12.3 with 3.45.1,
+- tests/test_guard_jlm.py (78 tests) in the four environments: Python 3.11.1 with SQLite 3.40.0, 3.12.3 with 3.45.1,
   the newest libraries (3.13.18 with 3.53.1) and python3 (3.13 with 3.53): all pass.
+- The existing files whose expectations met the owner's defaults (test_claim_after_primary, test_desk, test_ema_wiring,
+  test_payer_windows_review; test_insights and test_owner_work earlier) in the four environments: pass, but for two
+  test_owner_work tests that serialize a store image on 3.11.1 (no Connection.deserialize there; they fail on the base too).
+- The whole suite on python3, in three parts (the machine is shared): the files before test_claim_after_primary: 717
+  passed, 1 skipped, 1 xfailed; from there to test_hotfix2_pages (stopped by the host's time limit at 39%): no failure
+  but the two old expectations named above; from test_hotfix2_pages to the end, on the final detection code: 3,509 passed,
+  and test_payer_windows_review's old expectation (since updated). The 32 earlier files that touch the never-answered
+  passes, the EMA checks or the policy page, again on the final code: 2,024 passed, 1 skipped.
 - tests/test_docs.py passes (README's layout names stakes.py).
 - node tests/calc_model_check.js and node tests/lab_review_check.js: pass (static/policy.js changed).
-- The rest of the suite on python3: see the last section.
