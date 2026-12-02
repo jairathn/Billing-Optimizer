@@ -245,6 +245,86 @@ def test_k10_a_replacement_that_dropped_the_taken_back_code_leaves_its_takeback_
     assert sum(r["shortfall_cents"] for r in got) == 5100, brief(got)
 
 
+def test_k10_a_recode_whose_reversal_carries_another_payer_claim_number_is_still_a_correction(world):
+    """1e30ea08 and 36ff95ce's shape (the measurement of the mend): the payer reversed the claim under a new payer claim
+    number and paid the replacement, under a third, in the same remittance: 14301 ($707.83) answered again as 14001
+    ($590.14). The reversal reverses 14301's payment line for line, so the replacement is the same claim's: the takeback is
+    part of a correction (it was listed as lost)."""
+    store, _lg = world
+    svc, cid = "2026-01-14", F.claim_id(3)
+    remit(store, trace="880000301", paid_on="2026-01-29", claims=[{"pcn": cid, "icn": "PC910", "lines": [
+        ln("99213", 108.64, 54.75, [("CO", "45", 53.89)], svc=svc), ln("14301", 1404.43, 707.83, [("CO", "45", 696.60)], svc=svc)]}])
+    remit(store, trace="880000302", paid_on="2026-05-28", claims=[
+        {"pcn": cid, "icn": "PC911", "status": "22", "lines": [
+            ln("99213", -108.64, -54.75, [("CO", "45", -53.89)], svc=svc), ln("14301", -1404.43, -707.83, [("CO", "45", -696.60)], svc=svc)]},
+        {"pcn": cid, "icn": "PC912", "lines": [
+            ln("99213", 108.64, 60.84, [("CO", "45", 47.80)], svc=svc), ln("14001", 1053.82, 590.14, [("CO", "45", 463.68)], svc=svc)]}])
+    run(store, today="2026-07-01")
+    got = [r for r in items(store, "TAKEBACK") if r["procedure_code"] == "14301"]
+    assert [(r["work_state"], r["state_rule"]) for r in got] == [("done", "takeback_netted")], brief(items(store, "TAKEBACK"))
+    n = json.loads(got[0]["evidence"])["netted"]
+    assert (n["replaced"], n["net_cents"], n["full_cents"]) == ({"14301": ["14001"]}, 59014, 59014), n
+    assert "14301 paid again as 14001" in got[0]["state_basis"], got[0]["state_basis"]
+
+
+def test_k10_a_one_line_recode_is_tied_to_its_claim_only_by_the_reversal_of_its_payment(world):
+    """The same with one line: the claim billed only 14301 ($707.83), so nothing else ties the replacement to it. The payer
+    reversed that payment line for line under a new payer claim number and, in the same remittance, paid the replacement
+    under a third: 14021 ($645.08). The reversal of the payment is the tie: 14301 paid again as 14021."""
+    store, _lg = world
+    svc, cid = "2026-02-17", F.claim_id(11)
+    remit(store, trace="880001101", paid_on="2026-03-04", claims=[{"pcn": cid, "icn": "PC940", "lines": [
+        ln("14301", 1404.43, 707.83, [("CO", "45", 696.60)], svc=svc)]}])
+    remit(store, trace="880001102", paid_on="2026-09-28", claims=[
+        {"pcn": cid, "icn": "PC941", "status": "22", "lines": [ln("14301", -1404.43, -707.83, [("CO", "45", -696.60)], svc=svc)]},
+        {"pcn": cid, "icn": "PC942", "lines": [ln("14021", 1151.94, 645.08, [("CO", "45", 506.86)], svc=svc)]}])
+    run(store, today="2026-10-15")
+    got = [r for r in items(store, "TAKEBACK") if r["procedure_code"] == "14301"]
+    assert [(r["work_state"], r["state_rule"]) for r in got] == [("done", "takeback_netted")], brief(items(store, "TAKEBACK"))
+    assert json.loads(got[0]["evidence"])["netted"]["replaced"] == {"14301": ["14021"]}
+
+
+def test_k10_a_corrected_claim_answered_after_the_recoupment_with_the_code_recoded_is_a_correction(world):
+    """20985a3f's shape: the payer recouped 14301's $379.26 naming the claim, and the corrected claim (a new payer claim
+    number, no reversal) answered the same visit again, 99213 and 14021 ($616.66) in place of 14301. It carries the first
+    answer's other code, so it answers the same claim again as a whole: 14301 paid again as 14021."""
+    store, _lg = world
+    svc, cid = D(2025, 6, 2), F.claim_id(4)
+    s = svc.isoformat()
+    remit(store, trace="880000401", paid_on="2025-06-18", claims=[{"pcn": cid, "icn": "PC920", "lines": [
+        ln("14301", 1404.43, 379.26, [("CO", "45", 1025.17)], svc=s), ln("99213", 108.64, 0, [("CO", "97", 108.64)], svc=s)]}])
+    recoup(store, "880000402", D(2025, 12, 3), f"PC920 {cid}", 379.26)
+    remit(store, trace="880000403", paid_on="2026-02-22", claims=[{"pcn": cid, "icn": "PC921", "freq": "7", "lines": [
+        ln("99213", 108.64, 0, [("CO", "97", 108.64)], svc=s), ln("14021", 1151.94, 616.66, [("CO", "45", 535.28)], svc=s)]}])
+    run(store, today="2026-03-10")
+    got = [r for r in items(store, "TAKEBACK") if r["procedure_code"] == "14301"]
+    assert [(r["work_state"], r["state_rule"]) for r in got] == [("done", "takeback_netted")], brief(items(store, "TAKEBACK"))
+    assert json.loads(got[0]["evidence"])["netted"]["replaced"] == {"14301": ["14021"]}
+
+
+def test_k10_emas_books_alone_never_net_a_payment_the_835s_show_paid_once(world, tmp_path):
+    """50c8b5d6 and 8b438c60's shape: 17262 paid once ($137.14) and reversed; nothing on the 835s paid it again. EMA
+    posted the takeback and holds the payment again with nothing open, on a check no 835 on file carries. That is no
+    correction the 835s show (paid once, taken back once): EMA's postings never net it alone (it was closed as 'part of a
+    correction')."""
+    store, lg = world
+    svc, cid, link = D(2026, 1, 21), F.claim_id(10), F.link_no(10)
+    remit(store, trace="880001001", paid_on="2026-02-19", claims=[{"pcn": cid, "icn": "PC930", "lines": [
+        ln("17262", 290.00, 137.14, [("CO", "45", 152.86)], svc=svc.isoformat())]}])
+    remit(store, trace="880001002", paid_on="2026-04-27", claims=[{"pcn": cid, "icn": "PC930", "status": "22", "lines": [
+        ln("17262", -290.00, -137.14, [("CO", "45", -152.86)], svc=svc.isoformat())]}])
+    rows = [charge(link, "17262", 290.00, svc=svc, contractual=152.86),
+            pay(link, "880001001", 137.14, "17262", svc=svc, posted=D(2026, 2, 23)),
+            pay(link, "880001002", -137.14, "17262", svc=svc, posted=D(2026, 4, 29)),
+            pay(link, "880001099", 137.14, "17262", svc=svc, posted=D(2026, 5, 12)),
+            later(posted=D(2026, 5, 20))]
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=D(2026, 5, 15))])
+    run(store, today="2026-06-01")
+    got = [r for r in items(store, "TAKEBACK") if r["procedure_code"] == "17262"]
+    assert got and not any(r["state_rule"] == "takeback_netted" for r in got), brief(got)
+    assert all("netted" not in json.loads(r["evidence"] or "{}") for r in got), brief(got)
+
+
 class _Det:
     """The parts of a detection run correction_net reads: its 835 lines, what still stands of each payment, and a store
     holding the payer's claim numbers (no EMA lines)."""

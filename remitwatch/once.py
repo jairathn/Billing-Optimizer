@@ -118,38 +118,51 @@ def _claim_numbers(det, keys: Iterable[Any]) -> dict:
 
 
 def replaced_by(det, rows: list, p: dict, comp: str) -> set[str]:
-    """K10: the code that replaced the code of the payment `p` taken back, when the payer reversed and replaced that same
-    claim. The reversal: a status-22 processing of the same claim id under its payer claim number, on or after it. The
-    replacement: a processing of the same claim id by the same payer company that paid on the day of service and came in
-    that reversal's remittance, or under the same payer claim number on or after it. Against the reversed claim's codes of
-    the day, exactly the taken-back line's code is gone and exactly one code is new (14301 answered again as 14021: a
-    recode). Empty otherwise: a split claim's other payer claim number (no reversal joins them), a replacement that dropped
-    or denied the code (nothing new, or the code still on it), two codes gone or two new (which replaced which is unknown)."""
+    """K10: the code that replaced the code of the payment `p` taken back, when the same claim was answered again with it
+    recoded. The replacement is a processing of the same claim id by the same payer company that paid on the day of service
+    and either came with the payer's reversal of that claim (in the reversal's remittance, or under the reversed claim's or
+    the reversal's payer claim number on or after it; the reversal is a status-22 processing of the claim id on or after
+    it that reverses the taken line, its code at the negative of its payment, or carries its payer claim number: a payer
+    may reverse under a new number), or answered the claim again as a whole after it (a corrected claim: it carries every
+    other code the first answer had that day, and the first answer had one). Against the first answer's codes of the day,
+    exactly the taken-back line's code is gone and exactly one code is new (14301 answered again as 14021: a recode).
+    Empty otherwise: a split claim's other payer claim number (no reversal joins them, and a split answer carries none of
+    the other's codes), a replacement that dropped or denied the code (nothing new, or the code still on it), two codes
+    gone or two new (which replaced which is unknown)."""
     day, mine_key, pcn = _day(p), p.get("claim_key"), p.get("patient_control_number")
     mine = [l for l in rows if l.get("claim_key") == mine_key and _day(l) == day]
     if not day or not mine or not pcn:
         return set()
     numbers = _claim_numbers(det, {l.get("claim_key") for l in rows if l.get("patient_control_number") == pcn})
     icn, since = numbers.get(mine_key) or "", max(_when(l) for l in mine)
-    revs = {(l.get("transaction_key"), _when(l)) for l in rows if l.get("claim_status_code") == "22" and icn
-            and l.get("patient_control_number") == pcn and numbers.get(l.get("claim_key")) == icn and _when(l) >= since}
-    if not revs:
-        return set()
-    had = set().union(*(_codes(l) for l in mine))
-    later: dict[str, list] = defaultdict(list)
+    code, cents = str(p.get("procedure_code") or ""), int(p.get("paid_cents") or 0)
+    by_claim: dict[str, list] = defaultdict(list)
     for l in rows:
-        if l.get("patient_control_number") == pcn and l.get("claim_key") != mine_key and _day(l) == day \
-                and l.get("claim_status_code") in PAYING and _company_of(l.get("payer_group"), l.get("payer_name")) == comp:
-            later[l["claim_key"]].append(l)
+        if l.get("patient_control_number") == pcn and l.get("claim_key") != mine_key:
+            by_claim[l["claim_key"]].append(l)
+    revs = []
+    for ck, ls in by_claim.items():
+        at = max(_when(l) for l in ls)
+        if ls[0].get("claim_status_code") == "22" and at >= since and (
+                (icn and numbers.get(ck) == icn)
+                or any(str(l.get("procedure_code") or "") == code and cents > 0 and int(l.get("paid_cents") or 0) == -cents for l in ls)):
+            revs.append((ls[0].get("transaction_key"), at, numbers.get(ck) or ""))
+    had = set().union(*(_codes(l) for l in mine))
+    others = had - _codes(p)
     out: set[str] = set()
-    for ck, ls in later.items():
-        tk, at = ls[0].get("transaction_key"), _when(ls[0])
-        if not any((l.get("paid_cents") or 0) > 0 for l in ls) \
-                or not any(tk == t or (numbers.get(ck) == icn and at >= w) for t, w in revs):
+    for ck, ls in by_claim.items():
+        ls = [l for l in ls if _day(l) == day]
+        if not ls or ls[0].get("claim_status_code") not in PAYING or not any((l.get("paid_cents") or 0) > 0 for l in ls) \
+                or _company_of(ls[0].get("payer_group"), ls[0].get("payer_name")) != comp:
             continue
+        tk, at, number = ls[0].get("transaction_key"), max(_when(l) for l in ls), numbers.get(ck) or ""
         now = set().union(*(_codes(l) for l in ls))
+        with_reversal = any(tk == t or (number and number in (icn, n) and at >= w) for t, w, n in revs)
+        whole_again = bool(others) and others <= now and at > since
+        if not (with_reversal or whole_again):
+            continue
         gone, new = had - now, now - had
-        if gone and gone <= _codes(p) and str(p.get("procedure_code") or "") in gone and len(new) == 1:
+        if gone and gone <= _codes(p) and code in gone and len(new) == 1:
             out |= new
     return out
 
@@ -163,7 +176,7 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
     service). The 835s prove a duplicate returned ({'kind': '835', ...}) when what stands across the takeback's own services
     is at least the sum of their newest full payments, each of them still holds a standing payment, every one of them
     short on its own was paid by at least two processings (paid again: a corrected or replacement claim, or the payer's
-    own reprocessing), and at least one was.
+    own reprocessing), and at least one was (both proofs need that correction on the 835s).
     Pooling only the takeback's own services absorbs how the ledger spread one recoupment over the lines it names; another
     code's payment on the same bill and day is never a payment of the service (a split claim's other payer claim number, a
     reprocessing that paid something else). Else, where EMA's postings of every service's lines (the bill, the day, its
@@ -233,9 +246,9 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
            "days": sorted({d for d, _c in svcs}), "codes": sorted(set().union(*(c for _d, c in svcs))), "services": len(svcs)}
     if replaced:
         out["replaced"] = {c: sorted(r) for c, r in sorted(replaced.items())}
-    if full <= 0:
-        return None
-    if again and not short_once and not bare and net >= full - TOLERANCE_CENTS:
+    if full <= 0 or not again:
+        return None                              # no service paid twice on the 835s: no correction, whatever EMA holds
+    if not short_once and not bare and net >= full - TOLERANCE_CENTS:
         return dict(out, kind="835")
     held = taken = 0
     for (day, codes), s_full in zip(svcs, fulls):
