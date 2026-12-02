@@ -7329,13 +7329,16 @@ class Detector:
                              not a void), payer id, payer name, billed total, the newest send's claim_837_key, member id
                              (NM1*IL), number of sends]
           bills[bill]     = [newest submission number sent (voids left out), newest send day (voids left out), newest
-                             void day]
-        with the claim ids EMA's weekly exports list (ema_ids) and the bills a payer answered as primary (prim_bills)."""
+                             void day of that submission or a newer one]
+          voids[bill]     = {submission number: the day of its newest void}
+        with the claim ids EMA's weekly exports list (ema_ids) and the bills a payer answered as primary (prim_bills).
+        A void (frequency 8) withdraws the submission its CLM01 names, so a void of an older submission sent after the
+        newer one went out never ends the newer one (catch-up review A-8): _void_after reads voids by submission."""
         got = self.__dict__.get("_s837")
         if got is not None:
             return got
         c = self.conn
-        out: dict = {"on": False, "sends": {}, "bills": {}, "ema_ids": set(), "prim_bills": set()}
+        out: dict = {"on": False, "sends": {}, "bills": {}, "voids": {}, "ema_ids": set(), "prim_bills": set()}
         self._s837 = out
         tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "claims_837" not in tables:
@@ -7354,6 +7357,7 @@ class Detector:
         pool: dict = {}
         sends: dict[str, list] = {}
         bills: dict[str, list] = {}
+        voids: dict[str, dict[int, str]] = {}
         for pcn, bht, freq, pid, pname, chg, key, member in c.execute(
                 """SELECT patient_control_number, bht_created, TRIM(COALESCE(frequency_code, '')), payer_id, payer_name,
                           total_charge_cents, claim_837_key, subscriber_id
@@ -7371,7 +7375,8 @@ class Detector:
             if bi is None:
                 bi = bills[b] = [0, "", ""]
             if void:
-                bi[2] = max(bi[2], bht)
+                vb = voids.setdefault(b, {})
+                vb[sub_no(pcn)] = max(vb.get(sub_no(pcn), ""), bht)
             else:
                 bi[0] = max(bi[0], sub_no(pcn))
                 bi[1] = max(bi[1], bht)
@@ -7390,8 +7395,18 @@ class Detector:
                 r[0:9] = [bht, r[1], freq, void, pid, pname, chg, key, member]
             elif bht == r[0] and r[3] and not void:
                 r[2:9] = [freq, False, pid, pname, chg, key, member]
-        out.update(sends=sends, bills=bills, ema_ids=ema_ids, prim_bills=prim)
+        out.update(sends=sends, bills=bills, voids=voids, ema_ids=ema_ids, prim_bills=prim)
+        for b, bi in bills.items():
+            # the bill's newest send is a void only when the void withdrew its newest submission (or a newer one)
+            bi[2] = self._void_after(out, b, bi[0])
         return out
+
+    @staticmethod
+    def _void_after(s8: dict, b: str, sub: int) -> str:
+        """The newest day the 837s show a void of bill b's submission numbered `sub` or above ('' for none). A void withdraws
+        the submission its CLM01 names: a void of an older submission, sent days after the newer one went out, leaves the
+        newer one live and owed an answer (catch-up review A-8)."""
+        return max((d for n, d in ((s8.get("voids") or {}).get(b) or {}).items() if n >= sub), default="")
 
     def _837_claim_sends(self) -> dict[str, list]:
         """Every send (voids left out) of each claim id the 837s show sent more than once, read once a run: {claim id: [(day,
@@ -8334,8 +8349,11 @@ class Detector:
             bi = bills837.get(bx)
             if not bi:
                 continue
-            if bi[2] and bi[2] > bi[1]:
-                del latest[bx]              # the bill's newest send is a void: the practice cancelled it (T-N5)
+            gone = self._void_after(s8, bx, max(bi[0], sub_no(latest[bx])))
+            if gone and gone > bi[1]:
+                # the bill's newest send is a void of the submission chased here (or a newer one): the practice cancelled it
+                # (T-N5). A void of an older submission withdrew only that one (A-8)
+                del latest[bx]
             elif bi[0] > sub_no(latest[bx]):
                 if bx in s8["prim_bills"]:
                     # a newer submission went out, but a payer answered an earlier one as its primary, so the 837 pass leaves
@@ -9308,7 +9326,7 @@ class Detector:
                 continue                    # the exports' own claim; a bill a primary answered; voided by its newest send
             bi = bills.get(b) or [0, "", ""]
             if sub_no(pcn) < max(bi[0], ema_sub.get(b, 0)) or (bi[2] and bi[2] > bi[1]):
-                continue                    # a newer submission went out, or the bill's newest send is a void
+                continue                    # a newer submission went out, or the bill's newest send voids this submission
             cand[pcn] = r
         for pcn, (r, _first, _done) in resends.items():
             cand[pcn] = r
@@ -10222,9 +10240,9 @@ class Detector:
         if not prim or not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claims_837'").fetchone():
             return {}
         # one row a bill, to spare memory (a serverless run holds every answered bill here): its newest submission's newest
-        # send, in _load_837's shape, and the bill's newest void
+        # send, in _load_837's shape, and the newest void of each of the bill's submissions
         rows: dict[str, list] = {}          # bill -> [claim id, send row]
-        voided: dict[str, str] = {}
+        voided: dict[str, dict[int, str]] = {}
         sent_first: dict[str, str] = {}     # bill -> its first send on file (any submission)
         for pcn, bht, freq, pid, pname, chg, key, member in c.execute(
                 """SELECT patient_control_number, bht_created, TRIM(COALESCE(frequency_code, '')), payer_id, payer_name,
@@ -10236,7 +10254,8 @@ class Detector:
             if not pcn or not bht or b not in prim:
                 continue
             if freq == "8":
-                voided[b] = max(voided.get(b, ""), bht)
+                vb = voided.setdefault(b, {})
+                vb[sub_no(pcn)] = max(vb.get(sub_no(pcn), ""), bht)
                 continue
             if bht < sent_first.get(b, "9999"):
                 sent_first[b] = bht
@@ -10251,8 +10270,13 @@ class Detector:
             r[1] = min(r[1], bht)
             if bht > r[0] or (bht == r[0] and (key or "") > (r[7] or "")):
                 r[0], r[2], r[4], r[5], r[6], r[7], r[8] = bht, freq, pid, pname, chg, key, member
-        best = {b: pcn for b, (pcn, r) in rows.items() if pcn not in ema_ids and sub_no(pcn) >= ema_sub.get(b, 0)
-                and not (voided.get(b) and voided[b] >= r[0])}
+        # a void ends the bill only when it withdrew the newest submission (or a newer one) on or after its newest send: a void
+        # of the submission the payer already answered, sent after the resend went out, leaves the resend live (A-8)
+        best: dict[str, str] = {}
+        for b, (pcn, r) in rows.items():
+            gone = self._void_after({"voids": voided}, b, sub_no(pcn))
+            if pcn not in ema_ids and sub_no(pcn) >= ema_sub.get(b, 0) and not (gone and gone >= r[0]):
+                best[b] = pcn
         rows = {pcn: rows[b][1] for b, pcn in best.items()}
         if not best:
             return {}
