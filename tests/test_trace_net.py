@@ -413,11 +413,15 @@ def test_the_claim_sent_back_to_the_first_payer_never_holds_an_item_whose_work_i
     assert (row["work_state"], row["state_rule"]) == ("work_now", "open"), (row["state_rule"], row["state_basis"])
     kinds = json.loads(row["trace"])["kinds"]
     assert kinds.get("claim_resent") == "2026-05-05" and "next_payer_billed" not in kinds, kinds
-    # the claim sent to Testcare Health, the second payer, is that work: the item waits for its answer, on the Waiting list
+    # the claim sent to Testcare Health, the second payer, is that work: the item waits for its answer, on the Waiting list.
+    # The named rule for the second payer's bill (settled.secondary_sends, guard B) decides it with that payer's own answer
+    # time, before the trace's last fallback is reached; the trace still records the bill as the next payer's.
     sent_837(store, "TESTCARE HEALTH", "TC001", "2026-05-07")
     run(store, today="2026-05-08")
     row = items(store, "finding_id = ?", fid)[0]
-    assert (row["work_state"], row["state_rule"], row["follow_up_on"]) == ("waiting", hindsight.RULE, "2026-06-07"), row["state_basis"]
+    assert (row["work_state"], row["state_rule"]) == ("waiting", "work_waiting"), (row["state_rule"], row["state_basis"])
+    assert "Billed to Testcare Health as the second payer on May 7, 2026" in row["state_basis"], row["state_basis"]
+    assert row["follow_up_on"] and row["follow_up_on"] > "2026-05-08", row["follow_up_on"]
     assert json.loads(row["trace"])["kinds"]["next_payer_billed"] == "2026-05-07"
 
 
