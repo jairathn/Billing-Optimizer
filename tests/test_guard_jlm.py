@@ -528,6 +528,39 @@ def test_c_the_floor_refuses_what_is_no_floor(store):
     assert stakes.floor_record(store.conn)["default"] is True
 
 
+from tests.test_skin_subs import XHR, site, site_world  # noqa: E402,F401  (site: the server and the serverless site)
+
+
+def test_c_the_owners_floor_is_shown_set_by_the_owner_alone_and_kept_with_who_and_when_on_both_hosts(site, monkeypatch):
+    """The Write-off policy page carries the owner's floor ($5 by default) with what it holds; only the owner changes it,
+    in whole cents from $0 to $100, kept with who and when; on the serverless site the change goes through the journal and
+    the next run applies it (actions.apply, kind owner_floor), on a server it is recorded at once for the next run."""
+    import json as _json
+    from remitwatch import actions
+    fl = site.c.get("/api/ema/policy").json()["floor"]
+    assert fl["cents"] == 500 and fl["default"] is True and fl["items"] == 0 and "$5.00" in fl["words"]
+    monkeypatch.setattr(site.api, "OWNER_PASSWORD", "owner-pass-for-tests-2026")
+    owner = dict(XHR, **{"X-Owner-Password": "owner-pass-for-tests-2026"})
+    assert site.c.post("/api/ema/policy/floor", json={"cents": 1000}, headers=XHR).status_code == 403
+    for bad in (-1, 10001, "500", 2.5, True, None):
+        assert site.c.post("/api/ema/policy/floor", json={"cents": bad}, headers=owner).status_code == 400, bad
+    r = site.c.post("/api/ema/policy/floor", json={"cents": 1000, "name": "Owner Test"}, headers=owner)
+    assert r.status_code == 200, r.text
+    assert r.json()["cents"] == 1000 and r.json()["applies"] == "next run" and "Owner Test" in r.json()["by"]
+    if site.mode == "serverless":
+        st_dir = os.path.join(str(site.tmp), "state", "actions")
+        acts = [_json.load(open(os.path.join(st_dir, n))) for n in os.listdir(st_dir)]
+        mine = [a for a in acts if a.get("kind") == "owner_floor"]
+        assert len(mine) == 1 and mine[0]["cents"] == 1000
+        # the next run folds the journal into the store image: the floor is the owner's from then on
+        img = Store(":memory:", compact=True)
+        assert actions.apply(img.conn, mine[0]) is True and stakes.floor_record(img.conn)["cents"] == 1000
+        img.close()
+    else:
+        fl = site.c.get("/api/ema/policy").json()["floor"]
+        assert fl["cents"] == 1000 and fl["default"] is False and "Owner Test" in fl["by"] and fl["pending"] is True
+
+
 def test_c14_a_rejected_claim_with_only_a_one_cent_post_op_line_is_nothing_at_stake(store):
     TS.item(store, signal="REJECTED_PRE_PAYER", category="denial", procedure_code="99024", billed_code="99024", charge_cents=1,
             expected_cents=None, shortfall_cents=None, carc=None, line_key=None, claim_key=None, transaction_key=None,

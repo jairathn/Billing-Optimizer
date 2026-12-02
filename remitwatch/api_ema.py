@@ -1132,6 +1132,7 @@ def policy_table(c: sqlite3.Connection) -> dict:
     c7 = [p for p in out if p.get("contractual_items")]
     from . import settled
     return {"patterns": out, "run_at": run_at, "today": _today(), "skin": skin_view(c), "codes": codes_view(c), "switches": settled.switch_view(c, run_at),
+            "floor": _floor_view(c, run_at),
             "staff": settled.staff_figure(c, _today()),
             "totals": {"items": sum(p["items"] for p in wo), "cents": sum(p["cents"] for p in wo),
                        "appealable": sum(p["appealable"] for p in wo), "appealable_cents": sum(p["appealable_cents"] for p in wo),
@@ -1346,6 +1347,45 @@ def owner_switch_set(body: dict = Body(default={}), user: str = Depends(_owner),
             c.rollback()
             raise
     return {"ok": True, "switch": sw, "on": on, "by": who, "at": at, "applies": "next run"}
+
+
+def _floor_view(c: sqlite3.Connection, run_at) -> dict:
+    """The owner's floor for nothing at stake (remitwatch.stakes), with what it holds now."""
+    from . import stakes
+    return stakes.floor_view(c, run_at)
+
+
+@router.post("/api/ema/policy/floor", dependencies=[Depends(_xhr)])
+def owner_floor_set(body: dict = Body(default={}), user: str = Depends(_owner), request: Request = None):
+    """The owner sets the floor under which a line no payer's rate gives an amount is nothing at stake (remitwatch.stakes,
+    guard JLM; $5 until the owner sets one). Who and when are kept with every change; on a serverless host the change goes
+    through the journal (actions.apply, kind owner_floor) and the next run applies it, as the owner's switches do."""
+    from . import stakes
+    cents = body.get("cents") if isinstance(body, dict) else None
+    if not isinstance(cents, int) or isinstance(cents, bool) or not 0 <= cents <= stakes.FLOOR_MAX_CENTS:
+        raise HTTPException(400, f"Say the floor in cents, from 0 to {stakes.FLOOR_MAX_CENTS}.")
+    name = " ".join(str(body.get("name") or "").split())[:40] or _api().person_of(request)
+    who = (f"{name} ({user})" if name and name != user else user)[:80]
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    action = {"kind": "owner_floor", "cents": cents, "actor": who, "at": at}
+    if runtime.serverless():
+        from .cloud import SERVING_COPY
+        try:
+            SERVING_COPY.record(action)
+        except RuntimeError as exc:
+            from . import runlog
+            runlog.caught(exc, "api:owner_floor", level="warning")
+            raise HTTPException(503, "This site's storage is not set up yet: open /setup.") from None
+        return {"ok": True, "cents": cents, "by": who, "at": at, "applies": "next run"}
+    with _conn() as c:
+        c.execute("BEGIN IMMEDIATE")        # two saves a moment apart: both kept, the newer one decides
+        try:
+            stakes.record_floor(c, action)
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+    return {"ok": True, "cents": cents, "by": who, "at": at, "applies": "next run"}
 
 
 def _known_pattern(c: sqlite3.Connection, pattern: str) -> bool:

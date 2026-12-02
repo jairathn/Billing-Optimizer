@@ -85,13 +85,22 @@ def record_floor(conn: sqlite3.Connection, a: dict) -> bool:
 
 
 def floor_view(conn: sqlite3.Connection, run_at: Any = None) -> dict:
-    """The floor for the Write-off policy page: its record, its words, and whether the newest analysis has applied it."""
+    """The floor for the Write-off policy page: its record, its words, whether the newest analysis has applied it, and
+    the items it holds now (accepted by it, counted with their charges: every dollar stays on the record, rule 1)."""
     rec = floor_record(conn)
     pending = bool(rec["history"]) and (not run_at or str(rec["at"]) > str(run_at))
-    return dict(rec, pending=pending, title="Nothing at stake",
+    n, cents = 0, 0
+    try:
+        if _table(conn, "findings"):
+            n, cents = conn.execute("SELECT COUNT(*), COALESCE(SUM(charge_cents), 0) FROM findings WHERE COALESCE(stale, 0) = 0 "
+                                    "AND state_rule = ?", (FLOOR_RULE,)).fetchone()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "stakes:floor_view", level="warning")       # the page shows the floor without its count
+    return dict(rec, pending=pending, title="Nothing at stake", items=int(n or 0), charged_cents=int(cents or 0),
                 words=(f"A line charged under {_usd(rec['cents'])} that no payer's rate gives an amount (a no-cost supply "
                        "line charged a cent a unit, a $0 post-op visit) is not listed for work: it is accepted as nothing at "
-                       "stake, with that reason on the item, and counted on the Results page."))
+                       "stake, with that reason on the item and in its decision log, and counted with every accepted item."))
 
 
 def _floor(fx: dict) -> int:
