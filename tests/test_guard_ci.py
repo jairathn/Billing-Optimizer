@@ -782,3 +782,24 @@ def test_c03_control_two_payers_paying_one_share_keeps_todays_sizing(world, tmp_
     run(store, today="2026-05-01")
     r, ev = credit_item(store, cid)
     assert ev["credit_cents"] == 2000 and "by_835" not in ev and r["state_rule"] == "credit_refund", (sorted(ev), r["state_rule"])
+
+
+def test_c03_control_a_second_payers_own_reading_of_the_share_keeps_todays_sizing(world, tmp_path):
+    """0bfcd587: the first payer left $20.00 on the patient; the second payer paid $10.00 of it but its own answer still
+    puts $20.00 on the patient, which the patient paid. Whether the second payer or the patient paid $10.00 too much is
+    the two answers' disagreement, not the 835s' arithmetic: the credit keeps today's sizing and words."""
+    store, lg = world
+    n, svc = 48, D(2026, 2, 16)
+    cid, link, day = F.claim_id(n), F.link_no(n), svc.isoformat()
+    remit(store, trace=f"88300{n}01", paid_on=(svc + dt.timedelta(days=12)).isoformat(), claims=[{"pcn": cid, "icn": f"PC{n}01", "lines": [
+        ln("99213", 100, 60, [("CO", "45", 20), ("PR", "2", 20)], svc=day)]}])
+    remit(store, trace=f"88300{n}02", paid_on=(svc + dt.timedelta(days=20)).isoformat(), payer="TESTCARE HEALTH", claims=[
+        {"pcn": cid, "icn": f"SC{n}01", "status": "2", "lines": [ln("99213", 100, 10, [("CO", "45", 70), ("PR", "2", 20)], svc=day)]}])
+    rows = [charge(link, "99213", 100, svc=svc, contractual=20, pat_paid=20),
+            pay(link, f"88300{n}01", 60, "99213", svc=svc, posted=svc + dt.timedelta(days=14)),
+            pay(link, f"88300{n}02", 10, "99213", svc=svc, posted=svc + dt.timedelta(days=22), payer=P["commercial"]),
+            charge(F.link_no(99), cpt="99212", patient=3, svc=svc, posted=svc + dt.timedelta(days=60), status="Payment Pending")]
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=svc + dt.timedelta(days=50))])
+    run(store, today="2026-05-01")
+    r, ev = credit_item(store, cid)
+    assert ev["credit_cents"] == 1000 and "by_835" not in ev and r["state_rule"] == "credit_refund", (sorted(ev), r["state_rule"])

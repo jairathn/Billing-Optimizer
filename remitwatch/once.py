@@ -732,7 +732,8 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     paying up to its own allowed is not decided here), a reversal on the services (which payment stands is the correction
     netting's question), a payer's payments of other amounts or a newest answer of $0 beside a payment (an increment, a
     repricing, a reprocessing: not the same payment twice), or money received above what the first payer's newest answer
-    allowed that none of this assigns (two payers paying one share)."""
+    allowed that none of this assigns (two payers paying one share), or a second payer that paid reading the patient's share
+    otherwise than the first payer's share less its payment."""
     keys = {(b, str(s_ or "")[:10], str(c)) for b, s_, c in keys or () if b and s_ and c}
     if credit <= TOLERANCE_CENTS or not keys or shared:
         return None
@@ -762,6 +763,7 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     second: dict[tuple, int] = defaultdict(int)
     newest_first: dict[tuple, tuple] = {}
     received = int(patient_paid or 0)                  # every payer's money still standing and the patient's
+    second_pr: dict[tuple, int] = {}
     for (comp, k), by_claim in procs.items():
         lines = [l for v in by_claim.values() for l in v]
         paying = [l for l in lines if l.get("claim_status_code") in PAYING and (l.get("paid_cents") or 0) > 0]
@@ -789,12 +791,18 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
                 newest_first[k] = (when, pr, final)
         elif any(l.get("claim_status_code") in SECOND_PAYING for l in last):
             second[k] += final
+            if final > 0:
+                # what a second payer that paid says is left on the patient
+                second_pr[k] = second_pr.get(k, 0) + sum(int(a or 0) for l in last for g, rc, a in adj.get(l.get("line_key"), ())
+                                                         if g == "PR" and rc in SNB_SHARE)
     if any(k not in newest_first for k in keys):
         return None                                    # a line no first payer's 835 answered: its share is not known
     for k in keys:
         share[k] = newest_first[k][1]
         if second[k] > share[k] + TOLERANCE_CENTS:
             return None                                # a second payer paid above the share left (the owner's question)
+        if k in second_pr and abs(share[k] - second[k] - second_pr[k]) > TOLERANCE_CENTS:
+            return None                                # the second payer's own answer reads the patient's share otherwise
     try:
         ema = det.conn.execute("""SELECT payer_group, payer, SUM(COALESCE(ins_paid, 0)) FROM ema_line_payments WHERE link = ?
                                   GROUP BY payer_group, payer""", (link,)).fetchall()
