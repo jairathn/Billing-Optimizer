@@ -128,9 +128,10 @@ def rich_store(folder) -> str:
     add_file(folder, db, [clm(pcn(30000 + i), "1", sv("88305", "150.00", "90.00", "90.00", "CAS*CO*45*60.00~", dos=d), dos=d, charge="150.00", paid="90.00")
                           for i in range(6)]
              + [clm(pcn(30100 + i), "1", sv("88305", "75.00", "75.00", "75.00", dos=d), dos=d, charge="75.00", paid="75.00", who=person(i)) for i in range(8)], p)
-    # Aetna: usual $700 for 17311, then $400 on every visit since (a rate change)
+    # Aetna: usual $700 for 17311, then $400 on every visit since (a rate change), each visit its own invented patient: one
+    # patient's several Mohs stages on one day are a multiple-procedure day the same-day ranking reads (guard DE), not a rate
     a = lambda n, allowed, dos: clm(pcn(n), "1", sv("17311", "1200.00", allowed, allowed, f"CAS*CO*45*{1200 - float(allowed):.2f}~", dos=dos),  # noqa: E731
-                                    dos=dos, charge="1200.00", paid=allowed, who=person(n))
+                                    dos=dos, charge="1200.00", paid=allowed, who=f"AETNAPT{n:05d}*SAMPLE****MI*A{n:08d}")
     add_file(folder, db, [a(40000 + i, "700.00", "20260105") for i in range(25)], "20260115", payer="AETNA", payer_id="AETNA")
     add_file(folder, db, [a(40100 + i, "400.00", "20260810") for i in range(6)], "20260820", payer="AETNA", payer_id="AETNA")
     return db

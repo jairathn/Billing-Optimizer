@@ -24,8 +24,11 @@ TODAY = "2026-11-13"
 
 
 def visit(n, allowed, dos):
+    # each visit its own (invented) patient: the routine rate is one payer's amount across many patients; one patient's
+    # several Mohs stages on one day are a multiple-procedure day the same-day ranking reads (guard DE), not this
     co = f"{1200 - float(allowed):.2f}"
-    return clm(pcn(n), "1", sv("17311", "1200.00", allowed, allowed, f"CAS*CO*45*{co}~", dos=dos), dos=dos, charge="1200.00", paid=allowed)
+    return clm(pcn(n), "1", sv("17311", "1200.00", allowed, allowed, f"CAS*CO*45*{co}~", dos=dos), dos=dos, charge="1200.00", paid=allowed,
+               who=f"SAMPLE{n:03d}*PAT****MI*M{n:08d}")
 
 
 def test_a_routine_rate_finding_counts_its_claims_by_their_own_deadlines(tmp_path, monkeypatch):
