@@ -4294,6 +4294,10 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     if item.get("state_rule") in OWED_BACK_RULES:
         return 0, 0.0, "Money owed back, not money to recover"
     if dollars <= 0:
+        if cat in ("denial", "bundling") and item.get("shortfall_cents") is None and item.get("expected_cents") is None:
+            # no size at all: no rate of the payer's own prices it (a payer with no remittance on file and none of its
+            # answers in EMA's postings). Ranked last, and said, never as an item with nothing at stake (rule 4, K14)
+            return 0, None, "No yardstick: its size is not known (no rate of the payer's own prices it), so it is ranked last"
         return 0, None, "Nothing at stake on this item"
     if cat not in ("denial", "bundling") or sig in CLAIM_SIGNALS:
         return dollars, None, NO_HISTORY_WORDS

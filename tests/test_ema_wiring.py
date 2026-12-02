@@ -1091,11 +1091,15 @@ def _two_lines_of_one_code(store, ledger, tmp_path, paid, rate_history=False):
 def test_a_code_billed_twice_closes_both_items_when_emas_payment_on_the_code_covers_them(store, ledger, tmp_path):
     """PM case C02: EMA's figures are by claim, code and date, so a code on the claim twice was never closed by EMA's
     payment (80 work-now items on real data were paid). Read together: the same payer's payment on the code after the
-    denials covers what both items must reach, so both close, each with its part of the payment as recovered."""
+    denials covers what both items must reach, so both close, each with its part of the payment as recovered. The two
+    lesions are the day's first and second procedures, so the items ask $300.00 and the second's share, $150.00 (K14 of the
+    review of 2026-12-01: a denied procedure ranked with its day); each recovery is at most what its item asked for
+    (review money-4), so $450.00 of the $600.00 counts as recovered."""
     det = _two_lines_of_one_code(store, ledger, tmp_path, 600, rate_history=True)
     got = items(store, "patient_control_number=? AND signal='DENIED_NONCOVERED'", F.claim_id(26))
     assert len(got) == 2 and all(g["status"] == "resolved" for g in got), [(g["status"], g["hint"]) for g in got]
-    assert sum(g["recovered_cents"] or 0 for g in got) == 60000 and det.ema_counts["c6_closed"] == 2
+    assert sorted(g["shortfall_cents"] for g in got) == [15000, 30000]
+    assert sum(g["recovered_cents"] or 0 for g in got) == 45000 and det.ema_counts["c6_closed"] == 2
 
 
 def test_a_code_billed_twice_partly_paid_on_the_code_is_a_hint_on_each(store, ledger, tmp_path):
