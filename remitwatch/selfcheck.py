@@ -127,7 +127,7 @@ TRACK_ALERT_SHARE = 0.05            # a closure rule whose reopen rate passes 5%
 RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many cases, else the next level is used
 # the item states whose only work is a posting in EMA (states.py: a takeback EMA never posted, nothing owed back): worth 0
 # to recover, whatever the denial's dollars
-POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback"})
+POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback", "credit_posting_gap"})   # (remitwatch.once C03)
 # the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, worth 0 to recover
 OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund"})
 RATE_MATURE_DAYS = 90               # a denial younger than this (from the newest answer its source shows) has not had time to be paid

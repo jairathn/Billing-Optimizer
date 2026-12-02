@@ -12274,23 +12274,33 @@ class Detector:
             # the insurer's part is a lower bound: the payer is named only for it, and Medicare's 60 days only for it.
             ins_over = min(credit, max(0, ins - max(0, chg - contr - nonc - share)))
             pat_over = credit - ins_over
+            # C03 (remitwatch.once): where every insurer dollar EMA holds on the claim is on an 835, the credit is sized from
+            # the payers' 835s and the patient's share they set; what is left of EMA's credit is a posting nobody is owed
+            from . import once
+            by835 = once.credit_by_835(self, lk, line_keys.get(lk, []), credit, pat, shared)
+            if by835:
+                ins_over, pat_over = by835["payer_over_cents"], by835["patient_over_cents"]
             insurance = ins_over > 100
-            payer_name = (pays[0][0] or pays[0][1]) if pays else (grp or "insurance")
+            payer_name = (by835 or {}).get("payer") or ((pays[0][0] or pays[0][1]) if pays else (grp or "insurance"))
             if insurance and pat_over <= 100:
                 who = payer_name
             elif insurance:
                 who = f"{payer_name} ({_usd(ins_over)}) and the patient ({_usd(pat_over)})"
+            elif by835 and pat_over <= 100:
+                who = "nobody"                      # EMA's own postings made the credit
             elif shared or not pat:
                 who = "check who overpaid"          # the patient's money is shared by several claims, or nothing shows who
             else:
                 who = "the patient"
             age = _days_between(last, as_of) if last and as_of else None
-            medicare = kind == "medicare" and insurance
+            medicare = insurance and ((by835 or {}).get("payer_kind") == "medicare" if by835 else kind == "medicare")
             title = ((f"Credit of {_usd(credit)}: check who overpaid this claim" if who == "check who overpaid" else
-                      f"Credit of {_usd(credit)}: {who} paid more than this claim was owed")
+                      f"Credit of {_usd(credit)}: EMA's postings differ from the payers' 835s; nothing is owed back"
+                      if who == "nobody" else f"Credit of {_usd(credit)}: {who} paid more than this claim was owed")
                      + (f" ({age} days since the last posting)" if age is not None else ""))
-            claim = {"patient_control_number": cid or bill, "payer_name": payer_name if insurance else who,
-                     "payer_group": grp if insurance else "Patient", "payer_kind": kind if insurance else "other", "service_date": svc,
+            ema_side = insurance or who == "nobody"
+            claim = {"patient_control_number": cid or bill, "payer_name": (payer_name if insurance else grp or "insurance") if ema_side else who,
+                     "payer_group": grp if ema_side else "Patient", "payer_kind": kind if ema_side else "other", "service_date": svc,
                      "year": (svc or "")[:4] or None, "procedure_code": max(lines, key=lambda x: -x[2])[0] if lines else None,
                      "charge_cents": chg or None}
             ev = {"credit_cents": credit, "lines": lines, "overpaid_by": who, "insurance_paid_cents": ins, "patient_paid_cents": pat,
@@ -12300,8 +12310,13 @@ class Detector:
                   "days_since_last_posting": age,
                   "next_step": ("A refund or a recoupment is the owner's decision (with the compliance lead): check the payments, "
                                 "then refund the payer, or let it take the money back from a later payment.")}
+            size = credit
+            if by835:
+                # the money owed back as the 835s size it; a credit nobody is owed keeps EMA's amount, the posting to fix
+                ev["by_835"] = by835
+                size = (ins_over + pat_over) if ins_over + pat_over > 100 else credit
             self._emit("CREDIT_BALANCE", "refund", "high" if (medicare and (age or 0) > 60) or credit >= 50000 else "medium", "review",
-                       title, None, credit, credit, None, None, ev, key_parts=(lk,), claim=claim)
+                       title, None, size, size, None, None, ev, key_parts=(lk,), claim=claim)
             f = self.findings.get(_fid("CREDIT_BALANCE", lk))
             if f is None:
                 continue
@@ -12713,9 +12728,10 @@ class Detector:
                                     f"denial carries the service and the takeback", signal=g.get("signal") or "", gone_item=g)
                 continue
             # K10 (remitwatch.once): every processing of the service day netted; a takeback the day's newest full payment
-            # still covers returned a duplicate, its item decided done with that proof (states: takeback_netted)
+            # still covers returned a duplicate, its item decided done with that proof (states: takeback_netted). C12: the
+            # same across the patient's other bills of the service (billed whole, then again in its parts)
             from . import once
-            self._emit_taken_back(p, day, cents, entry, netted=once.line_netted(self, p))
+            self._emit_taken_back(p, day, cents, entry, netted=once.line_netted(self, p) or once.person_net(self, p))
         self.wo_partial_keys = {key for key, (name, _by) in (getattr(self, "plb_wo_by", None) or {}).items() if name in partial}
         return self._wo_listing_sizes(partial)
 

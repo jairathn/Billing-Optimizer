@@ -182,7 +182,7 @@ SKIN_NOT_RECOVERY = (frozenset({"CREDIT_BALANCE", "TAKEBACK", "FEE_SKIM", "REMIT
 # the states whose next step is a refund to a payer or a patient, or a posting in EMA: what the practice may owe back is
 # never the policy's (patient_paid_co: the patient paid a denial the payer put on the practice, so it is appealed or the
 # patient is refunded; not pursuing the appeal leaves the refund owed)
-SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment", "patient_paid_co",
+SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "credit_posting_gap", "possible_overpayment", "post_payment", "patient_paid_co",
                             "overpaid_wait", "overpaid_refund"})
 # C04 of the review of 2026-12-01: money a payment's claims show paid too much (paid twice, or backed out of EMA by a person)
 # waits this long from the day it was known for the payer to take it back, then is listed as a refund to decide. The owner's
@@ -3404,7 +3404,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "wait"
     if state == "cant_check":
         return "call"
-    if rule == "credit_unposted_takeback":
+    if rule in ("credit_unposted_takeback", "credit_posting_gap"):
         return "post"
     if rule in ("credit_refund", "possible_overpayment", "overpaid_refund") or sig == "CREDIT_BALANCE" or cat == "refund":
         return "refund"
@@ -3950,9 +3950,14 @@ def _decide(fx: dict, today: str) -> dict:
             res["takeback"], res["credit_cents"] = tb, 0
             return put("work_now", "credit_unposted_takeback", f"EMA shows a credit of {usd(whole)} on this claim only because it never "
                        f"posted {_takeback_words(tb)}: post the takeback; nothing is owed back")
+        due = f" Medicare expects it back by {day(deadline)}." if deadline and f.get("payer_kind") == "medicare" else ""
+        # C03 (remitwatch.once): a credit the payers' 835s sized: nothing owed back is a posting to fix; else each part named
+        from . import once as O
+        got = O.credit_decided(e, whole, res, put, due)
+        if got:
+            return got
         res["credit_cents"] = left
         payer = e.get("overpaid_by")
-        due = f" Medicare expects it back by {day(deadline)}." if deadline and f.get("payer_kind") == "medicare" else ""
         part = f" {_takeback_words(tb)} of it is a takeback EMA never posted; the rest was overpaid." if tb["cents"] else ""
         return put("work_now", "credit_refund", f"EMA shows a credit of {usd(whole)} on this claim: "
                    + (f"{payer} paid more than it was owed" if payer else "a payer or the patient paid more than the claim was owed")

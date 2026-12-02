@@ -6,7 +6,12 @@ Each dollar listed once (unit CI of the already-worked guard; the review of 1,20
        work: a day that still nets the payer's newest full payment had a duplicate taken back (done, the netting as proof).
        Where the 835s on file net short, EMA's postings (the takebacks posted, the newest payment held, nothing open) are
        the proof, and the difference is named on the item.
-  C12  A second payer's share taken back after the first payer's final answer left nothing on the patient: correct.
+  C12  A second payer's share taken back after the first payer's final answer left nothing on the patient: correct. A
+       service paid whole on one bill and again in its parts on two others, the parts taken back: netted across the bills.
+  C10, F, Q  One piece of work, one item: a claim nobody answered under the denial carrying its money (even a decided
+       one), an item under the credit balance of its line, two answers to one unit of an EMA line under the newest.
+  C03  A credit balance sized from the payers' 835s: a credit only EMA's postings made is a posting to fix (nobody is
+       owed); a payer that paid twice owes back one payment; insurer money in EMA with no 835 keeps today's sizing.
 
 Controls: a takeback that leaves the day short of the newest payment stays listed (835s and EMA agree), and EMA holding
 less than the newest payment keeps it listed. Every patient, claim, payer and amount is invented (tests/ema_fixtures.py and
@@ -578,3 +583,177 @@ def test_q_controls_two_units_each_denied_once_and_a_line_ema_wrote_off_keep_bot
     run(store, today="2026-03-01")
     mine = [r for r in items(store, where=f"patient_control_number = '{cid}'") if r["procedure_code"] == "77437"]
     assert len(mine) == 2 and all(r["state_rule"] != "listed_under" for r in mine), brief(mine)
+
+
+# ------------------------------------------------------------------- C03: a credit sized from the payers' 835s
+def credit_claim(store, lg, tmp_path, *, n, svc, twice=False, ema_only=0.0, copy_denied=False, second_paid=60, reversed_first=False,
+                 patient_paid=0):
+    """A $100.00 visit. The first payer allowed $80.00 (CO-45 $20.00, PR-2 $20.00 on the patient) and paid $60.00; the
+    second payer paid nothing (CO-B7). EMA posted the payment, the contractual, the second payer's CO-B7 as a $20.00
+    adjustment and a $20.00 patient adjustment: a $20.00 credit nobody paid (3703, 3813). twice: the first payer paid the
+    claim again under a second claim number with no reversal, and EMA posted both payments. ema_only: dollars of insurer
+    money EMA posted that no 835 on file carries (a hand-keyed payment). copy_denied: the claim sent again later, which the
+    first payer denied as a copy of the one it paid (CO-18): its payment stands. With twice: second_paid is the second
+    claim number's payment (another amount: an increment, not the same payment twice), and reversed_first reverses the first
+    payment (status 22) before it. patient_paid: dollars the patient paid in EMA (with twice)."""
+    cid, link = F.claim_id(n), F.link_no(n)
+    day = svc.isoformat()
+    line = lambda: [ln("99213", 100, 60, [("CO", "45", 20), ("PR", "2", 20)], svc=day)]
+    remit(store, trace=f"88300{n}01", paid_on=(svc + dt.timedelta(days=12)).isoformat(), claims=[{"pcn": cid, "icn": f"PC{n}01", "lines": line()}])
+    remit(store, trace=f"88300{n}02", paid_on=(svc + dt.timedelta(days=30)).isoformat(), payer="TESTCARE HEALTH",
+          claims=[{"pcn": cid, "icn": f"SC{n}01", "status": "2", "lines": [ln("99213", 100, 0, [("CO", "B7", 100)], svc=day)]}])
+    rows = [charge(link, "99213", 100, svc=svc, contractual=20, noncontractual=20, pat_adj=20),
+            pay(link, f"88300{n}01", 60, "99213", svc=svc, posted=svc + dt.timedelta(days=14))]
+    if twice:
+        again = [{"pcn": cid, "icn": f"PC{n}02", "lines": [ln("99213", 100, second_paid, [("CO", "45", 20), ("PR", "2", 20)], svc=day)]}]
+        if reversed_first:
+            again.insert(0, {"pcn": cid, "icn": f"PC{n}01", "status": "22", "lines": [ln("99213", -100, 0, [("CO", "45", -20), ("PR", "2", -20)], svc=day)]})
+        remit(store, trace=f"88300{n}03", paid_on=(svc + dt.timedelta(days=40)).isoformat(), claims=again)
+        rows = [charge(link, "99213", 100, svc=svc, contractual=20, pat_paid=patient_paid),
+                pay(link, f"88300{n}01", 60, "99213", svc=svc, posted=svc + dt.timedelta(days=14)),
+                pay(link, f"88300{n}03", second_paid, "99213", svc=svc, posted=svc + dt.timedelta(days=42))]
+    if ema_only:
+        rows.append(pay(link, f"88300{n}09", ema_only, "99213", svc=svc, posted=svc + dt.timedelta(days=20)))
+    if copy_denied:
+        remit(store, trace=f"88300{n}04", paid_on=(svc + dt.timedelta(days=45)).isoformat(), claims=[{"pcn": cid, "icn": f"PC{n}04", "lines": [
+            ln("99213", 100, 0, [("CO", "18", 100)], svc=day)]}])
+    rows.append(charge(F.link_no(99), cpt="99212", patient=3, svc=svc, posted=svc + dt.timedelta(days=60), status="Payment Pending"))
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=svc + dt.timedelta(days=50))])
+    return cid
+
+
+def credit_item(store, cid):
+    got = [r for r in items(store, "CREDIT_BALANCE") if r["patient_control_number"] in (cid, cid.rsplit("C", 1)[0])]
+    assert len(got) == 1, brief(items(store, "CREDIT_BALANCE"))
+    return got[0], json.loads(got[0]["evidence"])
+
+
+def test_c03_a_credit_only_emas_postings_made_is_a_posting_to_fix_and_nobody_is_owed(world, tmp_path):
+    """3703 and 3813 (the cluster's failing test): the payers' 835s show the first payer paid exactly what it owed and the
+    patient paid nothing; EMA's own postings made the $20.00 credit. No payer is named, nothing is owed back, the step
+    says to fix EMA's posting, and it ranks at $0. Both store kinds, across a year end."""
+    store, lg = world
+    cid = credit_claim(store, lg, tmp_path, n=41, svc=D(2025, 12, 22))
+    run(store, today="2026-03-02")
+    r, ev = credit_item(store, cid)
+    assert ev["insurance_over_cents"] == 0 and ev["patient_over_cents"] == 0, ev
+    assert ev["by_835"]["posting_gap_cents"] == 2000 and ev["by_835"]["payer_over"] == {}, ev["by_835"]
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_posting_gap"), (r["state_rule"], r["state_basis"])
+    assert "fix the posting" in r["state_basis"].lower() and "nobody is owed" in r["state_basis"], r["state_basis"]
+    assert "paid more than" not in r["title"] and "—" not in r["state_basis"], (r["title"], r["state_basis"])
+    assert (r["expected_value_cents"] or 0) == 0
+    from remitwatch import story
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today="2026-03-02")["next_step"]
+    assert "posting" in nxt["action"].lower() and "refund" not in nxt["action"].lower().replace("do not refund", ""), nxt["action"]
+    assert nxt["expected_cents"] == 0, nxt
+
+
+def test_c03_a_payer_that_paid_the_claim_twice_owes_back_one_payment(world, tmp_path):
+    """The first payer paid the claim twice under two claim numbers and never reversed either: it owes back one payment
+    ($60.00), whatever EMA's credit shows ($40.00, the patient's $20.00 share still open in EMA)."""
+    store, lg = world
+    cid = credit_claim(store, lg, tmp_path, n=42, svc=D(2026, 1, 5), twice=True)
+    run(store, today="2026-04-01")
+    r, ev = credit_item(store, cid)
+    assert ev["credit_cents"] == 4000 and ev["by_835"]["payer_over_cents"] == 6000, ev
+    assert ev["insurance_over_cents"] == 6000 and r["shortfall_cents"] == 6000, (ev["insurance_over_cents"], r["shortfall_cents"])
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), r["state_basis"]
+    assert "$60.00" in r["state_basis"] and "decide refund or recoupment" in r["state_basis"], r["state_basis"]
+
+
+def test_c03_control_insurer_money_in_ema_with_no_835_keeps_todays_words(world, tmp_path):
+    """Control: EMA holds $15.00 of insurer money no 835 on file carries (a hand-keyed payment, CHAMPVA or Tricare never on
+    an 835): the 835s cannot size the credit, so it keeps today's sizing and words."""
+    store, lg = world
+    cid = credit_claim(store, lg, tmp_path, n=43, svc=D(2026, 1, 12), ema_only=15)
+    run(store, today="2026-04-01")
+    r, ev = credit_item(store, cid)
+    assert "by_835" not in ev and r["state_rule"] == "credit_refund", (sorted(ev), r["state_rule"])
+
+
+def test_c03_a_copy_the_payer_denied_as_a_duplicate_is_not_its_answer(world, tmp_path):
+    """The claim was sent again and the first payer denied the copy (CO-18, a duplicate of the claim it paid): its $60.00
+    payment stands, so it owes nothing back; the credit is still EMA's own posting."""
+    store, lg = world
+    cid = credit_claim(store, lg, tmp_path, n=44, svc=D(2026, 1, 19), copy_denied=True)
+    run(store, today="2026-04-15")
+    r, ev = credit_item(store, cid)
+    assert ev["by_835"]["payer_over_cents"] == 0 and r["state_rule"] == "credit_posting_gap", (ev.get("by_835"), r["state_rule"])
+
+
+# ------------------------------------------- C12: a service voided and billed again in parts on other bills, netted
+def billed_in_parts(store, *, n, svc, recoup_global=False, other_patient=False):
+    """9f9967a7 and 3e168b9c: the payer paid 88305 whole ($42.88) on one bill; the practice billed it again in its two
+    parts on two other bills, professional (-26, $23.61) and technical (-TC, $19.27), which the payer paid too; then a
+    recoupment took both parts back. recoup_global: it took the whole service's payment back as well. other_patient: the
+    whole service was another patient's."""
+    whole, pro, tech = F.claim_id(n), F.claim_id(n + 1), F.claim_id(n + 2)
+    day = svc.isoformat()
+    who = {"last": "OTHERPATIENT"} if other_patient else {}
+    remit(store, trace=f"88400{n}01", paid_on=(svc + dt.timedelta(days=18)).isoformat(), claims=[
+        dict({"pcn": whole, "icn": f"PW{n}", "lines": [ln("88305", 190.00, 42.88, [("CO", "45", 147.12)], svc=day)]}, **who)])
+    remit(store, trace=f"88400{n}02", paid_on=(svc + dt.timedelta(days=53)).isoformat(), claims=[
+        {"pcn": pro, "icn": f"PP{n}", "lines": [ln("88305", 59.75, 23.61, [("CO", "45", 36.14)], svc=day)]},
+        {"pcn": tech, "icn": f"PT{n}", "lines": [ln("88305", 54.58, 19.27, [("CO", "45", 35.31)], svc=day)]}])
+    for pcn, mod in ((pro, "26"), (tech, "TC")):
+        store.conn.execute("UPDATE lines SET modifiers = ? WHERE patient_control_number = ?", (json.dumps([mod]), pcn))
+    store.conn.commit()
+    plb = [("WO", f"PP{n} {pro}", 23.61), ("WO", f"PT{n} {tech}", 19.27)] + ([("WO", f"PW{n} {whole}", 42.88)] if recoup_global else [])
+    remit(store, trace=f"88400{n}03", paid_on=(svc + dt.timedelta(days=95)).isoformat(), plb=plb,
+          claims=[{"pcn": F.claim_id(9), "last": "SOMEONEELSE", "lines": [ln("99212", 90, 50, [("CO", "45", 40)], svc=day)]}])
+    return pro, tech
+
+
+def test_c12_parts_of_a_service_paid_whole_on_another_bill_taken_back_are_no_work(world):
+    """The whole service's $42.88 still stands, so the service is paid once: taking both parts back returned duplicates.
+    Neither part's takeback is work (done, netted across the bills, the netting as proof). Both store kinds."""
+    store, _lg = world
+    pro, tech = billed_in_parts(store, n=61, svc=D(2026, 2, 2))
+    run(store, today="2026-06-01")
+    tb = [r for r in items(store, "TAKEBACK") if r["patient_control_number"] in (pro, tech)]
+    assert len(tb) == 2 and all((r["work_state"], r["state_rule"]) == ("done", "takeback_netted") for r in tb), brief(tb)
+    n = json.loads(tb[0]["evidence"])["netted"]
+    assert (n["kind"], n["net_cents"], n["full_cents"], n["bills"]) == ("835", 4288, 4288, 3), n
+    assert "$42.88" in tb[0]["state_basis"], tb[0]["state_basis"]
+
+
+def test_c12_controls_everything_recouped_or_another_patients_service_keep_the_takebacks(world):
+    """Controls: the whole service's payment was taken back too (nothing of the service stands): both takebacks stay work.
+    And a whole service paid to another patient nets nothing for this one."""
+    store, _lg = world
+    pro, tech = billed_in_parts(store, n=71, svc=D(2026, 2, 9), recoup_global=True)
+    pro2, tech2 = billed_in_parts(store, n=81, svc=D(2026, 2, 16), other_patient=True)
+    run(store, today="2026-06-15")
+    for ids in ((pro, tech), (pro2, tech2)):
+        tb = [r for r in items(store, "TAKEBACK") if r["patient_control_number"] in ids]
+        assert len(tb) == 2 and all(r["state_rule"] != "takeback_netted" for r in tb), brief(tb)
+
+
+def test_c03_controls_a_reversal_or_a_second_payment_of_another_amount_keep_todays_sizing(world, tmp_path):
+    """Controls: the first payment reversed (its reversal's lines carry no amounts, as some payers send them) and the claim
+    paid again; and a second payment of another amount ($10.00, an increment, not the same payment twice). The 835s cannot
+    tell an overpayment from a correction there without more: the credit keeps today's sizing and words."""
+    store, lg = world
+    rev = credit_claim(store, lg, tmp_path, n=45, svc=D(2026, 1, 26), twice=True, reversed_first=True)
+    (tmp_path / "b").mkdir()
+    inc = credit_claim(store, lg, tmp_path / "b", n=46, svc=D(2026, 2, 2), twice=True, second_paid=10, patient_paid=40)
+    run(store, today="2026-05-01")
+    for cid in (rev, inc):
+        r, ev = credit_item(store, cid)
+        assert "by_835" not in ev and r["state_rule"] in ("credit_refund", "credit_unposted_takeback"), (sorted(ev), r["state_rule"])
+
+
+def test_c12_control_the_same_part_on_two_bills_is_two_units_never_netted(world):
+    """Control: 88305 billed whole on two bills the same day (two specimens), both paid, one taken back. The service is
+    not billed again in its parts: the payment that stands is the other unit's, so the takeback stays work."""
+    store, _lg = world
+    one, two = F.claim_id(91), F.claim_id(92)
+    remit(store, trace="884009101", paid_on="2026-03-20", claims=[
+        {"pcn": one, "icn": "PU91", "lines": [ln("88305", 190.00, 42.88, [("CO", "45", 147.12)], svc="2026-03-02")]},
+        {"pcn": two, "icn": "PU92", "lines": [ln("88305", 190.00, 42.88, [("CO", "45", 147.12)], svc="2026-03-02")]}])
+    remit(store, trace="884009103", paid_on="2026-05-20", plb=[("WO", f"PU91 {one}", 42.88)],
+          claims=[{"pcn": F.claim_id(9), "last": "SOMEONEELSE", "lines": [ln("99212", 90, 50, [("CO", "45", 40)], svc="2026-05-01")]}])
+    run(store, today="2026-07-01")
+    tb = [r for r in items(store, "TAKEBACK") if r["patient_control_number"] == one]
+    assert len(tb) == 1 and tb[0]["state_rule"] != "takeback_netted", brief(items(store, "TAKEBACK"))

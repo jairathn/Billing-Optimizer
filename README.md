@@ -148,7 +148,9 @@ remitwatch/
                   and the owner's switches for staff write-offs and a patient's full payment
   once.py         each dollar listed once: a takeback that is part of a correction (every processing of the day netted), a second
                   payer's share taken back correctly, the -59 twin, a visit paid on another claim, a wound's complication inside a
-                  global period, and one item for one piece of work (the other waits under it, named, worth $0)
+                  global period, one item for one piece of work (the other waits under it, named, worth $0), the items of one EMA
+                  line never claiming more than it can still be owed, and a credit balance sized from the payers' 835s (a credit
+                  only EMA's postings made is a posting to fix: nobody is owed)
   story.py        each item's story (every event on its line, from the 835s and EMA, with a balance that reconciles to the cent or shows the gap), its verdict and its exact next step; never from EMA's claim status alone
   rarely_paid.py  codes a payer almost never pays: why this payer does not pay this code (the run's evidence from the store, and the payer's published rule researched by hand in data/payer_code_rules.json, public facts only) and what the note or the claim must show
   routes.py       how each item's request reaches its payer, easiest accepted way first (payer_routes.json: the researched table of each payer's portal, fax, mail and phone routes per request type, with sources, checked 2026-11-28): the drawer's route card, its fields filled from the store and the PRACTICE_ settings, never invented

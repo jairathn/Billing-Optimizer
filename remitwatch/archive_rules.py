@@ -2629,7 +2629,8 @@ def hide_key(rule: Mapping) -> str:
 # next step is a refund or a posting (states.SKIN_OWE_RULES, kept here as a copy: states imports this module).
 ANY_PAYER = "*"
 OWED_BACK_SIGNALS = frozenset({"CREDIT_BALANCE", "REMIT_NOT_POSTED"})
-OWED_BACK_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "possible_overpayment", "post_payment", "patient_paid_co"})
+OWED_BACK_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "credit_posting_gap", "possible_overpayment", "post_payment",
+                             "patient_paid_co"})
 # an item about one code that names it nowhere else (a payer's G2211 denials, counted per year)
 SIGNAL_CODES = {"G2211_DENIED": "G2211"}
 _CODE_SHAPE = re.compile(r"[A-Z0-9]{3,7}")
