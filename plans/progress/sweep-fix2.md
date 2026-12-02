@@ -79,8 +79,31 @@ processing by the same payer leaving a share. A person's status on such an item 
 
 ## Tests run
 
-(filled in below as they finish)
+- tests/test_sweep_fix2.py: 55 tests (the file store and the compact image for each), every new one failing on the release
+  for the reason found first.
+- The 80 existing test files that name the changed functions or signals (grep of tests/ for staff_writeoff, batch_days,
+  SECONDARY_NOT_BILLED, unposted_remits, REMIT_NOT_POSTED, filed_late, the auth facts, windows, last_window, corrected_rule,
+  deadline_basis, written_off_later, DENIED_AUTH, DENIED_TIMELY_FILING, EMA_DENIED ...), newest Python (3.13, SQLite 3.53)
+  on 58a4b01: 4552 passed, 1 skipped. On the final code in venv-newest, venv312 (SQLite 3.45) and venv311 (SQLite 3.40):
+  see below.
 
 ## Measured on the private copy (world3, two cycles and the owner's 77600 rule, gold check)
 
-(filled in below)
+Final code (c537bfe; the later commits change words only): Work now 2,705 items, $288,847.98 (sort value $139,377.00).
+Gold: RIGHT left 68, the same 68 ids as the release's own measure (m_r2c); RIGHT kept 266; WRONG still listed 87, WRONG
+gone 636; AMOUNT_OFF left 13. Joined: the same 43 as the release's measure. The release's measure (m_r2c, 2,757 items) was
+taken just before the no-dollar-floor commit: 4 of the 723 wrong items ($1.50 J-code lines, cluster denia:C) that the old
+floor accepted are listed again on the release itself, which is why WRONG still listed reads 87 against its 86 (this unit
+took 3 wrong items off: the PR-187 pair, cluster C21, and the add-on taken back, C02).
+
+Per pattern, the items the new rules decided (finding ids compared privately; counts only):
+- P1 clean-up read as a person's decision: 59 items, all on the original Work now; 37 are the sweep's (27 Humana MA
+  DENIED_MISSING_MODIFIER, 9 Humana MA EM_BUNDLED_MOD57_MAJOR, 1 Anthem EM_BUNDLED_MOD25); 22 others (20 CODE_CHANGED Anthem,
+  1 PROCEDURE_BUNDLED, 1 DENIED_NONCOVERED) were already off the release's list and are now named staff write-offs.
+- P2 whole small line: 6 items (5 Anthem J3301 DENIED_MISSING_INFO, 1 Medicare J-code), $5.56.
+- P3 share paid by the spending account: 3 items, $204.81 (2 UMR, 1 UHC Integrated Services); none kept by the self-check.
+- P4 added and taken back on the same remittance: 1 item, $72.77; C4 counts it apart (offset_self 1, $72.77).
+- P5 filed late by EMA's charge entry: 15 items, $5,631.63 (7 VA Community Care EMA_DENIED, 8 Anthem CLAIM_DENIED_UNPAID);
+  14 were on the original Work now.
+- P6 authorization on the claim, window closed: 213 items (137 UHC MA, 75 Anthem MA, 1 UHC), of which 4 ($611.92) were on
+  the original Work now; the other 209 were already past every window and are now named by this rule's words.
