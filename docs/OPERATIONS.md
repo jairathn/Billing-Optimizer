@@ -375,7 +375,7 @@ The Data tab says how many of the newest A/R's notes the AI read and how many th
 site, the reading turned off there (`REMITWATCH_AR_NOTES_PER_RUN=0`), notes waiting for the next A/R report, or notes the AI could not read (each is sent again with the next A/R
 report). The reading of one A/R report stops early, the rest left for the next report, when the API fails a whole round
 of eight notes (it is down, or refuses the key) or when its time runs out (90 seconds on Vercel, 15 minutes on the
-server; on Vercel also when the run's time for reading files is up, so that the run can still save what it read), so a slow or failing API never holds up a run. Until a note is read by the AI, the keywords' reading stands for it, exactly as before.
+server; on Vercel also when the run's time for reading files is up, so that the run can still save what it read), so a slow or failing API never holds up a run. Each note is sent once and waits a minute at most; one the API does not answer is sent again with the next A/R report. People keep working in the app while the notes are read: the store is not held for the reading. Until a note is read by the AI, the keywords' reading stands for it, exactly as before.
 
 ### No appeal on old data
 

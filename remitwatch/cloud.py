@@ -609,13 +609,14 @@ def _epoch(v) -> float | None:
     return None
 
 
-def _ingest_batch(store, items: list[tuple], log, *, wait_reason: str | None = None) -> dict:
+def _ingest_batch(store, items: list[tuple], log, *, wait_reason: str | None = None, deadline: float | None = None) -> dict:
     """Write a batch of downloaded files to scratch space, hand them to the loaders, and clean up. Each item is
     (name, bytes), (name, bytes, file time) or (name, bytes, file time, origin): the loaders keep the newest copy when a
     payer sends a payment twice, and newest must mean the file's own date, not the order this run happened to read it in.
     The origin (Dropbox id, path, content hash, size) goes with an EMA report into its catalog row, so a report kept
     waiting can be fetched again by its Dropbox id. A Production report never reaches this batch on purpose (it takes the
-    run's slot, ProductionSlot); one that does waits, with `wait_reason`."""
+    run's slot, ProductionSlot); one that does waits, with `wait_reason`. `deadline` is the run's time for reading files:
+    an A/R's billing notes are read only until then (remitwatch.note_reader), so the run keeps time to save its image."""
     from .dropbox_sync import ingest_new_files
     d = os.path.join(runtime.tmp_dir(), "batch")
     shutil.rmtree(d, ignore_errors=True)
@@ -638,7 +639,7 @@ def _ingest_batch(store, items: list[tuple], log, *, wait_reason: str | None = N
     unread: list[str] = []
     try:
         res = ingest_new_files(store, paths, log=log, unread=unread, origins=origins, via="dropbox",
-                               wait_reason=wait_reason or PRODUCTION_LATER)
+                               wait_reason=wait_reason or PRODUCTION_LATER, deadline=deadline)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     if unread:
@@ -682,7 +683,7 @@ def ingest_zip(store, client, root: str, deadline: float, out: dict, log) -> Non
 
     def flush():
         if batch:
-            part = _ingest_batch(store, batch, log)
+            part = _ingest_batch(store, batch, log, deadline=deadline)
             _add(out, part)
             out["failed"] = (out.get("failed") or []) + [f"{n} (could not be read)" for n in part.get("failed") or []]
             left = set(part.get("unread_items") or [])         # not remembered: read once a reader for it exists
@@ -1281,7 +1282,8 @@ def reread_waiting(store, client, state, slot: ProductionSlot | None, *, deadlin
                 res = slot.apply(p, None, origin=o, name=name, via=w.get("via") or "dropbox")
             else:
                 kw = {"name": name} if _takes(er.ingest_file, "name") and o.get("state_path") else {}
-                res = er.ingest_file(store, p, via=w.get("via") or "dropbox", origin=o, log=log, **kw)
+                # the run's time for reading files: an A/R's billing notes are read only until then (remitwatch.note_reader)
+                res = er.ingest_file(store, p, via=w.get("via") or "dropbox", origin=o, deadline=deadline, log=log, **kw)
         except Exception as exc:       # noqa: BLE001
             log(f"  EMA report ERROR {w.get('source_name')}: {type(exc).__name__}")
             continue
@@ -1437,7 +1439,7 @@ def sync_and_ingest(store, client, state, deadline: float, full: bool = False, l
         got = None
         out["downloaded"] += len(items) + len(prod)
         if items:
-            part = _ingest_batch(store, items, log)
+            part = _ingest_batch(store, items, log, deadline=deadline)
             _add(out, part)
             ema_changed = ema_changed or bool(part.get("ema_changed"))
             out["failed"] += [f"{n} (could not be read)" for n in part.get("failed") or []]

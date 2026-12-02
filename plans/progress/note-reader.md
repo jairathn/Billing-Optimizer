@@ -93,10 +93,68 @@ check (the fix broken on purpose made its test fail; restored exactly, `git diff
   image (`to_bytes`, `from_bytes`), so a note read on one run is never sent on the next; the work's date across a year end
   (12/30 and 12-30-26 on a January A/R) and a leap day (2/29, Feb 29, 2028), with no digit of either date sent.
 
+## Mend (an independent check found two blocking problems; the same branch, continued)
+
+1. The server's store was held while the notes were read. `apply_ar_snapshot` called the reader inside the snapshot's
+   own transaction (the stage's first INSERT opened it; the duplicate check had read main), and `_keep` wrote each
+   reading into main right after its round. A person's action in the web app during the first round made the
+   snapshot's read stale, so the reader's first write failed at once ("database is locked", WAL): the A/R was not
+   applied and none of the paid readings were kept. After the first round the cycle held the store's write lock through
+   every later network round, so people's actions failed meanwhile. The serverless image (one connection) was not
+   affected. Fix: `apply_ar_snapshot` commits before the reading (what is open there holds only the stage, temporary
+   tables, this connection's own); `read_new` keeps each round's readings after the round in a short transaction of
+   their own (`_keep(conn, kept)`, executemany then commit). The rows are applied in a new transaction after the
+   reading, as before from the fill on.
+2. On Vercel the reading's time limits did not hold. (a) The run's deadline for reading files reached the reader for
+   uploads only: the Dropbox feed (`sync_and_ingest`, then `_ingest_batch`, then `ingest_new_files` with no deadline),
+   the first-load archive (`ingest_zip`'s batches) and a report read again (`reread_waiting`) passed none. Fix:
+   `_ingest_batch(..., deadline=)` hands it to `ingest_new_files`, and the three callers pass the run's own. (TriZetto's
+   batches carry remittances only, never an A/R: unchanged.) (b) The SDK sent a request that timed out twice more by
+   itself (`max_retries` 2), so "a minute at most" was about three. Fix: `client_for_host` makes
+   `anthropic.Anthropic(max_retries=0)`; the reader's own rounds are the retries (a note not read is sent again with the
+   next A/R report, and the Data tab counts it). The cost: a note the API fails once, for example while it is busy, now
+   waits for the next A/R report instead of a retry a second later. Checked against the SDK's documented behaviour
+   (timeouts are retried; wall time can reach timeout times attempts; `max_retries=0` turns that off).
+
+Tests (tests/test_note_reader.py, failing first on the unfixed code, each for the reason found):
+- `test_the_store_stays_free_for_the_web_app_while_the_notes_are_read` (both store kinds; a write from a second
+  connection as the web process makes one, waiting half a second at most, during the first round and during the
+  second): before the fix the first-round case raised "database is locked" from `_keep`, the second-round case had
+  the web write fail with "database is locked", and on the compact image a transaction was open during the reading;
+  after, no transaction is open, the web write is saved, the A/R is applied and all 16 readings are kept.
+- `test_a_serverless_run_reads_the_notes_of_an_a_r_in_dropbox_only_within_its_time_for_files` (a full serverless run,
+  budget 100 s: files until 50 s; the A/R loose in the Dropbox folder, and inside the first-load archive): the request
+  got 60 s before, at most 50 after.
+- `test_a_report_read_again_has_its_notes_read_only_within_the_runs_time_for_files` (both store kinds;
+  `reread_waiting` with 20 s left): 60 s before, at most 20 after.
+- `test_a_request_the_api_never_answers_is_sent_once_and_ends_within_its_own_time` (the real client from
+  `client_for_host` with a dummy key and its base URL on a local socket that accepts and never answers; the test
+  checks the base URL is 127.0.0.1 before sending, so nothing leaves the machine): 3 connections and 2.7 s for a
+  0.5 s limit before; 1 connection after.
+
+Break checks (each fix broken on its own, its test run, restored exactly: `git diff` hashed before and after, the
+same): no commit before the reading (the two first-round cases fail), a round's readings not committed (the two
+second-round cases fail), the SDK's retries back (the socket test fails), no deadline from `sync_and_ingest` (the
+loose-file case fails), none from `ingest_zip` (the archive case fails), none from `reread_waiting` (both store kinds
+fail), `_ingest_batch` not handing it on (both Dropbox cases fail).
+
+Runs (the mend):
+- tests/test_note_reader.py: 61 passed with python3 (3.13, SQLite 3.53), venv312 (3.12, SQLite 3.45) and venv-newest
+  (anthropic 2.14); venv311 (3.11.1, SQLite 3.40.0) 58 passed, 3 failed, every one on `Connection.serialize` (the store
+  image test and the two full serverless runs), as CLAUDE.md allows there.
+- python3, the files covering what changed: test_note_reader, test_worked_again, test_guard_a, test_docs (147 passed,
+  1 skipped as before: the private-words check needs REMITWATCH_PRIVATE_WORDS); test_ema_reports, test_runlog (127
+  passed); test_cloud, test_ema_intake (110 passed). No page changed: the node checks were not needed.
+
+Found, not changed (it is on wip/integ already, outside this mend): `cloud.reread_waiting` and
+`cloud.apply_production_items` (the two `log(f"  EMA report ERROR ...")` lines) catch an exception and log a line
+without `runlog.caught`, against CLAUDE.md's rule. One line each for the integrator, for example
+`runlog.caught(exc, "ema_waiting")`.
+
 ## Tests
 
-tests/test_note_reader.py (52 tests with the second pass, invented notes, a stand-in client, no API call; both store kinds where a store is
-used):
+tests/test_note_reader.py (52 tests with the second pass, 61 with the mend; invented notes, a stand-in client, no API
+call; both store kinds where a store is used):
 - a note the keywords miss ("Phoned the insurer 4/27 ...") read as a call holds the item (work_waiting, dated Apr 27),
   and a denial dated after it brings the item back to Work now;
 - a note read as paid never closes the item, on any day (past every window too), and its step says check EMA, with
@@ -183,10 +241,10 @@ reads them (each keeps its own salt, so each reads its own once), then a fractio
    Data tab's line, and a few items' "Note of ... read as" against EMA. `output_config` on `messages.stream` is as
    notes.py and fax.py send it; `timeout` is the SDK's own per-request option (both in the signature of anthropic 2.9,
    2.12 and 2.14).
-5. The SDK still tries a failed request twice more by itself (as for the visit-note review), so a round can run up to
-   three times a request's own limit past the reading's time in the worst case (the API timing out on every try). The
-   limit is what the reading has left, so on Vercel that is seconds, not minutes; lower `max_retries` on this client if
-   the first live runs show it matters.
+5. Settled by the mend: the reader's client sends each note once (`max_retries=0`), so no request outlives what the
+   reading has left. If the first live runs show many API failures while the API is busy (the Data tab's "the AI could
+   not read N"), lower `WORKERS` (eight at once) before bringing the SDK's retries back: retries would again let a
+   stalled API hold a serverless run past its time.
 6. A note left over by the run's limit is read when the next A/R report brings it (the note's text is never kept, so a
    run with no new A/R cannot read it). With weekly A/R pulls and 400 a run, the 607 notes on file today take two
    pulls on each site; raise the setting on the server for one pull if wanted.

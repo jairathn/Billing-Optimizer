@@ -47,7 +47,7 @@ WORKERS = 8                 # notes read at once (a round): a first report's few
 # must never stall a run (a serverless run has 300 seconds in all)
 SECONDS = {"server": 900, "serverless": 90}
 MAX_TOKENS = 1024
-TIMEOUT_S = 60              # one note's answer; the SDK tries a failed read twice more by itself
+TIMEOUT_S = 60              # one note's answer, sent once (client_for_host: the SDK's own retries are off)
 MIN_TIMEOUT_S = 5           # a request sent with less time left than this still gets this long (an answer takes seconds)
 MAX_NOTE_CHARS = 8000       # a longer note is sent as its first and last parts (EMA appends to a line's note)
 MAX_SAID = 240
@@ -140,7 +140,10 @@ def client_for_host(client: Any = None) -> Any:
     if not os.environ.get("ANTHROPIC_API_KEY"):
         return None
     import anthropic
-    return anthropic.Anthropic()
+    # each note is sent once: the SDK would send a request that timed out twice more by itself, so a request given what
+    # the reading has left could hold a round three times as long and more (a serverless run past its 300 seconds loses
+    # all it read). The reader's own rounds are the retries: a note not read is sent again with the next A/R report
+    return anthropic.Anthropic(max_retries=0)
 
 
 _clock = time.monotonic
@@ -324,11 +327,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _keep(conn: sqlite3.Connection, h: int, r: dict) -> None:
-    conn.execute("""INSERT OR REPLACE INTO ema_note_readings (note_hash, model, read_at, done, note_kind, work_date, wait_days,
-                    says_paid, says_denied, said) VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                 (h, r["model"], _now(), json.dumps(r["done"]), r["note_kind"], r["work_date"], r["wait_days"],
-                  int(r["says_paid"]), int(r["says_denied"]), r["said"]))
+def _keep(conn: sqlite3.Connection, kept: list[tuple[int, dict]]) -> None:
+    """One round's readings, in a short transaction of their own: the store's write lock is taken for a moment between
+    rounds, never held while a note is read over the network (on a server the web process writes the same file), and a
+    reading paid for stays kept even when the A/R itself is then held, or its applying fails."""
+    if not kept:
+        return
+    at = _now()
+    conn.executemany("""INSERT OR REPLACE INTO ema_note_readings (note_hash, model, read_at, done, note_kind, work_date,
+                        wait_days, says_paid, says_denied, said) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                     [(h, r["model"], at, json.dumps(r["done"]), r["note_kind"], r["work_date"], r["wait_days"],
+                       int(r["says_paid"]), int(r["says_denied"]), r["said"]) for h, r in kept])
+    conn.commit()
 
 
 def read_new(conn: sqlite3.Connection, texts: dict[int, tuple[str, list[str]]], *, client: Any,
@@ -339,7 +349,8 @@ def read_new(conn: sqlite3.Connection, texts: dict[int, tuple[str, list[str]]], 
     stack, never its message. The reading stops, the rest left for the next A/R report ('stopped'), when its time is up
     (SECONDS), at the run's own deadline for reading its files (deadline, a time.time() value: a serverless run keeps the
     rest of its time to save what it read) or when the API failed every note of a round (it is down, or refuses the key):
-    never one wait per note."""
+    never one wait per note. Called with no transaction open (apply_ar_snapshot commits its stage first): each round's
+    readings are committed after the round (_keep)."""
     out: dict = {"sent": 0, "read": 0, "failed": {}, "stopped": 0}
     todo = list(texts.items())
     if not todo or client is None:
@@ -358,6 +369,7 @@ def read_new(conn: sqlite3.Connection, texts: dict[int, tuple[str, list[str]]], 
             read_before = out["read"]
             # a round cannot be cut short once sent: each request waits no longer than the reading has left
             wait = max(MIN_TIMEOUT_S, min(TIMEOUT_S, until - _clock()))
+            kept: list[tuple[int, dict]] = []
             for h, fut in [(h, pool.submit(read_note, text, idents, client=client, timeout=wait)) for h, (text, idents) in wave]:
                 try:
                     r = fut.result()
@@ -375,8 +387,9 @@ def read_new(conn: sqlite3.Connection, texts: dict[int, tuple[str, list[str]]], 
                                       .with_traceback(exc.__traceback__), STEP, level="warning")
                     out["failed"]["api_error"] = out["failed"].get("api_error", 0) + 1
                     continue
-                _keep(conn, h, r)
-                out["read"] += 1
+                kept.append((h, r))
+            _keep(conn, kept)
+            out["read"] += len(kept)
             if out["read"] == read_before and out["failed"].get("api_error", 0) - failed_before == len(wave):
                 break
     out["stopped"] = len(todo) - out["sent"]

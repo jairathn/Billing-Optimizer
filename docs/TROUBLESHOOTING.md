@@ -251,7 +251,9 @@ answer was cut short or not in the fixed form: each is sent again with the next 
 `ar_note_reader` with the counts, and the first failure of each kind with its stack, never the note's words; when
 the AI read none of the new notes because the site has no key or the reading is off, the event `notes_not_read` says
 which (`no_key`, `off`) and how many. Many API
-failures on one run: check the key and Anthropic's status page; the next A/R report tries again by itself. To check one
+failures on one run: check the key and Anthropic's status page; the next A/R report tries again by itself. Each note
+is sent once per A/R (the SDK's own retries are off, so that a stalled API cannot hold a run past its time), so a few
+API failures when the API is busy are expected; those notes are read with the next A/R report. To check one
 reading by hand: the item's story says "Note of <date> read as: <sentence> (read by the AI)"; open the note in EMA and
 compare. A reading never closes an item and never overrides a person's status. A reading that is wrong in a way the
 rules act on (a call read where there was none, holding the item) is a person's call on the item: set its status. To

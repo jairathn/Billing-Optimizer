@@ -3105,7 +3105,12 @@ def apply_ar_snapshot(target: Any, source_id: str, as_of: str | None, rows: Iter
                            rows_read=acct.get("rows_read") or 0, as_of=as_of)
         # the billing notes: the ones not read before are read now (the AI, where this host has a key and the run has room),
         # and every staged row takes its note's reading; a note with none keeps the keywords' (remitwatch.note_reader). Here,
-        # once the rows are known to be new: the same export saved again sends nothing
+        # once the rows are known to be new: the same export saved again sends nothing. The reading waits on the network, so
+        # no transaction may stay open across it: on a server the web process writes this same file, and a person's action
+        # would fail ("database is locked") or leave this snapshot's read stale, so that its first write fails at once. What
+        # is open here holds only the stage (temporary tables, this connection's own), so it is committed; the reader keeps
+        # each round's readings in a short transaction of its own, and the rows are applied in a new one after
+        conn.commit()
         try:
             notes_line = note_reader.read_and_fill(conn, acct, as_of)
         finally:

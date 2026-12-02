@@ -14,6 +14,10 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import socket
+import sqlite3
+import threading
+import time
 import types
 
 import pytest
@@ -21,6 +25,7 @@ import pytest
 from remitwatch import cloud, note_reader as NR, runlog, states, story
 from remitwatch.store import Store
 from tests import ema_fixtures as F
+from tests.test_cloud import DATA, box  # noqa: F401  (box: a fake Dropbox and its state folder, for a serverless run)
 from tests.test_guard_a import ar_line, state
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
 from tests.test_states import D, SVC, _env, denied, item, ledger, line_key, ln, load, remit  # noqa: F401  (_env, ledger: fixtures)
@@ -426,6 +431,123 @@ def test_the_reading_ends_by_the_runs_own_deadline_and_the_rest_wait(store, ledg
     assert len(fake.calls) == sent
     line = NR.notes_line(store.conn)
     assert (line["notes"], line["ai"], line["keywords"], line["stopped"]) == (12, sent, 12 - sent, 12 - sent), line
+
+
+@pytest.mark.parametrize("when", [1, NR.WORKERS + 1], ids=["first_round", "second_round"])
+def test_the_store_stays_free_for_the_web_app_while_the_notes_are_read(store, ledger, tmp_path, claude, when):
+    """The notes are read over the network, eight at a time, and no transaction of the cycle may stay open meanwhile. On a
+    server the web process writes the same store file: a person's action saved while a note is being read (during the
+    first round, or the second, once the first round's readings are kept) goes through at once, and the A/R is applied
+    all the same with every reading kept. On the serverless image (one connection) no transaction is open either."""
+    path = store.conn.execute("PRAGMA database_list").fetchone()[2]      # '' for the compact image held in memory
+    seen, lock, calls = {}, threading.Lock(), [0]
+
+    def answer(note):
+        with lock:
+            calls[0] += 1
+            n = calls[0]
+        if n == when:
+            seen["open"] = store.conn.in_transaction
+            if path:
+                web = sqlite3.connect(path, timeout=0.5)    # as the web process opens the store, waiting a moment at most
+                try:
+                    web.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('test:web_action', 'saved')")
+                    web.commit()
+                    seen["web"] = "saved"
+                except sqlite3.OperationalError as exc:
+                    seen["web"] = str(exc)
+                finally:
+                    web.close()
+        return reading(["call"], said="Called the payer.")
+    claude(answer)
+    load(store, ledger, tmp_path, [], ar_rows=ar_rows([f"Phoned insurer re claim {i}" for i in range(16)]))
+    assert (seen["open"], seen.get("web")) == (False, "saved" if path else None), seen
+    if path:
+        assert store.conn.execute("SELECT value FROM meta WHERE key = 'test:web_action'").fetchone()[0] == "saved"
+    assert store.conn.execute("SELECT COUNT(*) FROM ema_note_readings").fetchone()[0] == 16
+    line = NR.notes_line(store.conn)
+    assert (line["notes"], line["ai"], line["keywords"]) == (16, 16, 0), line
+
+
+@pytest.mark.parametrize("how", ["loose", "first_load_zip"])
+def test_a_serverless_run_reads_the_notes_of_an_a_r_in_dropbox_only_within_its_time_for_files(box, claude, how):
+    """A serverless run reads its files in the first half of its time and keeps the rest to analyse and to save its store
+    image (the platform ends a function at its maximum duration, and a run ended before it saves loses all it read). An
+    A/R in the Dropbox folder, the usual way on Vercel, has its notes read within that half too, whether it lies there on
+    its own or in the archive a first load reads in one download: no request waits past it."""
+    import io
+    import zipfile
+    root, client, state_dir = box
+    fake = claude(lambda n: reading(["call"], said="Called the payer."))
+    (root / DATA).mkdir(parents=True)
+    data = F.ar_xlsx(ar_rows(["Phoned insurer about the denial"]))
+    if how == "loose":
+        (root / DATA / "AR 2026.xlsx").write_bytes(data)
+    else:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("AR 2026.xlsx", data)
+        (root / DATA / "Trizetto.zip").write_bytes(buf.getvalue())
+    budget = 100
+    cloud.run_cloud_cycle(state_dir, client, budget_s=budget, email=False, log=lambda *a: None)
+    assert len(fake.calls) == 1
+    assert fake.calls[0]["timeout"] <= budget / 2, fake.calls[0]["timeout"]
+
+
+def test_a_report_read_again_has_its_notes_read_only_within_the_runs_time_for_files(store, tmp_path, claude):
+    """A report kept waiting (an upload a run had no time for, or one a person chose to apply) is read again by a later
+    run: its notes are read within that run's time for reading files, as an upload's or a Dropbox file's are."""
+    from remitwatch import ema_reports as er
+    from remitwatch.state import LocalState
+    fake = claude(lambda n: reading(["call"], said="Called the payer."))
+    folder = LocalState(str(tmp_path / "state"))
+    kept = "uploads/" + "ab" * 16 + "__AR 2026.xlsx"
+    folder.put(kept, F.ar_xlsx(ar_rows(["Phoned insurer about the denial"])))
+    er.record_waiting(store.conn, file_id="ab" * 32, report="ar_report", source_name="AR 2026.xlsx", via="upload",
+                      origin={"state_path": kept, "name": "AR 2026.xlsx"}, reason="Waiting to be read.")
+    out = cloud.reread_waiting(store, None, folder, None, deadline=time.time() + 20, log=lambda *a, **k: None)
+    assert (out["read"], out["ema"]) == (1, 1), out
+    assert len(fake.calls) == 1
+    assert fake.calls[0]["timeout"] <= 20, fake.calls[0]["timeout"]
+
+
+def test_a_request_the_api_never_answers_is_sent_once_and_ends_within_its_own_time(monkeypatch):
+    """The SDK sends a request that timed out twice more by itself, so a request given a minute could hold a round three
+    minutes and more. The reader's client sends each note once: its own rounds are the retries (a note not read is sent
+    again with the next A/R report). Checked with the real client against a local server that accepts and never answers:
+    nothing leaves this machine."""
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    held: list = []
+
+    def accept():
+        while True:
+            try:
+                held.append(srv.accept()[0])
+            except OSError:
+                return
+    threading.Thread(target=accept, daemon=True).start()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-key")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{srv.getsockname()[1]}")
+    try:
+        client = NR.client_for_host()
+        assert client.base_url.host == "127.0.0.1"          # never Anthropic's own API
+        t = time.monotonic()
+        with pytest.raises(Exception) as got:
+            NR.read_note("Phoned the insurer 4/27", [], client=client, timeout=0.5)
+        took = time.monotonic() - t
+        for _ in range(100):
+            if held:
+                break
+            time.sleep(0.01)
+        time.sleep(0.2)
+        assert "Timeout" in type(got.value).__name__, type(got.value).__name__
+        assert (len(held), took < 1.4) == (1, True), (len(held), took)
+    finally:
+        srv.close()
+        for c in held:
+            c.close()
 
 
 # ================================================================================================ shown on the item

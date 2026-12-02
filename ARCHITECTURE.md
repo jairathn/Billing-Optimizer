@@ -96,7 +96,14 @@ with `notes.schema_problems`; effort low, 1,024 tokens; eight at once, a round) 
 record number, claim id and claim number through `notes.scrub`, anything shaped like an id, and every date as a token
 ([D1]) the answer names, resolved on the report's own date by the keyword reader's rules. The rounds stop when the
 A/R's reading time is up (`SECONDS`), at the run's own deadline for reading its files (`ingest_file` hands it to
-`apply_ar`: a serverless run keeps the rest of its time to save what it read), or when the API failed a whole round.
+`apply_ar`, and every way a serverless run reads an A/R passes it: an upload, the Dropbox folder and its first-load
+archive through `cloud._ingest_batch`, a report read again through `reread_waiting`; the run keeps the rest of its time
+to save what it read), or when the API failed a whole round. Each request waits at most what the reading has left (a
+minute at most) and is sent once: the client's own retries are off (`max_retries=0`), so a request that timed out is
+not sent twice more by the SDK; the reader's rounds are the retries (a note not read is sent with the next A/R report).
+No transaction is open while the notes are read: `apply_ar_snapshot` commits its stage (temporary tables) first, and
+each round's readings are kept in a short transaction of their own (`_keep`). On a server the web process writes the
+same store file meanwhile, and a reading paid for stays kept even when the A/R is then held or not applied.
 A refusal, an answer cut short, one not in the fixed form or an API error leaves that note's keyword reading in place; the first of each kind is
 logged with its stack (`runlog.caught`, never its message), and the counts go in an event. The client is the host's own
 (`ANTHROPIC_API_KEY`, as the visit-note review and the fax reading decide it), or none: then every note keeps its keyword
