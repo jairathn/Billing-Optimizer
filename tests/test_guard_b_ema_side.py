@@ -254,3 +254,123 @@ def test_a_claim_ema_shows_answered_leaves_work_now_on_purpose(tmp_path):
     assert det.retired.get(_fid(Dt.OPEN_837_ID, F.claim_id(1))) == "answered_in_ema"
     s.close()
 
+
+
+# ------------------------------------------------- 5. the checker of 2026-12-02: one payment, offsets, repeats closed once
+def _vendor_claims():
+    """Two claims a plan paid $135.41 each, under its own claim numbers (CLP07)."""
+    return [{"pcn": F.claim_id(1), "icn": "ICN-TEST-3001", "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]},
+            {"pcn": F.claim_id(2), "icn": "ICN-TEST-3002", "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]}]
+
+
+def test_a_paper_checks_remittance_and_the_vendors_eft_of_it_are_one_payment(world, tmp_path):
+    """C04/K8: a plan's paper-check remittance (CHK, deposit equal to the claims paid) paid two claims; a week later its
+    payment vendor's EFT remittance (ACH) carries the same claims under the same payer claim numbers, with the same claim
+    and line payments and no reversal, its deposit lower by the vendor's 2.47% fee (PLB CS naming no claim). EMA posted the
+    EFT in full. That is one payment sent on two remittances: never 'paid twice', never a refund (a refund made from it
+    loses the money), and nothing to post. Before the EFT arrived the paper check was rightly listed to post; once EMA
+    holds the EFT, the item leaves Work now on purpose."""
+    store, lg = world
+    tk = remit(store, trace="PAPER7778", paid_on="2026-03-20", method="CHK", payer="TPA TEST ADMINISTRATORS", claims=_vendor_claims())
+    rows = [charge(F.link_no(1), cpt="99214", amount=224.58), charge(F.link_no(2), cpt="99214", amount=224.58, patient=1), later()]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store, today="2026-04-20")
+    assert [(f["work_state"], f["shortfall_cents"]) for f in listed(store, tk)] == [("work_now", 27082)]
+    remit(store, trace="880000032", paid_on="2026-03-27", payer="TPA TEST ADMINISTRATORS", claims=_vendor_claims(),
+          plb=[("CS", "VENDORFEE", 6.69)])
+    rows += [pay(F.link_no(1), "880000032", 135.41, cpt="99214", posted=D(2026, 3, 29)),
+             pay(F.link_no(2), "880000032", 135.41, cpt="99214", patient=1, posted=D(2026, 3, 29)), later(98, posted=D(2026, 6, 15))]
+    load(store, lg, tmp_path, rows)
+    det = run(store, today="2026-06-20")         # past the 60 days a payment paid twice waits for the payer's takeback
+    assert unposted(store, tk) == [], [(f["title"], f["state_rule"], f["work_state"]) for f in unposted(store, tk)]
+    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_explained"
+    s = summary(store)
+    assert (s["twice_n"], s["overpaid_n"], s["n"], s["short_n"]) == (0, 0, 0, 0), s
+    assert (s["copy_n"], s["copy_cents"]) == (1, 27082)
+
+
+def test_the_same_claim_number_paid_by_eft_twice_is_still_paid_twice(world, tmp_path):
+    """The control: the same payer claim numbers on two EFT remittances a week apart (no paper check, no vendor) are two
+    payments: EMA holds one, the other waits for the payer's takeback as money paid too much."""
+    store, lg = world
+    tk = remit(store, trace="880000033", paid_on="2026-03-20", payer="TPA TEST ADMINISTRATORS", claims=_vendor_claims())
+    remit(store, trace="880000034", paid_on="2026-03-27", payer="TPA TEST ADMINISTRATORS", claims=_vendor_claims())
+    rows = [charge(F.link_no(1), cpt="99214", amount=224.58), charge(F.link_no(2), cpt="99214", amount=224.58, patient=1),
+            pay(F.link_no(1), "880000034", 135.41, cpt="99214", posted=D(2026, 3, 29)),
+            pay(F.link_no(2), "880000034", 135.41, cpt="99214", patient=1, posted=D(2026, 3, 29)), later()]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in unposted(store, tk)] == [("overpaid_wait", 27082)]
+    assert summary(store)["twice_n"] == 1 and summary(store)["copy_n"] == 0
+
+
+def test_an_over_posting_the_claims_explain_is_never_taken_off_another_payment(world, tmp_path):
+    """K8 (a review's UnitedHealthcare payment: the whole $364.00 is unposted): a payment of $38.26 (claim A) and $100.00 was posted
+    with the later reversal of claim A under its own check: the claims explain its $38.26 (taken back). That reversal came on
+    another payment, which EMA therefore shows $38.26 over. The over-posting is the other half of the same story, never
+    money of a third payment of the payer, which EMA never posted at all: that one stays listed for all of it."""
+    store, lg = world
+    s1 = remit(store, trace=F.check_no(1), paid_on="2026-03-10",
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 38.26, [("CO", "45", 111.74)])]},
+                       {"pcn": F.claim_id(3), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
+    s2 = remit(store, trace="880000055", paid_on="2026-03-13",
+               claims=[{"pcn": F.claim_id(5), "lines": [ln("17000", 500, 364, [("CO", "45", 136)])]}])
+    remit(store, trace=F.check_no(2), paid_on="2026-03-15",
+          claims=[{"pcn": F.claim_id(1), "status": "22", "lines": [ln("99213", -150, -38.26, [("CO", "45", -111.74)])]},
+                  {"pcn": F.claim_id(4), "lines": [ln("99213", 300, 200, [("CO", "45", 100)])]}])
+    rows = [charge(F.link_no(n), amount=a) for n, a in ((1, 150), (3, 150), (4, 300))] + [charge(F.link_no(5), cpt="17000", amount=500)]
+    rows += [pay(F.link_no(1), F.check_no(1), 38.26, posted=D(2026, 3, 12)),
+             pay(F.link_no(3), F.check_no(1), 100, posted=D(2026, 3, 12)),
+             pay(F.link_no(1), F.check_no(1), -38.26, posted=D(2026, 3, 20)),
+             pay(F.link_no(4), F.check_no(2), 200, posted=D(2026, 3, 17)), later()]
+    load(store, lg, tmp_path, rows, pairs(1, 3, 4, 5))
+    run(store)
+    assert listed(store, s1) == [], [(f["title"], f["shortfall_cents"]) for f in listed(store, s1)]
+    assert [f["shortfall_cents"] for f in listed(store, s2)] == [36400]
+
+
+def test_a_takeback_ema_posted_under_another_payments_check_is_never_taken_off_a_third(world, tmp_path):
+    """K8, the other shape: EMA posted one payment's takeback of claim F ($45.71) under a later payment's check. The later
+    payment's claims are all posted (its difference is explained), and the payment that carries the takeback shows $45.71
+    over: both halves of one story. A third payment EMA never posted stays listed for all of it."""
+    store, lg = world
+    remit(store, trace=F.check_no(1), paid_on="2026-02-20",
+          claims=[{"pcn": F.claim_id(6), "lines": [ln("99213", 150, 45.71, [("CO", "45", 104.29)])]}])
+    remit(store, trace=F.check_no(2), paid_on="2026-03-10",
+          claims=[{"pcn": F.claim_id(6), "status": "22", "lines": [ln("99213", -150, -45.71, [("CO", "45", -104.29)])]},
+                  {"pcn": F.claim_id(7), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
+    s2 = remit(store, trace="880000056", paid_on="2026-03-12",
+               claims=[{"pcn": F.claim_id(5), "lines": [ln("17000", 500, 364, [("CO", "45", 136)])]}])
+    s3 = remit(store, trace=F.check_no(3), paid_on="2026-04-08",
+               claims=[{"pcn": F.claim_id(8), "lines": [ln("99214", 900, 625.81, [("CO", "45", 274.19)])]}])
+    rows = [charge(F.link_no(n), amount=150) for n in (6, 7)] + [charge(F.link_no(5), cpt="17000", amount=500),
+                                                                 charge(F.link_no(8), cpt="99214", amount=900)]
+    rows += [pay(F.link_no(6), F.check_no(1), 45.71, posted=D(2026, 2, 23)),
+             pay(F.link_no(7), F.check_no(2), 100, posted=D(2026, 3, 12)),
+             pay(F.link_no(8), F.check_no(3), 625.81, cpt="99214", posted=D(2026, 4, 10)),
+             pay(F.link_no(6), F.check_no(3), -45.71, posted=D(2026, 4, 10)), later()]
+    load(store, lg, tmp_path, rows, pairs(5, 6, 7, 8))
+    run(store)
+    assert listed(store, s3) == [], [(f["title"], f["shortfall_cents"]) for f in listed(store, s3)]
+    assert [f["shortfall_cents"] for f in listed(store, s2)] == [36400]
+
+
+def test_a_repeat_denial_folds_into_its_service_before_emas_payment_closes_it(world, tmp_path):
+    """K9 with rule 7 of the archive: the payer denied one 17110 twice (CO-16), a week apart; the earlier listing folds into
+    the newest, one item for the service. EMA then shows the payer's payment of the line under a check no 835 carries.
+    The service is closed once, on its one item: the earlier denial is never saved as a closed item of its own beside it
+    (three closures of one service on one payment, two of them first seen that run, was the defect)."""
+    store, lg = world
+    denial = lambda: [{"pcn": F.claim_id(1), "lines": [ln("17110", 150, 0, [("CO", "16", 150)])]}]       # noqa: E731
+    remit(store, trace=F.check_no(1), paid_on="2026-03-10", claims=denial())
+    remit(store, trace=F.check_no(2), paid_on="2026-03-17", claims=denial())
+    rows = [charge(F.link_no(1), cpt="17110", amount=150), pay(F.link_no(1), F.check_no(1), 0, cpt="17110", posted=D(2026, 3, 12)),
+            pay(F.link_no(1), F.check_no(2), 0, cpt="17110", posted=D(2026, 3, 19)),
+            pay(F.link_no(1), "NOERA0101", 150, cpt="17110", posted=D(2026, 4, 10), status="Resolved/Paid"), later()]
+    load(store, lg, tmp_path, rows, pairs(1))
+    run(store)
+    store.conn.row_factory = None
+    got = store.conn.execute("""SELECT finding_id, status, evidence FROM findings WHERE procedure_code = '17110'
+                                AND COALESCE(stale, 0) = 0""").fetchall()
+    assert len(got) == 1, [(r[0][:8], r[1]) for r in got]
+    assert got[0][1] not in ("open", "in_progress") and len(json.loads(got[0][2]).get("folded") or []) == 1, got[0][1]

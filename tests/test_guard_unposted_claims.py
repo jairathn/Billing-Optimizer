@@ -91,7 +91,8 @@ def ln(code="99213", charge=150, paid=0, adj=(), *, svc=S):
 
 def remit(store, *, trace, paid_on, claims, payer="BLUE CROSS TEST", method="ACH", plb=(), deposit=None) -> str:
     """One 835 payment written straight into the store. claims: dicts with pcn, lines (ln(...)), and optionally status,
-    paid (the claim's CLP04 when it is not its lines' sum), claim_adj [(group, reason, dollars)], freq, last, first.
+    paid (the claim's CLP04 when it is not its lines' sum), claim_adj [(group, reason, dollars)], freq, last, first, icn
+    (the payer's claim number, CLP07).
     plb: (reason, reference, dollars). The deposit is the claims paid less the PLB amounts unless given."""
     c = store.conn
     tk = f"TX{next(_TX):05d}"
@@ -107,10 +108,10 @@ def remit(store, *, trace, paid_on, claims, payer="BLUE CROSS TEST", method="ACH
         st = cl.get("status", "1")
         c.execute("""INSERT INTO claims (claim_key, transaction_key, patient_control_number, patient_last, patient_first, patient_id,
                      payment_date, trace_number, statement_from, claim_status_code, charge_cents, paid_cents, payer_name,
-                     claim_filing_indicator, claim_frequency_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     claim_filing_indicator, claim_frequency_code, payer_claim_control_number) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                   (ck, tk, cl["pcn"], cl.get("last", "TESTPATIENT"), cl.get("first", "ALPHA"), "MEMBER-TEST-1", paid_on, trace,
                    lines[0]["svc"], st, sum(round(x["charge"] * 100) for x in lines), cpaid, payer, cl.get("cfi", "12"),
-                   cl.get("freq", "1")))
+                   cl.get("freq", "1"), cl.get("icn")))
         for g, r, amt in cl.get("claim_adj", ()):
             c.execute("INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents) "
                       "VALUES (?,?,?,?,?,?,?)", (tk, ck, None, "claim", g, r, round(amt * 100)))
@@ -279,17 +280,23 @@ def test_a_later_answer_that_values_the_claim_lower_and_says_it_was_paid_before_
 
 
 def test_a_payment_made_twice_with_ema_holding_one_is_not_money_to_post(world, tmp_path):
-    """Pattern 4. A paper check paid two claims $135.41 each; a week later the same payer paid both again by ACH, line for
-    line. EMA posted the ACH and nothing under the paper check: the claims are paid once in EMA. The second payment is a
-    possible refund, never money to post; it is counted on its own, and (C04 of the review of 2026-12-01) its item says it
-    was paid too much and waits for the payer to take it back, never "post it"."""
+    """Pattern 4. A paper check paid two claims $135.41 each; a week later the same payer adjudicated both again, under new
+    claim numbers of its own, and paid them by ACH, line for line. EMA posted the ACH and nothing under the paper check: the
+    claims are paid once in EMA. The second payment is a possible refund, never money to post; it is counted on its own,
+    and (C04 of the review of 2026-12-01) its item says it was paid too much and waits for the payer to take it back, never
+    "post it". (The same adjudication sent twice, a paper check and the vendor's EFT of it, is one payment: see
+    tests/test_guard_b_ema_side.py.)"""
     store, lg = world
     tk = remit(store, trace="PAPER7777", paid_on="2026-03-20", method="CHK", payer="TPA TEST ADMINISTRATORS",
-               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]},
-                       {"pcn": F.claim_id(2), "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]}])
+               claims=[{"pcn": F.claim_id(1), "icn": "ICN-TEST-1001",
+                        "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]},
+                       {"pcn": F.claim_id(2), "icn": "ICN-TEST-1002",
+                        "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]}])
     remit(store, trace="880000031", paid_on="2026-03-27", payer="TPA TEST ADMINISTRATORS",
-          claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]},
-                  {"pcn": F.claim_id(2), "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]}])
+          claims=[{"pcn": F.claim_id(1), "icn": "ICN-TEST-2001",
+                   "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]},
+                  {"pcn": F.claim_id(2), "icn": "ICN-TEST-2002",
+                   "lines": [ln("99214", 224.58, 135.41, [("CO", "131", 64.17), ("PR", "3", 25)])]}])
     rows = [charge(F.link_no(1), cpt="99214", amount=224.58), charge(F.link_no(2), cpt="99214", amount=224.58, patient=1),
             pay(F.link_no(1), "880000031", 135.41, cpt="99214", posted=D(2026, 3, 29)),
             pay(F.link_no(2), "880000031", 135.41, cpt="99214", patient=1, posted=D(2026, 3, 29)), later()]

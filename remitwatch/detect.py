@@ -11239,7 +11239,9 @@ class Detector:
             return
         oc = self._ema_step("line_outcomes", ec.line_outcomes, self.conn, items, code_once=self._code_once, today=self.today) or {}
         self.ema_outcomes = oc
-        pe = self._ema_step("paid_in_ema", ec.paid_in_ema, self.conn, items, oc, closes=EMA_CLOSES) or {}
+        # a repeat the archive's rules fold into its service's item is closed with that item, never on its own (ema_checks)
+        folding = self._ema_step("waiting_to_fold", ec.waiting_to_fold, self) or set()
+        pe = self._ema_step("paid_in_ema", ec.paid_in_ema, self.conn, items, oc, closes=EMA_CLOSES, folding=folding) or {}
         rebill = {fid: r for fid, r in pe.items() if r.get("action") == "hint_other_payer"}
         moved = self._ema_line_payers([tuple(oc[fid]["lines"][0]) for fid in rebill if (oc.get(fid) or {}).get("lines")]) if rebill else {}
         for fid, r in pe.items():

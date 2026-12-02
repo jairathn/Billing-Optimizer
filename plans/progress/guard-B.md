@@ -14,6 +14,9 @@ guard-C (detect.py) and the others stay small.
    answered claims retired on purpose); a denied line EMA shows paid at its rank share; a B13 answer that finds the earlier
    payment; a service another Medicare contractor paid; c6_closed_no835 counts the checks no 835 carries (rule 3).
 4. 7461317: one payment on two remittances the same day (a paper check and its EFT): EMA's postings under either copy count.
+5. The commit after 29f53f6: the independent checker's three blocking problems (below): a paper check and the vendor's
+   EFT of it a week later are one payment; the offset pairing removes both halves of what the claims explain; a repeat
+   denial folds into its service before EMA's payment closes it.
 
 ## Per cluster
 
@@ -90,6 +93,87 @@ guard-C (detect.py) and the others stay small.
 - The unit's three test files in the four environments: 3.11.1 with SQLite 3.40.0, 3.12 with 3.45, the newest libraries,
   and python3 3.13 with 3.53: 57 passed in each. No page changed (no node checks).
 
+## The independent checker of 2026-12-02: three blocking problems (the commit after 29f53f6)
+
+### 1. A paper check's remittance and the vendor's EFT of it are one payment (C04, K8): fixed
+- Cause: the paid-twice branch of `_claims_unposted` (dup = min(short - el, twice)) read a plan's paper-check remittance
+  (CHK, deposit equal to the claims paid) and its payment vendor's EFT remittance of the same payment a week later (ACH,
+  the same payer claim numbers, claim and line payments, no reversal, deposit lower by a 2.47% PLB CS fee naming no
+  claim) as two payments. After 60 days the item told the biller to refund money the practice received once:
+  75b65486, d95f40e7, 3368c5be, acf3bc72 ($678.42, Self-funded plan TPAs). Commit 7461317 had covered only the same-day
+  copy, and only in `_final_word_gap`.
+- Change: `ema_checks._one_payment`: two processings of one claim by one payer with the same payer claim number (CLP07),
+  status and payment, one by paper check (CHK) and the other by EFT (ACH, BOP, FWT), at most 31 days apart
+  (`COPY_DAYS`), with no reversal of the claim between them, are one payment. In the paid-twice loop such a match is
+  'copy' (EMA holds the other remittance: paid once, explained, the item retired 'unposted_explained'), never 'twice';
+  `_final_word_gap` counts such a copy once too. The summary counts them apart (`copy_n`, `copy_cents`).
+- Tests (tests/test_guard_b_ema_side.py, both store kinds): the paper check listed to post before the EFT arrives, then
+  no item at all once EMA holds the EFT (not waiting, not a refund), retired on purpose; the control: the same claim
+  numbers paid on two EFTs stay paid twice. tests/test_guard_unposted_claims.py's paid-twice test now gives the second
+  payment new claim numbers (a second adjudication, which is what paid twice means); its expectations are unchanged.
+- Break check: `_one_payment` always false: the copy test failed (2); restored exactly.
+- Left: four payments still read as paid twice (4, $598.35), each an EFT paid again on another EFT, none a paper check:
+  717da1c5, 718b7b95 (both reviewed WRONG; the review's C04 asks for an owner's refund list), 3e3e830d and one of
+  $13.84. They stay refund decisions ranked at $0 (owner question 1).
+
+### 2. The offset pairing removes both halves of what the claims explain (K8): fixed
+- Cause: after the claim-by-claim check, a payment the claims explained (584477aa: $76.52 taken back by two later
+  reversals) no longer absorbed the over-postings those reversals caused (EMA left them out: two payments $38.26 over),
+  so the 60-day pairing gave them to the nearest payment of the payer that really is unposted: 4b099323 fell from $364.00
+  (the review's amount) to $287.48 (it was $325.74 at 52cf5eb, where the pairing was already wrong by one of them).
+- Change: `_offset_touches`: an over-posting touches a short payment when both carry claims of one bill (the one took back
+  what the other paid) or EMA holds money on the over's bill under the short's check (EMA posted the takeback under that
+  number). An over-posting first meets what the claims explained of the payments it touches (both halves of one story
+  removed together); only the rest is offered to the others, the payments it touches first, then the nearest.
+- Tests: an over-posting the claims explain (a reversal EMA left out) and a takeback EMA posted under a later payment's
+  check: in both a third, unposted payment of $364.00 stays listed for all of it (both failed at 29f53f6 with $325.74
+  and $318.29).
+- Break checks: no explained consumption, and no touches: both tests failed each time; restored exactly.
+
+### 3. A repeat denial folds into its service before EMA's payment closes it (K9): fixed
+- Cause: the rank-share closure (paid_in_ema) closed repeat denials of one service (de72f6fd, 16f83a65 beside 6c0787df)
+  before archive_rules.hook_fold folded them; hook_fold keeps an item closed in between, so three closures of one
+  service on one payment were saved.
+- Change: `ema_checks.waiting_to_fold(det)`: the folds the archive's rules found this run whose carrier is listed and
+  whose item no person worked; `paid_in_ema(folding=...)` leaves them out, so the carrier is judged for the service and
+  the repeat folds into it. detect.run_ema_outcomes passes them (one guarded step, one argument).
+- Test: a 17110 denied twice a week apart, then paid in EMA under a check no 835 carries: one closed item for the
+  service, the earlier denial folded into it (failed at 29f53f6: two resolved items).
+- Break check: the skip removed: the test failed (2); restored exactly.
+
+### Measurement (the private copy of main's run of 2026-11-24, one cycle of the fixed tree, gold_check.py)
+- Work now: 4,454 items, sort value $1,323,754.98 before; 4,372 items, $1,304,697.71 after (7461317: 4,375, $1,304,616.41).
+- Left 84 (80 at 7461317): REMIT_NOT_POSTED 47 ($9,482.43: the 43 before and the four copies, $678.42), NO_ANSWER 31
+  ($4,250.75), DENIED_MEDICAL_NECESSITY 1 ($3,172.67), DENIED_MISSING_INFO 2 ($452.94), DENIED_MISSING_PRIMARY 1
+  ($443.14), DENIED_NONCOVERED 1 ($366.96), CODE_CHANGED 1 ($54.89).
+- Joined 2: the NO_ANSWER of $0.00 (as before), and a REMIT_NOT_POSTED of $4.78 (112cee2b, not reviewed): a payment of
+  $35.43 whose claims EMA holds nothing for. The base run offset all of it against two over-postings of the payer that
+  touch none of its bills; one of them (a takeback EMA posted under a later payment's check) now meets its own other half,
+  so $4.78 is listed. The other $30.65 is still offset by the 60-day pairing against a takeback EMA left out.
+- Changed: 4b099323 $325.74 -> $364.00, the review's amount (gold: AMOUNT_OFF now right). The other changed amounts are
+  the earlier commits' (d63b9851, e327ef03 by the claim check, the same under 29f53f6; the refund decisions ranked $0).
+- Gold: WRONG gone 45 (42 at 7461317: 75b65486, d95f40e7, 3368c5be joined them), RIGHT left 0, AMOUNT_OFF now right 5,
+  AMOUNT_OFF left 1 (a9c6d34e, as before: the evidence shows the review wrong, above). This unit's WRONG still listed:
+  K8 1 and C04 2 (refund decisions ranked $0: 717da1c5, 718b7b95, f4cbfd05), C02 1 (d63b9851, $72.77), C24 1 ($138.45).
+- C4's counts (meta ema:unposted): explained claim by claim 101 ($60,166.72); one payment on two remittances 4
+  ($678.42); paid twice 4 ($598.35); paid too much 13 ($925.06); offsets 3 ($144.11; 26, $51,165.02 in the base run).
+- Resolved items carrying a fold decision: 0 (2 at 29f53f6). 6c0787df is closed once for its service; its two repeats
+  folded into it and were not saved.
+
+### Suites
+- The covering files (20 files, 1,581 tests) on python3 3.13 with SQLite 3.53: all passed. The fold hook then became a
+  guarded EMA step; the unit's files with test_ema_wiring, test_archive_rules, test_ema_checks and test_fx_ema ran again
+  on the final code: 485 passed.
+- The unit's three files in 3.11.1 with SQLite 3.40.0, 3.12.3 with 3.45.1 and the newest libraries (3.13.18 with 3.53.1):
+  67 passed in each. No page changed (no node checks). The new SQL (_offset_touches) is plain joins.
+
+### Left for later (code, not the owner's)
+- The 60-day pairing still offers an over-posting's unexplained rest to a payment it touches nowhere (112cee2b's $30.65),
+  and it never pairs a payment with an over-posting of the same day (`_days(...) or 999` reads 0 days as none). Claim by
+  claim, an over-posting could only answer for the bills it touches; that would list such payments in full.
+- A payment the payer reversed on one 835 and paid again on a later one, with EMA holding only the first payment, would
+  read as paid twice (the twice loop does not ask whether the first payment was taken back since). None in this data.
+
 ## Owner questions
 
 1. C04: when a biller backs an overpayment out of EMA, is a refund always sent? The default built: a payment a person
@@ -103,3 +187,8 @@ guard-C (detect.py) and the others stay small.
 3. C02: the review judged two Anthem payments with the same shape differently (one RIGHT, one WRONG: each a payment EMA
    posted $80.95 short, reprocessed lower later, with a PLB of -$80.95 naming the claim). Both stay listed for $80.95;
    which reading of that PLB is right decides both.
+4. One payment on two remittances (the checker of 2026-12-02): a plan's paper-check remittance and its payment vendor's
+   EFT remittance of the same payment (same payer claim numbers and payments, no reversal, at most 31 days apart,
+   `ema_checks.COPY_DAYS`) are read as one payment: no item, counted apart on the Data tab's figures (copy_n). The
+   review's C04 asked to list them for the owner to confirm a refund. If the practice could have deposited both the paper
+   check and the EFT, say so: they would then be refund decisions like the payments paid twice.
