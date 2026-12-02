@@ -2538,11 +2538,28 @@ def _separate_checks(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX temp.ix_ec_sp ON ec_sp(check_no, payer)")
 
 
+def _lone_named_otherwise(claim: dict, ema_who: tuple) -> bool:
+    """Whether the only EMA claim of a claim's content names another patient than the claim's own evidence does (catch-up
+    review A-1): both sides give keyed persons (name and birth date) and share none, or, where either gives no person,
+    both give keyed names and share none. The rule that chooses among several EMA claims of the content, applied to one.
+    With nothing to compare on either side, the EMA claim is taken as it always was. ema_who: (EMA's persons, EMA's
+    names) on that EMA claim's lines."""
+    persons, names = set(claim.get("persons") or ()), set(claim.get("names") or ())
+    pp, nn = ema_who
+    if persons and pp:
+        return not (pp & persons)
+    if names and nn:
+        return not (nn & names)
+    return False
+
+
 def claim_answers(conn: sqlite3.Connection, claims: list[dict]) -> dict:
     """C3e: whether EMA shows each claim answered after it was sent. claims: [{'claim_id', 'sent', 'lines': [(svc, cpt,
-    charge cents)], 'payer_group', 'later_payer'}]. The claim's EMA claim is found by its claim id (the A/R's pairs), else
-    its bill (the map), else the content bridge: the claim's (date, code, charge) rows equal the charge rows of exactly one
-    link that is not the ASC's facility claim, with the payer group agreeing (E8). Answered means a net insurance payment, a
+    charge cents)], 'payer_group', 'later_payer', 'persons', 'names'}]. The claim's EMA claim is found by its claim id (the
+    A/R's pairs), else its bill (the map), else the content bridge: the claim's (date, code, charge) rows equal the charge
+    rows of exactly one link that is not the ASC's facility claim, with the payer group agreeing (E8), unless that link
+    names another patient than the claim's own evidence does (_lone_named_otherwise: 'named_otherwise' then gives it as
+    context); among several, the one whose patient is the claim's. Answered means a net insurance payment, a
     $0 answer (a $0 row under a check that carries its proof: zero_answer_sql) or a payer's non-routine reason, posted after
     the claim was sent, on that EMA claim. A bare $0 row answers nothing: the first one after the send is kept for the
     item's note ('bare_zero'). Payments under the ASC's separate-payee checks never count, and a status alone never answers.
@@ -2551,7 +2568,8 @@ def claim_answers(conn: sqlite3.Connection, claims: list[dict]) -> dict:
     postings, and comes with 'second_payer' and what the first payer left, what EMA leaves open and what the patient paid on
     the visit (gapfix G6 and its review r1-1, r2-4).
     Returns {claim_id: {'answered', 'how', 'on', 'paid_cents', 'link', 'bridge', 'bare_zero'}}, and 'candidates' (how many
-    EMA claims share its content) for a claim the content bridge could not choose among several."""
+    EMA claims share its content) for a claim the content bridge could not choose among several, 'named_otherwise' (the
+    lone EMA claim of its content, which names another patient) for one it would not take."""
     _prepare(conn)
     out: dict = {}
     items = [c for c in claims if c.get("claim_id")]
@@ -2559,6 +2577,7 @@ def claim_answers(conn: sqlite3.Connection, claims: list[dict]) -> dict:
     for part in _chunks(items):
         found: dict[str, tuple] = {}
         several: dict[str, int] = {}        # claim id -> EMA claims of its content when none could be chosen ('candidates')
+        named_otherwise: dict[str, int] = {}    # claim id -> the only EMA claim of its content, which names another patient
         second_of: set[str] = set()         # claims found through their EMA claim's second payer
         groups_of: dict = {}                # payer name -> group, for the EMA claims' second payers
         _temp(conn, "ec_ca", ["cid TEXT PRIMARY KEY", "sent TEXT", "grp TEXT"],
@@ -2638,10 +2657,12 @@ def claim_answers(conn: sqlite3.Connection, claims: list[dict]) -> dict:
             # whose patient is the claim's (its keyed name with the birth date where both give one, else the keyed name: the
             # claim's own evidence, its 837 first) is its EMA claim, when exactly one is (the release's August 2026 hand
             # test: such claims were chased as never answered while EMA showed them paid)
-            many = {cid: lks for cid, lks in by_claim.items() if len(lks) > 1
-                    and (need[cid].get("persons") or need[cid].get("names"))}
+            # (the same rule judges a lone EMA claim of the content: one that names another patient is not the claim's,
+            # catch-up review A-1, below)
+            named = {cid: lks for cid, lks in by_claim.items() if need[cid].get("persons") or need[cid].get("names")}
+            many = {cid: lks for cid, lks in named.items() if len(lks) > 1}
             who_of: dict[int, tuple] = {}
-            for lpart in _chunks(sorted({lk for lks in many.values() for lk in lks})):
+            for lpart in _chunks(sorted({lk for lks in named.values() for lk in lks})):
                 _temp(conn, "ec_bw", ["link INTEGER PRIMARY KEY"], [(x,) for x in lpart])
                 for lk, per, nk in conn.execute("SELECT link, person, name_key FROM ema_lines WHERE link IN (SELECT link FROM temp.ec_bw)"):
                     pp, nn = who_of.setdefault(lk, (set(), set()))
@@ -2652,6 +2673,13 @@ def claim_answers(conn: sqlite3.Connection, claims: list[dict]) -> dict:
             for cid, lks in by_claim.items():
                 tag = "_secondary" if cid in second_of else ""
                 if len(lks) == 1:
+                    if cid in named and _lone_named_otherwise(need[cid], who_of.get(lks[0], (set(), set()))):
+                        # the only EMA claim of the content names another patient than the claim's own evidence (its 837
+                        # names its patient since READ_VERSION 2): not its own, so another patient's payment never answers
+                        # it and another patient's unanswered claim is not hidden behind it. The claim is then one whose
+                        # EMA claim was not found: listed when due, else counted with its dollars
+                        named_otherwise[cid] = lks[0]
+                        continue
                     found[cid] = (lks[0], "content" + tag)
                 elif cid in many:
                     persons, names = set(need[cid].get("persons") or ()), set(need[cid].get("names") or ())
@@ -2668,6 +2696,8 @@ def claim_answers(conn: sqlite3.Connection, claims: list[dict]) -> dict:
                    "bridge": got[1] if got else None, "bare_zero": None}
             if not got and several.get(cid):
                 res["candidates"] = several[cid]       # EMA claims of its content, none chosen (the unseen count's 'ambiguous')
+            if not got and cid in named_otherwise:
+                res["named_otherwise"] = named_otherwise[cid]   # the lone EMA claim of its content, another patient's (context)
             if got and cid in second_of:
                 res["second_payer"] = True             # found through its EMA claim's second payer: only its postings answer it
                 # what the first payer left (the charge less insurance's payments and contractual adjustments: the second
