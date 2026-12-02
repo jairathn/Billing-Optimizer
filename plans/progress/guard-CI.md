@@ -22,9 +22,14 @@ Commits, first run: 62dbb3f (K10, C12), 4de6bf7 (C10, F), d680793 (the -59 twin)
 item listed under another), 8d828dc (README), 4957bde (test clinician numbers). Second run: 182b4f1 (Q, C10's decided
 carrier, F for any item; tests/test_fx_people.py's superseded expectation), f94b134 (C03 sizing, C12 across bills),
 2d2fbf3 and 7df397e (two more abstentions of the sizing, found by the measurement), dcc3c69 (a decided carrier is an
-expired or settled one: a person's write-off in EMA is no answer, tests/test_gap_unseen.py), and this file.
+expired or settled one: a person's write-off in EMA is no answer, tests/test_gap_unseen.py), and this file. The mend after
+the independent check of 2 Dec 2026 (below): cec774b (K10 netted per service, never per day; C03's patient share is every
+PR amount, a refund never above EMA's credit), e177172 (each service a recoupment took needs a standing payment of its
+own), 9cf1d54 (once.py in detect.RULE_FILES: a change to it re-analyses after a deploy), b293339 (found by measuring the
+mend: a recode is tied to its claim by the reversal of its payment or by a corrected claim answered as a whole; EMA's books
+alone never net a payment the 835s show paid once), and this file.
 
-Tests: `tests/test_guard_ci.py` (59 tests: invented data, both store kinds through a detection run where the rule lives
+Tests: `tests/test_guard_ci.py` (82 tests: invented data, both store kinds through a detection run where the rule lives
 in detection or in a state the run stores; the cross-item pass also on its own). Each test that fixes a cluster failed on
 the code before its fix for the reason the cluster names, and passes now.
 
@@ -32,7 +37,7 @@ the code before its fix for the reason the cluster names, and passes now.
 
 | Cluster | Verdict | Change |
 |---|---|---|
-| K10 (5 WRONG) | fixed | a takeback is netted against every processing of the service day by the payer company (`once.correction_net`): at least two processings paid, and the day still nets the payer's newest full payment after every reversal and recoupment (the 835s): done, `takeback_netted`, the netting as proof. A replacement that recoded the code (14301 paid again as 14021 or 14001) nets the same way. Where the 835s on file net short, EMA's postings of the day's lines (at least one takeback posted, the newest full payment still held from that company, nothing open) are the proof, and the gap between EMA and the 835s is named in the item's words |
+| K10 (5 WRONG) | fixed | a takeback is netted per service, never per day (`once.correction_net`, the mend of 2 Dec 2026): the code taken back, the code it was billed as, and the code that replaced it when the same claim was answered again recoded (`once.replaced_by`: by the same payer company, either with the payer's reversal of the claim, tied by the line it reverses or by the claim's payer claim number, the replacement in its remittance or under one of those numbers, or as a whole, a corrected claim carrying every other code the first answer had; exactly that code gone and one code new: 14301 paid again as 14021 or 14001). Another code's payment on the same bill and day never counts (a split claim's other payer claim number, a reprocessing that dropped or denied the code). The service was paid again, a payment of it still stands, and what stands is at least the payer's newest full payment of it after every reversal and recoupment (the 835s): done, `takeback_netted`, the netting as proof, the services and any recode named. A recoupment listing nets the services of the answer its reference names (pooled across them only: the ledger spreads one recoupment over the lines it names), each service with a standing payment of its own. Where the 835s on file net short, EMA's postings of each service's lines (at least one takeback posted, the newest full payment still held from that company, nothing open) are the proof, and the gap between EMA and the 835s is named in the item's words. Otherwise the takeback is work, or waits under the reprocessing's denial (C10) |
 | C12 (1 WRONG, 2 UNSURE) | fixed | a second payer's share taken back after the first payer's newest standing answer of the code and day (on or before the takeback) paid nothing and left nothing on the patient (CO, OA or PI only): done, `second_share_taken_back_correctly`. A replacement of its own payment nets as K10. Netting by service across a void and its replacement (`once.person_net`, the second run): a takeback of one part of a service (-26, -TC or the whole) is netted across the same patient's other bills of that service by the same payer company (the same member id and name on the claims, read in memory only): billed whole on one bill and again in its parts on others, one full payment still standing (the newest whole payment, or the newest of each part together) means the takeback returned a duplicate (done, `takeback_netted`, the bills counted in the words). A part on two bills is two units and is never netted. When the whole payment was taken back too, nothing stands and both takebacks stay work (the reviewers' other reading; one decision for the service is not built) |
 | C10 (4 WRONG, 1 UNSURE) | fixed | after every state is decided, an item beside a listed item carrying the same money on the same service waits under it (`once.listed_once`, rule `listed_under`, the kept item named, ranked $0, its follow-up day the kept item's or 30 days): a NO_ANSWER under the payer's denial of every code it lists (EMA_DENIED, or an 835 denial by the same payer company), or under the items its evidence names as carrying its remainder when nothing of its own is left, also when those were decided by the clock or the payer (77e83f2c: its remainder sits on a denial that expired before the review; it waits under it, the denial's state named, decided again every run; a remainder a person wrote off in EMA, accepted on the owner's list of staff write-offs, is no answer from the claim's payer and the claim stays work, as tests/test_gap_unseen.py has it); a TAKEBACK under the credit balance item of its service when EMA's line no longer holds the payment taken back; a TAKEBACK under the payer's denial of the service (its code or the code it was billed as) answered with the takeback or after it |
 | F (5 WRONG) | fixed | an item whose state is the credit on its line (`credit_refund`, `patient_paid_co`) waits under the credit balance item of that line: a denial, and now any other item (an underpayment decided as the credit on its line, 17311 on the copy); a whole-claim denial is matched by the codes its evidence lists. The cluster asked for the denial decided alone (expired, else open); listed under the credit instead, it is counted once now, and when the credit leaves the lists the next run decides the denial alone (expired if its windows closed) |
@@ -40,7 +45,7 @@ the code before its fix for the reason the cluster names, and passes now.
 | K15 (3 WRONG) | fixed for 2 | 3097fcfd: a wound drained or closed again (10140, 10180, 12020, 12021, 13160) inside the 10- or 90-day global period of a surgery the patient had paid, by any clinician, with no 78 or 79: done, `inside_global_period`, the period named. c24e9ef0: an older whole-claim denial (CLAIM_DENIED_UNPAID) of a bill and day whose codes the newest answer lists again waits under the newest (it had already expired at dcc7194). 2675a944 is not fixed (below) |
 | -59 twin (5 WRONG in K4) | fixed | `detect.later_payment` counts a payment of the code on the claim's other line with a distinct-service modifier (59, XE, XS, XP, XU) in the same answer (`once.twin_paid`); the units check still needs every unit billed of the code paid |
 | K16 (1 WRONG) | fixed | an office visit denied CO-97 or CO-18, no procedure that day on any of the patient's claims, while the same patient's visit of that day and rendering clinician was paid on another claim: done, `visit_paid_other_claim`, the paid line as proof, and where the denied level is higher the difference named (owed only if the note supports it; then correct the paid claim) |
-| C03 (3 WRONG, 4 AMOUNT_OFF, 1 UNSURE) | sized and named; the WRONG stay listed as posting tasks (owner question 1) | `once.credit_by_835`: where every insurer dollar EMA holds on the claim is on an 835 (else today's sizing and words stand: a hand-keyed payment, CHAMPVA or Tricare with no 835), each payer company's processings of each service are netted (what its paying lines still hold after reversals and recoupments) against its newest answer (a copy's CO-18 or B13 denial is not one): more is its overpayment (paid twice, never taken back). The patient's share is what the first payer's newest answer left (PR 1, 2, 3, 187) less what second payers paid of it; the patient's payments above it are theirs. What is left of EMA's credit is EMA's own posting. Nothing owed back: `credit_posting_gap`, "EMA's postings differ from the 835s by $X. Fix the posting; nobody is owed", a posting task ranked $0, its own step in the drawer. Owed back: `credit_refund` sized at what is owed back, each part named, the posting part beside it. Abstains where a second payer paid above the share the first payer left (Medicaid's rule, owner question), no first payer's 835 answered a line, the 835s hold a reversal of the services, a payer paid other amounts or its newest answer is $0 beside a payment, money received above the first payer's allowed is not assigned (two payers paying one share), or a paying second payer reads the patient's share otherwise |
+| C03 (3 WRONG, 4 AMOUNT_OFF, 1 UNSURE) | sized and named; the WRONG stay listed as posting tasks (owner question 1) | `once.credit_by_835`: where every insurer dollar EMA holds on the claim is on an 835 (else today's sizing and words stand: a hand-keyed payment, CHAMPVA or Tricare with no 835), each payer company's processings of each service are netted (what its paying lines still hold after reversals and recoupments) against its newest answer (a copy's CO-18 or B13 denial is not one): more is its overpayment (paid twice, never taken back). The patient's share is every PR amount of the first payer's newest answer (a deductible, coinsurance or copay, and a service not covered: PR-96, 204, 27; the mend of 2 Dec 2026) less what second payers paid of it; the patient's payments above it are theirs, never sized above EMA's credit (the sizing abstains: today's sizing, the credit, stands). What is left of EMA's credit is EMA's own posting. Nothing owed back: `credit_posting_gap`, "EMA's postings differ from the 835s by $X. Fix the posting; nobody is owed", a posting task ranked $0, its own step in the drawer. Owed back: `credit_refund` sized at what is owed back, each part named, the posting part beside it. Abstains where a second payer paid above the share the first payer left (Medicaid's rule, owner question), no first payer's 835 answered a line, the 835s hold a reversal of the services, a payer paid other amounts or its newest answer is $0 beside a payment, money received above the first payer's allowed is not assigned (two payers paying one share), or a paying second payer reads the patient's share otherwise |
 
 Every rule was broken on purpose and its tests seen to fail, then restored exactly (`git diff` clean). First run: the 835
 netting (4 failed), the EMA netting (2), the second share (2), F (1), C10 takeback (3), C10 claim nobody answered (2),
@@ -58,6 +63,42 @@ correct recovery (done, `second_share_taken_back_correctly`). The test still ass
 the patient, no Billed the patient button) and keeps the case with no first payer's answer on file as the takeback's own
 work. Nothing was skipped or deleted.
 
+## The independent check of 2 Dec 2026 (the mend)
+
+Two blocking problems, both confirmed with failing tests (invented data, both store kinds) before the fix:
+
+1. K10 netted the whole service day, not the service. `full` was the newest processing's total and `net` every paying line
+   of the bill's day from that payer company, so another code's payment closed a real takeback as "returned a duplicate
+   payment" (the checker's probes: a split claim whose other payer claim number paid 11102 while 17311's payment was
+   recouped or reversed; on the copy 37805959, 751b4848, 4c28e037, f63f5784). Fixed: netted per service (the code, the
+   code it was billed as, the code that replaced it when the same claim was answered again recoded: `once.replaced_by`),
+   a correction on the 835s required for both proofs (a service paid by two processings), a standing payment of each
+   service, a service short on its own paid again, pooling only across a recoupment's own services, EMA's proof per
+   service, and a recoupment listing netting the answer its reference names. Otherwise the takeback stays work, or waits
+   under the reprocessing's denial (C10's rule is no longer pre-empted).
+2. C03 counted only PR 1, 2, 3 and 187 as the patient's share and did not cap the patient's part at the credit, so a
+   non-covered amount the patient paid (PR-96, 204, 27) read as an overpayment and was sized above EMA's credit. Fixed:
+   every PR amount of the first payer's newest answer is the patient's share (and a second payer's own reading of it is
+   read the same way), and a patient's refund the 835s read above EMA's credit abstains (today's sizing, the credit).
+
+Tests added to tests/test_guard_ci.py (both store kinds unless noted): a recoupment of one split claim's payment, a
+reversal of one split claim with nothing paying its code again (across a year end), a replacement that dropped the code
+taken back (37805959's shape), PR-96 and PR-204 shares the patient paid (on a leap day), a refund the 835s read above
+EMA's credit (across a year end), two direct tests of correction_net (a service paid once never covered by another
+service's surplus; a service whose every payment was taken back never covered either), and, from the measurement below, a
+recode whose reversal carries another payer claim number, a one-line recode tied to its claim only by the reversal of its
+payment, a corrected claim answered after the recoupment with the code recoded, and EMA's books never netting alone a
+payment the 835s show paid once. A last test keeps once.py among the files that version detection. Two K10 tests changed on purpose:
+the corrected-claim recoupment now asserts the figures of the services it took ($922.78: 17311 and 14040) instead of the
+day's ($1,000.34), and the EMA proof asserts each recoupment's own services (PC100's two, PC200's three). Nothing was
+skipped or deleted.
+
+Break checks (each restored exactly, the file's hash compared): the day pooled again (6 failed), no recode (2), the
+recoupment's named answer ignored (4), a service paid once covered by pooling (1), a service with nothing standing
+covered by pooling (1), the cost share only (4), no cap at the credit (2), once.py left out of the rule files (1), the
+reversal tied by its payer claim number only (2), no corrected claim answered as a whole (2), EMA alone allowed to net
+(2), a split answer allowed to join without the first answer's other codes (4).
+
 ## What is left, and why
 
 - 2675a944 (K15): a NO_ANSWER whose second payer (a Medicaid plan) answered $0 on its own check, posted by EMA on an EMA
@@ -73,6 +114,16 @@ work. Nothing was skipped or deleted.
   netting; joining it to the credit sizing is left.
 - C12's two UNSURE items: netted across the bills when the whole payment still stands; when it was taken back too, both
   takebacks stay (one decision for the service, one item, is not built).
+
+- K10 after the mend: a one-line claim recoded by a corrected claim with no reversal is not read as a replacement
+  (nothing but a reversal ties a one-line answer to the one it replaces: a split claim's halves share the claim id), and
+  two codes recoded at once are not netted (which replaced which is unknown): such a takeback stays work, visible. One
+  shape on the copy (53a9e712) is the other way round: the code taken back was itself a corrected claim's recode of a
+  repair already paid under the first code, and that first payment still stands; per service it reads as lost (expired,
+  as in the original store) though the repair is paid once. A recoupment whose reference names no answer of the claim
+  nets the lines the ledger applied it to.
+- For the integrator: remitwatch/settled.py (guard A) is not in detect.RULE_FILES either (once.py now is, 9cf1d54), so a
+  change to it alone leaves DETECT_VERSION as it was and neither host analyses again after a deploy.
 
 ## Owner questions (defaults built)
 
@@ -101,8 +152,45 @@ work. Nothing was skipped or deleted.
   image serialized: the allowed exception on that build), the same 9 as on dcc7194; 173 passed with test_guard_ci.py on
   3.12 with 3.45, the newest libraries and python3.
 - No page changed: no node checks.
+- The mend, on its final code (b293339): the covering files (every test file naming a takeback, a credit balance, a
+  reversal or a recoupment, and tests/test_docs.py: 62 files) on python3 3.13 with SQLite 3.53: 827, 1,373 (1 skipped)
+  and 1,306 passed, nothing failed. tests/test_guard_ci.py (82 tests) passed on each of the four environments (3.11.1
+  with SQLite 3.40.0, 3.12.3 with 3.45.1, the newest libraries 3.13.18 with 3.53.1, python3). The takeback, credit and
+  rule-version files (15 files, 510 tests) on 3.12.3 with SQLite 3.45.1: all passed; on 3.11.1 with SQLite 3.40.0 one
+  failed, tests/test_payer_code_rules.py's serverless panel test, "Connection has no attribute serialize" (a store image
+  serialized: the allowed exception on that build).
 
-## Measurement
+## Measurement after the mend (2 Dec 2026)
+
+One cycle of the final code (b293339) on a fresh private copy (the backup API; the originals never changed), the gold
+check with the owner's work left out, aggregates only; the copy deleted after. Against this unit's previous final
+measurement (m5, 1d601ad, the code the checker read):
+
+| | m5 (1d601ad) | mend (b293339) |
+|---|---|---|
+| Work now (billers' list) | 3,247 items, $453,673.40, sort value $220,122.76 | 3,251 items, $453,789.13, sort value $220,238.49 |
+| WRONG gone / still listed | 403 / 320 | 403 / 320 |
+| RIGHT left the list | 34 (the same 34 as the base) | 34 (the same 34) |
+| AMOUNT_OFF now right / still off / left | 5 / 49 / 3 | 5 / 49 / 3 |
+
+Every CHECK line of the gold check is the same, and wave 1's K10 stays at 0 WRONG listed (9faf72e2 and 4be6c1f6 netted as
+recodes, 16b63b53, 88072937 and 4a227930 as recoupments of the answer each names). The 4 more Work now items ($115.73)
+are takebacks the reviewers never saw whose own code was never paid again, back on the list as in the original store:
+37805959 and 649d900e (99213 dropped or reprocessed to $0) and a second payer's two per-unit shares of 11301 taken back.
+
+Takebacks: 29 netted ($10,190.88: 13 by the 835s, 16 by EMA's books), 9 of them recodes (14301 as 14001 twice, as
+14021 four times, 11404 as 11402 twice, 77401 as 0394T once). Of the 45 netted at 1d601ad, 29 still are and 16 are not:
+8 expired as in the original store ($11,843.89 counted as lost again, among them 751b4848's J3245, 4c28e037 and
+f63f5784), 3 wait under the reprocessing's denial (C10), 2 are work (above), 2 are the second payer's shares (above), and
+be1bafd3 is decided by C12's own rule (taken back correctly). An intermediate measurement of the mend (m7, e177172) had
+lost three true recodes (a reversal under a new payer claim number; a corrected claim after a recoupment) and netted two
+payments the 835s show paid once from EMA's books alone; b293339 fixed both, each with its failing test first.
+
+Credits: unchanged on the copy (49 of 300 open credit items sized from the 835s: 27 refunds, 17 posting gaps, 5 takebacks
+EMA never posted; 19 patient refunds, $3,225.09). As the checker found, no live credit carries a PR reason outside 1, 2,
+3 and 187, and no patient refund the 835s read passes EMA's credit.
+
+## Measurement (the first two runs)
 
 One cycle of each tree on a private copy of world.sqlite and ema_ledger.sqlite (sqlite backup API, the originals never
 changed; plans/tools/world/cycle_run.py, run day 2026-11-24), then the gold check with the owner's work left out
