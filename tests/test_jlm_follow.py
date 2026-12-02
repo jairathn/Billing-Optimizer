@@ -13,6 +13,12 @@ billers' list may be already worked or settled, and no money owed may be left on
    codes (88312-26 beside 88305-26, a visit beside a pathology part) were still owed. Every line the claim lists is asked
    now: done only when the global answers every line with money on it; otherwise the claim stays listed for the codes
    still owed, worth what they are worth (the run stores that size), with the answer that covers the others named.
+3. K3 retires the id the item has, and never a downcode still owed. A second payer's $0 line answering a downcode with
+   only OA-23, CO-45 or CO-253 was read as an echo whatever was on file, and every K3 kind retired the line's
+   CODE_CHANGED id, while the base's item for a downcode is DOWNCODE_SVC06's. Now the id retired (and the id a bundled
+   visit keeps) is the one the base gives the line; a second payer's downcode is an echo only when the first payer's
+   answer of the service is on file (with none, its line is the only answer: the downcode stays listed); and a downcode
+   answered in $0 pieces is a split only beside a piece that carries the service's money.
 
 Every patient, member number, claim, payer and amount is invented. Each test runs on the server's file store and on the
 compact in-memory store the serverless cycle builds.
@@ -269,4 +275,105 @@ def test_2_the_837_pass_lists_a_claim_only_for_the_codes_no_payer_answered(tmp_p
     lines = json.loads(f["evidence"])["lines"]
     assert [ln[0] for ln in lines] == ["88312"] and f["procedure_code"] == "88312", lines
     assert f["work_state"] == "work_now" and f["shortfall_cents"] == lines[0][3], (f["work_state"], f["shortfall_cents"], f["state_basis"])
+    s.close()
+
+
+# ================================================================== 3: K3 retires the id the item has, never a downcode owed
+from remitwatch.detect import _fid  # noqa: E402
+from tests.test_guard_jlm import _visits as _rates  # noqa: E402  (a payer's usual rate: 25 other patients' paid lines)
+
+
+def _k3_run(s) -> tuple[Detector, dict]:
+    det = Detector(s, run_id="k3", today="2026-08-01")
+    det.run()
+    return det, {r["finding_id"]: dict(r) for r in s.query("SELECT * FROM findings WHERE COALESCE(stale,0)=0")}
+
+
+def _line_of(s, pcn: str, charge_cents: int) -> str:
+    return s.conn.execute("SELECT line_key FROM lines WHERE patient_control_number=? AND charge_cents=?", (pcn, charge_cents)).fetchone()[0]
+
+
+HUMANA_RATES = ("20260301", "99214", "150.00", "110.00", "99213", "110.00", "80.00")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_3_a_second_payers_downcode_with_no_first_answer_on_file_stays_listed_under_its_own_id(tmp_path, kind):
+    """Humana, paying second, answered the 99214 as 99213, paid $0, OA-23 and CO-45 only; Medicare's answer of the visit is
+    not on file. The second payer's line is the only answer on file: the downcode (Medicare's, which Humana repeats) is
+    still owed, so it stays listed as DOWNCODE_SVC06 under the id the line has, never retired as an echo of an answer
+    nobody has."""
+    s = _store(tmp_path, kind)
+    rates = _rates(3000, 25, "99214", "150.00", "110.00", payer_dos="20260301") + _rates(3100, 25, "99213", "110.00", "80.00", payer_dos="20260301")
+    echo = svc("99213", "150.00", "0.00", None, "CAS*OA*23*120.00~CAS*CO*45*30.00~", orig="99214", dos="20260405")
+    _remits(s, tmp_path, rates + [clp("CB0077777C024", "H7777700", echo, status="2", cfi="15", dos="20260405", charge="150.00")],
+            "20260720", payer="HUMANA", payer_id="61101")
+    det, rows = _k3_run(s)
+    lk = _line_of(s, "CB0077777C024", 15000)
+    dc = [r for r in rows.values() if r["line_key"] == lk]
+    assert [(r["signal"], r["finding_id"]) for r in dc] == [("DOWNCODE_SVC06", _fid("DOWNCODE_SVC06", lk))], dc
+    assert _fid("DOWNCODE_SVC06", lk) not in det.retired and _fid("CODE_CHANGED", lk) not in det.retired, det.retired
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_3_an_echo_of_a_downcode_retires_the_id_the_item_has(tmp_path, kind):
+    """Medicare's answer of the visit is on file (it paid the 99214 as billed): Humana's $0 99214-as-99213 with OA-23 and
+    CO-45 only repeats it, no item. The line's item, listed while Medicare's answer was missing, leaves by the named rule
+    (code_change_echo) under the id it has, DOWNCODE_SVC06's: never under CODE_CHANGED's, which would leave the listed item
+    vanished, with no rule named."""
+    s = _store(tmp_path, kind)
+    rates = _rates(3000, 25, "99214", "150.00", "110.00", payer_dos="20260301") + _rates(3100, 25, "99213", "110.00", "80.00", payer_dos="20260301")
+    echo = svc("99213", "150.00", "0.00", None, "CAS*OA*23*120.00~CAS*CO*45*30.00~", orig="99214", dos="20260405")
+    _remits(s, tmp_path, rates + [clp("CB0077777C024", "H7777700", echo, status="2", cfi="15", dos="20260405", charge="150.00")],
+            "20260720", payer="HUMANA", payer_id="61101")
+    _, rows = _k3_run(s)
+    lk = _line_of(s, "CB0077777C024", 15000)
+    assert _fid("DOWNCODE_SVC06", lk) in rows                     # listed: Medicare's answer is not on file yet
+    first = svc("99214", "150.00", "90.00", "112.50", "CAS*CO*45*37.50~CAS*PR*2*22.50~", dos="20260405")
+    _remits(s, tmp_path, [clp("CB0077777C017", "1EG4TE5MK73", first, dos="20260405", charge="150.00", paid="90.00")], "20260710",
+            payer="MEDICARE KY", payer_id="15102")
+    det, rows = _k3_run(s)
+    assert not [r for r in rows.values() if r["line_key"] == lk], [r["signal"] for r in rows.values() if r["line_key"] == lk]
+    assert det.retired.get(_fid("DOWNCODE_SVC06", lk)) == "code_change_echo", det.retired
+    assert _fid("CODE_CHANGED", lk) not in det.retired
+    assert det.ema_counts["code_change_echo"] == 1 and det.ema_counts["code_change_echo_cents"] == 15000
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_3_a_downcode_answered_in_two_pieces_stays_listed_on_the_piece_that_carries_its_money(tmp_path, kind):
+    """Anthem answered a 99214 in two $0 pieces, both reported as 99214 billed, 99213 paid: one allowed $80.00 and put on the
+    patient's deductible (PR-1), one the CO-45 write-down. K3 read each as a piece of a service the other line carries, so
+    the downcode left the lists with no line holding it. The piece that carries the service's money is the downcode
+    (DOWNCODE_SVC06, under its own id); the write-down piece leaves as a split, under the id its item has."""
+    s = _store(tmp_path, kind)
+    rates = _rates(3200, 25, "99214", "150.00", "110.00", payer_dos="20260301") + _rates(3300, 25, "99213", "110.00", "80.00", payer_dos="20260301")
+    pieces = (svc("99213", "80.00", "0.00", "80.00", "CAS*PR*1*80.00~", orig="99214", dos="20260405")
+              + svc("99213", "40.00", "0.00", None, "CAS*CO*45*40.00~", orig="99214", dos="20260405"))
+    _remits(s, tmp_path, rates + [clp("CB0088888C017", "A8888800", pieces, dos="20260405", charge="120.00")], "20260720",
+            payer="ANTHEM", payer_id="00660")
+    det, rows = _k3_run(s)
+    carry, piece = _line_of(s, "CB0088888C017", 8000), _line_of(s, "CB0088888C017", 4000)
+    got = [(r["signal"], r["finding_id"]) for r in rows.values() if r["line_key"] in (carry, piece)]
+    assert got == [("DOWNCODE_SVC06", _fid("DOWNCODE_SVC06", carry))], got
+    assert det.retired.get(_fid("DOWNCODE_SVC06", piece)) == "code_change_split", det.retired
+    assert _fid("CODE_CHANGED", piece) not in det.retired and _fid("DOWNCODE_SVC06", carry) not in det.retired
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_3_a_visit_bundled_under_a_lower_visits_code_keeps_the_id_the_line_has(tmp_path, kind):
+    """Anthem reported a second visit of the day as 99214 billed, 99213 paid, $0, CO-97 N19, beside the 99213 it paid: K3
+    makes it the visit's bundling denial under the id the line had, which for a level lowered within its family is
+    DOWNCODE_SVC06's (so a person's work on it stays with it), never CODE_CHANGED's."""
+    s = _store(tmp_path, kind)
+    lines = (svc("99213", "110.00", "80.00", "80.00", "CAS*CO*45*30.00~", dos="20260405")
+             + svc("99213", "150.00", "0.00", None, "CAS*CO*97*150.00~LQ*HE*N19~", orig="99214", dos="20260405"))
+    _remits(s, tmp_path, [clp("CB0099999C017", "A9999900", lines, dos="20260405", charge="260.00", paid="80.00")], "20260720",
+            payer="ANTHEM", payer_id="00660")
+    _, rows = _k3_run(s)
+    lk = _line_of(s, "CB0099999C017", 15000)
+    got = [r for r in rows.values() if r["line_key"] == lk]
+    assert len(got) == 1 and got[0]["signal"].startswith("EM_BUNDLED") and got[0]["finding_id"] == _fid("DOWNCODE_SVC06", lk), \
+        [(r["signal"], r["finding_id"]) for r in got]
     s.close()

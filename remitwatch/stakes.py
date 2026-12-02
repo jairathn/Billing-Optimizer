@@ -185,17 +185,55 @@ BUNDLE_CARCS = frozenset({"97", "236", "234"})
 BUNDLE_RARCS = frozenset({"N19", "M15"})
 
 
+def code_change_id(orig: str | None, code: str | None) -> str:
+    """The id signal the base gives a line answered under another code than the one billed (detect.run_line_rules): a
+    level lowered within its family is a downcode (DOWNCODE_SVC06, the HMO question K20 too), any other pair a code change
+    (CODE_CHANGED). K3 retires that id, or keeps it on the item it makes, so the item a person worked is the one that
+    leaves by the named rule or carries on (JLM follow-up 3)."""
+    from .fees import is_downcode
+    return "DOWNCODE_SVC06" if is_downcode(orig, code) else "CODE_CHANGED"
+
+
+def _first_answers(det: Any) -> set[tuple]:
+    """(bill, date of service, code) of every line a payer answered as the primary payer (claim status 1 or 19), under the
+    code it paid and the code billed: whether the first payer's answer of a service is on file. Built once a run."""
+    got = det.__dict__.get("_jlm_first_answers")
+    if got is None:
+        from .detect import bill_of
+        got = set()
+        for x in det.lines:
+            if x.get("claim_status_code") not in ("1", "19"):
+                continue
+            key = (bill_of(x.get("patient_control_number")), x.get("service_date"))
+            for c in (x.get("procedure_code"), x.get("original_procedure_code")):
+                if c:
+                    got.add(key + (c,))
+        det.__dict__["_jlm_first_answers"] = got
+    return got
+
+
 def code_change(det: Any, l: dict, orig: str, code: str, adj: list, rarcs: list, primary: bool) -> str | None:
     """What a line the payer reports under another code than the one billed really is (K3): None (a code the payer
     adjudicated instead: the usual rules weigh it), 'echo' (a second payer's processing that only repeats the first
     payer's payment or write-down under a mismatched code pair), 'split' (a write-down or the patient's share of a service
     another line of the claim carries, reported as a line of its own), or 'em_bundled' (a visit the payer bundled into the
-    procedure and reported under the procedure's code). A line the payer paid anything on is always a real answer."""
+    procedure and reported under the procedure's code). A line the payer paid anything on is always a real answer.
+    A downcode (a level lowered within its family) still owed is never one of these (JLM follow-up 3): a second payer's
+    downcode repeats the first payer's only when the first payer's answer of the service is on file (that answer and its
+    own item carry the downcode; with none on file the second payer's line is the only answer, and the downcode is listed
+    from it), and a downcode answered in $0 pieces is a split only beside a piece that carries the service's money (paid,
+    or allowed onto the patient's share: that piece is the downcode's item). The detect hook retires the id the base
+    gives the line (code_change_id)."""
     if (l.get("paid_cents") or 0) > 0:
         return None
+    from .fees import is_downcode
+    down = is_downcode(orig, code)
     reasons = {rc for _g, rc, a in adj if a}
     if not primary and reasons and reasons <= WRITE_DOWN:
-        return "echo"
+        from .detect import bill_of
+        key = (bill_of(l.get("patient_control_number")), l.get("service_date"))
+        if not down or {key + (orig,), key + (code,)} & _first_answers(det):
+            return "echo"
     others = [o for o in det.lines_by_claim.get(l["claim_key"], []) if o["line_key"] != l["line_key"]]
     other_codes = {o.get("procedure_code") for o in others} | {o.get("original_procedure_code") for o in others}
     if code not in other_codes:
@@ -205,6 +243,9 @@ def code_change(det: Any, l: dict, orig: str, code: str, adj: list, rarcs: list,
         return "em_bundled"
     payer = {rc for g, rc, a in adj if a and g in ("CO", "PI", "OA")}
     if payer <= WRITE_DOWN:
+        if down and not any(code in (o.get("procedure_code"), o.get("original_procedure_code"))
+                            and ((o.get("paid_cents") or 0) > 0 or (o.get("allowed_cents") or 0) > 0) for o in others):
+            return None             # no other piece carries the service's money: this one is the downcode's own item
         return "split"
     return None
 
@@ -229,8 +270,9 @@ def em_bundle_signal(code: str, mods: set[str], comp_codes: list[str], top: str 
 
 def emit_em_bundled(det: Any, l: dict, orig: str, code: str, top: str | None, rarc: str | None, rarcs: list) -> None:
     """K3 (d): the payer reported a bundled visit under the procedure's code (17313 billed as 99204-57, CO-97 N19). The
-    item is the visit's bundling denial, with the visit's own code and modifiers, under the id the line had (CODE_CHANGED):
-    the work a person did on it stays with it."""
+    item is the visit's bundling denial, with the visit's own code and modifiers, under the id the line had (code_change_id:
+    CODE_CHANGED, or DOWNCODE_SVC06 for a visit reported under a lower level of its own family): the work a person did on
+    it stays with it."""
     # the visit's own modifiers as billed (SVC06), else the ones the payer repeated on the line
     mods = _mods(l.get("original_modifiers")) or _mods(l.get("modifiers_list"))
     view = dict(l, procedure_code=orig, modifiers_list=sorted(mods), original_procedure_code=None)
@@ -241,7 +283,7 @@ def emit_em_bundled(det: Any, l: dict, orig: str, code: str, top: str | None, ra
     from .codes import GLOBAL_DAYS
     det._emit(sig, "bundling", sev, act, f"{title} ({l.get('payer_group')}; reported under {code})", view, exp, exp, top, rarc,
               {"basis": basis, "same_day_codes": comp, "global_days": [GLOBAL_DAYS.get(c) for c in comp],
-               "reported_as": code, "billed_code": orig}, id_signal="CODE_CHANGED")
+               "reported_as": code, "billed_code": orig}, id_signal=code_change_id(orig, code))
 
 
 def n22_listed(det: Any, l: dict, short: int | None) -> bool:

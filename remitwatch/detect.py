@@ -5429,7 +5429,10 @@ class Detector:
                 if kind_k3 == "em_bundled":
                     stakes.emit_em_bundled(self, l, orig, code, top, rarc, rarcs)
                 elif kind_k3:
-                    stakes.retire(self, _fid("CODE_CHANGED", l["line_key"]), f"code_change_{kind_k3}", l.get("charge_cents"))
+                    # the id the base gives the line: a downcode's is DOWNCODE_SVC06's (JLM follow-up 3), so a listed item
+                    # leaves by this named rule, never vanished
+                    stakes.retire(self, _fid(stakes.code_change_id(orig, code), l["line_key"]), f"code_change_{kind_k3}",
+                                  l.get("charge_cents"))
                 if kind_k3:
                     continue
                 if is_downcode(orig, code) and stakes.hmo_zero(l, adj, pr, allowed, paid):
