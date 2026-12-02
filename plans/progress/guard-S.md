@@ -236,6 +236,16 @@ payer's bill (2 fail), the To do filter off (2 fail), the money since the listin
 write-off not read (1 fail), a person's action not read (2 fail), anything before the listing as the cause (2 fail);
 and for the first mend again: the wait cap off (4 fail), the rest not listed (10 fail).
 
+Environments, the full suite on commit 4b86059 (the four ran at once on a machine shared with other units):
+- venv-newest (the newest libraries) and venv312 (3.12.3, SQLite 3.45.1): 6,119 passed, 2 skipped, 1 xfailed each.
+- python3 (3.13.18, SQLite 3.53.1): 6,118 passed, 1 failed: test_fx_people's f1need billed-the-patient case [file]. It
+  reads the wall clock (states._today(None), a status with no time given) and a named rule decides it, never the
+  trace; it passes alone and with its whole file (114 passed), and in the two full runs above.
+- venv311 (3.11.1, SQLite 3.40.0): 183 failed and 121 errors, run again by id: 301 are the store image's
+  Connection.serialize, which that build lacks (the one exception CLAUDE.md allows; the runtime self-test's failure is
+  the same), and the 3 others (two pages driven in a browser, one timing out) pass on the rerun.
+- The two node checks: 222 cases pass.
+
 Measured after mend 2 on a fresh private copy (one cycle, 2026-11-24, aggregates only, the folder deleted after; no EMA
 step error, the precision guard clean, every open item carries its trace, 10,550 of 10,550):
 - Work now 4,454 ($1,815,046.53 shortfall) before, 4,377 ($1,810,752.89) after: 78 left, 1 joined (a rest,
