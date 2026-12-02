@@ -189,7 +189,8 @@ This unit's own route-outs are all named (the first measurement of this run had 
   the newest libraries (3.13.18 with 3.53.1) and python3 (3.13 with 3.53): all pass.
 - The existing files whose expectations met the owner's defaults (test_claim_after_primary, test_desk, test_ema_wiring,
   test_payer_windows_review; test_insights and test_owner_work earlier) in the four environments: pass, but for two
-  test_owner_work tests that serialize a store image on 3.11.1 (no Connection.deserialize there; they fail on the base too).
+  test_owner_work tests that serialize a store image on 3.11.1 (no Connection.deserialize in that build: the one failure
+  CLAUDE.md allows there).
 - The whole suite on python3, in three parts (the machine is shared): the files before test_claim_after_primary: 717
   passed, 1 skipped, 1 xfailed; from there to test_hotfix2_pages (stopped by the host's time limit at 39%): no failure
   but the two old expectations named above; from test_hotfix2_pages to the end, on the final detection code: 3,509 passed,
