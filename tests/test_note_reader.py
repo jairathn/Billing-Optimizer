@@ -340,6 +340,23 @@ def test_one_a_r_reading_stops_when_its_time_is_up_and_the_rest_wait(store, ledg
     assert (line["notes"], line["ai"], line["keywords"], line["stopped"]) == (12, 8, 4, 4), line
 
 
+def test_no_request_waits_longer_than_the_reading_has_left(store, ledger, tmp_path, claude, monkeypatch):
+    """A round cannot be cut short once it is sent, so each request's own time limit is what the reading has left (a
+    minute at most, five seconds at least): a round that starts with ten seconds left can never hold the run for minutes."""
+    import threading
+    clock, lock = [0.0], threading.Lock()
+    monkeypatch.setattr(NR, "_clock", lambda: clock[0])
+    monkeypatch.setattr(NR, "SECONDS", {"server": 90, "serverless": 90})
+
+    def slow(note):
+        with lock:
+            clock[0] += 10
+        return reading(["call"], said="Called the payer.")
+    fake = claude(slow)
+    load(store, ledger, tmp_path, [], ar_rows=ar_rows([f"Phoned insurer re claim {i}" for i in range(12)]))
+    assert [c["timeout"] for c in fake.calls] == [NR.TIMEOUT_S] * 8 + [10] * 4
+
+
 @pytest.mark.parametrize("left_s, sent", [(30, 8), (-5, 0)])
 def test_the_reading_ends_by_the_runs_own_deadline_and_the_rest_wait(store, ledger, tmp_path, claude, monkeypatch, left_s, sent):
     """A serverless run gives the reading of its files a deadline (half of its time) so that it can still save what it

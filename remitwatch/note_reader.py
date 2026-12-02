@@ -48,6 +48,7 @@ WORKERS = 8                 # notes read at once (a round): a first report's few
 SECONDS = {"server": 900, "serverless": 90}
 MAX_TOKENS = 1024
 TIMEOUT_S = 60              # one note's answer; the SDK tries a failed read twice more by itself
+MIN_TIMEOUT_S = 5           # a request sent with less time left than this still gets this long (an answer takes seconds)
 MAX_NOTE_CHARS = 8000       # a longer note is sent as its first and last parts (EMA appends to a line's note)
 MAX_SAID = 240
 WAIT_MAX = 365
@@ -295,11 +296,11 @@ def facts(got: dict, dates: dict[str, str], idents: list[str], used_model: str) 
             "said": _said(got["summary"], dates, idents) or _said_from(kinds), "model": used_model}
 
 
-def read_note(text: str, idents: list[str], *, client: Any) -> dict:
+def read_note(text: str, idents: list[str], *, client: Any, timeout: float = TIMEOUT_S) -> dict:
     """One note read into its fixed facts. Raises Unread (refused, cut short, not in the fixed form) or the SDK's own
     error; the caller keeps the keywords' reading for that note."""
     clean, dates = prepare(text, idents)
-    with client.messages.stream(model=model(), max_tokens=MAX_TOKENS, system=RUBRIC, timeout=TIMEOUT_S,
+    with client.messages.stream(model=model(), max_tokens=MAX_TOKENS, system=RUBRIC, timeout=timeout,
                                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
                                 messages=[{"role": "user", "content": f"<billing_note>\n{clean}\n</billing_note>"}]) as stream:
         message = stream.get_final_message()
@@ -355,7 +356,9 @@ def read_new(conn: sqlite3.Connection, texts: dict[int, tuple[str, list[str]]], 
             out["sent"] += len(wave)
             failed_before = out["failed"].get("api_error", 0)
             read_before = out["read"]
-            for h, fut in [(h, pool.submit(read_note, text, idents, client=client)) for h, (text, idents) in wave]:
+            # a round cannot be cut short once sent: each request waits no longer than the reading has left
+            wait = max(MIN_TIMEOUT_S, min(TIMEOUT_S, until - _clock()))
+            for h, fut in [(h, pool.submit(read_note, text, idents, client=client, timeout=wait)) for h, (text, idents) in wave]:
                 try:
                     r = fut.result()
                 except Unread as exc:
