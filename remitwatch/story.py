@@ -1878,6 +1878,10 @@ def _corrected_change(f: dict, fx: dict) -> str:
     same = _same_day(None, f)
     minor = bool(same) and all((_global_days(c) or 0) in (0, 10) for c in same)
     if sig == "EM_BUNDLED_NO_MODIFIER":
+        from . import stakes
+        post = stakes.postop_step(f)            # guard JLM (K9): a post-op visit takes 24, and only for an unrelated problem
+        if post:
+            return post + tail_
         return f"Add modifier 25 to {code} (when the note shows a separate problem){tail_}"
     if sig == "EM_BUNDLED_MOD57_MINOR" or (sig == "DENIED_MISSING_MODIFIER" and "57" in mods and minor):
         return (f"Change modifier 57 to 25 on {code} when the note shows a separate evaluation: the same-day procedures "
@@ -2010,7 +2014,7 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
         return (["the authorization number or the portal page showing it"], "The service was authorized: the authorization covers the date of service.")
     if sig == "DENIED_TIMELY_FILING":
         return (["the clearinghouse acceptance report (or 277CA) with the original submission date"], "The claim reached the payer in time.")
-    if sig == "DENIED_PROVIDER":
+    if sig in ("DENIED_PROVIDER", "DENIED_ENROLLMENT"):
         return (["the clinician's enrollment record with its effective date"], "The clinician was enrolled on the date of service.")
     return ([note], f"The service is payable as billed; the attached record supports it.{paid_like}")
 
@@ -2611,6 +2615,9 @@ def _refund_step(f: dict, fx: dict, st: dict, bal: dict, deadline: str | None, b
 
 def _post_step(f: dict, fx: dict, st: dict):
     """A payment or a takeback the 835 carries that EMA never posted."""
+    if st.get("rule") == "ready_for_posting":
+        from . import stakes
+        return stakes.ready_step(f, fx, st)     # guard JLM (C25): EMA holds the payer's remittance, not yet posted
     grp = f.get("payer_group") or "the payer"
     if st.get("rule") == "credit_unposted_takeback":
         tb = st.get("takeback") or S.unposted_takebacks(fx)
@@ -3222,7 +3229,7 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
     if carc == "B9":
         return ("The patient was in hospice: the plan is not liable while the member is enrolled; Original Medicare pays non-hospice care. "
                 "Bill Original Medicare (with GW where it applies), or let it go if it already answered.", [], "Biller", std)
-    if sig == "DENIED_PROVIDER":
+    if sig in ("DENIED_PROVIDER", "DENIED_ENROLLMENT"):
         return ("Fix the clinician's enrollment with the payer (effective date back to the start date), then ask the payer to reprocess every "
                 "claim it denied for it.", ["Credentialing: confirm participation and the effective date.",
                                             "Then one reprocessing request listing every affected claim."], "Credentialing coordinator", std)

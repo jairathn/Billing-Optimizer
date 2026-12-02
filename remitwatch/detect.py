@@ -35,6 +35,8 @@ denial       DENIED_MISSING_MODIFIER   CO-16 with RARC N822/N823/N519: correct a
              DENIED_NONCOVERED         CO-96/204/49/55/200...: verify benefits, bill patient where allowed
              DENIED_TIMELY_FILING      CO-29
              DENIED_PROVIDER           CO-B7/170/171/185/208: enrollment or credentialing failure
+             DENIED_ENROLLMENT         any denial whose reason is enrollment or credentialing (CO-208, N570, CO-185 with
+                                       N767, CO-147 with M16): the owner's question, its id kept (remitwatch.stakes)
              DENIED_DUPLICATE_UNPAID   OA-18/B13 and the same line was never paid on any remit
              DENIED_OTHER              paid $0 with another payer-responsibility CARC
              CLAIM_DENIED_UNPAID       whole claim denied (CLP02 = 4) and never paid later
@@ -54,6 +56,8 @@ fees         FEE_SKIM                  PLB fees withheld (Zelis transaction fees
 contract     CONTRACT_RATE_GAP         commercial payer's usual rate far below Medicare for a high-volume code
              MA_BELOW_MEDICARE         Medicare Advantage payer's usual rate below the Medicare fee schedule
              MPPR_POLICY               payer routinely pays later procedures below the standard 50 percent
+             EM25_REDUCTION_POLICY     payer routinely allows a visit with 25 beside a minor procedure at half its rate
+             HMO_ZERO_ALLOWED          $0 allowed, the whole charge written down, on an HMO product (capitation?)
              CHARGE_BELOW_RATE         the practice's charge is below what the payer allows, so the payer paid the charge
              SECOND_RATE               payer routinely allows a lower amount for a code (PA/NP rate, another office's plan,
                                        multiple-procedure rule, a rate change; or no reason shown, on 5 lines or more): one
@@ -95,6 +99,7 @@ from .codes import (ADD_ON_CODES, AGREEMENT_FILING_NOTE, DRUG_RE, EM_CODES, EM_L
                     legal_deadline, normalize_payer, payer_group_kind, pos_class, rarc_text, rule_at, rule_facts, second_claim_window,
                     window_end)
 from . import codes as _codes
+from . import stakes        # guard JLM: what is at stake, read right, and whose question it is
 from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store
@@ -937,8 +942,13 @@ PATTERN_SQL = "('" + "','".join(PATTERN_SIGNALS) + "')"
 #   (opt out, or keep the fee for the speed), not a claim to appeal. No decision of the owner's in plans/HANDOFF.md or
 #   plans/owner_notes_2026-11-26.md says otherwise.
 # tests/test_owner_work.py keeps the list whole: every signal the rules emit in the 'contract' category must be in it.
+# - and the owner's own questions of guard JLM (2 Dec 2026, remitwatch.stakes): whether to keep billing G2211 to a payer
+#   (G2211_DENIED, one per payer and year), a clinician's enrollment or credentialing with a payer (DENIED_ENROLLMENT: the
+#   claims it denied, each with its dollars and windows), a payer's routine half rate for a visit with 25 beside a minor
+#   procedure (EM25_REDUCTION_POLICY) and $0 allowed on an HMO product (HMO_ZERO_ALLOWED: capitation or another arrangement).
 OWNER_WORK_SIGNALS = PATTERN_SIGNALS + ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE", "MPPR_POLICY", "CHARGE_BELOW_RATE",
-                                        "PROVIDER_RATE_GAP", "EMA_DENIAL_AS_CONTRACTUAL", "FEE_SKIM")
+                                        "PROVIDER_RATE_GAP", "EMA_DENIAL_AS_CONTRACTUAL", "FEE_SKIM", "G2211_DENIED",
+                                        "DENIED_ENROLLMENT", "EM25_REDUCTION_POLICY", "HMO_ZERO_ALLOWED")
 OWNER_WORK_SQL = "('" + "','".join(OWNER_WORK_SIGNALS) + "')"
 # the owner's open questions: the states in which an item still asks for the owner's work or waits on its answer (Work now
 # and Waiting). Done, accepted and expired items keep counting where every closed item counts.
@@ -4985,6 +4995,26 @@ class Detector:
                 # a secondary payer that echoes the primary's code change is the same event, not a second downcode
                 if not primary and (bill_of(l.get("patient_control_number")), l.get("service_date"), orig, code) in primary_changes:
                     continue
+                # guard JLM (K3): a second payer's echo of the first payer's lines, a write-down or patient's share of another
+                # line's service reported as a line, or a visit bundled and reported under the procedure's code is no code
+                # change (stakes.code_change); the bundled visit is its own bundling denial, under the id the line had
+                kind_k3 = stakes.code_change(self, l, orig, code, adj, rarcs, primary)
+                if kind_k3 == "em_bundled":
+                    stakes.emit_em_bundled(self, l, orig, code, top, rarc, rarcs)
+                elif kind_k3:
+                    stakes.retire(self, _fid("CODE_CHANGED", l["line_key"]), f"code_change_{kind_k3}", l.get("charge_cents"))
+                if kind_k3:
+                    continue
+                if is_downcode(orig, code) and stakes.hmo_zero(l, adj, pr, allowed, paid):
+                    # guard JLM (K20): $0 allowed and the whole charge written down on an HMO product is a contract question
+                    # for the owner (capitation, or another arrangement), never a level cut sized at the billed code's rate
+                    exp, basis = self.expected_allowed(l, code)
+                    self._emit(stakes.HMO_SIGNAL, "contract", "medium", "review",
+                               f"{orig} billed, {code} shown, $0 allowed with the whole charge written down on an HMO product "
+                               f"({l['payer_group']}): capitated, or no benefit? Confirm with the payer or the EOB", l, exp, exp, top, rarc,
+                               {"basis": f"{basis}; the paid code's rate", "claim_filing_indicator": "HM", "original_code": orig},
+                               id_signal="DOWNCODE_SVC06")
+                    continue
                 if is_downcode(orig, code):
                     exp, basis = self.downcode_expected(l, orig, code, allowed)
                     short = (exp - allowed) if exp else None
@@ -5055,9 +5085,13 @@ class Detector:
                 if "N22" in rarcs and code not in EM_CODES and allowed > 0:
                     _rate, _b, r = self.usual_rate(l, code)
                     exp, basis = self.expected_allowed(l, code)         # rank-aware: a correctly reduced second procedure is not short
-                    self._emit("CODE_CHANGED", "downcoding", "medium", "review",
-                               f"Payer says it added or changed {code} (remark N22) without reporting the billed code ({l['payer_group']})",
-                               l, exp, (exp - allowed) if (exp and r and exp > allowed) else 0, top, rarc, {"basis": basis, "claim_status": status})
+                    short_n22 = (exp - allowed) if (exp and r and exp > allowed) else 0
+                    if stakes.n22_listed(self, l, short_n22):           # guard JLM (K3): nothing short, or a B13 answer: no item
+                        self._emit("CODE_CHANGED", "downcoding", "medium", "review",
+                                   f"Payer says it added or changed {code} (remark N22) without reporting the billed code ({l['payer_group']})",
+                                   l, exp, short_n22, top, rarc, {"basis": basis, "claim_status": status})
+                    else:
+                        stakes.retire(self, _fid("CODE_CHANGED", l["line_key"]), "code_change_nothing_short", 0)
                     continue
 
             if not primary:
@@ -5066,6 +5100,14 @@ class Detector:
             # ---- level-of-service denials on unpaid visits (CARC 150/186 or a level remark)
             if level_flag and code in EM_CODES and paid == 0 and allowed == 0:
                 exp, basis = self.expected_allowed(l, code)
+                if stakes.modifier_question(carcs, rarcs, mods):
+                    # guard JLM (K19): CO-16 N657 on a visit with 24 or 57 is a modifier question on a procedure day (resend
+                    # with the right modifier and the note), never a level denial; the id it had stays
+                    self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit",
+                               f"{code}-{','.join(mods)} denied CO-16 N657 (bill with the appropriate code): the modifier on a procedure "
+                               f"day, not the visit's level ({l['payer_group']})", l, exp, exp, top or "16", rarc, {"basis": basis},
+                               id_signal="DOWNCODE_LEVEL_DENIED", resolved_by=self.later_payment(l, expected=exp))
+                    continue
                 # a lower-level visit line paid on the same claim and date means the payer swapped the line rather than denied the visit
                 swap = next((o for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"] and (o.get("paid_cents") or 0) > 0
                              and o.get("service_date") == l.get("service_date") and is_downcode(code, o.get("procedure_code"))), None)
@@ -5114,6 +5156,14 @@ class Detector:
                                l, exp, exp, top, rarc, {"basis": basis, "carrier": carrier})
                     self._emit = emit
                     continue
+                if top == "B20" and code not in EM_CODES and code not in ADD_ON_CODES:
+                    # guard JLM (K7): CO-B20 on a procedure says another provider was paid for it (the lab, the surgery center,
+                    # the whole service on another claim): never a bundling denial to appeal as separately reportable; the id
+                    # it had stays. The states close it when the whole service was paid on another claim (stakes)
+                    self._emit("DENIED_OTHER", "denial", "medium", "review", stakes.b20_title(code, l), l, exp, exp, top, rarc,
+                               {"basis": basis, "other_provider": True}, id_signal="PROCEDURE_BUNDLED")
+                    self._emit = emit
+                    continue
                 if top in BUNDLING_CARCS or "M80" in rarcs or "N19" in rarcs or "M15" in rarcs or "N20" in rarcs:
                     if code in EM_CODES:
                         companions = [o for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"]]
@@ -5136,7 +5186,13 @@ class Detector:
                             sig, sev, act, ttl = "EM_BUNDLED_NO_MODIFIER", "high", "correct_and_resubmit", f"{code} billed with a procedure and no modifier 25"
                         else:
                             sig, sev, act, ttl = "EM_BUNDLED_MOD25", "medium", "appeal", f"{code} ({','.join(mods)}) bundled"
-                        self._emit(sig, "bundling", sev, act, ttl, l, exp, exp, top, rarc, {"basis": basis, "same_day_codes": comp_codes, "global_days": globals_})
+                        ev_b = {"basis": basis, "same_day_codes": comp_codes, "global_days": globals_}
+                        post = stakes.postop_of(self, l) if not mods else None
+                        if post:
+                            # guard JLM (K9): no procedure that day, inside the same clinician's global period: a post-op visit
+                            # (24 only if the note shows an unrelated problem); its resend with 24 denied again closes it (states)
+                            ttl, ev_b["postop"] = stakes.postop_title(code, post), post
+                        self._emit(sig, "bundling", sev, act, ttl, l, exp, exp, top, rarc, ev_b)
                     elif code in ADD_ON_CODES:
                         self._emit("ADDON_BUNDLED", "bundling", "high", "appeal", f"Add-on {code} paid $0 as bundled (add-ons are payable with their primary)", l, exp, exp, top, rarc, {"basis": basis})
                     else:
@@ -5267,6 +5323,14 @@ class Detector:
                 if 0 < (l.get("charge_cents") or 0) < rate:
                     # the payer allows the lesser of the charge and its rate: never more than the charge is owed
                     rate, basis = l["charge_cents"], f"{basis}, capped at the line's charge"
+                den_k17 = stakes.denial_instead(adj, rate - allowed, code, allowed, l["payer_group"]) if allowed < rate else None
+                if den_k17:
+                    # guard JLM (K17): an authorization or coverage denial makes up the shortfall of a line allowed at nearly
+                    # nothing: that denial, sized, ranked and dated as one (the id it had stays), never a rate shortfall
+                    self._emit(*den_k17[:5], l, rate, rate - allowed, den_k17[5], rarc, {"basis": basis, "allowed_cents": allowed},
+                               id_signal="UNDERPAID_VS_OWN_RATE",
+                               resolved_by=self.later_payment(l, expected=rate, min_paid=paid + (rate - allowed) // 2))
+                    continue
                 if allowed < rate and (rate - allowed) >= 200 and (rate - allowed) / rate >= 0.05:
                     one_off = ("UNDERPAID_VS_OWN_RATE", "underpayment", "medium", "appeal",
                                f"{code} allowed ${allowed/100:.2f} vs usual ${rate/100:.2f} ({l['payer_group']})", l, rate, rate - allowed, top, rarc,
@@ -5288,6 +5352,8 @@ class Detector:
                         # same patient and clinician makes this one the payer's second procedure (settled after the line rules)
                         self.__dict__.setdefault("_mppr_cands", []).append((l, rate, basis, one_off, r))
                         continue
+                    if stakes.em25_hold(self, l, allowed, rate, r, one_off):
+                        continue        # guard JLM (K14): a visit with 25 at half the rate waits for the payer's year (settle_em25)
                     self._emit_underpaid(l, allowed, r, one_off)
                 elif allowed < rate and not top_cut and l["line_key"] not in self.worked_underpaid:
                     # below what a one-off appeal is worth, but a service the payer priced on its earlier fee schedule is still
@@ -5299,6 +5365,7 @@ class Detector:
                         elif not self._note_paid_more(l, r):
                             self.old_schedule[(l["payer_group"], l["year"])].append((l, None, r, old))
         self._settle_mppr_candidates()
+        stakes.settle_em25(self)        # guard JLM (K14): one owner's question for a payer's routine cut, else one-offs
         self._settle_co45_candidates()
         self._settle_unpaid_lines()
 
@@ -10629,7 +10696,9 @@ class Detector:
         cache = self.__dict__.setdefault("_tat", {})
         if group not in cache:
             from . import ema_checks as ec
-            cache[group] = self._ema_step("turnaround_days", ec.turnaround_days, self.conn, group, "svc_p95") or NO_ANSWER_DAYS
+            base = self._ema_step("turnaround_days", ec.turnaround_days, self.conn, group, "svc_p95") or NO_ANSWER_DAYS
+            # guard JLM (C15): a payer whose checks reach EMA with no 835 is waited for as long as those take
+            cache[group] = self._ema_step("answer_wait", stakes.answer_wait, self, group, base) or base
         return cache[group]
 
     def _answers_through(self, group: str | None, newest: str) -> str:
@@ -11332,6 +11401,8 @@ class Detector:
             if name == "unanswered_claims":
                 more["keep_skipped"] = True     # the claims another pass lists come back marked held: they carry a service
             protos = self._ema_step(name, fn, self.conn, today=self.today, rate=self._rate, skip_claim_ids=skip, **more) or []
+            if name == "rejected_claims":
+                stakes.retire_answered_rejections(self)     # guard JLM (C14): a claim its payer answered on an 835 all the same
             held_protos = [p for p in protos if p.get("held")]
             protos = [p for p in protos if not p.get("held")]
             if name != "not_sent" and protos:
@@ -11446,6 +11517,7 @@ class Detector:
         protos = self._ema_step("ema_denials", ec.ema_denials, self.conn, today=self.today, rate=self._rate, ratio=self._ratio,
                                 has_835_finding=self._has_835_finding, paid_share=self._paid_share) or []
         self._emit_protos("ema_denials", protos)
+        stakes.retire_remainders(self)          # guard JLM (C17): a pricing remainder is no denial; its item leaves by rule
         # a claim to the visit's second payer and the first payer's denial EMA posted on the same lines are about one
         # remainder: counted once (gapfix review r1-4)
         self._ema_step("second_remainder_once", self._second_remainder_once)
@@ -12191,6 +12263,7 @@ class Detector:
             # remittance. The item is a loss only once its last day has passed (deadlines review r1-2)
             deadline, last, counted = second_claim_window(rule, l.get("service_date"), paid_on[:10] or None,
                                                           first_payer=l["payer_group"])
+            deadline, last, counted = stakes.second_limit(rule, deadline, last, counted)    # guard JLM (C22)
             if (last or deadline) and (last or deadline) < (_add_days(self.today, -30) or ""):
                 # past the second payer's limit (and a month's grace): a loss, not work; counted with its dollars, so a
                 # window that closed is never dropped without a trace
@@ -12931,11 +13004,16 @@ class Detector:
             self._emit("FEE_SKIM", "fees", "medium", "opt_out", f"${f['cents']/100:,.2f} in payment fees withheld by {f['payer_name']} in {f['month']}", None, None, f["cents"], None, None,
                        {"count": f["n"], "references": dict(f["refs"].most_common(5))}, key_parts=key, claim=f)
 
-        g = defaultdict(lambda: {"paid": 0, "zero": 0, "charge": 0, "allowed": 0, "carcs": Counter()})
+        g = defaultdict(lambda: {"paid": 0, "zero": 0, "charge": 0, "allowed": 0, "carcs": Counter(), "old_zero": 0, "old_tot": 0})
         for l in self.lines:
             if l.get("procedure_code") == "G2211" and l.get("claim_status_code") in ("1", "19"):
                 d = g[(l["payer_group"], l["year"])]
-                if (l.get("paid_cents") or 0) > 0:
+                how = stakes.g2211_answer(l, self.adj.get(l["line_key"], []))     # guard JLM (A): a denial only when it is one
+                d["old_zero"] += 0 if (l.get("paid_cents") or 0) > 0 else 1
+                d["old_tot"] += 1
+                if how == "skip":
+                    continue
+                if (l.get("paid_cents") or 0) > 0 or how == "covered":
                     d["paid"] += 1
                     d["allowed"] += l.get("allowed_cents") or 0
                 else:
@@ -12947,6 +13025,7 @@ class Detector:
                 d["kind"] = l["payer_kind"]
         for (grp, year), d in g.items():
             tot = d["paid"] + d["zero"]
+            stakes.g2211_route(self, grp, year, d, tot)        # guard JLM (A): a question the new count no longer raises leaves by rule
             if tot >= 25 and d["zero"] / tot >= 0.5:
                 base = {"payer_group": grp, "payer_kind": d.get("kind"), "year": year, "payer_name": grp}
                 self._emit("G2211_DENIED", "info", "low", "review", f"{grp} {year}: G2211 denied on {d['zero']} of {tot} visits", None, None, None,
@@ -13603,6 +13682,7 @@ class Detector:
         self.run_more_rules()           #    secondary never billed, credits, EMA-only short payments
         self._rarely_paid_step()        #    why a payer does not pay a code it almost never pays (the owner's decision 4)
         self.hook_fold()
+        stakes.after_rules(self)        #    guard JLM: enrollment denials are the owner's questions (ids kept)
         from . import archive           # unit E: a locked year's aggregate items stay as measured on its whole year
         archive.carry_locked_aggregates(self)
         out = self.save()               # 12: heirs, states

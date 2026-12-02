@@ -52,6 +52,7 @@ from typing import Any, Callable, Iterable, Iterator, Sequence
 from . import ema_ledger as el
 from . import ema_reports as er
 from . import rarely_paid
+from . import stakes            # guard JLM: EMA's items read against the 835s (C14, C17)
 from .codes import EM_CODES, UNKNOWN_PART, appeal_rule, component_of, corrected_rule, filing_rule, part_fits, rule_at, window_end
 from .codes import legal_deadline as _legal_deadline
 from .ema_reports import status_class  # noqa: F401  (re-exported: the spec's ema_checks.status_class)
@@ -2058,9 +2059,16 @@ def rejected_claims(conn: sqlite3.Connection, *, today: str | None = None, rate:
         return []
     statuses = claim_statuses(conn, claim_ids=[k["claim_id"] for k in claims.values() if k["claim_id"]],
                               links=[lk for k in claims.values() for lk in k["links"]])
+    # guard JLM (C14): a claim its payer answered on an 835 all the same reached the payer: its lines are the 835's own items
+    answered = stakes.rejected_answered(conn, claims)
+    _set_meta(conn, "ema:rejected_answered", {"n": len(answered), "at": t,
+                                              "cents": sum(sum(v for v in claims[key]["lines"].values() if v) for key in answered),
+                                              "keys": sorted(claims[key]["claim_id"] or key for key in answered)})
     out = []
     for key, k in sorted(claims.items()):
         if k["claim_id"] and k["claim_id"] in skip:
+            continue
+        if key in answered:
             continue
         st = statuses.get(k["claim_id"]) if k["claim_id"] else None
         if st is None:
@@ -4004,6 +4012,16 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             continue
         if not expected:
             continue
+        # guard JLM (C17): a line the payer allowed and that was paid to that amount (the insurer and the patient together)
+        # carries no denial: what EMA posted beside it is a pricing remainder, counted here, never listed
+        if stakes.pricing_remainder(ln, by_reason):
+            lo = left_out.setdefault("pricing_remainder", {"n": 0, "cents": 0, "by_reason": {}, "keys": []})
+            lo["n"] += 1
+            lo["cents"] += sum(v for v in by_reason.values() if v > 0)
+            rk = f"{top[0]}-{top[1]}" if top[0] else "A/R Denied"
+            lo["by_reason"][rk] = lo["by_reason"].get(rk, 0) + 1
+            lo["keys"].append([ln["link"], cls])
+            continue
         # 4. not paid on another claim: the same patient, date and code paid on another of EMA's claims (a resubmission;
         # never the ASC's facility claim)
         if not (ln["facility"] or 0) and ln["name_key"] is not None:
@@ -4095,6 +4113,10 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                       "ema_status": it["status"], "facility": bool(it["facility"]), "source": "ema"},
             hint="No remittance on file: get the EOB from the payer's portal before appealing",
             link=lk, heir_keys=heirs, ema_heir_keys=[(it["bill"], x[1], x[0]) for x in ls if it["bill"]]))
+    # guard JLM (C17): an item whose every line was a pricing remainder is no longer raised: its key, for the run's route out
+    pr = left_out.get("pricing_remainder")
+    if pr:
+        pr["keys"] = sorted({tuple(k) for k in pr["keys"]} - set(items))
     _set_meta(conn, C5_LEFT_OUT_KEY, {"at": t, **left_out})
     return out
 

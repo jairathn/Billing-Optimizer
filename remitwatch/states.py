@@ -69,7 +69,7 @@ CLAIM_SIGNALS = ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT")
 EMA_ONLY = ("EMA_DENIED", "NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT", "REMIT_NOT_POSTED")
 INFO_ONLY = ("MIPS_ADJUSTMENT", "SEQUESTRATION")
 CONTRACT = ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE", "MPPR_POLICY", "CHARGE_BELOW_RATE", "SECOND_RATE", "PROVIDER_RATE_GAP",
-            "EMA_DENIAL_AS_CONTRACTUAL", "G2211_DENIED")
+            "EMA_DENIAL_AS_CONTRACTUAL", "G2211_DENIED", "EM25_REDUCTION_POLICY", "HMO_ZERO_ALLOWED")
 # the contract items that stand for claims, each with its own filing window, dated by the last of them (detect._emit_pattern,
 # emit_provider_gaps): a routine-rate review and a clinician's rate gap. Their work is raising those claims with the payer,
 # so one nobody worked expires the day after its last claim's window closes, as the one-off underpayment of the same money
@@ -1411,6 +1411,9 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
     from . import settled
     ctx["switches"] = settled.switches(conn)
     ctx["batch_days"] = settled.batch_days(conn)
+    # guard JLM (remitwatch.stakes): the owner's floor for nothing at stake, and EMA's posting lag by payer group
+    from . import stakes
+    ctx.update(stakes.context(conn))
     return ctx
 
 
@@ -1442,9 +1445,12 @@ def facts_of(conn: sqlite3.Connection, items: list[dict], *, outcomes: dict | No
     rw = _rw(conn, items)
     ex = _export_rows(conn, items)
     s8 = _s837(conn, items)
+    from . import stakes
+    jl = stakes.facts(conn, items)          # guard JLM: the few facts its rules add (remitwatch.stakes.facts)
     return {f["finding_id"]: {"item": f, "outcome": outcomes.get(f["finding_id"]), "r835": r835[f["finding_id"]],
                               "ema": ema[f["finding_id"]], "ar": ar[f["finding_id"]], "rw": rw[f["finding_id"]],
-                              "exports": ex[f["finding_id"]], "s837": s8[f["finding_id"]], "ctx": ctx} for f in items}
+                              "exports": ex[f["finding_id"]], "s837": s8[f["finding_id"]], "jlm": jl[f["finding_id"]],
+                              "ctx": ctx} for f in items}
 
 
 # ----------------------------------------------------------------------------------------------- the work on an item
@@ -3419,7 +3425,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "call"
     if rule in ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread"):
         return "decide"
-    if rule == "post_payment" or sig == "REMIT_NOT_POSTED":
+    if rule in ("post_payment", "ready_for_posting") or sig == "REMIT_NOT_POSTED":
         return "post"
     if sig == "EMA_DENIAL_AS_CONTRACTUAL":
         return "policy"
@@ -3459,7 +3465,8 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "decide" if not timely_proof(f, fx)["in_time"] else ("corrected" if no_appeal(f) else "appeal")
     if auth:
         return "decide"                 # find the authorization first (amendment 8.2: these are 0-1% ever paid on a blind appeal)
-    if sig in ("DENIED_NONCOVERED", "DENIED_OTHER", "CODE_CHANGED", "CLAIM_DENIED_UNPAID", "DENIED_MISSING_PRIMARY", "DENIED_PROVIDER"):
+    if sig in ("DENIED_NONCOVERED", "DENIED_OTHER", "CODE_CHANGED", "CLAIM_DENIED_UNPAID", "DENIED_MISSING_PRIMARY", "DENIED_PROVIDER",
+               "DENIED_ENROLLMENT"):
         return "decide"
     if f.get("actionable") == "correct_and_resubmit" or sig == "DENIED_MISSING_MODIFIER":
         return "corrected"
@@ -4006,6 +4013,13 @@ def _decide(fx: dict, today: str) -> dict:
     if cat in MONEY or sig in EMA_ONLY:
         got = (G.applied_to_share(fx, put) or G.charge_reversed(fx, put) or G.recoded_on_837(fx, put) or G.paper_answer(fx, put)
                or G.staff_writeoff(fx, _work_seen(f, ev, manual)[0], today, put, lastw) or G.settled_by_patient(fx, put))
+        if got:
+            return got
+        # guard JLM (remitwatch.stakes.decide), in this order: the global service answered a part billed again; a post-op
+        # visit's resend with 24 denied again; a timely-filing denial filed late; a shared claim id's line no bill of the
+        # practice carries; an EMA authorization denial with no authorization on file; EMA's Ready for Posting; nothing at stake
+        from . import stakes
+        got = stakes.decide(fx, today, put, res, past_all)
         if got:
             return got
     if reproc:
