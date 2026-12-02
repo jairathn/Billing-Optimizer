@@ -430,17 +430,17 @@ def test_p4_the_twins_that_must_still_be_listed(tmp_path, monkeypatch, kind, twi
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_p4_a_reversals_negative_cas_is_no_add_on(tmp_path, monkeypatch, kind):
-    """A payment that also reverses another claim (status 22: its CO-45 comes back negative, -$72.77) and pays it again,
-    with a PLB WO of $72.77 naming no claim: the reversal's negative CAS undoes an earlier answer, it adds no money, so the
-    PLB is no add-on taken back. Claim 1 paid $150.00 of which EMA holds $77.23: $72.77 still to post."""
+    """The payer paid claim 1 $77.23 on Mar 10 (CO-45 $72.77). Its payment of Mar 28 reverses that answer (status 22, the
+    CO-45 coming back as -$72.77), pays the claim $150.00 in full, and takes $72.77 back with a PLB WO naming no claim: a
+    $0 deposit. The reversal's negative CAS undoes an earlier answer, it adds no money, so the PLB is no add-on taken back.
+    EMA holds only the Mar 10 money: the $72.77 the new answer added on the claim is still to post (on the claim's line)."""
     s, lg = _unposted_store(tmp_path, monkeypatch, kind)
+    U.remit(s, trace="880000310", paid_on="2026-03-10", claims=[{"pcn": F.claim_id(1), "lines": [U.ln("99214", 150, 77.23, [("CO", "45", 72.77)])]}])
     tk = U.remit(s, trace=T1, paid_on="2026-03-28", plb=[("WO", "ZZ1", 72.77)], claims=[
-        {"pcn": F.claim_id(1), "lines": [U.ln("99214", 186.63, 150.00, [("CO", "45", 36.63)])]},
-        {"pcn": F.claim_id(2), "status": "22", "lines": [U.ln("99213", -122.77, -50.00, [("CO", "45", -72.77)])]},
-        {"pcn": F.claim_id(2), "lines": [U.ln("99213", 122.77, 50.00, [("CO", "45", 72.77)])]}])
-    rows = [U.charge(F.link_no(1), cpt="99214", amount=186.63), U.pay(F.link_no(1), "P9", 77.23, cpt="99214", posted=D(2026, 4, 3)),
-            U.charge(F.link_no(2), amount=122.77), U.pay(F.link_no(2), "P8", 50.00, posted=D(2026, 2, 20))]
-    U.load(s, lg, tmp_path, rows + [U.later()], U.pairs(1, 2))
+        {"pcn": F.claim_id(1), "status": "22", "lines": [U.ln("99214", -150, -77.23, [("CO", "45", -72.77)])]},
+        {"pcn": F.claim_id(1), "lines": [U.ln("99214", 150, 150.00, [])]}])
+    rows = [U.charge(F.link_no(1), cpt="99214", amount=150), U.pay(F.link_no(1), "880000310", 77.23, cpt="99214", posted=D(2026, 3, 12))]
+    U.load(s, lg, tmp_path, rows + [U.later()], U.pairs(1))
     U.run(s)
     got = U.unposted(s, tk)
     assert len(got) == 1 and got[0]["shortfall_cents"] == 7277, [(f["title"], f["shortfall_cents"]) for f in got]
