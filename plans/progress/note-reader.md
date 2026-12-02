@@ -70,9 +70,32 @@ Two values added to the task's list of what was done: `reprocessing_requested` a
 them a reading would replace the keyword reader's `reprocess` and `no_appeal` kinds with nothing the rules know (a
 decision not to appeal would be lost), so the AI's reading covers every kind the rules already read.
 
+## Second pass (the same branch, continued)
+
+Read the two commits and the uncommitted test left by the first pass, then, each with a failing test first and a break
+check (the fix broken on purpose made its test fail; restored exactly, `git diff` checked):
+- A limit of 0 (`REMITWATCH_AR_NOTES_PER_RUN=0`) turns the reading off: no client is made, nothing is sent, and the notes
+  line carries `off`; the Data tab says "the AI reading is turned off on this site", never that the notes wait for a next
+  A/R report that would not read them either (the first pass's uncommitted test).
+- The reading stops at the run's own deadline for reading its files: `ingest_file` already had it (a serverless run gives
+  its files half of its time), `apply_ar` now hands it to the reader (`prepare_account(deadline=)`, `read_new`). A first
+  report read late in a serverless run could otherwise read notes for 90 seconds more and leave the run too little time to
+  save its image, losing the readings it paid for.
+- Each request's own time limit is what the reading has left (60 seconds at most, 5 at least): a round cannot be cut short
+  once sent, and the time check runs between rounds.
+- The run's log says why the AI read no note when there is no exception to catch: the event `notes_not_read` at the step
+  `ar_note_reader`, with the count and `no_key` or `off` (codes and counts only).
+- tests/conftest.py takes `ANTHROPIC_API_KEY` out of every test's environment (`_no_live_ai`): the reader reads the notes
+  of every A/R any test reads wherever the key is set, so a key in the shell running the suite would have sent invented
+  notes to the real API. Checked with a throwaway probe under a dummy key and a base URL on a closed local port (nothing
+  could leave): the key reached the test before, not after. A test of a site with a key still sets one itself.
+- New tests (no fix needed, each made to fail by a break): the readings and the hashing key go with the serverless store
+  image (`to_bytes`, `from_bytes`), so a note read on one run is never sent on the next; the work's date across a year end
+  (12/30 and 12-30-26 on a January A/R) and a leap day (2/29, Feb 29, 2028), with no digit of either date sent.
+
 ## Tests
 
-tests/test_note_reader.py (35 tests, invented notes, a stand-in client, no API call; both store kinds where a store is
+tests/test_note_reader.py (52 tests with the second pass, invented notes, a stand-in client, no API call; both store kinds where a store is
 used):
 - a note the keywords miss ("Phoned the insurer 4/27 ...") read as a call holds the item (work_waiting, dated Apr 27),
   and a denial dated after it brings the item back to Work now;
@@ -120,6 +143,18 @@ reading (B9), a write-off note read as no work (B10), the Data tab line never sa
 - node tests/calc_model_check.js (79 checks) and tests/lab_review_check.js (143 checks): all pass.
 - The whole suite was not run (the owner's usage this week): the integrator runs it on the integration branch.
 
+- Second pass, python3 (3.13, SQLite 3.53): test_note_reader, test_worked_again, test_guard_a, test_docs (138 passed, 1
+  skipped: the private-words check needs REMITWATCH_PRIVATE_WORDS); test_ema_reports, test_runlog (127 passed); test_cloud,
+  test_ema_pages2 (107 passed).
+- Second pass, tests/test_note_reader.py: 52 passed in venv312 (3.12, SQLite 3.45) and venv-newest (anthropic 2.14);
+  venv311 (3.11.1, SQLite 3.40.0): 51 passed, 1 failed, the store image test, on `Connection.serialize`, which that build
+  lacks (CLAUDE.md: only tests that serialize a store image may fail there; Vercel has it).
+- Second pass, tests/test_runlog.py and tests/test_ema_reports.py: 127 passed in venv312 and venv-newest; venv311 122
+  passed, 5 failed, every one on `Connection.serialize` (the compact image tests), as allowed there.
+- node tests/calc_model_check.js (79 checks) and tests/lab_review_check.js (143 checks): all pass; static/data.js parses.
+- The SDK's `messages.stream` takes `output_config` and `timeout` in every environment (anthropic 2.9, 2.12 and 2.14),
+  checked from the signature with a client made on a dummy key: no request.
+
 ## Cost (estimate, no call made)
 
 The rubric is about 450 tokens; a note with the schema's overhead about 650 to 700 input tokens and an answer about 100
@@ -129,22 +164,31 @@ reads them (each keeps its own salt, so each reads its own once), then a fractio
 ## Not done, and for the owner or the integrator
 
 1. The trace (wip/guard-S, remitwatch/hindsight.py) is not on wip/integ, so this branch shows the reading in the
-   drawer's story. On merging the trace: `hindsight.summary`'s A/R part reads `note_kind` (now the AI's kinds where it
+   drawer's story (its evidence table, "The story"), which is the trace of what was checked that wip/integ has. On
+   merging guard-S: its A/R loop adds an `ar_note` activity with the first kind (`value=nk`); to show the reading there,
+   word that activity with `note_reader.describe(r)` (the A/R rows of `fx["ar"]` carry note_said and note_by:
+   states._ar selects them). On merging the trace: `hindsight.summary`'s A/R part reads `note_kind` (now the AI's kinds where it
    read the note: call, appeal, paid, denied ...) and can say who read it from `note_by`. The sentence (`note_said`)
    is patient data: before the trace's text (findings.trace) carries `note_reader.describe(row)`, check that nothing
    logs that text (the decision log scrubs a state_basis but keeps its words); the state's basis here names only the
    kind and the date for that reason.
-2. A note that says the payer denied again is stored (`denied` in note_kind, says_denied in the reading) and shown,
+2. A note that says the payer denied again is stored (says_denied in the reading; `denied` in note_kind beside work of
+   a kind a rule acts on, else note_kind is '') and shown,
    but, as asked, no rule changed for it: a call or appeal in the same note still holds the item until a payer answer
    dated after the work, or its wait. Whether a note's own report of a new denial should bring the item back at once
    (as guard A's rule does for a denial on file) is the owner's call.
 3. `other` work keeps the old handling of a note the rules cannot classify (a person reads it first), with the AI's
    sentence on the item; the state's words still say RemitWatch cannot read it.
 4. The live call was never made (no AI call from this session). Check the first readings by hand on the server: the
-   Data tab's line, and a few items' "Note of ... read as" against EMA. The SDK's `timeout` and `output_config` on
-   `messages.stream` are the ones notes.py and fax.py already use.
-5. A note left over by the run's limit is read when the next A/R report brings it (the note's text is never kept, so a
+   Data tab's line, and a few items' "Note of ... read as" against EMA. `output_config` on `messages.stream` is as
+   notes.py and fax.py send it; `timeout` is the SDK's own per-request option (both in the signature of anthropic 2.9,
+   2.12 and 2.14).
+5. The SDK still tries a failed request twice more by itself (as for the visit-note review), so a round can run up to
+   three times a request's own limit past the reading's time in the worst case (the API timing out on every try). The
+   limit is what the reading has left, so on Vercel that is seconds, not minutes; lower `max_retries` on this client if
+   the first live runs show it matters.
+6. A note left over by the run's limit is read when the next A/R report brings it (the note's text is never kept, so a
    run with no new A/R cannot read it). With weekly A/R pulls and 400 a run, the 607 notes on file today take two
    pulls on each site; raise the setting on the server for one pull if wanted.
-6. Each site with a key reads its own notes (its own salt): a site whose `ANTHROPIC_API_KEY` is set for the visit-note
+7. Each site with a key reads its own notes (its own salt): a site whose `ANTHROPIC_API_KEY` is set for the visit-note
    review reads its A/R notes too, unless `REMITWATCH_AR_NOTES_PER_RUN=0` there.
