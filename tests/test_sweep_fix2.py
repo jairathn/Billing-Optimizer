@@ -572,6 +572,11 @@ def test_p5_a_whole_claim_denial_with_no_code_dated_by_emas_charge_entry(store, 
     x = st(store, "2026-08-01")
     assert (x["work_state"], x["rule"]) == ("expired", "filed_late"), (x["work_state"], x["rule"], x["state_basis"])
     assert x["evidence"][0]["source"] == "production" and x["evidence"][-1]["source"] == "835", x["evidence"]
+    # the payer's own 835 says it received the claim inside its 90 days (a send EMA's dates cannot show): listed
+    store.conn.execute("UPDATE claims SET received_date = ? WHERE transaction_key = ?", ((dos + dt.timedelta(days=80)).isoformat(), tk))
+    store.conn.commit()
+    y = st(store, "2026-08-01")
+    assert y["rule"] != "filed_late" and listed(y, "2026-08-01"), (y["work_state"], y["rule"], y["state_basis"])
 
 
 def test_p5_leap_day_and_year_end_services_turn_on_the_limits_last_day(store, ledger, tmp_path):
