@@ -1490,12 +1490,12 @@ def _plb_named_claims(conn: sqlite3.Connection, refs: Iterable[str]) -> dict[str
 
 def _own_offsets(conn: sqlite3.Connection, tks: Iterable[str], own: dict, lines_of: dict) -> dict[str, dict]:
     """Sweep fix 2, P4 (d63b9851): money a remittance added to its own claims' lines and took back on the same remittance.
-    A payment's positive PLB amounts of a recovery reason (OFFSET_PLB: WO, 72, FB...) that its own lines' negative CAS
-    amounts match to $1 (or whose reference names one of its own claims), when no reference names another claim on file
-    (then it is a recoupment of that claim, on that claim's side): the payer added the money and kept it in the same breath,
-    so EMA's posting of the deposit is the whole payment. Returns {transaction key: {'cents': the PLB amounts, 'plb':
-    [(reason, cents)], 'by_bill': {bill: cents the negative CAS put on that bill's lines}, 'cas': [(code, date, 'GRP-RC',
-    cents, bill)]}}."""
+    A payment's positive PLB amounts of a recovery reason (OFFSET_PLB: WO, 72, FB...) that the negative CAS amounts of its
+    own paid lines match to $1 (never a reversal's: its negative CAS undoes an earlier answer), or whose reference names one
+    of its own claims, when no reference names another claim on file (then it is a recoupment of that claim, on that
+    claim's side): the payer added the money and kept it in the same breath, so EMA's posting of the deposit is the whole
+    payment. Returns {transaction key: {'cents': the PLB amounts, 'plb': [(reason, cents)], 'by_bill': {bill: cents taken
+    back on that bill}, 'cas': [(code, date, 'GRP-RC', cents, bill)], 'by': 'cas' or 'name'}}."""
     out: dict[str, dict] = {}
     keys = sorted({t for t in tks if t})
     if not keys or not _table(conn, "plb") or not _table(conn, "adjustments"):
@@ -1513,9 +1513,12 @@ def _own_offsets(conn: sqlite3.Connection, tks: Iterable[str], own: dict, lines_
         return out
     where: dict[str, tuple] = {}                        # line key -> (code, date, bill)
     for tk in plbs:
-        for ck, pcn, _st, _p in own.get(tk, ()):
-            for lk, code, svc, _lp in lines_of.get(ck, ()):
-                where[lk] = (code, svc, _bill(pcn) or ck)
+        for ck, pcn, st, _p in own.get(tk, ()):
+            if st == "22":
+                continue                # a reversal's negative CAS undoes an earlier answer: no money added
+            for lk, code, svc, lp in lines_of.get(ck, ()):
+                if lp > 0:              # money is added on a line the payer pays
+                    where[lk] = (code, svc, _bill(pcn) or ck)
     neg: dict[str, list] = defaultdict(list)            # bill -> negative CAS rows
     for part in _chunks(sorted(where)):
         _temp(conn, "ec_on", ["lk TEXT PRIMARY KEY"], [(x,) for x in part])
@@ -1534,12 +1537,19 @@ def _own_offsets(conn: sqlite3.Connection, tks: Iterable[str], own: dict, lines_
         x = sum(c for _rc, _ref, c in ps)
         cas = [r for b in sorted(bills) for r in neg.get(b, ())]
         a = sum(r[3] for r in cas)
-        if not cas or not (abs(a - x) <= 100 or (names and names <= mine)):
-            continue
         by_bill: dict[str, int] = defaultdict(int)
-        for r in cas:
-            by_bill[r[4]] += r[3]
-        out[tk] = {"cents": x, "plb": [(rc, c) for rc, _ref, c in ps], "by_bill": dict(by_bill), "cas": cas}
+        if cas and abs(a - x) <= 100:
+            how = "cas"
+            for r in cas:
+                by_bill[r[4]] += r[3]
+        elif names and names <= mine:
+            # the reference names this payment's own claim: what it took back was that claim's money, on that claim
+            how, cas = "name", []
+            for n in names:
+                by_bill[_bill(n) or n] = x
+        else:
+            continue
+        out[tk] = {"cents": x, "plb": [(rc, c) for rc, _ref, c in ps], "by_bill": dict(by_bill), "cas": cas, "by": how}
     return out
 
 
@@ -1828,7 +1838,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
             res["claims_missing"] = 0
         if res["offset_self"] > 0 and off:
             res["offset_self_facts"] = {"plb": off["plb"], "cas": [list(r[:4]) for r in off["cas"]], "ema": sorted(set(ema_seen)),
-                                        "claims_paid": res["paid"]}
+                                        "claims_paid": res["paid"], "by": off.get("by") or "cas"}
         out[tk] = res
     return out
 

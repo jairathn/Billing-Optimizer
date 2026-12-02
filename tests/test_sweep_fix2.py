@@ -428,6 +428,37 @@ def test_p4_the_twins_that_must_still_be_listed(tmp_path, monkeypatch, kind, twi
     lg.close()
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_p4_a_reversals_negative_cas_is_no_add_on(tmp_path, monkeypatch, kind):
+    """A payment that also reverses another claim (status 22: its CO-45 comes back negative, -$72.77) and pays it again,
+    with a PLB WO of $72.77 naming no claim: the reversal's negative CAS undoes an earlier answer, it adds no money, so the
+    PLB is no add-on taken back. Claim 1 paid $150.00 of which EMA holds $77.23: $72.77 still to post."""
+    s, lg = _unposted_store(tmp_path, monkeypatch, kind)
+    tk = U.remit(s, trace=T1, paid_on="2026-03-28", plb=[("WO", "ZZ1", 72.77)], claims=[
+        {"pcn": F.claim_id(1), "lines": [U.ln("99214", 186.63, 150.00, [("CO", "45", 36.63)])]},
+        {"pcn": F.claim_id(2), "status": "22", "lines": [U.ln("99213", -122.77, -50.00, [("CO", "45", -72.77)])]},
+        {"pcn": F.claim_id(2), "lines": [U.ln("99213", 122.77, 50.00, [("CO", "45", 72.77)])]}])
+    rows = [U.charge(F.link_no(1), cpt="99214", amount=186.63), U.pay(F.link_no(1), "P9", 77.23, cpt="99214", posted=D(2026, 4, 3)),
+            U.charge(F.link_no(2), amount=122.77), U.pay(F.link_no(2), "P8", 50.00, posted=D(2026, 2, 20))]
+    U.load(s, lg, tmp_path, rows + [U.later()], U.pairs(1, 2))
+    U.run(s)
+    got = U.unposted(s, tk)
+    assert len(got) == 1 and got[0]["shortfall_cents"] == 7277, [(f["title"], f["shortfall_cents"]) for f in got]
+    lg.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_p4_a_plb_naming_the_payments_own_claim_takes_that_claims_money_back(tmp_path, monkeypatch, kind):
+    """The PLB WO names the payment's own claim (claim 1) and no line carries a negative CAS: the payer paid the claim
+    $150.00 and took $72.77 of it back on the same remittance. EMA holds the $77.23 it kept: nothing to post."""
+    s, lg = _unposted_store(tmp_path, monkeypatch, kind)
+    tk = _added_and_taken_back(s, lg, tmp_path, neg_cas=False, ref=F.claim_id(1))
+    U.run(s)
+    assert U.unposted(s, tk) == [], [(f["title"], f["shortfall_cents"]) for f in U.unposted(s, tk)]
+    assert U.summary(s)["offset_self_cents"] == 7277
+    lg.close()
+
+
 # ========================================================== P5: filed late, shown by EMA's own charge-entry date
 from remitwatch import codes as C  # noqa: E402
 from tests.test_guard_jlm import _send837, _tables_837  # noqa: E402

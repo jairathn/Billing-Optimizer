@@ -4937,19 +4937,24 @@ def posted_net_of_own_offset(f: dict) -> tuple[str, list] | None:
     cas = [c for c in o.get("cas") or [] if isinstance(c, (list, tuple)) and len(c) >= 4]
     plb = [p for p in o.get("plb") or [] if isinstance(p, (list, tuple)) and len(p) >= 2]
     ema = [e for e in o.get("ema") or [] if isinstance(e, (list, tuple)) and len(e) >= 3]
-    codes = ", ".join(sorted({str(c[2]) for c in cas})) or "a negative adjustment"
+    codes = ", ".join(sorted({str(c[2]) for c in cas}))
     reasons = ", ".join(sorted({str(p[0]) for p in plb})) or "an adjustment"
+    added = (f"; {usd(sum(int(c[3]) for c in cas))} of it the payer added to the lines ("
+             + ", ".join(f"{c[0]} {c[2]} -{usd(c[3])}" for c in cas) + ")") if cas else ""
     rows = [{"source": "835", "kind": "proof", "date": on,
-             "text": f"The 835 of {day(on)} paid {usd(o.get('claims_paid'))} on its claims; {usd(sum(int(c[3]) for c in cas))} of it the payer "
-                     "added to the lines (" + ", ".join(f"{c[0]} {c[2]} -{usd(c[3])}" for c in cas) + ")"},
+             "text": f"The 835 of {day(on)} paid {usd(o.get('claims_paid'))} on its claims{added}"},
             {"source": "835", "kind": "proof", "date": on,
-             "text": f"On the same remittance the payer took {usd(x)} back (PLB {reasons}): the deposit was {usd(o.get('deposit_cents'))}"}]
+             "text": f"On the same remittance the payer took {usd(x)} back (PLB {reasons}"
+                     + (", naming this payment's own claim" if not cas else "") + f"): the deposit was {usd(o.get('deposit_cents'))}"}]
     rows += [{"source": "production", "kind": "payment", "date": e[0],
               "text": f"EMA posted {usd(e[2])} on {day(e[0])} under a check ending {tail(e[1]) or '?'}"} for e in ema]
     held = sum(int(e[2] or 0) for e in ema)
     first = min((str(e[0]) for e in ema if e[0]), default=None)
     lead = (f"EMA posted the {usd(held)} the payer kept" + (f" on {day(first)}" if first else "")
             + (" under another check" if o.get("unmatched") else "")) if ema else "EMA holds what the payer kept"
+    if not cas:
+        return (f"{lead}. The {usd(x)} the remittance took back from this payment's own claim on the same remittance (PLB "
+                f"{reasons}, naming that claim): nothing to post", rows)
     return (f"{lead}. The {usd(x)} the remittance added to the line ({codes}) it took back on the same remittance (PLB "
             f"{reasons}): nothing to post", rows)
 
