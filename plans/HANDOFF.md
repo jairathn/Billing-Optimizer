@@ -78,6 +78,54 @@ Not in this release, in order (each with its spec in the session's workflow scri
 
 ### Running now (2026-12-01 01:30 UTC, session on `claude/epic-davinci-imb6tj`): every Work now item on trial
 
+**State at 2026-12-01 12:40 UTC (read this first; the blocks below it are the history of the morning).**
+
+Wave 1 is final: the top 600 Work now items by value, each argued wrong first, 331 with a blind second opinion. 456 are
+wrong ($1.09M of the $1.18M they carry), 102 right, 22 right with the wrong amount, 20 unsure. Fifteen cause clusters, each
+with its code path and a test that fails today, are in the session's private `eit/w1_causes.txt`:
+K1 commercial contract fee read as money owed (58 items, $680k); K2 Medicare Advantage paid a fixed share of Medicare
+(113, $268k); K3 the payer's rate taken from another product or clinician tier (3); K4 Anthem 77600 with surface
+radiation (178); K5 VA 77600 ranked by other payers' rates (33); K6 Medicare reopening kept for judgment denials (8,
+$30k); K7 a person's work not read as done (16); K8 REMIT_NOT_POSTED when EMA posted the money (18); K9 paid elsewhere
+(8); K10 takebacks that are part of a correction (5); K11 patient responsibility read as a payer denial (7); K12 a second
+procedure rightly paid at half (6); K13 every procedure of the day cut, money on the wrong line (11, amount off); K14 the
+wrong yardstick for the amount (11, amount off); K15 not owed or listed twice (3).
+
+Wave 2a (600 items drawn across every item kind and payer, breadth first): first opinions done, 295 wrong (already worked
+87, not owed 61, patient share 40, expired 26, already paid 26, duplicate 16, correctly paid 15, other 24), 236 right, 35
+amount off, 34 unsure. Second opinions and its causes agent run in wf_e8fc73ff-f6e; an early clustering of the first
+opinions runs in wf_9ad383a8-e02 so the next fixes can start sooner.
+
+Fix units (each a local branch and worktree under the session's `fx/`, from 52cf5eb unless named; failing tests first,
+both store kinds, an independent checker, a mend when the checker finds a blocking problem; none pushed):
+| branch | covers | state |
+|---|---|---|
+| wip/member-core | K12's member id with and without the plan prefix, everywhere "same patient" is decided | done and checked, 3b71a87; 108 tests pass in the four environments |
+| wip/owner-work | K1, K2: contract questions leave the billers' list for the owner's line | mend running (wf_e491e172-3fd) |
+| wip/recovery-rates | K5: the ranking rate from the payer's own answers (835 and EMA) | fixer running (wf_e782cb4b-56e) |
+| wip/code-policy | the owner's rule of 1 Dec: 77600 is not pursued (K4, K5) | fixer running (wf_ec5f412e-b82) |
+| wip/insurer-map | K3 and the partner's ask: products, fees per product, tier, office and year, network gaps | build unit 1 of 9 (wf_b73c3d7b-fbf) |
+| wip/guard-A | K6, K7, K11: a person's work on file, the patient side, the Medicare reopening (states.py) | fixer running (wf_8ca27f15-32d) |
+| wip/guard-B | K8, K9: what EMA posted, payment found elsewhere (ema_checks.py) | fixer running (wf_8ca27f15-32d) |
+| wip/guard-C | K10, K15, the -59 twin: takebacks netted, one claim item per bill | fixer running (wf_8ca27f15-32d) |
+| wip/guard-D (from wip/member-core) | K12, K13: the day judged by its total, the top procedure's missing half on its own line | fixer running (wf_b74c04fa-fe3) |
+| wip/guard-E | K14: expected amounts (reversals, Medicare net of the supplement, second procedures, deduplicated lines) | fixer running (wf_b74c04fa-fe3) |
+| wip/guard-F | one click on any item: "Already worked or paid?", closes it as the person's decision, feeds a patterns report | builder running (wf_7b27321e-265) |
+
+The measure every unit runs (private, in the session's `eit/`): copy `run/world.sqlite` and `run/ema_ledger.sqlite`
+(main's run of 2026-11-24, Work now 4,454 items), run one cycle of the branch with `plans/tools/world/cycle_run.py`, then
+`python3 -I -B eit/gold_check.py run/world.sqlite <copy> 2026-11-24`. It checks the reviewers' verdicts (`eit/gold.json`):
+every wrong item of the unit's clusters leaves Work now, an amount-off item carries the reviewer's amount, and no item the
+review judged right leaves. That file grows with every wave; it is the regression set for real data (finding ids and
+verdicts only, never in the repository).
+
+Next, in order: merge the units as they pass (member-core, owner-work, recovery-rates, code-policy, guard A to F, then
+the insurer map's units); the four environments on the merged tree; one cycle on the private copy with the gold check;
+the new Work now list goes back on trial (waves 3 and on, `eit/wave3_order.txt` plus whatever the fixes leave) until a
+pass finds nothing wrong; then release, with a RELEASE_ACCEPTANCES entry for each rule change whose vanished items the
+self-check would otherwise keep (member-core leaves 3 such UNDERPAID items, $790.70). Then the paused catch-up review
+(below) and the trial snapshot.
+
 **Why.** The owner's practice manager found a listed item that was already worked and correctly paid (owner, 12-01: "think
 about each and every claim; ask why you are wrong first"). The item: an Anthem Mohs 17311 paid at exactly half, listed as
 UNDERPAID_VS_OWN_RATE ($330 short). The same patient had a higher procedure (14021) the same day with the same clinician on
@@ -101,6 +149,52 @@ status, the A/R status and note kind, the payer's rate within the item's product
 reviewers argue each item wrong first, blind second opinions, then the causes grouped and traced to rules. Then: fix each
 cause for all items with failing tests; waves for the other 3,854 items.
 
+**Wave 1 so far (2026-12-01 02:40 UTC, first opinions on 240 of the top 600; second opinions and the causes agent pending).**
+Private outputs: the evidence packs in the session's `eit/packs` (4,454, privacy scan clean: the only "name" hits were a
+5-letter procedure code that equals a stored name word), the verdicts in the workflow journal wf_d87e0630-602.
+Causes seen so far, each to be fixed for every item with failing tests (units in flight in brackets):
+1. **Contract questions ranked as billers' work** [wip/owner-work]. CONTRACT_RATE_GAP, MA_BELOW_MEDICARE (and the other
+   'contract' signals, FEE_SKIM) keep their full dollars as value (selfcheck.expected_value: "a contract question: ranked
+   by its full dollars") and are not in OWNER_SIGNALS (desk.js) / PATTERN_SIGNALS (detect.py), so they rank among claims:
+   444 items, $972,581 = 54% of Work now's dollars, 24 of the first 25 rows. Reviewers: each payer pays its contracted
+   fee on 97 to 99% of lines; 141 of 147 such items reviewed are correctly paid.
+2. **Recovery rates miss EMA's history** [next]. selfcheck.recovery_rates reads only the 835 archive. VA Community Care's
+   77600 denials come through EMA (3 of 232 answered lines paid), so the payer x code level has no cases and the item
+   falls back to the reason level across payers (83%): 29 of 30 EMA_DENIED items reviewed. Owner decision 4 (26 Nov) keeps
+   such codes pursued: keep them listed, rank them by the payer's own rate, group them as one question per payer and code.
+3. **Medicare reopening keeps judgment denials as work** [next]. 8 high-dollar DENIED_MEDICAL_NECESSITY items (skin
+   substitutes, Q4316; payments reversed about a year later and re-denied CO-50) are past the redetermination window and
+   stay in Work now only on a clerical-error reopening clock, which is no remedy for a medical-necessity denial. Owner,
+   28 Nov: skin substitutes are flagged separately ("We aren't going to get those back"); check the switch's default.
+4. **Takebacks**: 5 of 5 reviewed wrong (a reversal with a repayment under the same payer claim number, a corrected claim,
+   EMA already netted).
+5. **Member id with and without Anthem's plan prefix** [wip/member-core].
+6. Already worked per the A/R (appeal noted, records sent, follow-up date) but listed as Work now; REMIT_NOT_POSTED where EMA
+   voided or reversed the posting. NO_ANSWER holds up best (16 of 22 right).
+Corrected pitch figures (Work now without the owner's contract items, before the review's other corrections): 4,006 items,
+$841,286; $1,000 and up: 37 items, $355,293; expired unworked about $1,900 a business day over 90 days.
+
+**Waves 1 and 2a so far (2026-12-01 05:50 UTC, first opinions on 680 items; second opinions and causes running).**
+Contract items: 162 of 177 correctly paid (the product's contracted fee). Claim items: 503 reviewed: 107 right, 18 right
+with the amount off, 346 wrong, 32 unsure. Wrong by cause: not owed 219, already worked 51, already paid 21, expired 19,
+patient share 18, duplicate 9. By kind (real share): CODE_CHANGED 0 of 161, EMA_DENIED 7 of 53, DENIED_OTHER 2 of 26,
+DENIED_NONCOVERED 2 of 18, EMA_DENIAL_AS_CONTRACTUAL 0 of 11, DENIED_TIMELY_FILING 0 of 6, TAKEBACK 0 of 5; holding up:
+PROCEDURE_BUNDLED 23 of 27, CREDIT_BALANCE 12 of 13, NO_ANSWER 22 of 33.
+Patterns to encode as rules (the already-worked guard, task 83), with what proves each:
+- P1. A payer's standing refusal of a code (Anthem bundles 77600 into 77436/77437, CO-97 N19 or CO-45 at $0 allowed; VA
+  Community Care paid 3 of 232 answered 77600 lines; EMA wrote them off, Resolved): about 220 items. Owner decision 4 (26
+  Nov) keeps such codes pursued: one question per payer and code for the owner (with the payer's answers as proof), not an
+  item per claim on the billers' list.
+- P2. EMA settled it: the line Resolved with balance $0 and an adjustment, a patient transfer (pat_adj) or a payment posted;
+  an adjustment posted later than the remittance is a person's decision (worked_how posting, written_off_later): Done with the
+  posting as proof; a write-off on the posting day is the posting rule, counted under "given up without a decision".
+- P3. Drug lines billed at a nominal charge ($0.01 a unit) or items with nothing at stake: never Work now.
+- P4. Patient share already moved to the patient (PR group, pat_adj posted, balance 0): done; else rule 8 (bill the patient).
+- P5. CO-29 timely filing where the first 837 to that payer went out after its limit: correct and final, let go with reason.
+- P6. EMA_DENIAL_AS_CONTRACTUAL with no window left or whose lines are under another listed item: not Work now.
+- P7 contract questions, P8 recovery rates, P9 member ids, P10 the Medicare reopening for judgment denials and skin
+  substitutes, P11 takebacks with a repayment, a corrected claim or EMA's netting: see above.
+
 **Paused by the 5-hour usage limit (11-30 23:05 to 12-01 00:20), to resume after the trial's fixes:**
 - the catch-up review (wf_c424a5d9-a72): areas A to F reported 41 findings with failing tests (private files
   `c3/findings_<area>.md`, the reviewers' tests in their worktrees); areas G (people, UI, routes) and H (privacy) and every
@@ -112,6 +206,17 @@ Done in the catch-up: the four environments on 1d958e5 (green: three with 0 fail
 node 79/143), the private-word docs test, and three identical real-data cycles of 1d958e5 (gate 4 holds).
 
 This branch holds these notes and a merge of main (6851169); fast-forward to it on resume.
+
+### The owner's rule of 1 Dec: 77600 is not pursued
+
+The owner (12-01): "Just ignore all the 77600s. We are not supposed to chase any of those. That's a new rule." Code 77600
+is never pursued from any payer: on the private copy 438 Work now items ($199,976) across 11 payer groups, plus 21
+claim-level items whose claim holds a 77600 line among others. Being built on `wip/code-policy` (workflow wf_ec5f412e-b82):
+a hide rule for every payer that names a code, set by the owner in the app; wholly-77600 items go to Let go with the rule as
+their reason, claim-level items drop the 77600 lines' money and stay for the rest, money owed back (credit balances) is never
+hidden, a person's later decision is kept, and what it lets go is counted as an owner-approved policy (rule 2), never as
+given up without a decision. Until it is released, the existing Hide feature does it one payer at a time (any reason, code
+77600). The reason the owner gave names an outside partner: keep that name out of the repository.
 
 ### The trial snapshot for the AAD launch (owner, 30 Nov; built after the catch-up release, on its own branch)
 
