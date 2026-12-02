@@ -426,3 +426,114 @@ def test_p4_the_twins_that_must_still_be_listed(tmp_path, monkeypatch, kind, twi
     assert len(got) == 1 and got[0]["shortfall_cents"] == cents and got[0]["work_state"] == "work_now", \
         [(f["title"], f["shortfall_cents"], f["work_state"]) for f in got]
     lg.close()
+
+
+# ========================================================== P5: filed late, shown by EMA's own charge-entry date
+from remitwatch import codes as C  # noqa: E402
+from tests.test_guard_jlm import _send837, _tables_837  # noqa: E402
+
+VA_GROUP, VA_835 = "VA Community Care", "VA CCN OPTUM"
+
+
+def _va_limit(dos: str) -> str:
+    return C.window_end(dos, C.filing_rule(VA_GROUP, "va"))
+
+
+def ema_denied_late(s, ledger, tmp_path, *, dos: D, entered: D, denied: D, extra=(), patient=1):
+    """An EMA_DENIED item (no 835, no 837): VA Community Care's CO-29 posted in EMA on `denied` for 99213 of `dos`, whose
+    charge first went into EMA on `entered`."""
+    lk = F.link_no(1)
+    item(s, signal="EMA_DENIED", category="denial", carc="29", procedure_code="99213", billed_code="99213",
+         service_date=dos.isoformat(), payment_date=None, line_key=None, claim_key=None, transaction_key=None,
+         payer_name=F.PAYERS["va"], payer_group=VA_GROUP, payer_kind="va", ema_link=lk, charge_cents=15000,
+         expected_cents=9000, shortfall_cents=9000, appeal_deadline=(denied + dt.timedelta(days=120)).isoformat(),
+         patient_control_number=F.claim_id(1), evidence={"ema_link": lk, "lines": [["99213", dos.isoformat(), 15000]]})
+    who = {"patient": patient, "svc": dos, "payer": F.PAYERS["va"], "primary": F.PAYERS["va"]}
+    rows = [charge(lk, posted=entered, primary=F.PAYERS["va"], patient=patient, svc=dos),
+            pay(lk, "VA-CHK-1", 0, posted=denied, **who), adj(lk, "CO-29", 150, posted=denied, status="Denied", **who)]
+    load(s, ledger, tmp_path, rows + list(extra) + [later(posted=denied + dt.timedelta(days=10))])
+
+
+def test_p5_an_ema_denial_whose_charge_went_into_ema_after_the_limit_is_lost(store, ledger, tmp_path):
+    """The sweep's seven VA Community Care items: no 837 and no 835 on file, so the rule that dates the first send by the
+    837 could prove nothing. EMA's own charge entry bounds the first send (the practice bills from EMA): entered on
+    Aug 23, 2025, after VA's 180 days from Jan 10 (Jul 9). Expired, filed_late, with the charge entry, the limit and the
+    CO-29 as its three proof rows."""
+    ema_denied_late(store, ledger, tmp_path, dos=D(2025, 1, 10), entered=D(2025, 8, 23), denied=D(2025, 9, 4))
+    x = st(store, "2025-10-01")
+    assert (x["work_state"], x["rule"]) == ("expired", "filed_late"), (x["work_state"], x["rule"], x["state_basis"])
+    assert [r["source"] for r in x["evidence"]] == ["production", "codes", "production"], x["evidence"]
+    assert "Charge first entered in EMA on Aug 23, 2025" in x["evidence"][0]["text"], x["evidence"]
+    assert "Jul 9, 2025" in x["state_basis"] and "CO-29 is right" in x["state_basis"], x["state_basis"]
+    assert x["closed_on"] == "2025-07-09"
+
+
+def test_p5_a_charge_entered_in_time_or_an_earlier_voided_claim_in_time_keeps_it_listed(store, ledger, tmp_path):
+    """Entered six days after the service: the CO-29 may be wrong, listed. And the same code entered for the same person
+    and day on an earlier EMA claim, inside the limit, then voided: the first send could be that one's, listed."""
+    ema_denied_late(store, ledger, tmp_path, dos=D(2025, 1, 10), entered=D(2025, 1, 16), denied=D(2025, 9, 4))
+    x = st(store, "2025-10-01")
+    assert x["rule"] != "filed_late" and listed(x, "2025-10-01"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+def test_p5_an_earlier_voided_ema_claim_of_the_same_person_and_day_inside_the_limit_keeps_it_listed(store, ledger, tmp_path):
+    early = F.link_no(2)
+    ema_denied_late(store, ledger, tmp_path, dos=D(2025, 1, 10), entered=D(2025, 8, 23), denied=D(2025, 9, 4),
+                    extra=[charge(early, patient=1, svc=D(2025, 1, 10), posted=D(2025, 2, 3), primary=F.PAYERS["va"]),
+                           charge(early, patient=1, svc=D(2025, 1, 10), amount=-150, units=-1.0, posted=D(2025, 8, 20),
+                                  primary=F.PAYERS["va"])])
+    x = st(store, "2025-10-01")
+    assert x["rule"] != "filed_late" and listed(x, "2025-10-01"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+def test_p5_an_837_of_the_bill_inside_the_limit_keeps_it_listed(store, ledger, tmp_path):
+    """An 837 of the bill to another payer inside VA's limit (the first send): proof of timely filing, listed."""
+    _tables_837(store)
+    _send837(store, "K0", F.claim_id(1), "2025-01-20", [("99213", "", 1, "2025-01-10")], payer="MEDICARE KY", payer_id="15102",
+             sub="M-VA-1")
+    ema_denied_late(store, ledger, tmp_path, dos=D(2025, 1, 10), entered=D(2025, 8, 23), denied=D(2025, 9, 4))
+    x = st(store, "2025-10-01")
+    assert x["rule"] != "filed_late" and listed(x, "2025-10-01"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+def test_p5_a_whole_claim_denial_with_no_code_dated_by_emas_charge_entry(store, ledger, tmp_path):
+    """The sweep's five Anthem whole-claim CO-29 denials (no procedure code on the item): Anthem's 90 days from Mar 2,
+    2026; the charge went into EMA 108 days after the service. Expired, filed_late."""
+    dos = D(2026, 3, 2)
+    entered = dos + dt.timedelta(days=108)
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-07-10", claims=[
+        {"pcn": F.claim_id(1), "status": "4", "received": None,
+         "lines": [ln("99213", 150, 0, [("CO", "29", 150)]), ln("17110", 210, 0, [("CO", "29", 210)])]}])
+    item(store, signal="CLAIM_DENIED_UNPAID", category="denial", carc="29", procedure_code=None, billed_code=None, line_key=None,
+         claim_key=f"{tk}-0", transaction_key=tk, payment_date="2026-07-10", charge_cents=36000, ema_link=F.link_no(1),
+         evidence={"codes": ["99213", "17110"], "unpaid": [["17110", dos.isoformat()], ["99213", dos.isoformat()]],
+                   "ema_link": F.link_no(1)})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), posted=entered), charge(F.link_no(1), cpt="17110", amount=210, posted=entered),
+                                   later(posted=D(2026, 7, 20))])
+    x = st(store, "2026-08-01")
+    assert (x["work_state"], x["rule"]) == ("expired", "filed_late"), (x["work_state"], x["rule"], x["state_basis"])
+    assert x["evidence"][0]["source"] == "production" and x["evidence"][-1]["source"] == "835", x["evidence"]
+
+
+def test_p5_leap_day_and_year_end_services_turn_on_the_limits_last_day(store, ledger, tmp_path):
+    """Services on Feb 29, 2024 and Dec 31, 2024 (VA's 180 days): a charge entered the day after the limit is lost; one
+    entered on the limit's last day is listed."""
+    for n, dos in ((1, D(2024, 2, 29)), (2, D(2024, 12, 31))):
+        lim = D.fromisoformat(_va_limit(dos.isoformat()))
+        for on, late in ((lim + dt.timedelta(days=1), True), (lim, False)):
+            store.conn.execute("DELETE FROM findings")
+            store.conn.commit()
+            sub = tmp_path / f"{n}-{late}"
+            sub.mkdir()
+            from remitwatch import ema_ledger as el
+            lg = el.Ledger.open(str(sub / "ema_ledger.sqlite"))
+            try:
+                for t in ("ema_lines", "ema_line_payments", "ema_line_reasons", "ema_link_map", "ema_link_events"):
+                    store.conn.execute(f"DELETE FROM {t}")
+                store.conn.commit()
+                ema_denied_late(store, lg, sub, dos=dos, entered=on, denied=lim + dt.timedelta(days=20))
+                today = (lim + dt.timedelta(days=40)).isoformat()
+                x = st(store, today)
+                assert (x["rule"] == "filed_late") is late, (dos, on, x["work_state"], x["rule"], x["state_basis"])
+            finally:
+                lg.close()

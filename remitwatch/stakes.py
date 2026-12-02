@@ -867,11 +867,87 @@ def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
                                               "payer": first["payer"], "line": first["line"], "part_units": w["units"]}
 
 
+def _timely_codes(f: dict) -> list[str]:
+    """The codes a timely-filing denial is about on its date of service: its own code; for a whole claim's item, the codes
+    it lists unpaid (its codes when it lists none; an EMA denial's lines). None when a whole claim's item lists a service of
+    another date (its first-filing limit is not the item's)."""
+    if f.get("procedure_code"):
+        return [str(f["procedure_code"])]
+    ev, dos = _ev(f), str(f.get("service_date") or "")[:10]
+    pairs = [p for p in ev.get("unpaid") or [] if isinstance(p, (list, tuple)) and len(p) == 2 and p[0]]
+    if any(p[1] and str(p[1])[:10] != dos for p in pairs):
+        return []
+    got = sorted({str(p[0]) for p in pairs}) or sorted({str(c) for c in ev.get("codes") or [] if c})
+    return got or sorted({str(ln[0]) for ln in ev.get("lines") or [] if isinstance(ln, (list, tuple)) and ln and ln[0]})
+
+
+def _charge_entry_facts(conn: sqlite3.Connection, cand: list[dict], out: dict) -> None:
+    """Sweep fix 2, P5: for a timely-filing denial, the day each of its codes was first charged in EMA for the patient on
+    the date of service, on any of the patient's EMA claims (EMA's keyed person; a voided or re-created claim counts, so
+    the earliest entry wins): out[fid]['ema_charge'] = {code: first day, or None where EMA holds no such line}. The
+    practice bills from EMA, so no claim of the service left before that day."""
+    if not cand or not _table(conn, "ema_lines") or not {"link", "svc", "cpt", "person", "first_charge_posted",
+                                                          "first_posted"} <= _cols(conn, "ema_lines"):
+        return
+    use_map = _table(conn, "ema_link_map")
+    for f in cand:
+        dos, codes = str(f.get("service_date") or "")[:10], _timely_codes(f)
+        if not dos or not codes:
+            continue
+        links: set = set()
+        for v in (f.get("ema_link"), _ev(f).get("ema_link")):
+            try:
+                if v is not None:
+                    links.add(int(v))
+            except (TypeError, ValueError) as exc:
+                from . import runlog
+                runlog.caught(exc, "stakes:charge_entry", level="warning")     # a link that is no number names no EMA claim
+        b = _bill(f.get("patient_control_number"))
+        if not links and b and use_map:
+            links = {r[0] for r in conn.execute("""SELECT link FROM ema_link_map WHERE bill = ? AND COALESCE(conflict, 0) = 0
+                                                   AND COALESCE(facility, 0) = 0""", (b,))}
+        if not links:
+            continue
+        marks = ",".join("?" * len(links))
+        persons = sorted({r[0] for r in conn.execute(f"SELECT DISTINCT person FROM ema_lines WHERE link IN ({marks}) AND svc = ? "
+                                                    f"AND person IS NOT NULL", (*sorted(links), dos))})
+        got: dict = {}
+        for code in codes:
+            if persons:
+                pm = ",".join("?" * len(persons))
+                r = conn.execute(f"""SELECT MIN(SUBSTR(COALESCE(first_charge_posted, first_posted), 1, 10)) FROM ema_lines
+                                     WHERE person IN ({pm}) AND svc = ? AND cpt = ?""", (*persons, dos, code)).fetchone()
+            else:
+                r = conn.execute(f"""SELECT MIN(SUBSTR(COALESCE(first_charge_posted, first_posted), 1, 10)) FROM ema_lines
+                                     WHERE link IN ({marks}) AND svc = ? AND cpt = ?""", (*sorted(links), dos, code)).fetchone()
+            got[code] = (r[0] if r else None) or None
+        out[f["finding_id"]]["ema_charge"] = got
+
+
 def _timely_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
     """O: the store's first 837 (an archive that starts after the service could miss the first send), and the same
-    service's sends on the patient's other bills (the same subscriber id as the bill's own sends)."""
-    cand = [f for f in items if (f.get("signal") == "DENIED_TIMELY_FILING" or str(f.get("carc") or "") == "29")
-            and f.get("procedure_code") and f.get("service_date")]
+    service's sends on the patient's other bills (the same subscriber id as the bill's own sends). P5 (sweep fix 2): EMA's
+    first charge entry of each code (_charge_entry_facts), and every 837 of the same subscriber and date, the bill's own
+    among them ('sends_all'), for a denial no 837 dates or one about a whole claim."""
+    tf = [f for f in items if (f.get("signal") == "DENIED_TIMELY_FILING" or str(f.get("carc") or "") == "29") and f.get("service_date")]
+    _charge_entry_facts(conn, tf, out)
+    if tf and _table(conn, "claims_837") and _table(conn, "lines_837"):
+        for f in tf:
+            b, codes = _bill(f.get("patient_control_number")), _timely_codes(f)
+            if not b or not codes:
+                continue
+            subs = sorted({str(r[0]).strip() for r in conn.execute(
+                "SELECT subscriber_id FROM claims_837 WHERE patient_control_number >= ? AND patient_control_number < ? AND subscriber_id IS NOT NULL",
+                (b, b + "~")) if r[0] and str(r[0]).strip()})
+            if not subs:
+                continue
+            out[f["finding_id"]]["sends_all"] = sorted({str(bht)[:10] for bht, freq in conn.execute(
+                f"""SELECT c.bht_created, TRIM(COALESCE(c.frequency_code, '')) FROM claims_837 c
+                    JOIN lines_837 l ON l.claim_837_key = c.claim_837_key
+                    WHERE TRIM(c.subscriber_id) IN ({','.join('?' * len(subs))}) AND l.procedure_code IN ({','.join('?' * len(codes))})
+                      AND COALESCE(l.service_date, c.service_date) = ?""", subs + codes + [str(f["service_date"])[:10]])
+                if bht and freq != "8"})
+    cand = [f for f in tf if f.get("procedure_code")]
     if not cand or not _table(conn, "claims_837") or not _table(conn, "lines_837"):
         return
     first = conn.execute("SELECT MIN(bht_created) FROM claims_837 WHERE bht_created IS NOT NULL").fetchone()[0]
@@ -1099,7 +1175,7 @@ def _filed_late(fx, j, today, put, res, past_all):
         return None
     dos, code = str(f.get("service_date") or "")[:10], f.get("procedure_code")
     first_837 = j.get("first_837")
-    if not dos or not code or not first_837:
+    if not dos:
         return None
     from .states import timely_proof
     tp = timely_proof(f, fx)
@@ -1109,8 +1185,11 @@ def _filed_late(fx, j, today, put, res, past_all):
         return None
     sends = sorted({(s["date"][:10], s.get("payer") or "") for s in fx.get("s837") or []
                     if s.get("date") and s.get("freq") != "8" and (not s.get("services") or (dos, code) in s["services"])}
-                   | {(s["date"][:10], s.get("payer") or "") for s in j.get("sends") or [] if s.get("date")})
+                   | {(s["date"][:10], s.get("payer") or "") for s in j.get("sends") or [] if s.get("date")}) if code else []
     if not sends:
+        # no 837 dates the first send of the service, or the item is about a whole claim: EMA's charge entry bounds it
+        return _filed_late_by_charge(fx, j, tp, put, res)
+    if not first_837:
         return None
     first, payer = sends[0]
     answers = sorted((str(x.get("date") or "")[:10], x.get("payer") or "", str(x.get("received") or "")[:10])
@@ -1156,6 +1235,36 @@ def _filed_late(fx, j, today, put, res, past_all):
     rows.insert(2, {"source": "837", "kind": "proof", "date": here[0], "text": f"Sent to {grp} on {_day(here[0])}"})
     res["closed_on"], res["closed_basis"] = until, tp.get("label")
     return put("expired", "filed_late", text, rows)
+
+
+def _filed_late_by_charge(fx, j, tp, put, res):
+    """Sweep fix 2, P5 (the owner's default for O, where no 837 is on file for the service or the item is about a whole
+    claim): the practice bills from EMA, so no claim of a service left before its charge went into EMA. Lost to timely
+    filing when every code's first charge entry for the patient that day (any of the patient's EMA claims, a voided one
+    too: stakes._charge_entry_facts) came after the payer's first-filing limit, and nothing on file went out or reached a
+    payer inside it: no 837 of the same subscriber and date, no 835 received date of the bill, no EMA submission date."""
+    f = fx["item"]
+    charged = j.get("ema_charge") or {}
+    limit = tp.get("limit")
+    if not charged or not limit or any(not d for d in charged.values()):
+        return None             # a code EMA holds no charge of: nothing bounds its first send
+    entered = min(charged.values())
+    seen = [d for d in [entered, tp.get("received"), tp.get("submitted")] + list(j.get("sends_all") or []) if d]
+    if min(seen) <= limit:
+        return None             # entered, sent, received or submitted inside the limit: the CO-29 may be wrong
+    grp = f.get("payer_group") or "The payer"
+    codes = ", ".join(sorted(charged))
+    denied = f.get("payment_date") or min((str(ln.get("denial_first_posted") or "")[:10] for ln in (fx.get("ema") or {}).get("lines") or []
+                                           if ln.get("denial_first_posted")), default=None)
+    rows = [{"source": "production", "kind": "proof", "date": entered,
+             "text": f"Charge first entered in EMA on {_day(entered)} ({codes} of {_day(f.get('service_date'))}, on any of the "
+                     "patient's EMA claims), and no claim of it is on file sent or received before"},
+            {"source": "codes", "kind": "proof", "date": limit, "text": f"{grp}'s first-filing limit: {_day(limit)} ({tp.get('label')})"},
+            {"source": "835" if f.get("payment_date") else "production", "kind": "proof", "date": denied,
+             "text": f"{grp} denied it as filed late (CO-29)" + (f" on {_day(denied)}" if denied else "")}]
+    res["closed_on"], res["closed_basis"] = limit, tp.get("label")
+    return put("expired", "filed_late", f"Lost to timely filing: the charge first went into EMA on {_day(entered)}, after {grp}'s "
+               f"limit of {_day(limit)}. Its CO-29 is right and no appeal can win it", rows)
 
 
 def _grp_name(name: Any) -> str:
