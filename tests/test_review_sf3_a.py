@@ -72,13 +72,17 @@ def test_a1_a_takeback_the_payer_gave_back_is_no_takeback_when_its_check_came_tw
 
 
 # ===================================================== P5: the share a reversed answer put on the patient, three edges
-def p5x_world(store, lg, tmp_path, *, n, ema, payer="BLUE CROSS TEST", cfi="12", plan=None):
+def p5x_world(store, lg, tmp_path, *, n, ema, payer="BLUE CROSS TEST", cfi="12", plan=None, second_on=40):
     """The shape of test_sweep_fix3.p5_world: claim n (88305, $190.00); the payer's first answer allowed $98.00 and put all
     of it on the deductible (PR-1 $98.00, CO-45 $92.00, $0 paid); it reversed that answer when the claim came again and
     denied the claim (CO-129 MA67) under the same payer claim number. What EMA shows (`ema`):
       'paid_open': EMA posted the $0 answers and the patient's $98.00, never the first answer's CO-45 $92.00: $92.00 open
       'none':      EMA holds no line of the claim; its reports are current (another claim's rows reach past the answers)
       'open':      EMA posted the $0 answers and nothing else: $190.00 open (p5_world's ema_open)
+      'second_paid': EMA posted the first answer ($0 and its CO-45 $92.00 under its check) and the patient's second
+                   insurer (EMA's secondary on the line) paid the $98.00 on a check no 835 carries, posted `second_on` days
+                   after the service (the denial's $0 is posted on day 62): nothing open, the patient paid nothing
+                   (p5_world's patient_paid, with the share paid by the second insurer)
     cfi and plan: the claim filing indicator and the plan (contract class) on every claim of the payer's 835s."""
     cid, link, day = F.claim_id(n), F.link_no(n), SVC_P5.isoformat()
     icn = f"PCNY{n:03d}"
@@ -103,12 +107,18 @@ def p5x_world(store, lg, tmp_path, *, n, ema, payer="BLUE CROSS TEST", cfi="12",
                 pay(olink, f"8862{n:02d}109", 90, "99213", svc=SVC_P5, posted=posted(30), patient=2)]
         ar = [F.ar_row(claim=other, link=olink, svc=SVC_P5, current=60, aging=posted(90), patient=2)]
     else:
-        rows = [charge(link, "88305", 190, svc=SVC_P5, posted=posted(2), payer=P["bcbs"]),
-                pay(link, f"8862{n:02d}101", 0, "88305", svc=SVC_P5, posted=posted(22)),
-                pay(link, f"8862{n:02d}102", 0, "88305", svc=SVC_P5, posted=posted(62))]
+        pp = {"primary": P["bcbs"], "secondary": P["commercial"]} if ema == "second_paid" else {}
+        rows = [charge(link, "88305", 190, svc=SVC_P5, posted=posted(2), payer=P["bcbs"], **pp),
+                pay(link, f"8862{n:02d}101", 0, "88305", svc=SVC_P5, posted=posted(22), **pp),
+                pay(link, f"8862{n:02d}102", 0, "88305", svc=SVC_P5, posted=posted(62), **pp)]
         if ema == "paid_open":
             rows.append(F.production_row(link=link, cpt="88305", svc=SVC_P5, posted=posted(40), payer="Patient", pat_paid=98))
-        ar = [F.ar_row(claim=cid, link=link, svc=SVC_P5, current=92 if ema == "paid_open" else 190, aging=posted(90), cpt="88305")]
+        if ema == "second_paid":
+            rows += [F.production_row(link=link, cpt="88305", svc=SVC_P5, posted=posted(22), payer=P["bcbs"], reason="CO-45",
+                                      contractual=92, check=f"8862{n:02d}101", **pp),
+                     pay(link, f"TCH{n:03d}01", 98, "88305", svc=SVC_P5, posted=posted(second_on), payer=P["commercial"], **pp)]
+        open_ = {"paid_open": 92, "second_paid": 0}.get(ema, 190)
+        ar = [F.ar_row(claim=cid, link=link, svc=SVC_P5, current=open_, aging=posted(90), cpt="88305")]
     rows.append(later(SVC_P5, posted(100)))
     load(store, lg, tmp_path, rows, ar)
     return cid
@@ -171,3 +181,28 @@ def test_p5_a_member_of_a_medicaid_plan_named_by_the_remittance_is_never_billed(
         # the store's own reading of the member, as guard A asks it: a Medicaid plan's member
         assert states.medicaid_member(states.facts_of(store.conn, [r], today=TODAY_P5)[r["finding_id"]]) == "yes"
         assert r["state_rule"] not in ("bill_patient", "payer_share_was_patients"), (r["work_state"], r["state_rule"], r["state_basis"])
+
+
+def test_p5_a_share_the_patients_second_insurer_paid_is_never_billed_to_the_patient(world, tmp_path):
+    """The reversed deductible answer ($98.00 on the patient's deductible), and the patient's second insurer (EMA's
+    secondary on the line) paid that $98.00 after the payer's denial was posted (day 70; the denial's $0 on day 62). EMA
+    posted the first answer's CO-45 $92.00 and shows nothing open: the patient paid nothing and owes nothing. Whatever
+    decides the item (the release's settled_in_ema: 'find which payer paid and whether it settles this service'), it is
+    never a bill to the patient for money an insurer paid. (Paid before the denial, day 40, the release's
+    paid_before_other_payer closes it: done, right.) On the merge _reversed_share_state counts only the patient's money
+    against the share (pat_paid + pat_adj), never EMA's insurance money: work_now, bill_patient, 'bill the patient
+    $98.00 (EMA's posting rule wrote it off on ..., CO-45, with nobody's decision)', the $92.00 contractual named as the
+    share written off, so the step puts it back on the line and bills the patient."""
+    store, lg = world
+    cid = p5x_world(store, lg, tmp_path, n=84, ema="second_paid", second_on=70)
+    run(store, TODAY_P5)
+    got = _p5_items(store, cid)
+    assert got, brief(items(store))
+    from remitwatch import states
+    store.conn.row_factory = None
+    for r in got:
+        # the shape: one EMA line, the second insurer's $98.00 on it after the denial, nothing from the patient, nothing open
+        tot = states._ema_line_totals(states.facts_of(store.conn, [r], today=TODAY_P5)[r["finding_id"]])
+        assert (tot["n"], tot["ins_paid"], tot["pat_paid"], tot["balance"]) == (1, 9800, 0, 0), tot
+        assert r["state_rule"] != "bill_patient", (r["work_state"], r["state_rule"], r["shortfall_cents"], r["state_basis"])
+        assert "bill the patient" not in (r["state_basis"] or "").lower(), r["state_basis"]
