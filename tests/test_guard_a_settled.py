@@ -912,3 +912,56 @@ def test_reprocessed_to_the_patient_is_worth_what_is_still_open(store, ledger, t
     assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient"), x["state_basis"]
     assert words in x["state_basis"], x["state_basis"]
     assert (x.get("size_cents"), x.get("size_by")) == (open_, "patient_open"), (x.get("size_cents"), x.get("size_by"))
+
+
+# ============================================================== sweep 3: the second payer's payment on another line
+def second_on_another_line(s, ledger, tmp_path, *, sec=50.0, sec_cpt="11102", sec_posted=D(2026, 4, 20), sec_payer="commercial",
+                           extra=()) -> str:
+    """Blue Cross paid both lines of the claim and left a coinsurance on each: $20.00 on 99213, $30.00 on 11102. The
+    supplement then paid both shares, $50.00 in one posting that EMA put on the 11102 line: that line shows a credit of
+    $20.00 and the 99213 line still shows its $20.00 open, so the claim as a whole has nothing open. The item: the 99213
+    share left for the supplement (sweep 3's judges, seven items: a supplement's payment of a whole claim's coinsurance
+    posted on one line)."""
+    from remitwatch import ema_reports as er
+    from tests.test_states import BCBS
+    tk = remit(s, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-05",
+               "lines": [ln("99213", 150, 80, [("CO", "45", 50), ("PR", "2", 20)], lcn="1"),
+                         ln("11102", 200, 120, [("CO", "45", 50), ("PR", "2", 30)], lcn="2")]}])
+    second = er.payer_group_of(s.conn, P["commercial"])[0]
+    item(s, signal="SECONDARY_NOT_BILLED", category="denial", actionable="review", carc=None, paid_cents=8000, expected_cents=2000,
+         shortfall_cents=2000, appeal_deadline="2026-09-24", deadline_basis=f"{second}'s filing limit", line_key=line_key(s, tk),
+         claim_key=f"{tk}-0", transaction_key=tk, evidence={"first_payer": BCBS, "second_payer": second, "share": "coinsurance"})
+    lk = F.link_no(1)
+    rows = [charge(lk), charge(lk, cpt="11102", amount=200), pay(lk, F.check_no(1), 80), pay(lk, F.check_no(1), 120, cpt="11102"),
+            adj(lk, "CO-45", 50, contractual=True), adj(lk, "CO-45", 50, cpt="11102", contractual=True)]
+    if sec:
+        rows.append(pay(lk, "SEC01", sec, cpt=sec_cpt, posted=sec_posted, payer=P[sec_payer]))
+    load(s, ledger, tmp_path, rows + list(extra) + [later()])
+    return second
+
+
+def test_the_second_payers_payment_posted_on_another_line_of_the_claim_settles_the_share(store, ledger, tmp_path):
+    """Done, the supplement's payment its proof: the posting, the line EMA put it on, that line's credit and the claim
+    with nothing open, so a person can check it in EMA. Worth what this line still shows open ($20.00), never the whole
+    posting ($50.00): that is what 'close it as Paid' would record."""
+    second = second_on_another_line(store, ledger, tmp_path)
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", "second_payer_paid"), (x["rule"], x["state_basis"])
+    assert x["state_basis"] == (f"Paid by {second}: EMA shows $50.00 from it from Apr 20, 2026 (check ending EC01), posted on the "
+                                "claim's 11102 line. That line's credit of $20.00 covers the $20.00 this line still shows open, and "
+                                "the claim has nothing open"), x["state_basis"]
+    assert x["proof"]["cents"] == 2000 and x["proof"]["rule"] == "second_payer_paid", x["proof"]
+    assert [r["kind"] for r in x["evidence"]] == ["proof"] and x["evidence"][0]["source"] == "production", x["evidence"]
+
+
+@pytest.mark.parametrize("case", ["own_share_only", "before_the_answer", "another_payer", "patient_credit"])
+def test_a_payment_that_does_not_cover_this_line_never_settles_it(store, ledger, tmp_path, case):
+    """Controls. own_share_only: the supplement paid only the 11102 share ($30.00); this line's $20.00 is still open on the
+    claim. before_the_answer: the posting is dated before Blue Cross's answer, so it cannot be the supplement paying the
+    share Blue Cross left. another_payer: the $50.00 came from a payer that is not the second payer. patient_credit: the
+    claim nets to nothing only because the patient paid $50.00 on the 11102 line; the supplement paid nothing."""
+    kw = {"own_share_only": {"sec": 30.0}, "before_the_answer": {"sec_posted": D(2026, 3, 20)}, "another_payer": {"sec_payer": "optum"},
+          "patient_credit": {"sec": 0, "extra": [patient_pay(50, cpt="11102", posted=D(2026, 4, 20))]}}[case]
+    second_on_another_line(store, ledger, tmp_path, **kw)
+    x = st(store, "2026-06-01")
+    assert x["rule"] != "second_payer_paid" and listed(x, "2026-06-01"), (x["work_state"], x["rule"], x["state_basis"])

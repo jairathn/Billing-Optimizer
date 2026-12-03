@@ -1126,6 +1126,31 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
             _drop(conn, "st_sk")
         for fid, lks in need.items():
             out[fid]["claim_services"] = sorted({x for lk in lks for x in held.get(lk, ())}, key=lambda k: (k[0] or "", k[1]))
+    # an item about a share left for a second payer: every line of its EMA claims with its balance, and the payments posted
+    # on the claims' other lines, so a second payer's payment EMA posted on another line of the claim is seen
+    # (_second_paid_on_claim; sweep 3's judges: a supplement's payment of a whole claim's coinsurance posted on one line)
+    snb = {f["finding_id"]: out[f["finding_id"]]["links"] for f in items
+           if f.get("signal") == "SECONDARY_NOT_BILLED" and out[f["finding_id"]]["links"]}
+    if snb and "balance" in ecols and pcols:
+        cl_lines: dict[int, list] = {}
+        cl_pays: dict[int, list] = {}
+        in835 = "y.in_835" if "in_835" in pcols else "0"
+        for part in _chunks(sorted({lk for v in snb.values() for lk in v})):
+            _temp(conn, "st_cl", ["link INTEGER PRIMARY KEY"], [(x,) for x in part])
+            for lk, svc, cpt, bal in conn.execute("SELECT l.link, l.svc, l.cpt, l.balance FROM temp.st_cl k JOIN ema_lines l ON l.link = k.link"):
+                cl_lines.setdefault(lk, []).append({"link": lk, "svc": svc, "cpt": cpt, "balance": int(bal or 0)})
+            for lk, svc, cpt, chk, posted, payer, grp, cents, i8 in conn.execute(
+                    f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835}
+                        FROM temp.st_cl k JOIN ema_line_payments y ON y.link = k.link WHERE COALESCE(y.ins_paid, 0) > 0"""):
+                cl_pays.setdefault(lk, []).append({"link": lk, "svc": svc, "cpt": cpt, "check": chk or "", "check_tail": tail(chk),
+                                                   "posted": posted, "payer": payer or "", "group": grp, "cents": int(cents or 0),
+                                                   "in_835": bool(i8)})
+            _drop(conn, "st_cl")
+        for fid, lks in snb.items():
+            own = {(ln["link"], ln["svc"], ln["cpt"]) for ln in out[fid]["lines"]}
+            out[fid]["claim_lines"] = [ln for lk in lks for ln in cl_lines.get(lk, [])]
+            out[fid]["claim_pays"] = sorted((p for lk in lks for p in cl_pays.get(lk, []) if (p["link"], p["svc"], p["cpt"]) not in own),
+                                            key=lambda p: (p["posted"] or "", p["check"], p["link"], p["svc"] or "", p["cpt"] or ""))
     return out
 
 
@@ -5994,11 +6019,44 @@ def _second_payer_paid(fx: dict) -> dict | None:
         return {"rule": "second_payer_paid", "cents": cents, "date": p0["posted"], "payer": p0["payer"], "check_tail": p0["check_tail"],
                 "source": "production", "text": f"Paid by {second}: EMA shows {usd(cents)} from it from {day(p0['posted'])} (check ending "
                                                 f"{p0['check_tail'] or '?'}), against the {usd(owed)} the first payer left"}
+    got = _second_paid_on_claim(fx, second, since) if second else None
+    if got:
+        return got
     tot = _ema_line_totals(fx)
     if tot["n"] and tot["pat_paid"] * 2 >= owed and tot["balance"] <= 0:
         return {"rule": "moved_to_patient", "cents": 0, "date": None, "payer": None, "source": "production",
                 "text": f"Settled by the patient: EMA shows {usd(tot['pat_paid'])} paid by the patient and the line closed"}
     return None
+
+
+def _second_paid_on_claim(fx: dict, second: Any, since: str) -> dict | None:
+    """The second payer's payment EMA posted on another line of the item's claim (sweep 3's judges: a supplement paid a whole
+    claim's coinsurance in one posting on one line). It settles this line's share only when the lines it was posted on carry
+    a credit at least as large as what this line still shows open, and the claim as a whole has nothing open. A posting
+    before the first payer's answer, another payer's money, or a credit on a line the second payer never paid is no such
+    proof. Worth what this line shows open, never the whole posting."""
+    e = fx["ema"]
+    lines = e.get("claim_lines") or []
+    own = {(ln["link"], ln["svc"], ln["cpt"]) for ln in e["lines"]}
+    pays = [p for p in e.get("claim_pays") or [] if p["cents"] > 0 and (p["posted"] or "") >= since
+            and _same_payer(p.get("group") or row_group({"payer": p.get("payer")})[0], second)]
+    if not (pays and lines and own):
+        return None
+    on = {(p["link"], p["svc"], p["cpt"]) for p in pays}
+    mine = sum(max(0, ln["balance"]) for ln in lines if (ln["link"], ln["svc"], ln["cpt"]) in own)
+    credit = -sum(min(0, ln["balance"]) for ln in lines if (ln["link"], ln["svc"], ln["cpt"]) in on)
+    whole = sum(ln["balance"] for ln in lines)
+    cents = sum(p["cents"] for p in pays)
+    if mine <= 0 or credit < mine or whole > 0 or cents < mine:
+        return None
+    p0 = pays[0]
+    codes = sorted({str(p["cpt"]) for p in pays if p.get("cpt")}) or ["other"]
+    where = (f"posted on the claim's {codes[0]} line. That line's" if len(codes) == 1 else
+             f"posted on the claim's {', '.join(codes)} lines. Those lines'")
+    text = (f"Paid by {second}: EMA shows {usd(cents)} from it from {day(p0['posted'])} (check ending {p0['check_tail'] or '?'}), "
+            f"{where} credit of {usd(credit)} covers the {usd(mine)} this line still shows open, and the claim has nothing open")
+    return {"rule": "second_payer_paid", "cents": mine, "date": p0["posted"], "payer": p0["payer"], "check_tail": p0["check_tail"],
+            "source": "production", "text": text, "posted_on": codes}
 
 
 def _c7_policy(f: dict, ctx: dict) -> tuple[dict | None, str]:
