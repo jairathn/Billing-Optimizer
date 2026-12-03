@@ -213,3 +213,47 @@ def test_b7_a_second_payers_payment_posted_in_ema_after_its_denial_is_its_answer
     got = b_items(store, cid)
     assert got, brief(got)
     assert not [r for r in got if r["state_rule"] == "second_payer_share"], brief(got)
+
+
+# ===================================== B8: B's size (a share) less part 1's recoded part (a whole rate) leaves $0.00
+def _send_837(store, *, cid: str, day: str, payer: str, payer_id: str, freq: str, services) -> None:
+    """One 837 claim the practice sent (claims_837 and its lines), as x12_837 keeps it (the shape of
+    tests/test_guard_a.py's send_837, with several services of the bill's own claim id)."""
+    from remitwatch import x12_837
+    x12_837.ensure_schema(store.conn)
+    key = f"K837-{cid}-{day}-{freq}"
+    store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, "
+                       "payer_id) VALUES (?,?,?,?,?,?)", (key, cid, day, freq, payer, payer_id))
+    for i, (code, svc) in enumerate(services, 1):
+        store.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, "
+                           "service_date, units) VALUES (?,?,?,?,?,?,?)", (f"{key}-{i}", key, cid, i, code, svc, None))
+    store.conn.commit()
+
+
+def test_b8_a_second_payers_share_never_loses_a_recoded_services_whole_rate(world, tmp_path):
+    """B's pattern; after Blue Cross's last denial the practice sent it a replacement claim (837 frequency 7, Jun 4) that
+    billed 99214 again and 17110 as 17111, and Blue Cross paid 17111 $30.00 (Jun 12). Part 1's P5 reads 17110 as billed
+    again under another code and paid: no longer owed here, its money off the item's size (res 'recoded_part'). B sizes
+    the item at the share Cigna left ($48.05: 99214's $10.00 after the patient's $40.00, 17110's $38.05). The two measure
+    the item in different units: detect._set_states takes 17110's whole rate ($111.65, the claim's rate_expected) off the
+    $48.05 share, and the item, on Work now on Aug 10 to follow up the replacement claim (no answer on 99214), is worth
+    $0.00, ranked last and counted nowhere. Right: what Blue Cross can still owe on 99214, more than $0 and never more
+    than the share less what it paid on the recode ($48.05 - $30.00 = $18.05). (Release 3 alone sizes it at 99214's own
+    rate, $150.00, the size B was made to stop; sweep fix 3 alone at the whole share, $48.05.)"""
+    store, lg = world
+    n = 89
+    cid, day = F.claim_id(n), SVC_B.isoformat()
+    on = lambda d: (SVC_B + dt.timedelta(days=d)).isoformat()       # noqa: E731
+    _send_837(store, cid=cid, day=on(122), payer="BLUE CROSS TEST", payer_id="BCBS1", freq="7",
+              services=[("99214", day), ("17111", day)])
+    SF.remit(store, trace=f"8891{n:02d}105", paid_on=on(130), claims=[
+        {"pcn": cid, "status": "2", "icn": f"BCB{n:03d}E", "received": on(124),
+         "lines": [SF.ln("17111", 200, 30.00, [("OA", "23", 170)], svc=day)]}])
+    b_world(store, lg, tmp_path, n=n)
+    run(store, "2026-08-10")
+    got = b_items(store, cid)
+    listed = [r for r in got if r["work_state"] == "work_now"]
+    assert len(listed) == 1, brief(got)
+    r = listed[0]
+    assert "17111" in (r["state_basis"] or ""), r["state_basis"]          # part 1's P5 read the recode
+    assert 0 < int(r["shortfall_cents"] or 0) <= 4805 - 3000, (r["shortfall_cents"], r["state_rule"], r["state_basis"])
