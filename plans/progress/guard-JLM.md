@@ -255,3 +255,49 @@ This unit's own route-outs are all named (the first measurement of this run had 
   3.40.0 2,283 passed, 21 skipped, and 88 tests that serialize a store image fail there (no Connection.serialize in that
   build: the one failure CLAUDE.md allows). One chunk first ran while the shared disk was full (setup errors) and was run
   again. tests/test_docs.py passes. No page changed (no node check needed).
+
+## Follow-ups after the release (3 Dec 2026), merged onto sweep fix 3
+
+Three follow-ups found after guard JLM's release, each with tests in tests/test_jlm_follow.py (invented data, the file
+store and the compact image), merged onto sweep fix 3's mended tip (dd0700d):
+1. Where the money is settled, the settlement rules decide before guard JLM's (1cf95af). stakes.decide ran before the
+   base's later settlement rules, so filed late (expired), nothing at stake (accepted) and Ready for Posting (waiting)
+   could decide a line EMA shows settled, a CO denial the patient paid in EMA (refund or appeal), or a denial the 835
+   archive proves settled. states.settled_first names those items and JLM's rules step aside for them.
+2. The global answers only the codes it covers (6667117). A claim-level item (EMA_DENIED, NO_ANSWER) was asked about its
+   one procedure code, so a claim with a pathology part beside other owed codes closed as done on one code's global.
+   Now every line the claim lists is asked: done ('global', one proof row a part) only when every line with money on
+   it is answered; otherwise 'global_part' keeps the usual state, names the answer among the evidence and stores the
+   item at what the codes still owed are worth (meta ema:wiring global_part_sized and its cents).
+3. K3 retires the id the item has, and never a downcode still owed (5b18698). A second payer's $0 line with only OA-23,
+   CO-45 or CO-253 is an echo of a downcode only when the first payer's answer of the service is on file; the hook
+   retires DOWNCODE_SVC06's id for a level lowered within its family (CODE_CHANGED's otherwise); a downcode in $0
+   pieces is a split only beside a piece that carries the service's money.
+
+The merge (dd0700d) keeps both sides: in states._decide, JLM's settled-first gate around its own rules, then sweep fix 3's
+note-read-as-paid list and its P5 and B block, unchanged; in detect.py, sweep fix 3's sizing first, then JLM's
+global-part cap, so the smaller wins. Follow-up 1's first test used a $1.50 drug line as its nothing-at-stake case;
+release 3 carries the owner's decision of 2 Dec 2026 (no dollar floor: only a line charged nothing or the post-op visit
+99024 is nothing at stake), so the test now uses 99024 and still fails when the gate is removed.
+
+The independent check of the merge (a fresh reader on dd0700d, its own invented cases on both store kinds) found no
+real problem. Each follow-up broken in place fails its tests (the settled-first gate off: 10; the global answering the
+whole claim again: 6; K3 back to CODE_CHANGED and the old echo and split rules: 8). No CLAUDE.md rule broken: the global
+closes with one proof row per part, the part's cap is counted and never applies to a done item, a person's status still
+decides first, no AI decides, no new exception handling, log line or setting. Its case for the merge's open question
+(where the money looks settled, sweep fix 3's P5 still decides before the base's settlement rule, and must, because it
+can still collect what that rule would close) is kept as a guard: tests/test_verify_jlm_merge.py (743e1ff).
+Open, for the next unit (no defect):
+- Two of follow-up 1's tests (the CO denial the patient paid, and can't check said only of money nothing settles) still
+  pass with the gate removed, because base rules that run before or after JLM's decide those cases now. They no longer
+  guard the gate; the other ten do.
+- B's second-payer share is not asked for when paid_proof closes the item first (rule 2), as before the merge.
+
+Measured on a kept copy of world3 (two server cycles as measure.sh runs them, aggregates only), the combined tip of
+these follow-ups, the note reader's leftovers and the setup test fix (074138e) against sweep fix 3's fixed tip (fc448db):
+every figure is the same. Work now 2,565 items ($279,107.39); gold RIGHT kept 263, RIGHT left 70, WRONG still listed 82,
+amounts off now right 21, on the same items; every counter the run keeps is the same (code_change_echo 5, split 3,
+nothing short 18; no claim sized by a global part, no new state rule). The runs' rules markers differ (2.12-6b6070df and
+2.12-fb09170f), so the new code ran: on world3 no item meets the follow-ups' cases. Their tests build those cases.
+
+FOUR_JLM
