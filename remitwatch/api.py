@@ -1051,9 +1051,10 @@ def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, lis
             # the items the owner's skin substitute policy holds: accepted with its rule (a person's newer status decides first)
             parts.append(_skin_held(cols))
         elif x == "staff_writeoff" and "state_rule" in cols:
-            # the owner's list of what a person settled by a write-off in EMA (remitwatch.settled.STAFF_RULES)
-            from .settled import STAFF_RULES
-            parts.append(f"COALESCE(state_rule, '') IN ({', '.join(repr(r) for r in STAFF_RULES)})")
+            # the owner's list of what a person settled by a write-off in EMA or decided in its billing note
+            # (remitwatch.settled.staff_sql: STAFF_RULES, and DECIDED_RULES while accepted)
+            from .settled import staff_sql
+            parts.append(staff_sql(work_state="work_state" in cols))
         elif x == "traced" and "state_rule" in cols:
             # the items waiting because something happened on their claims since they were listed (remitwatch.hindsight):
             # on the Waiting list with their dollars and the day they come back; Work now's count line names how many

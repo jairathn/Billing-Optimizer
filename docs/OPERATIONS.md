@@ -294,6 +294,34 @@ the items it let go. "Show again" there, or "Pursue it again" on the Write-off p
 password again): what it let go comes back to the lists at once, and the next analysis gives the claims their lines back.
 On Vercel the rule goes through the journal like any change and the next analysis (Run the analysis now) applies it.
 
+### Work already on file that keeps an item off Work now (the sweep of Dec 2, 2026)
+
+A sweep of every listed item found items already worked or settled that the rules missed. What the analysis reads now:
+
+- EMA's claim action says a corrected claim was sent, but no 837 of the bill went to that payer after its answer (or the
+  payer answered the newest one), and every window has closed: the item is lost to the deadline, with the 837s as proof.
+  This needs the 837 files on file to run from before the answer to the last window, and the bill's own claim to that
+  payer among them (a bill sent on paper or through a portal shows nothing). "After its answer" means after the claim the
+  payer answered: a claim sent after the day the payer received that one is another claim, even when it went before the
+  answer's payment date (the ERA comes a day or three before it). With no received date on the 835, a claim sent from
+  three days before the payment date on counts. Such a claim with no answer of its own is a follow-up, never lost. A new
+  answer, a new send of the claim or a person's To do since the action first showed brings it back. Appeals, records and
+  reprocessing requests are never decided this way: one filed in time waits for its answer.
+- A decision not to appeal in EMA's billing note is the person's decision (see the note reader, below).
+- EMA's A/R shows the share on the second payer's own claim (the Secondary coverage, Payment Pending, a balance): the
+  second payer was billed. The item waits for that payer's usual answer time from the first A/R that showed the claim, then
+  comes back as "ask the second payer about its claim", never "bill it". A newer A/R that shows the claim rejected or
+  invalid brings it back at once to correct and send again; so does a claim the A/R no longer lists with nothing paid. A
+  line the A/R shows back on another coverage is "never billed" again. Once every window has closed (the second payer's
+  own limit for the claim included), such a follow-up, a rejected claim or a new answer nobody sent is lost to the
+  deadline, as any follow-up is, on the later of the two days.
+- An 837 to the second payer dated up to three days before the first payer's answer (an ERA is posted before the payment
+  date it carries), or whose claim names the first payer's answer in its coordination of benefits, is the second payer's
+  bill. If the first payer answered again after it and the patient's share changed by more than $1, the item says to send
+  the second payer the new answer.
+- A whole-claim denial whose code the practice replaced on a corrected claim that the payer paid is done, recoded, when
+  every unpaid service on it was replaced that way.
+
 ### Skin substitutes (the label, and the owner's policy)
 
 Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: first on the Work row's
@@ -360,8 +388,18 @@ The rules still decide, as before: a note read as a call or an appeal holds its 
 answers after that work or the wait runs out, and a new denial brings the item back at once. A note that says the payer
 paid never closes an item: the item stays on Work now and its step says "A note says it was paid; EMA does not show the
 payment yet: check EMA". A note read as a write-off is a person's decision to read, not a write-off: only a write-off EMA
-posted is one. An item's story, in its panel, says what the note was read as: "Note of Nov 10, 2026 read as: Called the
-payer; the appeal is under review. (read by the AI)", or "(read by keywords only)".
+posted is one. A note that records a person's choice not to appeal and nothing else ("decided not to appeal", "will not
+appeal", "no appeal, adjust"), written from the payer's answer on, with nothing since, is that person's decision: the
+item leaves Work now as accepted. The Write-off policy page counts it every week with the staff's decisions, by payer and
+reason, with what is still inside a window; it is never also counted as given up without a decision, and the Results tab
+closes it as a person's decision in EMA, not the owner's policy. The keywords decide this, never the AI. Words that only
+state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
+work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read.
+Where the AI reads the notes, it can keep such a note on Work now (when it reads more in it), never take one off on its
+own reading. A note read before Dec 3, 2026 is read by a person first, until the next A/R reads it again. Reopen in its
+panel puts it back as To do; a payer's answer, a send of the claim or a newer note brings it back by itself. An item's
+story, in its panel, says what the note was read as: "Note of Nov 10, 2026 read as: Called the payer; the appeal is
+under review. (read by the AI)", or "(read by keywords only)".
 
 Where and when: each site reads its own notes when it reads an A/R report, and only where `ANTHROPIC_API_KEY` is set (the
 practice's business associate agreement with Anthropic covers it). The patient's name, record number and claim numbers,
