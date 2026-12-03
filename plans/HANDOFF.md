@@ -36,13 +36,24 @@ This session took over from the handoff of 3 Dec below. Keep this block current;
   original carried history from earlier runs that one fresh cycle cannot have. 1,197 of the 1,200 gold items are on it;
   the 3 off it are NO_ANSWER items (built from the 837s) this world never produced, which sweep fix 3 does not touch.
   Measures in this container are compared with each other on this original, never with the numbers recorded below.
-- Running: the four environments on the merge; an independent check (two reviewers: the seven rules and their money; the
-  merge and the order the rules decide in; an adversarial verifier per finding); the measure of release 3 alone (cee56ec,
-  never measured before), then the merge (efe4480), each on its own copy of world3, kept for a check of the 86 items
-  release 2 still listed that the reviewers judged wrong.
-- Next: mend the check's blocking findings; release; then item 2 (guard JLM's follow-ups: its trial merge onto this branch
-  conflicts in one place, `remitwatch/detect.py`, where sweep fix 3's sizing hook and JLM's global-part hook sit side by
-  side; keep both).
+- Done: the independent check of the merge (two reviewers, one verifier per finding). Of its 14 findings, 8 were
+  confirmed (A1, A2, A3, B1 to B5) and one in part (A4: the real defect is a P5 bill to the patient when EMA holds no
+  line of the claim and no Production report on file covers the visit); the verifiers of A5, A6 and B6 to B8 stopped on
+  the weekly usage limit and were not run again. Every finding has a reviewer's test that fails on the merge and passes
+  on the mend.
+- The mend is local branch `wip/sf3-mend` (934dee4, on `wip/integ3`). Its rule: a CO or PI answer means the patient owes
+  nothing under it. P5 bills the patient only while a standing PR answer puts the share on the patient, with exactly one
+  EMA line, no insurance money posted, not Medicaid and more than $1 left. Under CO or PI the item is sized at the share
+  and the work is the payer's. With no EMA line P5 steps aside and rule 8 decides (a covered visit is billed as decided;
+  an uncovered one is can't check). Break-and-restore caught each fix.
+- Measured on copies of world3 (two server cycles as measure.sh runs them, aggregates only), Work now: release 3 alone
+  2,589 items ($282,794.38), the merge 2,566 ($279,158.39), the mend 2,565 ($279,107.39). Gold, on all three: RIGHT kept
+  263, RIGHT left 70; WRONG still listed 85, 82, 82. Release 2's 86 known-wrong items: release 3 lists 81, the merge 78
+  (the mend was not counted against this list; its one Work now change from the merge is a $51.00 item now expired).
+- Running: the four environments on 934dee4; a second independent check, of the mend (one agent).
+- Next: release (merge `wip/sf3-mend` here, gated push to main, both sites' /api/health), then item 2 (guard JLM's
+  follow-ups: its trial merge onto this branch conflicts in one place, `remitwatch/detect.py`, where sweep fix 3's sizing
+  hook and JLM's global-part hook sit side by side; keep both).
 
 ### Handoff of 3 Dec 2026, 03:00 UTC (session on `claude/epic-davinci-imb6tj`): read this first
 
