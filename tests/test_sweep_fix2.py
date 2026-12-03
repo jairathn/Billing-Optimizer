@@ -618,6 +618,18 @@ def test_p5_an_837_of_the_bill_inside_the_limit_keeps_it_listed(store, ledger, t
     assert x["rule"] != "filed_late" and listed(x, "2025-10-01"), (x["work_state"], x["rule"], x["state_basis"])
 
 
+def test_p5_another_patients_claim_whose_id_starts_with_this_bill_is_not_one_of_its_sends(store, ledger, tmp_path):
+    """P5 counts every 837 of the bill's subscribers for the code and day as a send. Another patient's claim whose id
+    starts with this bill, sent inside VA's limit, is not one: this claim (no 837 of its own) is still lost on EMA's
+    charge entry."""
+    _tables_837(store)
+    _send837(store, "O1", J.LONG, "2025-01-20", [("99213", "", 1, "2025-01-10")], payer="MEDICARE KY", payer_id="15102",
+             sub="M-VA-9")
+    ema_denied_late(store, ledger, tmp_path, dos=D(2025, 1, 10), entered=D(2025, 8, 23), denied=D(2025, 9, 4))
+    x = st(store, "2025-10-01")
+    assert (x["work_state"], x["rule"]) == ("expired", "filed_late"), (x["work_state"], x["rule"], x["state_basis"])
+
+
 def test_p5_a_whole_claim_denial_with_no_code_dated_by_emas_charge_entry(store, ledger, tmp_path):
     """The sweep's five Anthem whole-claim CO-29 denials (no procedure code on the item): Anthem's 90 days from Mar 2,
     2026; the charge went into EMA 108 days after the service. Expired, filed_late."""
@@ -708,6 +720,26 @@ def test_p6_an_authorization_denial_past_its_window_when_the_claim_carried_one_i
                         today=AUTH_TODAY)
     assert [r["source"] for r in x["evidence"]] == ["837", "835", "codes"], x["evidence"]
     assert "authorization number" in x["evidence"][0]["text"] and "CO-197" in x["evidence"][1]["text"], x["evidence"]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("theirs", ["A99999", None])
+def test_p6_another_patients_claim_whose_id_starts_with_this_bill_is_not_one_of_its_sends(tmp_path, kind, theirs):
+    """P6 counts the bill's sends and the numbers they carried. Another patient's claim whose id starts with this bill
+    (one day earlier, with a number or without one) is not a send of it: this claim, sent once with its number, is lost
+    the same way, its own send the proof (never 'every one of its 2 sends', never the other claim's day)."""
+    s = J._store(tmp_path, kind)
+    _auth_world(s, prior_auth="A1")
+    _send837(s, "O1", J.LONG, "2024-12-11", [("11102", "", 1, AUTH_DOS)], payer="ANTHEM BLUE CROSS", payer_id="00560",
+             sub="M-AUTH-9", prior_auth=theirs)
+    f = _auth_item(s)
+    assert (f["work_state"], f["state_rule"]) == ("expired", "auth_on_claim"), (f["work_state"], f["state_rule"], f["state_basis"])
+    s.conn.row_factory = sqlite3.Row
+    x = states.state_of(s.conn, dict(s.conn.execute("SELECT * FROM findings WHERE finding_id=?", (f["finding_id"],)).fetchone()),
+                        today=AUTH_TODAY)
+    first = x["evidence"][0]
+    assert first["source"] == "837" and first["date"] == "2024-12-12" and "every one" not in first["text"], x["evidence"]
     s.close()
 
 

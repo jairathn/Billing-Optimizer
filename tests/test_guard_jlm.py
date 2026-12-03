@@ -1051,3 +1051,394 @@ def test_c15_the_longer_wait_is_only_where_the_claim_is_known_sent_and_not_rejec
     i = src.index("if not cb and (not due or due > (through or newest)):")
     assert "self._turnaround_days(grp, paper=False)" in src[i - 900:i], "the 837 pass keeps the 835s' time"
     s.close()
+
+
+# ================================================================ C18 the other way: the whole service billed again in parts
+def _send837p(store, key, pcn, bht, lines, *, sub="M-TEST-1", person=101, name=201, freq="1"):
+    """An 837 claim as _send837 writes it, with the keyed name (patient_key) and the keyed name and birth date
+    (person_key) the 837 reader stores in their place."""
+    _send837(store, key, pcn, bht, lines, payer="ANTHEM TEST", payer_id="00227", sub=sub, freq=freq)
+    store.conn.execute("UPDATE claims_837 SET patient_key = ?, person_key = ? WHERE claim_837_key = ?", (name, person, key))
+    store.conn.commit()
+
+
+def _on(n: int) -> str:
+    return (dt.date.fromisoformat(TS.S) + dt.timedelta(days=n)).isoformat()
+
+
+def _parts_world(store, *, units=1, part_units=None, also_owed=False, first_paid=False, void_processed=True,
+                 part_signal="CLAIM_DENIED_UNPAID", underpaid=False, answer_id="M-TEST-1", part_answers=("denied", "denied"),
+                 part_items=("open", "open")):
+    """Anthem processed the whole service 88305 ($190) on day 17: all of the $98 it allowed on the deductible (first_paid:
+    it paid the $98). The practice billed the service again as 88305-26 and 88305-TC on two new claims on day 37, and
+    Anthem denied each part CO-97 (included in the whole service it had processed) on days 45 and 46: each part is listed
+    as its own item, P26I and PTCI (part_signal PROCEDURE_BUNDLED makes them their lines' own items, the ones C18 reads).
+    On day 52 Anthem reversed its first processing (allowed and paid taken back) and denied the first claim CO-129: the
+    payer processing the practice's void of it, with the frequency code left blank. void_processed False leaves the
+    reversal off: the first answer still stands. The item F1: that whole-claim denial, listed at the $98 Anthem allowed.
+    underpaid: Anthem paid $50 of the $98 on day 17 and nothing else came; F1 is that line's underpayment ($48).
+    answer_id: the member id Anthem's day-52 answer and reversal come under (in the sweep's four cases, not the id the
+    practice billed under and Anthem first processed under: the id with Anthem's prefix).
+    part_answers, for the 26 and the TC: Anthem's answers to the part's own claim. denied: the CO-97 above; none: no answer
+    on file; paid: the CO-97, then on day 70 its reversal and a payment of half the charge; deductible: on day 46 half the
+    charge allowed and all of it put on the deductible (nothing paid); reversed: half the charge paid on day 46 and taken
+    back on day 70. part_items, for each part: its own item. open: listed as above; none: no item; resolved, dismissed,
+    stale: closed automatically, closed by a person, no longer found; other_code: an item of 99213 on the part's claim;
+    claim_other_codes: a whole-claim item listing only 99213; no_answer: the never-answered item of 88305 the 837 pass
+    raises for a part no payer answered."""
+    _tables_837(store)
+    pu = units if part_units is None else part_units
+    extra = [("99213", "", 1, TS.S)] if also_owed else []
+    _send837p(store, "G1", F.claim_id(1), _on(7), [("88305", "", units, TS.S)] + extra)
+    paid = 98 if first_paid else 0
+    share = [] if first_paid else [("PR", "1", 98.00)]
+    first = [TS.ln("88305", 190, paid, share + [("CO", "45", 92.00)], allowed=98.00, units=units)]
+    if underpaid:
+        first = [TS.ln("88305", 190, 50, [("CO", "45", 140.00)], allowed=50.00, units=units)]
+    back = [TS.ln("88305", -190, -paid, [(g, r, -a) for g, r, a in share] + [("CO", "45", -92.00)], allowed=-98.00, units=units)]
+    tk1 = TS.remit(store, trace=F.check_no(1), paid_on=_on(17), payer="ANTHEM TEST",
+                   claims=[{"pcn": F.claim_id(1), "patient_id": "M-TEST-1", "lines": first}])
+    _send837p(store, "P26", F.claim_id(2), _on(37), [("88305", "26", pu, TS.S)])
+    _send837p(store, "PTC", F.claim_id(3), _on(37), [("88305", "TC", pu, TS.S)])
+    line = part_signal == "PROCEDURE_BUNDLED"
+    for (fid, n, part, charge, day), ans, it in zip((("P26I", 2, "26", 110, 45), ("PTCI", 3, "TC", 80, 46)), part_answers,
+                                                    part_items):
+        pcn, half = F.claim_id(n), charge / 2
+        ptk = None
+        if ans in ("denied", "paid"):
+            ptk = TS.remit(store, trace=F.check_no(10 + n), paid_on=_on(day), payer="ANTHEM TEST", claims=[
+                {"pcn": pcn, "patient_id": "M-TEST-1", "status": "4",
+                 "lines": [TS.ln("88305", charge, 0, [("CO", "97", float(charge))], units=pu, mods=part)]}])
+        if ans == "paid":
+            TS.remit(store, trace=F.check_no(20 + n), paid_on=_on(70), payer="ANTHEM TEST", claims=[
+                {"pcn": pcn, "patient_id": "M-TEST-1", "status": "22",
+                 "lines": [TS.ln("88305", -charge, 0, [("CO", "97", -float(charge))], units=pu, mods=part)]},
+                {"pcn": pcn, "patient_id": "M-TEST-1", "status": "1",
+                 "lines": [TS.ln("88305", charge, half, [("CO", "45", half)], allowed=half, units=pu, mods=part)]}])
+        elif ans == "deductible":
+            ptk = TS.remit(store, trace=F.check_no(10 + n), paid_on=_on(day), payer="ANTHEM TEST", claims=[
+                {"pcn": pcn, "patient_id": "M-TEST-1", "status": "1",
+                 "lines": [TS.ln("88305", charge, 0, [("PR", "1", half), ("CO", "45", half)], allowed=half, units=pu, mods=part)]}])
+        elif ans == "reversed":
+            ptk = TS.remit(store, trace=F.check_no(10 + n), paid_on=_on(day), payer="ANTHEM TEST", claims=[
+                {"pcn": pcn, "patient_id": "M-TEST-1", "status": "1",
+                 "lines": [TS.ln("88305", charge, half, [("CO", "45", half)], allowed=half, units=pu, mods=part)]}])
+            TS.remit(store, trace=F.check_no(20 + n), paid_on=_on(70), payer="ANTHEM TEST", claims=[
+                {"pcn": pcn, "patient_id": "M-TEST-1", "status": "22",
+                 "lines": [TS.ln("88305", -charge, -half, [("CO", "45", -half)], allowed=-half, units=pu, mods=part)]}])
+        if it == "none":
+            continue
+        if it == "no_answer":
+            TS.item(store, finding_id=fid, signal="NO_ANSWER", category="denial", carc=None, procedure_code="88305",
+                    billed_code="88305", modifiers=part, line_key=None, claim_key=None, transaction_key=None, source="837",
+                    patient_control_number=pcn, payment_date=None, payer_name="ANTHEM TEST", payer_group="Anthem / BCBS",
+                    charge_cents=charge * 100, expected_cents=charge * 50, shortfall_cents=charge * 50,
+                    evidence={"sent": _on(37), "codes": ["88305"]})
+            continue
+        code = "99213" if it in ("other_code", "claim_other_codes") else "88305"
+        on_line = line or it == "other_code"
+        TS.item(store, finding_id=fid, signal=part_signal, category="bundling" if line else "denial", carc="97",
+                procedure_code=code if on_line else None, billed_code=code if on_line else None,
+                modifiers=part if line else None, line_key=TS.line_key(store, ptk) if line and ptk else None,
+                claim_key=f"{ptk}-0" if ptk else None, transaction_key=ptk, patient_control_number=pcn,
+                payment_date=_on(day) if ptk else None, payer_name="ANTHEM TEST", payer_group="Anthem / BCBS",
+                charge_cents=charge * 100, expected_cents=charge * 50, shortfall_cents=charge * 50,
+                status={"resolved": "resolved", "dismissed": "dismissed"}.get(it, "open"), stale=1 if it == "stale" else 0,
+                evidence={"codes": [code], "unpaid": [[code, TS.S]]})
+    if underpaid:
+        TS.item(store, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", procedure_code="88305", billed_code="88305",
+                carc=None, line_key=TS.line_key(store, tk1), claim_key=f"{tk1}-0", transaction_key=tk1,
+                patient_control_number=F.claim_id(1), payment_date=_on(17), payer_name="ANTHEM TEST",
+                payer_group="Anthem / BCBS", charge_cents=19000, allowed_cents=5000, paid_cents=5000, expected_cents=9800,
+                shortfall_cents=4800, evidence={})
+        return
+    denied = [TS.ln("88305", 190, 0, [("CO", "129", 190.00)], units=units)] + (
+        [TS.ln("99213", 120, 0, [("CO", "129", 120.00)])] if also_owed else [])
+    answer = [{"pcn": F.claim_id(1), "patient_id": answer_id, "status": "4", "lines": denied}]
+    if void_processed:
+        answer.append({"pcn": F.claim_id(1), "patient_id": answer_id, "status": "22", "lines": back})
+    tk = TS.remit(store, trace=F.check_no(2), paid_on=_on(52), payer="ANTHEM TEST", claims=answer)
+    codes = ["88305"] + (["99213"] if also_owed else [])
+    TS.item(store, signal="CLAIM_DENIED_UNPAID", category="denial", procedure_code=None, billed_code=None, carc="129",
+            patient_control_number=F.claim_id(1), payment_date=_on(52), payer_name="ANTHEM TEST", payer_group="Anthem / BCBS",
+            charge_cents=19000, expected_cents=9800, shortfall_cents=9800, claim_key=f"{tk}-0", line_key=None, transaction_key=tk,
+            evidence={"codes": codes, "unpaid": [[c, TS.S] for c in codes]})
+
+
+@pytest.mark.parametrize("first_paid", [False, True])
+@pytest.mark.parametrize("answer_id", ["M-TEST-1", "XYZM-TEST-1"])
+def test_c18b_a_whole_service_billed_again_in_both_parts_asks_for_nothing(store, first_paid, answer_id):
+    """Sweep 3 (four items of the review, $98 each): the practice billed the whole service 88305 again as its two parts
+    on two new claims, and Anthem then took its first processing back and denied the first claim CO-129. Each part is
+    followed on its own claim, and the whole service's denial is the same money again: done, the parts' two 837s its
+    proof (it was listed to appeal at $98). The same when Anthem's answer and reversal come under another member id
+    than its first processing (as in all four cases): a reversal on the claim cancels the answer it reverses."""
+    _parts_world(store, first_paid=first_paid, answer_id=answer_id)
+    st = TS.state(store, today=_on(113))
+    assert (st["work_state"], st["rule"]) == ("done", "billed_in_parts"), (st["rule"], st["state_basis"])
+    assert "88305-26" in st["state_basis"] and "88305-TC" in st["state_basis"], st["state_basis"]
+    rows = [r for r in st["evidence"] if r.get("kind") == "rebill"]
+    assert sorted((r["source"], r["date"]) for r in rows) == [("837", _on(37))] * 2, rows
+    assert all(F.claim_id(2) in r["text"] or F.claim_id(3) in r["text"] for r in rows), rows
+    # the money is still followed: each part's own denial stays listed
+    for fid in ("P26I", "PTCI"):
+        part = TS.state(store, fid=fid, today=_on(113))
+        assert part["work_state"] == "work_now", (fid, part["rule"], part["state_basis"])
+
+
+@pytest.mark.parametrize("change", ["one_part", "whole_sent_after", "family_member", "part_voided", "part_sent_first",
+                                    "fewer_units", "other_code_owed", "no_person_key", "first_answer_stands",
+                                    "part_sent_first_and_again", "parts_on_own_claim", "other_subscriber"])
+def test_c18b_the_whole_service_stays_listed_unless_both_parts_replaced_it(store, change):
+    """Each control keeps the whole-claim denial on its usual state: only one part billed again; the whole service sent
+    again after the parts (the practice went back to it); the parts of another person under the same subscriber id (a
+    family member, another birth date); a part voided; a part sent before the whole service; parts for fewer units than
+    the whole service; a claim with another code still owed; no 837 of the bill that names the person; the void not
+    processed (no reversal on file: Anthem's first answer, $98 allowed, still stands); the 26 sent before the whole
+    service and again after it; the parts sent under the whole service's own claim id; the parts under another
+    subscriber id."""
+    _parts_world(store, units=2 if change == "fewer_units" else 1, part_units=1 if change == "fewer_units" else None,
+                 also_owed=change == "other_code_owed", void_processed=change != "first_answer_stands")
+    c = store.conn
+    if change == "one_part":
+        c.execute("DELETE FROM lines_837 WHERE claim_837_key = 'PTC'")
+        c.execute("DELETE FROM claims_837 WHERE claim_837_key = 'PTC'")
+    elif change == "whole_sent_after":
+        _send837p(store, "G2", F.claim_id(1), _on(45), [("88305", "", 1, TS.S)])
+    elif change == "family_member":
+        c.execute("UPDATE claims_837 SET person_key = 999 WHERE claim_837_key IN ('P26', 'PTC')")
+    elif change == "part_voided":
+        c.execute("UPDATE claims_837 SET frequency_code = '8' WHERE claim_837_key = 'PTC'")
+    elif change == "part_sent_first":
+        c.execute("UPDATE claims_837 SET bht_created = ? WHERE claim_837_key = 'P26'", (_on(3),))
+    elif change == "no_person_key":
+        c.execute("UPDATE claims_837 SET person_key = NULL, patient_key = NULL WHERE claim_837_key = 'G1'")
+    elif change == "part_sent_first_and_again":
+        _send837p(store, "P26A", F.claim_id(4), _on(3), [("88305", "26", 1, TS.S)])
+    elif change == "parts_on_own_claim":
+        c.execute("UPDATE claims_837 SET patient_control_number = ?, frequency_code = '7' WHERE claim_837_key IN ('P26', 'PTC')",
+                  (F.claim_id(1),))
+        c.execute("UPDATE lines_837 SET patient_control_number = ? WHERE claim_837_key IN ('P26', 'PTC')", (F.claim_id(1),))
+    elif change == "other_subscriber":
+        c.execute("UPDATE claims_837 SET subscriber_id = 'M-TEST-2' WHERE claim_837_key IN ('P26', 'PTC')")
+    c.commit()
+    st = TS.state(store, today=_on(113))
+    assert st["rule"] != "billed_in_parts", (change, st["work_state"], st["state_basis"])
+    if change == "first_answer_stands":
+        # Anthem's first answer stands: the $98 it allowed is the patient's deductible, and that answer decides the item
+        assert (st["work_state"], st["rule"]) == ("done", "applied_to_patient_share"), st["state_basis"]
+        return
+    assert st["work_state"] == "work_now", (change, st["rule"], st["state_basis"])
+
+
+@pytest.mark.parametrize("world", ["void_processed", "void_processed_other_id", "underpaid", "share_stands"])
+def test_c18b_and_c18_never_close_one_service_between_them(store, world):
+    """C18 closes a part when an answer of the whole service on another claim holds money; this rule closes the whole
+    service when its parts were billed again. Both on one service would leave its money owed on no item. Anthem's CO-97 on
+    each part is here its line's own item (PROCEDURE_BUNDLED, which C18 reads). The void processed (the first answer
+    reversed: nothing paid or allowed on the whole service): the whole service's denial is done and both parts stay
+    listed; the same with the reversal under another member id than the first answer (C18 nets the claim's answers
+    whole, so it never reads the reversed answer as the parts'). The whole service underpaid ($50 of $98) and still
+    standing: C18 closes the parts on that payment, and the $48 underpayment stays listed. The first answer standing
+    ($98 on the deductible): C18 closes the parts, and the whole service's denial is decided by that answer, never by
+    this rule."""
+    _parts_world(store, void_processed=world.startswith("void_processed"), underpaid=world == "underpaid",
+                 part_signal="PROCEDURE_BUNDLED", answer_id="XYZM-TEST-1" if world.endswith("other_id") else "M-TEST-1")
+    whole = TS.state(store, today=_on(113))
+    parts = [TS.state(store, fid=fid, today=_on(113)) for fid in ("P26I", "PTCI")]
+    closed = [p["rule"] for p in parts if p["work_state"] == "done"]
+    if world.startswith("void_processed"):
+        assert (whole["work_state"], whole["rule"]) == ("done", "billed_in_parts"), whole["state_basis"]
+        assert not closed, closed
+    else:
+        assert whole["rule"] != "billed_in_parts", (whole["rule"], whole["state_basis"])
+        assert closed == ["global_answered"] * 2, [(p["work_state"], p["rule"], p["state_basis"]) for p in parts]
+        if world == "underpaid":
+            assert whole["work_state"] == "work_now", (whole["rule"], whole["state_basis"])
+    assert not (whole["rule"] == "billed_in_parts" and closed)
+
+
+@pytest.mark.parametrize("change", ["no_answer_no_item", "no_answer_no_item_other_id", "one_part_unfollowed", "item_other_code",
+                                    "item_stale", "item_dismissed", "item_resolved", "paid_then_reversed",
+                                    "claim_item_other_codes", "another_patients_claim"])
+def test_c18b_the_whole_service_stays_listed_while_a_part_is_followed_on_no_claim(store, change):
+    """Sweep 3's fifth case: the parts were billed again, but no answer to either is on file and no item follows either
+    (the never-answered pass reads the whole service's own answer, paid and then taken back, as the visit's answer, so it
+    raises none). Closing the whole service's denial would leave the service owed on no item: it stays listed. A part is
+    followed when the answers to its own claim hold money (paid or allowed), or when an item of its own claim is still
+    open for the code (or for the whole claim, listing the code or no code). The same with Anthem's answer under another
+    member id; with only the TC unfollowed; and when what is on the part's claim is not about the part: an item of another
+    code, an item no longer found (stale), an item a person dismissed, an item closed with nothing paid on the part, a
+    payment Anthem took back, a whole-claim item listing only another code, or the TC's payment and item on another
+    patient's claim whose id begins with the TC's bill."""
+    answers, items = {
+        "no_answer_no_item": (("none", "none"), ("none", "none")),
+        "no_answer_no_item_other_id": (("none", "none"), ("none", "none")),
+        "one_part_unfollowed": (("denied", "none"), ("open", "none")),
+        "item_other_code": (("denied", "denied"), ("open", "other_code")),
+        "item_stale": (("denied", "denied"), ("open", "stale")),
+        "item_dismissed": (("denied", "denied"), ("open", "dismissed")),
+        "item_resolved": (("denied", "denied"), ("open", "resolved")),
+        "paid_then_reversed": (("denied", "reversed"), ("open", "resolved")),
+        "claim_item_other_codes": (("denied", "denied"), ("open", "claim_other_codes")),
+        "another_patients_claim": (("denied", "none"), ("open", "none")),
+    }[change]
+    _parts_world(store, answer_id="XYZM-TEST-1" if change.endswith("other_id") else "M-TEST-1", part_answers=answers,
+                 part_items=items)
+    if change == "another_patients_claim":
+        other = F.bill_id(3) + "9C001"
+        assert states.bill_of(other) != states.bill_of(F.claim_id(3)) and other.startswith(states.bill_of(F.claim_id(3)))
+        otk = TS.remit(store, trace=F.check_no(30), paid_on=_on(60), payer="ANTHEM TEST", claims=[
+            {"pcn": other, "patient_id": "M-TEST-9", "lines": [TS.ln("88305", 80, 40, [("CO", "45", 40.00)], allowed=40.00, mods="TC")]}])
+        TS.item(store, finding_id="OTHER", signal="CLAIM_DENIED_UNPAID", category="denial", carc="97", procedure_code=None,
+                billed_code=None, line_key=None, claim_key=f"{otk}-0", transaction_key=otk, patient_control_number=other,
+                payment_date=_on(60), payer_name="ANTHEM TEST", payer_group="Anthem / BCBS", charge_cents=8000,
+                expected_cents=4000, shortfall_cents=4000, evidence={"codes": ["88305"], "unpaid": [["88305", TS.S]]})
+    st = TS.state(store, today=_on(113))
+    assert st["rule"] != "billed_in_parts", (change, st["work_state"], st["state_basis"])
+    assert st["work_state"] == "work_now", (change, st["rule"], st["state_basis"])
+
+
+@pytest.mark.parametrize("answers,items", [(("paid", "paid"), ("resolved", "resolved")),
+                                           (("paid", "denied"), ("resolved", "open")),
+                                           (("denied", "deductible"), ("open", "none")),
+                                           (("none", "none"), ("no_answer", "no_answer")),
+                                           (("denied", "denied"), ("open", "open"))])
+def test_c18b_each_part_followed_on_its_own_claim_lets_the_whole_service_go(store, answers, items):
+    """The four shapes of the sweep's cases that close: both parts paid on their own claims after Anthem took back its
+    CO-97 (their items closed); the 26 paid and the TC's denial still listed; the 26's denial listed and the TC's whole
+    allowed amount put on the deductible (nothing paid, nothing listed: the patient owes it); both parts never answered,
+    each with its own never-answered item. And the base case: both parts' denials listed. Each is done, and each part's
+    proof row says how it is followed."""
+    _parts_world(store, part_answers=answers, part_items=items)
+    st = TS.state(store, today=_on(113))
+    assert (st["work_state"], st["rule"]) == ("done", "billed_in_parts"), (answers, items, st["rule"], st["state_basis"])
+    rows = [r for r in st["evidence"] if r.get("kind") == "rebill"]
+    assert len(rows) == 2, rows
+    for r, a, it in zip(sorted(rows, key=lambda r: r["text"]), answers, items):
+        if a in ("paid", "deductible"):
+            assert "answered" in r["text"] and "allowed" in r["text"], (a, r["text"])
+        else:
+            assert "its own item" in r["text"], (it, r["text"])
+
+
+def test_c18b_a_claim_no_payer_answered_and_an_ema_denial_billed_again_in_parts_are_done(store):
+    """The same rule for an item no 835 carries: the whole service's claim no payer answered (NO_ANSWER) and EMA's denial
+    of it (EMA_DENIED). Their services are the lines of the newest 837 sent under the claim id; the parts billed again
+    after it on two new claims settle both, each part followed by its own never-answered item. The same claim stays listed
+    when the TC's item is gone, and when only its 26 was billed again."""
+    _tables_837(store)
+    _send837p(store, "G1", F.claim_id(1), _on(7), [("88305", "", 1, TS.S)])
+    _send837p(store, "P26", F.claim_id(2), _on(40), [("88305", "26", 1, TS.S)])
+    _send837p(store, "PTC", F.claim_id(3), _on(41), [("88305", "TC", 1, TS.S)])
+    # Anthem's 835s are on file (another patient's answer): the store can see the payer's answers
+    TS.remit(store, trace=F.check_no(3), paid_on=_on(60), payer="ANTHEM TEST",
+             claims=[{"pcn": F.claim_id(9), "patient_id": "M-OTHER-9", "lines": [TS.ln("99213", 120, 80, [("CO", "45", 40.00)], allowed=80.00)]}])
+    # no payer answered the parts either: each is followed by the never-answered item the 837 pass raises for it
+    for fid, n, part in (("P26N", 2, "26"), ("PTCN", 3, "TC")):
+        TS.item(store, finding_id=fid, signal="NO_ANSWER", category="denial", carc=None, procedure_code="88305",
+                billed_code="88305", modifiers=part, line_key=None, claim_key=None, transaction_key=None, source="837",
+                patient_control_number=F.claim_id(n), payment_date=None, payer_name="ANTHEM TEST", payer_group="Anthem / BCBS",
+                charge_cents=9500, expected_cents=4900, shortfall_cents=4900, evidence={"sent": _on(40 + n - 2)})
+    for sig in ("NO_ANSWER", "EMA_DENIED"):
+        TS.item(store, signal=sig, category="denial", procedure_code=None, billed_code=None, carc=None, line_key=None,
+                claim_key=None, transaction_key=None, source="ema", patient_control_number=F.claim_id(1), payment_date=None,
+                charge_cents=19000, expected_cents=9800, shortfall_cents=9800, payer_name="ANTHEM TEST",
+                payer_group="Anthem / BCBS", evidence={"sent": _on(7)})
+        st = TS.state(store, today=_on(120))
+        assert (st["work_state"], st["rule"]) == ("done", "billed_in_parts"), (sig, st["rule"], st["state_basis"])
+        assert "88305-26" in st["state_basis"] and "88305-TC" in st["state_basis"], st["state_basis"]
+    # with the TC's own item gone, nothing follows the TC: the whole service's claim stays listed
+    store.conn.execute("UPDATE findings SET stale = 1 WHERE finding_id = 'PTCN'")
+    store.conn.commit()
+    st = TS.state(store, today=_on(120))
+    assert st["rule"] != "billed_in_parts", st["state_basis"]
+    store.conn.execute("UPDATE findings SET stale = 0 WHERE finding_id = 'PTCN'")
+    store.conn.execute("DELETE FROM lines_837 WHERE claim_837_key = 'PTC'")
+    store.conn.execute("DELETE FROM claims_837 WHERE claim_837_key = 'PTC'")
+    store.conn.commit()
+    st = TS.state(store, today=_on(120))
+    assert st["rule"] != "billed_in_parts", st["state_basis"]
+
+
+# another patient's claim id that begins with this patient's bill: EMA's bills are nine or ten characters, so one of ten
+# can start with one of nine, and a lookup of a bill's claim ids by their first characters finds both
+LONG = F.bill_id(1) + "9C001"
+
+
+@pytest.mark.parametrize("shape", ["their_parts", "their_whole_paid"])
+def test_c18b_another_patients_claim_whose_id_starts_with_this_bill_is_never_read_as_this_patients(store, shape):
+    """The other patient's claim is never this patient's. Their 88305-26 and -TC billed on two new claims never settle
+    this patient's whole service (this patient billed no part again: it stays listed). Their whole service paid on their
+    claim never holds this patient's denial open (this patient's parts were billed again and Anthem reversed its first
+    answer: done)."""
+    _parts_world(store)
+    c = store.conn
+    assert states.bill_of(LONG) != states.bill_of(F.claim_id(1)) and LONG.startswith(states.bill_of(F.claim_id(1)))
+    if shape == "their_parts":
+        for k in ("P26", "PTC"):
+            c.execute("DELETE FROM lines_837 WHERE claim_837_key = ?", (k,))
+            c.execute("DELETE FROM claims_837 WHERE claim_837_key = ?", (k,))
+        c.commit()
+        who = {"sub": "M-TEST-9", "person": 102, "name": 202}
+        _send837p(store, "O1", LONG, _on(5), [("99213", "", 1, TS.S)], **who)
+        _send837p(store, "O26", F.claim_id(7), _on(37), [("88305", "26", 1, TS.S)], **who)
+        _send837p(store, "OTC", F.claim_id(8), _on(37), [("88305", "TC", 1, TS.S)], **who)
+        st = TS.state(store, today=_on(113))
+        assert st["work_state"] == "work_now" and st["rule"] != "billed_in_parts", (st["rule"], st["state_basis"])
+        return
+    TS.remit(store, trace=F.check_no(7), paid_on=_on(30), payer="ANTHEM TEST", claims=[
+        {"pcn": LONG, "patient_id": "M-TEST-9", "lines": [TS.ln("88305", 190, 98, [("CO", "45", 92.00)], allowed=98.00)]}])
+    st = TS.state(store, today=_on(113))
+    assert (st["work_state"], st["rule"]) == ("done", "billed_in_parts"), (st["rule"], st["state_basis"])
+
+
+def test_c18_a_part_is_never_answered_by_another_patients_global_through_a_claim_id_that_starts_with_its_bill(store):
+    """C18 reads a claim's part by the member ids its 837s carry. Another patient's claim whose id starts with this bill,
+    with their own 88305-TC of the same day, never lends this claim their member id: their whole service paid on another
+    bill does not answer this patient's part (still listed)."""
+    _tables_837(store)
+    _send837(store, "K1", F.claim_id(1), "2026-04-15", [("88305", "TC", 1, TS.S)])
+    _send837(store, "O1", LONG, "2026-04-15", [("88305", "TC", 1, TS.S)], sub="M-TEST-9")
+    TS.remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer="CIGNA", claims=[
+        {"pcn": F.claim_id(5), "patient_id": "M-TEST-9", "lines": [TS.ln("88305", 190, 98, [("CO", "45", 92.00)], allowed=98.00)]}])
+    TS.item(store, signal="EMA_DENIED", category="denial", procedure_code="88305", billed_code="88305", carc=None,
+            patient_control_number=F.claim_id(1), payment_date="2026-04-30", charge_cents=10916, expected_cents=10916,
+            shortfall_cents=10916, payer_group="Cigna", payer_name="CIGNA", line_key=None, claim_key=None, transaction_key=None,
+            source="ema", evidence={"lines": [["88305", TS.S, 10916, "A/R Denied", "2026-04-30", 10916]], "line_expected": [10916]})
+    st = TS.state(store, today="2026-06-01")
+    assert st["work_state"] == "work_now" and st["rule"] != "global_answered", (st["rule"], st["state_basis"])
+    # the same answer under this patient's own member id answers the part
+    store.conn.execute("UPDATE claims SET patient_id = 'M-TEST-1' WHERE patient_control_number = ?", (F.claim_id(5),))
+    store.conn.commit()
+    st = TS.state(store, today="2026-06-01")
+    assert (st["work_state"], st["rule"]) == ("done", "global_answered"), (st["rule"], st["state_basis"])
+
+
+def test_o_another_patients_send_under_a_claim_id_that_starts_with_this_bill_is_not_this_claims_first_send(store):
+    """O: the first send of the service is read from this patient's 837s (the bill's own and the same subscriber's other
+    bills). Another patient's claim whose id starts with this bill, sent inside the limit for the same code and day, is
+    not a send of this claim: the claim first sent on day 92 is still lost to timely filing, its first 837 the proof."""
+    _tables_837(store)
+    _send837(store, "K0", F.claim_id(9), "2026-01-10", [("99212", "", 1, "2026-01-05")], sub="OTHER")
+    _timely_item(store, dos=TS.S, paid_on="2026-06-15")
+    d5 = (dt.date.fromisoformat(TS.S) + dt.timedelta(days=5)).isoformat()
+    d92 = (dt.date.fromisoformat(TS.S) + dt.timedelta(days=92)).isoformat()
+    _send837(store, "K1", F.claim_id(1), d92, [("99213", "", 1, TS.S)], payer="UNITEDHEALTHCARE", payer_id="87726")
+    _send837(store, "O1", LONG, d5, [("99213", "", 1, TS.S)], payer="UNITEDHEALTHCARE", payer_id="87726", sub="M-TEST-9")
+    st = TS.state(store, today="2026-07-01")
+    assert (st["work_state"], st["rule"]) == ("expired", "filed_late"), (st["rule"], st["state_basis"])
+    assert [r["date"] for r in st["evidence"] if r.get("source") == "837"] == [d92], st["evidence"]
+
+
+def test_c16_another_patients_claim_whose_id_starts_with_this_bill_never_lends_its_authorization_number(store):
+    """C16 asks whether a claim sent for this bill carried an authorization number. Another patient's claim whose id
+    starts with this bill, sent with a number, is not one: no claim of this bill carries one (can't check)."""
+    _tables_837(store)
+    TS.item(store, signal="EMA_DENIED", category="denial", carc="197", procedure_code="96405", billed_code="96405",
+            line_key=None, claim_key=None, transaction_key=None, source="ema", payment_date="2026-04-30")
+    _send837(store, "K1", F.claim_id(1), "2026-03-05", [("96405", "", 1, TS.S)], payer="UNITEDHEALTHCARE", payer_id="87726")
+    _send837(store, "O1", LONG, "2026-03-05", [("96405", "", 1, TS.S)], payer="UNITEDHEALTHCARE", payer_id="87726",
+             sub="M-TEST-9", prior_auth="A99999")
+    st = TS.state(store, today="2026-05-15")
+    assert (st["work_state"], st["rule"]) == ("cant_check", "authorization_not_on_file"), (st["rule"], st["state_basis"])
