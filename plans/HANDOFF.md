@@ -30,12 +30,19 @@ This session took over from the handoff of 3 Dec below. Keep this block current;
 - Sweep fix 3 is merged onto release 3 with no textual conflicts: local branch `wip/integ3` (merge ca2c559), which this
   branch carries. The unit's progress note gained its missing "follow-up 2" section (61c9c48 on `wip/sweep-fix-3`).
 - The measuring tools apply the owner's 96904 rule as well as 77600 (`RW_CODES` picks the codes).
+- world3 is rebuilt in this container from the 26 Nov world (every 837 read again at READ_VERSION 4). The reviewers'
+  original store, rebuilt as one server cycle of 6851169 on world3 (the code that reproduced the original exactly; the
+  five commits after it to 52cf5eb touch no code), lists 4,438 items ($1,813,506.11), not 4,454 ($1,815,046.53): the
+  original carried history from earlier runs that one fresh cycle cannot have. 1,197 of the 1,200 gold items are on it;
+  the 3 off it are NO_ANSWER items (built from the 837s) this world never produced, which sweep fix 3 does not touch.
+  Measures in this container are compared with each other on this original, never with the numbers recorded below.
 - Running: the four environments on the merge; an independent check (two reviewers: the seven rules and their money; the
-  merge and the order the rules decide in; an adversarial verifier per finding); world3 rebuilt in this container from the
-  26 Nov world (every 837 read again at READ_VERSION 4); the reviewers' original store rebuilt as one server cycle of main
-  as of 30 Nov (6851169) on world3, to be checked against the original recorded below (4,454 items, $1,815,047).
-- Next: measure release 3 alone (never measured), then the merge; mend the check's blocking findings; release; then item 2
-  (guard JLM's follow-ups).
+  merge and the order the rules decide in; an adversarial verifier per finding); the measure of release 3 alone (cee56ec,
+  never measured before), then the merge (efe4480), each on its own copy of world3, kept for a check of the 86 items
+  release 2 still listed that the reviewers judged wrong.
+- Next: mend the check's blocking findings; release; then item 2 (guard JLM's follow-ups: its trial merge onto this branch
+  conflicts in one place, `remitwatch/detect.py`, where sweep fix 3's sizing hook and JLM's global-part hook sit side by
+  side; keep both).
 
 ### Handoff of 3 Dec 2026, 03:00 UTC (session on `claude/epic-davinci-imb6tj`): read this first
 
