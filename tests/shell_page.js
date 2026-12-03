@@ -14,6 +14,10 @@ const base = `http://127.0.0.1:${port}`;
   page.on('response', r => { if (r.status() >= 400) out.failed.push(`${r.status()} ${new URL(r.url()).pathname}`); });
   await page.goto(`${base}/#today`);
   await page.waitForSelector('#nav .nav-item', { timeout: 20000 });
+  // The page's own first loads end by feeding the header the store's alerts (none here). On a busy machine one of them
+  // (the brief) can land after the invented alerts go in and before the click builds the menu, and the bell then lists
+  // nothing; so they go in once the page has stopped loading.
+  await page.waitForLoadState('networkidle').catch(() => {});
   await page.waitForTimeout(800);
   // the bell (CRITIQUE_premium change 17): seven invented alerts, the five newest listed, See all, Escape closes it
   await page.evaluate(() => RWShell.update({ alerts: [1, 2, 3, 4, 5, 6, 7].map(i => ({ alert_id: 'a' + i, kind: 'RISING', severity: i === 7 ? 'high' : 'medium',

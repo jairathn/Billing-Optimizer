@@ -1419,6 +1419,12 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
     if rule == "possible_overpayment":
         ns = _mark(rows, "own_remit") + _mark(rows, "pay_835", "pay_no835", limit=2)
         return done(f"Paid twice: {st.get('state_basis')} {_refs(ns)}. Nothing more is owed; the extra is the owner's decision to refund.", ns)
+    if rule == "settled_in_ema" and (st.get("settled") or {}).get("kind") == "reversed_share":
+        # P5 with an insurer's money on the line that does not cover the share (states._reversed_share_state): the payer owes
+        # nothing, and which payer paid decides what is left on the patient
+        se = st.get("settled") or {}
+        ns = _mark(rows, "pay_no835", "pay_835", "patient", limit=4) + _mark(rows, "own_remit")
+        return done(f"Check first: {st.get('state_basis')} {_refs(ns)}.", ns)
     if rule == "settled_in_ema":
         se = st.get("settled") or {}
         ns = _mark(rows, "pay_no835", "pay_835", "patient", limit=4) + _mark(rows, "own_remit")
@@ -2106,6 +2112,9 @@ ACCEPT_REOPENS = ("person_let_go", "person_lost", "hidden_rule", "decided_no_app
 # what a size a state set is (states: res['size_by'], res['size_cents']; detect stores it as the item's shortfall)
 SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since reversed, put on the patient, less what EMA shows the "
                                 "patient paid",
+              "reversed_share_practice": "the share the payer's own first answer, since reversed, put on the patient: the payer owes "
+                                         "nothing for the service, and while its denial stands the patient owes nothing under it (what "
+                                         "the patient paid may be owed back)",
               "second_payer_share": "the share the first payer left: EMA's charges less its payment and write-downs and what the "
                                     "patient paid"}
 
@@ -3262,6 +3271,13 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
     if rule == "check_first":
         a, s_, w = _check_first_step(f, fx, st)
         return a, s_, w, check
+    if rule == "settled_in_ema" and (st.get("settled") or {}).get("kind") == "reversed_share":
+        se = st.get("settled") or {}
+        return (f"Check first: EMA shows {usd(se.get('ins'))} from an insurer on this line, {usd(se.get('pat'))} from the patient and "
+                f"{usd(se.get('open'))} open. {_poss(f.get('payer_group') or 'the payer')} own first answer, since reversed, put this "
+                "service on the patient, so it owes nothing: find which payer paid in the claim's payments in EMA and what its answer "
+                "left on the patient, then bill the patient that, or close it if nothing is left.",
+                [], "Biller", check)
     if rule == "settled_in_ema":
         se = st.get("settled") or {}
         return (f"Check first: EMA shows this line settled (insurance paid {usd(se.get('ins'))}, the patient paid {usd(se.get('pat'))}, "
