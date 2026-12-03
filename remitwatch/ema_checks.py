@@ -1730,12 +1730,19 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
                 res["offset_self"] += c
             return cents - c
         def answered_since(pcns: set) -> bool:
-            """The payer processed one of the bill's claim ids again after this payment (a reversal, or a new answer): the
-            payment is no longer its last word on the bill, so what it added and took back itself decides nothing there and
-            the bill is judged as before P4 (the check of 3 Dec 2026: a reversal of the whole claim takes the add-on back a
-            second time, and that money is missing)."""
+            """The payer processed one of the bill's claim ids again after this payment (a reversal, or a new answer; never
+            this very payment sent again on another remittance, _one_payment): the payment is no longer its last word on
+            the bill, so what it added and took back itself decides nothing there and the bill is judged as before P4 (the
+            check of 3 Dec 2026: a reversal of the whole claim takes the add-on back a second time, and that money is
+            missing)."""
             me = who.get(tk) or (None, None)
-            return any(p[0] != tk and p[1] > day and _same_835_payer(p[4], me) for pcn in pcns for p in procs.get(pcn, ()))
+            for pcn in pcns:
+                ps = procs.get(pcn, ())
+                mine_p = [q for q in ps if q[0] == tk]
+                if any(p[0] != tk and p[1] > day and _same_835_payer(p[4], me) and not any(_one_payment(q, p, sent, ps) for q in mine_p)
+                       for p in ps):
+                    return True
+            return False
         by_bill: dict[str, dict] = {}
         for ck, pcn, st, paid in own[tk]:
             b = _bill(pcn) or ck

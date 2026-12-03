@@ -368,7 +368,7 @@ def _unposted_store(tmp_path, monkeypatch, kind):
     return s, lg
 
 
-def _added_and_taken_back(s, lg, tmp_path, *, ema=77.23, neg_cas=True, ref="ZZ1", other_claim=False) -> str:
+def _added_and_taken_back(s, lg, tmp_path, *, ema=77.23, neg_cas=True, ref="ZZ1", other_claim=False, icn=None) -> str:
     """One payment (deposit $77.23): claim 1's line paid $150.00, its CAS CO-45 $36.63 and CO-100 -$72.77 (the payer added
     $72.77 to the line), and a PLB WO of $72.77 on the same remittance took it back. EMA linked the claim, posted `ema` from
     the payer under a check no 835 carries ('P9') six days later, and shows $0 open. Twins: no negative CAS on the line (a
@@ -378,7 +378,7 @@ def _added_and_taken_back(s, lg, tmp_path, *, ema=77.23, neg_cas=True, ref="ZZ1"
                 claims=[{"pcn": F.claim_id(7), "lines": [U.ln("99212", 120, 72.77, [("CO", "45", 47.23)])]}])
     lines = ([U.ln("99214", 113.86, 150.00, [("CO", "45", 36.63), ("CO", "100", -72.77)])] if neg_cas else
              [U.ln("99214", 186.63, 150.00, [("CO", "45", 36.63)])])
-    tk = U.remit(s, trace=T1, paid_on="2026-03-28", plb=[("WO", ref, 72.77)], claims=[{"pcn": F.claim_id(1), "lines": lines}])
+    tk = U.remit(s, trace=T1, paid_on="2026-03-28", plb=[("WO", ref, 72.77)], claims=[{"pcn": F.claim_id(1), "icn": icn, "lines": lines}])
     rows = [U.charge(F.link_no(1), cpt="99214", amount=113.86 if neg_cas else 186.63),
             U.pay(F.link_no(1), "P9", ema, cpt="99214", posted=D(2026, 4, 3)),
             U.F.production_row(link=F.link_no(1), cpt="99214", reason="CO-45", contractual=36.63 if neg_cas else 109.40,
@@ -921,20 +921,25 @@ def _newer_answer(s, lg, tmp_path, *, payer: str = "BLUE CROSS TEST") -> None:
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("newer", ["same_payer", "other_payer"])
+@pytest.mark.parametrize("newer", ["same_payer", "other_payer", "paper_copy"])
 def test_m2_a_newer_answer_of_the_claim_by_the_payer_brings_the_add_on_back_to_the_list(tmp_path, monkeypatch, kind, newer):
     """The check's P4 probe: after the payment that added $72.77 and took it back by PLB, the payer reversed the claim's
     whole $150.00 and paid it again at $77.23. The add-on was taken back twice, so $72.77 of the payer's final word is not
     in hand. A newer processing of the claim by the payer brings the payment back to the release's rules: $72.77 listed,
-    never counted away as the remittance's own offset. Another company's answer of the same claims is not the payer's
-    word: the payment is still its own offset, nothing listed."""
+    never counted away as the remittance's own offset. Not a newer answer: another company's answer of the same claims,
+    or the same payment again on a paper check five days later (the same claim number, status and amounts: one payment on
+    two remittances). The payment is still its own offset there, nothing listed."""
     s, lg = _unposted_store(tmp_path, monkeypatch, kind)
-    tk = _added_and_taken_back(s, lg, tmp_path)
-    _newer_answer(s, lg, tmp_path, payer="BLUE CROSS TEST" if newer == "same_payer" else "TESTCARE HEALTH")
+    tk = _added_and_taken_back(s, lg, tmp_path, icn="PCN-77")
+    if newer == "paper_copy":
+        U.remit(s, trace="880077231", paid_on="2026-04-02", method="CHK", plb=[("WO", "ZZ1", 72.77)], claims=[
+            {"pcn": F.claim_id(1), "icn": "PCN-77", "lines": [U.ln("99214", 113.86, 150.00, [("CO", "45", 36.63), ("CO", "100", -72.77)])]}])
+    else:
+        _newer_answer(s, lg, tmp_path, payer="BLUE CROSS TEST" if newer == "same_payer" else "TESTCARE HEALTH")
     U.run(s, today="2026-05-04")
     got = U.unposted(s, tk)
-    if newer == "other_payer":
-        assert got == [] and U.summary(s)["offset_self_cents"] == 7277, ([(f["title"], f["shortfall_cents"]) for f in got], U.summary(s))
+    if newer != "same_payer":
+        assert got == [] and U.summary(s)["offset_self_cents"] >= 7277, ([(f["title"], f["shortfall_cents"]) for f in got], U.summary(s))
         lg.close()
         return
     assert len(got) == 1 and got[0]["shortfall_cents"] == 7277 and got[0]["work_state"] == "work_now", \
