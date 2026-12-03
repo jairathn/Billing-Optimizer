@@ -487,6 +487,24 @@ def test_p4_a_plb_naming_the_payments_own_claim_takes_that_claims_money_back(tmp
     lg.close()
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_p4_a_plb_is_matched_by_its_own_payments_lines_never_by_another_payment_of_the_same_bill(tmp_path, monkeypatch, kind):
+    """Two payments of the same bill (claim 1 and its resubmission), each with a PLB WO, both judged in one pass. The
+    earlier one added $52.77 to its line (CO-100 -$52.77) and took it back by its own PLB: its own offset. The later one
+    added $20.00 and took $72.77 back: its add-on does not match its PLB, so its $72.77 is no add-on taken back, however
+    the two payments' add-ons sum ($72.77). No EMA claim is on file: what each payment kept and did not take back itself
+    is missing."""
+    s, lg = _unposted_store(tmp_path, monkeypatch, kind)
+    early = U.remit(s, trace="880000310", paid_on="2026-03-10", plb=[("WO", "ZZ2", 52.77)], claims=[
+        {"pcn": F.claim_id(1, sub=2), "lines": [U.ln("99214", 150, 100.00, [("CO", "45", 102.77), ("CO", "100", -52.77)])]}])
+    late = U.remit(s, trace=T1, paid_on="2026-03-28", plb=[("WO", "ZZ1", 72.77)], claims=[
+        {"pcn": F.claim_id(1), "lines": [U.ln("99214", 186.63, 150.00, [("CO", "45", 56.63), ("CO", "100", -20.00)])]}])
+    got = ec._claims_unposted(s.conn, [{"tk": early, "paid_on": "2026-03-10"}, {"tk": late, "paid_on": "2026-03-28"}])
+    assert (got[early]["offset_self"], got[early]["missing"]) == (5277, 4723), got[early]
+    assert (got[late]["offset_self"], got[late]["missing"]) == (0, 15000), got[late]
+    lg.close()
+
+
 # ========================================================== P5: filed late, shown by EMA's own charge-entry date
 from remitwatch import codes as C  # noqa: E402
 from tests.test_guard_jlm import _send837, _tables_837  # noqa: E402

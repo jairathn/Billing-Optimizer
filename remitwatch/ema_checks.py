@@ -1511,21 +1511,22 @@ def _own_offsets(conn: sqlite3.Connection, tks: Iterable[str], own: dict, lines_
         _drop(conn, "ec_op")
     if not plbs:
         return out
-    where: dict[str, tuple] = {}                        # line key -> (code, date, bill)
+    where: dict[str, tuple] = {}                        # line key -> (payment, code, date, bill)
     for tk in plbs:
         for ck, pcn, st, _p in own.get(tk, ()):
             if st == "22":
                 continue                # a reversal's negative CAS undoes an earlier answer: no money added
             for lk, code, svc, lp in lines_of.get(ck, ()):
                 if lp > 0:              # money is added on a line the payer pays
-                    where[lk] = (code, svc, _bill(pcn) or ck)
-    neg: dict[str, list] = defaultdict(list)            # bill -> negative CAS rows
+                    where[lk] = (tk, code, svc, _bill(pcn) or ck)
+    # by payment and bill: another payment of the same bill adds and takes back its own money, never this one's
+    neg: dict[tuple, list] = defaultdict(list)          # (payment, bill) -> negative CAS rows of the payment's own lines
     for part in _chunks(sorted(where)):
         _temp(conn, "ec_on", ["lk TEXT PRIMARY KEY"], [(x,) for x in part])
         for lk, g, rc, cents in conn.execute("""SELECT line_key, group_code, reason_code, amount_cents FROM adjustments
                                                 WHERE line_key IN (SELECT lk FROM temp.ec_on) AND COALESCE(amount_cents, 0) < 0"""):
-            code, svc, b = where[lk]
-            neg[b].append((code, svc, f"{g or ''}-{rc or ''}", -int(cents), b))
+            pay_tk, code, svc, b = where[lk]
+            neg[(pay_tk, b)].append((code, svc, f"{g or ''}-{rc or ''}", -int(cents), b))
         _drop(conn, "ec_on")
     named = _plb_named_claims(conn, [ref for ps in plbs.values() for _rc, ref, _c in ps])
     for tk, ps in plbs.items():
@@ -1535,7 +1536,7 @@ def _own_offsets(conn: sqlite3.Connection, tks: Iterable[str], own: dict, lines_
         if names - mine:
             continue                    # a reference names another claim on file: a recoupment of that claim
         x = sum(c for _rc, _ref, c in ps)
-        cas = [r for b in sorted(bills) for r in neg.get(b, ())]
+        cas = [r for b in sorted(bills) for r in neg.get((tk, b), ())]
         a = sum(r[3] for r in cas)
         by_bill: dict[str, int] = defaultdict(int)
         if cas and abs(a - x) <= 100:
