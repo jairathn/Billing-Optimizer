@@ -1286,7 +1286,9 @@ def sync_catalog(store: Any, ledger: Ledger, file_ids: Iterable[str] | None = No
 # they name why a line matters (the keep column, and the counts a refresh returns). Real data, two service years:
 # 204,359 lines, 281,391 payments and 319,656 reasons take 145 MB of the store, where the lean rule's 63,000 lines took
 # 37 MB (a serverless image of 894 MB instead of 779 MB, about 0.85 KB a line with the checks and the map).
-KEEP_RULE = "2"                     # meta ema:keep_rule: a store summarized by another rule is summarized again, once
+# meta ema:keep_rule: a store summarized by another rule is summarized again, once. "3": the lines also carry the charge
+# EMA posted off the claim's link beside the patient's money (pat_charge_joined, sweep fix 3 P2), filled by that once
+KEEP_RULE = "3"
 KEEP_RULES = ("nonroutine", "no835", "unmapped", "on_ar", "open_status", "second_payer")
 
 
@@ -1448,13 +1450,16 @@ def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
           FROM {L}.postings p WHERE p.link IS NOT NULL AND (p.primary_payer IS NOT NULL OR p.secondary_payer IS NOT NULL
                 OR p.plan IS NOT NULL) GROUP BY p.link, p.svc, {cpt}""")
     x(f"CREATE UNIQUE INDEX {W}.ix_pa_py ON pa_py(link, svc, cpt)")
-    # patient-side money, by patient, day and code, joined to the one claim line with the same keys
+    # patient-side money, by patient, day and code, joined to the one claim line with the same keys; and the charge those
+    # postings carry when EMA posted the service's charge there too, off the claim's link (pat_charge_joined: never in the
+    # line's charges or balance, so a credit their own charge cancels is read by states.credit_off_claim, sweep fix 3 P2)
     x(f"""CREATE TABLE {W}.pa_pat AS SELECT p.person AS person, p.svc AS svc, {cptc} AS cpt,
-              SUM(COALESCE(p.pat_paid, 0)) AS pat_paid, SUM(COALESCE(p.pat_adj, 0)) AS pat_adj, COUNT(*) AS rows
+              SUM(COALESCE(p.pat_paid, 0)) AS pat_paid, SUM(COALESCE(p.pat_adj, 0)) AS pat_adj, COUNT(*) AS rows,
+              SUM(COALESCE(p.charges, 0)) AS charges
           FROM {L}.postings p WHERE p.link IS NULL AND (p.flags & 16) <> 0 AND p.person IS NOT NULL
           GROUP BY p.person, p.svc, {cpt}""")
     x(f"""CREATE TABLE {W}.pa_pj AS SELECT g.person AS person, g.svc AS svc, g.cpt AS cpt, g.pat_paid AS pat_paid,
-              g.pat_adj AS pat_adj, g.rows AS rows,
+              g.pat_adj AS pat_adj, g.rows AS rows, g.charges AS charges,
               CAST((SELECT COUNT(*) FROM {W}.pa_agg l WHERE l.person = g.person AND l.svc = g.svc AND l.cpt = g.cpt) AS INTEGER) AS n,
               CAST((SELECT MIN(l.link) FROM {W}.pa_agg l WHERE l.person = g.person AND l.svc = g.svc AND l.cpt = g.cpt) AS INTEGER)
                   AS link
@@ -1486,6 +1491,7 @@ def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
         "pat_paid_joined": "a.own_pat_paid + CASE WHEN j.n = 1 THEN j.pat_paid ELSE 0 END",
         "pat_adj_joined": "a.own_pat_adj + CASE WHEN j.n = 1 THEN j.pat_adj ELSE 0 END",
         "pat_join": "CASE WHEN j.n = 1 THEN 'one' WHEN j.n > 1 THEN 'several' END",
+        "pat_charge_joined": "CASE WHEN j.n = 1 THEN j.charges END",
         "pat_after_denial": "COALESCE(d.cents, 0)", "allowed": "w.allowed",
         "first_posted": "a.first_posted", "last_posted": "a.last_posted", "first_ins_paid": "a.first_ins_paid",
         "last_ins_paid": "a.last_ins_paid", "zero_pay_rows": "a.zero_pay_rows", "checks": "a.checks", "status": "nst.name",

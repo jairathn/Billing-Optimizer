@@ -2052,6 +2052,33 @@ class Detector:
             return Counter(cnt)
         return Counter({a: k for a, k in cnt.items() if not any(b > a and in_band(a / b, HALF_BAND) for b in cnt)})
 
+    def _own_product_share(self, l, code: str, allowed: int, policy: float, rate: int) -> tuple[int, int] | None:
+        """A later procedure allowed the payer's policy share of its plan product's own full rate (sweep fix 3, P4): the
+        allowed amount over the policy share matches, within 2 cents, an amount that the same payer id, claim filing
+        indicator, contract class and service year allowed in full for the code on 10 or more standing one-unit lines
+        (the claim's first or only procedure), and that amount is 80 to 100 percent of the yardstick the line was held to.
+        A product whose lines are mostly cut amounts never makes its cut amount a 'full rate': the band keeps it out (the
+        payer's half rate is about half the yardstick). (amount, lines), else None."""
+        if not policy or allowed <= 0 or not rate:
+            return None
+        idx = self.__dict__.get("_product_full")
+        if idx is None:
+            idx = defaultdict(Counter)
+            for x in self.lines:
+                if x.get("claim_status_code") not in ("1", "19") or (x.get("allowed_cents") or 0) <= 0 or x.get("surg_rank", 0) > 1 \
+                        or self.paid_units_of(x) != 1 or self._gone(x):
+                    continue
+                idx[(x.get("payer_id") or x.get("payer_name"), (x.get("claim_filing_indicator") or "").strip(),
+                     (x.get("contract_class") or "").strip(), str(x.get("year") or ""), x.get("procedure_code"))][x["allowed_cents"]] += 1
+            self._product_full = idx
+        key = (l.get("payer_id") or l.get("payer_name"), (l.get("claim_filing_indicator") or "").strip(),
+               (l.get("contract_class") or "").strip(), str(l.get("year") or ""), code)
+        if not key[2]:
+            return None             # no contract class on the remittance: no product of its own to read
+        full = allowed / policy
+        hits = [(a, n) for a, n in idx.get(key, {}).items() if n >= 10 and abs(a - full) <= 2 and 0.8 * rate <= a <= rate]
+        return max(hits, key=lambda t: (t[1], t[0])) if hits else None
+
     def _own_plan_amount(self, l, code: str, allowed: int) -> bool:
         """A line of a payer that has plans with schedules of their own (_plan_schedules), read on the payer's other plans,
         allowed exactly one of those plans' own rates for the code (its full rate, or its PA/NP rate): most likely that
@@ -5760,6 +5787,12 @@ class Detector:
                         # rate leaves by the route the self-check knows, with the counter that holds it
                         self.ema_counts["mppr_at_facility_rate"] += 1
                         self._retire(_fid("MPPR_EXCESS", l["line_key"]), "mppr_at_facility_rate")
+                    if pct_paid < policy - 0.07 and self._own_product_share(l, code, allowed, policy, rate):
+                        # sweep fix 3 (P4): the policy share of its plan product's own full rate: paid as the policy says
+                        self.ema_counts["mppr_own_product_rate"] += 1
+                        self.ema_counts["mppr_own_product_rate_cents"] += max(0, int(round(rate * policy)) - allowed)
+                        self._retire(_fid("MPPR_EXCESS", l["line_key"]), "mppr_own_product_rate")
+                        continue
                     if pct_paid < policy - 0.07:
                         exp = int(round(rate * policy))
                         self._emit("MPPR_EXCESS", "underpayment", "medium", "appeal",
@@ -6294,6 +6327,13 @@ class Detector:
             elif v[0] == "excess":
                 _k, rank, pct, learned, exp, net = v
                 code = l["procedure_code"]
+                if self._own_product_share(l, code, allowed, pct, rate):
+                    # sweep fix 3 (P4): the policy share of its plan product's own full rate: paid as the policy says
+                    self.ema_counts["mppr_own_product_rate"] += 1
+                    self.ema_counts["mppr_own_product_rate_cents"] += max(0, int(net or 0))
+                    self._retire(_fid("MPPR_EXCESS", l["line_key"]), "mppr_own_product_rate")
+                    settled[l["line_key"]] = "mppr_own_product_rate"
+                    continue
                 self._emit("MPPR_EXCESS", "underpayment", "medium", "appeal",
                            f"{code} paid at {allowed / rate:.0%} of the usual rate as procedure #{rank} that day "
                            f"({'this payer normally allows' if learned else 'standard policy'} {pct:.0%})",
@@ -13783,6 +13823,13 @@ class Detector:
                 getattr(self, "state_refs", {})[r["finding_id"]] = [{"source": "hindsight", "kind": t.get("kind"), "day": t.get("date"),
                                                                     "answer": t.get("answer")}]
             self._payer_work_size(r, st, states)
+            size = st.get("size_cents")
+            if size is not None and st.get("work_state") in ("work_now", "waiting") and r.get("shortfall_cents") != int(size):
+                # sweep fix 3: a denial the payer's own reversed answer put on the patient's deductible is worth the share to
+                # bill the patient (P5); a second payer's denial, the share the first payer left (B): never the payer's rate,
+                # also while work already on file holds it (states sets the size whatever rule then decides the state)
+                r["shortfall_cents"] = r["expected_cents"] = int(size)
+                self.ema_counts["state_sized_" + str(st.get("size_by") or st.get("rule"))] += 1
             part = st.get("paid_first_partial") or {}
             if st.get("work_state") in ("work_now", "waiting") and int(part.get("owed") or 0) > 0 \
                     and r.get("shortfall_cents") != int(part["owed"]):

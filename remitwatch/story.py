@@ -750,10 +750,10 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
             else:
                 gaps.append((-diff, f"EMA posted {usd(d['ema'])} under {tail_}, {usd(-diff)} less than the 835 of {day(d['date'])} paid "
                                     f"({usd(d['net_835'])})"))
-        if not any(d["reversal"] for d in S.check_money(fx)):
-            for p in S.plb_unbooked(fx):
-                gaps.append((abs(p["cents"] or 0), f"{p['payer']} took back {usd(abs(p['cents']))} on {day(p['date'])} (a provider-level "
-                                                   f"adjustment {p['reason']} naming this claim), and EMA shows no takeback on this line"))
+        # a PLB is one takeback with a reversal only when the same payer company made both (states.plb_unposted, sweep fix 3)
+        for p in S.plb_unposted(fx):
+            gaps.append((abs(p["cents"] or 0), f"{p['payer']} took back {usd(abs(p['cents']))} on {day(p['date'])} (a provider-level "
+                                               f"adjustment {p['reason']} naming this claim), and EMA shows no takeback on this line"))
         if tot["several"]:
             unj = sum(r["amount_cents"] or 0 for r in rows if "patient_unjoined" in r["tags"])
             why = ("patient money for this patient, date and code cannot be tied to one claim (the surgery center's facility claim, or "
@@ -2103,6 +2103,13 @@ CLOSE_RECOVERED = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forward
 ACCEPT_REOPENS = ("person_let_go", "person_lost", "hidden_rule", "decided_no_appeal")
 
 
+# what a size a state set is (states: res['size_by'], res['size_cents']; detect stores it as the item's shortfall)
+SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since reversed, put on the patient, less what EMA shows the "
+                                "patient paid",
+              "second_payer_share": "the share the first payer left: EMA's charges less its payment and write-downs and what the "
+                                    "patient paid"}
+
+
 def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: dict, today: str | None) -> dict:
     f = fx["item"]
     t = S._today(today)
@@ -2129,6 +2136,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             expected, expected_basis = rate, str(ev_.get("payer_rate_basis") or "the payer's usual rate for the code")
         else:
             expected_basis = "what the payer put on the patient on its 835 (no rate of the payer's for the code is on file)"
+    sized = SIZE_BASIS.get(str(st.get("size_by") or "")) if st.get("size_cents") is not None else None
+    if sized and int(st["size_cents"]) == expected:
+        # sweep fix 3: a size the state set (P5's share, B's share), also while work on file holds the item: its own words
+        expected_basis = sized
     clocks = _clocks(f, fx, st)
     url = _claim_url(conn, fx)
     appeal_block = st.get("appeal_block")
@@ -2250,7 +2261,9 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
     elif route == "bill_patient":
         action, steps, who, owed, extra = _bill_patient_step(f, fx, st, tot)
         buttons += extra
-        expected, expected_basis = owed, ("the patient's share the second payer paid and took back" if S._ev(f).get("second_payer") else
+        expected, expected_basis = owed, ("the share the payer's own first answer, since reversed, put on the patient, less what EMA "
+                                          "shows the patient paid" if isinstance(st.get("reversed_share"), dict) else
+                                          "the patient's share the second payer paid and took back" if S._ev(f).get("second_payer") else
                                           "the patient's share on the 835" if owed else
                                           "a Medicaid member is not billed beyond the plan's copay")
         deadline, basis = None, "the next statement cycle"
@@ -2360,11 +2373,21 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         buttons += ["copy_instructions", "log_outcome", "mark_billed"]
     elif route == "corrected":
         action = _corrected_change(f, fx) + "."
+        # sweep fix 3 (B): a second payer that asked for the first payer's payment information is sent the claim again with
+        # that payer's EOB, worth only the share the first payer left (states._second_payer_share_state)
+        sp = st.get("second_share") if rule == "second_payer_share" else None
+        if isinstance(sp, dict):
+            first_ = sp.get("first") or "the first payer"
+            action = (f"Send {grp} the claim again with {_poss(first_)} EOB attached (it asked for the primary's payment information): "
+                      f"{first_} paid first ({usd(sp.get('paid'))}, posted in EMA only), and {grp} can owe only the share {first_} left, "
+                      f"{usd(sp.get('left'))}.")
+            expected, expected_basis = int(sp.get("left") or 0), (f"the share the first payer left: EMA's charges less {_poss(first_)} "
+                                                                  "payment and write-downs and what the patient paid")
         if S.no_appeal(f):
             steps.append("Kentucky Medicaid takes no appeal of an ordinary claim denial (907 KAR 1:671): send a corrected or new claim with "
                          "what the denial asks for within 12 months of the date of service (907 KAR 1:673), or within 6 months of "
                          "Medicare's answer where Medicare answered it first and that is later (907 KAR 3:005).")
-        medicare_fix = f.get("payer_kind") == "medicare" and sig not in ("REJECTED_PRE_PAYER", "NOT_SENT")
+        medicare_fix = f.get("payer_kind") == "medicare" and sig not in ("REJECTED_PRE_PAYER", "NOT_SENT") and not isinstance(sp, dict)
         if medicare_fix:
             from . import appeals
             nxt = appeals.next_step(dict(f, evidence=S._ev(f)))
@@ -2657,9 +2680,17 @@ def _post_step(f: dict, fx: dict, st: dict):
         credit = -min(0, S._ema_line_totals(fx)["balance"]) or int(S._ev(f).get("credit_cents") or 0)
         action = (f"Post {S._takeback_words(tb)} in EMA on this claim: EMA shows a credit of {usd(credit)} only because it was never posted. "
                   "Nothing is owed back: do not refund it.")
-        steps = ["Post the reversal as the 835 shows it: the payer's negative payment and the reversed adjustments, under that check.",
-                 "Then post the payer's new answer on the same check if it has one, so the line shows what the payer finally paid.",
-                 "Check the line afterwards: EMA's balance should match the 835 (the story's balance line)."]
+        rows = tb.get("rows") or []
+        # sweep fix 3 (A): a recoupment the 835 carries only as a provider-level adjustment naming the claim (no reversal of
+        # the claim on any 835) is posted as a negative payment under the check that took it back
+        steps = [f"Post {usd(r['cents'])} from {S._grp_kind(r.get('payer'))[0] if r.get('payer') else grp} as a negative payment on this "
+                 f"claim, under the check that took it back ({'ending ' + str(r['check_tail']) + ', ' if r.get('check_tail') else ''}"
+                 f"{day(r.get('date'))}): its 835 shows a provider-level adjustment {r.get('reason') or 'WO'} naming this claim, not a "
+                 "reversal." for r in rows if r.get("kind") == "plb"]
+        if not steps or any(r.get("kind") != "plb" for r in rows):
+            steps += ["Post the reversal as the 835 shows it: the payer's negative payment and the reversed adjustments, under that check.",
+                      "Then post the payer's new answer on the same check if it has one, so the line shows what the payer finally paid."]
+        steps.append("Check the line afterwards: EMA's balance should match the 835 (the story's balance line).")
         return action, steps, "Payment poster", None, "Post it now: EMA's credit is not money owed back"
     if st.get("rule") == "credit_posting_gap":
         # C03 (remitwatch.once): the payers' 835s and the patient's payments leave nothing owed back; EMA's postings made it
@@ -2691,6 +2722,8 @@ def _bill_patient_step(f: dict, fx: dict, st: dict, tot: dict):
     tb = S._ev(f).get("taken_back") if f.get("signal") == "TAKEBACK" else None
     if isinstance(tb, dict) and S._ev(f).get("second_payer"):
         return _second_share_taken_back_step(f, st, tb)
+    if isinstance(st.get("reversed_share"), dict):
+        return _reversed_share_step(f, st, tot, st["reversed_share"])
     proof = st.get("proof") or {}
     pr = int(proof.get("patient_cents") or 0)
     ema_open = tot["balance"] if tot["n"] else None
@@ -2709,6 +2742,34 @@ def _bill_patient_step(f: dict, fx: dict, st: dict, tot: dict):
         extra = ["mark_posted"] + extra
     steps.append(f"Put {usd(owed)} on the patient's next statement; the payer owes nothing more on this line.")
     return f"Bill the patient {usd(owed)}: {proof.get('text') or st.get('state_basis')}.", steps, "Patient accounts", owed, extra
+
+
+def _reversed_share_step(f: dict, st: dict, tot: dict, rs: dict):
+    """The bill to the patient when the payer's own first answer, since reversed, put all it allowed on the patient's share
+    (sweep fix 3, P5; states._reversed_share_state): the payer owes nothing for the service, the patient owes that share
+    less what EMA shows paid, and the rest of EMA's open balance is no one's to collect (the first answer's contractual
+    reduction): it is taken off before the bill."""
+    grp = f.get("payer_group") or "the payer"
+    owed = int(rs.get("left") or 0)
+    action = (f"Bill the patient {usd(owed)}: {_poss(grp)} own first answer allowed {usd(rs.get('allowed'))} and put all of it on the "
+              f"patient's {rs.get('words') or 'share'}; it reversed that answer when the claim came again, and owes nothing for this "
+              "service.")
+    steps, extra = [], ["mark_billed", "copy_instructions"]
+    open_ = tot["balance"] if tot["n"] else None
+    if open_ is not None and open_ > owed:
+        steps.append(f"EMA shows {usd(open_)} open, of which only the patient's {usd(owed)} is owed: take the other {usd(open_ - owed)} off "
+                     f"({_poss(grp)} first answer named a contractual reduction of {usd(rs.get('co'))}), so EMA shows {usd(owed)} open.")
+        extra = ["mark_posted"] + extra
+    off = rs.get("posted_off") or {}
+    if open_ is not None and open_ < owed and off.get("cents"):
+        # EMA's posting rule took the patient's share off with the denial (nobody decided it): it goes back on the line first
+        back = owed - max(open_, 0)
+        steps.append(f"EMA shows {usd(max(open_, 0))} open: its posting rule wrote off {usd(off.get('cents'))} ({off.get('codes')}) on "
+                     f"{day(off.get('date'))}, the day it posted the remittance, the patient's {usd(back)} with it, and nobody decided that: "
+                     f"put {usd(back)} back on the line as the patient's {rs.get('words') or 'share'}, so EMA shows {usd(owed)} open.")
+        extra = ["mark_posted"] + extra
+    steps.append(f"Put {usd(owed)} on the patient's next statement; {grp} owes nothing for this service.")
+    return action, steps, "Patient accounts", owed, extra
 
 
 def _second_share_taken_back_step(f: dict, st: dict, tb: dict):
