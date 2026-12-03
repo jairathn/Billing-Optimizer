@@ -5470,7 +5470,10 @@ class Detector:
                 if kind_k3 == "em_bundled":
                     stakes.emit_em_bundled(self, l, orig, code, top, rarc, rarcs)
                 elif kind_k3:
-                    stakes.retire(self, _fid("CODE_CHANGED", l["line_key"]), f"code_change_{kind_k3}", l.get("charge_cents"))
+                    # the id the base gives the line: a downcode's is DOWNCODE_SVC06's (JLM follow-up 3), so a listed item
+                    # leaves by this named rule, never vanished
+                    stakes.retire(self, _fid(stakes.code_change_id(orig, code), l["line_key"]), f"code_change_{kind_k3}",
+                                  l.get("charge_cents"))
                 if kind_k3:
                     continue
                 if is_downcode(orig, code) and stakes.hmo_zero(l, adj, pr, allowed, paid):
@@ -13830,6 +13833,14 @@ class Detector:
                 # also while work already on file holds it (states sets the size whatever rule then decides the state)
                 r["shortfall_cents"] = r["expected_cents"] = int(size)
                 self.ema_counts["state_sized_" + str(st.get("size_by") or st.get("rule"))] += 1
+            gp = st.get("global_part") or {}
+            if st.get("work_state") != "done" and gp.get("left_cents") is not None and r.get("shortfall_cents") is not None \
+                    and int(gp["left_cents"]) < int(r["shortfall_cents"]):
+                # a claim the global service answered in part on another claim is worth what its codes still owed are
+                # worth, never the whole claim (JLM follow-up 2; the answer is named among the item's evidence)
+                self.ema_counts["global_part_sized"] += 1
+                self.ema_counts["global_part_sized_cents"] += int(r["shortfall_cents"]) - int(gp["left_cents"])
+                r["shortfall_cents"] = int(gp["left_cents"])
             part = st.get("paid_first_partial") or {}
             if st.get("work_state") in ("work_now", "waiting") and int(part.get("owed") or 0) > 0 \
                     and r.get("shortfall_cents") != int(part["owed"]):
