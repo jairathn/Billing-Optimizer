@@ -73,7 +73,7 @@ def test_a1_a_takeback_the_payer_gave_back_is_no_takeback_when_its_check_came_tw
 
 # ===================================================== P5: the share a reversed answer put on the patient, three edges
 def p5x_world(store, lg, tmp_path, *, n, ema, payer="BLUE CROSS TEST", cfi="12", plan=None, second_on=40, group="CO",
-              reason="129"):
+              reason="129", cover="all"):
     """The shape of test_sweep_fix3.p5_world: claim n (88305, $190.00); the payer's first answer allowed $98.00 and put all
     of it on the deductible (PR-1 $98.00, CO-45 $92.00, $0 paid); it reversed that answer when the claim came again and
     denied the claim (CO-129 MA67) under the same payer claim number. What EMA shows (`ema`):
@@ -86,7 +86,10 @@ def p5x_world(store, lg, tmp_path, *, n, ema, payer="BLUE CROSS TEST", cfi="12",
                    (p5_world's patient_paid, with the share paid by the second insurer)
     cfi and plan: the claim filing indicator and the plan (contract class) on every claim of the payer's 835s.
     group and reason: the denial that stands (CO-129 by default; PR-227 puts the share on the patient, the one answer under
-    which P5 may bill the patient since the mend of 3 Dec 2026)."""
+    which P5 may bill the patient since the mend of 3 Dec 2026).
+    cover (with ema 'none'): 'all' (EMA's Production report on file covers the visit's date), 'later' (it covers only
+    services 45 days after the visit) or 'ar_only' (no Production report on file: the serverless site reads the A/R only);
+    with 'later' and 'ar_only' the A/R lists the claim at its $190.00."""
     cid, link, day = F.claim_id(n), F.link_no(n), SVC_P5.isoformat()
     icn = f"PCNY{n:03d}"
     after = lambda d: (SVC_P5 + dt.timedelta(days=d)).isoformat()      # noqa: E731
@@ -104,11 +107,14 @@ def p5x_world(store, lg, tmp_path, *, n, ema, payer="BLUE CROSS TEST", cfi="12",
         {"pcn": cid, "status": "4", "icn": icn, "received": after(50), **on, "claim_adj": [(group, reason, 190)], "crmk": ["MA67"],
          "lines": [ln("88305", 190, 0, [(group, reason, 190)], svc=day, rmk=["MA67"])]}])
     posted = lambda d: SVC_P5 + dt.timedelta(days=d)      # noqa: E731
+    osvc = SVC_P5 if cover == "all" else SVC_P5 + dt.timedelta(days=45)
     if ema == "none":
         other, olink = F.claim_id(n + 50), F.link_no(n + 50)
-        rows = [charge(olink, "99213", 150, svc=SVC_P5, posted=posted(2), patient=2),
-                pay(olink, f"8862{n:02d}109", 90, "99213", svc=SVC_P5, posted=posted(30), patient=2)]
-        ar = [F.ar_row(claim=other, link=olink, svc=SVC_P5, current=60, aging=posted(90), patient=2)]
+        rows = [charge(olink, "99213", 150, svc=osvc, posted=posted(2 if cover == "all" else 47), patient=2),
+                pay(olink, f"8862{n:02d}109", 90, "99213", svc=osvc, posted=posted(30 if cover == "all" else 75), patient=2)]
+        ar = [F.ar_row(claim=other, link=olink, svc=osvc, current=60, aging=posted(90), patient=2)]
+        if cover != "all":
+            ar.append(F.ar_row(claim=cid, link=link, svc=SVC_P5, current=190, aging=posted(90), cpt="88305"))
     else:
         pp = {"primary": P["bcbs"], "secondary": P["commercial"]} if ema == "second_paid" else {}
         rows = [charge(link, "88305", 190, svc=SVC_P5, posted=posted(2), payer=P["bcbs"], **pp),
@@ -122,8 +128,15 @@ def p5x_world(store, lg, tmp_path, *, n, ema, payer="BLUE CROSS TEST", cfi="12",
                      pay(link, f"TCH{n:03d}01", 98, "88305", svc=SVC_P5, posted=posted(second_on), payer=P["commercial"], **pp)]
         open_ = {"paid_open": 92, "second_paid": 0}.get(ema, 190)
         ar = [F.ar_row(claim=cid, link=link, svc=SVC_P5, current=open_, aging=posted(90), cpt="88305")]
-    rows.append(later(SVC_P5, posted(100)))
-    load(store, lg, tmp_path, rows, ar)
+    rows.append(later(osvc, posted(100)))
+    if cover == "ar_only":
+        from tests.test_sweep_fix3 import Log
+        from remitwatch import ema_ledger as el, ema_reports as er
+        r = er.ingest_file(store, F.write(str(tmp_path / f"ar_only{n}.xlsx"), F.ar_xlsx(ar)), via="test", log=Log())
+        assert r["status"] == "current", r
+        el.refresh(store, lg, parts="AB", log=Log())
+    else:
+        load(store, lg, tmp_path, rows, ar)
     return cid
 
 
@@ -174,6 +187,30 @@ def test_p5_with_no_ema_line_of_the_claim_the_patient_is_never_billed_on_a_guess
         assert r["state_rule"] != "bill_patient", (r["work_state"], r["state_rule"], r["state_basis"])
         assert "first answer allowed" not in (r["state_basis"] or ""), r["state_basis"]      # P5's own words
         if group == "CO":
+            assert "bill the patient" not in (r["state_basis"] or "").lower(), r["state_basis"]
+
+
+@pytest.mark.parametrize("cover", ["later", "ar_only"])
+@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "227")])
+def test_p5_with_no_ema_line_and_no_report_covering_the_visit_is_never_billed(world, tmp_path, group, reason, cover):
+    """The reversed deductible answer; EMA holds no line of the claim and no Production report on file covers the visit
+    (the one on file starts 45 days after it, or none is on file and the A/R lists the claim at $190.00): what the
+    patient paid cannot be seen. Never a bill to the patient, never the share on a guess (the independent check of the
+    merge, A4: P5 billed $98.00 here). Under PR-227 the release's rule for an answer that puts the charge on the patient
+    decides, and it cannot check (decisions round r1-1: cant_check, Check the patient's account in EMA before billing)."""
+    store, lg = world
+    cid = p5x_world(store, lg, tmp_path, n=83, ema="none", group=group, reason=reason, cover=cover)
+    run(store, TODAY_P5)
+    got = _p5_items(store, cid)
+    assert got, brief(items(store))
+    for r in got:
+        assert r["state_rule"] not in ("bill_patient", "bill_patient_denial"), (r["work_state"], r["state_rule"], r["state_basis"])
+        assert "first answer allowed" not in (r["state_basis"] or ""), r["state_basis"]      # P5's own words
+        if group == "PR":
+            assert (r["work_state"], r["state_rule"]) == ("cant_check", "cant_check_patient"), (r["work_state"], r["state_rule"],
+                                                                                                r["state_basis"])
+            assert not _story(store, r["finding_id"], TODAY_P5)["action"].startswith("Bill the patient")
+        else:
             assert "bill the patient" not in (r["state_basis"] or "").lower(), r["state_basis"]
 
 
