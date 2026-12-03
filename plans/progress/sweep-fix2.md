@@ -2,7 +2,7 @@
 
 The owner's goal: no item on the billers' Work now may already be worked, paid or settled, and nothing that truly needs
 work may leave it. The sweep of every listed item found six patterns for this unit (the spec file is private, in the
-session's scratchpad: alex/patterns_fix2.json). Two other builders work on other patterns (wip/sweep-fix, wip/sweep-fix-3):
+session's private scratchpad, patterns_fix2.json). Two other builders work on other patterns (wip/sweep-fix, wip/sweep-fix-3):
 this unit keeps to the functions its specs name.
 
 Tests: tests/test_sweep_fix2.py (invented data; the file store and the compact image, one P1 test on the image the
