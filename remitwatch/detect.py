@@ -13699,12 +13699,12 @@ class Detector:
                                                                     "answer": t.get("answer")}]
             self._payer_work_size(r, st, states)
             size = st.get("size_cents")
-            if st.get("rule") in states.SIZED_RULES and st.get("work_state") in ("work_now", "waiting") and size is not None \
-                    and r.get("shortfall_cents") != int(size):
+            if size is not None and st.get("work_state") in ("work_now", "waiting") and r.get("shortfall_cents") != int(size):
                 # sweep fix 3: a denial the payer's own reversed answer put on the patient's deductible is worth the share to
-                # bill the patient (P5); a second payer's denial, the share the first payer left (B): never the payer's rate
+                # bill the patient (P5); a second payer's denial, the share the first payer left (B): never the payer's rate,
+                # also while work already on file holds it (states sets the size whatever rule then decides the state)
                 r["shortfall_cents"] = r["expected_cents"] = int(size)
-                self.ema_counts["state_sized_" + str(st.get("rule"))] += 1
+                self.ema_counts["state_sized_" + str(st.get("size_by") or st.get("rule"))] += 1
             part = st.get("paid_first_partial") or {}
             if st.get("work_state") in ("work_now", "waiting") and int(part.get("owed") or 0) > 0 \
                     and r.get("shortfall_cents") != int(part["owed"]):

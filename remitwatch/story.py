@@ -2728,6 +2728,14 @@ def _reversed_share_step(f: dict, st: dict, tot: dict, rs: dict):
         steps.append(f"EMA shows {usd(open_)} open, of which only the patient's {usd(owed)} is owed: take the other {usd(open_ - owed)} off "
                      f"({_poss(grp)} first answer named a contractual reduction of {usd(rs.get('co'))}), so EMA shows {usd(owed)} open.")
         extra = ["mark_posted"] + extra
+    off = rs.get("posted_off") or {}
+    if open_ is not None and open_ < owed and off.get("cents"):
+        # EMA's posting rule took the patient's share off with the denial (nobody decided it): it goes back on the line first
+        back = owed - max(open_, 0)
+        steps.append(f"EMA shows {usd(max(open_, 0))} open: its posting rule wrote off {usd(off.get('cents'))} ({off.get('codes')}) on "
+                     f"{day(off.get('date'))}, the day it posted the remittance, the patient's {usd(back)} with it, and nobody decided that: "
+                     f"put {usd(back)} back on the line as the patient's {rs.get('words') or 'share'}, so EMA shows {usd(owed)} open.")
+        extra = ["mark_posted"] + extra
     steps.append(f"Put {usd(owed)} on the patient's next statement; {grp} owes nothing for this service.")
     return action, steps, "Patient accounts", owed, extra
 

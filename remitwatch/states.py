@@ -3506,11 +3506,30 @@ def reversed_share(fx: dict) -> dict | None:
             "words": _pr_words([a for x, _s in hits for a in x["adj"]]), "rows": out}
 
 
-def _reversed_share_state(fx: dict, res: dict, put) -> dict | None:
-    """P5's state (reversed_share): EMA shows nothing open on the service's lines (the patient paid, or the share was taken
-    off): done, payer_share_was_patients; else the work is billing the patient that share, never asking the payer (bill_patient,
-    sized at the share, kept out of every appeal; res['reversed_share'] holds what the story's step names). A Medicaid
-    plan's member is not billed beyond the plan's copay: for one, today's rules decide whatever is open."""
+def _posted_off(fx: dict) -> dict | None:
+    """The write-downs EMA posted on the item's lines on a day a remittance was posted on them (its posting rule, nobody's
+    decision; settled.staff_writeoff reads a later one as a person's): {'cents', 'date', 'codes'}, else None."""
+    ema = fx["ema"]
+    remit = {p["posted"] for p in ema["pays"] if p.get("posted") and (p.get("cents") or p.get("check"))}
+    at = [z for z in ema["reasons"] if z.get("grp") not in ("", "PR", None) and (z.get("contr") or 0) + (z.get("nonc") or 0) > 0
+          and z.get("first") in remit]
+    if not at:
+        return None
+    return {"cents": sum((z.get("contr") or 0) + (z.get("nonc") or 0) for z in at), "date": max(z["first"] for z in at),
+            "codes": ", ".join(sorted({f"{z['grp']}-{z['code']}" for z in at}))}
+
+
+def _reversed_share_state(fx: dict, res: dict, put, held: list | tuple = (), staff=None) -> dict | None:
+    """P5's state (reversed_share). EMA shows nothing open on the service's lines: done (payer_share_was_patients) when the
+    patient's money covers the share (paid, or taken off the patient's balance), or a person took it off after the payer's
+    answer (guard A's staff write-off first, `staff`, the owner's list; else EMA's own reading of a later write-off as a
+    person's doing), or the plan is Medicaid (its member is never billed for it). A share EMA's posting rule wrote off with
+    the payer's answer, nobody's decision and no patient money, is still the patient's to collect (the owner's rule 2): the
+    work is billing the patient that share, never asking the payer (bill_patient, sized at the share, kept out of every
+    appeal, its step putting the share back on the line first; res['reversed_share'] holds what the story's step names).
+    Work or a decision on file after the answer (`held`: an appeal, a corrected claim, a call, a note) holds the item as
+    today's rules for work in flight say, worth the share (res['size_cents']), never put back on Work now. A Medicaid plan
+    with something open: today's rules decide."""
     rs = reversed_share(fx)
     if not rs:
         return None
@@ -3523,22 +3542,45 @@ def _reversed_share_state(fx: dict, res: dict, put) -> dict | None:
         rows.append({"source": "production", "kind": "ema", "date": as_of,
                      "text": f"EMA shows {usd(tot['charges'])} charged, {usd(tot['pat_paid'])} paid by the patient, "
                              f"{usd(tot['contractual'] + tot['noncontractual'] + tot['pat_adj'])} taken off, {usd(max(tot['balance'], 0))} open"})
-    if tot["n"] and not tot["facility"] and tot["balance"] <= 100:
+    pat = max(tot["pat_paid"], 0) + max(tot["pat_adj"], 0) if tot["n"] else 0
+    closed = bool(tot["n"]) and not tot["facility"] and tot["balance"] <= 100
+    medicaid = fx["item"].get("payer_kind") == "medicaid"
+    if closed and (pat + 100 >= rs["share"] or medicaid):
         res["appeal_block"] = "paid"
-        return put("done", "payer_share_was_patients", f"{lead}, and EMA shows nothing open on it", rows)
-    if fx["item"].get("payer_kind") == "medicaid":
+        return put("done", "payer_share_was_patients", f"{lead}, and EMA shows " + (
+            "the patient's share paid or taken off the patient's balance, nothing open" if pat + 100 >= rs["share"] else
+            "nothing open (a Medicaid plan's member is not billed for it)"), rows)
+    if medicaid:
         return None
+    if closed and staff is not None:
+        got = staff()
+        if got:
+            return got
+    o = fx.get("outcome") or {}
+    if closed and o.get("written_off_when") == "later":
+        # a write-off posted after the day EMA posted the payer's answer is a person's doing (ema_checks' own reading), even
+        # where guard A's staff write-off does not take it: the share was taken off by a person
+        when = o.get("written_off_on") or o.get("outcome_on")
+        res["appeal_block"] = "paid"
+        rows.append({"source": "production", "kind": "write_off", "date": when,
+                     "text": f"Written off in EMA on {day(when)}, after the day EMA posted the payer's answer: a person's doing"
+                             + (f" ({usd(o.get('written_off'))})" if o.get("written_off") else "")})
+        return put("done", "payer_share_was_patients", f"{lead}, and a person took it off in EMA on {day(when)}, after the payer's "
+                   "answer: nothing open", rows)
     left = rs["share"]
     if tot["n"] and not tot["several"]:
-        left = max(rs["share"] - max(tot["pat_paid"], 0) - max(tot["pat_adj"], 0), 0)
+        left = max(rs["share"] - pat, 0)
+    res["size_cents"], res["size_by"] = left, "reversed_share"
+    if held:
+        return None
+    off = _posted_off(fx) if tot["n"] and tot["balance"] < left else None
     res["appeal_block"] = "patient_share"
-    res["size_cents"] = left
-    res["reversed_share"] = {"left": left, "share": rs["share"], "allowed": rs["allowed"], "co": rs["co"], "words": rs["words"]}
-    return put("work_now", "bill_patient", f"{lead}: bill the patient {usd(left)}", rows)
+    res["reversed_share"] = {"left": left, "share": rs["share"], "allowed": rs["allowed"], "co": rs["co"], "words": rs["words"],
+                             "posted_off": off}
+    tail = f" (EMA's posting rule wrote it off on {day(off['date'])}, {off['codes']}, with nobody's decision)" if off else ""
+    return put("work_now", "bill_patient", f"{lead}: bill the patient {usd(left)}{tail}", rows)
 
 
-# the rules whose state sizes the item (res['size_cents']): detect's save stores that size (Detector._set_states)
-SIZED_RULES = frozenset({"bill_patient", "second_payer_share"})
 # a second payer's denial that asks for the first payer's payment information (sweep fix 3, B): another plan pays first
 # (CARC 22), information or an attachment the payer asked for is missing (226, 252), the primary's payment or EOB is
 # missing (RARC MA04, N4, N479), documentation is missing (N706)
@@ -3600,9 +3642,11 @@ def second_payer_share(fx: dict) -> dict | None:
     return {"left": left, "first": first, "paid": got, "written": written, "rows": out}
 
 
-def _second_payer_share_state(fx: dict, res: dict, put, past_all: bool) -> dict | None:
+def _second_payer_share_state(fx: dict, res: dict, put, past_all: bool, held: list | tuple = ()) -> dict | None:
     """B's state (second_payer_share): nothing left of the share: done; else work now, sized at the share the first payer
-    left, the next step the claim again with the first payer's EOB (a corrected claim). Past every window the usual expiry
+    left, the next step the claim again with the first payer's EOB (a corrected claim). Work or a decision on file after the
+    denial (`held`: the corrected claim sent, a call, a note) holds the item as today's rules for work in flight say, worth
+    the share (res['size_cents']), never put back on Work now to send the claim again. Past every window the usual expiry
     decides."""
     sp = second_payer_share(fx)
     if not sp or past_all:
@@ -3613,8 +3657,10 @@ def _second_payer_share_state(fx: dict, res: dict, put, past_all: bool) -> dict 
         res["appeal_block"] = "paid"
         return put("done", "second_payer_share_none", f"{sp['first']} paid first and the patient paid the rest: nothing is left of the "
                    f"share {who} could owe as second payer", sp["rows"])
+    res["size_cents"], res["size_by"] = sp["left"], "second_payer_share"
+    if held:
+        return None             # the claim was sent again (or other work is on file): it waits as work in flight, at the share
     res["appeal_block"] = "corrected"
-    res["size_cents"] = sp["left"]
     res["second_share"] = {"first": sp["first"], "paid": sp["paid"], "left": sp["left"]}
     return put("work_now", "second_payer_share", f"{sp['first']} paid first ({usd(sp['paid'])}, EMA only): {who} can owe only the share "
                f"{sp['first']} left, {usd(sp['left'])}. Send {who} the claim again with {sp['first']}'s EOB attached (it asked for the "
@@ -4438,9 +4484,15 @@ def _decide(fx: dict, today: str) -> dict:
         return put("accepted", "policy", f"The owner's write-off policy accepts {_policy_words(o.get('pattern') or '')}"
                    + (f" (set by {pol.get('by')} on {day(pol.get('at'))})" if pol.get("by") else ""))
     # sweep fix 3 (P5): the payer's own answer of this claim, since reversed, put all it allowed on the patient's share:
-    # the payer owes nothing for the service, so it is the patient's (done when EMA shows nothing open), never an appeal
+    # the payer owes nothing for the service, so it is the patient's (done when the patient paid it or a person took it
+    # off), never an appeal. (B): a second payer's denial asking for the first payer's payment is worth the share it left
     if cat in ("denial", "bundling"):
-        got = _reversed_share_state(fx, res, put) or _second_payer_share_state(fx, res, put, past_all)
+        # work or a decision already on file after the answer holds the item as today's rules for work in flight say (never
+        # back on Work now for work done), at the share these rules size; Medicare's own crossover is nobody's work
+        seen, decided_ = _work_seen(f, ev, manual)
+        held = [e for e in seen if not e.get("crossover")] + decided_
+        got = (_reversed_share_state(fx, res, put, held, lambda: G.staff_writeoff(fx, seen, today, put, lastw))
+               or _second_payer_share_state(fx, res, put, past_all, held))
         if got:
             return got
     # guard A (remitwatch.settled), in this order: the payer's own processing put the service on the patient's share; EMA
