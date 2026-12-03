@@ -751,7 +751,7 @@ def _secondary_rows(fx: dict, rows: list[dict]) -> list[dict]:
     return out
 
 
-def second_pending_in_ema(fx: dict, work_ev: list, today: str, put) -> dict | None:
+def second_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None) -> dict | None:
     """P3 (the sweep of 2 Dec 2026): EMA's A/R shows the share on the second payer's own claim (_secondary_rows), Payment
     Pending with a balance, on an A/R of the first payer's answer or later, and nothing from the second payer since: the
     second payer was billed (EMA holds its claim even where no 837 is on file), never 'never billed'. It waits from the
@@ -760,7 +760,11 @@ def second_pending_in_ema(fx: dict, work_ev: list, today: str, put) -> dict | No
     it'. A newer A/R that shows the claim rejected, denied or invalid is work now (second_rejected_in_ema), and a claim the
     newest A/R no longer lists, with nothing paid, is a follow-up at once. Done only as before: the second payer's payment
     or the patient's. None when the A/R shows no such claim: the usual states decide (a row EMA showed rejected or invalid
-    from the start, or on the first payer's own claim, is 'never billed' as before)."""
+    from the start, or on the first payer's own claim, is 'never billed' as before).
+    lost(work row): the day every window closed and its words once today is past it (states._past_every_window: the item's
+    windows and the second payer's own limit for the claim), else None. The follow-up, the rejected claim and the claim that
+    left the A/R are then lost to the deadline (work_unanswered_expired), as any follow-up is: never work now for years (the
+    mend of 3 Dec 2026). The wait itself is never cut short."""
     from .ema_reports import status_class
     f = fx["item"]
     if f.get("signal") != "SECONDARY_NOT_BILLED" or not f.get("payment_date"):
@@ -780,6 +784,14 @@ def second_pending_in_ema(fx: dict, work_ev: list, today: str, put) -> dict | No
     read = "; EMA also has a billing note on this line: read it then" if notes else ""
 
     def done(state: str, rule: str, text: str, rows_: list, work: dict, follow: str | None = None) -> dict:
+        shut = lost(work) if lost is not None and state == "work_now" else None
+        if shut:
+            what = f"send {second} its claim again" if rule == "second_rejected_in_ema" else f"follow up {_poss(second)} claim"
+            res = put("expired", "work_unanswered_expired", f"Too late to {what}: the last window closed on {_day(shut[0])}, lost to the "
+                      f"deadline; {work['text']}, and nothing came from {second}{share}", rows_ + [S._window_row(*shut)], follow=follow)
+            res["work"], res["appeal_block"] = work, None
+            res["closed_on"], res["closed_basis"] = shut
+            return res
         res = put(state, rule, text, rows_, follow=follow)
         res["work"] = work
         res["appeal_block"] = "waiting" if state == "waiting" else "call"

@@ -293,23 +293,30 @@ def _said_from(kinds: list[str]) -> str:
     return ("The note records " + " and ".join(words) + ".") if words else "The note records no work on the claim."
 
 
+def kinds_of(done: list[str], says_paid: bool, says_denied: bool) -> list[str]:
+    """The kinds the rules read (KIND_OF) of what the AI read as done, with paid and denied when it says so. Every one is
+    kept: the AI's fixed facts have no words to confuse, so an appeal or a corrected claim it read beside a decision not to
+    appeal stays (the mend of 3 Dec 2026: dropping it, as the keyword reader once dropped the words "appeal" inside "no
+    appeal", hid work still to do), and such a note is read by a person first (states._decided)."""
+    kinds: list[str] = []
+    for d in done:
+        k = KIND_OF.get(d)
+        if k and k not in kinds:
+            kinds.append(k)
+    if says_paid and "paid" not in kinds:
+        kinds.append("paid")
+    if says_denied and "denied" not in kinds:
+        kinds.append("denied")
+    return kinds
+
+
 def facts(got: dict, dates: dict[str, str], idents: list[str], used_model: str) -> dict:
     """The fixed facts of an answer already checked against SCHEMA."""
     done: list[str] = []
     for d in got["done"]:
         if d not in done:
             done.append(d)
-    kinds: list[str] = []
-    for d in done:
-        k = KIND_OF.get(d)
-        if k and k not in kinds:
-            kinds.append(k)
-    if got["says_paid"] and "paid" not in kinds:
-        kinds.append("paid")
-    if got["says_denied_again"] and "denied" not in kinds:
-        kinds.append("denied")
-    if "no_appeal" in kinds:        # as the keyword reader: a decision not to appeal is no appeal
-        kinds = [k for k in kinds if k not in ("appeal", "resubmitted")]
+    kinds = kinds_of(done, bool(got["says_paid"]), bool(got["says_denied_again"]))
     tok = str(got["work_date"] or "").strip().strip("[]").upper()
     wait = got["wait_days"]
     wait = int(round(wait)) if isinstance(wait, (int, float)) and 0 < wait <= WAIT_MAX else None
@@ -418,19 +425,38 @@ def read_new(conn: sqlite3.Connection, texts: dict[int, tuple[str, list[str]]], 
     return out
 
 
+def _done_list(raw: Any) -> list[str] | None:
+    """A kept reading's 'done' (its JSON list), or None when it cannot be read."""
+    try:
+        got = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError as exc:
+        runlog.caught(exc, STEP, level="warning")
+        return None
+    return [str(x) for x in got] if isinstance(got, list) else None
+
+
 def fill_stage(conn: sqlite3.Connection, as_of: str | None) -> None:
     """Give the staged A/R rows (temp.ema_ar_stage) their notes' readings: note_kind, note_date (the work's date, resolved
     on the report's own date as the keyword reader resolves it), note_wait and note_said, with note_by 'ai'. A row whose
-    note has no reading keeps the keywords' fields, with note_by 'keywords'."""
-    from .states import classify_note
+    note has no reading keeps the keywords' fields, with note_by 'keywords'. note_kind is worked out again from the kept
+    facts (kinds_of: a reading kept before the mend of 3 Dec 2026 had dropped the work read beside a decision not to
+    appeal). The keyword reader's mark of a decision alone (states.NOTE_DECISION_ONLY, the rule a decision is accepted on)
+    stays on a row only when the AI read that decision and nothing else: the AI can take the mark away, never give it."""
+    from .states import NOTE_DECISION_ONLY, classify_note
     conn.execute("CREATE INDEX IF NOT EXISTS temp.ix_ar_stage_note ON ema_ar_stage(note_hash)")
     batch = []
-    for h, nk, written, wait, said in conn.execute(
-            """SELECT r.note_hash, r.note_kind, r.work_date, r.wait_days, r.said FROM ema_note_readings r
+    for h, nk, written, wait, said, done, paid, denied in conn.execute(
+            """SELECT r.note_hash, r.note_kind, r.work_date, r.wait_days, r.said, r.done, r.says_paid, r.says_denied
+               FROM ema_note_readings r
                WHERE r.note_hash IN (SELECT note_hash FROM temp.ema_ar_stage WHERE has_note = 1 AND note_hash IS NOT NULL)""").fetchall():
         when = classify_note(written, as_of).get("date") if written else None
-        batch.append((nk, when, wait, said, h))
-    conn.executemany("""UPDATE temp.ema_ar_stage SET note_kind = ?, note_date = ?, note_wait = ?, note_said = ?, note_by = 'ai'
+        got = _done_list(done)
+        if got is not None:
+            nk = kind_value(kinds_of(got, bool(paid), bool(denied)), got)
+        batch.append((1 if nk == "no_appeal" else 0, f",{NOTE_DECISION_ONLY},", f"no_appeal,{NOTE_DECISION_ONLY}", nk, when, wait, said, h))
+    conn.executemany("""UPDATE temp.ema_ar_stage SET note_kind = CASE WHEN ? AND instr(',' || COALESCE(note_kind, '') || ',', ?) > 0
+                                                           THEN ? ELSE ? END,
+                               note_date = ?, note_wait = ?, note_said = ?, note_by = 'ai'
                         WHERE note_hash = ? AND has_note = 1""", batch)
     conn.execute("UPDATE temp.ema_ar_stage SET note_by = 'keywords' WHERE has_note = 1 AND note_by IS NULL")
 
@@ -514,14 +540,14 @@ def describe(a: dict) -> str | None:
     only. None for a row with no note."""
     if not a.get("has_note"):
         return None
-    from .states import WORK_WORDS, day
+    from .states import NOTE_MARKS, WORK_WORDS, day
     when = a.get("note_date")
     first = a.get("hist_first_seen") or a.get("as_of")
     lead = f"Note of {day(when)}" if when else (f"Note first on the A/R of {day(first)}" if first else "Note")
     if a.get("note_by") == "ai" and a.get("note_said"):
         said = str(a["note_said"]).rstrip()
         return f"{lead} read as: {said}{'' if said.endswith(('.', '!', '?')) else '.'} (read by the AI)"
-    kinds = [k for k in str(a.get("note_kind") or "").split(",") if k]
+    kinds = [k for k in str(a.get("note_kind") or "").split(",") if k and k not in NOTE_MARKS]
     words = " and ".join(WORK_WORDS.get(k, k.replace("_", " ")) for k in kinds) if kinds else "no kind the keywords know"
     wait = f"; allow {a['note_wait']} days" if a.get("note_wait") else ""
     return f"{lead} read as: {words}{wait}. (read by keywords only)"

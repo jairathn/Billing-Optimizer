@@ -2059,8 +2059,13 @@ def _work_done(conn: sqlite3.Connection, reg: dict, att: dict, today: str) -> tu
             let_go = [r[0] for r in conn.execute(f"""SELECT f.finding_id FROM findings f WHERE f.status IN ('dismissed','lost')
                     AND f.category IN ({cats}) AND EXISTS (SELECT 1 FROM finding_events e WHERE e.finding_id=f.finding_id
                     AND e.kind='manual' AND e.to_status IN ('dismissed','lost') AND COALESCE(e.note,'') <> '')""", RETURN_CATEGORIES)]
+        # accepted by the owner's policy or a hide rule: never a person's own decision in EMA (STAFF_DECISION_RULES), counted
+        # with the staff's decisions (the mend of 3 Dec 2026)
+        fc = set(_cols(conn, "findings"))
+        staff, sargs = ((f" AND COALESCE(state_rule, '') NOT IN ({','.join('?' * len(STAFF_DECISION_RULES))})", STAFF_DECISION_RULES)
+                        if "state_rule" in fc else ("", ()))
         policy = [r[0] for r in conn.execute(f"""SELECT finding_id FROM findings WHERE work_state='accepted' AND category IN ({cats})
-                    AND status NOT IN ('dismissed','lost')""", RETURN_CATEGORIES)] if "work_state" in _cols(conn, "findings") else []
+                    AND status NOT IN ('dismissed','lost'){staff}""", RETURN_CATEGORIES + sargs)] if "work_state" in fc else []
         if has_ev:
             hidden = {r[0] for r in conn.execute(f"""SELECT DISTINCT f.finding_id FROM findings f JOIN finding_events e ON e.finding_id=f.finding_id
                     WHERE e.kind='hidden' AND f.status='dismissed' AND f.category IN ({cats})""", RETURN_CATEGORIES)}
@@ -2106,6 +2111,10 @@ def _closure(r: dict, f: dict | None, money: int) -> str | None:
     if st == "resolved" or money > 0 or outcome.startswith("paid_after"):
         return "paid"
     if ws == "accepted":
+        if str(f.get("state_rule") or "") in STAFF_DECISION_RULES and st not in ("dismissed", "lost"):
+            # a person's decision in EMA (a write-off they posted, a decision not to appeal in the billing note): theirs,
+            # counted with the staff's decisions, never the owner's policy (the mend of 3 Dec 2026)
+            return "staff"
         # a hide rule (a payer's, or the owner's rule for a code from every payer) is a policy, never a person's let go
         return "let_go" if st in ("dismissed", "lost") and "hidden by the rule" not in basis else "policy"
     if ws == "expired":
@@ -2120,9 +2129,14 @@ def _closure(r: dict, f: dict | None, money: int) -> str | None:
 # the state rules of a person's report that an item was listed by mistake (remitwatch.mistakes.RULES, written out here so
 # this module reads them without importing the API's side)
 REPORT_RULES = ("person_reported", "person_reported_waiting", "person_reported_follow_up", "person_reported_answered")
+# the state rules of a person's decision in EMA that the staff's figure counts (settled.STAFF_RULES and DECIDED_RULES: a
+# write-off a person posted, a charge removed, a decision not to appeal in the billing note), written out here as REPORT_RULES
+# are (tests/test_sweep_fix.py holds the two lists equal)
+STAFF_DECISION_RULES = ("staff_writeoff", "patient_share_written_off", "charge_removed", "decided_no_appeal")
 CLOSURE_LABELS = {"reported": "Listed by mistake (a person said it was already worked or paid)",
                   "paid": "Paid", "patient": "Moved to the patient", "patient_paid": "Paid by the patient after billing",
                   "done": "Marked done by a person", "secondary": "Settled by another payer", "policy": "Owner policy or hide rule",
+                  "staff": "A person's decision in EMA (a write-off, or no appeal)",
                   "let_go": "Let go by a person", "expired": "Expired",
                   "other": "Otherwise settled (paid before the flag, or the same service listed twice)",
                   "gone": "No longer listed"}

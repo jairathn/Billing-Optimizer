@@ -196,6 +196,33 @@ def test_p1_b_a_resend_the_payer_answered_before_its_denial_is_no_corrected_clai
     assert any("none after the answer of" in r["text"] for r in rows_of(x, "837")), x["evidence"]
 
 
+def test_p1_b_a_resend_the_payer_rejected_before_answering_an_earlier_claim_is_answered(store, ledger, tmp_path):
+    """The mend's own measurement (Dec 3, 2026): the denial of day 55 answers a claim Medicare's 835 says it received on day
+    30, before the resend of day 43 went; the resend was answered on day 48 (OA-18, a claim received on day 44). The resend
+    is a claim the payer answered before the denial came, never one still at the payer: with every window closed the item
+    is lost, the resend's answer as proof (P1 case b, as the sweep's spec has it)."""
+    send(store, day=b(1), payer=TESTCARE, payer_id="TC001", code="99212", svc=S1)
+    send(store, day=b(43), payer=TESTCARE, payer_id="TC001", code="99212", svc=S1)
+    remit(store, trace=F.check_no(1), paid_on=b(48), payer=TESTCARE, claims=[
+        {"pcn": F.claim_id(1), "received": b(44), "lines": [ln("99212", 120, 0, [("OA", "18", 120)], lcn="1", mods="25", svc=S1)]}])
+    tk = remit(store, trace=F.check_no(2), paid_on=b(55), payer=TESTCARE, claims=[
+        {"pcn": F.claim_id(1), "received": b(30), "lines": [ln("99212", 120, 0, [("CO", "97", 120)], lcn="1", mods="25", svc=S1)]}])
+    item(store, signal="EM_BUNDLED_MOD25", category="bundling", carc="97", procedure_code="99212", billed_code="99212", modifiers="25",
+         service_date=S1, charge_cents=12000, expected_cents=6500, shortfall_cents=6500, payer_name=TESTCARE, payer_group=TCARE,
+         payer_kind="other", payment_date=b(55), appeal_deadline=b(180), deadline_basis="Default 180 days", line_key=line_key(store, tk),
+         claim_key=f"{tk}-0", transaction_key=tk)
+    send(store, day=b(398), payer=TESTCARE, payer_id="TC001", n=9, svc=S1)
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99212", amount=120, action=CORRECTED, status="Denied", svc=B1,
+                                          payer=P["commercial"], primary=P["commercial"]),
+                                   pay(F.link_no(1), F.check_no(2), 0, cpt="99212", svc=B1, posted=dd(57, B1), payer=P["commercial"],
+                                       primary=P["commercial"]),
+                                   later(posted=dd(395, B1))])
+    x = st(store, b(399))
+    assert (x["work_state"], x["rule"]) == ("expired", "work_unanswered_expired"), (x["rule"], x["state_basis"])
+    assert x["state_basis"].startswith("The payer answered the corrected claim"), x["state_basis"]
+    assert any(r.get("kind") == "answer" and r.get("date") == b(48) for r in x["evidence"]), x["evidence"]
+
+
 def test_p1_c_a_corrected_claim_sent_with_no_answer_stays_a_follow_up(store, ledger, tmp_path):
     """Control: a corrected claim the 837s show went to Medicare on day 300 (after its answer) and was never answered is
     a claim at the payer: a follow-up past every window, never lost."""
@@ -589,18 +616,24 @@ def test_p4_b_a_cob_loop_naming_the_first_payer_counts_whatever_the_date_and_a_z
     assert st(store, "2026-04-07")["rule"] == "open"
 
 
+def p4_reprocessed(s) -> None:
+    """Blue Cross answered 99213 on Mar 28 ($45 copay); the second payer was billed on Mar 29 with that answer; Blue Cross
+    reversed it and answered again on Aug 5 (the item's own answer), now $75 on the patient."""
+    first = remit(s, trace=F.check_no(1), paid_on="2026-03-28", payer=BLUE, claims=[
+        {"pcn": F.claim_id(1), "received": S, "lines": [ln("99213", 150, 60, [("PR", "3", 45), ("CO", "45", 45)], lcn="1", allowed=105)]}])
+    assert first
+    send(s, day="2026-03-29", payer=SECOND, payer_id="SPC1", sub=24, other_payer=BLUE, other_paid=6000)
+    reversal = {"pcn": F.claim_id(1), "status": "22", "received": S,
+                "lines": [ln("99213", -150, -60, [("PR", "3", -45), ("CO", "45", -45)], lcn="1")]}
+    p4_item(s, paid_on="2026-08-05", share=75.0, extra_claims=[reversal])
+
+
 def test_p4_c_a_newer_first_payer_answer_that_changed_the_share_needs_sending_to_the_second_payer(store):
     """The second payer was billed on Mar 29, the day after Blue Cross's first answer (Mar 28: $45 copay). Blue Cross then
     reversed that answer and answered again on Aug 5 (the item's own answer), now $75 on the patient: the claim the second
     payer holds carries the old answer. Work now: send Second Payer Co the new answer (second_needs_new_answer). The same
     reprocessing with the share unchanged leaves the bill standing: its follow-up with the second payer, due since May."""
-    first = remit(store, trace=F.check_no(1), paid_on="2026-03-28", payer=BLUE, claims=[
-        {"pcn": F.claim_id(1), "received": S, "lines": [ln("99213", 150, 60, [("PR", "3", 45), ("CO", "45", 45)], lcn="1", allowed=105)]}])
-    assert first
-    send(store, day="2026-03-29", payer=SECOND, payer_id="SPC1", sub=24, other_payer=BLUE, other_paid=6000)
-    reversal = {"pcn": F.claim_id(1), "status": "22", "received": S,
-                "lines": [ln("99213", -150, -60, [("PR", "3", -45), ("CO", "45", -45)], lcn="1")]}
-    p4_item(store, paid_on="2026-08-05", share=75.0, extra_claims=[reversal])
+    p4_reprocessed(store)
     x = st(store, "2026-08-10")
     assert (x["work_state"], x["rule"]) == ("work_now", "second_needs_new_answer"), (x["rule"], x["state_basis"])
     assert "Aug 5, 2026" in x["state_basis"] and "$75.00" in x["state_basis"] and "$45.00" in x["state_basis"], x["state_basis"]
@@ -739,3 +772,245 @@ def test_p5_e_a_leap_day_service(store):
     p5_world(store, base=dt.date(2024, 2, 29))
     x = st(store, d(120, dt.date(2024, 2, 29)))
     assert (x["work_state"], x["rule"]) == ("done", "recoded"), (x["rule"], x["state_basis"])
+
+
+# ======================================================================= the mend after the independent check (Dec 3, 2026)
+# What the checker found the sweep's rules still did wrong: a note with work still to do accepted as a decision (and an AI
+# reading alone deciding it), a corrected claim sent days before the answer's payment date called lost, a bill with no 837
+# of its own called lost on the feed's span, a decision counted twice and filed as the owner's policy, and the second
+# payer's work states that never expired.
+DECISION_ONLY = "decision_only"     # the keyword reader's mark: the note records the decision and nothing else
+
+
+@pytest.mark.parametrize("note", [
+    "no appeal rights, resubmit corrected claim",       # the payer's words, and a corrected claim to send
+    "not appealable, resubmitted corrected claim",      # a fact about the denial, and the corrected claim sent
+    "not yet appealed, will appeal",                    # the appeal still to do
+    "did not appeal yet",                               # nothing decided
+    "no appeal rights",                                 # Medicare's own words (MA130) copied into the note
+    "decided not to appeal for now",                    # a decision for now only
+])
+def test_p2_g_words_of_a_decision_beside_work_a_fact_or_a_not_yet_stay_on_work_now(store, ledger, tmp_path, note):
+    """The checker's finding: the keyword reader dropped the appeal and the resubmission a note records beside words such
+    as 'no appeal', so a note with work still to do was accepted as a person's decision and left Work now for good (a
+    corrected claim that never went was never followed up). Only a note that records the decision and nothing else is
+    accepted: words that state a fact about the payer, work not done yet or work beside them keep the item on Work now
+    for a person to read, as before the sweep."""
+    p2_world(store, ledger, tmp_path, note=note)
+    x = st(store, "2026-05-01")
+    assert x["work_state"] == "work_now" and listed(x, "2026-05-01"), (note, x["rule"], x["state_basis"])
+    assert x["rule"] == "decided_no_appeal" and x["appeal_block"] == "decided", (note, x["rule"], x["appeal_block"])
+
+
+def test_p2_g_the_keyword_reader_keeps_the_work_beside_a_decision_and_marks_only_a_decision_alone():
+    """What the keyword reader stores (ema_ar.note_kind): the work a note records beside the words of a decision (a
+    resubmission, an appeal to make), and its mark of a decision alone only for a person's choice with nothing else in the
+    note: never a fact about the payer, a 'not yet', a decision 'for now', or a note that records anything more."""
+    def kinds(note: str) -> list:
+        return states.classify_note(note, "2026-04-28")["kinds"]
+    assert "resubmitted" in kinds("no appeal rights, resubmit corrected claim")
+    assert "resubmitted" in kinds("not appealable, resubmitted corrected claim")
+    assert "appeal" in kinds("not yet appealed, will appeal")
+    for note in ("no appeal rights, resubmit corrected claim", "not appealable, resubmitted corrected claim", "not yet appealed, will appeal",
+                 "did not appeal yet", "no appeal rights", "not appealable", "decided not to appeal for now", "no appeal filed",
+                 "not appealed yet, sent records", "will not appeal until the records come", "no appeal, written off"):
+        got = kinds(note)
+        assert "no_appeal" in got and DECISION_ONLY not in got, (note, got)
+    for note in ("per payer rules no appeal, adjust", "reviewed, decided not to appeal: correct per contract", "do not appeal per provider",
+                 "05/20 reviewed with the provider, will not appeal", "won't appeal - per provider", "not worth appealing"):
+        assert kinds(note) == ["no_appeal", DECISION_ONLY], (note, kinds(note))
+    assert DECISION_ONLY not in kinds("appeal sent 4/20") and kinds("") == []
+
+
+def test_p2_h_the_ai_reader_keeps_the_work_it_reads_beside_a_decision():
+    """The note reader's facts kept only the decision when the AI read a corrected claim beside it ('as the keyword reader'),
+    so the work never reached the rules. The AI's fixed facts have no words to confuse: every kind it read is kept."""
+    from remitwatch import note_reader as NR
+    from tests.test_note_reader import reading
+    got = NR.facts(reading(["decided_not_to_appeal", "corrected_claim"]), {}, [], "test-model")
+    assert {"no_appeal", "resubmitted"} <= set(got["kinds"]), got["kinds"]
+    got = NR.facts(reading(["appeal", "decided_not_to_appeal"]), {}, [], "test-model")
+    assert {"no_appeal", "appeal"} <= set(got["kinds"]), got["kinds"]
+
+
+def test_p2_h_a_kept_reading_is_read_again_from_its_facts_and_a_malformed_one_keeps_its_kind():
+    """fill_stage works each kept reading's kinds out again from its facts (its 'done' list); a reading whose list cannot
+    be read keeps the kind it was stored with, and the reason is logged (never its words)."""
+    from remitwatch import note_reader as NR
+    assert NR._done_list('["decided_not_to_appeal", "corrected_claim"]') == ["decided_not_to_appeal", "corrected_claim"]
+    for raw in ("not json", '{"done": 1}', None, "", "[1, 2"):
+        assert NR._done_list(raw) is None, raw
+
+
+def test_p2_h_a_decision_only_the_ai_read_is_never_accepted(store, ledger, tmp_path, monkeypatch):
+    """The checker's finding: on a host where the AI reads the notes, its reading 'decided not to appeal' alone put the
+    item in the accepted state with no person involved. The rules decide (CLAUDE.md: never AI): a decision only the AI
+    read stays on Work now for a person to read, its sentence shown, as before the sweep."""
+    from remitwatch import note_reader as NR
+    from tests.test_note_reader import FakeClaude, reading
+    monkeypatch.setattr(NR, "_CLIENT", FakeClaude(lambda n: reading(["decided_not_to_appeal"], said="The office chose not to pursue it.")))
+    note = "Talked it over with the office manager, leaving this one"
+    assert "no_appeal" not in states.classify_note(note, "2026-04-28")["kinds"]
+    p2_world(store, ledger, tmp_path, note=note)
+    assert tuple(store.conn.execute("SELECT note_by, note_kind FROM ema_ar WHERE has_note = 1").fetchone()) == ("ai", "no_appeal")
+    x = st(store, "2026-05-01")
+    assert (x["work_state"], x["rule"]) == ("work_now", "decided_no_appeal"), (x["rule"], x["state_basis"])
+
+
+@pytest.mark.parametrize("done,accepted", [(["decided_not_to_appeal"], True), (["decided_not_to_appeal", "corrected_claim"], False),
+                                           (["decided_not_to_appeal", "call"], False)])
+def test_p2_h_the_ai_can_only_take_away_a_decision_the_keywords_read(store, ledger, tmp_path, monkeypatch, done, accepted):
+    """The keywords read 'per payer rules no appeal, adjust' as that decision and nothing else (a rule). Where the AI reads
+    the same note, its reading can only take that away, never add it: the decision alone, the item is accepted on the
+    rule's reading; a corrected claim or a call beside it, a person reads the note first (Work now)."""
+    from remitwatch import note_reader as NR
+    from tests.test_note_reader import FakeClaude, reading
+    monkeypatch.setattr(NR, "_CLIENT", FakeClaude(lambda n: reading(done, said="The note records a decision.")))
+    p2_world(store, ledger, tmp_path, note="per payer rules no appeal, adjust")
+    assert store.conn.execute("SELECT note_by FROM ema_ar WHERE has_note = 1").fetchone()[0] == "ai"
+    x = st(store, "2026-05-01")
+    want = ("accepted", "decided_no_appeal") if accepted else ("work_now", "decided_no_appeal")
+    assert (x["work_state"], x["rule"]) == want, (done, x["rule"], x["state_basis"])
+
+
+def test_p2_h_a_decision_read_before_the_reader_kept_the_work_is_read_by_a_person_first(store, ledger, tmp_path):
+    """An A/R read before this release stored 'no_appeal' alone for 'no appeal rights, resubmit corrected claim' (the
+    resubmission dropped): what else such a note recorded is unknown, so a person reads it first (Work now), until the next
+    A/R reads the note again."""
+    p2_world(store, ledger, tmp_path, note="per payer rules no appeal, adjust")
+    store.conn.execute("UPDATE ema_ar SET note_kind = 'no_appeal'")
+    store.conn.commit()
+    x = st(store, "2026-05-01")
+    assert (x["work_state"], x["rule"]) == ("work_now", "decided_no_appeal"), (x["rule"], x["state_basis"])
+
+
+def test_p2_i_a_decision_not_to_appeal_is_counted_once_as_a_persons_decision(store, ledger, tmp_path):
+    """The checker's finding: an accepted decision not to appeal on a line EMA wrote off at posting was counted twice each
+    week (given up without a decision, and with the staff's decisions), and the Results tab filed it as the owner's policy.
+    It is a person's decision: counted with the staff's alone, closed as a person's decision in EMA, never the owner's
+    policy."""
+    p2_world(store, ledger, tmp_path, note="per payer rules no appeal, adjust")
+    restate(store, "2026-05-01")
+    store.conn.execute("UPDATE findings SET written_off_cents = 12000, written_off_when = 'at_posting' WHERE finding_id = 'F1'")
+    store.conn.commit()
+    from remitwatch import results, selfcheck
+    week = selfcheck.given_up(store.conn, today="2026-05-01")
+    assert (week["items"], week["cents"]) == (0, 0), week
+    assert week["by_staff"]["items"] == 1, week["by_staff"]
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id = 'F1'").fetchone())
+    assert f["work_state"] == "accepted" and results._closure({}, f, 0) == "staff", (f["work_state"], f["state_rule"])
+    assert "policy" not in results.CLOSURE_LABELS["staff"].lower()
+    from remitwatch import settled
+    assert set(results.STAFF_DECISION_RULES) == set(settled.STAFF_RULES + settled.DECIDED_RULES)
+    _payload, out = results.compute(store.conn, today="2026-05-01")
+    assert ["F1", 0] not in out["lists"]["work:policy"], out["lists"]["work:policy"]
+    # control: the owner's skin substitute policy and a hide rule stay the owner's policy
+    assert results._closure({}, dict(f, state_rule="skin_policy"), 0) == "policy"
+    assert results._closure({}, dict(f, state_rule="hidden_rule", status="dismissed", state_basis="Hidden by the rule for X"), 0) == "policy"
+
+
+@pytest.mark.parametrize("sent", [25, 26, 27, 29])
+def test_p1_f_a_corrected_claim_sent_before_the_answers_payment_date_is_still_at_the_payer(store, ledger, tmp_path, sent):
+    """The checker's finding: an ERA reaches the practice a day or three before the payment date it carries
+    (settled.SEND_LEAD_DAYS), so a corrected claim can go out on the denial's payment date (day 29) or before it. P1
+    counted only sends after that date: such a claim, unanswered and still at the payer, was called lost with a proof row
+    saying none was sent. A claim sent after the payer received the claim it answered (day 24) is not the one it answered:
+    with no answer of its own (the denial of day 29 answers the claim of day 22), it may be at the payer: a follow-up."""
+    p1_world(store, ledger, tmp_path)
+    send(store, day=b(sent), payer=MEDICARE, payer_id="MCR15", freq="7", code="88331", svc=S1)
+    x = st(store, b(520))
+    assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due"), (sent, x["rule"], x["state_basis"])
+
+
+@pytest.mark.parametrize("sent,lost", [(26, False), (29, False), (25, True)])
+def test_p1_f_with_no_received_date_a_send_from_three_days_before_the_payment_date_may_be_the_corrected_claim(store, ledger, tmp_path,
+                                                                                                          sent, lost):
+    """The same when the 835 gives no date the payer received the claim: a corrected claim sent from 3 days before the
+    payment date on may be one sent after the ERA came, and the denial of day 29 is its answer to the claim before it, never
+    to this one: a follow-up. A send 4 days before (day 25) went before the ERA could come: no corrected claim of this
+    denial, and with every window closed the item is lost, as before."""
+    p1_world(store, ledger, tmp_path)
+    store.conn.execute("UPDATE claims SET received_date = NULL")
+    store.conn.commit()
+    send(store, day=b(sent), payer=MEDICARE, payer_id="MCR15", freq="7", code="88331", svc=S1)
+    x = st(store, b(520))
+    want = ("expired", "work_unanswered_expired") if lost else ("work_now", "follow_up_due")
+    assert (x["work_state"], x["rule"]) == want, (sent, x["rule"], x["state_basis"])
+
+
+def test_p1_f_an_answer_to_the_claim_before_the_corrected_one_is_no_answer_to_it(store, ledger, tmp_path):
+    """The corrected claim (837, frequency 7, day 200) billed the service as 88332. Medicare's answer of day 230 is of the
+    first claim (88331, a claim it received on day 24): it answered that claim again, never the corrected one, which has no
+    answer and may still be at the payer: a follow-up, never 'the payer answered the corrected claim'. test_p1_b holds the
+    other side: the corrected claim's own answer (a claim received on day 202) makes it lost."""
+    p1_world(store, ledger, tmp_path)
+    send(store, day=b(200), payer=MEDICARE, payer_id="MCR15", freq="7", code="88332", svc=S1)
+    remit(store, trace=F.check_no(3), paid_on=b(230), payer=MEDICARE, claims=[
+        {"pcn": F.claim_id(1), "cfi": "MB", "received": b(24),
+         "lines": [ln("88331", 90.44, 0, [("CO", "16", 90.44)], rmk=("MA130",), lcn="1", mods="59", svc=S1)]}])
+    x = st(store, b(520))
+    assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due"), (x["rule"], x["state_basis"])
+
+
+def test_p1_g_a_bill_whose_own_claim_is_not_in_the_837s_proves_nothing(store, ledger, tmp_path):
+    """The checker's finding: the 837s on file span the window (other bills' claims), but this bill's own claim to Medicare
+    is not among them (sent on paper or through a portal): its corrected claim would not be either, so nothing shows that
+    none went. A follow-up, as before the sweep, never lost."""
+    p1_world(store, ledger, tmp_path)
+    store.conn.execute("DELETE FROM lines_837 WHERE patient_control_number = ?", (F.claim_id(1),))
+    store.conn.execute("DELETE FROM claims_837 WHERE patient_control_number = ?", (F.claim_id(1),))
+    store.conn.commit()
+    send(store, day=b(5), payer=MEDICARE, payer_id="MCR15", n=8, svc=S1)        # another bill's claim: the feed still spans
+    x = st(store, b(520))
+    assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due"), (x["rule"], x["state_basis"])
+
+
+def _lost_past_every_window(s, today: str) -> dict:
+    """Lost to the deadline on the later of the item's last window and the second payer's own limit, with the window as a
+    proof row, and nothing left to do in the words a person reads."""
+    x = st(s, today)
+    assert (x["work_state"], x["rule"]) == ("expired", "work_unanswered_expired"), (today, x["rule"], x["state_basis"])
+    lw = x["last_window"]["date"]
+    assert x["closed_on"] and lw <= x["closed_on"] < today and not listed(x, today), (x["closed_on"], lw)
+    assert "last window closed on" in x["state_basis"] and "lost to the deadline" in x["state_basis"], x["state_basis"]
+    assert any(r.get("kind") == "window" and r.get("date") == x["closed_on"] for r in x["evidence"]), x["evidence"]
+    from remitwatch import story
+    from tests.test_story import plain
+    out = story.explain(s.conn, "F1", ledger=None, today=today)
+    plain(out)
+    assert out["next_step"]["route"] == "nothing" and "lost to the deadline" in out["next_step"]["action"], out["next_step"]
+    return x
+
+
+def test_p4_e_the_new_answer_to_send_the_second_payer_is_lost_once_every_window_closed(store):
+    """The checker's finding: second_needs_new_answer never expired (work now in 2028 and 2030, its last window Aug 5,
+    2027), while the same item with the share unchanged expires as any follow-up does. Once the item's own windows and the
+    second payer's own limit for the claim have closed, it is lost to the deadline, on the later of them; never a day early."""
+    p4_reprocessed(store)
+    assert st(store, "2026-08-10")["rule"] == "second_needs_new_answer"
+    for today in ("2028-06-01", "2030-01-01"):
+        x = _lost_past_every_window(store, today)
+    shut = x["closed_on"]
+    on = st(store, shut)
+    assert (on["work_state"], on["rule"]) == ("work_now", "second_needs_new_answer"), (shut, on["rule"], on["state_basis"])
+
+
+@pytest.mark.parametrize("case", ["pending", "rejected", "gone"])
+def test_p3_g_the_second_payers_claim_in_ema_is_lost_once_every_window_closed(store, ledger, tmp_path, case):
+    """The checker's finding: the follow-up of the second payer's claim pending in EMA, the claim EMA shows rejected and the
+    claim that left the A/R stayed on Work now years after every window closed (the item's last window Mar 2, 2027). As any
+    follow-up: lost to the deadline once the item's windows and UMR's own limit have closed, on the later; never a day
+    early."""
+    p3_item(store)
+    p3_ema(store, ledger, tmp_path, ar=[sec_row()])
+    if case == "rejected":
+        load(store, ledger, tmp_path, [later(posted=dd(60))], ar_rows=[sec_row(status="Rejected", aging=dd(60))])
+    elif case == "gone":
+        load(store, ledger, tmp_path, [later(posted=dd(60))], ar_rows=[other_row(dd(60))])
+    rule = {"pending": "follow_up_due", "rejected": "second_rejected_in_ema", "gone": "follow_up_due"}[case]
+    assert st(store, "2027-01-15")["rule"] == rule
+    for today in ("2028-06-01", "2031-01-01"):
+        x = _lost_past_every_window(store, today)
+    shut = x["closed_on"]
+    on = st(store, shut)
+    assert (on["work_state"], on["rule"]) == ("work_now", rule), (shut, on["rule"], on["state_basis"])

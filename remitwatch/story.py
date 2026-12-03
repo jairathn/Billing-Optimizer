@@ -542,7 +542,7 @@ def _rows_ar(fx: dict) -> list[dict]:
         if a.get("denial_category"):
             bits.append(f"denial category '{a['denial_category']}'")
         if a.get("has_note"):
-            kinds = [k for k in str(a.get("note_kind") or "").split(",") if k]
+            kinds = [k for k in str(a.get("note_kind") or "").split(",") if k and k not in S.NOTE_MARKS]
             first = a.get("hist_first_seen")
             bits.append("a billing note exists" + (f" (about {', '.join(S.WORK_WORDS.get(k, k.replace('_', ' ')) for k in kinds)})" if kinds else "")
                         + (f", first on the A/R of {day(first)}" if first else ""))
@@ -1247,7 +1247,7 @@ def _lower(text: str) -> str:
     t = str(text or "")
     return t[:1].lower() + t[1:] if t[:1].isupper() and (len(t) < 2 or t[1:2].islower()) and t.split(" ", 1)[0] in (
         "Every", "The", "Past", "Paid", "Already", "Settled", "Forwarded", "Moved", "Marked", "No", "Nothing", "A", "An", "Not",
-        "Started", "Billed", "This", "It", "Its") else t
+        "Started", "Billed", "This", "It", "Its", "Too") else t
 
 
 def _short(basis: Any, n: int = 160) -> str:

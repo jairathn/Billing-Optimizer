@@ -1067,7 +1067,8 @@ def test_an_appeal_a_person_sent_from_ema_stays_waiting_on_the_payer(store, ledg
     assert (st["work_state"], st["rule"]) == ("waiting", "work_waiting"), st["state_basis"]
 
 
-@pytest.mark.parametrize("note_kind,rule", [("no_appeal", "decided_no_appeal"), (None, "note_unread")])
+@pytest.mark.parametrize("note_kind,rule", [("no_appeal,decision_only", "decided_no_appeal"), ("no_appeal", "decided_no_appeal"),
+                                            (None, "note_unread")])
 def test_a_decision_or_a_note_a_person_recorded_on_the_ar_stays_theirs(store, ledger, tmp_path, note_kind, rule):
     """Review s-4 (b). A billing note on EMA's A/R that records the decision not to appeal is a person's decision, and a
     note RemitWatch cannot read is read by a person first: the policy never rewrites either as the owner's."""
@@ -1084,8 +1085,9 @@ def test_a_decision_or_a_note_a_person_recorded_on_the_ar_stays_theirs(store, le
     assert state(store)["rule"] == rule                           # control: the person's decision, or their note to read
     set_policy(store.conn, True, at="2026-11-28T17:00:00+00:00")
     st = state(store)
-    # the decision not to appeal is the person's, accepted off Work now (P2 of the sweep, Dec 2, 2026); the note to read stays
-    assert (st["work_state"], st["rule"]) == ("accepted" if note_kind == "no_appeal" else "work_now", rule), st["state_basis"]
+    # the decision not to appeal the keywords read alone is the person's, accepted off Work now (P2 of the sweep, Dec 2, 2026);
+    # a reading without that mark (one kept before the mend of Dec 3) and the note to read stay on Work now for a person
+    assert (st["work_state"], st["rule"]) == ("accepted" if note_kind == "no_appeal,decision_only" else "work_now", rule), st["state_basis"]
 
 
 def test_an_item_already_lost_to_its_deadline_is_never_turned_into_the_policys(store, monkeypatch):

@@ -3611,6 +3611,12 @@ def given_up(conn: sqlite3.Connection, *, today: Any = None, save: bool = True) 
     skin = (f" AND COALESCE(owner_policy, '') <> '{SKIN_POLICY}'" if "owner_policy" in cols else "") + (
         f" AND NOT (COALESCE(work_state, '') = 'accepted' AND COALESCE(state_rule, '') = '{SKIN_RULE}')"
         if {"work_state", "state_rule"} <= cols else "")
+    if {"work_state", "state_rule"} <= cols:
+        # an item counted with the staff's decisions (settled.staff_figure: a write-off a person posted in EMA, a decision
+        # not to appeal recorded in its billing note) is a person's decision: never also given up without one, each dollar
+        # once (the mend of 3 Dec 2026: an accepted decision on a line EMA wrote off at posting was counted in both)
+        from .settled import staff_sql
+        skin += f" AND NOT ({staff_sql()} AND status NOT IN ('dismissed', 'lost', 'resolved'))"
     by: dict[tuple, Counter] = defaultdict(Counter)
     tot = Counter()
     for row in conn.execute(f"""SELECT finding_id, payer_group, procedure_code, modifiers, carc, service_date, written_off_cents,
