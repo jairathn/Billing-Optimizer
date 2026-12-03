@@ -491,8 +491,11 @@ def prepare_account(conn: sqlite3.Connection, acct: Any, *, deadline: float | No
     """Before the A/R reader reads a file: which client reads its notes (none without a key), how many new notes this run
     may still send, the notes already read (by hash), so the reader keeps the text of new notes only, and the run's
     deadline for reading its files (None: the reading's own time, SECONDS, is the only limit)."""
-    acct.note_client, acct.note_room, acct.notes_read, acct.note_why = None, 0, set(), None
+    acct.note_client, acct.note_room, acct.note_why = None, 0, None
     acct.note_deadline = deadline
+    # the notes read on earlier runs, whatever this run can do: a run that cannot read (no key, the reading off, a client
+    # that cannot be made) counts as not read only the notes with no reading on file, never every note on the A/R
+    acct.notes_read = {r[0] for r in conn.execute("SELECT note_hash FROM ema_note_readings")}
     if per_run() == 0:
         # the site's owner turned the reading off here (REMITWATCH_AR_NOTES_PER_RUN=0): no client is made, nothing is sent,
         # and the Data tab says it is off, never that the notes wait for a next report that would not read them either
@@ -510,7 +513,6 @@ def prepare_account(conn: sqlite3.Connection, acct: Any, *, deadline: float | No
         return
     acct.note_client = client
     acct.note_room = room()
-    acct.notes_read = {r[0] for r in conn.execute("SELECT note_hash FROM ema_note_readings")}
 
 
 def save_line(conn: sqlite3.Connection, line: dict) -> None:

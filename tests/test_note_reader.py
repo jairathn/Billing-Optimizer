@@ -367,6 +367,70 @@ def test_a_limit_of_zero_turns_the_reading_off_and_the_data_tab_says_so(store, l
         == [({"unread": 2}, {"why": "off"})], run.events
 
 
+@pytest.mark.parametrize("why", ["api_error", "no_key", "off"])
+def test_notes_read_on_an_earlier_run_are_never_counted_as_not_read(store, ledger, tmp_path, claude, run, monkeypatch, why):
+    """Two notes were read on an earlier run. The next A/R carries them again with one new note, and this run cannot
+    read: the client cannot be made, the site has no key, or the reading is off. Only the new note has no reading: the
+    Data tab counts one failure (the client) and the run's log one note not read, never the three notes on the A/R."""
+    fake = claude(lambda n: reading(["call"], said="Called the payer."))
+    first = ["Called them, the first claim", "Called them, the second claim"]
+    load(store, ledger, tmp_path, [], ar_rows=ar_rows(first))
+    assert len(fake.calls) == 2
+    if why == "api_error":
+        def cannot_be_made(client=None):
+            raise RuntimeError("the SDK cannot be made here")
+        monkeypatch.setattr(NR, "client_for_host", cannot_be_made)
+    elif why == "no_key":
+        monkeypatch.setattr(NR, "_CLIENT", None)    # no stand-in client and no ANTHROPIC_API_KEY (the autouse fixture)
+    else:
+        monkeypatch.setenv("REMITWATCH_AR_NOTES_PER_RUN", "0")
+    load(store, ledger, tmp_path, [], ar_rows=ar_rows(first + ["Called them, the third claim"], aging=D(2026, 5, 5)))
+    assert len(fake.calls) == 2
+    line = NR.notes_line(store.conn)
+    assert (line["notes"], line["ai"], line["keywords"]) == (3, 2, 1), line
+    assert line["failed"] == ({"api_error": 1} if why == "api_error" else {}), line
+    if why != "api_error":
+        got = [e["counts"] for e in run.events if e.get("step") == NR.STEP and e.get("event") == "notes_not_read"]
+        assert got[-1:] == [{"unread": 1}], got
+
+
+def test_the_ai_sentence_of_a_note_reaches_the_drawer_only_never_the_state_the_decision_log_or_the_bundle(store, ledger, tmp_path,
+                                                                                                      claude, run):
+    """The AI reads an A/R note into a sentence in the note's own words (here an invented word, as a name or a payer's own
+    remark would be: lower case, so that no scrubber masks it and only the paths themselves are tested). A person reads it
+    in the drawer, which story.py builds when the page asks. Nothing the rules keep
+    carries it: not the item's state, basis or trace (the decision log scrubs a basis but keeps its words), not the
+    decision log, not the trace's record of items listed but already handled (remitwatch.hindsight), not the bundle."""
+    from remitwatch import diagnose, hindsight
+    word = "vorquellane"        # lower case: the scrubber masks a capitalized word it does not know as a name, not this
+    fake = claude(lambda note: reading(["call"], date=first_date(note), said=f"Called the payer about the {word} letter on [D1]."))
+    bundled(store)
+    before = runlog.snapshot_items(store.conn)                         # Detector.run: the items as this run starts
+    ar_line(store, ledger, tmp_path, note=CALL_NOTE)
+    assert len(fake.calls) == 1
+    assert any(word in (r[5] or "") for r in ar_notes(store)), "the reading is on file"
+    assert word in json.dumps(story.item_story(store.conn, "F1"), default=str), "the drawer shows the reading"
+    st = state(store, "2026-04-30")
+    assert st["work_state"] == "waiting", st["state_basis"]                # a person's call holds the item (guard A)
+    assert word not in json.dumps(st, default=str), st["rule"]
+    # Detector's save: the state and the trace on the item, then the run's decision log, then the trace's record
+    store.conn.execute("UPDATE findings SET work_state=?, follow_up_on=?, state_basis=?, state_rule=?, trace=? WHERE finding_id='F1'",
+                       (st["work_state"], st.get("follow_up_on"), (st.get("state_basis") or "")[:300] or None, st.get("rule"),
+                        json.dumps(st["trace"], default=str) if st.get("trace") else None))
+    refs = {"F1": [{"source": "hindsight", "kind": st["touched"].get("kind"), "day": st["touched"].get("date")}]} \
+        if st.get("touched") else None
+    got = runlog.record_decisions(store.conn, "run-2", before, rules={"F1": st.get("rule")}, rule_version="x", state_refs=refs)
+    hindsight.record(store.conn, today="2026-04-30", run_id="run-2")
+    store.conn.commit()
+    decisions = store.conn.execute("SELECT * FROM item_decisions WHERE finding_id='F1'").fetchall()
+    assert decisions, got                                                # the state change is in the decision log
+    kept = {t: json.dumps([list(r) for r in store.conn.execute(f"SELECT * FROM {t}")], default=str)
+            for t in ("findings", "item_decisions", "hindsight_listed", "hindsight_misses")}
+    assert not [t for t, text in kept.items() if word in text], kept
+    files = diagnose.unpack(diagnose.build_bundle(conn=store.conn, days=2)["bytes"])
+    assert not diagnose.scan_bytes(files, [word])
+
+
 def test_an_api_outage_stops_the_reading_after_one_failed_round_and_the_rest_wait(store, ledger, tmp_path, claude):
     """The API fails every note of the first round (eight at once): the reader stops there instead of waiting on each of
     twenty notes in turn, and the twelve not sent wait for the next A/R report, as the Data tab says."""
