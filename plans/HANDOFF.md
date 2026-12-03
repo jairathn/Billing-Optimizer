@@ -4,8 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-11-30 (decisions 1 and 2 released: Recovered counts only money after work in RemitWatch; the Medicare
-rule).
+Last updated: 2026-12-03 (release 3, the sweep fixes, and the handoff of 3 Dec: read its block first).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,6 +21,153 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **"Start here" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
+
+### Handoff of 3 Dec 2026, 03:00 UTC (session on `claude/epic-davinci-imb6tj`): read this first
+
+The session that wrote this ends here. Everything it knew that is safe in a public repository is below. The owner holds
+two private files for the next session: the unfinished branches (`remitwatch-unfinished-2026-12-03.bundle`) and a private
+package (the private word list for `tests/test_docs.py`, the reviewed items for the gold check, who is who). Ask the
+owner to upload both before you start.
+
+**The owner's goal (since 2 Dec; it is the sole focus).** "Why are there still claims listed that have been worked? The
+whole point of everything we're doing is to avoid that." The billers' Work now list holds only what still needs work:
+nothing already worked, paid or settled, and nothing that needs work left off. The practice manager tests the list; she
+should find no item that was already worked. Worked once is never done: a new denial after the work brings the item
+back. Rules only. A person's decision is never overwritten. Earlier words that still stand: "100% accuracy. No lost money,
+no unnecessary work." The 837 is part of the algorithm that decides what is paid and what still needs work, not an
+afterthought.
+
+**Where things stand.**
+- main: release 3 (below), pushed with this note after all four environments and the node checks passed on its code.
+  Before it, the hotfix of 2 Dec (762a7e1) was live on the server from 16:35 UTC on 2 Dec. The server deploys main by
+  itself within minutes: check that `/api/health` on the server's site shows the new commit (the owner has the address;
+  it is never written in this repository). The Vercel site builds main too, but analyses only when someone presses "Run
+  the analysis now" on the Data tab; nobody has run it on release 3. This sandbox cannot reach the Vercel site.
+- `claude/epic-davinci-imb6tj` points at main. `claude/ecstatic-fermi-orfcgo` (the other session's name) is behind:
+  fast-forward it to main when that session resumes.
+- Release 3 is the sweep fixes, parts 1 and 2 (merges aeac95c and a9ec2a5 on `wip/integ`). A sweep of every listed item
+  for work already on file found patterns the rules missed; these two parts fix eleven of them:
+  - Part 1 (`plans/progress/sweep-fix.md`, `tests/test_sweep_fix.py`): a second payer pending in EMA's A/R (secondary
+    coverage, payment pending) waits; a second payer's 837 sent before the first payer's payment date, or with the COB
+    loop, counts as billed; a corrected-claim action in EMA no longer keeps a lost item listed past every window; a
+    recorded decision not to appeal is accepted (counted once, as a staff decision); a claim-level denial whose code was
+    replaced on a paid corrected claim is settled. The mend after the independent check: pending work in a note keeps the
+    item; a corrected claim sent within the remittance's lead days is not lost; second-payer work states expire past
+    every window.
+  - Part 2 (`plans/progress/sweep-fix2.md`): staff clean-up sweeps, filed late by EMA's own entry date, whole tiny lines
+    a person wrote off, spending-account offsets, add-ons taken back. The mend: these rules never close an item kept for
+    the patient's payment or a note that says paid; a newer payer answer brings the item back; CO-15 and CO-197 with M62
+    (an invalid number) never expire.
+- Measured on world3 (the private copy with every 837 read again at READ_VERSION 4, as the live server holds them; two
+  server cycles on 2026-11-24; the owner's 77600 rule applied; the gold check against the 1,200 reviewed items). The
+  hotfix: Work now 2,770 items once the no-floor decision was in; 91 of the 723 items the reviewers judged wrong were still
+  listed. Part 1 on its own: 35 fewer items ($1,302). Part 2 on its own: 2,705 items (65 fewer, $10,107); wrong items still
+  listed 87; real items lost: none beyond release 2's 68 (the same 68, each by design). The merged tip (both parts) is not
+  measured yet: measure it first.
+
+**The owner's steps now (on the server's site).**
+1. 96904 is not pursued (the owner, 2 Dec: "don't work the 96904s"). Write-off policy page, box "Codes not pursued from
+   any payer": type 96904 and the reason, press "See what it lets go", type the count back, press "Stop pursuing code
+   96904", the owner's password. The same steps as 77600. Measurements must apply it too (`apply_api.py` does 77600 only).
+2. The CO-29 clean-up items stay listed (the owner, 2 Dec). No dollar floor (2 Dec). The second payer's limit not
+   confirmed in its manual counts from the date of service (2 Dec; one $15 item expired by it, accepted).
+3. Open questions for the owner: the trace's three (ten CO-96 rests on paid lines past their windows, $480: lost, or the
+   payer's price?; should a denial closed by EMA's closure or by "Paid on this line" list its denied rest?; the wording
+   when the first payer answers again on an item held on the next payer's bill); guard CI's posting-gap credits on Work now
+   (posting work for the billers, or the owner's?).
+
+**Unfinished work, in order.** All of it is on local branches of this session's container. The bundle has every one;
+upload it, then run `git fetch <bundle file> 'refs/heads/*:refs/heads/*'` (or the owner lets a session push them as
+branches). Each unit's progress note says what is done, what is half done and the next command.
+1. Sweep fix 3 (`wip/sweep-fix-3`: 12 commits on 762a7e1, then a WIP commit of its progress note;
+   `plans/progress/sweep-fix3.md`, `tests/test_sweep_fix3.py`). Seven more patterns: (A) a second payer's takeback that
+   EMA never posted, with recoupments of a forwarded balance judged company by company; (B) a second payer's denial is
+   worth the share the first payer left, never its own primary rate; (D) a supplement's answer to Medicare's crossover of
+   a claim Medicare denied as filed late is no work; (P2) a credit that only a charge posted off the claim's link makes is
+   no credit; (P3) a reversal filed under another payer group of the same company cancels the answer with its claim
+   number; (P4) a later procedure paid the policy share of its plan product's own full rate is no MPPR excess; (P5) a
+   denial the payer's own reversed answer put on the deductible is the patient's, and work on file holds the item.
+   Measured on its own: no real item lost beyond the release's 68. Next: merge it onto main (expect conflicts in
+   `remitwatch/states.py` with parts 1 and 2), the four environments, an independent check, measure, release.
+2. Guard JLM's follow-ups (`wip/jlm-follow`, 3 commits): the settlement rules decide before the can't-check, filed-late
+   and nothing-at-stake rules (a settled item could show on a list); a whole-claim item is not closed when only one of
+   its codes was paid as global (`_global_answered`); K3 retires the item's own id, never a downcode still owed. Next: the
+   four environments, an independent check, merge.
+3. Sweep again. After 1 and 2, check every item still listed for work already on file: A/R notes, EMA actions and
+   postings, 835s and 837s to any payer, worked marks, patient payments. Known before these fixes: 87 reviewed-wrong
+   items still listed (their ids are in the private package), 43 listed items had no evidence pack, 59 failed the screen.
+   Judge each with a strong model or by hand, never by a cheap screen's flag (see the mistakes below). Fix each pattern at
+   its rule, failing test first on both store kinds, then measure.
+4. The note reader's leftovers (`remitwatch/note_reader.py`): when the client cannot be made, the Data tab counts every
+   note on the A/R as not read, also notes read on earlier runs (count only notes with no reading; test first). The
+   trace's A/R note sentence is patient data: make sure it never reaches the decision log or the bundle
+   (`hindsight.record`, `diagnose`).
+5. The 837 in the whole equation (the owner, 2 Dec): one reconciled record per charge (837 billed, 835 answered,
+   Production posted, A/R open) that every paid or still-to-work decision reads. The design is written:
+   `plans/charge-chain/design.md`, with `code_map.md` (how the four feeds come together per charge; the 837's REF*6R
+   join is never used; "paid" is worked out in eight places) and `data_map.md` (aggregates only). It was written against
+   release 2. Next: check it against release 3, then build it in units, each with failing tests first.
+6. The insurer map, units 2 to 9 (the partner's ask): `wip/insurer-map` (unit 1, the insurer product key),
+   `wip/insurer-map2` (unit 3b, plus a WIP commit), `wip/insurer-837` (unit 2b with the 837 at READ_VERSION 5, plus a WIP
+   commit).
+7. The catch-up review's fixes: `wip/rv-A`, `wip/rv-B`, `wip/rv-AB`, `wip/rv-CD` (started), `wip/rv-E`, `wip/rv-F` (WIP
+   commits of fixes and tests) and `handoff/rv-A` to `handoff/rv-G` (the reviewers' failing tests for their findings, on
+   1d958e5). Check each finding against main first: later releases fixed some of them.
+8. Older units with WIP: `wip/guard-E` (sizing: a reversed payment denied again is worth the payment taken back) and
+   `wip/guard-D`. Guard DE (released) covers most of both: compare before continuing. `handoff/fxc-*` and
+   `handoff/sk-sweep-base` hold checkers' base checks only.
+9. `tests/test_aws.py::test_setup_on_a_server_checks_what_a_server_needs` fails only when the suite is split into shards
+   (state an earlier test leaves behind). Find the leak.
+10. Deferred by the owner: the AAD trial product.
+
+**How the measuring works** (tools in `plans/tools/world3/`; they print aggregates only).
+- Rebuild a private world with `plans/tools/world/README.md` (about 30 minutes), then world3 with `build_world3.py`
+  (every 837 read again from its raw file by the app's own reader; 5,383 files, a few minutes).
+- `measure.sh TREE WORLD LEDGER OUT` (set `RW_PRIVATE` to the private folder holding `gold.json`): copies the world, runs
+  two server cycles on 2026-11-24, applies the owner's 77600 rule through the app (`apply_api.py`), runs the second
+  cycle, then `gold_check.py` against the reviewed items. It deletes its copy at the end. Keep a copy of the original
+  world for the gold check's first argument.
+
+**Mistakes made in this stretch. Do not repeat them.**
+1. Too many agents at once used up the owner's usage; the five-hour limit stopped work four times on 2 Dec. Run at most
+   two agents at a time, use a small model only for mechanical sorting, stop low-priority work first.
+2. An agent ran `pkill -f pytest` and killed every test run in the container. Never kill by pattern; kill only the
+   process ids you started.
+3. The disk filled several times (pytest temp folders of 7 to 9 GB, 1.2 GB store copies). Set
+   `PYTEST_ADDOPTS="-o tmp_path_retention_policy=failed"`, delete store copies after measuring, check free space.
+4. A measurement ran on a copy whose 837s were read by an old reader, so its numbers did not match the live server.
+   Read every 837 again at the live READ_VERSION before measuring (world3).
+5. The owner was told items were checked when only the 1,200-item sample had been. The full sweep found more. Say
+   exactly what was checked and what was not.
+6. A cheap screen's flags were treated as findings: it flagged 84% of items, and stronger reading found about a quarter
+   to a third truly wrong. A screen only orders the reading.
+7. Release 2 shipped before the independent checks finished; they found blocking problems and forced a hotfix. Wait for
+   the checks.
+8. A builder encoded a $5 "owner's default" the owner never gave, against an earlier decision. Never invent an owner
+   decision: use the owner's last word and ask.
+9. A private name nearly reached the repository twice (once in this file, once in a progress note's folder name).
+   `tests/test_docs.py` did not catch the second. Before every push, also scan the added lines:
+   `git diff origin/main..HEAD | grep '^+' | grep -i -w -c -F -f <private word list>` must print 0.
+10. `pytest -n 0` is not valid here (no pytest-xdist); the error was hidden by `tail`. Read the start of the output too.
+11. Times were promised ("minutes away") and missed. Give the true state, not a time.
+12. Stopping a workflow loses its agents' context; only committed files survive. Agents commit at each milestone.
+13. Merges: most conflicts are both sides adding lines; keep both. Raise `SERVING_BUILD` once. When a merge changes which
+    rule decides first, fix the test's expectation only after checking the new order is right.
+14. The owner was told resubmitted items would "leave Work now". They move to Waiting (still visible), not closed. Name
+    the state exactly.
+15. Long silences: the owner could not tell whether work was going on. Say in one line what you are doing before each
+    long step, and answer the owner's questions first.
+16. Writing a full transcript export with the old export script tripped an automatic filter and cut off several replies.
+    Write handoffs from git and notes instead.
+
+**Working here.**
+- Four environments: `RW_RUNS=<folder> plans/tools/shard.sh <tree> <python> <label> 2` for each of python3 (newest
+  Python), a virtual environment with the newest libraries, Python 3.12 with SQLite 3.45 and Python 3.11.1 with SQLite
+  3.40 (only tests that serialize a store image may fail there); then the two node checks.
+- Before any push: `REMITWATCH_PRIVATE_WORDS=<private word list> python3 -m pytest -q tests/test_docs.py`, and the diff
+  scan in mistake 9.
+- Each unit on its own `wip/<unit>` branch and worktree, its state in `plans/progress/<unit>.md`, failing tests first on
+  both store kinds, a break check, an independent check, a mend for every blocking finding, then merge.
 
 ### Hotfix of 2 Dec, after the second release: the independent checks' mends and the owner's two decisions (read this first)
 
