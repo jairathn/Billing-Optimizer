@@ -498,9 +498,17 @@ def _va_limit(dos: str) -> str:
     return C.window_end(dos, C.filing_rule(VA_GROUP, "va"))
 
 
-def ema_denied_late(s, ledger, tmp_path, *, dos: D, entered: D, denied: D, extra=(), patient=1):
+def same_day_visit(dos: D, link: int = 61) -> dict:
+    """Another patient's visit on the same day, charged the next: in a file with it, EMA's Production reads as an export by
+    service date (its postings start with its services), which holds every posting of the service up to its as_of."""
+    return charge(F.link_no(link), cpt="99212", patient=3, svc=dos, posted=dos + dt.timedelta(days=1))
+
+
+def ema_denied_late(s, ledger, tmp_path, *, dos: D, entered: D, denied: D, extra=(), patient=1, reach=True):
     """An EMA_DENIED item (no 835, no 837): VA Community Care's CO-29 posted in EMA on `denied` for 99213 of `dos`, whose
-    charge first went into EMA on `entered`."""
+    charge first went into EMA on `entered`. With `reach`, EMA's Production on file is an export by service date that holds
+    every posting of the service; without it, an export by posted date that starts with that charge entry (an entry made
+    before it, then voided, is not in it)."""
     lk = F.link_no(1)
     item(s, signal="EMA_DENIED", category="denial", carc="29", procedure_code="99213", billed_code="99213",
          service_date=dos.isoformat(), payment_date=None, line_key=None, claim_key=None, transaction_key=None,
@@ -510,7 +518,8 @@ def ema_denied_late(s, ledger, tmp_path, *, dos: D, entered: D, denied: D, extra
     who = {"patient": patient, "svc": dos, "payer": F.PAYERS["va"], "primary": F.PAYERS["va"]}
     rows = [charge(lk, posted=entered, primary=F.PAYERS["va"], patient=patient, svc=dos),
             pay(lk, "VA-CHK-1", 0, posted=denied, **who), adj(lk, "CO-29", 150, posted=denied, status="Denied", **who)]
-    load(s, ledger, tmp_path, rows + list(extra) + [later(posted=denied + dt.timedelta(days=10))])
+    load(s, ledger, tmp_path, rows + ([same_day_visit(dos)] if reach else []) + list(extra)
+         + [later(posted=denied + dt.timedelta(days=10))])
 
 
 def test_p5_an_ema_denial_whose_charge_went_into_ema_after_the_limit_is_lost(store, ledger, tmp_path):
@@ -518,13 +527,48 @@ def test_p5_an_ema_denial_whose_charge_went_into_ema_after_the_limit_is_lost(sto
     837 could prove nothing. EMA's own charge entry bounds the first send (the practice bills from EMA): entered on
     Aug 23, 2025, after VA's 180 days from Jan 10 (Jul 9). Expired, filed_late, with the charge entry, the limit and the
     CO-29 as its three proof rows."""
+    from remitwatch import ema_reports as er
     ema_denied_late(store, ledger, tmp_path, dos=D(2025, 1, 10), entered=D(2025, 8, 23), denied=D(2025, 9, 4))
+    assert [b["scope"] for b in er.coverage(store.conn)["production"]] == ["service"]     # it holds every posting of the service
     x = st(store, "2025-10-01")
     assert (x["work_state"], x["rule"]) == ("expired", "filed_late"), (x["work_state"], x["rule"], x["state_basis"])
     assert [r["source"] for r in x["evidence"]] == ["production", "codes", "production"], x["evidence"]
     assert "Charge first entered in EMA on Aug 23, 2025" in x["evidence"][0]["text"], x["evidence"]
     assert "Jul 9, 2025" in x["state_basis"] and "CO-29 is right" in x["state_basis"], x["state_basis"]
     assert x["closed_on"] == "2025-07-09"
+
+
+def test_p5_a_charge_entry_proves_nothing_where_emas_reports_do_not_hold_the_service_back_to_its_date(store, ledger, tmp_path):
+    """EMA's Production on file is an export by posted date that starts with the charge entry of Aug 23, 2025: an entry
+    made inside VA's limit and voided before that day would not be in it, so the entry EMA shows after the limit proves no
+    late filing. Listed. (The same entry in an export by service date, which holds every posting of the service, is lost:
+    the test above.)"""
+    from remitwatch import ema_reports as er
+    ema_denied_late(store, ledger, tmp_path, dos=D(2025, 1, 10), entered=D(2025, 8, 23), denied=D(2025, 9, 4), reach=False)
+    assert [b["scope"] for b in er.coverage(store.conn)["production"]] == ["posted"]
+    x = st(store, "2025-10-01")
+    assert x["rule"] != "filed_late" and listed(x, "2025-10-01"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+def test_p5_how_far_emas_reports_hold_every_posting_of_a_service():
+    """An export by service date holds the service's postings up to its as_of; exports by posted date carry that on while
+    they meet, in any order; a gap stops it; an export that starts after the service, or ends before it, holds none."""
+    from remitwatch.stakes import _held_through
+    svc = {"scope": "service", "svc_lo": "2025-01-02", "svc_hi": "2025-12-31", "as_of": "2025-06-30"}
+    p1 = {"scope": "posted", "posted_lo": "2025-07-01", "posted_hi": "2025-09-30"}
+    p2 = {"scope": "posted", "posted_lo": "2025-10-01", "posted_hi": "2025-12-31"}
+    gap = {"scope": "posted", "posted_lo": "2025-10-05", "posted_hi": "2025-12-31"}
+    assert _held_through([svc], "2025-01-10") == "2025-06-30"
+    assert _held_through([p2, svc, p1], "2025-01-10") == "2025-12-31"
+    assert _held_through([svc, p1, gap], "2025-01-10") == "2025-09-30"        # Oct 1 to 4 is on no report
+    assert _held_through([svc], "2024-12-30") is None                          # a service before the export's first day
+    assert _held_through([p1], "2025-01-10") is None                           # an export by posted date that starts later
+    assert _held_through([{"scope": "posted", "posted_lo": "2024-01-01", "posted_hi": "2024-12-31"}], "2025-01-10") is None
+    assert _held_through([{"scope": "posted", "posted_lo": "2025-01-01", "posted_hi": "2025-03-31"}], "2025-01-10") == "2025-03-31"
+    assert _held_through([], "2025-01-10") is None
+    leap = {"scope": "service", "svc_lo": "2024-02-29", "svc_hi": "2024-12-31", "as_of": "2025-01-15"}
+    assert _held_through([leap], "2024-02-29") == _held_through([leap], "2024-12-31") == "2025-01-15"
+    assert _held_through([leap], "2025-01-01") is None
 
 
 def test_p5_a_charge_entered_in_time_or_an_earlier_voided_claim_in_time_keeps_it_listed(store, ledger, tmp_path):
@@ -568,7 +612,7 @@ def test_p5_a_whole_claim_denial_with_no_code_dated_by_emas_charge_entry(store, 
          evidence={"codes": ["99213", "17110"], "unpaid": [["17110", dos.isoformat()], ["99213", dos.isoformat()]],
                    "ema_link": F.link_no(1)})
     load(store, ledger, tmp_path, [charge(F.link_no(1), posted=entered), charge(F.link_no(1), cpt="17110", amount=210, posted=entered),
-                                   later(posted=D(2026, 7, 20))])
+                                   same_day_visit(dos), later(posted=D(2026, 7, 20))])
     x = st(store, "2026-08-01")
     assert (x["work_state"], x["rule"]) == ("expired", "filed_late"), (x["work_state"], x["rule"], x["state_basis"])
     assert x["evidence"][0]["source"] == "production" and x["evidence"][-1]["source"] == "835", x["evidence"]

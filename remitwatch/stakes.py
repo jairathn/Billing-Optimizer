@@ -881,11 +881,29 @@ def _timely_codes(f: dict) -> list[str]:
     return got or sorted({str(ln[0]) for ln in ev.get("lines") or [] if isinstance(ln, (list, tuple)) and ln and ln[0]})
 
 
+def _held_through(boxes: list[dict], dos: str) -> str | None:
+    """The last day through which EMA's Production reports on file hold every posting of a service date: an export by
+    service date that covers it holds them up to its as_of; exports by posted date carry that on while they meet, day after
+    day. None when no report holds the service's first days. Past that day an earlier charge entry, voided since, could
+    hide: the entry EMA shows proves nothing before it (P5, as the 837 rule asks that the 837s reach back)."""
+    held = max((str(b.get("as_of") or "")[:10] for b in boxes if b.get("scope") != "posted" and b.get("as_of")
+                and str(b.get("svc_lo") or "~")[:10] <= dos <= str(b.get("svc_hi") or "")[:10]), default=None)
+    nxt = _add(held, 1) if held else dos            # the first day no report holds yet
+    for lo, hi in sorted((str(b.get("posted_lo") or "")[:10], str(b.get("posted_hi") or "")[:10]) for b in boxes
+                         if b.get("scope") == "posted" and b.get("posted_lo") and b.get("posted_hi")):
+        if not nxt or lo > nxt:
+            break                                   # a gap: what was posted in it is not on file
+        if hi >= nxt:
+            held, nxt = hi, _add(hi, 1)
+    return held
+
+
 def _charge_entry_facts(conn: sqlite3.Connection, cand: list[dict], out: dict) -> None:
     """Sweep fix 2, P5: for a timely-filing denial, the day each of its codes was first charged in EMA for the patient on
     the date of service, on any of the patient's EMA claims (EMA's keyed person; a voided or re-created claim counts, so
-    the earliest entry wins): out[fid]['ema_charge'] = {code: first day, or None where EMA holds no such line}. The
-    practice bills from EMA, so no claim of the service left before that day. Read in one pass over EMA's lines for all
+    the earliest entry wins): out[fid]['ema_charge'] = {code: first day, or None where EMA holds no such line}, and
+    out[fid]['ema_held_through'], the last day EMA's reports on file hold every posting of the service (_held_through).
+    The practice bills from EMA, so no claim of the service left before that day. Read in one pass over EMA's lines for all
     the items (the lines carry no index by person)."""
     if not cand or not _table(conn, "ema_lines") or not {"link", "svc", "cpt", "person", "first_charge_posted",
                                                           "first_posted"} <= _cols(conn, "ema_lines"):
@@ -908,6 +926,8 @@ def _charge_entry_facts(conn: sqlite3.Connection, cand: list[dict], out: dict) -
             want[f["finding_id"]] = (dos, codes, links)
     if not want:
         return
+    from . import ema_reports
+    boxes = ema_reports.coverage(conn).get("production") or []
     first = "MIN(SUBSTR(COALESCE(l.first_charge_posted, l.first_posted), 1, 10))"
     # the patient on each item's own EMA claims that day, then every line of that patient, day and code
     _temp(conn, "jl_cl", ["link INTEGER", "svc TEXT"], sorted({(lk, d) for d, _c, ls in want.values() for lk in ls}))
@@ -934,6 +954,7 @@ def _charge_entry_facts(conn: sqlite3.Connection, cand: list[dict], out: dict) -
             days = [x for x in days if x]
             got[c] = min(days) if days else None
         out[fid]["ema_charge"] = got
+        out[fid]["ema_held_through"] = _held_through(boxes, d)
 
 
 def _timely_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
@@ -1297,13 +1318,18 @@ def _filed_late_by_charge(fx, j, tp, put, res):
     """Sweep fix 2, P5 (the owner's default for O, where no 837 is on file for the service or the item is about a whole
     claim): the practice bills from EMA, so no claim of a service left before its charge went into EMA. Lost to timely
     filing when every code's first charge entry for the patient that day (any of the patient's EMA claims, a voided one
-    too: stakes._charge_entry_facts) came after the payer's first-filing limit, and nothing on file went out or reached a
-    payer inside it: no 837 of the same subscriber and date, no 835 received date of the bill, no EMA submission date."""
+    too: stakes._charge_entry_facts) came after the payer's first-filing limit, EMA's reports on file hold every posting of
+    the service through that limit (_held_through: else an entry made in time and voided since could hide), and nothing
+    on file went out or reached a payer inside it: no 837 of the same subscriber and date, no 835 received date of the bill,
+    no EMA submission date."""
     f = fx["item"]
     charged = j.get("ema_charge") or {}
     limit = tp.get("limit")
     if not charged or not limit or any(not d for d in charged.values()):
         return None             # a code EMA holds no charge of: nothing bounds its first send
+    if (j.get("ema_held_through") or "") < limit:
+        return None             # EMA's reports on file do not hold the service's postings through the limit: an entry made
+                                # in time and voided since would not show, so the late one proves nothing
     entered = min(charged.values())
     seen = [d for d in [entered, tp.get("received"), tp.get("submitted")] + list(j.get("sends_all") or []) if d]
     if min(seen) <= limit:
