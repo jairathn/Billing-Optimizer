@@ -139,7 +139,7 @@ def bulk_days(conn: sqlite3.Connection) -> tuple[set, dict]:
     q = f"""SELECT z.first_posted, z.grp, z.code, COUNT(*), COUNT(DISTINCT COALESCE(l.person, -l.link)), SUM({whole})
             FROM ema_line_reasons z
             JOIN ema_lines l ON l.link = z.link AND l.svc = z.svc AND l.cpt = z.cpt
-            WHERE z.first_posted IS NOT NULL AND COALESCE(z.grp, '') NOT IN ('', 'PR')
+            WHERE z.first_posted IS NOT NULL AND COALESCE(z.grp, '') <> ''
               AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) > 0 {no_pay}
             GROUP BY z.first_posted, z.grp, z.code HAVING COUNT(DISTINCT COALESCE(l.person, -l.link)) >= ?"""
     batch: set = set()
@@ -527,14 +527,15 @@ def settled_by_patient(fx: dict, put) -> dict | None:
     return put("done", "settled_by_patient", text, [{"source": "production", "kind": "proof", "text": text}, _reconcile(tot)])
 
 
-def patient_share_written_off(fx: dict, share: int, put) -> dict | None:
+def patient_share_written_off(fx: dict, share: int, put, work_ev: list | tuple = ()) -> dict | None:
     """S2: a patient-group denial whose whole patient amount a person took off the patient's balance in EMA (no patient
-    payment, the line closed): a person's decision, done, on the owner's report of staff write-offs."""
+    payment, the line closed): a person's decision, done, on the owner's report of staff write-offs. A person may post it
+    as a patient-group write-off instead (_hand_share_write_off). `work_ev`: the work on file (states._work_seen)."""
     tot = S._ema_line_totals(fx)
-    if not tot["n"] or tot["several"] or tot["balance"] > 0 or tot["ins_paid"] > 0:
+    if not tot["n"] or tot["several"] or tot["balance"] > 0 or tot["ins_paid"] > 0 or share <= 0:
         return None
-    if share <= 0 or tot["pat_paid"] + tot["pat_adj"] + 100 < share or tot["pat_adj"] <= 0:
-        return None
+    if tot["pat_paid"] + tot["pat_adj"] + 100 < share or tot["pat_adj"] <= 0:
+        return _hand_share_write_off(fx, share, tot, put, work_ev)
     if tot["pat_paid"] > 0:
         # the patient paid part and the rest was taken off the patient's balance: the patient's side closed
         text = (f"Paid by the patient: EMA shows {_usd(tot['pat_paid'])} paid by the patient and {_usd(tot['pat_adj'])} taken off the "
@@ -543,6 +544,54 @@ def patient_share_written_off(fx: dict, share: int, put) -> dict | None:
     text = (f"A person took the patient's {_usd(tot['pat_adj'])} off the patient's balance in EMA and the line closed: a person's "
             "decision not to bill the patient, on the owner's report of staff write-offs")
     return put("done", "patient_share_written_off", text, [{"source": "production", "kind": "write_off", "text": text}, _reconcile(tot)])
+
+
+def _hand_share_write_off(fx: dict, share: int, tot: dict, put, work_ev: list | tuple) -> dict | None:
+    """Sweep 3's judges (99213 PR-49 posted in EMA as a non-contractual write-off 22 to 121 days after the answer): a person
+    took the patient's share off in EMA under a patient-group reason, after the payer's last answer, on a day no
+    remittance was posted on the line, and the line closed with no insurance money: that person's decision not to bill the
+    patient, done, on the owner's report of staff write-offs (rule 2: the write-off has an owner). Guard A's exits hold as
+    in staff_writeoff: the owner's switch staff_writeoffs, a bulk posting that day (bulk_days counts patient-group reasons
+    too), a person's status since it, the owner's Pursue for its pattern, work on file after it. A share EMA's posting rule
+    wrote off with the answer is nobody's decision and stays the patient's bill; a patient who paid it all is patient_paid."""
+    if not switch_on(fx, "staff_writeoffs") or tot["pat_paid"] + 100 >= share:
+        return None
+    f = fx["item"]
+    ema = fx["ema"]
+    remit = {p["posted"] for p in ema["pays"] if p.get("posted") and (p.get("cents") or p.get("check"))}
+    keys = _keys(f)
+    answers = [str(x["date"])[:10] for x in fx["r835"]["rows"] if x.get("date") and _of_service(x, keys)]
+    if not answers and not remit:
+        return None             # no payer answer on file: nothing to have decided after
+    last = max(answers + sorted(remit))
+    batch = (fx.get("ctx") or {}).get("batch_days") or set()
+    late = [z for z in ema["reasons"] if z.get("grp") == "PR" and (z.get("contr") or 0) + (z.get("nonc") or 0) > 0
+            and z.get("first") and z["first"] not in remit and z["first"] > last and (z["first"], z["grp"], z["code"]) not in batch]
+    cents = sum((z.get("contr") or 0) + (z.get("nonc") or 0) for z in late)
+    if not late or tot["pat_paid"] + tot["pat_adj"] + cents + 100 < share:
+        return None
+    when = max(z["first"] for z in late)
+    work = [e for e in work_ev if e.get("dated_by") != "first_report" and not e.get("crossover") and e.get("date")]
+    if any(str(e["date"])[:10] > when for e in work) or _manual_since(fx, when) or _owner_pursues(fx, late):
+        return None
+    codes = ", ".join(sorted({f"{z['grp']}-{z['code']}" for z in late}))
+    rows = [{"source": "production", "kind": "write_off", "date": when,
+             "text": f"Written off in EMA on {_day(when)}: {_usd(cents)} ({codes}), the patient's share, on a day no remittance was "
+                     "posted on this line"},
+            {"source": "835" if last in answers else "production", "kind": "answer", "date": last,
+             "text": f"The payer's last answer on file: {_day(last)}"}]
+    sweeps = (fx.get("ctx") or {}).get("sweep_days") or {}
+    for day_, grp_, code_ in sorted({(z["first"], z["grp"], z["code"]) for z in late if (z["first"], z["grp"], z["code"]) in sweeps}):
+        n = sweeps[(day_, grp_, code_)]
+        rows.insert(1, {"source": "production", "kind": "sweep", "date": day_,
+                        "text": f"On {_day(day_)} the same write-off ({grp_}-{code_}) was posted on {n['lines']} lines of {n['patients']} "
+                                "patients, with no payment posted on them that day: a clean-up a person made, not EMA's posting rule"})
+    rows.append(_reconcile(tot, f" (this write-off {_usd(cents)})"))
+    paid = (f"; the patient paid {_usd(tot['pat_paid'])}" if tot["pat_paid"] > 0 else "") + (
+        f"; {_usd(tot['pat_adj'])} more was taken off the patient's balance" if tot["pat_adj"] > 0 else "")
+    return put("done", "patient_share_written_off", f"A person wrote the patient's share off in EMA on {_day(when)} ({codes}, "
+               f"{_usd(cents)}), on a day with no remittance posted, after the payer's last answer on file ({_day(last)}){paid}, and "
+               "the line closed: a person's decision not to bill the patient, on the owner's report of staff write-offs", rows)
 
 
 def patient_answer(fx: dict, a: dict, text: str, rows: list, put) -> dict | None:

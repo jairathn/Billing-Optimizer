@@ -965,3 +965,71 @@ def test_a_payment_that_does_not_cover_this_line_never_settles_it(store, ledger,
     second_on_another_line(store, ledger, tmp_path, **kw)
     x = st(store, "2026-06-01")
     assert x["rule"] != "second_payer_paid" and listed(x, "2026-06-01"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+# ============================================================================== sweep 3: the patient's share written off by hand
+def hand_share_world(s, ledger, tmp_path, *, wo_posted=D(2026, 9, 1), wo=150, extra=()):
+    """A plan put a routine visit on the patient (PR-49 $150.00 on its 835 of Mar 28, which EMA posted on Mar 31); later a
+    person took the share off in EMA as a patient-group write-off (PR-49, non-contractual), and the line closed."""
+    denial(s, reason=("PR", "49"), signal="DENIED_PLAN_EXCLUSION", cat="denial", carc_group="PR", evidence={"carc_group": "PR"})
+    rows = [charge(F.link_no(1), amount=150), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 31)),
+            adj(F.link_no(1), "PR-49", wo, posted=wo_posted, status="Resolved/Other"), *extra, later(posted=D(2026, 10, 1))]
+    load(s, ledger, tmp_path, rows)
+
+
+def test_a_patients_share_a_person_wrote_off_by_hand_after_the_answer_is_that_persons_decision(store, ledger, tmp_path):
+    """Sweep 3's judges (DENIED_PLAN_EXCLUSION, 99213 PR-49 posted in EMA as a non-contractual write-off 22 to 121 days after
+    the answer, on days no remittance was posted, the line closed): a person decided not to bill the patient. Done, on the
+    owner's report of staff write-offs (rule 2: the write-off has an owner), with the write-off, the answer and EMA's
+    reconciled line as proof; never 'Bill the patient $150.00'."""
+    hand_share_world(store, ledger, tmp_path)
+    x = st(store, "2026-10-05")
+    assert (x["work_state"], x["rule"]) == ("done", "patient_share_written_off"), (x["work_state"], x["rule"], x["state_basis"])
+    assert x["state_basis"] == ("A person wrote the patient's share off in EMA on Sep 1, 2026 (PR-49, $150.00), on a day with no "
+                                "remittance posted, after the payer's last answer on file (Mar 31, 2026), and the line closed: a "
+                                "person's decision not to bill the patient, on the owner's report of staff write-offs"), x["state_basis"]
+    wo = next(r for r in x["evidence"] if r["kind"] == "write_off")
+    assert wo["date"] == "2026-09-01" and "$150.00" in wo["text"] and "PR-49" in wo["text"], wo
+    assert any(r["kind"] == "answer" and r["date"] == "2026-03-31" for r in x["evidence"]), x["evidence"]
+    rec = next(r for r in x["evidence"] if r["kind"] == "reconcile")
+    assert "charge $150.00" in rec["text"] and rec["text"].endswith("open $0"), rec["text"]
+    assert settled.staff_sql() and x["rule"] in settled.STAFF_RULES
+    # work on file after the write-off (a call, say, whatever rule hands the item here) reopened it: never read as the decision
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+    fx = states.facts_of(store.conn, [f], today="2026-10-05")["F1"]
+    put = lambda *a, **k: a     # noqa: E731  (the state's arguments, as states._decide's put takes them)
+    assert settled.patient_share_written_off(fx, 15000, put, [])[1] == "patient_share_written_off"
+    assert settled.patient_share_written_off(fx, 15000, put, [{"kind": "call", "date": "2026-09-20"}]) is None
+    assert settled.patient_share_written_off(fx, 15000, put, [{"kind": "call", "date": "2026-08-20"}])[1] == "patient_share_written_off"
+
+
+@pytest.mark.parametrize("case", ["at_posting", "part_of_the_share", "work_after", "switch_off", "owners_to_do", "bulk_posting"])
+def test_a_patients_share_written_off_by_nobodys_decision_is_still_the_patients_bill(store, ledger, tmp_path, case):
+    """Controls: EMA's posting rule wrote the share off the day it posted the answer (nobody's decision: the patient's bill,
+    the owner's rule 2); a write-off of part of the share leaves the rest open; work on file after it (a corrected claim)
+    reopened it; the owner's switch staff_writeoffs is off; a person set the item back to To do after it; one patient-group
+    reason posted that day on many patients' lines (a bulk posting, nobody's decision on the item)."""
+    extra = []
+    if case == "bulk_posting":
+        for i in range(1, settled.BATCH_PATIENTS + 1):
+            lk = F.link_no(10 + i)
+            svc, dob = D(2026, 3, 2) + dt.timedelta(days=i), D(1950, 1, i + 1)
+            extra += [charge(lk, amount=150, patient=i % 4, svc=svc, dob=dob),
+                      adj(lk, "PR-49", 20, patient=i % 4, svc=svc, dob=dob, posted=D(2026, 9, 1))]
+    hand_share_world(store, ledger, tmp_path, wo_posted=D(2026, 3, 31) if case == "at_posting" else D(2026, 9, 1),
+                     wo=100 if case == "part_of_the_share" else 150, extra=extra)
+    if case == "work_after":
+        send_837(store, day="2026-09-20", payer="BLUE CROSS TEST", payer_id="BCBS1", freq="7")
+    if case == "switch_off":
+        assert actions.apply(store.conn, {"kind": "owner_switch", "name": "staff_writeoffs", "on": False, "actor": "Owner",
+                                          "at": "2026-10-03T10:00:00+00:00"})
+        store.conn.commit()
+    if case == "owners_to_do":
+        actions.apply_status(store.conn, "F1", "open", actor="Owner", at="2026-10-02T15:00:00+00:00")
+        store.conn.commit()
+    if case == "bulk_posting":
+        assert ("2026-09-01", "PR", "49") in settled.batch_days(store.conn)
+    x = st(store, "2026-10-05")
+    assert x["rule"] != "patient_share_written_off", (case, x["work_state"], x["rule"], x["state_basis"])
+    if case in ("at_posting", "part_of_the_share", "switch_off", "bulk_posting"):
+        assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial"), (case, x["state_basis"])

@@ -5155,7 +5155,7 @@ def _decide(fx: dict, today: str) -> dict:
         share = patient_share(fx)
         if share["cents"] > 0:
             res["patient_share"] = share
-            got = G.patient_share_written_off(fx, share["cents"], put)
+            got = G.patient_share_written_off(fx, share["cents"], put, work_ev)
             if got:
                 return got
             if share["patient_paid"] >= share["cents"]:
