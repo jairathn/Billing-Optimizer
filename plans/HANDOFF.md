@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-03 (release 3, the sweep fixes, and the handoff of 3 Dec: read its block first).
+Last updated: 2026-12-03 (the "Now" block of 3 Dec, then the handoff of 3 Dec: read both first).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -21,6 +21,21 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **"Start here" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
+
+### Now (3 Dec 2026, from 03:10 UTC, session on `claude/ecstatic-fermi-orfcgo`): item 1 of the list below, sweep fix 3
+
+This session took over from the handoff of 3 Dec below. Keep this block current; it is the truth about who is doing what.
+- The bundle's 30 branches are restored as local branches of this session's container. They are not pushed (the owner's
+  rule: push only to the session's own branch and to main). The private package is unpacked outside the repository.
+- Sweep fix 3 is merged onto release 3 with no textual conflicts: local branch `wip/integ3` (merge ca2c559), which this
+  branch carries. The unit's progress note gained its missing "follow-up 2" section (61c9c48 on `wip/sweep-fix-3`).
+- The measuring tools apply the owner's 96904 rule as well as 77600 (`RW_CODES` picks the codes).
+- Running: the four environments on the merge; an independent check (two reviewers: the seven rules and their money; the
+  merge and the order the rules decide in; an adversarial verifier per finding); world3 rebuilt in this container from the
+  26 Nov world (every 837 read again at READ_VERSION 4); the reviewers' original store rebuilt as one server cycle of main
+  as of 30 Nov (6851169) on world3, to be checked against the original recorded below (4,454 items, $1,815,047).
+- Next: measure release 3 alone (never measured), then the merge; mend the check's blocking findings; release; then item 2
+  (guard JLM's follow-ups).
 
 ### Handoff of 3 Dec 2026, 03:00 UTC (session on `claude/epic-davinci-imb6tj`): read this first
 
