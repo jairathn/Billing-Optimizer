@@ -1529,8 +1529,13 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
                     f"{_refs(ns)}", ns)
     if oc in ("written_off_later", "contractual_later"):
         ns = _mark(rows, "adj_later") + _mark(rows, "own_remit")
+        # the owner's Pursue is named only where the write-off policy holds it for the item's pattern (ema:writeoff_policy)
+        from .ema_checks import _pattern
+        pol = (fx.get("ctx") or {}).get("policy") or {}
+        pats = {o.get("pattern")} | {_pattern(f, c) for c in o.get("carcs") or [] if c}
+        pursue = " (owner policy: pursue)" if any((pol.get(p) or {}).get("decision") == "pursue" for p in pats if p) else ""
         return done(f"A person wrote this off in EMA on {day(o.get('outcome_on'))} ({carcs}, {wo}), on a day with no remittance posted, while the "
-                    f"payer had paid nothing; RemitWatch keeps it on the list while it can still be recovered (owner policy: pursue).{window} {_refs(ns)}", ns)
+                    f"payer had paid nothing; RemitWatch keeps it on the list while it can still be recovered{pursue}.{window} {_refs(ns)}", ns)
     if oc in ("written_off_at_posting", "contractual_at_posting"):
         ns = _mark(rows, "adj_at_posting") + _mark(rows, "own_remit")
         if o.get("contractual_routine") and not o.get("written_off"):

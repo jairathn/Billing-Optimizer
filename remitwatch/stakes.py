@@ -867,11 +867,120 @@ def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
                                               "payer": first["payer"], "line": first["line"], "part_units": w["units"]}
 
 
+def _timely_codes(f: dict) -> list[str]:
+    """The codes a timely-filing denial is about on its date of service: its own code; for a whole claim's item, the codes
+    it lists unpaid (its codes when it lists none; an EMA denial's lines). None when a whole claim's item lists a service of
+    another date (its first-filing limit is not the item's)."""
+    if f.get("procedure_code"):
+        return [str(f["procedure_code"])]
+    ev, dos = _ev(f), str(f.get("service_date") or "")[:10]
+    pairs = [p for p in ev.get("unpaid") or [] if isinstance(p, (list, tuple)) and len(p) == 2 and p[0]]
+    if any(p[1] and str(p[1])[:10] != dos for p in pairs):
+        return []
+    got = sorted({str(p[0]) for p in pairs}) or sorted({str(c) for c in ev.get("codes") or [] if c})
+    return got or sorted({str(ln[0]) for ln in ev.get("lines") or [] if isinstance(ln, (list, tuple)) and ln and ln[0]})
+
+
+def _held_through(boxes: list[dict], dos: str) -> str | None:
+    """The last day through which EMA's Production reports on file hold every posting of a service date: an export by
+    service date that covers it holds them up to its as_of; exports by posted date carry that on while they meet, day after
+    day. None when no report holds the service's first days. Past that day an earlier charge entry, voided since, could
+    hide: the entry EMA shows proves nothing before it (P5, as the 837 rule asks that the 837s reach back)."""
+    held = max((str(b.get("as_of") or "")[:10] for b in boxes if b.get("scope") != "posted" and b.get("as_of")
+                and str(b.get("svc_lo") or "~")[:10] <= dos <= str(b.get("svc_hi") or "")[:10]), default=None)
+    nxt = _add(held, 1) if held else dos            # the first day no report holds yet
+    for lo, hi in sorted((str(b.get("posted_lo") or "")[:10], str(b.get("posted_hi") or "")[:10]) for b in boxes
+                         if b.get("scope") == "posted" and b.get("posted_lo") and b.get("posted_hi")):
+        if not nxt or lo > nxt:
+            break                                   # a gap: what was posted in it is not on file
+        if hi >= nxt:
+            held, nxt = hi, _add(hi, 1)
+    return held
+
+
+def _charge_entry_facts(conn: sqlite3.Connection, cand: list[dict], out: dict) -> None:
+    """Sweep fix 2, P5: for a timely-filing denial, the day each of its codes was first charged in EMA for the patient on
+    the date of service, on any of the patient's EMA claims (EMA's keyed person; a voided or re-created claim counts, so
+    the earliest entry wins): out[fid]['ema_charge'] = {code: first day, or None where EMA holds no such line}, and
+    out[fid]['ema_held_through'], the last day EMA's reports on file hold every posting of the service (_held_through).
+    The practice bills from EMA, so no claim of the service left before that day. Read in one pass over EMA's lines for all
+    the items (the lines carry no index by person)."""
+    if not cand or not _table(conn, "ema_lines") or not {"link", "svc", "cpt", "person", "first_charge_posted",
+                                                          "first_posted"} <= _cols(conn, "ema_lines"):
+        return
+    use_map = _table(conn, "ema_link_map")
+    want: dict[str, tuple] = {}                         # fid -> (date, codes, links)
+    for f in cand:
+        dos, codes = str(f.get("service_date") or "")[:10], _timely_codes(f)
+        if not dos or not codes:
+            continue
+        links: set = set()
+        for v in (f.get("ema_link"), _ev(f).get("ema_link")):
+            if isinstance(v, int) or (isinstance(v, str) and v.strip().isdigit()):
+                links.add(int(v))
+        b = _bill(f.get("patient_control_number"))
+        if not links and b and use_map:
+            links = {r[0] for r in conn.execute("""SELECT link FROM ema_link_map WHERE bill = ? AND COALESCE(conflict, 0) = 0
+                                                   AND COALESCE(facility, 0) = 0""", (b,))}
+        if links:
+            want[f["finding_id"]] = (dos, codes, links)
+    if not want:
+        return
+    from . import ema_reports
+    boxes = ema_reports.coverage(conn).get("production") or []
+    first = "MIN(SUBSTR(COALESCE(l.first_charge_posted, l.first_posted), 1, 10))"
+    # the patient on each item's own EMA claims that day, then every line of that patient, day and code
+    _temp(conn, "jl_cl", ["link INTEGER", "svc TEXT"], sorted({(lk, d) for d, _c, ls in want.values() for lk in ls}))
+    person: dict[tuple, set] = defaultdict(set)
+    for lk, d, pk in conn.execute("""SELECT k.link, k.svc, l.person FROM temp.jl_cl k JOIN ema_lines l
+                                     ON l.link = k.link AND l.svc = k.svc WHERE l.person IS NOT NULL"""):
+        person[(lk, d)].add(pk)
+    of: dict[str, set] = {fid: set().union(*(person.get((lk, d), set()) for lk in ls)) for fid, (d, _c, ls) in want.items()}
+    _temp(conn, "jl_cp", ["person INTEGER", "svc TEXT", "cpt TEXT"],
+          sorted({(pk, d, c) for fid, (d, cs, _l) in want.items() for pk in of[fid] for c in cs}))
+    by_person = {(pk, d, c): day for pk, d, c, day in conn.execute(
+        f"""SELECT k.person, k.svc, k.cpt, {first} FROM ema_lines l
+            JOIN temp.jl_cp k ON k.person = l.person AND k.svc = l.svc AND k.cpt = l.cpt GROUP BY k.person, k.svc, k.cpt""")}
+    _temp(conn, "jl_cc", ["link INTEGER", "svc TEXT", "cpt TEXT"],
+          sorted({(lk, d, c) for fid, (d, cs, ls) in want.items() if not of[fid] for lk in ls for c in cs}))
+    by_link = {(lk, d, c): day for lk, d, c, day in conn.execute(
+        f"""SELECT k.link, k.svc, k.cpt, {first} FROM temp.jl_cc k JOIN ema_lines l
+            ON l.link = k.link AND l.svc = k.svc AND l.cpt = k.cpt GROUP BY k.link, k.svc, k.cpt""")}
+    _drop(conn, "jl_cl", "jl_cp", "jl_cc")
+    for fid, (d, codes, links) in want.items():
+        got = {}
+        for c in codes:
+            days = ([by_person.get((pk, d, c)) for pk in of[fid]] if of[fid] else [by_link.get((lk, d, c)) for lk in links])
+            days = [x for x in days if x]
+            got[c] = min(days) if days else None
+        out[fid]["ema_charge"] = got
+        out[fid]["ema_held_through"] = _held_through(boxes, d)
+
+
 def _timely_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
     """O: the store's first 837 (an archive that starts after the service could miss the first send), and the same
-    service's sends on the patient's other bills (the same subscriber id as the bill's own sends)."""
-    cand = [f for f in items if (f.get("signal") == "DENIED_TIMELY_FILING" or str(f.get("carc") or "") == "29")
-            and f.get("procedure_code") and f.get("service_date")]
+    service's sends on the patient's other bills (the same subscriber id as the bill's own sends). P5 (sweep fix 2): EMA's
+    first charge entry of each code (_charge_entry_facts), and every 837 of the same subscriber and date, the bill's own
+    among them ('sends_all'), for a denial no 837 dates or one about a whole claim."""
+    tf = [f for f in items if (f.get("signal") == "DENIED_TIMELY_FILING" or str(f.get("carc") or "") == "29") and f.get("service_date")]
+    _charge_entry_facts(conn, tf, out)
+    if tf and _table(conn, "claims_837") and _table(conn, "lines_837"):
+        for f in tf:
+            b, codes = _bill(f.get("patient_control_number")), _timely_codes(f)
+            if not b or not codes:
+                continue
+            subs = sorted({str(r[0]).strip() for r in conn.execute(
+                "SELECT subscriber_id FROM claims_837 WHERE patient_control_number >= ? AND patient_control_number < ? AND subscriber_id IS NOT NULL",
+                (b, b + "~")) if r[0] and str(r[0]).strip()})
+            if not subs:
+                continue
+            out[f["finding_id"]]["sends_all"] = sorted({str(bht)[:10] for bht, freq in conn.execute(
+                f"""SELECT c.bht_created, TRIM(COALESCE(c.frequency_code, '')) FROM claims_837 c
+                    JOIN lines_837 l ON l.claim_837_key = c.claim_837_key
+                    WHERE TRIM(c.subscriber_id) IN ({','.join('?' * len(subs))}) AND l.procedure_code IN ({','.join('?' * len(codes))})
+                      AND COALESCE(l.service_date, c.service_date) = ?""", subs + codes + [str(f["service_date"])[:10]])
+                if bht and freq != "8"})
+    cand = [f for f in tf if f.get("procedure_code")]
     if not cand or not _table(conn, "claims_837") or not _table(conn, "lines_837"):
         return
     first = conn.execute("SELECT MIN(bht_created) FROM claims_837 WHERE bht_created IS NOT NULL").fetchone()[0]
@@ -939,10 +1048,60 @@ def _shared_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
         o["own_bill"] = own
 
 
+def auth_denial(f: dict) -> bool:
+    """A denial for a missing authorization (CO-197, 198, 15 and the like)."""
+    return f.get("signal") == "DENIED_AUTH" or str(f.get("carc") or "") in AUTH_REASONS
+
+
+# an answer that says the number on the claim was missing, invalid or did not apply (CARC 15), that the authorization code
+# was invalid (RARC M62), or that the claim does not match the services authorized (RARC N54): a corrected claim with the
+# right number, or with what the authorization covers, is what such an answer asks for (the check of 3 Dec 2026)
+NUMBER_QUESTIONED_CARCS = frozenset({"15"})
+NUMBER_QUESTIONED_RARCS = frozenset({"M62", "N54"})
+
+
+def number_questioned(carcs: Any, rarcs: Any) -> bool:
+    """Whether a payer's reasons (CARCs) or remarks (RARCs) say the authorization number on the claim was wrong for it."""
+    up = lambda xs: {c for c in re.split(r"[^A-Z0-9]+", ",".join(str(x) for x in xs or ()).upper()) if c}     # noqa: E731
+    return bool(up(carcs) & NUMBER_QUESTIONED_CARCS or up(rarcs) & NUMBER_QUESTIONED_RARCS)
+
+
+def _answer_codes(fx: dict) -> tuple[set, set]:
+    """The item's reasons and remarks: its own, and every adjustment and remark on its own remittance rows (states.own_rows),
+    the line's and the claim's, any group."""
+    from .states import own_rows
+    f = fx["item"]
+    carcs, rarcs = {str(f.get("carc") or "")}, {str(f.get("rarc") or "")}
+    for x in own_rows(fx):
+        carcs |= {str(c) for _g, c, _a in list(x.get("adj") or []) + list(x.get("cadj") or [])}
+        rarcs |= {str(c) for c in list(x.get("rmk") or []) + list(x.get("crmk") or [])}
+    return carcs, rarcs
+
+
+def money_or_paid_note(fx: dict) -> str | None:
+    """The check of 3 Dec 2026: what states._decide reads after guard JLM and before any window closes an item, which a
+    rule that closes an item as lost on a deadline (filed late, P5; an authorization window, P6) must leave to it. EMA shows
+    the line settled with money on it (states.settled_in_ema: insurance money another payer may have paid, a share the
+    payer's later answer put on the patient, or what the patient paid on a denial that leaves the service on the practice,
+    which may be owed back: 'appeal it, or refund the patient'), or a billing note read as saying the payer paid, written
+    from the payer's answer on (note_says_paid: a person checks EMA first). The rule that lists or closes it with that
+    money, or None."""
+    from .states import _evidence, settled_in_ema
+    if settled_in_ema(fx):
+        return "settled_in_ema"
+    on = fx["item"].get("payment_date") or ""
+    if any(e["kind"] == "note_paid" and (e.get("date") or "") >= on for e in _evidence(fx)):
+        return "note_says_paid"
+    return None
+
+
 def _auth_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
-    """C16: whether any claim sent for an EMA authorization denial's bill carries an authorization number."""
+    """C16: whether any claim sent for an EMA authorization denial's bill carries an authorization number. P6 (sweep fix
+    2): for an authorization denial from a remittance, the bill's sends (no voids) and how many carry an authorization
+    number, with the days of those that do ('auth_sent')."""
     cand = [f for f in items if f.get("signal") == "EMA_DENIED" and str(f.get("carc") or "") in AUTH_REASONS]
-    if not cand or not _table(conn, "claims_837") or "prior_auth" not in _cols(conn, "claims_837"):
+    sent = [f for f in items if f.get("signal") != "EMA_DENIED" and f.get("payment_date") and auth_denial(f)]
+    if not (cand or sent) or not _table(conn, "claims_837") or "prior_auth" not in _cols(conn, "claims_837"):
         return
     for f in cand:
         b = _bill(f.get("patient_control_number"))
@@ -950,6 +1109,46 @@ def _auth_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
         rows = conn.execute("SELECT prior_auth FROM claims_837 WHERE patient_control_number >= ? AND patient_control_number < ?",
                             (b, b + "~")).fetchall() if b else []
         out[f["finding_id"]]["auth"] = {"sends": len(rows), "with_number": sum(1 for r in rows if r[0] and str(r[0]).strip())}
+    for f in sent:
+        b = _bill(f.get("patient_control_number"))
+        if not b:
+            continue
+        rows = [(str(bht or "")[:10], bool(pa and str(pa).strip())) for pa, bht, freq in conn.execute(
+                    """SELECT prior_auth, bht_created, TRIM(COALESCE(frequency_code, '')) FROM claims_837
+                       WHERE patient_control_number >= ? AND patient_control_number < ?""", (b, b + "~")) if freq != "8"]
+        out[f["finding_id"]]["auth_sent"] = {"sends": len(rows), "with_number": sum(1 for _d, w in rows if w),
+                                             "dates": sorted(d for d, w in rows if w and d)}
+
+
+def person_acted(fx: dict) -> bool:
+    """A person did something on the item in RemitWatch: a status, a note or an event of their own, or a fax."""
+    from .results import SYSTEM_ACTORS
+    rw = fx.get("rw") or {}
+    return any((e.get("actor") or "") not in ("",) + tuple(SYSTEM_ACTORS) for e in rw.get("events") or []) \
+        or any((x.get("direction") or "out") == "out" for x in rw.get("faxes") or [])
+
+
+def worked_since_answer(fx: dict) -> bool:
+    """Work on the item recorded anywhere the rules read it, on or after its answer (states._work_seen: RemitWatch's
+    marks, EMA's claim actions, the A/R's actions and billing notes): whoever did it may hold what the payer asked for."""
+    from .states import _evidence, _work_seen
+    manual = [e for e in (fx.get("rw") or {}).get("events") or [] if e.get("kind") == "manual"]
+    return bool(_work_seen(fx["item"], _evidence(fx), manual)[0])
+
+
+def auth_on_claim(fx: dict) -> dict | None:
+    """P6 (sweep fix 2): an authorization denial from a remittance whose every claim sent (837, no voids) carried an
+    authorization number, and nobody worked it (a person's retro authorization, a note, a status or a fax in RemitWatch;
+    an appeal, a call or a resubmission EMA or its A/R records since the answer): a corrected claim has nothing new to
+    add, so its window is no route. Never when the payer's answer says the number was wrong for the claim (CO-15, M62,
+    N54: number_questioned), as a corrected claim with the right one is then what it asks for. The bill's sends
+    ('auth_sent'), or None."""
+    a = (fx.get("jlm") or {}).get("auth_sent")
+    if not isinstance(a, dict) or not a.get("sends") or a.get("with_number") != a.get("sends") or not auth_denial(fx["item"]):
+        return None
+    if number_questioned(*_answer_codes(fx)):
+        return None
+    return None if person_acted(fx) or worked_since_answer(fx) else a
 
 
 TWIN_DAYS = 10                      # a 10-day global period, and the days in which one visit entered twice shows up again
@@ -1024,7 +1223,7 @@ def decide(fx: dict, today: str, put, res: dict, past_all: bool) -> dict | None:
     if cat not in MONEY and sig not in CLAIM_ITEMS:
         return None
     j = fx.get("jlm") or {}
-    for rule in (_global_answered, _postop_done, _filed_late, _ready_for_posting, _nothing_at_stake):
+    for rule in (_global_answered, _postop_done, _filed_late, _auth_window_closed, _ready_for_posting, _nothing_at_stake):
         got = rule(fx, j, today, put, res, past_all)
         if got:
             return got
@@ -1093,13 +1292,17 @@ def _filed_late(fx, j, today, put, res, past_all):
     payer's answer (the most a rebill after a wrong payer's answer is given: the owner's question names it). Only where the
     837s on file reach back far enough that no earlier send can hide before them: before the service, or before the
     payer's limit when the 835s (which reach back before the service) show no payer answered the bill before the first
-    send on file. No 835 received date or EMA submission date inside the limit may contradict it."""
+    send on file. No 835 received date or EMA submission date inside the limit may contradict it. Never where EMA shows
+    money on the line or a note says the payer paid (money_or_paid_note): a late filing leaves the service on the practice,
+    so what the patient paid for it may be owed back, and the release's later rules list it (the check of 3 Dec 2026)."""
     f = fx["item"]
     if not (f.get("signal") == "DENIED_TIMELY_FILING" or str(f.get("carc") or "") == "29"):
         return None
+    if money_or_paid_note(fx):
+        return None
     dos, code = str(f.get("service_date") or "")[:10], f.get("procedure_code")
     first_837 = j.get("first_837")
-    if not dos or not code or not first_837:
+    if not dos:
         return None
     from .states import timely_proof
     tp = timely_proof(f, fx)
@@ -1109,8 +1312,11 @@ def _filed_late(fx, j, today, put, res, past_all):
         return None
     sends = sorted({(s["date"][:10], s.get("payer") or "") for s in fx.get("s837") or []
                     if s.get("date") and s.get("freq") != "8" and (not s.get("services") or (dos, code) in s["services"])}
-                   | {(s["date"][:10], s.get("payer") or "") for s in j.get("sends") or [] if s.get("date")})
+                   | {(s["date"][:10], s.get("payer") or "") for s in j.get("sends") or [] if s.get("date")}) if code else []
     if not sends:
+        # no 837 dates the first send of the service, or the item is about a whole claim: EMA's charge entry bounds it
+        return _filed_late_by_charge(fx, j, tp, put, res)
+    if not first_837:
         return None
     first, payer = sends[0]
     answers = sorted((str(x.get("date") or "")[:10], x.get("payer") or "", str(x.get("received") or "")[:10])
@@ -1156,6 +1362,70 @@ def _filed_late(fx, j, today, put, res, past_all):
     rows.insert(2, {"source": "837", "kind": "proof", "date": here[0], "text": f"Sent to {grp} on {_day(here[0])}"})
     res["closed_on"], res["closed_basis"] = until, tp.get("label")
     return put("expired", "filed_late", text, rows)
+
+
+def _filed_late_by_charge(fx, j, tp, put, res):
+    """Sweep fix 2, P5 (the owner's default for O, where no 837 is on file for the service or the item is about a whole
+    claim): the practice bills from EMA, so no claim of a service left before its charge went into EMA. Lost to timely
+    filing when every code's first charge entry for the patient that day (any of the patient's EMA claims, a voided one
+    too: stakes._charge_entry_facts) came after the payer's first-filing limit, EMA's reports on file hold every posting of
+    the service through that limit (_held_through: else an entry made in time and voided since could hide), and nothing
+    on file went out or reached a payer inside it: no 837 of the same subscriber and date, no 835 received date of the bill,
+    no EMA submission date."""
+    f = fx["item"]
+    charged = j.get("ema_charge") or {}
+    limit = tp.get("limit")
+    if not charged or not limit or any(not d for d in charged.values()):
+        return None             # a code EMA holds no charge of: nothing bounds its first send
+    if (j.get("ema_held_through") or "") < limit:
+        return None             # EMA's reports on file do not hold the service's postings through the limit: an entry made
+                                # in time and voided since would not show, so the late one proves nothing
+    entered = min(charged.values())
+    seen = [d for d in [entered, tp.get("received"), tp.get("submitted")] + list(j.get("sends_all") or []) if d]
+    if min(seen) <= limit:
+        return None             # entered, sent, received or submitted inside the limit: the CO-29 may be wrong
+    grp = f.get("payer_group") or "The payer"
+    codes = ", ".join(sorted(charged))
+    denied = f.get("payment_date") or min((str(ln.get("denial_first_posted") or "")[:10] for ln in (fx.get("ema") or {}).get("lines") or []
+                                           if ln.get("denial_first_posted")), default=None)
+    rows = [{"source": "production", "kind": "proof", "date": entered,
+             "text": f"Charge first entered in EMA on {_day(entered)} ({codes} of {_day(f.get('service_date'))}, on any of the "
+                     "patient's EMA claims); nothing on file shows a claim of it sent or received by the payer's limit"},
+            {"source": "codes", "kind": "proof", "date": limit, "text": f"{grp}'s first-filing limit: {_day(limit)} ({tp.get('label')})"},
+            {"source": "835" if f.get("payment_date") else "production", "kind": "proof", "date": denied,
+             "text": f"{grp} denied it as filed late (CO-29)" + (f" on {_day(denied)}" if denied else "")}]
+    res["closed_on"], res["closed_basis"] = limit, tp.get("label")
+    return put("expired", "filed_late", f"Lost to timely filing: the charge first went into EMA on {_day(entered)}, after {grp}'s "
+               f"limit of {_day(limit)}. Its CO-29 is right and no appeal can win it", rows)
+
+
+def _auth_window_closed(fx, j, today, put, res, past_all):
+    """P6 (sweep fix 2): an authorization denial past its dispute window, every claim sent having carried an authorization
+    number (auth_on_claim): no window is left, as a corrected claim has nothing new to add. Expired, with the 837 that
+    carried the number, the denial and the dispute window as proof. Never where EMA shows money on the line or a note says
+    the payer paid (money_or_paid_note): what the patient paid on a CO-197 may be owed back, and the release's later rules
+    list it (the check of 3 Dec 2026)."""
+    if not past_all:
+        return None
+    a = auth_on_claim(fx)
+    if not a or money_or_paid_note(fx):
+        return None
+    f = fx["item"]
+    lw = res.get("last_window") or {}
+    closed = lw.get("date")
+    grp = f.get("payer_group") or "The payer"
+    first = (a.get("dates") or [None])[0]
+    rule_words = lw.get("basis") or "the payer's rule"
+    rows = [{"source": "837", "kind": "proof", "date": first,
+             "text": f"Sent on {_day(first)} with an authorization number" + (f" (every one of its {a['sends']} sends carried one)"
+                                                                            if a.get("sends", 0) > 1 else "")},
+            {"source": "835", "kind": "proof", "date": f.get("payment_date"),
+             "text": f"{grp} denied it for authorization (CO-{f.get('carc')}) on {_day(f.get('payment_date'))}"},
+            {"source": "codes", "kind": "proof", "date": closed,
+             "text": f"The window to dispute it closed on {_day(closed)} ({rule_words})"}]
+    res["closed_on"], res["closed_basis"] = closed, lw.get("basis")
+    return put("expired", "auth_on_claim", f"Denied for authorization although the claim carried one. The window to dispute it "
+               f"closed on {_day(closed)}, and a corrected claim has nothing new to add", rows)
 
 
 def _grp_name(name: Any) -> str:

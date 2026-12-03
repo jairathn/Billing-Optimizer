@@ -1259,6 +1259,15 @@ def record_moves(conn: sqlite3.Connection, run_id: str, before: dict[str, tuple[
 # guard A's C21: nothing is left to bill when it nets to $1 or less)
 SNB_SHARE = ("1", "2", "3", "187")
 
+
+def _share_offset(adj: list) -> bool:
+    """Whether a line's 835 put more than $1 of deductible, coinsurance or copay on the patient and set it off again with
+    PR-187 (the patient's spending account paid it through the payer), so the share nets to $1 or less."""
+    share = sum(a for g, rc, a in adj if g == "PR" and rc in ("1", "2", "3") and a > 0)
+    off = -sum(a for g, rc, a in adj if g == "PR" and rc == "187" and a < 0)
+    return share > 100 and off > 0 and sum(a for g, rc, a in adj if g == "PR" and rc in SNB_SHARE) <= 100
+
+
 class Detector:
     def __init__(self, store: Store, run_id: str | None = None, today: str | None = None):
         self.store = store
@@ -5281,6 +5290,10 @@ class Detector:
                 # Advantage: a year from the date of service): the later date is the payer's limit
                 rems = ",".join(x for x in [rarc or ""] + list(self.claim_rem.get(base.get("claim_key"), [])) if x)
                 alt = corrected_rule(grp, kind, rems, signal, carc, **facts)
+                if alt and self._auth_on_every_send(signal, carc, base, fid, rems):
+                    # sweep fix 2, P6: every claim sent for the bill carried an authorization number and nobody worked the
+                    # item: a corrected claim has nothing new to add, so its window is no route (states.windows agrees)
+                    alt = None
                 if alt:
                     c_safe, c_legal = corrected_window(alt, self._first_service_day(base), pay_date)
                     cdate = c_legal or c_safe
@@ -12622,6 +12635,53 @@ class Detector:
                 self._retire(_fid("EMA_DENIED", k[0], k[1]), "ema_paid_at_day_share")
         self.ema_counts["ema_paid_at_day_share"] = int(got.get("n") or 0)
 
+    def _auth_on_every_send(self, signal: str, carc: str | None, base: dict, fid: str, rems: str = "") -> bool:
+        """Sweep fix 2, P6: an authorization denial (stakes.auth_denial) of a bill whose every claim sent (837, no voids)
+        carried an authorization number, on an item nobody worked in RemitWatch (a person's retro authorization, a note, a
+        status, a fax: stakes.person_acted reads the same). Never when the answer says the number was wrong for the claim
+        (CO-15, M62, N54 on the line or the claim: stakes.number_questioned, as stakes.auth_on_claim reads it). The bills'
+        sends are read once per run."""
+        from . import stakes
+        from .results import SYSTEM_ACTORS
+        if not stakes.auth_denial({"signal": signal, "carc": carc}):
+            return False
+        lk, ck = base.get("line_key"), base.get("claim_key")
+        reasons = [carc] + [rc for _g, rc, _a in list(self.adj.get(lk, ()) if lk else ()) + list(self.claim_adj.get(ck, ()) if ck else ())]
+        if stakes.number_questioned(reasons, [rems] + list(self.rem.get(lk, ()) if lk else ())):
+            return False
+        sends = self.__dict__.get("_auth_sends")
+        if sends is None:
+            sends = {}
+            try:
+                cols = {r[1] for r in self.conn.execute("PRAGMA table_info(claims_837)")}
+                if "prior_auth" in cols:
+                    for pcn, pa, freq in self.conn.execute("""SELECT patient_control_number, prior_auth, TRIM(COALESCE(frequency_code, ''))
+                                                              FROM claims_837 WHERE patient_control_number IS NOT NULL"""):
+                        if freq != "8":
+                            got = sends.setdefault(bill_of(pcn), [0, 0])
+                            got[0] += 1
+                            got[1] += 1 if pa and str(pa).strip() else 0
+            except sqlite3.Error as exc:
+                from .runlog import caught
+                caught(exc, "detect.auth_sends", level="warning")      # no sends read: every corrected route stays open
+                sends = {}
+            self._auth_sends = sends
+        got = sends.get(bill_of(base.get("patient_control_number")))
+        if not got or not got[0] or got[1] != got[0]:
+            return False
+        try:
+            worked = self.conn.execute(f"""SELECT 1 FROM finding_events WHERE finding_id = ? AND COALESCE(actor, '') NOT IN
+                                           ('', {','.join('?' * len(SYSTEM_ACTORS))}) LIMIT 1""",
+                                       (fid, *sorted(SYSTEM_ACTORS))).fetchone() is not None
+            if not worked and self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='faxes'").fetchone():
+                worked = self.conn.execute("SELECT 1 FROM faxes WHERE finding_id = ? AND COALESCE(direction, 'out') = 'out' LIMIT 1",
+                                           (fid,)).fetchone() is not None
+        except sqlite3.Error as exc:
+            from .runlog import caught
+            caught(exc, "detect.auth_worked", level="warning")         # unknown: the corrected route stays open
+            return False
+        return not worked
+
     def _retire(self, fid: str, counter: str) -> None:
         """An item this run stops raising on purpose, named with the counter that holds it (meta ema:wiring), for the
         self-check's route out and the decision log's rule: Detector.retired, where this build carries that hand-off (unit
@@ -12814,8 +12874,16 @@ class Detector:
             for p, day, cents in rows:
                 taken[p["line_key"]].append((day or "", int(cents or 0)))
         gone: dict[str, str] = {}
-        self._emit_protos("unposted_remits", self._ema_step("unposted_remits", ec.unposted_remits, self.conn, today=self.today,
-                                                            taken=taken, gone=gone))
+        protos = self._ema_step("unposted_remits", ec.unposted_remits, self.conn, today=self.today, taken=taken, gone=gone) or []
+        keep = []
+        for p in protos:
+            if p.get("only_if_listed") and not self._listed_before(p):
+                # money the remittance added and took back itself (sweep fix 2, P4): no item is made for it; one an earlier
+                # release listed is made again for states.py to close as done, with its proof
+                self._retire(_fid(p.get("id_signal") or p["signal"], *p["key_parts"]), "posted_net_of_own_offset")
+                continue
+            keep.append(p)
+        self._emit_protos("unposted_remits", keep)
         # the payments C4 judged and no longer lists (their claims explain the difference, counted in meta ema:unposted):
         # retired on purpose, so the self-check does not keep their old items as vanished
         for tk, why in gone.items():
@@ -13175,6 +13243,54 @@ class Detector:
         self.ema_counts["snb_billed_answered"] += 1
         return True
 
+    def _snb_paid_by_account(self, lines: dict, cands: dict) -> int:
+        """Sweep fix 2, P3 (88ee2d4d, 7932af81, 149864c0): a release that read PR-2 (or PR-1) alone as the patient's share
+        raised a SECONDARY_NOT_BILLED item for a line whose 835 set that share off at once with PR-187 (the patient's
+        spending account paid it through the payer). Once the rule counted PR-187 (guard A, C21) nothing raised the item
+        and nothing closed it: the self-check kept it on Work now as an item that vanished with no reason. For each service
+        whose first payer's newest processing so set the share off, with no other line of the service leaving one (cands),
+        the item on that line still open and nobody's work is made again with the offset in its evidence; states.py closes
+        it as done (share_paid_by_account), the 835 its proof. None is made where none is on record, and a person's status
+        on one is the person's (the save keeps it). Returns how many were made again."""
+        n = 0
+        for key, l in sorted(lines.items(), key=lambda kv: kv[1]["line_key"]):
+            fid = _fid("SECONDARY_NOT_BILLED", l["line_key"])
+            if key in cands or fid in self.findings:
+                continue                # another processing of the service leaves a share: the rule's own path lists it
+            row = self.conn.execute("""SELECT status, COALESCE(stale, 0), evidence, shortfall_cents, appeal_deadline, legal_deadline,
+                                              deadline_basis, ema_link FROM findings WHERE finding_id = ?""", (fid,)).fetchone()
+            if not row or row[0] != "open" or row[1]:
+                continue
+            adj = self.adj.get(l["line_key"], [])
+            share = sum(a for g, rc, a in adj if g == "PR" and rc in ("1", "2", "3") and a > 0)
+            off = -sum(a for g, rc, a in adj if g == "PR" and rc == "187" and a < 0)
+            try:
+                ev0 = json.loads(row[2]) if row[2] else {}
+            except ValueError as exc:
+                from .runlog import caught
+                caught(exc, "detect.snb_paid_by_account", level="warning")      # the item is made again without its old words
+                ev0 = {}
+            ev0 = ev0 if isinstance(ev0, dict) else {}
+            ev = {k: ev0[k] for k in self.SNB_KEEP if k in ev0}
+            ev.update(first_payer=l["payer_group"], first_paid_cents=self.standing.get(l["line_key"]), patient_share_cents=max(share - off, 0),
+                      share_paid_by_account={"share_cents": share, "offset_cents": off,
+                                             "payment_date": (l.get("payment_date") or l.get("txn_payment_date") or "")[:10]},
+                      ema_wrote_off_share=False)
+            size = int(row[3] or 0)
+            title = (f"{l.get('procedure_code')}: {l['payer_group']} paid and set the patient's share ({_usd(share)}) off with PR-187: "
+                     "the patient's spending account paid it through the payer")
+            self._emit("SECONDARY_NOT_BILLED", "denial", "low", "review", title, l, size, size, None, None, ev)
+            f = self.findings.get(fid)
+            if f is None:
+                continue
+            f["appeal_deadline"], f["legal_deadline"], f["deadline_basis"] = row[4], row[5], row[6]
+            if row[7] is not None:
+                f["ema_link"] = row[7]
+            f["source"], f["hint"] = "835", None
+            self.ema_counts["snb_paid_by_account"] += 1
+            n += 1
+        return n
+
     def run_secondary_not_billed(self) -> None:
         """The primary paid and left the patient's share (deductible, coinsurance, copay), a second insurer is on file in
         EMA, and the second payer never answered: no remittance from it as second payer (at any amount, $0 included), no
@@ -13197,6 +13313,7 @@ class Detector:
         seconds: dict[tuple, list] = defaultdict(list)          # (bill, date, code) of a billed line -> other payers' lines
         second_835: dict[tuple, list] = defaultdict(list)       # (bill, date, code) -> second payers' remittances: (date, payer)
         crossed_nil: dict[tuple, str] = {}                      # (bill, date, code) -> first crossover that carried no share of it
+        by_account: dict[tuple, Line] = {}                      # (bill, date, code) -> a line whose share PR-187 set off
         for l in self.lines:
             if l["line_key"] in billed:
                 own_lines[l["line_key"]] = l
@@ -13219,6 +13336,12 @@ class Detector:
                 continue
             pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE)
             if pr <= 100:
+                if _share_offset(self.adj.get(l["line_key"], [])):
+                    # the patient's spending account paid the share through this payer (PR-187): an item an earlier
+                    # release raised on the line is closed below (_snb_paid_by_account), never a new one made
+                    was = by_account.get(key)
+                    if was is None or (l.get("payment_date") or "") > (was.get("payment_date") or ""):
+                        by_account[key] = l
                 continue
             was = cands.get(key)
             if was is None or (l.get("payment_date") or "") > (was.get("payment_date") or ""):
@@ -13265,6 +13388,7 @@ class Detector:
                 if ans0 and own.get("claim_status_code") != "19" and crossed_nil.get(key0, "9999") < on:
                     ans0 = [a for a in ans0 if a[3] != "same_check"]       # as for a candidate's line, below
                 self._snb_billed_answer(key0, own, e0, r0, seconds.get(key0) or [], ans0)
+        self._snb_paid_by_account(by_account, cands)
         if not keys:
             return
         ema = self._ema_lines_for(keys)

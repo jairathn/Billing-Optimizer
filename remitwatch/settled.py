@@ -111,25 +111,56 @@ def record_switch(conn: sqlite3.Connection, a: dict) -> bool:
 # the item. A write-off this small is a small-balance clean-up, nobody's decision either.
 BATCH_PATIENTS = 10
 SMALL_BALANCE_CENTS = 500
+# A person's clean-up is not a bulk posting (the sweep of 2 Dec 2026: CO-16 on 27 patients' unpaid lines, CO-97 on 12 and
+# on 22): on such a day at least half the rows write off the whole charge (to $1) of a line the payer paid nothing on,
+# weeks after the line's first insurance posting. Late filing (CO-29) is left to its own rules: its clean-ups are not
+# read as one person's decision on each item (the one item the review judged right on such a day was a CO-29 one).
+WHOLE_CHARGE_SLACK_CENTS = 100
+SWEEP_LEFT_OUT = frozenset({"29"})
 
 
-def batch_days(conn: sqlite3.Connection) -> set:
-    """{(day, group, code)}: the reasons EMA posted in bulk on a day with no payment on the lines (BATCH_PATIENTS)."""
+def bulk_days(conn: sqlite3.Connection) -> tuple[set, dict]:
+    """The days EMA shows one reason posted on BATCH_PATIENTS or more patients' lines with no payment on them that day,
+    split in two: ({(day, group, code)}: bulk postings, nobody's decision on the item; {(day, group, code): {'lines',
+    'patients'}}: a person's clean-up of unpaid denied lines, read line by line as that person's decision). A day is a
+    clean-up when at least half of its rows write off at least the line's charge less $1, on a line with no insurance
+    money, posted after the line's first insurance posting (the payer's answer), for a reason other than late filing."""
     if not (S._table(conn, "ema_line_reasons") and S._table(conn, "ema_lines")):
-        return set()
+        return set(), {}
     no_pay = ("AND NOT EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = z.link AND y.svc = z.svc AND y.cpt = z.cpt "
               "AND y.posted = z.first_posted)") if S._table(conn, "ema_line_payments") else ""
-    q = f"""SELECT z.first_posted, z.grp, z.code FROM ema_line_reasons z
+    lcols = S._cols(conn, "ema_lines")
+    # a store whose lines carry no first insurance posting cannot tell a clean-up from a bulk posting: every such day stays bulk
+    whole = (f"""CASE WHEN COALESCE(l.charges, 0) > 0
+                       AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) >= COALESCE(l.charges, 0) - {WHOLE_CHARGE_SLACK_CENTS}
+                       AND COALESCE(l.ins_paid, 0) <= 0 AND l.first_ins_posting IS NOT NULL
+                       AND z.first_posted > l.first_ins_posting THEN 1 ELSE 0 END"""
+             if {"charges", "ins_paid", "first_ins_posting"} <= lcols else "0")
+    q = f"""SELECT z.first_posted, z.grp, z.code, COUNT(*), COUNT(DISTINCT COALESCE(l.person, -l.link)), SUM({whole})
+            FROM ema_line_reasons z
             JOIN ema_lines l ON l.link = z.link AND l.svc = z.svc AND l.cpt = z.cpt
             WHERE z.first_posted IS NOT NULL AND COALESCE(z.grp, '') NOT IN ('', 'PR')
               AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) > 0 {no_pay}
             GROUP BY z.first_posted, z.grp, z.code HAVING COUNT(DISTINCT COALESCE(l.person, -l.link)) >= ?"""
+    batch: set = set()
+    sweeps: dict = {}
     try:
-        return {(r[0], r[1], r[2]) for r in conn.execute(q, (BATCH_PATIENTS,))}
+        for day, grp, code, rows, people, wholes in conn.execute(q, (BATCH_PATIENTS,)):
+            if str(code or "").strip().upper() not in SWEEP_LEFT_OUT and int(wholes or 0) * 2 >= int(rows or 0) > 0:
+                sweeps[(day, grp, code)] = {"lines": int(rows), "patients": int(people or 0)}
+            else:
+                batch.add((day, grp, code))
     except sqlite3.Error as exc:
         from . import runlog
         runlog.caught(exc, "settled:batch_days", level="warning")   # without it every late write-off is read one by one
-        return set()
+        return set(), {}
+    return batch, sweeps
+
+
+def batch_days(conn: sqlite3.Connection) -> set:
+    """{(day, group, code)}: the reasons EMA posted in bulk on a day with no payment on the lines (BATCH_PATIENTS), less a
+    person's clean-ups of unpaid denied lines (bulk_days)."""
+    return bulk_days(conn)[0]
 
 
 # ------------------------------------------------------------------------------------------------------------ helpers
@@ -387,7 +418,9 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
     """K1, L1, M, C19, K2: a write-off a person posted in EMA after the payer's last answer, on a day no remittance was
     posted on the line, that closed the line: that person's decision. The item leaves the billers' Work now (accepted)
     for the owner's list of staff write-offs, counted every week with what can still be recovered (rule 2: a person
-    decided it). Not for a bulk posting (batch_days), a small-balance clean-up, a write-off older than the newest work on
+    decided it). Not for a bulk posting (batch_days; a person's clean-up of unpaid denied lines on many patients is read
+    line by line, with the day's count as proof), a small-balance clean-up (never the whole charge of a line the payer
+    and the patient paid nothing on: that is a person's decision at any size), a write-off older than the newest work on
     the item (the work reopened it), one a person set the item back to To do after (the owner's Pursue on the item), or
     one of a pattern the owner chose Pursue for on the Write-off policy page. The owner's switch staff_writeoffs turns the
     rule off."""
@@ -413,7 +446,12 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
     owed = S._owed(f, fx)
     rest = max(tot["charges"] - tot["ins_paid"] - tot["pat_paid"], 0)
     base = min(x for x in (owed, rest) if x > 0) if (owed > 0 or rest > 0) else 0
-    if cents < SMALL_BALANCE_CENTS or (base and cents * 2 < base):
+    # the small-balance exit is for cents cleaned up beside the payer's or the patient's money; the whole charge of a line
+    # nobody paid anything on, written off weeks after the answer, is a person's decision at any size (the sweep's J3301 at
+    # $1.57). The owner's no-floor decision stands: the item is decided, and still counted on the staff write-off list
+    whole_line = (tot["charges"] > 0 and tot["ins_paid"] <= 0 and tot["pat_paid"] <= 0
+                  and cents >= tot["charges"] - WHOLE_CHARGE_SLACK_CENTS)
+    if (cents < SMALL_BALANCE_CENTS and not whole_line) or (base and cents * 2 < base):
         return None
     when = max(z["first"] for z in late)
     work = [e for e in work_ev if e.get("dated_by") != "first_report" and not e.get("crossover") and e.get("date")]
@@ -424,14 +462,29 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
              "text": f"Written off in EMA on {_day(when)}: {_usd(cents)} ({codes}), on a day no remittance was posted on this line"},
             {"source": "835" if last in answers else "production", "kind": "answer", "date": last,
              "text": f"The payer's last answer on file: {_day(last)}"}]
+    # a person's clean-up of many patients' unpaid lines that day (bulk_days): the day's count is part of the proof
+    sweeps = (fx.get("ctx") or {}).get("sweep_days") or {}
+    swept = sorted({(z["first"], z["grp"], z["code"]) for z in late if (z["first"], z["grp"], z["code"]) in sweeps})
+    for day_, grp_, code_ in swept:
+        n = sweeps[(day_, grp_, code_)]
+        rows.insert(1, {"source": "production", "kind": "sweep", "date": day_,
+                        "text": f"On {_day(day_)} the same write-off ({grp_}-{code_}) was posted on {n['lines']} lines of {n['patients']} "
+                                "patients, with no payment posted on them that day; at least half of them the whole charge of a line "
+                                "the payer paid nothing on: a clean-up a person made, not EMA's posting rule"})
     newest = max(work, key=lambda e: e["date"]) if work else None
     if newest:
         rows.insert(0, newest)
     rows.append(_reconcile(tot, f" (this write-off {_usd(cents)})"))
+    still = f"; recoverable until {_day(lastw)} if the owner says Pursue" if lastw and lastw >= today else ""
+    mine = [k for k in swept if k[0] == when]
+    if mine:
+        n = sweeps[mine[0]]
+        return put("accepted", "staff_writeoff", f"A person wrote this off in EMA on {_day(when)} ({codes}, {_usd(cents)}) in a clean-up "
+                   f"of {n['patients']} patients' lines the same day, after the payer's answer of {_day(last)}: that person's decision, "
+                   f"on the owner's list of staff write-offs{still}", rows)
     # the story's own words for a write-off a person made later (a person reads the same sentence in the drawer and here)
     after = ("while the payer had paid nothing" if tot["ins_paid"] <= 0 else f"after the payer's answer of {_day(last)}") + (
         " and after the work on file was answered" if newest else "")
-    still = f"; recoverable until {_day(lastw)} if the owner says Pursue" if lastw and lastw >= today else ""
     return put("accepted", "staff_writeoff", f"A person wrote this off in EMA on {_day(when)} ({codes}, {_usd(cents)}), on a day with "
                f"no remittance posted, {after}: that person's decision, on the owner's list of staff write-offs{still}", rows)
 

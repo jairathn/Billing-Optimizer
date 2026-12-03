@@ -1493,7 +1493,7 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
     # guard A (remitwatch.settled): the owner's switches, and the days EMA posted a reason in bulk (no person's decision)
     from . import settled
     ctx["switches"] = settled.switches(conn)
-    ctx["batch_days"] = settled.batch_days(conn)
+    ctx["batch_days"], ctx["sweep_days"] = settled.bulk_days(conn)
     # guard JLM (remitwatch.stakes): the owner's floor for nothing at stake, and EMA's posting lag by payer group
     from . import stakes
     ctx.update(stakes.context(conn))
@@ -2102,6 +2102,10 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
         cr = None
         if kind != "medicare" and (no_appeal or f.get("actionable") == "correct_and_resubmit" or sig in CORRECTABLE_SIGNALS or carc in AUTH_CARCS):
             cr = codes.corrected_rule(grp, kind, f.get("rarc"), sig, carc, **facts)
+            if cr and fx is not None:
+                from . import stakes
+                if stakes.auth_on_claim(fx):
+                    cr = None           # every claim sent carried an authorization number: a corrected claim adds nothing (P6)
         elif kind != "medicare" and (cat == "denial" or sig == "EMA_DENIED" or int(f.get("paid_cents") or 0) <= 0):
             # a payer that wants a denial its claim information caused corrected and sent again as a new claim before any review
             # (Indiana Medicaid, IHCP 'For Claim Denials'): that window is open whatever the item's route (deadlines review r2-6).
@@ -4188,6 +4192,10 @@ def _decide(fx: dict, today: str) -> dict:
         return put("work_now", "fees", "A takeback to match to the payer's overpayment letter, and to dispute if it was not owed"
                    if sig == "TAKEBACK" else "A payment fee the payer's vendor took: ask for standard EFT with no fee")
     if sig == "REMIT_NOT_POSTED":
+        own_off = posted_net_of_own_offset(f)
+        if own_off:
+            # what the remittance added to its lines it took back itself, and EMA holds the rest (sweep fix 2, P4)
+            return put("done", "posted_net_of_own_offset", own_off[0], own_off[1])
         if _ev(f).get("informational"):
             # an informational remittance (BPR04 'NON' or a $0 deposit) reported it paid and no money came with it or after
             # it (C54): money to ask the payer for, never a posting
@@ -4224,6 +4232,11 @@ def _decide(fx: dict, today: str) -> dict:
                    + (f"{payer} paid more than it was owed" if payer else "a payer or the patient paid more than the claim was owed")
                    + f"; decide refund or recoupment (owner).{part}{due}".rstrip())
     if sig == "SECONDARY_NOT_BILLED":
+        acct = share_paid_by_account(fx)
+        if acct:
+            # the share was never the patient's to bill a second payer for: the spending account paid it (sweep fix 2, P3)
+            res["proof"] = acct
+            return put("done", acct["rule"], acct["basis"], acct["rows"])
         got = _second_payer_paid(fx)
         if got:
             res["proof"] = got
@@ -5232,6 +5245,86 @@ def _lower(t: str) -> str:
     if w in _SENTENCE_WORDS and w != "EMA's":
         return t[:1].lower() + t[1:]
     return t
+
+
+def posted_net_of_own_offset(f: dict) -> tuple[str, list] | None:
+    """Sweep fix 2, P4: a REMIT_NOT_POSTED item whose payment added money to its own lines (a negative CAS) and took it back
+    on the same remittance (PLB), with EMA holding what the payer kept (ema_checks._own_offsets, its evidence 'own_offset'):
+    nothing to post. (basis, proof rows): the 835's add-on and the claims paid, the PLB and the deposit, each EMA posting."""
+    o = _ev(f).get("own_offset")
+    if not isinstance(o, dict) or int(o.get("cents") or 0) <= 0:
+        return None
+    x, on = int(o["cents"]), o.get("payment_date")
+    cas = [c for c in o.get("cas") or [] if isinstance(c, (list, tuple)) and len(c) >= 4]
+    plb = [p for p in o.get("plb") or [] if isinstance(p, (list, tuple)) and len(p) >= 2]
+    ema = [e for e in o.get("ema") or [] if isinstance(e, (list, tuple)) and len(e) >= 3]
+    codes = ", ".join(sorted({str(c[2]) for c in cas}))
+    reasons = ", ".join(sorted({str(p[0]) for p in plb})) or "an adjustment"
+    added = (f"; {usd(sum(int(c[3]) for c in cas))} of it the payer added to the lines ("
+             + ", ".join(f"{c[0]} {c[2]} -{usd(c[3])}" for c in cas) + ")") if cas else ""
+    cash = lambda c: usd(c) if c else "$0"      # noqa: E731  (zero as $0)
+    rows = [{"source": "835", "kind": "proof", "date": on,
+             "text": f"The 835 of {day(on)} paid {cash(o.get('claims_paid'))} on its claims{added}"},
+            {"source": "835", "kind": "proof", "date": on,
+             "text": f"On the same remittance the payer took {usd(x)} back (PLB {reasons}"
+                     + (", naming this payment's own claim" if not cas else "") + f"): the deposit was {cash(o.get('deposit_cents'))}"}]
+    rows += [{"source": "production", "kind": "payment", "date": e[0],
+              "text": f"EMA posted {usd(e[2])} on {day(e[0])} under a check ending {tail(e[1]) or '?'}"} for e in ema]
+    held = sum(int(e[2] or 0) for e in ema)
+    first = min((str(e[0]) for e in ema if e[0]), default=None)
+    lead = (f"EMA posted the {usd(held)} the payer kept" + (f" on {day(first)}" if first else "")
+            + (" under another check" if o.get("unmatched") else "")) if ema else "EMA holds what the payer kept"
+    if not cas:
+        return (f"{lead}. The {usd(x)} the remittance took back from this payment's own claim on the same remittance (PLB "
+                f"{reasons}, naming that claim): nothing to post", rows)
+    return (f"{lead}. The {usd(x)} the remittance added to the line ({codes}) it took back on the same remittance (PLB "
+            f"{reasons}): nothing to post", rows)
+
+
+SHARE_CODES = ("1", "2", "3")
+SHARE_NAMES = {"1": "deductible", "2": "coinsurance", "3": "copay"}
+
+
+def share_paid_by_account(fx: dict) -> dict | None:
+    """Sweep fix 2, P3: a SECONDARY_NOT_BILLED item whose own first-payer line, a payment that still stands, put the
+    patient's share (PR-1, 2, 3) on the patient and set it off again with PR-187: the patient's spending account paid it
+    through the payer, so nothing is left to bill a second payer for. Done, the 835 its proof: {'rule', 'basis', 'rows',
+    'date', 'source', 'text', 'cents'}. None when the line's share nets to more than $1, when its payment was taken back, or
+    when a later processing of the service by the same payer leaves a share (that one is the work)."""
+    f = fx["item"]
+    lk = f.get("line_key")
+    if not lk:
+        return None
+    rows = standing_rows(fx["r835"]["rows"])
+    own = next((x for x in rows if x.get("line_key") == lk), None)
+    if own is None or (own.get("paid") or 0) - int(own.get("taken") or 0) <= 0:
+        return None             # no payment of the line stands (reversed, or taken back by a recoupment): nothing proven
+    adj = own.get("adj") or []
+    share = [(rc, a) for g, rc, a in adj if g == "PR" and rc in SHARE_CODES and a > 0]
+    off = -sum(a for g, rc, a in adj if g == "PR" and rc == "187" and a < 0)
+    gross = sum(a for _rc, a in share)
+    net = sum(a for g, rc, a in adj if g == "PR" and rc in SHARE_CODES + ("187",))
+    if gross <= 100 or off <= 0 or net > 100:
+        return None
+    grp = row_group(own)[0] or f.get("payer_group") or "The first payer"
+    for x in rows:
+        if x is own or x.get("code") != own.get("code") or str(x.get("svc") or "")[:10] != str(own.get("svc") or "")[:10]:
+            continue
+        if (x.get("date") or "") > (own.get("date") or "") and (x.get("paid") or 0) > 0 and _same_payer(row_group(x)[0], grp) \
+                and sum(a for g, rc, a in x.get("adj") or [] if g == "PR" and rc in SHARE_CODES + ("187",)) > 100:
+            return None         # the payer answered the service again and left a share: that answer is the work
+    paid, allowed = int(own.get("paid") or 0), own.get("allowed")
+    lead = f"{grp} paid {usd(paid)}" + (" = allowed" if allowed is not None and int(allowed) == paid else
+                                         f" of {usd(allowed)} allowed" if allowed else "")
+    shares = ", ".join(f"PR-{rc} {usd(a)}" for rc, a in share)
+    text = (f"{lead}; {shares} offset by PR-187 -{usd(off)}: the patient's spending account paid the share through the payer "
+            f"(835 of {day(own.get('date'))}, check ending {own.get('check_tail') or '?'})")
+    words = " and ".join(sorted({SHARE_NAMES[rc] for rc, _a in share}))
+    basis = (f"Nothing to bill a second payer: {grp}'s 835 of {day(own.get('date'))} put the patient's {words} ({usd(gross)}) on the "
+             "patient and took it off again with PR-187, as the patient's spending account paid it through the payer; nothing is "
+             "left on the patient")
+    return {"rule": "share_paid_by_account", "basis": basis, "cents": 0, "date": own.get("date"), "source": "835", "text": text,
+            "payer": grp, "rows": [{"source": "835", "kind": "proof", "date": own.get("date"), "text": text}]}
 
 
 def _second_payer_paid(fx: dict) -> dict | None:
