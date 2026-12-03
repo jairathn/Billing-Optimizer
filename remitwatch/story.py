@@ -2106,6 +2106,9 @@ ACCEPT_REOPENS = ("person_let_go", "person_lost", "hidden_rule", "decided_no_app
 # what a size a state set is (states: res['size_by'], res['size_cents']; detect stores it as the item's shortfall)
 SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since reversed, put on the patient, less what EMA shows the "
                                 "patient paid",
+              "reversed_share_practice": "the share the payer's own first answer, since reversed, put on the patient: the payer owes "
+                                         "nothing for the service, and while its denial stands the patient owes nothing under it (what "
+                                         "the patient paid may be owed back)",
               "second_payer_share": "the share the first payer left: EMA's charges less its payment and write-downs and what the "
                                     "patient paid"}
 

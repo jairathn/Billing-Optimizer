@@ -26,7 +26,7 @@ import json
 
 import pytest
 
-from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er, states
+from remitwatch import actions, ema_checks as ec, ema_ledger as el, ema_reports as er, states
 from remitwatch.detect import Detector
 from remitwatch.store import Store
 from tests import ema_fixtures as F
@@ -699,7 +699,8 @@ SVC_P5 = D(2026, 3, 16)
 
 
 def p5_world(store, lg, tmp_path, *, n, first_paid=0.0, reversed_=True, other_number=False, ema_open=False, paid_later=False,
-             noncovered=False, reason="129", payer="BLUE CROSS TEST", patient_paid=False, person_writeoff=False, action=None):
+             noncovered=False, reason="129", payer="BLUE CROSS TEST", patient_paid=False, person_writeoff=False, action=None,
+             group="CO", denial_reversed=False):
     """Claim n (88305, $190.00 charged), its payer claim number PCNY..: the payer's first answer allowed $98.00 and put all
     of it on the deductible (PR-1 $98.00, CO-45 $92.00, paid $0); first_paid: it paid that much instead (PR-1 the rest);
     noncovered: $50.00 of it went on the patient as not covered (PR-96), $48.00 on the deductible.
@@ -712,7 +713,10 @@ def p5_world(store, lg, tmp_path, *, n, first_paid=0.0, reversed_=True, other_nu
     answer (its $0 and the CO-45 $92.00 under its check) and the patient paid the $98.00, then the denial's $0: nothing
     open, nothing written off at the denial's posting. person_writeoff: EMA posted the denial's $0 and nothing else, and a
     person wrote the $190.00 off two weeks later, on a day no remittance was posted ("remit_day": the same day as a $0
-    posting under another check). action: the A/R's claim action on the line (work on file after the denial)."""
+    posting under another check). action: the A/R's claim action on the line (work on file after the denial). group: the
+    denial's group (CO; PR, an answer that puts the charge on the patient, as PR-227). denial_reversed: the payer then
+    reversed the denial too (a status 22 answer on Jul 28, under the check EMA posts $0 from on the "remit_day"), so none
+    of the item's own answers stands."""
     cid, link, day = F.claim_id(n), F.link_no(n), SVC_P5.isoformat()
     icn = f"PCNY{n:03d}"
     after = lambda d: (SVC_P5 + dt.timedelta(days=d)).isoformat()      # noqa: E731
@@ -725,13 +729,17 @@ def p5_world(store, lg, tmp_path, *, n, first_paid=0.0, reversed_=True, other_nu
     remit(store, trace=f"8861{n:02d}101", paid_on=after(20), payer=payer, claims=[
         {"pcn": cid, "icn": icn, "received": after(4), "lines": [ln("88305", 190, first_paid, first, svc=day, allowed=98)]}])
     num = f"PCNZ{n:03d}" if other_number else icn
-    claims = [{"pcn": cid, "status": "4", "icn": num, "received": after(50), "claim_adj": [("CO", reason, 190)],
+    claims = [{"pcn": cid, "status": "4", "icn": num, "received": after(50), "claim_adj": [(group, reason, 190)],
                "crmk": ["MA67"] if reason == "129" else [],
-               "lines": [ln("88305", 190, 0, [("CO", reason, 190)], svc=day, rmk=["MA67"] if reason == "129" else [])]}]
+               "lines": [ln("88305", 190, 0, [(group, reason, 190)], svc=day, rmk=["MA67"] if reason == "129" else [])]}]
     if reversed_:
         claims.insert(0, {"pcn": cid, "status": "22", "icn": num, "received": after(4), "lines": [
             ln("88305", -190, -first_paid, [(g, c, -a) for g, c, a in first], svc=day, allowed=-98)]})
     remit(store, trace=f"8861{n:02d}102", paid_on=after(60), payer=payer, claims=claims)
+    if denial_reversed:
+        remit(store, trace=f"8861{n:02d}104", paid_on=after(74), payer=payer, claims=[
+            {"pcn": cid, "status": "22", "icn": num, "received": after(50), "claim_adj": [(group, reason, -190)],
+             "lines": [ln("88305", -190, 0, [(group, reason, -190)], svc=day)]}])
     if paid_later:
         remit(store, trace=f"8861{n:02d}103", paid_on=after(90), payer=payer, claims=[
             {"pcn": F.claim_id(n, sub=2), "icn": f"PCNW{n:03d}", "received": after(70), "lines": [
@@ -773,16 +781,39 @@ def p5_item(store, cid):
     return got[0]
 
 
-def test_p5_a_denial_whose_payers_own_reversed_answer_put_all_of_it_on_the_deductible_is_the_patients(world, tmp_path):
+def test_p5_a_contractual_denial_that_stands_is_never_billed_to_the_patient_and_is_worth_the_share(world, tmp_path):
     """The pattern (6 items, $1,045.37 listed): the payer's first answer allowed $98.00 and put all of it on the
-    deductible; it reversed that answer when the claim came again and denied it (CO-129 MA67). The denial was sized at the
-    payer's usual rate ($150.00), but the payer owes nothing for the service: the $98.00 is the patient's. EMA shows nothing
-    open only because its posting rule wrote the $190.00 off the day the denial's remittance posted: nobody decided it and
-    the patient paid nothing, so the share is still to collect (the owner's rule 2). The item stays listed as the patient's
-    share to bill, sized at $98.00, never the payer's rate, kept out of every appeal, with the reversed answer, the reversal
-    and EMA's postings as proof; the next step says to put the share back on the line before the bill."""
+    deductible; it reversed that answer when the claim came again and denied it (CO-129 MA67), and EMA's posting rule wrote
+    the $190.00 off the day the denial's remittance posted. Once the payer processes the claim again as its first answer
+    did it owes nothing for the service: the work is worth the $98.00 share, never the payer's $150.00. But the denial that
+    stands is a contractual one, and under a CO answer the patient owes nothing: the patient is never billed (the mend of
+    3 Dec 2026; on the real data every bill P5 made stood under a CO denial). The work is the payer's, decided by today's
+    rules (open: read the reason), sized at the share, with the share's own words as its basis."""
     store, lg = world
     cid = p5_world(store, lg, tmp_path, n=61)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert r["work_state"] == "work_now" and r["state_rule"] != "bill_patient", (r["state_rule"], r["state_basis"])
+    assert r["appeal_block"] != "patient_share" and "bill the patient" not in (r["state_basis"] or ""), (r["appeal_block"], r["state_basis"])
+    assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
+    from remitwatch import story
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY_P5)["next_step"]
+    assert nxt["route"] != "bill_patient" and not nxt["action"].startswith("Bill the patient"), (nxt["route"], nxt["action"])
+    assert nxt["expected_cents"] == 9800 and nxt["expected_basis"].startswith("the share the payer's own first answer"), (
+        nxt["expected_cents"], nxt["expected_basis"])
+    assert "while its denial stands the patient owes nothing" in nxt["expected_basis"], nxt["expected_basis"]
+
+
+def test_p5_with_the_payers_standing_answer_on_the_patient_the_share_is_billed_put_back_on_the_line_first(world, tmp_path):
+    """The same reversed first answer ($98.00 all on the deductible), and the answer that stands puts the claim on the
+    patient (PR-227: information the patient was to send is missing), yet EMA's posting rule wrote the $190.00 off the day
+    the remittance posted (CO-227). Nobody decided it and the patient paid nothing: the $98.00 is the patient's to collect
+    (the owner's rule 2). The item is the patient's share to bill, sized at $98.00, never the payer's rate, kept out of
+    every appeal, with the reversed answer, the reversal and EMA's postings as proof; the next step puts the share back on
+    the line before the bill."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=57, group="PR", reason="227")
     run(store, TODAY_P5)
     r = p5_item(store, cid)
     assert (r["work_state"], r["state_rule"], r["appeal_block"]) == ("work_now", "bill_patient", "patient_share"), (r["state_rule"], r["state_basis"])
@@ -796,16 +827,31 @@ def test_p5_a_denial_whose_payers_own_reversed_answer_put_all_of_it_on_the_deduc
     store.conn.row_factory = None
     nxt = story.explain(store.conn, r["finding_id"], today=TODAY_P5)["next_step"]
     assert (nxt["route"], nxt["expected_cents"]) == ("bill_patient", 9800), (nxt["route"], nxt["expected_cents"], nxt["action"])
-    # EMA shows $0 open: the step puts the patient's $98.00 back on the line (the posting rule's write-off, CO-129) first
-    assert any("$98.00" in x and "CO-129" in x and "back" in x for x in nxt["steps"]), nxt["steps"]
+    # EMA shows $0 open: the step puts the patient's $98.00 back on the line (the posting rule's write-off, CO-227) first
+    assert any("$98.00" in x and "CO-227" in x and "back" in x for x in nxt["steps"]), nxt["steps"]
 
 
-def test_p5_when_the_patient_paid_the_share_the_item_is_done_with_its_proof(world, tmp_path):
-    """Settled: EMA posted the first answer (the CO-45 $92.00 under its check) and the patient paid the $98.00 the payer
-    put on the deductible; the denial's posting took nothing off. Nothing is open and the patient's money covers the share:
-    done, with the reversed answer, the reversal and EMA's postings as proof."""
+@pytest.mark.parametrize("reason", ["129", "96"])
+def test_p5_a_patient_who_paid_the_share_under_a_contractual_denial_never_closes_the_item(world, tmp_path, reason):
+    """EMA posted the first answer (the CO-45 $92.00 under its check) and the patient paid the $98.00 the payer put on the
+    deductible; then the denial that stands (CO-129; CO-96, not covered) put the service on the practice, so the patient
+    owed nothing under it. The patient's money never closes the item (the mend of 3 Dec 2026): today's rules decide
+    (patient_paid_co: appeal it, or refund the patient), worth the $98.00 share at stake, never the payer's $150.00."""
     store, lg = world
-    cid = p5_world(store, lg, tmp_path, n=67, patient_paid=True)
+    cid = p5_world(store, lg, tmp_path, n={"129": 67, "96": 78}[reason], reason=reason, patient_paid=True)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "patient_paid_co"), (r["work_state"], r["state_rule"], r["state_basis"])
+    assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
+
+
+def test_p5_when_the_patient_paid_the_share_the_payers_standing_answer_put_on_them_the_item_is_done_with_its_proof(world, tmp_path):
+    """Settled: EMA posted the first answer (the CO-45 $92.00 under its check) and the patient paid the $98.00 the payer put
+    on the deductible; the answer that stands puts the claim on the patient (PR-227) and its posting took nothing off.
+    Nothing is open and the patient's money covers the share: done, with the reversed answer, the reversal and EMA's
+    postings as proof."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=58, group="PR", reason="227", patient_paid=True)
     run(store, TODAY_P5)
     r = p5_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("done", "payer_share_was_patients"), (r["state_rule"], r["state_basis"])
@@ -827,19 +873,85 @@ def test_p5_a_persons_later_write_off_goes_to_the_owners_list_never_closed_by_th
     assert (r["work_state"], r["state_rule"]) == ("accepted", "staff_writeoff"), (r["work_state"], r["state_rule"], r["state_basis"])
 
 
-def test_p5_a_later_write_off_emas_outcome_reads_as_a_persons_is_the_share_taken_off(world, tmp_path):
+def test_p5_a_write_off_of_a_charge_a_contractual_denial_left_on_the_practice_is_never_read_as_the_share_taken_off(world, tmp_path):
     """A person wrote the $190.00 off after the day EMA posted the denial, the same day EMA posted $0 under another check:
-    guard A's staff write-off reads that day as a remittance's and leaves it, but EMA's own reading (a write-off posted after
-    the payer's answer is a person's doing) holds. The share was taken off by a person: done, with the write-off as proof,
-    never billed to the patient and never back on Work now."""
+    guard A's staff write-off reads that day as a remittance's and leaves it. The denial that stands (CO-129) leaves the
+    charge on the practice, so that write-off is no patient's share taken off: P5 steps aside (the mend of 3 Dec 2026) and
+    today's rules decide (worked since the answer: appeal at the next level), worth the share, never closed by P5."""
     store, lg = world
     cid = p5_world(store, lg, tmp_path, n=70, person_writeoff="remit_day")
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert r["state_rule"] != "payer_share_was_patients" and r["work_state"] in ("work_now", "waiting"), (
+        r["work_state"], r["state_rule"], r["state_basis"])
+    assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
+
+
+def test_p5_a_later_write_off_after_the_payer_reversed_its_denial_too_is_the_share_taken_off(world, tmp_path):
+    """The payer reversed its denial too (nothing of the item's own answers stands: the real data's Anthem item, whose
+    denial was reversed when the claim was processed again), and a person wrote the $190.00 off in EMA on the day EMA
+    posted that reversal's remittance: guard A's staff write-off reads the day as a remittance's and leaves it, but EMA's own
+    reading holds (a write-off posted after the payer's answer is a person's doing). The share was taken off by a person:
+    done, with the write-off as proof, never billed to the patient and never back on Work now."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=59, person_writeoff="remit_day", denial_reversed=True)
     run(store, TODAY_P5)
     r = p5_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("done", "payer_share_was_patients"), (r["work_state"], r["state_rule"], r["state_basis"])
     assert "a person took it off" in r["state_basis"], r["state_basis"]
     st = state_now(store, r, TODAY_P5)
     assert any(e["kind"] == "write_off" for e in st["evidence"]), st["evidence"]
+
+
+@pytest.mark.parametrize("decision", ["to_do", "pursue", "switch_off", "batch", "work_after"])
+def test_p5_a_later_write_off_never_closes_the_item_where_guard_as_exits_hold(world, tmp_path, monkeypatch, decision):
+    """The same reversed denial and later write-off, and one of guard A's exits (settled.staff_writeoff) holds: the owner
+    set the item back to To do after the write-off; chose Pursue for its pattern on the Write-off policy page ('the items
+    stay in the work queue'); switched staff write-offs off; EMA shows the same reason posted that day on eleven other
+    patients' lines, part of each charge (a bulk posting: nobody's decision on the item); or the A/R note says the appeal
+    went to the payer after the write-off (the work reopened it). EMA's reading of the write-off as a person's decides
+    nothing then (the mend of 3 Dec 2026, review B1 and B2): the item stays in the work queue, worth the share."""
+    store, lg = world
+    extra, ar = [], None
+    if decision == "batch":
+        for i in range(1, 12):
+            lk, sv = F.link_no(300 + i), SVC_P5 + dt.timedelta(days=i)
+            extra += [charge(lk, "88305", 150, svc=sv, posted=sv + dt.timedelta(days=2), patient=i % 4, dob=dt.date(1950, 1, i + 1)),
+                      F.production_row(link=lk, cpt="88305", svc=sv, posted=SVC_P5 + dt.timedelta(days=76), payer=P["bcbs"],
+                                       reason="CO-45", contractual=40, patient=i % 4, dob=dt.date(1950, 1, i + 1))]
+    if decision == "work_after":
+        ar = {"Last Billing Note": "06/05 appeal sent to payer with records"}
+    orig = globals()["load"]
+
+    def load_also(store_, ledger, tp, own_rows, ar_rows=None):
+        if ar and ar_rows:
+            ar_rows = [dict(x, **ar) for x in ar_rows]
+        return orig(store_, ledger, tp, list(own_rows) + extra, ar_rows)
+    monkeypatch.setitem(globals(), "load", load_also)
+    cid = p5_world(store, lg, tmp_path, n=60, person_writeoff="remit_day", denial_reversed=True)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    if decision in ("to_do", "pursue", "switch_off"):
+        assert (r["work_state"], r["state_rule"]) == ("done", "payer_share_was_patients"), (r["work_state"], r["state_rule"], r["state_basis"])
+        at = "2026-06-20T15:00:00+00:00"            # after the write-off of May 31, before today
+        if decision == "to_do":
+            actions.apply_status(store.conn, r["finding_id"], "open", actor="Owner Test", at=at)
+        elif decision == "pursue":
+            from remitwatch.ema_checks import _pattern
+            assert actions.apply(store.conn, {"kind": "ema_policy", "pattern": _pattern(r, "CO-45"), "decision": "pursue", "at": at})
+        else:
+            assert actions.apply(store.conn, {"kind": "owner_switch", "name": "staff_writeoffs", "on": False, "actor": "Owner Test",
+                                              "at": at})
+        store.conn.commit()
+        run(store, TODAY_P5)
+        r = p5_item(store, cid)
+    assert r["state_rule"] != "payer_share_was_patients", (decision, r["work_state"], r["state_rule"], r["state_basis"])
+    assert r["work_state"] in ("work_now", "waiting"), (decision, r["work_state"], r["state_rule"], r["state_basis"])
+    assert r["shortfall_cents"] == 9800, (decision, r["shortfall_cents"])
+    if decision == "to_do":
+        assert r["work_state"] == "work_now", (r["work_state"], r["state_rule"], r["state_basis"])
+    if decision == "work_after":
+        assert (r["work_state"], r["state_rule"]) == ("waiting", "work_waiting"), (r["work_state"], r["state_rule"], r["state_basis"])
 
 
 def test_p5_an_appeal_already_on_file_holds_the_item_sized_at_the_patients_share(world, tmp_path):
@@ -861,11 +973,29 @@ def test_p5_an_appeal_already_on_file_holds_the_item_sized_at_the_patients_share
         nxt["expected_cents"], nxt["expected_basis"])
 
 
-def test_p5_with_the_patients_share_still_open_in_ema_the_work_is_billing_the_patient_never_the_payer(world, tmp_path):
-    """EMA still shows the line open: the work is billing the patient the $98.00 the payer put on the deductible, sized at
-    that share (never the payer's $150.00), kept out of every appeal."""
+def test_p5_with_the_patients_share_open_in_ema_under_a_contractual_denial_the_work_is_never_billing_the_patient(world, tmp_path):
+    """EMA still shows the line open and the denial that stands is contractual (CO-129): the patient owes nothing under it,
+    so the work is never billing the patient (the mend of 3 Dec 2026). Today's rules decide it (open), worth the $98.00
+    share, never the payer's $150.00."""
     store, lg = world
     cid = p5_world(store, lg, tmp_path, n=62, ema_open=True)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert r["work_state"] == "work_now" and r["state_rule"] != "bill_patient", (r["state_rule"], r["state_basis"])
+    assert r["appeal_block"] != "patient_share", r["appeal_block"]
+    assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
+    from remitwatch import story
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY_P5)["next_step"]
+    assert nxt["route"] != "bill_patient" and not nxt["action"].startswith("Bill the patient"), (nxt["route"], nxt["action"])
+
+
+def test_p5_with_the_patients_share_still_open_in_ema_the_work_is_billing_the_patient_never_the_payer(world, tmp_path):
+    """EMA still shows the line open and the answer that stands puts the claim on the patient (PR-227): the work is billing
+    the patient the $98.00 the payer's first answer put on the deductible, sized at that share (never the payer's $150.00
+    nor the $190.00 the PR-227 answer named), kept out of every appeal."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=56, group="PR", reason="227", ema_open=True)
     run(store, TODAY_P5)
     r = p5_item(store, cid)
     assert (r["work_state"], r["state_rule"], r["appeal_block"]) == ("work_now", "bill_patient", "patient_share"), (r["state_rule"], r["state_basis"])
@@ -878,8 +1008,31 @@ def test_p5_with_the_patients_share_still_open_in_ema_the_work_is_billing_the_pa
     assert (nxt["route"], nxt["expected_cents"]) == ("bill_patient", 9800), (nxt["route"], nxt["expected_cents"], nxt["action"])
     assert nxt["action"].startswith("Bill the patient $98.00") and "deductible" in nxt["action"], nxt["action"]
     assert "reversed" in nxt["expected_basis"] and "Medicaid" not in nxt["expected_basis"], nxt["expected_basis"]
-    assert any("$92.00" in s and "$190.00" in s for s in nxt["steps"]), nxt["steps"]
-    assert not [s for s in nxt["steps"] if "$0 " in s or "$0," in s or s.rstrip(".").endswith("$0")], nxt["steps"]
+
+
+@pytest.mark.parametrize("reason", ["97", "45"])
+def test_p5_a_bundling_or_whole_charge_contractual_answer_that_stands_is_never_billed_to_the_patient(world, tmp_path, reason):
+    """The real data's other two bills: a bundling denial (CO-97) and a contractual reduction of the whole charge (CO-45)
+    standing after the reversed first answer, EMA's line open. Under either the patient owes nothing: never a bill, the
+    work the payer's, worth the $98.00 share."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n={"97": 66, "45": 74}[reason], reason=reason, ema_open=True)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert r["work_state"] == "work_now" and r["state_rule"] != "bill_patient", (r["state_rule"], r["state_basis"])
+    assert r["appeal_block"] != "patient_share", r["appeal_block"]
+    assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
+
+
+def test_p5_with_nothing_of_the_payers_own_standing_the_patient_is_never_billed_on_a_guess(world, tmp_path):
+    """The payer reversed its denial too (it will process the claim again) and EMA shows the line open: no answer that
+    stands puts the share on the patient, so no bill; today's rules decide, worth the $98.00 share."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=79, ema_open=True, denial_reversed=True)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert r["work_state"] == "work_now" and r["state_rule"] != "bill_patient", (r["state_rule"], r["state_basis"])
+    assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
 
 
 def test_p5_control_a_medicaid_plans_reversed_answer_never_makes_a_bill_to_its_member(world, tmp_path):
