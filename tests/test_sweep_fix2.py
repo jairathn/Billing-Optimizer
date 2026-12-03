@@ -842,6 +842,10 @@ def test_m1_an_authorization_denial_the_patient_paid_or_a_note_calls_paid_is_nev
     x = st(store, AUTH_TODAY)
     want = {"patient_paid": "patient_paid_co", "note_paid": "note_says_paid"}[on_file]
     assert (x["work_state"], x["rule"]) == ("work_now", want), (x["work_state"], x["rule"], x["state_basis"])
+    from tests.test_story import plain
+    out = story.explain(store.conn, "F1", ledger=None, today=AUTH_TODAY)
+    plain(out)
+    assert out["next_step"]["route"] != "nothing", out["next_step"]         # the drawer offers the work: a refund, a check of EMA
 
 
 def _whole_claim_late(s, *, dos: D) -> None:
