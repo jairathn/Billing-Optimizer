@@ -33,10 +33,12 @@ DROP = {"patient", "member_id", "patient_last", "patient_first", "patient_middle
         "note_hash", "last_note_hash", "person", "person_key", "patient_key", "claim_key", "transaction_key", "line_key",
         "file_sha256", "original_reference_number", "line_control_number", "reference", "mrn", "provider", "referring_provider",
         "row_fingerprint", "bill_item_id", "first_key", "claim_837_key", "line_837_key", "facility", "hin", "pccn", "twin_link",
-        "links", "link", "item_key", "auth_number", "prior_auth", "policy_number", "group_number", "rendering_provider_id"}
+        "links", "link", "item_key", "auth_number", "prior_auth", "policy_number", "group_number", "rendering_provider_id",
+        "tags"}
 DATE = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)(?:[T ][0-9:.]+Z?)?\b")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 WORDS = re.compile(r"\b(" + "|".join(MONTHS) + r") (\d{1,2}), (20\d\d)\b")       # the pages' "Mar 3, 2026"
+CHECK = re.compile(r"\b(checks?(?: no\.?| number| #)?(?: ending(?: in)?)?:?\s*)\d{3,}\b", re.I)   # a check's digits
 
 
 def rel(day0: dt.date, m: re.Match) -> str:
@@ -67,6 +69,7 @@ class Masker:
     def text(self, s: str) -> str:
         s = DATE.sub(lambda m: rel(self.day0, m), s)
         s = WORDS.sub(lambda m: rel_words(self.day0, m), s)
+        s = CHECK.sub(lambda m: m.group(1) + "####", s)
         for raw in sorted(self.ids, key=len, reverse=True):
             s = s.replace(raw, self.ids[raw])
         return s
