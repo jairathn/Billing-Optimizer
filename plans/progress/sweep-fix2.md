@@ -118,7 +118,12 @@ so the item stays listed by its work; only the detection's deadline sentence lea
 - On the final code (9261b91), the same files plus five more that run detection or EMA's readers on both hosts
   (test_cloud, test_remitwatch, test_ema_ledger, test_ema_reports, test_fx_hosts): 86 files, one environment at a time.
   venv-newest (Python 3.13, SQLite 3.53, FastAPI 0.165, Starlette 1.10): 4808 passed, 1 skipped (the private-words scan,
-  run on its own below).
+  run on its own below). venv312 (Python 3.12.3, SQLite 3.45.1): 4808 passed, 1 skipped. venv311 (Python 3.11.1, SQLite
+  3.40.0): 4471 passed, 100 skipped, 118 failed and 101 errors, all 219 the AttributeError of a build with no
+  Connection.serialize or deserialize (read section by section from the log; test_cloud, test_hooks, test_hook_review,
+  test_skin_subs and the like, and in this unit's file only the P1 test that loads the serverless image from bytes).
+- tests/test_docs.py with REMITWATCH_PRIVATE_WORDS set to the private list kept outside the repository: 41 passed.
+- No page, setting or doc changed: the node checks and .env.example are untouched.
 
 ## Measured on the private copy (world3, two cycles and the owner's 77600 rule, gold check)
 
