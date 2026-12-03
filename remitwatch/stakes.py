@@ -1053,6 +1053,48 @@ def auth_denial(f: dict) -> bool:
     return f.get("signal") == "DENIED_AUTH" or str(f.get("carc") or "") in AUTH_REASONS
 
 
+# an answer that says the number on the claim was missing, invalid or did not apply (CARC 15), that the authorization code
+# was invalid (RARC M62), or that the claim does not match the services authorized (RARC N54): a corrected claim with the
+# right number, or with what the authorization covers, is what such an answer asks for (the check of 3 Dec 2026)
+NUMBER_QUESTIONED_CARCS = frozenset({"15"})
+NUMBER_QUESTIONED_RARCS = frozenset({"M62", "N54"})
+
+
+def number_questioned(carcs: Any, rarcs: Any) -> bool:
+    """Whether a payer's reasons (CARCs) or remarks (RARCs) say the authorization number on the claim was wrong for it."""
+    up = lambda xs: {c for c in re.split(r"[^A-Z0-9]+", ",".join(str(x) for x in xs or ()).upper()) if c}     # noqa: E731
+    return bool(up(carcs) & NUMBER_QUESTIONED_CARCS or up(rarcs) & NUMBER_QUESTIONED_RARCS)
+
+
+def _answer_codes(fx: dict) -> tuple[set, set]:
+    """The item's reasons and remarks: its own, and every adjustment and remark on its own remittance rows (states.own_rows),
+    the line's and the claim's, any group."""
+    from .states import own_rows
+    f = fx["item"]
+    carcs, rarcs = {str(f.get("carc") or "")}, {str(f.get("rarc") or "")}
+    for x in own_rows(fx):
+        carcs |= {str(c) for _g, c, _a in list(x.get("adj") or []) + list(x.get("cadj") or [])}
+        rarcs |= {str(c) for c in list(x.get("rmk") or []) + list(x.get("crmk") or [])}
+    return carcs, rarcs
+
+
+def money_or_paid_note(fx: dict) -> str | None:
+    """The check of 3 Dec 2026: what states._decide reads after guard JLM and before any window closes an item, which a
+    rule that closes an item as lost on a deadline (filed late, P5; an authorization window, P6) must leave to it. EMA shows
+    the line settled with money on it (states.settled_in_ema: insurance money another payer may have paid, a share the
+    payer's later answer put on the patient, or what the patient paid on a denial that leaves the service on the practice,
+    which may be owed back: 'appeal it, or refund the patient'), or a billing note read as saying the payer paid, written
+    from the payer's answer on (note_says_paid: a person checks EMA first). The rule that lists or closes it with that
+    money, or None."""
+    from .states import _evidence, settled_in_ema
+    if settled_in_ema(fx):
+        return "settled_in_ema"
+    on = fx["item"].get("payment_date") or ""
+    if any(e["kind"] == "note_paid" and (e.get("date") or "") >= on for e in _evidence(fx)):
+        return "note_says_paid"
+    return None
+
+
 def _auth_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
     """C16: whether any claim sent for an EMA authorization denial's bill carries an authorization number. P6 (sweep fix
     2): for an authorization denial from a remittance, the bill's sends (no voids) and how many carry an authorization
@@ -1098,9 +1140,13 @@ def auth_on_claim(fx: dict) -> dict | None:
     """P6 (sweep fix 2): an authorization denial from a remittance whose every claim sent (837, no voids) carried an
     authorization number, and nobody worked it (a person's retro authorization, a note, a status or a fax in RemitWatch;
     an appeal, a call or a resubmission EMA or its A/R records since the answer): a corrected claim has nothing new to
-    add, so its window is no route. The bill's sends ('auth_sent'), or None."""
+    add, so its window is no route. Never when the payer's answer says the number was wrong for the claim (CO-15, M62,
+    N54: number_questioned), as a corrected claim with the right one is then what it asks for. The bill's sends
+    ('auth_sent'), or None."""
     a = (fx.get("jlm") or {}).get("auth_sent")
     if not isinstance(a, dict) or not a.get("sends") or a.get("with_number") != a.get("sends") or not auth_denial(fx["item"]):
+        return None
+    if number_questioned(*_answer_codes(fx)):
         return None
     return None if person_acted(fx) or worked_since_answer(fx) else a
 
@@ -1246,9 +1292,13 @@ def _filed_late(fx, j, today, put, res, past_all):
     payer's answer (the most a rebill after a wrong payer's answer is given: the owner's question names it). Only where the
     837s on file reach back far enough that no earlier send can hide before them: before the service, or before the
     payer's limit when the 835s (which reach back before the service) show no payer answered the bill before the first
-    send on file. No 835 received date or EMA submission date inside the limit may contradict it."""
+    send on file. No 835 received date or EMA submission date inside the limit may contradict it. Never where EMA shows
+    money on the line or a note says the payer paid (money_or_paid_note): a late filing leaves the service on the practice,
+    so what the patient paid for it may be owed back, and the release's later rules list it (the check of 3 Dec 2026)."""
     f = fx["item"]
     if not (f.get("signal") == "DENIED_TIMELY_FILING" or str(f.get("carc") or "") == "29"):
+        return None
+    if money_or_paid_note(fx):
         return None
     dos, code = str(f.get("service_date") or "")[:10], f.get("procedure_code")
     first_837 = j.get("first_837")
@@ -1352,11 +1402,13 @@ def _filed_late_by_charge(fx, j, tp, put, res):
 def _auth_window_closed(fx, j, today, put, res, past_all):
     """P6 (sweep fix 2): an authorization denial past its dispute window, every claim sent having carried an authorization
     number (auth_on_claim): no window is left, as a corrected claim has nothing new to add. Expired, with the 837 that
-    carried the number, the denial and the dispute window as proof."""
+    carried the number, the denial and the dispute window as proof. Never where EMA shows money on the line or a note says
+    the payer paid (money_or_paid_note): what the patient paid on a CO-197 may be owed back, and the release's later rules
+    list it (the check of 3 Dec 2026)."""
     if not past_all:
         return None
     a = auth_on_claim(fx)
-    if not a:
+    if not a or money_or_paid_note(fx):
         return None
     f = fx["item"]
     lw = res.get("last_window") or {}

@@ -5289,7 +5289,7 @@ class Detector:
                 # Advantage: a year from the date of service): the later date is the payer's limit
                 rems = ",".join(x for x in [rarc or ""] + list(self.claim_rem.get(base.get("claim_key"), [])) if x)
                 alt = corrected_rule(grp, kind, rems, signal, carc, **facts)
-                if alt and self._auth_on_every_send(signal, carc, base, fid):
+                if alt and self._auth_on_every_send(signal, carc, base, fid, rems):
                     # sweep fix 2, P6: every claim sent for the bill carried an authorization number and nobody worked the
                     # item: a corrected claim has nothing new to add, so its window is no route (states.windows agrees)
                     alt = None
@@ -12634,13 +12634,19 @@ class Detector:
                 self._retire(_fid("EMA_DENIED", k[0], k[1]), "ema_paid_at_day_share")
         self.ema_counts["ema_paid_at_day_share"] = int(got.get("n") or 0)
 
-    def _auth_on_every_send(self, signal: str, carc: str | None, base: dict, fid: str) -> bool:
+    def _auth_on_every_send(self, signal: str, carc: str | None, base: dict, fid: str, rems: str = "") -> bool:
         """Sweep fix 2, P6: an authorization denial (stakes.auth_denial) of a bill whose every claim sent (837, no voids)
         carried an authorization number, on an item nobody worked in RemitWatch (a person's retro authorization, a note, a
-        status, a fax: stakes.person_acted reads the same). The bills' sends are read once per run."""
+        status, a fax: stakes.person_acted reads the same). Never when the answer says the number was wrong for the claim
+        (CO-15, M62, N54 on the line or the claim: stakes.number_questioned, as stakes.auth_on_claim reads it). The bills'
+        sends are read once per run."""
         from . import stakes
         from .results import SYSTEM_ACTORS
         if not stakes.auth_denial({"signal": signal, "carc": carc}):
+            return False
+        lk, ck = base.get("line_key"), base.get("claim_key")
+        reasons = [carc] + [rc for _g, rc, _a in list(self.adj.get(lk, ()) if lk else ()) + list(self.claim_adj.get(ck, ()) if ck else ())]
+        if stakes.number_questioned(reasons, [rems] + list(self.rem.get(lk, ()) if lk else ())):
             return False
         sends = self.__dict__.get("_auth_sends")
         if sends is None:

@@ -522,11 +522,11 @@ def same_day_visit(dos: D, link: int = 61) -> dict:
     return charge(F.link_no(link), cpt="99212", patient=3, svc=dos, posted=dos + dt.timedelta(days=1))
 
 
-def ema_denied_late(s, ledger, tmp_path, *, dos: D, entered: D, denied: D, extra=(), patient=1, reach=True):
+def ema_denied_late(s, ledger, tmp_path, *, dos: D, entered: D, denied: D, extra=(), patient=1, reach=True, write_off=True):
     """An EMA_DENIED item (no 835, no 837): VA Community Care's CO-29 posted in EMA on `denied` for 99213 of `dos`, whose
     charge first went into EMA on `entered`. With `reach`, EMA's Production on file is an export by service date that holds
     every posting of the service; without it, an export by posted date that starts with that charge entry (an entry made
-    before it, then voided, is not in it)."""
+    before it, then voided, is not in it). Without `write_off`, EMA holds the payer's $0 and no write-off of the charge."""
     lk = F.link_no(1)
     item(s, signal="EMA_DENIED", category="denial", carc="29", procedure_code="99213", billed_code="99213",
          service_date=dos.isoformat(), payment_date=None, line_key=None, claim_key=None, transaction_key=None,
@@ -534,8 +534,9 @@ def ema_denied_late(s, ledger, tmp_path, *, dos: D, entered: D, denied: D, extra
          expected_cents=9000, shortfall_cents=9000, appeal_deadline=(denied + dt.timedelta(days=120)).isoformat(),
          patient_control_number=F.claim_id(1), evidence={"ema_link": lk, "lines": [["99213", dos.isoformat(), 15000]]})
     who = {"patient": patient, "svc": dos, "payer": F.PAYERS["va"], "primary": F.PAYERS["va"]}
-    rows = [charge(lk, posted=entered, primary=F.PAYERS["va"], patient=patient, svc=dos),
-            pay(lk, "VA-CHK-1", 0, posted=denied, **who), adj(lk, "CO-29", 150, posted=denied, status="Denied", **who)]
+    rows = [charge(lk, posted=entered, primary=F.PAYERS["va"], patient=patient, svc=dos), pay(lk, "VA-CHK-1", 0, posted=denied, **who)]
+    if write_off:
+        rows.append(adj(lk, "CO-29", 150, posted=denied, status="Denied", **who))
     load(s, ledger, tmp_path, rows + ([same_day_visit(dos)] if reach else []) + list(extra)
          + [later(posted=denied + dt.timedelta(days=10))])
 
@@ -671,17 +672,17 @@ from tests import test_guard_jlm as J  # noqa: E402
 AUTH_DOS, AUTH_ANSWER, AUTH_TODAY = "2024-12-10", "2025-01-01", "2025-12-01"
 
 
-def _auth_world(s, *, prior_auth: str | None) -> None:
-    """Anthem's Medicare Advantage plan denied 11102 CO-197 on Jan 1, 2025 (its 120 days to dispute end May 1, 2025); a
-    corrected claim may go within a year of the Dec 10, 2024 service (Dec 10, 2025). The bill's 837 carried authorization
-    `prior_auth` (or none)."""
+def _auth_world(s, *, prior_auth: str | None, carc: str = "197", rmk=()) -> None:
+    """Anthem's Medicare Advantage plan denied 11102 CO-197 (or CO-`carc`, with the remarks `rmk`) on Jan 1, 2025 (its 120
+    days to dispute end May 1, 2025); a corrected claim may go within a year of the Dec 10, 2024 service (Dec 10, 2025).
+    The bill's 837 carried authorization `prior_auth` (or none)."""
     _tables_837(s)
     _send837(s, "A0", F.claim_id(9), "2024-11-01", [("99212", "", 1, "2024-10-30")], sub="OTHER")    # the 837s reach back
     _send837(s, "A1", F.claim_id(1), "2024-12-12", [("11102", "", 1, AUTH_DOS)], payer="ANTHEM BLUE CROSS", payer_id="00560",
              sub="M-AUTH-1", prior_auth=prior_auth)
     remit(s, trace=F.check_no(1), paid_on=AUTH_ANSWER, payer="ANTHEM BLUE CROSS", claims=[
         {"pcn": F.claim_id(1), "cfi": "16", "received": "2024-12-16",
-         "lines": [ln("11102", 180, 0, [("CO", "197", 180)], svc=AUTH_DOS)]}])
+         "lines": [ln("11102", 180, 0, [("CO", carc, 180)], svc=AUTH_DOS, rmk=rmk)]}])
 
 
 def _auth_item(s) -> dict:
@@ -790,3 +791,217 @@ def test_the_new_states_read_plainly_in_the_drawer(store, ledger, tmp_path):
     out = story.explain(store.conn, "F1", ledger=None, today=AUTH_TODAY)
     plain(out)
     assert out["next_step"]["route"] == "nothing", out["next_step"]
+
+
+# ============================================== the independent check of 3 Dec: nothing that truly needs work leaves the list
+# (1) P5 and P6 closed an item as lost before the release's later rules read the money on EMA's line or a note that says the
+# payer paid; (2) a newer answer of the claim by the payer did not bring P4's payment back; (3) P6 closed a denial whose own
+# remittance says the number on the claim was invalid
+from tests.test_guard_jlm import _timely_item  # noqa: E402
+from tests.test_states import S, SVC, patient_pay  # noqa: E402
+
+AUTH_SVC = D(2024, 12, 10)
+
+
+def _auth_item_on_file(s, *, carc: str = "197", rmk=()) -> None:
+    """The P6 item as detection saves it: Anthem's Medicare Advantage plan denied 11102 CO-197 (or CO-`carc` with the
+    remarks `rmk`) on Jan 1, 2025 (its window to dispute closed May 1, 2025, the only deadline saved), and the bill's 837
+    carried authorization A1."""
+    _auth_world(s, prior_auth="A1", carc=carc, rmk=rmk)
+    tk = s.conn.execute("SELECT transaction_key FROM transactions WHERE trace_number=?", (F.check_no(1),)).fetchone()[0]
+    item(s, signal="DENIED_AUTH", carc=carc, rarc=",".join(rmk) or None, procedure_code="11102", billed_code="11102",
+         service_date=AUTH_DOS, payment_date=AUTH_ANSWER, payer_name="ANTHEM BLUE CROSS", payer_group="Anthem / BCBS Medicare Advantage",
+         payer_kind="medicare_advantage", charge_cents=18000, line_key=line_key(s, tk), claim_key=f"{tk}-0", transaction_key=tk,
+         appeal_deadline="2025-05-01")
+
+
+def _read_as_paid(s) -> None:
+    """The A/R note reader read the line's billing note as saying the payer paid (note_kind 'paid'), as the model stores it."""
+    s.conn.execute("UPDATE ema_ar SET note_kind = 'paid' WHERE has_note = 1")
+    s.conn.commit()
+
+
+@pytest.mark.parametrize("on_file", ["patient_paid", "note_paid"])
+def test_m1_an_authorization_denial_the_patient_paid_or_a_note_calls_paid_is_never_closed_as_lost(store, ledger, tmp_path, on_file):
+    """The check's probes 1 and 3. The P6 item (the claim carried the number, every window closed), and either EMA shows
+    the payer's $0 and the patient's payment of the whole $180 with the line closed, or the line's billing note was read
+    as saying the payer paid. CO-197 leaves the service on the practice: what the patient paid may be owed back ('appeal
+    it, or refund the patient', patient_paid_co), and a note that says paid is checked in EMA first (note_says_paid). The
+    release lists both; neither is closed as lost (auth_on_claim)."""
+    _auth_item_on_file(store)
+    if on_file == "patient_paid":
+        load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="11102", amount=180, svc=AUTH_SVC, posted=D(2024, 12, 11)),
+                                       pay(F.link_no(1), F.check_no(1), 0, cpt="11102", svc=AUTH_SVC, posted=D(2025, 1, 6)),
+                                       patient_pay(180, cpt="11102", svc=AUTH_SVC, posted=D(2025, 2, 3)), later(posted=D(2025, 11, 20))])
+    else:
+        load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="11102", amount=180, svc=AUTH_SVC, posted=D(2024, 12, 11)),
+                                       later(posted=D(2025, 11, 20))],
+             ar_rows=[F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=180, current=180,
+                               aging=D(2025, 11, 20), svc=AUTH_SVC, cpt="11102", note="11/14/2025 payment issued per the plan")])
+        _read_as_paid(store)
+    x = st(store, AUTH_TODAY)
+    want = {"patient_paid": "patient_paid_co", "note_paid": "note_says_paid"}[on_file]
+    assert (x["work_state"], x["rule"]) == ("work_now", want), (x["work_state"], x["rule"], x["state_basis"])
+
+
+def _whole_claim_late(s, *, dos: D) -> None:
+    """Anthem's whole-claim CO-29 of Jul 10, 2026 (no code on the item, no 837): 99213 of `dos`, its charge entered in EMA
+    108 days after the service, past Anthem's 90 days."""
+    tk = remit(s, trace=F.check_no(1), paid_on="2026-07-10", claims=[
+        {"pcn": F.claim_id(1), "status": "4", "received": None, "lines": [ln("99213", 150, 0, [("CO", "29", 150)], svc=dos.isoformat())]}])
+    item(s, signal="CLAIM_DENIED_UNPAID", category="denial", carc="29", procedure_code=None, billed_code=None, line_key=None,
+         claim_key=f"{tk}-0", transaction_key=tk, payment_date="2026-07-10", charge_cents=15000, ema_link=F.link_no(1),
+         service_date=dos.isoformat(), evidence={"codes": ["99213"], "unpaid": [["99213", dos.isoformat()]], "ema_link": F.link_no(1)})
+
+
+@pytest.mark.parametrize("route", ["ema_denied", "whole_claim", "837"])
+def test_m1_what_the_patient_paid_on_a_claim_filed_late_stays_owed_back_never_lost(store, ledger, tmp_path, route):
+    """The check's probe 2. A late filing leaves the service on the practice (CO-29): what the patient paid for it may be
+    owed back, so EMA's line closed by the patient's payment keeps the item listed ('appeal it, or refund the patient',
+    patient_paid_co), whatever proves the filing late: EMA's charge entry for VA's EMA denial (P5) or for Anthem's
+    whole-claim denial (P5, the check's probe), or the 837 sent after UnitedHealthcare's 90 days (the release's own route,
+    which closed it as lost too). Without the payment each is lost (the P5 tests, test_guard_jlm's O tests)."""
+    if route == "ema_denied":
+        dos = D(2025, 1, 10)
+        ema_denied_late(store, ledger, tmp_path, dos=dos, entered=D(2025, 8, 23), denied=D(2025, 9, 4), write_off=False,
+                        extra=[patient_pay(150, patient=1, svc=dos, posted=D(2025, 9, 15))])
+        today = "2025-10-01"
+    elif route == "whole_claim":
+        dos = D(2026, 3, 2)
+        _whole_claim_late(store, dos=dos)
+        load(store, ledger, tmp_path, [charge(F.link_no(1), posted=dos + dt.timedelta(days=108)), same_day_visit(dos),
+                                       patient_pay(150, posted=D(2026, 7, 15)), later(posted=D(2026, 7, 20))])
+        today = "2026-08-01"
+    else:
+        _tables_837(store)
+        _send837(store, "K0", F.claim_id(9), "2026-01-10", [("99212", "", 1, "2026-01-05")], sub="OTHER")   # the 837s reach back
+        _timely_item(store, dos=S, paid_on="2026-06-15")
+        _send837(store, "K1", F.claim_id(1), (SVC + dt.timedelta(days=92)).isoformat(), [("99213", "", 1, S)],
+                 payer="UNITEDHEALTHCARE", payer_id="87726")
+        load(store, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 6, 18)),
+                                       patient_pay(150, posted=D(2026, 6, 25)), later(posted=D(2026, 6, 28))])
+        today = "2026-07-01"
+    x = st(store, today)
+    assert (x["work_state"], x["rule"]) == ("work_now", "patient_paid_co"), (x["work_state"], x["rule"], x["state_basis"])
+    assert "refund the patient" in x["state_basis"], x["state_basis"]
+
+
+def test_m1_a_note_read_as_paid_on_a_claim_filed_late_is_checked_in_ema_first(store, ledger, tmp_path):
+    """VA's EMA denial filed late by EMA's charge entry (P5), and the line's billing note read as saying the payer paid:
+    a person checks EMA first (note_says_paid), as the release lists it; never closed as lost on the note's line."""
+    dos = D(2025, 1, 10)
+    ema_denied_late(store, ledger, tmp_path, dos=dos, entered=D(2025, 8, 23), denied=D(2025, 9, 4), write_off=False)
+    assert st(store, "2025-10-01")["rule"] == "filed_late"
+    load(store, ledger, tmp_path, [], ar_rows=[F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=150, current=150,
+                                                        aging=D(2025, 9, 20), svc=dos, cpt="99213", patient=1,
+                                                        note="9/18/2025 payment issued per the plan")])
+    _read_as_paid(store)
+    x = st(store, "2025-10-01")
+    assert (x["work_state"], x["rule"]) == ("work_now", "note_says_paid"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+def _newer_answer(s, lg, tmp_path, *, payer: str = "BLUE CROSS TEST") -> None:
+    """After the P4 payment (claim 1 paid $150.00 with CO-100 -$72.77, the PLB WO of $72.77 taking it back, EMA posting
+    the $77.23 under P9): the same payer's remittance of Apr 20 reverses claim 1's $150.00 (status 22) and pays it again at
+    $77.23 (CO-45 $36.63), with claim 2 ($100) on it, and EMA posts both under its check four days later (claim 1 net
+    -$72.77), on a newer A/R and Production (EMA's whole export again, the earlier postings with the new). The payer's
+    money on claim 1 is then $4.46 against its final word of $77.23. With another `payer`, that remittance is another
+    company's answer of the same claims."""
+    U.remit(s, trace="880000420", paid_on="2026-04-20", payer=payer, claims=[
+        {"pcn": F.claim_id(1), "status": "22", "lines": [U.ln("99214", -113.86, -150.00, [("CO", "45", -36.63), ("CO", "100", 72.77)])]},
+        {"pcn": F.claim_id(1), "lines": [U.ln("99214", 113.86, 77.23, [("CO", "45", 36.63)])]},
+        {"pcn": F.claim_id(2), "lines": [U.ln("99213", 150, 100.00, [("CO", "45", 50.00)])]}])
+    ar = [F.ar_row(claim=F.claim_id(n), link=F.link_no(n), svc=U.SVC, current=0, aging=D(2026, 4, 29)) for n in (1, 2)]
+    U.load(s, lg, tmp_path, [U.charge(F.link_no(1), cpt="99214", amount=113.86), U.pay(F.link_no(1), "P9", 77.23, cpt="99214", posted=D(2026, 4, 3)),
+                             U.F.production_row(link=F.link_no(1), cpt="99214", reason="CO-45", contractual=36.63, posted=D(2026, 4, 3),
+                                                status="Resolved/Other"),
+                             U.pay(F.link_no(1), "880000420", -72.77, cpt="99214", posted=D(2026, 4, 24)),
+                             U.charge(F.link_no(2), amount=150), U.pay(F.link_no(2), "880000420", 100.00, posted=D(2026, 4, 24)),
+                             U.later(posted=D(2026, 5, 2))], ar)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("newer", ["same_payer", "other_payer"])
+def test_m2_a_newer_answer_of_the_claim_by_the_payer_brings_the_add_on_back_to_the_list(tmp_path, monkeypatch, kind, newer):
+    """The check's P4 probe: after the payment that added $72.77 and took it back by PLB, the payer reversed the claim's
+    whole $150.00 and paid it again at $77.23. The add-on was taken back twice, so $72.77 of the payer's final word is not
+    in hand. A newer processing of the claim by the payer brings the payment back to the release's rules: $72.77 listed,
+    never counted away as the remittance's own offset. Another company's answer of the same claims is not the payer's
+    word: the payment is still its own offset, nothing listed."""
+    s, lg = _unposted_store(tmp_path, monkeypatch, kind)
+    tk = _added_and_taken_back(s, lg, tmp_path)
+    _newer_answer(s, lg, tmp_path, payer="BLUE CROSS TEST" if newer == "same_payer" else "TESTCARE HEALTH")
+    U.run(s, today="2026-05-04")
+    got = U.unposted(s, tk)
+    if newer == "other_payer":
+        assert got == [] and U.summary(s)["offset_self_cents"] == 7277, ([(f["title"], f["shortfall_cents"]) for f in got], U.summary(s))
+        lg.close()
+        return
+    assert len(got) == 1 and got[0]["shortfall_cents"] == 7277 and got[0]["work_state"] == "work_now", \
+        [(f["title"], f["shortfall_cents"], f["work_state"], f["state_rule"]) for f in got]
+    assert "own_offset" not in json.loads(got[0]["evidence"] or "{}"), got[0]["evidence"]
+    assert U.summary(s)["offset_self_cents"] == 0, U.summary(s)
+    lg.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_m2_an_item_closed_as_posted_net_comes_back_when_the_payer_answers_the_claim_again(tmp_path, monkeypatch, kind):
+    """The item P4 closed as done (posted_net_of_own_offset) is back on Work now with its $72.77 once the payer's newer
+    answer of the claim (the reversal and the new payment of Apr 20) is on file: worked once is never done."""
+    s, lg = _unposted_store(tmp_path, monkeypatch, kind)
+    tk = _added_and_taken_back(s, lg, tmp_path)
+    monkeypatch.setattr(ec, "_own_offsets", lambda *a, **k: {})          # the earlier release listed it
+    U.run(s)
+    fid = U.unposted(s, tk)[0]["finding_id"]
+    monkeypatch.undo()
+    monkeypatch.setattr(U.er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
+    if kind == "compact":
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_EMA_REPORTS", "all")
+    U.run(s, today="2026-04-10")
+    f = {x["finding_id"]: x for x in U.unposted(s, tk)}[fid]
+    assert (f["work_state"], f["state_rule"]) == ("done", "posted_net_of_own_offset"), (f["work_state"], f["state_rule"], f["state_basis"])
+    _newer_answer(s, lg, tmp_path)
+    U.run(s, today="2026-05-04")
+    f = {x["finding_id"]: x for x in U.unposted(s, tk)}[fid]
+    assert (f["work_state"], f["shortfall_cents"]) == ("work_now", 7277), (f["work_state"], f["state_rule"], f["shortfall_cents"], f["state_basis"])
+    lg.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("carc, rmk", [("15", ()), ("197", ("M62",)), ("197", ("N54",))])
+def test_m3_a_denial_that_says_the_number_on_the_claim_was_invalid_keeps_the_corrected_route(tmp_path, kind, carc, rmk):
+    """The check's third finding. The claim carried authorization A1, but the payer's answer says the number was missing,
+    invalid or did not apply (CO-15), or that the authorization code was invalid (M62), or that the claim does not match
+    the services authorized (N54): a corrected claim with the right number is what that answer asks for, so its window
+    stays a route, listed until Dec 10, 2025 as the release lists it; never closed as lost with 'nothing new to add'."""
+    s = J._store(tmp_path, kind)
+    _auth_world(s, prior_auth="A1", carc=carc, rmk=rmk)
+    f = _auth_item(s)
+    assert f["work_state"] == "work_now" and f["state_rule"] != "auth_on_claim", (f["work_state"], f["state_rule"], f["state_basis"])
+    assert "corrected claim" in (f.get("deadline_basis") or ""), f["deadline_basis"]
+    s.close()
+
+
+@pytest.mark.parametrize("carc, rmk", [("15", ()), ("197", ("M62",)), ("197", ("N54",))])
+def test_m3_the_state_reads_the_answers_codes_itself_for_an_item_saved_without_the_corrected_route(store, carc, rmk):
+    """The same answers on an item saved with the dispute window as its only deadline (as a run of P6 before the check
+    saved it): the state reads the answer's reason and remarks itself and keeps the corrected claim's window, listed until
+    Dec 10, 2025; never closed as lost (auth_on_claim)."""
+    _auth_item_on_file(store, carc=carc, rmk=rmk)
+    x = st(store, AUTH_TODAY)
+    assert x["work_state"] == "work_now" and x["rule"] != "auth_on_claim", (x["work_state"], x["rule"], x["state_basis"])
+    assert (x.get("last_window") or {}).get("date") == "2025-12-10", x.get("last_window")
+
+
+
+def test_m3_what_reads_as_a_number_questioned():
+    """CO-15, M62 and N54 in any case, alone or in a list, on the reasons or the remarks they belong to; nothing else, and
+    no code read inside another (M620, 150), nor anything from empty, missing or malformed input."""
+    from remitwatch.stakes import number_questioned
+    assert number_questioned(["197", "15"], []) and number_questioned(["197"], ["N54"]) and number_questioned([None, "197"], ["ma01, m62"])
+    assert number_questioned(["co-15"], None)
+    assert not number_questioned(["197", "198", "150", "0015"], ["M620", "N540", "MA01"])
+    assert not number_questioned([], []) and not number_questioned(None, None) and not number_questioned([""], [" , ;"])
+    assert not number_questioned(["M62"], ["15"])           # a remark is no reason, a reason no remark

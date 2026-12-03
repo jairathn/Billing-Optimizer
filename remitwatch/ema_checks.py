@@ -1494,8 +1494,9 @@ def _own_offsets(conn: sqlite3.Connection, tks: Iterable[str], own: dict, lines_
     own paid lines match to $1 (never a reversal's: its negative CAS undoes an earlier answer), or whose reference names one
     of its own claims, when no reference names another claim on file (then it is a recoupment of that claim, on that
     claim's side): the payer added the money and kept it in the same breath, so EMA's posting of the deposit is the whole
-    payment. Returns {transaction key: {'cents': the PLB amounts, 'plb': [(reason, cents)], 'by_bill': {bill: cents taken
-    back on that bill}, 'cas': [(code, date, 'GRP-RC', cents, bill)], 'by': 'cas' or 'name'}}."""
+    payment. Only while the payment is the payer's last word on a bill: _claims_unposted drops a bill the payer answered
+    again since (a reversal, a new answer). Returns {transaction key: {'cents': the PLB amounts, 'plb': [(reason, cents)],
+    'by_bill': {bill: cents taken back on that bill}, 'cas': [(code, date, 'GRP-RC', cents, bill)], 'by': 'cas' or 'name'}}."""
     out: dict[str, dict] = {}
     keys = sorted({t for t in tks if t})
     if not keys or not _table(conn, "plb") or not _table(conn, "adjustments"):
@@ -1728,6 +1729,13 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
                 cap[0] -= c
                 res["offset_self"] += c
             return cents - c
+        def answered_since(pcns: set) -> bool:
+            """The payer processed one of the bill's claim ids again after this payment (a reversal, or a new answer): the
+            payment is no longer its last word on the bill, so what it added and took back itself decides nothing there and
+            the bill is judged as before P4 (the check of 3 Dec 2026: a reversal of the whole claim takes the add-on back a
+            second time, and that money is missing)."""
+            me = who.get(tk) or (None, None)
+            return any(p[0] != tk and p[1] > day and _same_835_payer(p[4], me) for pcn in pcns for p in procs.get(pcn, ()))
         by_bill: dict[str, dict] = {}
         for ck, pcn, st, paid in own[tk]:
             b = _bill(pcn) or ck
@@ -1752,6 +1760,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
             x["kept"] += kept
             res["claims"] += 1
         for b, x in by_bill.items():
+            if b in cut and answered_since(x["pcns"]):
+                del cut[b]                  # P4's bring-back: a newer answer of the bill by the payer
             kept = max(0, x["kept"])
             res["paid"] += x["paid"]
             res["kept"] += kept
