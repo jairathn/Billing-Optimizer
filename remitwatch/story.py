@@ -2968,6 +2968,14 @@ def _bill_patient_denial_step(f: dict, fx: dict, st: dict, tot: dict, deadline: 
             steps.append(f"Before billing: {name} answered after it: it paid {usd(nxt['paid'])}, took {usd(nxt['co'])} off as contractual "
                          f"({codes}), which is not the patient's to pay, and put nothing on the patient. If its answer settled the "
                          f"service{medicaid}, do not bill: press Done.")
+    first = share.get("first") or []
+    if first and st.get("rule") != "patient_unpaid":
+        # the payer that pays first processed the claim before this answer: the bill is what it left on the patient
+        # (states.patient_share), never this answer's whole charge
+        groups = " and ".join(sorted({x["group"] for x in first}))
+        each = ", ".join(f"{x['code']} {usd(x['pr'])}" + (f" ({', '.join(x['pr_codes'])})" if x["pr_codes"] else "") for x in first)
+        steps.append(f"Before billing: {groups} processed the claim first and left {usd(whole)} on the patient ({each}); what it took off "
+                     f"as contractual is not the patient's to pay: bill no more than that.")
     if tot["n"] and tot["balance"] >= owed:
         steps.append(f"EMA shows {usd(tot['balance'])} open on this line: put {usd(owed)} on the patient's next statement.")
     elif tot["n"] and (tot["noncontractual"] or 0) > 0:

@@ -3318,7 +3318,17 @@ def patient_share(fx: dict) -> dict:
                 "left": max(cents - by_patient, 0)}
     pr = [(g, c, a) for x in own for g, c, a in x["adj"] if g == "PR" and a]
     charge = sum(x["charge"] or 0 for x in own)
-    cents = max(min(sum(a for _g, _c, a in pr), charge - paid), 0)
+    # the payer that pays first processed the service before this answer (another company's plan; this one says another
+    # payer is primary, PR-22, or that it does not cover the day): the patient owes what that payer left on them, never
+    # more; what it took off as contractual is not the patient's to pay (sweep 3's judges: a plan's PR-22 on a whole claim
+    # after Anthem processed the visit asked the patient for Anthem's contractual part)
+    first = first_payer_rows(fx, own)
+    asked = 0
+    for x in own:
+        on = sum(a for g, _c, a in x["adj"] if g == "PR" and a)
+        fp = first.get(x["line_key"])
+        asked += min(on, max(sum(a for g, _c, a in fp["adj"] if g == "PR" and a), 0)) if fp is not None else on
+    cents = max(min(asked, charge - paid), 0)
     # a payer that answered the service after this one (the next payer: a supplement, a Medicaid plan) set the patient's
     # part itself: never more than the patient share it left; what it took off as contractual is not the patient's to pay
     # (review r1-5). A next payer that put nothing on the patient leaves the share as it is (its contractual answer is said
@@ -3326,7 +3336,66 @@ def patient_share(fx: dict) -> dict:
     nxt = next_payer_answer(fx)
     if nxt and nxt["pr"] > 0:
         cents = min(cents, nxt["pr"])
-    return {"cents": cents, "pr": pr, "charge": charge, "paid": paid, "patient_paid": by_patient, "left": max(cents - by_patient, 0)}
+    out = {"cents": cents, "pr": pr, "charge": charge, "paid": paid, "patient_paid": by_patient, "left": max(cents - by_patient, 0)}
+    if first and cents < max(min(sum(a for _g, _c, a in pr), charge - paid), 0):
+        out["first"] = [_first_fact(first[x["line_key"]]) for x in own if x["line_key"] in first]
+    return out
+
+
+# processed as the payer that pays first (19: and forwarded to the next payer)
+FIRST_PAYER_STATUS = ("1", "19")
+
+
+def first_payer_rows(fx: dict, own: list[dict]) -> dict:
+    """The answer of the payer that pays first to each of the item's own lines: the newest standing processing as the first
+    payer (status 1 or 19) of the line's code and date of service, by a payer of another company than the item's, dated
+    before the item's own answer and outside its claim. {own line_key: that row}; a line with none is left out."""
+    from .settled import same_company
+    f = fx["item"]
+    mine = str(f.get("payment_date") or "")[:10]
+    if not mine or not own:
+        return {}
+    grp = f.get("payer_group") or row_group(own[0])[0]
+    names = {str(x.get("payer") or "").strip().upper() for x in own}
+    prior = [x for x in standing_rows(fx["r835"]["rows"]) if x.get("line_key") and x.get("status") in FIRST_PAYER_STATUS
+             and x["claim_key"] != f.get("claim_key") and str(x.get("date") or "")[:10] < mine
+             and str(x.get("payer") or "").strip().upper() not in names and not same_company(row_group(x)[0], grp)]
+    out = {}
+    for o in own:
+        hits = [x for x in prior if x["line_key"] != o.get("line_key") and x.get("code") == o.get("code")
+                and str(x.get("svc") or "")[:10] == str(o.get("svc") or "")[:10]]
+        if hits:
+            out[o["line_key"]] = max(hits, key=lambda r: (str(r.get("date") or ""), r.get("line_key") or ""))
+    return out
+
+
+def _first_fact(x: dict) -> dict:
+    """The first payer's answer of one service, as the patient's bill and its proof say it."""
+    pr = [(c, a) for g, c, a in x["adj"] if g == "PR" and a]
+    co = [(g, c, a) for g, c, a in x["adj"] if g in ("CO", "OA", "PI") and a > 0]
+    return {"group": row_group(x)[0], "date": str(x.get("date") or "")[:10], "code": x.get("code"), "paid": int(x.get("paid") or 0),
+            "pr": max(sum(a for _c, a in pr), 0), "pr_codes": sorted({f"PR-{c}" for c, _a in pr}), "co": sum(a for _g, _c, a in co),
+            "co_codes": sorted({f"{g}-{c}" for g, c, _a in co})}
+
+
+def first_payer_text(share: dict) -> str:
+    """'what Anthem / BCBS, which processed the claim first, left on the patient', or '' when the first payer's answer
+    did not lower the patient's bill."""
+    groups = sorted({x["group"] for x in share.get("first") or []})
+    if not groups:
+        return ""
+    return f"what {' and '.join(groups)}, which processed the claim first, left on the patient"
+
+
+def first_payer_proof(share: dict) -> list[dict]:
+    """The first payer's answer of each service, dated, as proof rows (835)."""
+    out = []
+    for x in share.get("first") or []:
+        on = f"{usd(x['pr'])} on the patient" + (f" ({', '.join(x['pr_codes'])})" if x["pr_codes"] else "")
+        off = f", {usd(x['co'])} taken off as contractual ({', '.join(x['co_codes'])})" if x["co"] > 0 else ""
+        out.append({"source": "835", "kind": "first_payer", "date": x["date"],
+                    "text": f"{x['group']} processed {x['code']} first on {day(x['date'])}: paid {usd(x['paid'])}, {on}{off}"})
+    return out
 
 
 def next_payer_answer(fx: dict) -> dict | None:
@@ -5159,10 +5228,12 @@ def _decide(fx: dict, today: str) -> dict:
             if got:
                 return got
             if share["patient_paid"] >= share["cents"]:
-                text = f"Paid by the patient: EMA shows {usd(share['patient_paid'])} paid by the patient"
+                first = first_payer_text(share)
+                text = f"Paid by the patient: EMA shows {usd(share['patient_paid'])} paid by the patient" + (
+                    f", {first} ({usd(share['cents'])})" if first else "")
                 res["proof"] = {"rule": "patient_paid", "cents": 0, "date": None, "payer": None, "source": "production", "text": text}
                 res["appeal_block"] = "paid"
-                return put("done", "patient_paid", text, [{"source": "production", "kind": "proof", "text": text}])
+                return put("done", "patient_paid", text, [{"source": "production", "kind": "proof", "text": text}] + first_payer_proof(share))
             res["appeal_block"] = "bill"
             words = ", ".join(sorted({f"{g}-{c}" for g, c, _a in share["pr"]})) or f"PR-{f.get('carc')}"
             member = referral_member(fx)
@@ -5212,8 +5283,9 @@ def _decide(fx: dict, today: str) -> dict:
             # the item is worth what the bill asks: the share less what EMA shows the patient paid, never the denial's whole
             # dollars nor the payer's rate (sweep 3's judges: the list and the ranking showed one figure, the step another)
             _size(res, share["left"], "patient_share")
+            first = first_payer_text(share)
             return put("work_now", "bill_patient_denial", f"{f.get('payer_group') or 'The payer'} put this service on the patient "
-                       f"({words}): bill the patient {ask}")
+                       f"({words}): bill the patient {ask}" + (f", {first}" if first else ""), first_payer_proof(share))
     # past every window: nothing can be recovered (no grace in the work queue)
     if past_all and (cat in MONEY or sig in EMA_ONLY):
         return expired()
