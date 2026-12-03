@@ -16,8 +16,8 @@ broken on purpose and its tests seen to fail, then restored exactly (git checkou
 | P1 | a person's clean-up of unpaid denied lines (CO-16, CO-97 on many patients) read as a bulk posting | settled.bulk_days / batch_days, staff_writeoff; states._context; story (owner policy words) | done |
 | P2 | a whole denied line written off by a person read as a small-balance clean-up | settled.staff_writeoff | done |
 | P3 | SNB raised before the PR-187 rule, kept on Work now by the self-check | detect._snb_paid_by_account (run_secondary_not_billed); states.share_paid_by_account | done |
-| P4 | a remittance add-on taken back by the same remittance (PLB WO) | ema_checks._own_offsets, _plb_named_claims, _claims_unposted, unposted_remits; detect.run_ema_unposted; states.posted_net_of_own_offset | done |
-| P5 | filed late, shown by EMA's charge-entry date | stakes._charge_entry_facts, _timely_facts, _filed_late, _filed_late_by_charge | done |
+| P4 | a remittance add-on taken back by the same remittance (PLB WO) | ema_checks._own_offsets (by payment and bill since the review), _plb_named_claims, _claims_unposted, unposted_remits; detect.run_ema_unposted; states.posted_net_of_own_offset | done |
+| P5 | filed late, shown by EMA's charge-entry date | stakes._charge_entry_facts, _held_through (the review: Production must hold the service through the limit), _timely_facts, _filed_late, _filed_late_by_charge | done |
 | P6 | an authorization denial past its dispute window when the claim carried an authorization number | detect._emit, _auth_on_every_send; states.windows; stakes._auth_facts, auth_on_claim, _auth_window_closed | done |
 
 ## P1, P2
@@ -63,6 +63,8 @@ processing by the same payer leaving a share. A person's status on such an item 
 - _filed_late: where no 837 is on file for the service, or the item is about a whole claim (its codes of one date), the
   item is expired (filed_late, closed on the limit) when every code's entry came after the first-filing limit and no 837,
   835 received date or EMA submission date falls inside it. Proof rows: the charge entry, the limit, the CO-29.
+- Since the review: only where EMA's Production reports on file hold every posting of the service through the limit
+  (stakes._held_through), as the 837 rule asks that the 837s reach back; else the item stays listed.
 - Not built: the safer variant for limits not confirmed in the payer's manual (the spec's risk note). The VA CCN limit
   reads as confirmed in codes.py; Anthem's commercial 90 days does not.
 
@@ -77,15 +79,46 @@ processing by the same payer leaving a share. A person's status on such an item 
   stakes._auth_window_closed closes it past every window as expired (auth_on_claim), with the 837, the CO-197 and the
   dispute window as proof.
 
+## Review of the built code (3 Dec, a second pass over the diff against the six specs)
+
+Two gaps found and fixed, each with a failing test first (invented data, both store kinds), broken on purpose and seen
+to fail, then restored exactly:
+- P5 (df631a3): the charge-entry rule had no counterpart to the 837 rule's reach check (the 837s must reach back before
+  the service). An export of EMA's Production by posted date that starts after the service cannot show an entry made in
+  time and voided since, so the late entry it shows proved nothing. stakes._held_through reads Production's current
+  boxes (an export by service date holds the service to its as_of; exports by posted date carry that on while they
+  meet); _filed_late_by_charge needs that day on or after the payer's limit. The tests' "lost" worlds are now exports by
+  service date, as the practice's are (the private copy's two Production files are service-year exports, so the measure
+  does not move). Tests: test_p5_a_charge_entry_proves_nothing_where_emas_reports_do_not_hold_the_service_back_to_its_date
+  (expired on the earlier code), test_p5_how_far_emas_reports_hold_every_posting_of_a_service.
+- P4 (9261b91): _own_offsets grouped the negative CAS rows by bill across every payment judged in the pass, so two
+  payments of one bill (a claim and its resubmission) pooled their add-ons: one payment's PLB could be matched by the
+  other's CAS and hide money still to post, and the other lost its own offset. Keyed by payment and bill now. Test:
+  test_p4_a_plb_is_matched_by_its_own_payments_lines_never_by_another_payment_of_the_same_bill (the earlier payment's own
+  $52.77 read as $0 on the earlier code).
+
+Checked, no change needed: a person's Done, Paid, Lost, Hidden or Started wins in states._decide before P3's and P4's
+automatic done; P4's items made again include a person's Started or Appealed ones, whose status still wins; the
+dashboard's copy shows the stored state (story._state_of), so rules reading keyed EMA columns it drops do not change what
+the pages show; every new except calls runlog.caught; no SQL newer than SQLite 3.40. One known difference, left as it is:
+P6's detection reads only a person's events in RemitWatch, while states also reads EMA's and the A/R's work since the
+denial. For an item with such work, states and closes_on keep the corrected-claim window (states.windows adds it back),
+so the item stays listed by its work; only the detection's deadline sentence leaves the corrected route out.
+
 ## Tests run
 
 - tests/test_sweep_fix2.py: 55 tests (the file store and the compact image for each), every new one failing on the release
-  for the reason found first.
+  for the reason found first. 60 after the review (the three new tests above, two of them on both store kinds).
 - The 80 existing test files that name the changed functions or signals (grep of tests/ for staff_writeoff, batch_days,
   SECONDARY_NOT_BILLED, unposted_remits, REMIT_NOT_POSTED, filed_late, the auth facts, windows, last_window, corrected_rule,
   deadline_basis, written_off_later, DENIED_AUTH, DENIED_TIMELY_FILING, EMA_DENIED ...), newest Python (3.13, SQLite 3.53)
-  on 58a4b01: 4552 passed, 1 skipped. On the final code in venv-newest, venv312 (SQLite 3.45) and venv311 (SQLite 3.40):
-  see below.
+  on 58a4b01: 4552 passed, 1 skipped. On 566a9ad in venv-newest and venv312 (SQLite 3.45): 4561 passed, 1 skipped; in
+  venv311 (SQLite 3.40): 4267 passed, 100 skipped, and 88 failed with 88 errors, every one the AttributeError of a build
+  with no Connection.serialize or deserialize (a store image; CLAUDE.md allows exactly these there).
+- On the final code (9261b91), the same files plus five more that run detection or EMA's readers on both hosts
+  (test_cloud, test_remitwatch, test_ema_ledger, test_ema_reports, test_fx_hosts): 86 files, one environment at a time.
+  venv-newest (Python 3.13, SQLite 3.53, FastAPI 0.165, Starlette 1.10): 4808 passed, 1 skipped (the private-words scan,
+  run on its own below).
 
 ## Measured on the private copy (world3, two cycles and the owner's 77600 rule, gold check)
 
@@ -93,15 +126,17 @@ The live release (762a7e1), measured the same way today: Work now 2,770 items, $
 RIGHT left 68, WRONG still listed 91. (The figures of 2,757 items and 86 wrong in the handoff were measured just before the
 no-dollar-floor commit: 5 wrong $1.50 J-code lines, cluster denia:C, are listed again on the release itself.)
 
-This unit's final code (c537bfe; the later commits change words only): Work now 2,705 items, $288,847.98 (sort value
-$139,377.00). Gold: RIGHT left 68, the same 68 ids as the live release's; RIGHT kept 266; WRONG still listed 87, WRONG gone
-636 (4 more wrong items off the list than the release: the add-on taken back, C02; the PR-187 pair, C21; one $1.50 J-code
-written off whole, denia:C); AMOUNT_OFF left 13 (unchanged). Joined: the same 43 as the release. 65 items left the list that
-the release lists, every one by this unit's rules.
+This unit's final code (9261b91, after the review's two fixes; measured again on 3 Dec, and the release measured again
+beside it, 2,770 items and the same gold line as above): Work now 2,705 items, $288,847.98 (sort value $139,377.00), as
+on c537bfe: the review's fixes move nothing on this copy (its Production files are exports by service year, and C4's
+figures are unchanged: offset_self 1, $72.77; not posted 23, $16,051.99; short 9, $1,528.92). Gold: RIGHT left 68, the same 68 items as the live release's; RIGHT kept
+266; WRONG still listed 87, WRONG gone 636 (4 more wrong items off the list than the release: the add-on taken back, C02;
+the PR-187 pair, C21; one $1.50 J-code written off whole, denia:C); AMOUNT_OFF left 13 (unchanged). Joined: the same 43 as
+the release. Against the release's own list: 65 items left, every one by this unit's rules, and none joined.
 
 Per pattern, items moved off the live release's list (by signal, against the release's own measure) and the items each
-rule decided in all (counts only; finding ids compared privately):
-- P1 clean-up read as a person's decision: 37 moved (27 Humana MA DENIED_MISSING_MODIFIER, 9 Humana MA EM_BUNDLED_MOD57_MAJOR,
+rule decided in all (counts only; finding ids compared privately, the same on 9261b91 as on c537bfe):
+- P1 clean-up read as a person's decision: 37 moved, $3,580.52 (27 Humana MA DENIED_MISSING_MODIFIER, 9 Humana MA EM_BUNDLED_MOD57_MAJOR,
   1 Anthem EM_BUNDLED_MOD25: the sweep's 37). The rule decided 59 in all: 22 others (20 CODE_CHANGED Anthem, 1
   PROCEDURE_BUNDLED, 1 DENIED_NONCOVERED) were already off the list and are now named staff write-offs.
 - P2 whole small line written off: 6 moved (5 Anthem J3301 DENIED_MISSING_INFO, the sweep's 5; 1 Medicare J-code
