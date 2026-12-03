@@ -308,3 +308,57 @@ Not measured on its own: the measurement above is at cef8d42, before both follow
 The next session restored this branch from the owner's bundle. On its tip (af29b0b) `tests/test_sweep_fix3.py` passes on
 python3 (100 tests). Merged onto main cee56ec (release 3, sweep fixes parts 1 and 2) as `wip/integ3`: no textual
 conflicts; the four environments, an independent check and the measurement follow there.
+
+## The merge onto release 3 and its first independent check (3 Dec 2026)
+
+Merged onto main cee56ec as `wip/integ3` (no textual conflicts). Two reviewers, one verifier per finding, found 14
+problems; `wip/sf3-mend` answers each (7dde087, 406b756, 862efdb, 934dee4):
+- A1, A2: a remittance delivered twice is read once (the superseded copy's PLB rows are left out).
+- B1, B2: a later write-off closes a P5 item only where guard A's own exits do not hold.
+- B3, B6: the P5 and B block runs after guard A, the once rules and guard JLM, and steps aside when an A/R note says the
+  claim was paid.
+- A3 to A6, B4, B5, one rule: a CO or PI answer means the patient owes nothing under it. P5 bills the patient only while a
+  standing PR answer puts the share on the patient, with exactly one EMA line, no insurance money posted, not Medicaid and
+  more than $1 left. Under a standing CO or PI denial the item is worth the share and the work is the payer's. With no EMA
+  line P5 steps aside and rule 8 decides: a visit the Production report covers is billed as decided, an uncovered one is
+  can't check (tested both ways: a report that starts after the visit, and none on file).
+- B7: B steps aside when the second payer's own payment is posted in EMA under a check no 835 carries.
+- B8: B and P5 leave out a service billed again under another code, and the size counts it once.
+The verifiers of A5, A6 and B6 to B8 stopped on the weekly usage limit and were not run again; each of those findings
+has a reviewer's test that fails on the merge and passes on the mend.
+
+## The second independent check, of the mend: V1 to V6 (fc448db)
+
+One checker read the mend and wrote a failing test for each of six findings (`tests/test_verify_sf3_mend.py`, ported
+with its builder). The rules now:
+- V1: P5 is done when the patient's money covers the share, whatever EMA still shows open beyond it; the basis names
+  the open amount ("take it off in EMA"), since the patient does not owe it.
+- V2: an insurer's money on the line decides first. Done when insurance and the patient together cover the share;
+  otherwise Work now, Check first (`settled_in_ema`, kind `reversed_share`): the next step names the insurer's money, the
+  patient's and what is open, and asks which payer paid before the patient is billed any of the share. Never handed to
+  rule 8.
+- V3: the standing answer is read per service. Any service that stands on the practice makes the whole item the payer's
+  work, sized at the whole share (`reversed_share_practice`); a bill needs every service on the patient.
+- V4: a PR answer that names no plan (`referral_member` is "unclear") goes to rule 8's coverage check before any bill.
+- V5: under an A/R note read as paid, P5 and B size the item only; the note's own state (`note_says_paid`) decides.
+- V6: B7's guard counts only the second payer's EMA payments posted after its own denial.
+Each fix was broken on purpose and its test failed, then restored (V5 twice: the size-only switch and the gate in
+`_decide`; V5 runs for P5 under CO, P5 under PR and B). The related suites pass (`test_sweep_fix3`, `test_review_sf3_a`,
+`test_review_sf3_B`, `test_verify_sf3_mend`).
+
+Measured on a copy of world3 (two server cycles as measure.sh runs them, aggregates only): Work now 2,565 items
+($279,107.39), the same as the mend before V1 to V6. Gold: RIGHT kept 263, RIGHT left 70, WRONG still listed 82, amounts
+off now right 21, on the same items as the mend. Every count the run keeps (states, sizes, the EMA checks' counters) is
+the same too: V1 to V6 move no item on world3. They close cases the reviewers built that this world does not hold.
+
+Four environments on fc448db's code: Python 3.13 with SQLite 3.53: 7,634 passed, 29 skipped, 1 xfailed, nothing failed. The other three ran as two shards each; those runs stopped at the session's 30-minute limit after 88 to 99.5 percent of their tests, and the rest of each was run from the test file where it stopped (a few files ran twice). Newest libraries: 3,998 and 3,372 passed before the stop, 334 after, nothing failed. Python 3.12 with SQLite 3.45: 3,979 and 3,238 before, 51 and 476 after, nothing failed. Python 3.11.1 with SQLite 3.40.0: 314 failures and errors, every one a store image's Connection.serialize, which that build lacks (Vercel's has it); the 304 from before the stop were run again by id and failed the same way, the rest passed.
+
+Open, for the owner or the next unit:
+- Rule 8's words and size disagree on 9 Work now items (`bill_patient_denial`): the words say "bill the patient $X"
+  where X is not the item's size (words $2,758.07 in all, sizes $1,244.07). The same 9 are on release 3 alone.
+- Share or charge: under a standing PR answer with no EMA line on a covered visit, rule 8's words bill the charge while
+  P5's size is the share (V4's items too). This release keeps the share as the stake; the owner decides.
+- Under a note read as paid, a P5 item the patient's money already covers keeps the payer's rate as its size.
+- B's share does not subtract a payment the second payer posted in EMA before its own denial (V6 kept to its finding).
+- `states.taken_back_since` and paid_proof's PLB reading do not leave out a superseded copy's rows (older than this
+  release; nothing measured here moves by it). Rule 8's K11 does not read EMA's insurance money (older).

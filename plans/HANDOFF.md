@@ -22,38 +22,83 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (3 Dec 2026, from 03:10 UTC, session on `claude/ecstatic-fermi-orfcgo`): item 1 of the list below, sweep fix 3
+### Now (3 Dec 2026, session on `claude/ecstatic-fermi-orfcgo`): item 1 released; items 2, 4 and 9 next in one release
 
 This session took over from the handoff of 3 Dec below. Keep this block current; it is the truth about who is doing what.
 - The bundle's 30 branches are restored as local branches of this session's container. They are not pushed (the owner's
   rule: push only to the session's own branch and to main). The private package is unpacked outside the repository.
-- Sweep fix 3 is merged onto release 3 with no textual conflicts: local branch `wip/integ3` (merge ca2c559), which this
-  branch carries. The unit's progress note gained its missing "follow-up 2" section (61c9c48 on `wip/sweep-fix-3`).
-- The measuring tools apply the owner's 96904 rule as well as 77600 (`RW_CODES` picks the codes).
-- world3 is rebuilt in this container from the 26 Nov world (every 837 read again at READ_VERSION 4). The reviewers'
-  original store, rebuilt as one server cycle of 6851169 on world3 (the code that reproduced the original exactly; the
-  five commits after it to 52cf5eb touch no code), lists 4,438 items ($1,813,506.11), not 4,454 ($1,815,046.53): the
-  original carried history from earlier runs that one fresh cycle cannot have. 1,197 of the 1,200 gold items are on it;
-  the 3 off it are NO_ANSWER items (built from the 837s) this world never produced, which sweep fix 3 does not touch.
-  Measures in this container are compared with each other on this original, never with the numbers recorded below.
-- Done: the independent check of the merge (two reviewers, one verifier per finding). Of its 14 findings, 8 were
-  confirmed (A1, A2, A3, B1 to B5) and one in part (A4: the real defect is a P5 bill to the patient when EMA holds no
-  line of the claim and no Production report on file covers the visit); the verifiers of A5, A6 and B6 to B8 stopped on
-  the weekly usage limit and were not run again. Every finding has a reviewer's test that fails on the merge and passes
-  on the mend.
-- The mend is local branch `wip/sf3-mend` (934dee4, on `wip/integ3`). Its rule: a CO or PI answer means the patient owes
-  nothing under it. P5 bills the patient only while a standing PR answer puts the share on the patient, with exactly one
-  EMA line, no insurance money posted, not Medicaid and more than $1 left. Under CO or PI the item is sized at the share
-  and the work is the payer's. With no EMA line P5 steps aside and rule 8 decides (a covered visit is billed as decided;
-  an uncovered one is can't check). Break-and-restore caught each fix.
-- Measured on copies of world3 (two server cycles as measure.sh runs them, aggregates only), Work now: release 3 alone
-  2,589 items ($282,794.38), the merge 2,566 ($279,158.39), the mend 2,565 ($279,107.39). Gold, on all three: RIGHT kept
-  263, RIGHT left 70; WRONG still listed 85, 82, 82. Release 2's 86 known-wrong items: release 3 lists 81, the merge 78
-  (the mend was not counted against this list; its one Work now change from the merge is a $51.00 item now expired).
-- Running: the four environments on 934dee4; a second independent check, of the mend (one agent).
-- Next: release (merge `wip/sf3-mend` here, gated push to main, both sites' /api/health), then item 2 (guard JLM's
-  follow-ups: its trial merge onto this branch conflicts in one place, `remitwatch/detect.py`, where sweep fix 3's sizing
-  hook and JLM's global-part hook sit side by side; keep both).
+- Item 1, sweep fix 3, is released: on main and on both sites (the "Released" block below has the details). Its
+  second independent check (of the mend) found six problems, V1 to V6, each fixed with the checker's own tests
+  (tests/test_verify_sf3_mend.py); measured again on world3, the fixed tip moves no item from the mend.
+- Item 2, guard JLM's follow-ups: local branch `wip/integ-jlm` (dd0700d) is the merge of `wip/jlm-follow` onto sweep fix
+  3, both hooks kept in `remitwatch/detect.py`. Its test 1a now uses a post-op visit (99024) for the "nothing at stake"
+  case: the owner's decision of 2 Dec removed the dollar floor, so a $5 charge is no longer nothing at stake.
+  Its independent check found no problem. Asked whether P5 and B should step aside when EMA shows the money
+  settled: no, P5 can still list a share EMA's posting rule wrote off with nobody's decision (its case is kept as a guard,
+  tests/test_verify_jlm_merge.py). The 99024 change is faithful, and each follow-up's tests fail on both store kinds when
+  it is broken. Two notes for later: two follow-up-1 tests no longer guard the gate (rules before and after JLM decide
+  their cases), and B's second-payer share is never asked for when paid_proof closes the item first as paid before the
+  other payer (older than this merge; a rule 2 question).
+- Item 4, the note reader's leftovers, is done on local branch `wip/note-leftovers` (fc6081e): a run that cannot read
+  counts only the notes with no reading as not read; a new test proves the AI's sentence of a note reaches the drawer and
+  nothing else (state, trace, decision log, the trace's tables, the bundle). plans/progress/note-reader.md has the
+  details and one open point for runlog's scrubber (a bare month and day such as "4/27" is kept).
+- Item 9 is done on the same branch (888d9cd): not a state leak. The setup page's store line wants 2 GB free beside the
+  store, and parallel shards took the machine's disk under that; the test now sets the disk it reads.
+- Next: items 2, 4 and 9 go out together (one four-environment run, one world3 measure, gated push), then item 3.
+
+### Released 2026-12-03: sweep fix 3, mended after its independent check (session on `claude/ecstatic-fermi-orfcgo`)
+
+Live on both sites (the merge of sweep fix 3 and its two mends (code identical to fc448db); main's tip adds only these notes; /api/health shows main's tip on each). Branches `wip/sweep-fix-3`, `wip/integ3` and `wip/sf3-mend`
+stay local; this branch carries all three. The unit's notes: plans/progress/sweep-fix3.md.
+
+What the billers see: seven kinds of item the rules sized or listed wrongly before are now right (the progress note has
+each with its tests). A: a second payer's takeback EMA never posted, hidden by the first payer's own reversal. P3: a
+reversal filed under another payer group of the same company. D: a crossover payer's answer kept open after Medicare's
+own final $0 denial. P5: a denial sized at the payer's rate when the payer's own reversed answer put the service on the
+deductible. P2: a credit made by joining patient money to a line whose charge was posted off the claim's link. P4:
+MPPR_EXCESS paid at the policy share of the plan's own full rate. B: a second payer's denial priced at its own primary
+rate when the first payer's payment is in EMA only. The measuring tools also apply the owner's 96904 rule.
+
+The independent check of the merge (two reviewers, one verifier per finding) found 14 problems. The mend answers each:
+- A1, A2: a remittance delivered twice is read once (the superseded copy's PLB rows are left out).
+- B1, B2: a later write-off closes a P5 item only where guard A's own exits do not hold.
+- B3, B6: the P5 and B block runs after guard A, the once rules and guard JLM, and steps aside when an A/R note says the
+  claim was paid.
+- A3 to A6, B4, B5, one rule: a CO or PI answer means the patient owes nothing under it. P5 bills the patient only while a
+  standing PR answer puts the share on the patient, with exactly one EMA line, no insurance money posted, not Medicaid
+  and more than $1 left. Under a standing CO or PI denial the item is worth the share and the work is the payer's. With
+  no EMA line P5 steps aside and rule 8 decides: a visit the Production report covers is billed as decided, an
+  uncovered one is can't check (A4's real case, tested both ways: a report that starts after the visit, and none on
+  file).
+- B7: B steps aside when the second payer's own payment is posted in EMA under a check no 835 carries.
+- B8: B and P5 leave out a service billed again under another code, and the size counts it once.
+Each fix was broken on purpose, its test failed, and it was restored. The verifiers of A5, A6 and B6 to B8 stopped on the
+weekly usage limit and were not run again; each of those findings has a reviewer's test that fails on the merge and
+passes here. A second independent check, of the mend itself: six findings, V1 to V6, each fixed with the checker's own tests (tests/test_verify_sf3_mend.py); measured again on world3, the fixed tip moves no item from the mend.
+Tests: the shell's browser check waits for the page's own loads before it puts in its invented alerts (it failed once
+under load on Python 3.12).
+
+Measured on copies of world3, two server cycles each, aggregates only (the reviewers' original rebuilt here lists 4,438
+Work now items, $1,813,506.11). Work now: release 3 alone 2,589 items ($282,794.38); this release 2,565 ($279,107.39).
+Gold: RIGHT kept 263 and RIGHT left 70 on both; WRONG still listed 85 on release 3, 82 here; amounts off now right 21
+on both. Release 2's 86 known-wrong items: release 3 lists 81, the unmended merge 78 (the mend was not counted against
+this list). The mend moves 5 of 16,316 items from the unmended merge, each by its rule: three Anthem/BCBS
+CLAIM_DENIED_UNPAID items from bill the patient to the payer's work (same amount, still Work now); one $51.00 bill to the
+patient now expired; one UMR DENIED_NONCOVERED item still done, now by applied_to_patient_share instead of P5's
+payer_share_was_patients.
+
+Four environments on fc448db's code: Python 3.13 with SQLite 3.53: 7,634 passed, 29 skipped, 1 xfailed, nothing failed. The other three ran as two shards each; those runs stopped at the session's 30-minute limit after 88 to 99.5 percent of their tests, and the rest of each was run from the test file where it stopped (a few files ran twice). Newest libraries: 3,998 and 3,372 passed before the stop, 334 after, nothing failed. Python 3.12 with SQLite 3.45: 3,979 and 3,238 before, 51 and 476 after, nothing failed. Python 3.11.1 with SQLite 3.40.0: 314 failures and errors, every one a store image's Connection.serialize, which that build lacks (Vercel's has it); the 304 from before the stop were run again by id and failed the same way, the rest passed. Node checks pass.
+
+Open, for the owner or the next unit:
+- Rule 8's words and size disagree on 9 Work now items (bill_patient_denial): the words say "bill the patient $X" where X
+  is not the item's size (8 above, 1 below; words $2,758.07 in all, sizes $1,244.07). The same 9 are on release 3 alone,
+  so sweep fix 3 did not cause them. Needs a claim-by-claim look: should the words net what the patient paid, or is the
+  size short?
+- Under a standing PR-227 with no EMA line on a covered visit, rule 8's words bill the charge ($190.00 in the test) while
+  P5's size is the share ($98.00). This release keeps the share as the stake. The owner decides which is right.
+- states.taken_back_since and paid_proof's PLB reading do not leave out a superseded copy's rows (seen by A1's reviewer;
+  older than this release, and nothing measured here moves by it).
 
 ### Handoff of 3 Dec 2026, 03:00 UTC (session on `claude/epic-davinci-imb6tj`): read this first
 
