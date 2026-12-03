@@ -351,7 +351,7 @@ Measured on a copy of world3 (two server cycles as measure.sh runs them, aggrega
 off now right 21, on the same items as the mend. Every count the run keeps (states, sizes, the EMA checks' counters) is
 the same too: V1 to V6 move no item on world3. They close cases the reviewers built that this world does not hold.
 
-[FOUR]
+Four environments on fc448db's code: Python 3.13 with SQLite 3.53: 7,634 passed, 29 skipped, 1 xfailed, nothing failed. The other three ran as two shards each; those runs stopped at the session's 30-minute limit after 88 to 99.5 percent of their tests, and the rest of each was run from the test file where it stopped (a few files ran twice). Newest libraries: 3,998 and 3,372 passed before the stop, 334 after, nothing failed. Python 3.12 with SQLite 3.45: 3,979 and 3,238 before, 51 and 476 after, nothing failed. Python 3.11.1 with SQLite 3.40.0: 314 failures and errors, every one a store image's Connection.serialize, which that build lacks (Vercel's has it); the 304 from before the stop were run again by id and failed the same way, the rest passed.
 
 Open, for the owner or the next unit:
 - Rule 8's words and size disagree on 9 Work now items (`bill_patient_denial`): the words say "bill the patient $X"
