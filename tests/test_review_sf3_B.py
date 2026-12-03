@@ -116,20 +116,23 @@ def test_b2_p5_never_reads_a_bulk_posting_or_a_write_off_the_work_reopened_as_th
 
 
 # ==================================================== B3: P5 runs before guard A's charge EMA took off the claim (H)
+@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "227")])
 @pytest.mark.parametrize("how", ["removed", "moved"])
-def test_b3_p5_never_bills_the_patient_for_a_charge_ema_took_off_the_claim(world, tmp_path, monkeypatch, how):
+def test_b3_p5_never_bills_the_patient_for_a_charge_ema_took_off_the_claim(world, tmp_path, monkeypatch, how, group, reason):
     """P5's pattern with the line still open in EMA, then a person reversed the $190.00 charge in EMA (no charge and no
     units left, no money on the line): removed, or moved to another EMA claim of the same patient, day and code (billed
     again there). Guard A decides that before any other automatic rule (charge_removed, on the owner's report of staff
     write-offs; charge_moved, its money followed on the new bill). P5 runs first and puts the item on Work now to bill the
-    patient $98.00 for a charge that is no longer on the claim. Done, as guard A says."""
+    patient $98.00 for a charge that is no longer on the claim. Done, as guard A says. Run under the contractual denial
+    (CO-129) and under a standing answer that puts the share on the patient (PR-227): since the mend of 3 Dec 2026 P5
+    never bills under the contractual denial, so only the PR-227 case shows that guard A decides first."""
     store, lg = world
     n = 73
     rows = [charge(F.link_no(n), "88305", -190, svc=SVC_P5, posted=_p5_day(80), payer=P["bcbs"], units=-1.0)]
     if how == "moved":
         rows.append(charge(F.link_no(74), "88305", 190, svc=SVC_P5, posted=_p5_day(82), payer=P["bcbs"]))
     _also(monkeypatch, rows)
-    cid = p5_world(store, lg, tmp_path, n=n, ema_open=True)
+    cid = p5_world(store, lg, tmp_path, n=n, ema_open=True, group=group, reason=reason)
     run(store, TODAY_P5)
     r = p5_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("done", f"charge_{how}"), (r["work_state"], r["state_rule"], r["shortfall_cents"],
@@ -257,3 +260,59 @@ def test_b8_a_second_payers_share_never_loses_a_recoded_services_whole_rate(worl
     r = listed[0]
     assert "17111" in (r["state_basis"] or ""), r["state_basis"]          # part 1's P5 read the recode
     assert 0 < int(r["shortfall_cents"] or 0) <= 4805 - 3000, (r["shortfall_cents"], r["state_rule"], r["state_basis"])
+
+
+@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "227")])
+def test_b8_p5_the_share_never_counts_a_service_billed_again_under_another_code_and_paid(world, tmp_path, group, reason):
+    """P5's pattern on a claim of two services, 88305 ($190.00) and 17110 ($150.00): the payer's first answer allowed $98.00
+    and $60.00 and put all of it on the deductible (PR-1, the rest CO-45), paying $0; it reversed that answer when the claim
+    came again and denied the claim (CO-129, or PR-227 putting it on the patient). Then the practice sent a replacement
+    claim (837 frequency 7) that billed 88305 again and 17110 as 17111, and the payer answered it as second payer (status
+    2) and paid 17111 $40.00, posted in EMA. Detection's own reading of a service billed again reads a primary's answer
+    only, so 17110 stays on the item; part 1's P5 reads it as billed again under another code and paid (res
+    'recoded_part'): no longer owed here. P5's share is 88305's alone, $98.00, never $158.00 with 17110's $60.00, and the
+    run takes nothing more off it (the mend of 3 Dec 2026: P5 passes the recoded codes to reversed_share, as B does;
+    review B8). The item waits on the replacement claim, worth $98.00."""
+    store, lg = world
+    n = 91
+    cid, link, day = F.claim_id(n), F.link_no(n), SVC_P5.isoformat()
+    icn = f"PCNY{n:03d}"
+    after = lambda d: (SVC_P5 + dt.timedelta(days=d)).isoformat()      # noqa: E731
+    remit = SF.remit
+    # the payer's usual rates on other patients' claims: 88305 $150.00, 17110 $100.00
+    remit(store, trace=f"8891{n:02d}100", paid_on=after(10), claims=[
+        {"pcn": F.claim_id(n * 100 + i), "lines": [SF.ln("88305", 190, 150, [("CO", "45", 40)], svc=after(-5), allowed=150),
+                                                   SF.ln("17110", 150, 100, [("CO", "45", 50)], svc=after(-5), allowed=100)]}
+        for i in range(25)])
+    first = {"88305": [("PR", "1", 98.00), ("CO", "45", 92.00)], "17110": [("PR", "1", 60.00), ("CO", "45", 90.00)]}
+    charges, allowed = {"88305": 190, "17110": 150}, {"88305": 98, "17110": 60}
+    remit(store, trace=f"8891{n:02d}101", paid_on=after(20), claims=[
+        {"pcn": cid, "icn": icn, "received": after(4),
+         "lines": [SF.ln(c, charges[c], 0, first[c], svc=day, allowed=allowed[c]) for c in ("88305", "17110")]}])
+    remit(store, trace=f"8891{n:02d}102", paid_on=after(60), claims=[
+        {"pcn": cid, "status": "22", "icn": icn, "received": after(4),
+         "lines": [SF.ln(c, -charges[c], 0, [(g, r, -a) for g, r, a in first[c]], svc=day, allowed=-allowed[c]) for c in ("88305", "17110")]},
+        {"pcn": cid, "status": "4", "icn": icn, "received": after(50), "claim_adj": [(group, reason, 340)],
+         "lines": [SF.ln(c, charges[c], 0, [(group, reason, charges[c])], svc=day) for c in ("88305", "17110")]}])
+    _send_837(store, cid=cid, day=after(64), payer="BLUE CROSS TEST", payer_id="BCBS1", freq="7",
+              services=[("88305", day), ("17111", day)])
+    remit(store, trace=f"8891{n:02d}103", paid_on=after(72), claims=[
+        {"pcn": cid, "status": "2", "icn": f"PCNR{n:03d}", "received": after(66),
+         "lines": [SF.ln("17111", 150, 40.00, [("CO", "45", 110)], svc=day, allowed=40)]}])
+    posted = lambda d: SVC_P5 + dt.timedelta(days=d)      # noqa: E731
+    rows = [charge(link, "88305", 190, svc=SVC_P5, posted=posted(2), payer=P["bcbs"]),
+            charge(link, "17111", 150, svc=SVC_P5, posted=posted(2), payer=P["bcbs"]),
+            pay(link, f"8891{n:02d}101", 0, "88305", svc=SVC_P5, posted=posted(22)),
+            pay(link, f"8891{n:02d}102", 0, "88305", svc=SVC_P5, posted=posted(62)),
+            pay(link, f"8891{n:02d}103", 40, "17111", svc=SVC_P5, posted=posted(74)),
+            SF.later(SVC_P5, posted(100))]
+    SF.load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=SVC_P5, current=300, aging=posted(90), cpt="88305")])
+    run(store, TODAY_P5)
+    import json
+    got = [r for r in p5_items(store, cid) if not r.get("line_key")]
+    assert len(got) == 1, brief(p5_items(store, cid))
+    r = got[0]
+    assert ["17110", day] in json.loads(r["evidence"])["unpaid"], r["evidence"]       # the shape: 17110 is still on the item
+    assert r["work_state"] in ("work_now", "waiting"), (r["work_state"], r["state_rule"], r["state_basis"])
+    assert int(r["shortfall_cents"] or 0) == 9800, (r["work_state"], r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert "$158.00" not in (r["state_basis"] or ""), r["state_basis"]
