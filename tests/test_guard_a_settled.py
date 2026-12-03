@@ -848,3 +848,67 @@ def test_g_a_recode_billed_before_the_payers_reprocessing_under_the_same_claim_i
         else:
             assert (x["work_state"], x["rule"]) == ("done", "recoded"), (x["rule"], x["state_basis"])
             assert "14041" in x["state_basis"]
+
+
+# ========================================================== the patient's bill is worth what it asks (sweep 3's judges)
+@pytest.mark.parametrize("paid, left", [(0.0, 12780), (27.80, 10000)])
+def test_d2_the_bill_to_the_patient_is_worth_what_it_asks(store, ledger, tmp_path, paid, left):
+    """The supplement denied the $200.00 visit after Medicare put $127.80 of it on the patient's deductible. The item asks
+    a bill to the patient, so Work now lists and ranks it at what that bill asks: the $127.80 share, less what EMA shows the
+    patient paid ($27.80 of it in the second case). Never the supplement's denial of the whole $200.00 charge (sweep 3's
+    judges found the list showing one figure and the step another)."""
+    first_payer_share(store, paid_by_patient=paid, ledger=ledger, tmp_path=tmp_path)
+    x = st(store, "2026-06-05")
+    assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial"), x["state_basis"]
+    assert f"bill the patient ${left / 100:,.2f}" in x["state_basis"], x["state_basis"]
+    assert (x.get("size_cents"), x.get("size_by")) == (left, "patient_share"), (x.get("size_cents"), x.get("size_by"))
+
+
+@pytest.mark.parametrize("paid, left", [(0.0, 15000), (40.0, 11000)])
+def test_k7_an_answer_to_the_practices_work_that_put_the_service_on_the_patient_is_worth_what_the_bill_asks(store, ledger, tmp_path,
+                                                                                                           paid, left):
+    """The plan denied 99213 CO-236; the practice sent a corrected claim and the plan answered it PR-204 (not covered under
+    the patient's plan), paying nothing: rule 8, bill the patient. The item is worth what that bill asks: the $150.00 the
+    answer put on the patient, less what EMA shows the patient paid ($40.00 in the second case)."""
+    tk = denied(store, reason=("CO", "236"), paid_on="2026-03-18")
+    item(store, signal="PROCEDURE_BUNDLED", category="bundling", carc="236", payment_date="2026-03-18", line_key=line_key(store, tk),
+         claim_key=f"{tk}-0", transaction_key=tk)
+    send_837(store, day="2026-04-25", payer="BLUE CROSS TEST", payer_id="BCBS1", freq="7")
+    remit(store, trace=F.check_no(3), paid_on="2026-05-08", claims=[{"pcn": F.claim_id(1), "freq": "7", "received": "2026-04-25",
+                                                                    "lines": [ln("99213", 150, 0, [("PR", "204", 150)], lcn="1")]}])
+    rows = [charge(F.link_no(1), amount=150), pay(F.link_no(1), F.check_no(1), 0)]
+    if paid:
+        rows.append(patient_pay(paid, posted=D(2026, 5, 20)))
+    load(store, ledger, tmp_path, rows + [later()])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial"), x["state_basis"]
+    assert "put the service on the patient (PR-204)" in x["state_basis"], x["state_basis"]
+    assert f"bill the patient ${left / 100:,.2f}" in x["state_basis"], x["state_basis"]
+    assert (x.get("size_cents"), x.get("size_by")) == (left, "patient_share"), (x.get("size_cents"), x.get("size_by"))
+
+
+@pytest.mark.parametrize("paid, open_, words", [(0.0, 9500, "bill the patient their share ($95.00)"),
+                                                 (88.30, 670, "bill the patient the $6.70 still open (their share was $95.00)")])
+def test_reprocessed_to_the_patient_is_worth_what_is_still_open(store, ledger, tmp_path, paid, open_, words):
+    """The payer reversed its denial of the $150.00 visit and reprocessed it: $95.00 to the patient's deductible. EMA
+    posted the reprocessing; when the patient has since paid $88.30, EMA shows $6.70 still open. The item asks the patient
+    for what is open, at most the share, and is listed and ranked at that, never at the denial's dollars (sweep 3's judges:
+    a $4.95 share with $0.67 open was listed at $156.64)."""
+    tk = denied(store, reason=("CO", "B7"))
+    remit(store, trace=F.check_no(2), paid_on="2026-04-25",
+          claims=[{"pcn": F.claim_id(1), "status": "22", "pccn": "PCN-A", "received": "2026-03-05",
+                   "lines": [ln("99213", -150, 0, [("CO", "B7", -150)], lcn="1")]},
+                  {"pcn": F.claim_id(1), "status": "1", "pccn": "PCN-A", "received": "2026-03-05",
+                   "lines": [ln("99213", 150, 0, [("PR", "1", 95), ("CO", "45", 55)], lcn="1")]}])
+    item(store, signal="DENIED_PROVIDER", carc="B7", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk,
+         expected_cents=15000, shortfall_cents=15000)
+    rows = [charge(F.link_no(1), status="Payment Pending"), pay(F.link_no(1), F.check_no(1), 0),
+            pay(F.link_no(1), F.check_no(2), 0, posted=D(2026, 4, 28)),
+            adj(F.link_no(1), "CO-45", 55, contractual=True, posted=D(2026, 4, 28))]
+    if paid:
+        rows.append(patient_pay(paid, posted=D(2026, 5, 20)))
+    load(store, ledger, tmp_path, rows + [later(posted=D(2026, 5, 25))])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient"), x["state_basis"]
+    assert words in x["state_basis"], x["state_basis"]
+    assert (x.get("size_cents"), x.get("size_by")) == (open_, "patient_open"), (x.get("size_cents"), x.get("size_by"))

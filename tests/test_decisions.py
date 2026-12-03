@@ -625,6 +625,44 @@ def test_d2_a_run_never_undoes_billed_the_patient_or_done(tmp_path, kind):
     s.close()
 
 
+@pytest.mark.parametrize("kind", ["file", "compact"])
+def test_d2_an_item_to_bill_the_patient_is_listed_at_what_the_bill_asks(tmp_path, kind):
+    """Anthem put two visits on the patients (PR-204, $223.65 each). EMA shows the first patient paid $100.00 and $123.65
+    still open; the second paid nothing. The first item's own words bill the patient 'the $123.65 left', so Work now lists
+    and ranks it at $123.65: never the $223.65 the payer denied (the money the bill can bring, the owner's rule 4; a biller
+    checking the item finds one figure). The second is still listed at the whole $223.65. Its next step asks the same
+    amount the list shows."""
+    from remitwatch import ema_reports as er, story
+    from remitwatch.detect import Detector
+    from tests.test_settled_elsewhere import ANTHEM, _add, _clp, _line, _store, _usual
+    s = _store(tmp_path, kind)
+    er.ensure_schema(s.conn)
+    _production_covers(s, "2026-01-01", "2026-10-15")
+    pcns = [f"CB0000S0{i}C017" for i in (1, 2)]
+    _add(s, tmp_path, _usual("12", "117.60") + [_clp(p, "1", _line("0.00", "CAS*PR*204*223.65~")) for p in pcns], "20261001", **ANTHEM)
+    for link, pcn, paid in ((7101, pcns[0], 10000), (7102, pcns[1], 0)):
+        s.conn.execute("""INSERT INTO ema_lines (link, svc, cpt, bill, payer_group, charges, balance, pat_paid_joined)
+                          VALUES (?, '2026-09-14', '99214', ?, 'Anthem / BCBS', 22365, ?, ?)""", (link, pcn[:9], 22365 - paid, paid))
+        s.conn.execute("INSERT INTO ema_link_map (link, bill, claim_id, method, conflict, facility) VALUES (?, ?, ?, 'test', 0, 0)",
+                       (link, pcn[:9], pcn))
+    s.conn.commit()
+    Detector(s, run_id="t1", today="2026-10-20").run()
+    got = {r["patient_control_number"]: dict(r) for r in s.query(
+        "SELECT * FROM findings WHERE signal='DENIED_PLAN_EXCLUSION' AND COALESCE(stale,0)=0")}
+    assert set(got) == set(pcns), sorted(got)
+    one, two = got[pcns[0]], got[pcns[1]]
+    assert (one["work_state"], one["state_rule"]) == ("work_now", "bill_patient_denial"), one["state_basis"]
+    assert "bill the patient the $123.65 left" in one["state_basis"], one["state_basis"]
+    assert one["shortfall_cents"] == 12365, (one["shortfall_cents"], one["state_basis"])
+    assert 0 < (one["expected_value_cents"] or 0) <= 12365, (one["expected_value_cents"], one["recovery_basis"])
+    assert (two["state_rule"], two["shortfall_cents"]) == ("bill_patient_denial", 22365), (two["shortfall_cents"], two["state_basis"])
+    s.conn.row_factory = None
+    n = story.next_step(s.conn, one["finding_id"], today="2026-10-20")
+    assert n["expected_cents"] == one["shortfall_cents"] and n["action"].startswith("Bill the patient $123.65"), (n["expected_cents"],
+                                                                                                                  n["action"])
+    s.close()
+
+
 from tests.test_cloud import box  # noqa: E402,F401  (a fixture: the serverless state folder)
 from tests.test_hotfix2 import sl  # noqa: E402,F401  (a fixture: the serverless site)
 

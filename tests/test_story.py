@@ -276,6 +276,93 @@ def test_a_whole_claim_story_by_claim_key(store, ledger, tmp_path):
     assert story.item_story(store.conn, "NOPE")["notes"] == ["No such item."]
 
 
+def split_answer_world(store, ledger, tmp_path, *, ema=True):
+    """One bill of three lines on one date (11102 $150; 88305 twice, $100 each, line control numbers 2 and 3) that the
+    payer answered in two parts: check 1 pays 11102, check 2 (the newest answer) pays both 88305 lines, the second with a
+    $30 patient share. ema: EMA's Production posts the charges and both payments. An item on the first 88305 line makes
+    the dashboard's copy carry the bill."""
+    tk1 = remit(store, trace=F.check_no(1), paid_on="2026-03-28",
+                claims=[{"pcn": F.claim_id(1), "lines": [ln("11102", 150, 90, [("CO", "45", 60)], lcn="1")]}])
+    tk2 = remit(store, trace=F.check_no(2), paid_on="2026-04-10",
+                claims=[{"pcn": F.claim_id(1), "lines": [ln("88305", 100, 60, [("CO", "45", 40)], lcn="2"),
+                                                         ln("88305", 100, 30, [("CO", "45", 40), ("PR", "2", 30)], lcn="3")]}])
+    item(store, signal="DOWNCODE_SVC", category="downcoding", procedure_code="88305", billed_code="88305", charge_cents=10000,
+         line_key=line_key(store, tk2), claim_key=f"{tk2}-0", transaction_key=tk2)
+    if ema:
+        load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="11102", amount=150), charge(F.link_no(1), cpt="88305", amount=200, units=2, count=2),
+                                       pay(F.link_no(1), F.check_no(1), 90, cpt="11102"),
+                                       adj(F.link_no(1), "CO-45", 60, cpt="11102", contractual=True),
+                                       pay(F.link_no(1), F.check_no(2), 90, cpt="88305", posted=D(2026, 4, 12)),
+                                       adj(F.link_no(1), "CO-45", 80, cpt="88305", contractual=True, posted=D(2026, 4, 12)),
+                                       patient_pay(30, cpt="88305", posted=D(2026, 4, 20)), later()])
+    return tk1, tk2
+
+
+def test_a_whole_claim_balance_counts_every_line_the_payer_answered_apart(store, ledger, tmp_path):
+    """The claim view (Find a claim) balances the whole bill: a payer that answered its lines on two 835s has every line
+    counted, a code billed twice on the date is not a gap of its own (the whole claim is all of them), and no sentence names
+    a missing code ("None more than once")."""
+    split_answer_world(store, ledger, tmp_path)
+    b = story.item_story(store.conn, claim_key=F.claim_id(1), ledger=ledger, today=TODAY)["balance"]
+    assert b["basis"] == "production"
+    assert (b["charge_cents"], b["insurer_paid_cents"], b["contractual_cents"], b["patient_paid_cents"]) == (35000, 18000, 14000, 3000)
+    assert b["open_cents"] == 0 and b["reconciles"] is True, b["gap_cause"]
+    assert "None" not in b["text"] and "more than once" not in b["text"]
+
+
+@pytest.mark.parametrize("host", ["server", "dashboard copy"])
+def test_a_whole_claim_counts_a_renumbered_line_once(store, ledger, tmp_path, host):
+    """One line (11102, $150) answered three times under three line control numbers: denied, paid on the corrected claim
+    ($90, $40 contractual, $20 patient share), then the second payer pays the $20. Practices and payers renumber lines
+    between submissions and payers, so the three answers are one service: $150 charged once, nothing open (not the second
+    payer's answer alone, $130 open)."""
+    remit(store, trace=F.check_no(1), paid_on="2026-03-28",
+          claims=[{"pcn": F.claim_id(1), "lines": [ln("11102", 150, 0, [("CO", "16", 150)], lcn="1")]}])
+    tk2 = remit(store, trace=F.check_no(2), paid_on="2026-04-10",
+                claims=[{"pcn": F.claim_id(1), "lines": [ln("11102", 150, 90, [("CO", "45", 40), ("PR", "2", 20)], lcn="7")]}])
+    remit(store, trace=F.check_no(3), paid_on="2026-04-30", payer="MEDICAID TEST",
+          claims=[{"pcn": F.claim_id(1), "status": "2", "lines": [ln("11102", 150, 20, [("OA", "23", 130)], lcn="A1")]}])
+    item(store, signal="DOWNCODE_SVC", category="downcoding", procedure_code="11102", billed_code="11102", charge_cents=15000,
+         line_key=line_key(store, tk2), claim_key=f"{tk2}-0", transaction_key=tk2)
+    conn = store.conn if host == "server" else dashboard_copy(store, tmp_path).conn
+    b = story.item_story(conn, claim_key=F.claim_id(1), ledger=ledger if host == "server" else None, today=TODAY)["balance"]
+    assert b["basis"] == "835"
+    assert (b["charge_cents"], b["insurer_paid_cents"], b["contractual_cents"], b["patient_owes_cents"]) == (15000, 11000, 4000, 0)
+    assert b["open_cents"] == 0 and b["credit"] is False and b["reconciles"] is True, b["gap_cause"]
+
+
+@pytest.mark.parametrize("host", ["server", "dashboard copy"])
+def test_a_whole_claim_balance_from_the_835s_adds_up_line_by_line(store, ledger, tmp_path, host):
+    """With no EMA postings on file, the whole claim's balance is the sum of its lines' own answers: each line's charge
+    against its own payments, reductions and patient share, never one line's charge against every line's payments (which
+    showed a credit that is not there and said it reconciled)."""
+    split_answer_world(store, ledger, tmp_path, ema=False)
+    conn = store.conn if host == "server" else dashboard_copy(store, tmp_path).conn
+    b = story.item_story(conn, claim_key=F.claim_id(1), ledger=ledger if host == "server" else None, today=TODAY)["balance"]
+    assert b["basis"] == "835"
+    assert (b["charge_cents"], b["insurer_paid_cents"], b["contractual_cents"], b["patient_owes_cents"]) == (35000, 18000, 14000, 3000)
+    assert b["open_cents"] == 0 and b["credit"] is False and b["reconciles"] is True, b["gap_cause"]
+    assert "-$" not in b["text"]
+
+
+@pytest.mark.parametrize("host", ["server", "dashboard copy"])
+def test_a_claim_id_outside_emas_pattern_balances_its_own_claim_only(store, ledger, tmp_path, host):
+    """A payer echoed a placeholder claim id ('1') on another patient's claim of another date (17000, $500, $400 paid).
+    Only an EMA claim id names one visit, its bill on every submission and payer; any other id stands for its own claim. So
+    the newest claim's balance is its own line (11102: $150 charged, $90 paid, $60 contractual), never the other patient's
+    money as well."""
+    remit(store, trace=F.check_no(1), paid_on="2026-01-30", claims=[{"pcn": "1", "patient_id": "MEMBER-TEST-2",
+                                                                     "lines": [ln("17000", 500, 400, [("CO", "45", 100)], svc="2026-01-12")]}])
+    tk2 = remit(store, trace=F.check_no(2), paid_on="2026-04-10",
+                claims=[{"pcn": "1", "lines": [ln("11102", 150, 90, [("CO", "45", 60)])]}])
+    item(store, signal="DOWNCODE_SVC", category="downcoding", procedure_code="11102", billed_code="11102", charge_cents=15000,
+         patient_control_number="1", line_key=line_key(store, tk2), claim_key=f"{tk2}-0", transaction_key=tk2)
+    conn = store.conn if host == "server" else dashboard_copy(store, tmp_path).conn
+    b = story.item_story(conn, claim_key="1", ledger=ledger if host == "server" else None, today=TODAY)["balance"]
+    assert (b["basis"], b["charge_cents"], b["insurer_paid_cents"], b["contractual_cents"]) == ("835", 15000, 9000, 6000), b
+    assert b["open_cents"] == 0 and b["credit"] is False and b["reconciles"] is True, b["gap_cause"]
+
+
 # ================================================================================================ the verdict
 def test_an_auto_write_off_says_so_in_the_owners_words(store, ledger, tmp_path):
     auto_writeoff_world(store, ledger, tmp_path, reason=("CO", "50"), signal="DENIED_MEDICAL_NECESSITY", carc="50")

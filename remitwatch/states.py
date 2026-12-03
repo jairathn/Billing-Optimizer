@@ -4939,9 +4939,17 @@ def _decide(fx: dict, today: str) -> dict:
         res["appeal_block"] = "reprocessed"
     if proof and proof["rule"] == "moved_to_patient_open":
         res["appeal_block"] = "reprocessed"
-        share = f" ({usd(proof.get('patient_cents'))})" if proof.get("patient_cents") else ""
-        return put("work_now", "bill_patient", f"{proof['text']}: bill the patient their share{share}",
-                   [{"source": "835", "kind": "proof", "text": proof["text"]}])
+        pr, left = int(proof.get("patient_cents") or 0), int(proof.get("patient_open") or 0)
+        ask = left if 0 < left < pr else pr
+        share = f" ({usd(pr)})" if pr else ""
+        out = put("work_now", "bill_patient", f"{proof['text']}: " + (f"bill the patient the {usd(ask)} still open (their share was {usd(pr)})"
+                                                                     if ask < pr else f"bill the patient their share{share}"),
+                  [{"source": "835", "kind": "proof", "text": proof["text"]}])
+        if ask and f.get("payer_kind") != "medicaid":
+            # worth what the bill asks: the share, at most what EMA shows still open (sweep 3's judges: a $4.95 share with $0.67
+            # open was listed and ranked at the denial's $156.64). A Medicaid member is not billed beyond the copay (the step)
+            _size(res, ask, "patient_open")
+        return out
     fwd = _forwarded(fx)
     if fwd and cat in MONEY:
         follow = _add(fwd["date"], FORWARD_WAIT_DAYS)
@@ -5176,6 +5184,9 @@ def _decide(fx: dict, today: str) -> dict:
                 return put("work_now", "rebill_covering_payer", f"{f.get('payer_group') or 'The payer'} said the patient's coverage "
                            f"was not in effect ({words}), but EMA holds {cover} as the claim's primary payer: send the claim to {cover} "
                            "inside its filing limit; do not bill the patient while another payer covered the day")
+            # the item is worth what the bill asks: the share less what EMA shows the patient paid, never the denial's whole
+            # dollars nor the payer's rate (sweep 3's judges: the list and the ranking showed one figure, the step another)
+            _size(res, share["left"], "patient_share")
             return put("work_now", "bill_patient_denial", f"{f.get('payer_group') or 'The payer'} put this service on the patient "
                        f"({words}): bill the patient {ask}")
     # past every window: nothing can be recovered (no grace in the work queue)

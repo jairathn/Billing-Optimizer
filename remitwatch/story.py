@@ -662,6 +662,8 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
     amount and cause; where a figure is kept only on the server, the balance says it cannot be checked here (reconciles
     None), never that it reconciles."""
     f = fx["item"]
+    # the whole claim of Find a claim (_claim_item's stand-in): every service line of the bill, added up line by line
+    whole = f.get("signal") == "CLAIM"
     tot = S._ema_line_totals(fx)
     out: dict = {"basis": None, "as_of": None, "charge_cents": 0, "insurer_paid_cents": 0, "patient_paid_cents": 0,
                  "contractual_cents": 0, "written_off_cents": 0, "patient_adjusted_cents": 0, "open_cents": 0, "credit": False,
@@ -766,7 +768,8 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
                 out["unknown"] = ("patient money for this date and code is listed on the server and may belong to another claim (the "
                                   "surgery center's facility claim, or the same code billed twice)")
                 out["checks"].append({"source": "patient", "agrees": None, "why": out["unknown"]})
-        if not S.code_once(fx):
+        # (one line's check: a whole claim's EMA figures are all of its lines, whatever codes repeat on it)
+        if not whole and not S.code_once(fx):
             own = S.own_rows(fx)
             own_charge = sum(x["charge"] or 0 for x in own if x.get("line_key"))
             # the claim's lines of the code on the date: separate services, or one service a payer split into pieces (a
@@ -783,42 +786,44 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
         own = S.own_rows(fx)
         stand = [x for x in S.standing_rows(fx["r835"]["rows"]) if x.get("line_key")]
         own_lines = [x for x in own if x.get("line_key")]
-        lcns = {x.get("lcn") for x in own_lines if x.get("lcn")}
-        once = S.code_once(fx)
-        own_keys = {x["line_key"] for x in own_lines}
-        # the line's standing answers: its own, the same line on another submission (its line control number, or the code
-        # billed once on the claim's date), every payer's
-        line = [x for x in stand if x["line_key"] in own_keys or (lcns and x.get("lcn") in lcns) or (once and not lcns)]
-        if not line and own_lines:
-            line = list(own_lines)
-            out["reversed_only"] = True
-        if line:
-            prim = [x for x in line if x["status"] not in S.SECOND_STATUS] or line
-            paying = [x for x in prim if (x["paid"] or 0) > 0]
-            mine = [x for x in prim if S._same_payer(S.row_group(x)[0], f.get("payer_group"))]
-            # the answer whose reductions stand: the newest that paid (a later denial of a copy does not undo a payment), else
-            # the item's payer's newest
-            ref = max(paying or mine or prim, key=lambda r: (r["date"] or "", r["line_key"] or ""))
-            co = sum(a for g, c, a in ref["adj"] if g == "CO" and c in CONTRACTUAL)
-            pr = sum(a for g, c, a in ref["adj"] if g == "PR")
-            charge = ref["charge"] or 0
-            paid_total = sum(x["paid"] or 0 for x in line)
-            same_grp = [x for x in line if S._same_payer(S.row_group(x)[0], S.row_group(ref)[0])]
-            others_paid = paid_total - sum(x["paid"] or 0 for x in same_grp)
-            # another payer's payment pays the patient's share first (a second payer's coinsurance)
-            pr_left = max(0, pr - max(0, others_paid))
-            open_ = charge - paid_total - co - pr_left
+        if whole:
+            # every service line of the bill, each with its own answers (a payer that answered the lines on two remittances
+            # pays each line once; one line's charge never stands for the claim's)
+            # (an id outside EMA's pattern may be on other patients' claims too: its own claim only, _one_visit)
+            parts = _service_lines(stand if _one_visit(f.get("patient_control_number"))
+                                   else [x for x in stand if x["claim_key"] == f.get("claim_key")])
+            if not parts and own_lines:
+                parts = _service_lines(own_lines)
+                out["reversed_only"] = True
+        else:
+            lcns = {x.get("lcn") for x in own_lines if x.get("lcn")}
+            once = S.code_once(fx)
+            own_keys = {x["line_key"] for x in own_lines}
+            # the line's standing answers: its own, the same line on another submission (its line control number, or the
+            # code billed once on the claim's date), every payer's
+            line = [x for x in stand if x["line_key"] in own_keys or (lcns and x.get("lcn") in lcns) or (once and not lcns)]
+            if not line and own_lines:
+                line = list(own_lines)
+                out["reversed_only"] = True
+            parts = [line] if line else []
+        if parts:
+            every = [x for p in parts for x in p]
+            charge = paid_total = co = pr_left = open_ = 0
+            for p in parts:
+                m = _line_money(p, f.get("payer_group"))
+                charge, paid_total, co = charge + m[0], paid_total + m[1], co + m[2]
+                pr_left, open_ = pr_left + m[3], open_ + m[4]
             payers = {}
-            for x in line:
+            for x in every:
                 if (x["paid"] or 0):
                     g = S.row_group(x)[0]
                     payers[g] = payers.get(g, 0) + (x["paid"] or 0)
-            out.update(basis="835", as_of=max(x["date"] or "" for x in line), charge_cents=charge, insurer_paid_cents=paid_total,
+            out.update(basis="835", as_of=max(x["date"] or "" for x in every), charge_cents=charge, insurer_paid_cents=paid_total,
                        contractual_cents=co, written_off_cents=0, patient_paid_cents=0, payers=payers)
             out["patient_owes_cents"] = pr_left
             out["denied_cents"] = open_
             out["open_cents"] = open_
-            for x in line:
+            for x in every:
                 gap = (x["charge"] or 0) - (x["paid"] or 0) - sum(a for g, c, a in x["adj"])
                 out["checks"].append({"source": "835", "agrees": gap == 0, "date": x["date"], "check_tail": x.get("check_tail")})
                 if gap:
@@ -861,6 +866,54 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
     out["credit"] = out["open_cents"] < 0
     out["text"] = _balance_text(out)
     return out
+
+
+def _line_money(line: list[dict], payer_group: Any) -> tuple[int, int, int, int, int]:
+    """One service line's money from its standing 835 answers: (charge, insurer paid, contractual, patient's share left,
+    open)."""
+    prim = [x for x in line if x["status"] not in S.SECOND_STATUS] or line
+    paying = [x for x in prim if (x["paid"] or 0) > 0]
+    mine = [x for x in prim if S._same_payer(S.row_group(x)[0], payer_group)]
+    # the answer whose reductions stand: the newest that paid (a later denial of a copy does not undo a payment), else the
+    # item's payer's newest
+    ref = max(paying or mine or prim, key=lambda r: (r["date"] or "", r["line_key"] or ""))
+    co = sum(a for g, c, a in ref["adj"] if g == "CO" and c in CONTRACTUAL)
+    pr = sum(a for g, c, a in ref["adj"] if g == "PR")
+    charge = ref["charge"] or 0
+    paid_total = sum(x["paid"] or 0 for x in line)
+    same_grp = [x for x in line if S._same_payer(S.row_group(x)[0], S.row_group(ref)[0])]
+    others_paid = paid_total - sum(x["paid"] or 0 for x in same_grp)
+    # another payer's payment pays the patient's share first (a second payer's coinsurance)
+    pr_left = max(0, pr - max(0, others_paid))
+    return charge, paid_total, co, pr_left, charge - paid_total - co - pr_left
+
+
+def _service_lines(rows: list[dict]) -> list[list[dict]]:
+    """The bill's 835 lines as its service lines, each with every answer of it, oldest first. A line of another answer
+    (a submission again, another payer) is the same service by its line control number, else by its code and date: the
+    first of that code its own answer has not taken yet, the same charge first. A line control number only ever joins:
+    practices and payers renumber lines between submissions and payers, so a different number is no proof of another
+    service. One answer's lines of a code are each a service of their own, and a second payer that lists one service on
+    several lines does not make it several (as the provider tables fold them, activity._fold)."""
+    parts: list[list[dict]] = []
+    used: dict[Any, set] = {}
+    for r in sorted(rows, key=lambda x: (x["date"] or "", x["claim_key"] or "", x["line_key"] or "")):
+        code = r.get("ocode") or r.get("code")
+        mine = used.setdefault(r["claim_key"], set())
+        fits = [i for i, p in enumerate(parts) if (p[0].get("ocode") or p[0].get("code")) == code and p[0]["svc"] == r["svc"]]
+        free = [i for i in fits if i not in mine]
+        lcn = r.get("lcn")
+        by_lcn = [i for i in free if lcn and any(x.get("lcn") == lcn for x in parts[i])]
+        same = [i for i in free if any(abs(x["charge"] or 0) == abs(r["charge"] or 0) for x in parts[i])]
+        key = (by_lcn or same or free or [None])[0]
+        if key is None and fits and r["status"] in S.SECOND_STATUS:
+            key = fits[0]
+        if key is None:
+            parts.append([])
+            key = len(parts) - 1
+        parts[key].append(r)
+        mine.add(key)
+    return parts
 
 
 def _balance_text(b: dict) -> str:
@@ -1015,13 +1068,52 @@ def _claim_item(conn: sqlite3.Connection, claim_key: str) -> dict:
                          "ORDER BY payment_date DESC LIMIT 1", (claim_key, claim_key)).fetchone() if S._table(conn, "claims") else None
         if r:
             f.update(claim_key=r[0], patient_control_number=r[1], payer_name=r[2], service_date=r[3])
-            for svc, cpt in conn.execute("SELECT service_date, procedure_code FROM lines WHERE claim_key=?", (r[0],)):
-                lines.append([cpt, svc])
         else:
             f["patient_control_number"] = claim_key
+    if _one_visit(f.get("patient_control_number")):
+        # every service of the bill: each line any 835 answered (every submission and payer: a payer that answered the
+        # bill's lines on two remittances), and each line EMA holds for it, so the whole claim's balance counts every one
+        # of them, not only the lines of the newest answer
+        lines += [s for s in _bill_services(conn, f.get("patient_control_number")) if s not in lines]
+    elif f.get("claim_key"):
+        # an id that may name other patients' claims as well: the claim's own lines only
+        for svc, cpt in conn.execute("SELECT service_date, procedure_code FROM lines WHERE claim_key=?", (f["claim_key"],)):
+            if [cpt, svc] not in lines:
+                lines.append([cpt, svc])
     f["evidence"] = json.dumps({"lines": lines})
     f["payer_group"] = S._grp_kind(f.get("payer_name"))[0] if f.get("payer_name") else None
     return f
+
+
+def _one_visit(pcn: Any) -> bool:
+    """An EMA claim id names one visit: its bill (the id without the submission suffix) is that visit's on every submission
+    and payer. Any other id may be one a payer echoes on many patients' claims (a placeholder such as '1', a date and a
+    sequence number), so it stands for its own claim only."""
+    return bool(pcn) and S.bill_of(pcn) != str(pcn)
+
+
+def _bill_services(conn: sqlite3.Connection, pcn: Any) -> list[list]:
+    """[code, date] of every line the bill of `pcn` carries: on any 835 (every submission and payer) and in EMA's lines."""
+    b = S.bill_of(pcn)
+    out: list[list] = []
+    if not b:
+        return out
+    if S._table(conn, "claims") and S._table(conn, "lines"):
+        for svc, claim_id, code, ocode in conn.execute(
+                """SELECT COALESCE(l.service_date, c.statement_from), c.patient_control_number, l.procedure_code,
+                          l.original_procedure_code
+                   FROM claims c JOIN lines l ON l.claim_key = c.claim_key
+                   WHERE c.patient_control_number >= ? AND c.patient_control_number < ?""", (b, b + "~")):
+            # (the bill's own ids only: B1 is not B17's bill)
+            if S.bill_of(claim_id) == b:
+                for x in (code, ocode):
+                    if x and [x, svc] not in out:
+                        out.append([x, svc])
+    if S._table(conn, "ema_lines") and "bill" in S._cols(conn, "ema_lines"):
+        for svc, cpt in conn.execute("SELECT svc, cpt FROM ema_lines WHERE bill = ?", (b,)):
+            if cpt and [cpt, svc] not in out:
+                out.append([cpt, svc])
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------- the verdict
@@ -2116,7 +2208,9 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
                                          "nothing for the service, and while its denial stands the patient owes nothing under it (what "
                                          "the patient paid may be owed back)",
               "second_payer_share": "the share the first payer left: EMA's charges less its payment and write-downs and what the "
-                                    "patient paid"}
+                                    "patient paid",
+              "patient_share": "what the payer put on the patient, less what EMA shows the patient paid",
+              "patient_open": "what the payer put on the patient when it reprocessed the claim, at most what EMA shows still open"}
 
 
 def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: dict, today: str | None) -> dict:
