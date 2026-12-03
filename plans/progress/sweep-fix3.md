@@ -273,3 +273,38 @@ reversal exactly, in 11 the two add up to it (a split recoupment). So the same-c
 recoupment. Only 1 of these is a Work now credit item (it stays listed as a refund to decide, as on the release). A rule
 that sizes by amount (each reversal less its same-check PLBs, then the PLBs elsewhere against what is left) would read
 them better; not built here.
+
+## Follow-up 2: work on file holds the item; P5 closes only on the patient's money or a person's write-off
+
+Two faults in this branch's own P5 and B rules (commits 800b118 and ccf0c78), each with a failing test first (invented
+data, both store kinds):
+
+- Work already on file. P5's bill-the-patient and B's send-the-claim-again were decided before the work the item already
+  carries was read, so an item whose appeal or corrected claim EMA's A/R already shows went back on Work now asking for
+  work that was done (the release holds such an item as work in flight). Now work or a decision on file after the answer
+  (`states._work_seen`, Medicare's own crossover aside) hands the item to today's rules for work in flight, worth the share
+  these rules size: detect's sizing hook reads `size_cents` whatever rule then decides the state (`states.SIZED_RULES` is
+  gone).
+- P5's done. The first build closed any denial whose EMA line showed nothing open. The spec closes it only when the
+  patient's share was paid or taken off by a person. Now: done when the patient's money covers the share, when guard A's
+  staff write-off takes a person's later write-off (the owner's list), or when EMA's own reading (ema_checks: written off
+  after the day it posted the payer's answer) says a person took it off; a Medicaid line with nothing open stays done. A
+  share EMA's posting rule wrote off with the answer, nobody's decision and no patient money, is still the patient's to
+  bill (the owner's rule 2), and the step says to put the share back on the line first.
+- The panel. An item P5 or B sized and work on file then held (an appeal or a corrected claim in flight) showed its worth
+  right ($98.00, $48.05) under the default words "the payer's usual rate for the code less what it paid", which is not
+  where the figure comes from. The next step now names the state's own size (`story.SIZE_BASIS`, keyed by the state's
+  `size_by`) whenever the worth is that size.
+
+Break checks, each restored exactly: either hold off; decisions not held; done on any closed line; the later write-off
+reading off; no staff write-off call; the sizing hook gated by rule; the share-back step off; the size words off. Each
+makes its test fail on both store kinds.
+
+Not measured on its own: the measurement above is at cef8d42, before both follow-ups. The merged tip's measurement
+(release 3 with this branch) is recorded in plans/HANDOFF.md.
+
+## State at the takeover (3 Dec 2026)
+
+The next session restored this branch from the owner's bundle. On its tip (af29b0b) `tests/test_sweep_fix3.py` passes on
+python3 (100 tests). Merged onto main cee56ec (release 3, sweep fixes parts 1 and 2) as `wip/integ3`: no textual
+conflicts; the four environments, an independent check and the measurement follow there.
