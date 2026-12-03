@@ -3221,7 +3221,46 @@ def _credit_left(fx: dict, credit: int) -> tuple[int, dict]:
     return (0 if left <= 100 else left), tb
 
 
+def _overpayer_rows(ov: Any, as_of: Any = None) -> list[dict]:
+    """The proof of who a credit names (remitwatch.once.credit_overpayer, M2): EMA's first payer its own 835s and EMA's
+    postings clear, and what each other insurer holds in EMA against the share the first payer left on the patient."""
+    if not isinstance(ov, dict) or not isinstance(ov.get("settled"), dict) or not ov["settled"]:
+        return []
+    first, held = next(iter(ov["settled"].items()))
+    rows = [{"source": "835", "kind": "proof", "date": ov.get("answered_on"), "cents": held,
+             "text": f"{first} paid what its 835s say it owed, and EMA holds just that ({usd(held)}): it overpaid nothing"}]
+    hold = ov.get("holders") if isinstance(ov.get("holders"), dict) else {}
+    for who, c in hold.items():
+        rows.append({"source": "production", "kind": "proof", "date": as_of, "cents": c,
+                     "text": f"{who} holds {usd(c)} in EMA, against the {usd(ov.get('share_cents') or 0)} share {first} left on the patient"})
+    return rows
+
+
+def _takeback_payers(tb: dict) -> dict[str, int]:
+    """Each payer's part of the takebacks EMA never posted, by the payer's group name."""
+    whos: dict[str, int] = {}
+    for x in (tb or {}).get("rows") or []:
+        w = _grp_kind(x.get("payer"))[0] if x.get("payer") else "the payer"
+        whos[w] = whos.get(w, 0) + int(x.get("cents") or 0)
+    return whos
+
+
+def _takeback_many(tb: dict) -> bool:
+    """True when the takebacks EMA never posted are more than one payer's (the words then name each payer's part)."""
+    return len(_takeback_payers(tb)) > 1
+
+
+def _takeback_part(tb: dict, left: int | None = None) -> str:
+    """The sentence a credit's state adds for the takebacks EMA never posted, and with left the money then owed back."""
+    tail = f"; the other {usd(left)} was overpaid." if left is not None else "."
+    return f" Of it, {_takeback_words(tb)} {'were' if _takeback_many(tb) else 'was'} never posted in EMA{tail}"
+
+
 def _takeback_words(tb: dict) -> str:
+    whos = _takeback_payers(tb)
+    if len(whos) > 1:
+        # takebacks of more than one payer: each payer's part, never all of it under the newest one's name (M1, sweep 3)
+        return f"takebacks of {usd(tb['cents'])} (" + ", ".join(f"{w} {usd(c)}" for w, c in sorted(whos.items(), key=lambda wc: (-wc[1], wc[0]))) + ")"
     r = max(tb["rows"], key=lambda x: x["date"] or "") if tb["rows"] else {}
     who = _grp_kind(r.get("payer"))[0] if r.get("payer") else "the payer"
     who += "'" if who.endswith("s") else "'s"      # Medicare Supplement carriers' takeback, never carriers's
@@ -4917,19 +4956,37 @@ def _decide(fx: dict, today: str) -> dict:
         if tb["cents"] and not left:
             res["takeback"], res["credit_cents"] = tb, 0
             return put("work_now", "credit_unposted_takeback", f"EMA shows a credit of {usd(whole)} on this claim only because it never "
-                       f"posted {_takeback_words(tb)}: post the takeback; nothing is owed back", takeback_rows(fx, tb, whole))
-        due = f" Medicare expects it back by {day(deadline)}." if deadline and f.get("payer_kind") == "medicare" else ""
+                       f"posted {_takeback_words(tb)}: post {'them' if _takeback_many(tb) else 'the takeback'}; nothing is owed back",
+                       takeback_rows(fx, tb, whole))
+        # Medicare's 60 days from finding it, only when detection set that clock (a Medicare its own 835s and EMA clear has
+        # none: M2), never the payer's appeal window
+        due = (f" Medicare expects it back by {day(f['appeal_deadline'])}." if f.get("appeal_deadline") and f.get("payer_kind") == "medicare"
+               else "")
         # C03 (remitwatch.once): a credit the payers' 835s sized: nothing owed back is a posting to fix; else each part named
         from . import once as O
         got = O.credit_decided(e, whole, res, put, due)
         if got:
             return got
-        res["credit_cents"] = left
+        res["credit_cents"], res["takeback"] = left, (tb if tb["cents"] else None)
+        if tb["cents"] and left != whole:
+            # M1 (sweep 3, 3 Dec 2026): the list carries the money owed back, EMA's credit less the takebacks it never posted
+            # (the amount these words and the next step name), never EMA's whole credit
+            _size(res, left, "credit_after_takebacks")
         payer = e.get("overpaid_by")
-        part = f" {_takeback_words(tb)} of it is a takeback EMA never posted; the rest was overpaid." if tb["cents"] else ""
-        return put("work_now", "credit_refund", f"EMA shows a credit of {usd(whole)} on this claim: "
-                   + (f"{payer} paid more than it was owed" if payer else "a payer or the patient paid more than the claim was owed")
-                   + f"; decide refund or recoupment (owner).{part}{due}".rstrip())
+        payer = None if payer in (None, "", "check who overpaid") else payer
+        part = _takeback_part(tb, left) if tb["cents"] else ""
+        head = (f"EMA shows a credit of {usd(whole)} on this claim: {payer} paid more than it was owed; decide refund or recoupment (owner)."
+                if payer else f"EMA shows a credit of {usd(whole)} on this claim. Who paid more than they were owed is not clear: check "
+                "who overpaid, then decide refund or recoupment (owner).")
+        if tb["cents"] and len(f"{head}{part}{due}") > 300:
+            # the reason line is cut at 300 characters: the amounts and Medicare's date stay whole, and each payer's part of
+            # the takebacks stays in the proof rows and the next step
+            part = (f" Of it, {usd(tb['cents'])} {'are takebacks' if _takeback_many(tb) else 'is a takeback'} EMA never posted; the other "
+                    f"{usd(left)} was overpaid.")
+            if len(f"{head}{part}{due}") > 300:
+                head, due = head + due, ""
+        rows = _overpayer_rows(e.get("overpayer"), e.get("ema_as_of")) + (takeback_rows(fx, tb, whole) if tb["cents"] else [])
+        return put("work_now", "credit_refund", f"{head}{part}{due}".rstrip(), rows)
     if sig == "SECONDARY_NOT_BILLED":
         acct = share_paid_by_account(fx)
         if acct:
@@ -4975,9 +5032,10 @@ def _decide(fx: dict, today: str) -> dict:
         if tb["cents"] and not left:
             res["takeback"], res["credit_cents"] = tb, 0
             return put("work_now", "credit_unposted_takeback", f"EMA shows a credit of {usd(credit)} on this line only because it never "
-                       f"posted {_takeback_words(tb)}: post the takeback; nothing is owed back", takeback_rows(fx, tb, credit))
+                       f"posted {_takeback_words(tb)}: post {'them' if _takeback_many(tb) else 'the takeback'}; nothing is owed back",
+                       takeback_rows(fx, tb, credit))
         res["credit_cents"], res["takeback"] = left, (tb if tb["cents"] else None)
-        part = f" {_takeback_words(tb)} of it is a takeback EMA never posted." if tb["cents"] else ""
+        part = _takeback_part(tb) if tb["cents"] else ""
         return put("work_now", "credit_refund", f"EMA shows a credit of {usd(credit)} on this line: insurance paid {usd(left)} more than the "
                    f"line was owed; decide refund or recoupment (owner).{part}")
     o = fx.get("outcome") or {}

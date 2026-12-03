@@ -1557,7 +1557,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
                     "a repeat answer of the same claim read as the answer to undated work" if inferred else None)
     if rule == "credit_refund":
         ns = _mark(rows, "pay_no835", "pay_835", limit=3)
-        return done(f"Overpaid: {st['state_basis']} {_refs(ns)}.", ns)
+        # who the credit names, and why (M2): the payer its own 835s and EMA clear, and what each other insurer holds
+        # against the share it left on the patient (the state's proof rows; the reason line alone is cut at 300 characters)
+        who = "; ".join(str(r["text"]) for r in st.get("evidence") or [] if isinstance(r, dict) and r.get("kind") == "proof" and r.get("text"))
+        return done(f"Overpaid: {st['state_basis']} {_refs(ns)}." + (f" {who}." if who else ""), ns)
     if rule == "bill_patient":
         ns = _mark(rows, "reversal") + _mark(rows, "patient", limit=2)
         return done(f"Moved to the patient, not yet collected: {st['state_basis']} {_refs(ns)}.", ns)
@@ -2755,14 +2758,16 @@ def _refund_step(f: dict, fx: dict, st: dict, bal: dict, deadline: str | None, b
                  "Post the refund or the recoupment in EMA so the line shows what the payer finally paid."]
     else:
         credit = st.get("credit_cents") or (-bal.get("open_cents", 0) if bal.get("open_cents", 0) < 0 else 0)
-        action = (f"Overpaid by {usd(credit)}: decide whether to refund it or let {', '.join(payers) or grp} recoup it. Do not appeal or ask for "
-                  "more on this line.")
+        # the insurer the 835s show paid too much (remitwatch.once.credit_overpayer, M2), never every payer that paid
+        named = (S._ev(f).get("overpayer") or {}).get("payer") if f.get("signal") == "CREDIT_BALANCE" else None
+        action = (f"Overpaid by {usd(credit)}: decide whether to refund it or let {named or ', '.join(payers) or grp} recoup it. Do not appeal "
+                  "or ask for more on this line.")
         steps = [who_paid, "Call the payer (or use its portal) to confirm which plan is primary and whether it will recoup or wants a refund check.",
                  "Sign the refund (or record the recoupment) and post it in EMA so the credit clears."]
         tb = st.get("takeback")
         if tb and tb.get("cents"):
-            steps.insert(0, f"First post {S._takeback_words(tb)} in EMA: that part of EMA's credit is a takeback EMA never posted, not money "
-                            "owed back.")
+            steps.insert(0, f"First post {S._takeback_words(tb)} in EMA: EMA never posted {'them' if S._takeback_many(tb) else 'it'}, so that "
+                            "part of EMA's credit is not money owed back.")
     if f.get("signal") == "CREDIT_BALANCE" and f.get("appeal_deadline"):
         # only the refund date detection set (Medicare's 60 days from finding it), never an appeal window
         deadline, basis = f["appeal_deadline"], f.get("deadline_basis") or basis
@@ -2781,7 +2786,8 @@ def _post_step(f: dict, fx: dict, st: dict):
     if st.get("rule") == "credit_unposted_takeback":
         tb = st.get("takeback") or S.unposted_takebacks(fx)
         credit = -min(0, S._ema_line_totals(fx)["balance"]) or int(S._ev(f).get("credit_cents") or 0)
-        action = (f"Post {S._takeback_words(tb)} in EMA on this claim: EMA shows a credit of {usd(credit)} only because it was never posted. "
+        action = (f"Post {S._takeback_words(tb)} in EMA on this claim: EMA shows a credit of {usd(credit)} only because "
+                  f"{'they were' if S._takeback_many(tb) else 'it was'} never posted. "
                   "Nothing is owed back: do not refund it.")
         rows = tb.get("rows") or []
         # sweep fix 3 (A): a recoupment the 835 carries only as a provider-level adjustment naming the claim (no reversal of

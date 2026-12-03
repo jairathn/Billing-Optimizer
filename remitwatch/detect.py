@@ -13609,7 +13609,15 @@ class Detector:
                 ins_over, pat_over = by835["payer_over_cents"], by835["patient_over_cents"]
             insurance = ins_over > 100
             payer_name = (by835 or {}).get("payer") or ((pays[0][0] or pays[0][1]) if pays else (grp or "insurance"))
-            if insurance and pat_over <= 100:
+            # M2 (remitwatch.once, sweep 3): EMA's first payer whose own 835s and EMA's postings agree overpaid nothing: it is
+            # never the one named, nor its clock run; the one other insurer holding money above the share it left is
+            over = (once.credit_overpayer(self, lk, line_keys.get(lk, []), (pays[0][0], pays[0][1]), ins_over)
+                    if insurance and not by835 and pays else None)
+            if over and over["payer"]:
+                payer_name = over["payer"]
+            if over and not over["payer"]:
+                who = "check who overpaid"          # the first payer is cleared, and no one other insurer holds the excess
+            elif insurance and pat_over <= 100:
                 who = payer_name
             elif insurance:
                 who = f"{payer_name} ({_usd(ins_over)}) and the patient ({_usd(pat_over)})"
@@ -13620,14 +13628,17 @@ class Detector:
             else:
                 who = "the patient"
             age = _days_between(last, as_of) if last and as_of else None
-            medicare = insurance and ((by835 or {}).get("payer_kind") == "medicare" if by835 else kind == "medicare")
+            medicare = insurance and (over["kind"] == "medicare" if over else
+                                      (by835 or {}).get("payer_kind") == "medicare" if by835 else kind == "medicare")
             title = ((f"Credit of {_usd(credit)}: check who overpaid this claim" if who == "check who overpaid" else
                       f"Credit of {_usd(credit)}: EMA's postings differ from the payers' 835s; nothing is owed back"
                       if who == "nobody" else f"Credit of {_usd(credit)}: {who} paid more than this claim was owed")
                      + (f" ({age} days since the last posting)" if age is not None else ""))
             ema_side = insurance or who == "nobody"
+            named = bool(over and over["payer"])      # the finding carries the payer named, where it is not EMA's first payer
             claim = {"patient_control_number": cid or bill, "payer_name": (payer_name if insurance else grp or "insurance") if ema_side else who,
-                     "payer_group": grp if ema_side else "Patient", "payer_kind": kind if ema_side else "other", "service_date": svc,
+                     "payer_group": (over["group"] if named else grp) if ema_side else "Patient",
+                     "payer_kind": (over["kind"] if named else kind) if ema_side else "other", "service_date": svc,
                      "year": (svc or "")[:4] or None, "procedure_code": max(lines, key=lambda x: -x[2])[0] if lines else None,
                      "charge_cents": chg or None}
             ev = {"credit_cents": credit, "lines": lines, "overpaid_by": who, "insurance_paid_cents": ins, "patient_paid_cents": pat,
@@ -13637,6 +13648,8 @@ class Detector:
                   "days_since_last_posting": age,
                   "next_step": ("A refund or a recoupment is the owner's decision (with the compliance lead): check the payments, "
                                 "then refund the payer, or let it take the money back from a later payment.")}
+            if over:
+                ev["overpayer"] = over               # the proof: the payer cleared, by its 835s and EMA, and who holds what
             size = credit
             if by835:
                 # the money owed back as the 835s size it; a credit nobody is owed keeps EMA's amount, the posting to fix
