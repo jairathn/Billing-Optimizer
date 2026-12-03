@@ -16,9 +16,9 @@ broken on purpose and its tests seen to fail, then restored exactly (git checkou
 | P1 | a person's clean-up of unpaid denied lines (CO-16, CO-97 on many patients) read as a bulk posting | settled.bulk_days / batch_days, staff_writeoff; states._context; story (owner policy words) | done |
 | P2 | a whole denied line written off by a person read as a small-balance clean-up | settled.staff_writeoff | done |
 | P3 | SNB raised before the PR-187 rule, kept on Work now by the self-check | detect._snb_paid_by_account (run_secondary_not_billed); states.share_paid_by_account | done |
-| P4 | a remittance add-on taken back by the same remittance (PLB WO) | ema_checks._own_offsets (by payment and bill since the review), _plb_named_claims, _claims_unposted, unposted_remits; detect.run_ema_unposted; states.posted_net_of_own_offset | done |
-| P5 | filed late, shown by EMA's charge-entry date | stakes._charge_entry_facts, _held_through (the review: Production must hold the service through the limit), _timely_facts, _filed_late, _filed_late_by_charge | done |
-| P6 | an authorization denial past its dispute window when the claim carried an authorization number | detect._emit, _auth_on_every_send; states.windows; stakes._auth_facts, auth_on_claim, _auth_window_closed | done |
+| P4 | a remittance add-on taken back by the same remittance (PLB WO) | ema_checks._own_offsets (by payment and bill since the review), _plb_named_claims, _claims_unposted (a newer answer of the bill by the payer brings it back, since the check), unposted_remits; detect.run_ema_unposted; states.posted_net_of_own_offset | done |
+| P5 | filed late, shown by EMA's charge-entry date | stakes._charge_entry_facts, _held_through (the review: Production must hold the service through the limit), _timely_facts, _filed_late, _filed_late_by_charge; money_or_paid_note (the check) | done |
+| P6 | an authorization denial past its dispute window when the claim carried an authorization number | detect._emit, _auth_on_every_send; states.windows; stakes._auth_facts, auth_on_claim, _auth_window_closed; money_or_paid_note, number_questioned (the check) | done |
 
 ## P1, P2
 
@@ -104,6 +104,51 @@ the pages show; every new except calls runlog.caught; no SQL newer than SQLite 3
 P6's detection reads only a person's events in RemitWatch, while states also reads EMA's and the A/R's work since the
 denial. For an item with such work, states and closes_on keep the corrected-claim window (states.windows adds it back),
 so the item stays listed by its work; only the detection's deadline sentence leaves the corrected route out.
+
+## The independent check (3 Dec): three findings, each mended (3974c15, 9082af0, f6683a6)
+
+Every finding was real. Each mend has a failing test first (invented data; the file store and the compact image),
+failing on 087a0d2 for the reason the check found, then was broken on purpose and seen to fail, then restored exactly
+(the file copied back, git diff compared with the saved patch). Tests: the test_m1_*, test_m2_* and test_m3_* tests at the
+end of tests/test_sweep_fix2.py.
+
+1. Blocking. P5 and P6 took work off Work now that the release keeps there. stakes.decide runs before the release's
+   later rules in states._decide (states.settled_in_ema, then the note that says paid), and P6's guard read only work.
+   A late filing (CO-29) or a missing authorization (CO-197) leaves the service on the practice, so what the patient paid
+   for it may be owed back ('appeal it, or refund the patient', patient_paid_co); a note read as paid is checked in EMA
+   first (note_says_paid). Mend: stakes.money_or_paid_note. _filed_late and _auth_window_closed close nothing where
+   settled_in_ema finds money on EMA's line (insurance money, a share a later answer put on the patient, the patient's
+   payment) or a note says the payer paid since the answer; the release's own rules then decide, as on 762a7e1. The
+   release's own 837 route of _filed_late had the same gap (an 837 sent late plus the patient's payment was expired on
+   762a7e1 too): the guard sits at the top of _filed_late, so it closes that gap as well. The check's three probes, as
+   tests: the P6 item with the patient's $180 or with a note read as paid; Anthem's whole-claim CO-29 with the patient's
+   payment; and beside them VA's EMA denial (P5) with the patient's payment or a paid note, and UnitedHealthcare's 837
+   route with the patient's payment. On the release's code the P6 and P5 probes pass (the release lists them), the 837
+   route fails (the release's own gap), and the P5 note test fails at its control (the release has no P5). The drawer of
+   the kept P6 items keeps the wording rules and offers the work (a refund, a check of EMA).
+2. Blocking. P4: a newer answer of the claim by the payer did not bring the payment back. In the check's world the payer
+   reversed the whole $150.00 and paid $77.23 again, so the add-on was taken back twice ($4.46 in hand against a final
+   word of $77.23), and _claims_unposted still took the payment's own offset off the final word's gap: no item at all,
+   C4 counting the $72.77 as offset_self. Mend: _claims_unposted drops the own offset on a bill the same payer processed
+   again after the payment (a reversal, a new answer), so the release's rules judge it: $72.77 listed again. Not a newer
+   answer: another company's answer of the same claims, or the same payment again on a paper check (_one_payment, as
+   _final_word_gap reads it; found while writing the controls, its own failing test first: the copy listed $72.77). An
+   item P4 closed as done (posted_net_of_own_offset) comes back to Work now with its $72.77 when the newer answer lands.
+3. Minor. P6 closed an authorization denial whose own answer says the number on the claim was wrong for it, with "a
+   corrected claim has nothing new to add". Mend: stakes.number_questioned (CARC 15; RARC M62, and N54, "claim
+   information inconsistent with pre-certified/authorized services", which a corrected claim also fixes), read on the
+   item's own reasons and remarks and every adjustment and remark of its remittance rows (the line's and the claim's), by
+   auth_on_claim (the state) and detect._auth_on_every_send (the saved deadline). The spec listed 15 among the reasons;
+   the rule still counts CO-15 as an authorization denial, it only keeps its corrected route. Tests: detection on both
+   store kinds (listed until Dec 10, 2025, the deadline naming the corrected claim, as on the release); the state of an
+   item saved with only the dispute window (as a run of P6 before the check saved it); the reading of the codes (case,
+   lists, no code inside another, empty and malformed input).
+
+Left as they are, for a later unit: the release's words for patient_paid_co ('appeal it, or refund the patient') still
+offer an appeal where the late filing is proven, though the refund is the work (the words are in states.py, which the
+other two builders change; the state is right). And P4 in a payment of several bills judges each bill alone: where the
+payer answered one bill again since, the others keep their own offset, so the item names only the offset it counted
+(the 835's own add-ons and PLB stay in its proof rows). On the private copy the rule matches one payment, of one claim.
 
 ## Tests run
 
