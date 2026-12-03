@@ -3547,7 +3547,7 @@ def reversed_share(fx: dict, skip: list | tuple = ()) -> dict | None:
     reversal (sweep fix 3, P5). The payer's money for the service is then $0: the allowed amount is the patient's. Never a
     coordination-of-benefits denial (CO-22): finding the plan that pays first is a task of its own whatever the payer's
     earlier answer or EMA shows (C13, as settled_in_ema). {'share': the patient's cents, 'rows': the reversed answers and
-    their reversals, 'skipped': the codes left out}, else None. `skip`: the codes part 1's P5 found billed again under
+    their reversals, 'skipped': the codes left out, 'keys': the (date, code) services it covers}, else None. `skip`: the codes part 1's P5 found billed again under
     another code and paid (res['recoded_part']): no longer owed here, so neither in the share nor needed for it."""
     f = fx["item"]
     if f.get("category") not in ("denial", "bundling") or f.get("signal") in OWN_RULES or (f.get("paid_cents") or 0) > 0 \
@@ -3566,7 +3566,7 @@ def reversed_share(fx: dict, skip: list | tuple = ()) -> dict | None:
     grp, mine = f.get("payer_group"), str(f.get("payment_date") or "")[:10]
     rows = fx["r835"]["rows"]
     ours = lambda x: same_company(row_group(x)[0], grp)      # noqa: E731
-    hits = []
+    hits, svcs = [], []
     for svc, code in sorted(keys):
         ok = []
         for x in rows:
@@ -3583,6 +3583,7 @@ def reversed_share(fx: dict, skip: list | tuple = ()) -> dict | None:
         if not ok:
             return None
         hits.append(max(ok, key=lambda t: (t[0]["date"] or "", t[0].get("line_key") or "")))
+        svcs.append((svc, code))
     if any((x["paid"] or 0) > 0 and ours(x) and ((x["svc"] or "")[:10], x["code"]) in keys for x in standing_rows(rows) if x.get("line_key")):
         return None                 # the payer pays the service on an answer that stands: its own money, not the patient's
     revs = [x for x in rows if x["status"] == "22" and (x.get("line_key") or x.get("claim_key")) in {h[0]["reversed_by"] for h in hits}]
@@ -3601,7 +3602,7 @@ def reversed_share(fx: dict, skip: list | tuple = ()) -> dict | None:
     return {"share": sum(s for _x, s in hits), "allowed": sum(x.get("allowed") or 0 for x, _s in hits),
             "co": sum(a for x, _s in hits for g, _c, a in x["adj"] if g == "CO" and a > 0),
             "words": _pr_words([a for x, _s in hits for a in x["adj"]]), "rows": out,
-            "skipped": sorted({k[1] for k in every - keys})}
+            "skipped": sorted({k[1] for k in every - keys}), "keys": svcs}
 
 
 def _posted_off(fx: dict) -> dict | None:
@@ -3617,17 +3618,39 @@ def _posted_off(fx: dict) -> dict | None:
             "codes": ", ".join(sorted({f"{z['grp']}-{z['code']}" for z in at}))}
 
 
-def _standing_side(fx: dict) -> str:
-    """Whom the item's own answer, while it stands (its line or claim, neither reversed nor a reversal), leaves the service
-    on: 'patient' when it puts an amount on the patient (a PR reason), 'practice' when its reasons are only the practice's
-    or the payer's (CO or PI: a contractual denial, under which the patient owes nothing), '' when none of its own answers
-    stands (the payer reversed its denial too) or it names no such reason."""
-    adj = [(g, a) for x in standing_rows(own_rows(fx)) for g, _c, a in list(x.get("adj") or []) + list(x.get("cadj") or [])]
+def _side_of(adj: list) -> str:
     if any(g == "PR" and (a or 0) > 0 for g, a in adj):
         return "patient"
     if any(g in ("CO", "PI") and (a or 0) > 0 for g, a in adj):
         return "practice"
     return ""
+
+
+def _standing_side(fx: dict, keys: list | tuple | None = None) -> str:
+    """Whom the item's own answer, while it stands (its line or claim, neither reversed nor a reversal), leaves the service
+    on: 'patient' when it puts an amount on the patient (a PR reason), 'practice' when its reasons are only the practice's
+    or the payer's (CO or PI: a contractual denial, under which the patient owes nothing), '' when none of its own answers
+    stands (the payer reversed its denial too) or it names no such reason.
+    `keys`: the (date, code) services to read, each on its own standing line's reasons (a claim-level reason names no
+    service: read for a service only when its line gives none, or no line of it stands); 'practice' when any of them stands
+    on the practice (a contractual denial of one service is never billed beside another's share: review of the mend, V3),
+    'patient' only when every one stands on the patient."""
+    stand = standing_rows(own_rows(fx))
+    whole = _side_of([(g, a) for x in stand for g, _c, a in list(x.get("adj") or []) + list(x.get("cadj") or [])])
+    if not keys:
+        return whole
+    sides = []
+    for svc, code in keys:
+        mine = [x for x in stand if x.get("line_key") and (x.get("svc") or "")[:10] == str(svc or "")[:10]
+                and code in (x.get("code"), x.get("ocode"))]
+        if not mine:
+            sides.append(whole)
+            continue
+        sides.append(_side_of([(g, a) for x in mine for g, _c, a in x.get("adj") or []])
+                     or _side_of([(g, a) for x in mine for g, _c, a in x.get("cadj") or []]))
+    if "practice" in sides:
+        return "practice"
+    return "patient" if sides and all(x == "patient" for x in sides) else ""
 
 
 def _size(res: dict, cents: int, by: str) -> None:
@@ -3665,7 +3688,7 @@ def _later_write_off_held(fx: dict, when: str | None, held: list | tuple) -> boo
                for e in held)
 
 
-def _reversed_share_state(fx: dict, res: dict, put, held: list | tuple = ()) -> dict | None:
+def _reversed_share_state(fx: dict, res: dict, put, held: list | tuple = (), size_only: bool = False) -> dict | None:
     """P5's state (reversed_share), after guard A, the once rules and guard JLM have spoken. A Medicaid plan's member
     (payer_kind, or the plan the remittance names: medicaid_member) is never billed, nor the share read as the member's:
     today's rules decide.
@@ -3683,7 +3706,14 @@ def _reversed_share_state(fx: dict, res: dict, put, held: list | tuple = ()) -> 
     set of the claim (never a bill on a guess), no insurance money is posted on it and more than $1 is left: bill_patient,
     sized at the share left, kept out of every appeal, its step putting the share back on the line first
     (res['reversed_share'] holds what the story's step names). Work or a decision on file after the answer (`held`) holds
-    the item as today's rules for work in flight say, worth the share, never put back on Work now."""
+    the item as today's rules for work in flight say, worth the share, never put back on Work now.
+    The second check of the mend (3 Dec 2026): the standing side is read per service (V3); done whenever the patient's
+    money covers the share, whatever EMA still shows open beyond it (the first answer's reduction EMA never posted: no
+    one's to collect), never handed to rule 8 to bill the rest of the charge (V1); an insurer's money on the line decides
+    before any bill and is never handed to rule 8 either: done when it and the patient's money cover the share, else a
+    check of which payer paid (V2); a missing-referral denial of a member whose plan the remittance does not name goes to
+    rule 8's coverage check before any bill (V4). `size_only` (a billing note read as paid): the share sizes the item and
+    nothing more; the note's own state decides (V5)."""
     f = fx["item"]
     if f.get("payer_kind") == "medicaid" or medicaid_member(fx) == "yes":
         return None
@@ -3694,25 +3724,43 @@ def _reversed_share_state(fx: dict, res: dict, put, held: list | tuple = ()) -> 
     tot = _ema_line_totals(fx)
     one = bool(tot["n"]) and not tot["several"]
     pat = max(tot["pat_paid"], 0) + max(tot["pat_adj"], 0) if one else 0
-    if _standing_side(fx) == "practice":
+    ins = max(tot["ins_paid"], 0) if one else 0
+    side = _standing_side(fx, rs.get("keys"))
+    if side == "practice":
         # what the work is worth is the share, whatever the patient paid: once the payer processes the claim again as its
         # first answer did, the share is the patient's (what the patient paid is kept, the rest billed); while the denial
         # stands, the patient owes nothing under it (what the patient paid may be owed back)
         _size(res, rs["share"], "reversed_share_practice")
         return None
+    left = max(rs["share"] - pat, 0)
+    if size_only:
+        if left > 100 and not (one and not tot["facility"] and pat + ins + 100 >= rs["share"]):
+            _size(res, left, "reversed_share")
+        return None
     lead = (f"The payer's own first answer allowed {usd(rs['allowed'])} and put all of it on the patient's {rs['words']}; it "
             "reversed that answer when the claim came again. The payer owes nothing for this service")
     rows = list(rs["rows"])
+    open_ = max(tot["balance"], 0)
     if tot["n"]:
         as_of = next((ln.get("as_of") for ln in fx["ema"]["lines"] if ln.get("as_of")), None)
         rows.append({"source": "production", "kind": "ema", "date": as_of,
-                     "text": f"EMA shows {usd(tot['charges'])} charged, {usd(tot['pat_paid'])} paid by the patient, "
-                             f"{usd(tot['contractual'] + tot['noncontractual'] + tot['pat_adj'])} taken off, {usd(max(tot['balance'], 0))} open"})
-    closed = one and not tot["facility"] and tot["balance"] <= 100
-    if closed and pat + 100 >= rs["share"]:
+                     "text": f"EMA shows {usd(tot['charges'])} charged, " + (f"{usd(tot['ins_paid'])} paid by insurance, " if tot["ins_paid"] else "")
+                             + f"{usd(tot['pat_paid'])} paid by the patient, "
+                             f"{usd(tot['contractual'] + tot['noncontractual'] + tot['pat_adj'])} taken off, {usd(open_)} open"})
+    beyond = ("nothing open" if open_ <= 100 else
+              f"EMA still shows {usd(open_)} open, which the patient does not owe (the payer's first answer took {usd(rs['co'])} off "
+              "under its contract): take it off in EMA")
+    if one and not tot["facility"] and pat + 100 >= rs["share"]:
         res["appeal_block"] = "paid"
         return put("done", "payer_share_was_patients", f"{lead}, and EMA shows the patient's share paid or taken off the patient's "
-                   "balance, nothing open", rows)
+                   f"balance; {beyond}", rows)
+    if one and not tot["facility"] and ins and pat + ins + 100 >= rs["share"]:
+        # an insurer paid the share (the patient's other plan, or the payer itself on a check no 835 carries): the practice holds
+        # what the first answer allowed, and no one owes more
+        res["appeal_block"] = "paid"
+        return put("done", "payer_share_was_patients", f"{lead}, and EMA shows the patient's share paid ({usd(ins)} by insurance, "
+                   f"{usd(pat)} by the patient); {beyond}", rows)
+    closed = one and not tot["facility"] and tot["balance"] <= 100
     o = fx.get("outcome") or {}
     when = o.get("written_off_on") or o.get("outcome_on")
     if closed and o.get("written_off_when") == "later" and not _later_write_off_held(fx, when, held):
@@ -3725,16 +3773,25 @@ def _reversed_share_state(fx: dict, res: dict, put, held: list | tuple = ()) -> 
                              + (f" ({usd(o.get('written_off'))})" if o.get("written_off") else "")})
         return put("done", "payer_share_was_patients", f"{lead}, and a person took it off in EMA on {day(when)}, after the payer's "
                    "answer: nothing open", rows)
-    left = max(rs["share"] - pat, 0)
     if left <= 100:
-        return None             # nothing left to bill (EMA shows the rest open: another payer's, or a reduction never posted)
+        return None             # nothing left to bill (a surgery center's line: its own rules decide)
     _size(res, left, "reversed_share")
-    if _standing_side(fx) != "patient" or not one or tot["ins_paid"] > 0:
+    if side != "patient" or not one:
         # no answer that stands puts it on the patient; or EMA holds no line set of the claim (what the patient paid cannot
-        # be seen); or an insurer's money is posted on the line (which payer paid decides first): never a bill on a guess
+        # be seen): never a bill on a guess
         return None
     if held:
         return None
+    if ins:
+        # an insurer's money is on the line and does not cover the share: which payer paid, and what its answer left on the
+        # patient, decides before any bill (never handed to rule 8, which would bill the charge)
+        res["appeal_block"] = "settled_in_ema"
+        res["settled"] = {"kind": "reversed_share", "ins": ins, "pat": pat, "open": open_}
+        return put("work_now", "settled_in_ema", f"{lead}; EMA shows {usd(ins)} from an insurer on the line, "
+                   f"{usd(pat)} from the patient and {usd(open_)} open: find which payer paid and what its answer left on the patient "
+                   f"before billing the patient any of the {usd(left)} share left", rows)
+    if referral_member(fx) == "unclear":
+        return None             # a missing referral, and the remittance does not name the member's plan: rule 8's coverage check first
     off = _posted_off(fx) if tot["n"] and tot["balance"] < left else None
     res["appeal_block"] = "patient_share"
     res["reversed_share"] = {"left": left, "share": rs["share"], "allowed": rs["allowed"], "co": rs["co"], "words": rs["words"],
@@ -3758,8 +3815,8 @@ def second_payer_share(fx: dict, skip: list | tuple = ()) -> dict | None:
     payer's payments and the write-downs posted under its name before this answer, less what the patient paid (sweep fix 3,
     B). Only a denial that asks for the first payer's payment information (PRIMARY_INFO_CARCS, PRIMARY_INFO_RARCS): one for a
     reason of the second payer's own is worked as that reason says. None when the second payer has since paid or put the
-    service on the patient (its later answer decides; a payment of its own EMA posted under a check no 835 carries is that
-    answer too, review B7), or a surgery center's line. `skip`: the codes part 1's P5 found billed again under another code
+    service on the patient (its later answer decides; a payment of its own EMA posted after the denial under a check no 835
+    carries is that answer too, review B7 and the second check's V6), or a surgery center's line. `skip`: the codes part 1's P5 found billed again under another code
     and paid (res['recoded_part']): no longer owed here, so the share leaves out their EMA lines, payments, write-downs and
     patient money (review B8; 'skipped' names the ones left out). {'left', 'first', 'paid', 'written', 'rows', 'skipped'}."""
     f = fx["item"]
@@ -3785,8 +3842,11 @@ def second_payer_share(fx: dict, skip: list | tuple = ()) -> dict | None:
     fgrp = _grp_kind(first)[0]
     if same_company(fgrp, grp):
         return None             # the denying payer is EMA's primary: its own rates size its denial
-    if any((p["cents"] or 0) > 0 and not p.get("in_835") and same_company(_grp_kind(p["payer"])[0], grp) for p in fx["ema"]["pays"]):
-        return None             # the second payer's own payment, posted in EMA under a check no 835 carries: its answer decides
+    if any((p["cents"] or 0) > 0 and not p.get("in_835") and (p.get("posted") or "") > mine and same_company(_grp_kind(p["payer"])[0], grp)
+           for p in fx["ema"]["pays"]):
+        # the second payer's own payment, posted in EMA under a check no 835 carries after its denial: its answer decides (a
+        # payment posted before the denial is no later answer: the denial that came after it still asks for the first payer's)
+        return None
     paid = [p for p in fx["ema"]["pays"] if (p["cents"] or 0) != 0 and (p["posted"] or "") < mine and same_company(_grp_kind(p["payer"])[0], fgrp)]
     if sum(p["cents"] for p in paid) <= 0 or any(p.get("in_835") for p in paid):
         return None
@@ -3820,14 +3880,18 @@ def second_payer_share(fx: dict, skip: list | tuple = ()) -> dict | None:
     return {"left": left, "first": first, "paid": got, "written": written, "rows": out, "skipped": skipped}
 
 
-def _second_payer_share_state(fx: dict, res: dict, put, past_all: bool, held: list | tuple = ()) -> dict | None:
+def _second_payer_share_state(fx: dict, res: dict, put, past_all: bool, held: list | tuple = (), size_only: bool = False) -> dict | None:
     """B's state (second_payer_share): nothing left of the share: done; else work now, sized at the share the first payer
     left, the next step the claim again with the first payer's EOB (a corrected claim). Work or a decision on file after the
     denial (`held`: the corrected claim sent, a call, a note) holds the item as today's rules for work in flight say, worth
     the share (res['size_cents']), never put back on Work now to send the claim again. Past every window the usual expiry
-    decides."""
+    decides. `size_only` (a billing note read as paid): the share sizes the item and the note's own state decides (V5)."""
     sp = second_payer_share(fx, (res.get("recoded_part") or {}).get("codes") or ())
     if not sp or past_all:
+        return None
+    if size_only:
+        if sp["left"] > 100:
+            _size(res, sp["left"], "second_payer_share")
         return None
     f = fx["item"]
     who = f.get("payer_group") or "the payer"
@@ -4827,12 +4891,15 @@ def _decide(fx: dict, today: str) -> dict:
     # payer's payment is worth the share it left. Both after guard A, the once rules and guard JLM (what EMA shows settled,
     # a person's write-off, the charge taken off, the service recoded, nothing at stake decide first), and never over a
     # note read as paid (a person checks EMA first) (the mend of 3 Dec 2026, review B3, B6)
-    if cat in ("denial", "bundling") and not said_paid:
+    if cat in ("denial", "bundling"):
         # work or a decision already on file after the answer holds the item as today's rules for work in flight say (never
-        # back on Work now for work done), at the share these rules size; Medicare's own crossover is nobody's work
+        # back on Work now for work done), at the share these rules size; Medicare's own crossover is nobody's work. Under a
+        # note read as paid the two rules size the item and decide nothing: the note's state comes below, and a note's words
+        # decide the next step, never what the work can bring (the second check of the mend, V5)
         seen, decided_ = _work_seen(f, ev, manual)
         held = [e for e in seen if not e.get("crossover")] + decided_
-        got = _reversed_share_state(fx, res, put, held) or _second_payer_share_state(fx, res, put, past_all, held)
+        got = (_reversed_share_state(fx, res, put, held, size_only=bool(said_paid))
+               or _second_payer_share_state(fx, res, put, past_all, held, size_only=bool(said_paid)))
         if got:
             return got
     if reproc:
