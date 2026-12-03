@@ -690,8 +690,17 @@ def test_backups_are_whole_copies_taken_while_the_site_runs(tmp_path, monkeypatc
     assert len([f for f in os.listdir(os.path.dirname(path)) if f.endswith(".sqlite.gz")]) == 2
 
 
+def _disk_free(monkeypatch, mb: int) -> None:
+    """The disk that holds the store, as the setup page reads it: `mb` MB free, whatever this machine's disk holds (shards
+    and copies running beside a test can take it under the page's 2 GB at any moment)."""
+    from remitwatch import cloud
+    monkeypatch.setattr(cloud.shutil, "disk_usage", lambda _p: shutil._ntuple_diskusage(10 ** 12, 10 ** 12 - mb * 1024 * 1024,
+                                                                                        mb * 1024 * 1024))
+
+
 def test_setup_on_a_server_checks_what_a_server_needs(tmp_path, monkeypatch):
     from remitwatch import cloud
+    _disk_free(monkeypatch, 50 * 1024)
     monkeypatch.setenv("REMITWATCH_MODE", "server")
     monkeypatch.setenv("REMITWATCH_DB", str(tmp_path / "remitwatch.sqlite"))
     monkeypatch.setenv("REMITWATCH_PASSWORD", "a-long-site-passphrase-1")
@@ -707,3 +716,18 @@ def test_setup_on_a_server_checks_what_a_server_needs(tmp_path, monkeypatch):
     monkeypatch.setenv("REMITWATCH_MODE", "serverless")
     v = {c["key"]: c for c in cloud.setup_status(probe=False)["checks"]}
     assert "state_folder" in v and "store" not in v and "in Vercel" in v["dropbox_app"]["fix"] and v["cron_secret"]["ok"] is False
+
+
+def test_setup_on_a_server_says_the_store_needs_2_gb_free_beside_it(tmp_path, monkeypatch):
+    """A run writes a copy of the store beside it: with 1.5 GB free on that disk the store's line is red and says to keep
+    2 GB free; with 2 GB it is green."""
+    from remitwatch import cloud
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    monkeypatch.setenv("REMITWATCH_DB", str(tmp_path / "remitwatch.sqlite"))
+    monkeypatch.setenv("REMITWATCH_PASSWORD", "a-long-site-passphrase-1")
+    (tmp_path / "remitwatch.sqlite").write_bytes(b"")
+    _disk_free(monkeypatch, 1536)
+    store = {c["key"]: c for c in cloud.setup_status(probe=False)["checks"]}["store"]
+    assert store["ok"] is False and "1,536 MB free" in store["detail"] and "at least 2 GB free" in store["fix"], store
+    _disk_free(monkeypatch, 2048)
+    assert {c["key"]: c for c in cloud.setup_status(probe=False)["checks"]}["store"]["ok"] is True

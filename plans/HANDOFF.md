@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-03 (release 3, the sweep fixes, and the handoff of 3 Dec: read its block first).
+Last updated: 2026-12-03 (the "Now" block of 3 Dec, then the handoff of 3 Dec: read both first).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -21,6 +21,39 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **"Start here" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
+
+### Now (3 Dec 2026, from 03:10 UTC, session on `claude/ecstatic-fermi-orfcgo`): item 1 of the list below, sweep fix 3
+
+This session took over from the handoff of 3 Dec below. Keep this block current; it is the truth about who is doing what.
+- The bundle's 30 branches are restored as local branches of this session's container. They are not pushed (the owner's
+  rule: push only to the session's own branch and to main). The private package is unpacked outside the repository.
+- Sweep fix 3 is merged onto release 3 with no textual conflicts: local branch `wip/integ3` (merge ca2c559), which this
+  branch carries. The unit's progress note gained its missing "follow-up 2" section (61c9c48 on `wip/sweep-fix-3`).
+- The measuring tools apply the owner's 96904 rule as well as 77600 (`RW_CODES` picks the codes).
+- world3 is rebuilt in this container from the 26 Nov world (every 837 read again at READ_VERSION 4). The reviewers'
+  original store, rebuilt as one server cycle of 6851169 on world3 (the code that reproduced the original exactly; the
+  five commits after it to 52cf5eb touch no code), lists 4,438 items ($1,813,506.11), not 4,454 ($1,815,046.53): the
+  original carried history from earlier runs that one fresh cycle cannot have. 1,197 of the 1,200 gold items are on it;
+  the 3 off it are NO_ANSWER items (built from the 837s) this world never produced, which sweep fix 3 does not touch.
+  Measures in this container are compared with each other on this original, never with the numbers recorded below.
+- Done: the independent check of the merge (two reviewers, one verifier per finding). Of its 14 findings, 8 were
+  confirmed (A1, A2, A3, B1 to B5) and one in part (A4: the real defect is a P5 bill to the patient when EMA holds no
+  line of the claim and no Production report on file covers the visit); the verifiers of A5, A6 and B6 to B8 stopped on
+  the weekly usage limit and were not run again. Every finding has a reviewer's test that fails on the merge and passes
+  on the mend.
+- The mend is local branch `wip/sf3-mend` (934dee4, on `wip/integ3`). Its rule: a CO or PI answer means the patient owes
+  nothing under it. P5 bills the patient only while a standing PR answer puts the share on the patient, with exactly one
+  EMA line, no insurance money posted, not Medicaid and more than $1 left. Under CO or PI the item is sized at the share
+  and the work is the payer's. With no EMA line P5 steps aside and rule 8 decides (a covered visit is billed as decided;
+  an uncovered one is can't check). Break-and-restore caught each fix.
+- Measured on copies of world3 (two server cycles as measure.sh runs them, aggregates only), Work now: release 3 alone
+  2,589 items ($282,794.38), the merge 2,566 ($279,158.39), the mend 2,565 ($279,107.39). Gold, on all three: RIGHT kept
+  263, RIGHT left 70; WRONG still listed 85, 82, 82. Release 2's 86 known-wrong items: release 3 lists 81, the merge 78
+  (the mend was not counted against this list; its one Work now change from the merge is a $51.00 item now expired).
+- Running: the four environments on 934dee4; a second independent check, of the mend (one agent).
+- Next: release (merge `wip/sf3-mend` here, gated push to main, both sites' /api/health), then item 2 (guard JLM's
+  follow-ups: its trial merge onto this branch conflicts in one place, `remitwatch/detect.py`, where sweep fix 3's sizing
+  hook and JLM's global-part hook sit side by side; keep both).
 
 ### Handoff of 3 Dec 2026, 03:00 UTC (session on `claude/epic-davinci-imb6tj`): read this first
 

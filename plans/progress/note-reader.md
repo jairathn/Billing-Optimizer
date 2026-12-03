@@ -250,3 +250,25 @@ reads them (each keeps its own salt, so each reads its own once), then a fractio
    pulls on each site; raise the setting on the server for one pull if wanted.
 7. Each site with a key reads its own notes (its own salt): a site whose `ANTHROPIC_API_KEY` is set for the visit-note
    review reads its A/R notes too, unless `REMITWATCH_AR_NOTES_PER_RUN=0` there.
+
+## Leftovers (3 Dec 2026, handoff item 4)
+
+1. The unread count. When a run could not read (the client could not be made, the site has no key, or the reading is
+   off), `prepare_account` returned before it loaded the notes already read, so the A/R reader counted every note on the
+   A/R as not read, including notes read on earlier runs: the Data tab said "the AI could not read 3 notes" when one was
+   new. It now loads the readings first, whatever the run can do. Test:
+   `test_notes_read_on_an_earlier_run_are_never_counted_as_not_read` (the three cases, both store kinds). Broken on
+   purpose (the old order): all six fail with `{'api_error': 3}` and `unread: 3`; restored, they pass. The readings table
+   exists by then: `apply_ar` runs `ensure_schema` before `prepare_account`, its only caller.
+2. The note's sentence. The AI's sentence (`note_said`, `ema_note_readings.said`) has one reader outside this module:
+   story.py's drawer row, built when the page asks. The trace words an A/R note as "a billing note in EMA's A/R report"
+   with the note's kind code only; the trace's record keeps fixed labels (`SAID`), never note text. The privacy test in
+   tests/test_runlog.py does not reach this path (its planted note is never read into an item's state), so a new test
+   does: `test_the_ai_sentence_of_a_note_reaches_the_drawer_only_never_the_state_the_decision_log_or_the_bundle` (both
+   store kinds). An invented lower-case word in the sentence (a capitalized one is masked by the scrubber as a name, which
+   would hide a leak) reaches the drawer and nothing else: the item's state, basis and trace, the decision log, the
+   trace's tables and the bundle. Broken on purpose twice (the sentence put into the state basis; into the bundle's
+   misses part): each fails; restored, both pass.
+3. Seen while breaking it, not fixed here: the bundle's scrubber kept a month and day with no year ("4/27") from the
+   broken-in sentence. Nothing puts note text in the bundle today, but a log line with such a date would keep it. For
+   the next unit on runlog's scrubber: decide whether a bare month and day is masked.
