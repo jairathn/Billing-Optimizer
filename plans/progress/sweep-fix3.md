@@ -91,10 +91,14 @@ The rule (remitwatch/states.py `reversed_share` and `_reversed_share_state`, rea
 chain): for every service of a denial, the payer's own earlier answer of the same claim (the same claim id and payer
 claim number), on or before this answer, since reversed, allowed the service and put all of it on the patient's
 deductible, coinsurance or copay, paying $0; no later standing answer of that payer pays the service; no payment came
-beside the reversal. The payer owes nothing for the service. EMA shows nothing open on its lines: done,
-payer_share_was_patients (proof rows: the reversed answers with their PR amounts, the reversals, EMA's line). Else
-work_now, bill_patient, appeal_block 'patient_share', and detect's `_set_states` sizes the item at the share left
-(`patient_share_cents`), never the payer's rate.
+beside the reversal. The payer owes nothing for the service. Done, payer_share_was_patients (proof rows: the reversed
+answers with their PR amounts, the reversals, EMA's line), when EMA shows nothing open and the patient's money covers the
+share, or a person took the share off after the payer's answer (guard A's staff write-off takes it first, for the owner's
+list; else EMA's own reading of a later write-off), or the plan is Medicaid. Else work_now, bill_patient, appeal_block
+'patient_share', and detect's `_set_states` sizes the item at the share left (`size_cents`), never the payer's rate. A
+share EMA's posting rule wrote off with the answer, nobody's decision, is still the patient's to bill. Work or a decision
+on file after the answer holds the item as work in flight. (The first build closed any line with nothing open and did
+not read the work on file: corrected in follow-up 2 below.)
 
 Deviation from the spec, with the evidence: a coordination-of-benefits denial (CO-22) is left out. The money review's C13
 (tests/test_story.py, test_a_coordination_of_benefits_denial_is_a_task_to_find_the_first_payer) is this very shape and
@@ -168,8 +172,10 @@ archive's other_payer_paid_first), and the second payer has not paid or put the 
 the first payer left = EMA's charges less its payments, less the write-downs posted under its name before this answer,
 less what the patient paid. Nothing left: done (second_payer_share_none). Else work now, rule second_payer_share, route
 corrected ("Send <payer> the claim again with <first payer>'s EOB attached"), sized at that share: detect's `_set_states`
-stores the state's `size_cents` for the rules in `states.SIZED_RULES` (P5's bill_patient and this one). Past every window
-the usual expiry decides. Proof rows: the second payer's processing as second payer, EMA's first-payer payment row.
+stores the state's `size_cents` whatever rule then decides the state (P5's and this one's). Work or a decision on file
+after the denial (the corrected claim sent, a note) holds the item as work in flight, at the share (follow-up 2 below).
+Past every window the usual expiry decides. Proof rows: the second payer's processing as second payer, EMA's first-payer
+payment row.
 
 A limit to know: EMA keeps write-downs by reason code, not by payer (ema_line_reasons), so a write-down the second payer
 posted under the first payer's own reason code counts as the first payer's and makes the share read smaller (never
@@ -258,3 +264,12 @@ store kinds.
 Effect on the release's run store (read-only, all 3,222 Work now items): no state moves against the measured branch (the
 P5 item still billed to the patient is not a Medicaid plan's; B's item is a CO-226 N706 denial). The measurement above
 stands; the panel text is not part of the gold line.
+
+A limit of A to know (read-only count on the release's run store, all 9,951 open items, counts only): the spec's rule
+pairs a PLB with a reversal of the same company on the same check, and plb_unposted then lets that company's reversals
+absorb its PLBs on other checks. 78 reversals there carry a same-check PLB and also have unposted PLBs of their company
+on other checks. In none of them does the same-check PLB equal the reversal; in 26 the other-check PLBs equal the
+reversal exactly, in 11 the two add up to it (a split recoupment). So the same-check PLB is not always the reversal's
+recoupment. Only 1 of these is a Work now credit item (it stays listed as a refund to decide, as on the release). A rule
+that sizes by amount (each reversal less its same-check PLBs, then the PLBs elsewhere against what is left) would read
+them better; not built here.
