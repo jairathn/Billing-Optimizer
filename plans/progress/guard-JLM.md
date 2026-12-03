@@ -300,4 +300,4 @@ amounts off now right 21, on the same items; every counter the run keeps is the 
 nothing short 18; no claim sized by a global part, no new state rule). The runs' rules markers differ (2.12-6b6070df and
 2.12-fb09170f), so the new code ran: on world3 no item meets the follow-ups' cases. Their tests build those cases.
 
-FOUR_JLM
+Four environments on 3a0ea52's code, two shards each, every shard run to its end. Python 3.13 with SQLite 3.53: 7,677 passed, 29 skipped, 1 xfailed, nothing failed. Newest libraries: 3,851 and 3,853 passed (1 skipped each, 1 xfailed), nothing failed. Python 3.12 with SQLite 3.45: 3,851 and 3,853 passed (1 skipped each, 1 xfailed), nothing failed. Python 3.11.1 with SQLite 3.40.0: 3,655 and 3,578 passed; 314 failures and errors (58 and 134 failed, 34 and 88 errors), every one a store image's Connection.serialize, which that build lacks (Vercel's has it), checked in each failure's traceback. Node checks pass.

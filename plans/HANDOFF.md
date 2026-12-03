@@ -22,30 +22,46 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (3 Dec 2026, session on `claude/ecstatic-fermi-orfcgo`): item 1 released; items 2, 4 and 9 next in one release
+### Now (3 Dec 2026, session on `claude/ecstatic-fermi-orfcgo`): items 1, 2, 4 and 9 released; item 3 running
 
 This session took over from the handoff of 3 Dec below. Keep this block current; it is the truth about who is doing what.
 - The bundle's 30 branches are restored as local branches of this session's container. They are not pushed (the owner's
   rule: push only to the session's own branch and to main). The private package is unpacked outside the repository.
-- Item 1, sweep fix 3, is released: on main and on both sites (the "Released" block below has the details). Its
-  second independent check (of the mend) found six problems, V1 to V6, each fixed with the checker's own tests
-  (tests/test_verify_sf3_mend.py); measured again on world3, the fixed tip moves no item from the mend.
-- Item 2, guard JLM's follow-ups: local branch `wip/integ-jlm` (dd0700d) is the merge of `wip/jlm-follow` onto sweep fix
-  3, both hooks kept in `remitwatch/detect.py`. Its test 1a now uses a post-op visit (99024) for the "nothing at stake"
-  case: the owner's decision of 2 Dec removed the dollar floor, so a $5 charge is no longer nothing at stake.
-  Its independent check found no problem. Asked whether P5 and B should step aside when EMA shows the money
-  settled: no, P5 can still list a share EMA's posting rule wrote off with nobody's decision (its case is kept as a guard,
-  tests/test_verify_jlm_merge.py). The 99024 change is faithful, and each follow-up's tests fail on both store kinds when
-  it is broken. Two notes for later: two follow-up-1 tests no longer guard the gate (rules before and after JLM decide
-  their cases), and B's second-payer share is never asked for when paid_proof closes the item first as paid before the
-  other payer (older than this merge; a rule 2 question).
-- Item 4, the note reader's leftovers, is done on local branch `wip/note-leftovers` (fc6081e): a run that cannot read
-  counts only the notes with no reading as not read; a new test proves the AI's sentence of a note reaches the drawer and
-  nothing else (state, trace, decision log, the trace's tables, the bundle). plans/progress/note-reader.md has the
-  details and one open point for runlog's scrubber (a bare month and day such as "4/27" is kept).
-- Item 9 is done on the same branch (888d9cd): not a state leak. The setup page's store line wants 2 GB free beside the
-  store, and parallel shards took the machine's disk under that; the test now sets the disk it reads.
-- Next: items 2, 4 and 9 go out together (one four-environment run, one world3 measure, gated push), then item 3.
+- Items 1, 2, 4 and 9 are released: on main and on both sites (the two "Released" blocks below have the details).
+- Item 3, the sweep, is running. Every Work now item of the world3 copy (2,565) gets a de-identified evidence pack
+  (plans/tools/world3/packs.py, with `--compact` and `--today`). The packs now show every 837 sent for a bill no payer
+  answered, with its lines and its payer, and find the same person's other bills through the 837 (its keyed name with
+  birth date, and the member id), because such a bill has no 835 to name its person. Each item is judged by a strong
+  model against a private brief (is work or money already on file that means it should not be in Work now today?), and
+  every WRONG or AMOUNT is checked by a second reader who tries to refute it. On 30 reviewed items the judges agreed with
+  the old review on 13. Most of the gap was in the packs (fixed: the 837s above, and the list's own day, since the
+  decision log carries the clock time of the run that rebuilt the copy) or in the old review, which argued every item
+  wrong first and did not apply the owner's rule that worked items come back when the payer's usual answer time passes.
+  Next: judge all 2,565, cluster the upheld WRONGs by cause and rule, fix each pattern at its rule (failing test first on
+  both store kinds), measure on world3.
+- Item 3 notes: in world3 no A/R note was read by the note reader (tests make no AI calls), so items whose answer turns
+  on a note's words are judged as `note_unread` and stay listed; on the live site the reader reads them. A judge returns
+  `concern` (not owed by coding rules, wrong payer, expires soon, data gap) apart from its verdict, so the owner's
+  judgment calls are listed for the owner, not counted as mistakes.
+
+### Released 2026-12-03: guard JLM's follow-ups, the note reader's leftovers and the setup test (session on `claude/ecstatic-fermi-orfcgo`)
+
+Live on both sites (the merge of `wip/integ-jlm`, which carries `wip/jlm-follow` and `wip/note-leftovers`; /api/health
+shows main's tip on each). The branches stay local; plans/progress/guard-JLM.md and plans/progress/note-reader.md have the
+details.
+
+What changes:
+- Guard JLM's three follow-ups (item 2): their hooks sit beside sweep fix 3's in `remitwatch/detect.py`, and the "nothing
+  at stake" case is a post-op visit (99024), since the owner's decision of 2 Dec removed the dollar floor.
+- The note reader (item 4): a run that cannot read counts only the notes with no reading as not read, and the AI's
+  sentence about a note reaches the drawer and nothing else (not the state, the trace, the decision log or the bundle).
+- The setup page's test (item 9) sets the free disk it reads, so it passes when the suite runs in shards.
+
+Measured on world3 (the same copy and tools as sweep fix 3): every figure the same as main before it. Work now 2,565 items
+($279,107.39). Against the old review: 263 items it called right still listed, 70 right items not listed, 82 it called
+wrong still listed, 21 amounts it called off now right. Only the rules' version markers differ.
+
+Four environments on 3a0ea52's code, two shards each, every shard run to its end. Python 3.13 with SQLite 3.53: 7,677 passed, 29 skipped, 1 xfailed, nothing failed. Newest libraries: 3,851 and 3,853 passed (1 skipped each, 1 xfailed), nothing failed. Python 3.12 with SQLite 3.45: 3,851 and 3,853 passed (1 skipped each, 1 xfailed), nothing failed. Python 3.11.1 with SQLite 3.40.0: 3,655 and 3,578 passed; 314 failures and errors (58 and 134 failed, 34 and 88 errors), every one a store image's Connection.serialize, which that build lacks (Vercel's has it), checked in each failure's traceback. Node checks pass.
 
 ### Released 2026-12-03: sweep fix 3, mended after its independent check (session on `claude/ecstatic-fermi-orfcgo`)
 
