@@ -853,6 +853,12 @@ def test_p5_an_appeal_already_on_file_holds_the_item_sized_at_the_patients_share
     assert (r["work_state"], r["state_rule"]) == ("waiting", "work_waiting"), (r["work_state"], r["state_rule"], r["state_basis"])
     assert "Appeal Sent" in r["state_basis"], r["state_basis"]
     assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
+    # the panel says what that worth is, never "the payer's usual rate"
+    from remitwatch import story
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY_P5)["next_step"]
+    assert nxt["expected_cents"] == 9800 and nxt["expected_basis"].startswith("the share the payer's own first answer"), (
+        nxt["expected_cents"], nxt["expected_basis"])
 
 
 def test_p5_with_the_patients_share_still_open_in_ema_the_work_is_billing_the_patient_never_the_payer(world, tmp_path):
@@ -1200,6 +1206,11 @@ def test_b_a_corrected_claim_already_on_file_holds_the_item_sized_at_the_share(w
     r = next(r for r in got if r["work_state"] == "waiting")
     assert r["state_rule"] == "work_waiting" and "Corrected Claim Sent" in r["state_basis"], (r["state_rule"], r["state_basis"])
     assert r["shortfall_cents"] == 4805, r["shortfall_cents"]
+    from remitwatch import story
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY_B)["next_step"]
+    assert nxt["expected_cents"] == 4805 and nxt["expected_basis"].startswith("the share the first payer left"), (
+        nxt["expected_cents"], nxt["expected_basis"])
 
 
 def test_b_a_persons_decision_on_file_is_never_overwritten_by_the_rule(world, tmp_path):

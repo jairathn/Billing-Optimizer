@@ -2092,6 +2092,13 @@ CLOSE_RECOVERED = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forward
 ACCEPT_REOPENS = ("person_let_go", "person_lost", "hidden_rule")
 
 
+# what a size a state set is (states: res['size_by'], res['size_cents']; detect stores it as the item's shortfall)
+SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since reversed, put on the patient, less what EMA shows the "
+                                "patient paid",
+              "second_payer_share": "the share the first payer left: EMA's charges less its payment and write-downs and what the "
+                                    "patient paid"}
+
+
 def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: dict, today: str | None) -> dict:
     f = fx["item"]
     t = S._today(today)
@@ -2118,6 +2125,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             expected, expected_basis = rate, str(ev_.get("payer_rate_basis") or "the payer's usual rate for the code")
         else:
             expected_basis = "what the payer put on the patient on its 835 (no rate of the payer's for the code is on file)"
+    sized = SIZE_BASIS.get(str(st.get("size_by") or "")) if st.get("size_cents") is not None else None
+    if sized and int(st["size_cents"]) == expected:
+        # sweep fix 3: a size the state set (P5's share, B's share), also while work on file holds the item: its own words
+        expected_basis = sized
     clocks = _clocks(f, fx, st)
     url = _claim_url(conn, fx)
     appeal_block = st.get("appeal_block")
