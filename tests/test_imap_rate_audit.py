@@ -79,3 +79,29 @@ def test_a_plans_line_is_judged_by_its_own_rate_bases_product_not_another_bases_
     assert got == {pcn(800): (11760, 1760)}, got
     assert not det.ema_counts.get("paid_product_own_amount"), dict(det.ema_counts)
     w.store.close()
+
+
+# =============================================================================================== b: the PA and NP rule by the 837
+def test_the_pa_np_rule_a_line_its_837_names_an_np_is_held_to_is_its_rate_bases(tmp_path, kind):
+    """A visit whose remittance names no clinician and whose 837 names a PA or NP is no underpayment when it was paid the
+    payer's PA/NP rate (_paid_np_rate_by_837). That rule is its rate base's: a payer group's rule for its commercial lines is
+    another base's and never decides a Medicare Advantage plan's visit filed as a commercial PPO. (The rule learned from the
+    remittances is 'in full' or '85 percent' today, and 85 percent is always accepted, so no verdict moves yet; the test sets a
+    rule by hand to pin which base is read.)"""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(200, 25, "99214", "223.65", "100.00", cfi="12")
+            + [visit(800, "99214", "223.65", "82.32", cfi="12", cls=MA_PPO)], "20260420", **ANTHEM)
+    det = w.run(today="2026-06-15")
+    line = next(x for x in det.lines if x.get("patient_control_number") == pcn(800))
+    base, grp = line.get("rate_base"), line.get("payer_group")
+    assert base and grp and base != grp, (base, grp)
+    det._np_by_837 = {line["line_key"]: "nonphysician"}
+    key = {"payer_key": (base, "2026", "99214", "office", "")}
+    det.np_ratio, det.np_votes = {(grp, "2026"): 0.70}, {}        # a rule of the payer group's commercial lines only
+    assert det._paid_np_rate_by_837(line, 11760, 8232, key) is False
+    assert det._paid_np_rate_by_837(line, 11760, 8232, None) is False
+    det.np_ratio = {(base, "2026"): 0.70}                         # the rate base's own rule is read
+    assert det._paid_np_rate_by_837(line, 11760, 8232, key) is True
+    assert det._paid_np_rate_by_837(line, 11760, 8232, None) is True
+    w.store.close()

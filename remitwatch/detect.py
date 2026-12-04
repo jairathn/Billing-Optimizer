@@ -2490,11 +2490,14 @@ class Detector:
         """A line whose remittance names no clinician, its 837 a PA or NP (_tier_from_837), allowed what the payer pays a PA
         or NP for the code (its PA/NP amount where one stands out, else its PA/NP share of the rate, else 85 percent, within
         $1): the PA/NP rate was due, so it is no underpayment (K6 of the review's coding cluster: UMWA's 11103 paid $38.05,
-        85 percent of its $44.76, listed short because its remittance named no clinician)."""
+        85 percent of its $44.76, listed short because its remittance named no clinician). The payer's PA/NP rule is read in
+        the line's rate base (its plan's where the plan shows one, else the base's), never in the payer group of another
+        base: a commercial PPO's rule does not decide a Medicare Advantage plan's visit filed under the same group."""
         if l["line_key"] not in (self.__dict__.get("_np_by_837") or {}) or not rate or allowed <= 0:
             return False
         r = r or {}
-        q = self._np_ratio_of((r.get("payer_key") or (l.get("payer_group"),))[0], l.get("payer_group") or "", str(l.get("year") or ""))
+        base = self._base(l)
+        q = self._np_ratio_of((r.get("payer_key") or (base,))[0], base, str(l.get("year") or ""))
         due = {int(round(rate * NP_TIER))} | ({int(r["np"])} if r.get("np") else set()) | ({int(round(rate * q))} if q else set())
         return any(abs(allowed - d) <= 100 for d in due)
 
