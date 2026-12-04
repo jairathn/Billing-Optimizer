@@ -575,6 +575,14 @@ WO_LISTING_CENTS = 50000
 # "cents"} (review B-1; whether such a repricing is work is the owner's question). Each analysis saves it; the Data tab's
 # checks name it (insights.data_health), and the dashboard's copy carries it.
 TAKEN_IN_PART_META = "ledger:taken_in_part"
+# The rate items (RATE_SIGNALS) an analysis does not make because our target date for them had passed before they were
+# found (detect.save, trace finding T-N4): their dollars are counted, never dropped (the owner's rule 1). {"items", "cents",
+# "open_items", "open_cents" (the payer's own last day still ahead), "by": [{"signal", "payer_group", "items", "cents",
+# "open_items", "open_cents"}], most dollars first}; {} when there are none. An item whose every line a rate item on file
+# lists once the run is done is on a list and is not counted. Whether such an item is listed while the payer's own window is
+# open is the owner's question (not listed until it is answered). Each analysis saves it; the Data tab's checks name it
+# (insights.data_health), and the dashboard's copy carries it.
+RATE_PAST_DUE_META = "detect:rate_past_due"
 # The ledger's reversal pairing reads these payer companies (payer_company) as one: UnitedHealthcare's administrator UMR,
 # formerly Wausau Benefits, reverses under the Wausau name (its own group) payments it made as UMR (Detector._build_ledger)
 LEDGER_COMPANIES = {"umr": "uhc"}
@@ -1100,6 +1108,87 @@ def _deadline_rows(by_due: dict) -> list[list]:
         due, *last = _row_days(days)
         rows.append([due, n, cents] + last)
     return rows
+
+
+def _rate_line_keys(f: dict) -> set:
+    """The lines a rate item names: its own line, or a pattern's (evidence line_keys; the evidence as a dict or as its JSON
+    text on file). An evidence that cannot be read names none."""
+    keys = {f["line_key"]} if f.get("line_key") else set()
+    ev = f.get("evidence")
+    if isinstance(ev, str) and ev:
+        try:
+            ev = json.loads(ev)
+        except ValueError as exc:
+            from .runlog import caught
+            caught(exc, "detect.rate_line_keys", level="warning")
+            ev = None
+    if isinstance(ev, dict):
+        keys.update(k for k in ev.get("line_keys") or [] if isinstance(k, str))
+    return keys
+
+
+def _late_cents(f: dict, today: str) -> tuple[int, int, bool]:
+    """What one rate item detect.save does not make (T-N4) leaves short: (cents, cents still inside the payer's own last day,
+    whether any of it is). An item that stands for many claims counts its claims' own rows (evidence 'deadlines': [due,
+    claims, cents], with the payer's own last day after it where that is later), as the deadline views date them: a
+    clinician's rate gap's own amount is only what is still inside a window (emit_provider_gaps), so a gap found past every
+    window would count nothing. A claim with no date counts as still open, as a one-off item with no due date is made. Any
+    other item counts its shortfall, open while its legal_deadline (set where the payer's own last day is later than our
+    target date) is still ahead."""
+    ev = f.get("evidence")
+    if isinstance(ev, str) and ev:
+        try:
+            ev = json.loads(ev)
+        except ValueError as exc:
+            from .runlog import caught
+            caught(exc, "detect.late_cents", level="warning")
+            ev = None
+    rows = [r for r in (ev.get("deadlines") or []) if isinstance(r, list) and len(r) >= 3] if isinstance(ev, dict) else []
+    if rows:
+        cents = still = 0
+        any_open = False
+        for r in rows:
+            c = max(0, int(r[2] or 0))
+            last = (r[3] if len(r) > 3 and r[3] else r[0]) or None
+            cents += c
+            if last is None or str(last)[:10] >= today:
+                still += c
+                any_open = True
+        return cents, still, any_open
+    cents = max(0, int(f.get("shortfall_cents") or 0))
+    legal = f.get("legal_deadline")
+    inside = bool(legal and str(legal)[:10] >= today)
+    return cents, cents if inside else 0, inside
+
+
+def _past_due_counts(items: list, on_file, today: str) -> dict:
+    """RATE_PAST_DUE_META's counts for the rate items detect.save does not make (T-N4): by signal and payer group, with the
+    dollars still inside the payer's own last day apart (_late_cents). An
+    item whose every line a rate item in `on_file` lists (one under another id, a review holding the claim) is on a list and
+    is not counted: `on_file` is what is on file once the run's save and checks are done (Detector._rate_past_due). {} when
+    nothing is left out."""
+    held: set = set()
+    for f in on_file:
+        if f.get("signal") in RATE_SIGNALS and not f.get("stale"):
+            held |= _rate_line_keys(f)
+    by: dict = {}
+    for f in items:
+        keys = _rate_line_keys(f)
+        if keys and keys <= held:
+            continue
+        cents, still, inside = _late_cents(f, today)
+        k = (f.get("signal") or "", f.get("payer_group") or "")
+        row = by.setdefault(k, {"signal": k[0], "payer_group": k[1], "items": 0, "cents": 0, "open_items": 0, "open_cents": 0})
+        row["items"] += 1
+        row["cents"] += cents
+        if inside:
+            row["open_items"] += 1
+            row["open_cents"] += still
+    if not by:
+        return {}
+    rows = sorted(by.values(), key=lambda r: (-r["cents"], r["signal"], r["payer_group"]))
+    return {"items": sum(r["items"] for r in rows), "cents": sum(r["cents"] for r in rows),
+            "open_items": sum(r["open_items"] for r in rows), "open_cents": sum(r["open_cents"] for r in rows), "by": rows}
 
 
 def _later_legal(last: dict, due: str | None) -> str | None:
@@ -15115,6 +15204,19 @@ class Detector:
                                 "Raise your fee for this code above the highest amount any payer allows; claims billed after that are paid in full."},
                        key_parts=("CHARGE_BELOW_RATE", grp, year, code, tier, pos), claim=base)
 
+    def _rate_past_due(self) -> dict:
+        """RATE_PAST_DUE_META for this run (_past_due_counts), worked out once the save and the checks after it are done: a
+        line counts as listed only when a rate item on file then lists it. An item the save dropped and the check of vanished
+        items put back lists its line; one that stayed off the list lists nothing."""
+        late = getattr(self, "_late_rate", None) or []
+        if not late:
+            return {}
+        marks = ",".join("?" * len(RATE_SIGNALS))
+        on_file = [{"signal": r[0], "stale": r[1], "line_key": r[2], "evidence": r[3]} for r in self.conn.execute(
+            f"SELECT signal, stale, line_key, evidence FROM findings WHERE signal IN ({marks}) AND COALESCE(stale, 0) = 0",
+            RATE_SIGNALS)]
+        return _past_due_counts(late, on_file, self.today)
+
     # ------------------------------------------------------------------ persistence
     def save(self) -> dict:
         c = self.conn
@@ -15124,9 +15226,12 @@ class Detector:
         self._open_before = _open_items(existing.values()) if existing else None
         # an item a baseline makes (a short payment, a routine rate, a clinician's discount) that is new to this run while its
         # filing window has already closed is no work to do: it is not made (trace finding T-N4: a baseline that moved turns
-        # old remittances into items no one can still raise)
-        for fid in [k for k, f in self.findings.items() if f.get("signal") in RATE_SIGNALS and k not in existing
-                    and f.get("appeal_deadline") and f["appeal_deadline"] < self.today]:
+        # old remittances into items no one can still raise). Its dollars are counted for the Data tab, never dropped with it
+        # (RATE_PAST_DUE_META, the owner's rule 1)
+        late = [k for k, f in self.findings.items() if f.get("signal") in RATE_SIGNALS and k not in existing
+                and f.get("appeal_deadline") and f["appeal_deadline"] < self.today]
+        self._late_rate = [self.findings[k] for k in late]       # counted once the save is done (Detector._rate_past_due)
+        for fid in late:
             del self.findings[fid]
         cols = ["finding_id", "signal", "category", "severity", "actionable", "title", "line_key", "claim_key", "transaction_key",
                 "patient_control_number", "payer_name", "payer_group", "payer_kind", "payer_id", "rendering_provider_npi",
@@ -15644,6 +15749,15 @@ class Detector:
             self.conn.rollback()        # the analysis is saved; the rules run again after the next one
         self.hook_hide()
         self._after_save_checks()       # (G) ranking, invariants, safe mode, items kept; before the swing alarm reads the list
+        try:    # the rate items not made because our target date had passed when they were found (T-N4), with their dollars,
+                # counted against the items on file once the checks are done (the check of vanished items puts back items the
+                # save dropped: a line such an item lists is on a list)
+            self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                              (RATE_PAST_DUE_META, json.dumps(self._rate_past_due(), sort_keys=True)))
+            self.conn.commit()
+        except sqlite3.Error as exc:
+            runlog.caught(exc, "rate_past_due", level="warning")
+            self.conn.rollback()        # the analysis is saved; the next one counts them again
         if getattr(self, "_open_before", None) is not None:
             try:    # what this run put on the open list and took off it, item by item, for the swing alarm
                 record_moves(self.conn, self.run_id, self._open_before)

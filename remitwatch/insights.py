@@ -1092,6 +1092,45 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                                  "withholding) took part of the payment and left the rest paid: the payer repriced the service. A "
                                  "service it took in full is on the work list; this part is not."),
                       "who": "Billing lead: match each recoupment to the payer's letter, and dispute it if the first payment was right."})
+    # A payment below the payer's own rate found after our target date for it had passed: the analysis makes no item (trace
+    # finding T-N4) and counts its dollars instead (detect.RATE_PAST_DUE_META), the part still inside the payer's own last day
+    # apart, until the owner says whether those are listed
+    from .detect import RATE_PAST_DUE_META
+    late = _meta(conn, RATE_PAST_DUE_META) or {}
+    if isinstance(late, dict) and int(late.get("items") or 0) > 0:
+        n, cents = int(late.get("items") or 0), int(late.get("cents") or 0)
+        open_n, open_cents = int(late.get("open_items") or 0), int(late.get("open_cents") or 0)
+        by = [r for r in late.get("by") or [] if isinstance(r, dict)]
+        top = "; ".join(f"{SHORT_LABELS.get(r.get('signal') or '', r.get('signal') or '')} at {r.get('payer_group') or 'an unnamed payer'}: "
+                        f"{int(r.get('items') or 0)} (${int(r.get('cents') or 0) / 100:,.2f})" for r in by[:3])
+        them = "it" if n == 1 else "them"
+        most = f" Most dollars: {top}." if top else ""
+        if not open_n:
+            # nothing of it can still be raised: shown with its dollars, so no dollar is out of sight, but no one's work
+            items.append({"key": "rate_past_due", "ok": True, "n": n, "cents": cents, "open_items": 0, "open_cents": 0,
+                          "by": by[:20],
+                          "title": (("A payment" if n == 1 else f"{n:,} payments") + " below the payer's own rate "
+                                    + ("was" if n == 1 else "were") + " found only after every window to ask had closed "
+                                    f"(${cents / 100:,.2f})"),
+                          "detail": (f"RemitWatch found {them} only after the payer's own last day to ask, so it made no item and "
+                                     f"nothing can be raised. {'It is' if n == 1 else 'They are'} counted here so the dollars stay "
+                                     f"in sight.{most}"),
+                          "who": "Nobody: nothing of it can still be raised."})
+        else:
+            if open_n >= n:
+                window = f"{'It is' if n == 1 else 'All of them are'} still inside the payer's own last day to ask."
+            else:
+                window = (f"{open_n:,} {'is' if open_n == 1 else 'are'} still inside the payer's own last day to ask "
+                          f"(${open_cents / 100:,.2f}); the rest {'is' if n - open_n == 1 else 'are'} past every window.")
+            items.append({"key": "rate_past_due", "ok": False, "n": n, "cents": cents, "open_items": open_n,
+                          "open_cents": open_cents, "by": by[:20],
+                          "title": (("A payment" if n == 1 else f"{n:,} payments") + " below the payer's own rate "
+                                    + ("was" if n == 1 else "were") + " found after our target date and "
+                                    + ("is" if n == 1 else "are") + f" on no list (${cents / 100:,.2f})"),
+                          "detail": (f"RemitWatch found {them} only after the day it aims to ask the payer by, so it made no "
+                                     f"item. {window}{most}"),
+                          "who": ("Owner: decide whether RemitWatch should list these while the payer's own window is still "
+                                  "open. Until then they are counted here and not listed.")})
     info = _meta(conn, "activity:info") or {}
     gaps = info.get("gaps") or []
     if gaps:
