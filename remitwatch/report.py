@@ -107,14 +107,17 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     # due or appealable here, counted in a section of their own below. The owner's work is out too (OWNER_WORK_SQL): the
     # routine-rate reviews and repricing requests among it, whose claims close on their own days, are the owner's questions
     skin = _not_skin(store.conn)
-    from .states import last_day_sql
+    from .states import last_day_sql, todo_sql
     fcols = {r[1] for r in store.conn.execute("PRAGMA table_info(findings)")}
     last = last_day_sql(today, has_legal="legal_deadline" in fcols, has_closes="closes_on" in fcols)
+    # what is due and still appealable is what Work now lists (the To do and Started items the rules keep there, as
+    # Today's step 1 counts them), never an item the rules put in Waiting, Done or Expired (review E-3)
+    todo = "status IN ('open','in_progress') AND " + todo_sql(store.conn, today)
     due = q(f"""SELECT signal, payer_group, patient_control_number, service_date, procedure_code, shortfall_cents, {last} AS appeal_deadline
-               FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit') AND {last} BETWEEN ? AND ?
+               FROM findings WHERE {todo} AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit') AND {last} BETWEEN ? AND ?
                  AND signal NOT IN {OWNER_WORK_SQL}{skin}
                ORDER BY {last}, shortfall_cents DESC LIMIT 40""", (today, horizon))
-    due_n = q(f"""SELECT COUNT(*) n FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit')
+    due_n = q(f"""SELECT COUNT(*) n FROM findings WHERE {todo} AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit')
                   AND {last} BETWEEN ? AND ? AND signal NOT IN {OWNER_WORK_SQL}{skin}""", (today, horizon))[0]["n"]
     due = [dict(r) for r in due]
     lines.append("## Appeals due in the next 45 days")
@@ -130,7 +133,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         lines.append("Nothing due.")
     lines.append("")
     top = [dict(r) for r in q(f"""SELECT payer_group, COUNT(*) n, SUM(shortfall_cents) cents FROM findings
-               WHERE status='open' AND COALESCE(stale,0)=0 AND category IN ('downcoding','bundling','denial','underpayment') AND appeal_deadline >= ?
+               WHERE {todo} AND COALESCE(stale,0)=0 AND category IN ('downcoding','bundling','denial','underpayment') AND {last} >= ?
                  AND signal NOT IN {OWNER_WORK_SQL}{skin} GROUP BY 1""", (today,))]
     top = sorted(top, key=lambda r: -(r["cents"] or 0))[:10]
     lines.append("## Open, still appealable, by payer")
@@ -139,7 +142,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     for r in top:
         lines.append(f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} |")
     lines.append("")
-    fix = q(f"""SELECT signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND actionable='correct_and_resubmit' AND appeal_deadline >= ?
+    fix = q(f"""SELECT signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings WHERE {todo} AND COALESCE(stale,0)=0 AND actionable='correct_and_resubmit' AND {last} >= ?
                  AND signal NOT IN {OWNER_WORK_SQL}{skin} GROUP BY 1 ORDER BY cents DESC""", (today,))
     lines.append("## Correctable billing errors (resubmit, no appeal needed)")
     for r in fix:
@@ -309,11 +312,15 @@ def ema_section(store: Store) -> list[str]:
     if "ema_outcome" not in cols:
         return []
     out = ["## From EMA's reports"]
+    from . import runtime
+    from .states import todo_sql
+    today = runtime.practice_today()
+    # counts of work read what Work now lists, never an item the rules closed or put in Waiting (review E-3)
+    todo = todo_sql(store.conn, today)
     unworked = _meta(store, "ema:unworked") or {}
     if unworked:
         out.append(f"- Untouched work inside its window: {say_items(unworked.get('n', 0))}, {money(unworked.get('cents'))} "
                    f"(EMA's postings through {say_when(unworked.get('data_through'), 'the newest data')})")
-    from . import runtime
     # this week: closed since the start of the practice's day a week ago (a stored time, compared as the store writes them;
     # never SQL's datetime('now'), which is UTC and written with a space that a stored time passes all its day)
     week = q("""SELECT COUNT(*) n, COALESCE(SUM(recovered_cents),0) cents FROM findings WHERE status='resolved' AND COALESCE(stale,0)=0
@@ -321,15 +328,17 @@ def ema_section(store: Store) -> list[str]:
                 AND status_changed_at >= ?""", (runtime.practice_day_start(runtime.practice_today(-7)),))[0]
     out.append(f"- Closed this week because EMA shows them paid: {say_items(week['n'])}, {money(week['cents'])}")
     for sig, words in (("NOT_SENT", "Claims that never left EMA"), ("REMIT_NOT_POSTED", "Payments on an 835 that EMA never posted")):
-        r = q("""SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE signal=? AND COALESCE(stale,0)=0
-                 AND status IN ('open','in_progress')""", (sig,))[0]
+        r = q(f"""SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE signal=? AND COALESCE(stale,0)=0
+                 AND status IN ('open','in_progress') AND {todo}""", (sig,))[0]
         out.append(f"- {words}: {r['n']:,}, {money(r['cents'])}")
     # still appealable by a biller: the owner's work (detect.OWNER_WORK_SIGNALS) is a contract question no biller appeals,
     # said once in the owner's own section, as Today's count of the same write-offs leaves it out
     from .detect import owner_work_sql
+    from .states import last_day_sql
+    last = last_day_sql(today, has_legal="legal_deadline" in cols, has_closes="closes_on" in cols)
     auto = q(f"""SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE ema_outcome='auto_written_off'
-                 AND COALESCE(stale,0)=0 AND status IN ('open','in_progress') AND appeal_deadline >= ? AND NOT {owner_work_sql()}""",
-             (runtime.practice_today(),))[0]           # the practice's day, never SQL's date('now') (UTC)
+                 AND COALESCE(stale,0)=0 AND status IN ('open','in_progress') AND {todo} AND {last} >= ? AND NOT {owner_work_sql()}""",
+             (today,))[0]           # the practice's day, never SQL's date('now') (UTC)
     out.append(f"- Written off automatically by EMA and still appealable: {say_items(auto['n'])}, {money(auto['cents'])}")
     acc = _meta(store, "ema:ar_accounted") or {}
     if acc.get("buckets"):
