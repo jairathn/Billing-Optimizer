@@ -104,7 +104,10 @@ from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store
 
-DETECT_RULES = "2.12"           # 2.12: push 2 (2.10, 2.11: EMA's reports, work states, the payer's own limits) and the
+DETECT_RULES = "2.13"           # 2.13: the insurer map (insurer_key.py): every rate is read in the line's rate base, its
+                                #      payer group with the line of business its contract class names; a clinician Medicare
+                                #      does not type is typed on Medicare Advantage lines, then by the 837; splits by employer
+                                #      group, product type and named product. 2.12: push 2 (2.10, 2.11: EMA's reports, work states, the payer's own limits) and the
                                 #      live hotfixes of 2026-11 (2.9) together. 2.9: the day the remittances reach is the
                                 #      feed's, not the newest payment of any payer (feed_date); windows stated in months or
                                 #      years are calendar months; Medicare counts from presumed receipt; only overlapping
@@ -468,7 +471,7 @@ CREATE TABLE IF NOT EXISTS progress_snapshots (
     run_id TEXT, at TEXT, category TEXT, status TEXT, n INTEGER, cents INTEGER, PRIMARY KEY (run_id, category, status)
 );
 CREATE TABLE IF NOT EXISTS fee_table (year TEXT, code TEXT, charge_cents INTEGER, share REAL, PRIMARY KEY (year, code, charge_cents));
-CREATE TABLE IF NOT EXISTS provider_tiers (npi TEXT PRIMARY KEY, name TEXT, tier TEXT, ratio REAL, n INTEGER);
+CREATE TABLE IF NOT EXISTS provider_tiers (npi TEXT PRIMARY KEY, name TEXT, tier TEXT, ratio REAL, n INTEGER, source TEXT);
 CREATE TABLE IF NOT EXISTS providers (npi TEXT PRIMARY KEY, name TEXT, tier TEXT, lines INTEGER, location TEXT);
 CREATE TABLE IF NOT EXISTS detection_runs (run_id TEXT PRIMARY KEY, started_at TEXT, finished_at TEXT, version TEXT, lines INTEGER, findings INTEGER, summary TEXT);
 CREATE TABLE IF NOT EXISTS swing_moves (
@@ -691,6 +694,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     for col, decl in EXTRA_FINDING_COLS.items():
         if col not in have:
             conn.execute(f"ALTER TABLE findings ADD COLUMN {col} {decl}")
+    if "source" not in {r[1] for r in conn.execute("PRAGMA table_info(provider_tiers)")}:
+        conn.execute("ALTER TABLE provider_tiers ADD COLUMN source TEXT")      # which payments or file typed the clinician
     if "auto_note" not in have:     # older stores kept the automatic note in the notes column
         conn.execute(f"UPDATE findings SET auto_note = notes, notes = NULL WHERE notes LIKE '{AUTO_NOTE_PREFIX}%'")
     conn.executescript("""CREATE INDEX IF NOT EXISTS ix_f_month ON findings(month);
@@ -732,8 +737,11 @@ LINE_COLUMNS = ("line_key", "claim_key", "transaction_key", "procedure_code", "m
 # l.get("statement_from") is not a column here and always comes back empty. group_number is the claim's REF*1L, the
 # employer plan (_plan_schedules): it is read only to tell one plan's rates from another's and is never shown or logged.
 # office_837 is the state of the visit's office its claim's latest 837 names (_fill_office; the insurer map's unit 2b).
+# iprod is the line's insurer product (an index into Detector.products, insurer_key.product_of) and rate_base the payer group
+# its fees are read in (the product's, pooled): two slots, not the product's fields, so 400,000 lines stay within the
+# serverless budget.
 LINE_DERIVED = ("modifiers_list", "year", "payer_group", "payer_kind", "pricing_mod", "pos", "pos_class", "plan", "month",
-                "provider_tier", "surg_rank", "surg_count", "clean", "office_837")
+                "provider_tier", "surg_rank", "surg_count", "clean", "office_837", "iprod", "rate_base")
 
 
 class Line:
@@ -1314,7 +1322,8 @@ class Detector:
         self.yard_by_key: dict[tuple, dict] = {}                      # baseline key -> the yardstick those lines were measured by
         self.provider_gaps: dict[tuple, list] = defaultdict(list)    # (payer group, NPI) -> lines at a clinician's unexplained discount
         self.old_schedule: dict[tuple, list] = defaultdict(list)     # (payer group, year) -> lines paid on the year before's schedule
-        self.own_plans: dict[str, dict] = {}                          # payer group -> its plans with a schedule of their own
+        self.products: list = []                                      # the run's insurer products (insurer_key), Line.iprod indexes it
+        self.own_plans: dict[str, dict] = {}                          # rate base -> its plans with a schedule of their own
         self.np_state: dict[tuple, dict] = {}                         # (rate group, year) -> {state: PA/NP share} where it differs
         self._day_state: tuple | None = None                          # _office_state's (clinician days, EMA locations) by state
         self.yard_obs: dict[tuple, Counter] = {}
@@ -1406,8 +1415,10 @@ class Detector:
     def load(self) -> None:
         c = self.conn
         c.row_factory = sqlite3.Row
-        # the member ids on file and their cores (_member_forms) are read again for the data this load reads
+        # the member ids on file and their cores (_member_forms) are read again for the data this load reads, and so are the
+        # clinicians the remittances name as persons (_person_npis)
         self._mforms_built = False
+        self.__dict__.pop("_persons", None)
         # only the columns the rules read, and repeated strings shared: this list is the bulk of the memory a run needs
         cur = c.execute("""
             SELECT l.line_key, l.claim_key, l.transaction_key, l.procedure_code, l.modifiers, l.charge_cents, l.paid_cents, l.paid_units,
@@ -1465,6 +1476,7 @@ class Detector:
             mo = (l.get("payment_date") or l.get("txn_payment_date") or "")[:7]
             l["month"] = pool.setdefault(mo, mo)
         del mods_of, kind_of
+        self._load_products(pool)
         adj = defaultdict(list)
         same: dict[tuple, tuple] = {}       # (group, reason, amount) repeats across lines: the same fee-schedule cut
         for r in c.execute("SELECT line_key, group_code, reason_code, amount_cents FROM adjustments WHERE line_key IS NOT NULL"):
@@ -1621,6 +1633,91 @@ class Detector:
                 x.setdefault("surg_rank", 0)
                 x["surg_count"] = len(surg)
 
+    def _load_products(self, pool: dict) -> None:
+        """Each line's insurer product (insurer_key.product_of) and the rate base its fees are read in, computed once per
+        distinct payer name, filing indicator, contract class, group number and payer id. A claim whose 835 names no group
+        number takes the group number (SBR03) of its latest 837 sent to the same payer (_sbr_groups). The patients behind
+        each contract class are counted on the claims this run reads: a value 10 patients carry is a plan's name, never one
+        member's number (insurer_key._named)."""
+        from . import insurer_key as ik
+        c = self.conn
+
+        def carried():
+            # one (contract class, patient) pair per claim; the patient by the dashboard's rule (patient_keys), hashed: only
+            # how many distinct patients carry a value is kept, and a hash of a string is fixed within the run
+            for cc, pid, last, first in c.execute(
+                    """SELECT cl.contract_class, cl.patient_id, cl.patient_last, cl.patient_first FROM claims cl
+                       JOIN transactions t ON t.transaction_key = cl.transaction_key
+                       WHERE t.superseded = 0 AND COALESCE(TRIM(cl.contract_class), '') <> ''"""):
+                k = patient_keys(pid, last, first)
+                if k[0] or k[1]:
+                    yield cc, hash(k[0] or k[1])
+        patients = ik.patients_per_cc(carried())
+        sbr = self._sbr_groups()
+        name_group: dict = {}
+        index: dict[tuple, int] = {}
+        self.products: list = []
+        for l in self.lines:
+            g, s3 = l.group_number, None
+            if not g and sbr:
+                got = sbr.get(l.patient_control_number)
+                if got:
+                    ng = name_group.get(l.payer_name)
+                    if ng is None:
+                        ng = name_group[l.payer_name] = normalize_payer(l.payer_name)[0]
+                    s3 = got.get(ng)
+            key = (l.payer_name, l.claim_filing_indicator, l.contract_class, g, l.payer_id, s3)
+            i = index.get(key)
+            if i is None:
+                p = ik.product_of(l.payer_name, l.claim_filing_indicator, l.contract_class, g, l.payer_id, sbr03=s3,
+                                  patients=patients.get(ik.normalize_cc(l.contract_class) or "", 0))
+                i = index[key] = len(self.products)
+                self.products.append(p._replace(rate_base=pool.setdefault(p.rate_base, p.rate_base)))
+            l.iprod = i
+            l.rate_base = self.products[i].rate_base
+
+    def _sbr_groups(self) -> dict[str, dict[str, str]]:
+        """{claim id: {payer group by name: group number}} for the claims whose 835 names no group number: SBR03 of the
+        claim's latest 837 sent to that payer (a correction first, then the newest file, the rule of _fill_setting). The 837
+        reader keeps SBR03 from its READ_VERSION 5 (sbr_group_number); a store read before has none, and those lines have no
+        employer group."""
+        c = self.conn
+        if "sbr_group_number" not in {r[1] for r in c.execute("PRAGMA table_info(claims_837)")}:
+            return {}
+        want = {l.patient_control_number for l in self.lines if not l.group_number}
+        best: dict[tuple, tuple] = {}
+        for pcn, name, freq, made, key, grp in c.execute(
+                """SELECT patient_control_number, payer_name, TRIM(frequency_code), bht_created, claim_837_key, TRIM(sbr_group_number)
+                   FROM claims_837 WHERE patient_control_number IS NOT NULL AND COALESCE(TRIM(sbr_group_number), '') <> ''"""):
+            if pcn in want:
+                k, rank = (pcn, normalize_payer(name)[0]), (freq == "7", made or "", key or "")
+                if k not in best or rank > best[k][0]:
+                    best[k] = (rank, grp)
+        out: dict[str, dict[str, str]] = {}
+        for (pcn, grp_name), (_rank, g) in best.items():
+            out.setdefault(pcn, {})[grp_name] = g
+        return out
+
+    def _base(self, l) -> str:
+        """The rate base a line's fees are read in (insurer_key: its payer group with the line of business its contract
+        class names); the payer group of a line no remittance carries (a never-answered claim's, an EMA row's), which phase 1
+        of the insurer map leaves priced by its payer group."""
+        return l.get("rate_base") or l.get("payer_group") or ""
+
+    def _rate_kind(self, l) -> str | None:
+        """The kind of a line's rate base (what MEDICARE_PRICED and the class's typical amounts read); the payer kind of a
+        line no remittance carries."""
+        i = l.get("iprod")
+        return self.products[i].rate_kind if i is not None else l.get("payer_kind")
+
+    def _family_lob(self, l) -> tuple | None:
+        """(family, line of business) of a line's insurer product, None for a line no remittance carries."""
+        i = l.get("iprod")
+        if i is None:
+            return None
+        p = self.products[i]
+        return p.family, p.lob
+
     def _fill_setting(self, tables: set[str]) -> None:
         """The place of service of a line whose remittance leaves CLP08 empty (some payers never send it, so a surgical
         site's claims read as office claims and its own facility schedule as a cut of the office rate): the 837's place of
@@ -1752,15 +1849,41 @@ class Detector:
         return loc_state.get(self.claim_location.get(l.get("patient_control_number") or "") or "") if loc_state else None
 
     # ------------------------------------------------------------------ baselines
-    def build_baselines(self) -> None:
+    def _person_npis(self) -> set[str]:
+        """The NPIs the remittances give a person's first name for: a clinician. A group's NPI (NM1*82*2) stands for every
+        clinician of the practice, whose types differ."""
+        got = self.__dict__.get("_persons")
+        if got is None:
+            got = self._persons = {r[0] for r in self.conn.execute(
+                """SELECT DISTINCT rendering_provider_npi FROM claims WHERE rendering_provider_npi IS NOT NULL
+                   AND COALESCE(rendering_provider_first, '') <> ''""")}
+        return got
+
+    def _type_clinicians(self) -> list[tuple]:
+        """Each clinician's type, physician or a PA or NP ('nonphysician'), by the first source that tells (the insurer map,
+        4.4), and the provider_tiers rows (npi, name, tier, ratio, votes, source):
+        1. Medicare's payments ('medicare'): the clinician's usual 99213, 99214 and 99203 amounts against the top clinician's
+           for the year and code; a middle ratio under 0.92 is a PA or NP (Medicare pays them 85 percent).
+        2. For a clinician Medicare's payments do not type, the same vote on Medicare Advantage lines ('medicare_advantage'),
+           each plan's amounts against the top clinician's in the same plan (a plan pays a PA 85 percent of its own physician
+           fee as Medicare does, and plans pay different shares of Medicare). A plan, year and code no other clinician was
+           paid in casts no vote: there is nobody to be measured against.
+        3. Else the 837's rendering taxonomy ('837', 2310B PRV*PE, kept since the 837's READ_VERSION 5): 363A a PA, 363L an
+           NP, a code starting 20 a physician; the one most of the clinician's 837 claims state.
+        Steps 2 and 3 type only a person's NPI (_person_npis): a group's stands for clinicians of both types. EMA's roster is
+        never read: it is built after detection, and two runs on the same data would then differ."""
         by_npi: dict[tuple, Counter] = defaultdict(Counter)
+        ma: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))
         names: dict[str, str] = {}
         for l in self.lines:
-            if l["payer_kind"] == "medicare" and l["procedure_code"] in ("99213", "99214", "99203") and l.get("claim_status_code") in ("1", "19") \
+            if l["procedure_code"] in ("99213", "99214", "99203") and l.get("claim_status_code") in ("1", "19") \
                     and (l.get("paid_cents") or 0) > 0 and l.get("allowed_cents") and not l.get("original_procedure_code") and l.get("rendering_provider_npi") \
                     and not l["pricing_mod"]:
-                by_npi[(l["rendering_provider_npi"], l["year"], l["procedure_code"])][l["allowed_cents"]] += 1
-                names[l["rendering_provider_npi"]] = l.get("rp_name") or ""
+                if l["payer_kind"] == "medicare":
+                    by_npi[(l["rendering_provider_npi"], l["year"], l["procedure_code"])][l["allowed_cents"]] += 1
+                    names[l["rendering_provider_npi"]] = l.get("rp_name") or ""
+                elif self.products[l.iprod].rate_kind == "medicare_advantage":
+                    ma[(l.rate_base, l["year"], l["procedure_code"])][l["rendering_provider_npi"]][l["allowed_cents"]] += 1
         top_by_year_code: dict[tuple, int] = {}
         for (npi, year, code), cnt in by_npi.items():
             mode = usual_amount(cnt)[0]
@@ -1777,7 +1900,39 @@ class Detector:
             r = sorted(ratios)[len(ratios) // 2]
             tier = "nonphysician" if r < 0.92 else "physician"
             self.provider_tier[npi] = tier
-            tier_rows.append((npi, names.get(npi, ""), tier, round(r, 3), len(ratios)))
+            tier_rows.append((npi, names.get(npi, ""), tier, round(r, 3), len(ratios), "medicare"))
+        person = self._person_npis()
+        ma_votes: dict[str, list[float]] = defaultdict(list)
+        for _cell, per_npi in ma.items():
+            if len(per_npi) < 2:
+                continue
+            modes = {npi: usual_amount(cnt)[0] for npi, cnt in per_npi.items()}
+            top = max(modes.values())
+            for npi, mode in modes.items():
+                if top and npi not in self.provider_tier and npi in person:
+                    ma_votes[npi].append(mode / top)
+        del ma
+        for npi, ratios in ma_votes.items():
+            r = sorted(ratios)[len(ratios) // 2]
+            self.provider_tier[npi] = tier = "nonphysician" if r < 0.92 else "physician"
+            tier_rows.append((npi, "", tier, round(r, 3), len(ratios), "medicare_advantage"))
+        if "rendering_taxonomy" in {r[1] for r in self.conn.execute("PRAGMA table_info(claims_837)")}:
+            tax: dict[str, Counter] = defaultdict(Counter)
+            for npi, code, n in self.conn.execute(
+                    """SELECT rendering_npi, UPPER(TRIM(rendering_taxonomy)), COUNT(*) FROM claims_837 WHERE rendering_npi IS NOT NULL
+                       AND COALESCE(TRIM(rendering_taxonomy), '') <> '' GROUP BY 1, 2"""):
+                if npi not in self.provider_tier and npi in person:
+                    tax[npi][code] += n
+            for npi, cnt in tax.items():
+                code, n = top_of(cnt)
+                tier = "nonphysician" if code.startswith(("363A", "363L")) else "physician" if code.startswith("20") else None
+                if tier:
+                    self.provider_tier[npi] = tier
+                    tier_rows.append((npi, "", tier, None, n, "837"))
+        return tier_rows
+
+    def build_baselines(self) -> None:
+        tier_rows = self._type_clinicians()
         name_votes: dict[str, Counter] = defaultdict(Counter)
         line_counts: Counter = Counter()
         for l in self.lines:
@@ -1794,7 +1949,8 @@ class Detector:
                               [(npi, self.provider_name.get(npi, ""), self.provider_tier.get(npi, "unknown"), n, self.npi_location.get(npi))
                                for npi, n in line_counts.items()])
         self.conn.execute("DELETE FROM provider_tiers")
-        self.conn.executemany("INSERT INTO provider_tiers (npi, name, tier, ratio, n) VALUES (?,?,?,?,?)", tier_rows)
+        self.conn.executemany("INSERT INTO provider_tiers (npi, name, tier, ratio, n, source) VALUES (?,?,?,?,?,?)",
+                              [(npi, nm or self.provider_name.get(npi, ""), tier, r, n, src) for npi, nm, tier, r, n, src in tier_rows])
 
         self.fees = FeeTable()
         for l in self.lines:
@@ -1820,8 +1976,9 @@ class Detector:
             if self._same_day_policy_claim(l):
                 continue
             l["clean"] = True
-            counts[(l["payer_group"], l["year"], l["procedure_code"], l["provider_tier"], l["pos_class"])][l["allowed_cents"]] += 1
-            self.kinds[l["payer_group"]] = l["payer_kind"]
+            # by the line's rate base (the insurer map): a plan its contract class names is counted in that plan's base
+            counts[(l.rate_base, l["year"], l["procedure_code"], l["provider_tier"], l["pos_class"])][l["allowed_cents"]] += 1
+            self.kinds[l.rate_base] = self.products[l.iprod].rate_kind
         self.rates: dict[tuple, dict] = {}
         market_counts: dict[tuple, Counter] = defaultdict(Counter)
         for key, cnt in counts.items():
@@ -1867,9 +2024,9 @@ class Detector:
             if (l.get("paid_cents") or 0) <= 0 or not l.get("allowed_cents") or l.get("original_procedure_code") or l["pricing_mod"] \
                     or l.get("paid_units") not in (None, 1, 1.0):
                 continue
-            r = self.rates.get((l["payer_group"], l["year"], code, l["provider_tier"], l["pos_class"]))
+            r = self.rates.get((l.rate_base, l["year"], code, l["provider_tier"], l["pos_class"]))
             if r and r["n"] >= 10 and r["mode"]:
-                ratios[(l["payer_group"], 2 if rank == 2 else 3)].append(l["allowed_cents"] / r["mode"])
+                ratios[(l.rate_base, 2 if rank == 2 else 3)].append(l["allowed_cents"] / r["mode"])
         self.mppr: dict[tuple, dict] = {}
         for key, vals in ratios.items():
             if len(vals) < 15:
@@ -1957,7 +2114,7 @@ class Detector:
                 if per_of[i]:
                     v = self._plan_value(l, dim)
                     if v:
-                        units[(l.payer_group, v)] += 1
+                        units[(l.rate_base, v)] += 1
             big = {u for u, n in units.items() if n >= PLAN_UNIT_MIN}
             sizes = {u: units[u] for u in big}
             del units
@@ -1968,15 +2125,15 @@ class Detector:
             obs_u: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))
             for i, l in enumerate(lines):
                 per = per_of[i]
-                if not per or l.payer_group not in groups or l.provider_tier == "nonphysician":
+                if not per or l.rate_base not in groups or l.provider_tier == "nonphysician":
                     continue
                 if dim == "c" and self._own_employer_plan(l):
                     continue                # read in its employer plan's own schedule
                 k = (l.year, l.procedure_code, l.pos_class, RATE_COMPONENTS[comp_of[i]])
-                total[(l.payer_group,) + k][per] += 1
+                total[(l.rate_base,) + k][per] += 1
                 v = self._plan_value(l, dim)
-                if v and (l.payer_group, v) in big:
-                    obs_u[(l.payer_group, v)][k][per] += 1
+                if v and (l.rate_base, v) in big:
+                    obs_u[(l.rate_base, v)][k][per] += 1
             own: dict[tuple, dict] = {}
             for u, keys in obs_u.items():
                 for k, cnt in keys.items():
@@ -2020,7 +2177,7 @@ class Detector:
 
     def _own_employer_plan(self, l) -> bool:
         g = l.get("group_number")
-        return bool(g) and ("g", g) in self.own_plans.get(l.get("payer_group"), {})
+        return bool(g) and ("g", g) in self.own_plans.get(self._base(l), {})
 
     def _plan_value(self, l, dim: str) -> str | None:
         """A line's employer plan ('g': the claim's group number) or product ('c': its contract class); for the product, only
@@ -2032,7 +2189,7 @@ class Detector:
     def _rate_group(self, l) -> str:
         """The group a line's rate is read in: its payer group, or that group with the label of its employer plan or product
         where that pays a schedule of its own (_plan_schedules)."""
-        grp = l.get("payer_group") or ""
+        grp = self._base(l)
         own = self.own_plans.get(grp)
         if not own:
             return grp
@@ -2143,7 +2300,7 @@ class Detector:
         plan's own schedule under a group number too new or too small to be read apart (an employer's plan renumbered in
         mid-year). It is left unjudged, as a plan's line with no rate of its own is: never called short against the network
         rate (fix7c-r2-13)."""
-        grp = l.get("payer_group") or ""
+        grp = self._base(l)
         plans = self.own_plans.get(grp)
         if not plans or self._rate_group(l) != grp or allowed <= 0:
             return False
@@ -2260,7 +2417,7 @@ class Detector:
     def _own_floor(self, l, code: str) -> int | None:
         """The least the payer has paid for a code in the line's setting and year (its own clean full lines, halves left out,
         its plan's where it has some, else its payer group's): a denial is never sized below it (fix7c-r1-4)."""
-        grp, year = l.get("payer_group") or "", str(l.get("year") or "")
+        grp, year = self._base(l), str(l.get("year") or "")
         pos, comp = l.get("pos_class") or "office", component_of(l.get("modifiers_list"))
         rg = self._rate_group(l)
         for g in ((rg, grp) if rg != grp else (rg,)):
@@ -2332,9 +2489,8 @@ class Detector:
         self.kind_of_group: dict[str, str] = {}
         # a clinician's own rate is read only for an NPI the remittances give a person's first name for: a group's NPI
         # (NM1*82*2) stands for every clinician of the practice, whose types differ
-        person = {r[0] for r in self.conn.execute("""SELECT DISTINCT rendering_provider_npi FROM claims WHERE rendering_provider_npi IS NOT NULL
-                                                     AND COALESCE(rendering_provider_first, '') <> ''""")}
-        to_charge: dict[tuple, list] = defaultdict(lambda: [0, 0, 0])     # (payer group, year) -> [allowed, charge, lines]
+        person = self._person_npis()
+        to_charge: dict[tuple, list] = defaultdict(lambda: [0, 0, 0])     # (rate base, year) -> [allowed, charge, lines]
         to_schedule: dict[tuple, list] = defaultdict(list)                 # (payer group, year) -> allowed over the fee schedule's
         obs_md: dict[tuple, Counter] = defaultdict(Counter)                # the physicians' lines
         from .mpfs import medicare_amount
@@ -2349,9 +2505,10 @@ class Detector:
             code = l["procedure_code"]
             key = (self._rate_group(l), l["year"], code, l["pos_class"], comp)
             obs[key][per] += 1
-            self.kind_of_group[l["payer_group"]] = l["payer_kind"]
+            rkind = self.products[l.iprod].rate_kind
+            self.kind_of_group[l.rate_base] = rkind
             if (l.get("charge_cents") or 0) >= l["allowed_cents"]:
-                t = to_charge[(l["payer_group"], l["year"])]
+                t = to_charge[(l.rate_base, l["year"])]
                 t[0] += l["allowed_cents"]
                 t[1] += l["charge_cents"]
                 t[2] += 1
@@ -2362,13 +2519,13 @@ class Detector:
                 obs_md[key][per] += 1
             if l.get("rendering_provider_npi") in person:
                 prov[key + (l["rendering_provider_npi"],)][per] += 1
-            by_class[(l["year"], code, l["pos_class"], key[4], l["payer_kind"])][per] += 1
+            by_class[(l["year"], code, l["pos_class"], key[4], rkind)][per] += 1
             # the payer's own level against the fee schedule (its allowed amount over Medicare's for the code), for a code it
             # has no rate of its own for (no_rate_size); independent of which of the practice's fee schedules billed the line
-            fs = medicare_amount(l["year"], "IN" if " IN" in (l["payer_group"] or "") else "KY", code, facility=l["pos_class"] == "facility") \
+            fs = medicare_amount(l["year"], "IN" if " IN" in (l.rate_base or "") else "KY", code, facility=l["pos_class"] == "facility") \
                 if not key[4] else None
             if fs:
-                to_schedule[(l["payer_group"], l["year"])].append(per / fs)
+                to_schedule[(l.rate_base, l["year"])].append(per / fs)
         np_lines = self._keep_locked_years(obs, obs_np, obs_md, prov, by_class, np_lines)
         self.yard_obs = obs
         self.yard: dict[tuple, dict] = {}
@@ -2501,7 +2658,7 @@ class Detector:
         of the practice's charges times this line's charge. Never another class's rate itself; (None, why) when the payer has
         paid too little to tell."""
         from .mpfs import medicare_amount
-        grp, year = l.get("payer_group") or "", str(l.get("year") or "")
+        grp, year = self._base(l), str(l.get("year") or "")
         fs = medicare_amount(year, "IN" if " IN" in grp else "KY", code or "", facility=l.get("pos_class") == "facility") \
             if not component_of(l.get("modifiers_list")) else None
         q = self.schedule_ratio.get((grp, year)) if fs else None
@@ -2592,9 +2749,9 @@ class Detector:
         ('plan_unknown': no line is called short against another plan's rate). Where the payer pays PAs and NPs by the
         office's state (np_state), a PA's or NP's line is held to the rate of the state of the visit (_office_state), the
         lower of the states' where that is not known."""
-        grp, year = l.get("payer_group") or "", str(l.get("year") or "")
+        grp, year = self._base(l), str(l.get("year") or "")
         rg = self._rate_group(l)
-        kind = l.get("payer_kind") or self.kinds.get(grp) or self.kind_of_group.get(grp)
+        kind = self._rate_kind(l) or self.kinds.get(grp) or self.kind_of_group.get(grp)
         tier = l.get("provider_tier") or "unknown"
         where = {"office": "", "any": ", all settings"}.get(pos, ", facility setting")
         part = f"{code}-{comp}" if comp else code
@@ -2749,7 +2906,7 @@ class Detector:
         allowed = l.get("allowed_cents") or 0
         fac = self.__dict__.get("_fac_codes") or ()
         if pos == "office" and not l.get("pos") and allowed > 0 and rate and code == l.get("procedure_code") \
-                and ((self._rate_group(l), code) in fac or (l.get("payer_group"), code) in fac):
+                and ((self._rate_group(l), code) in fac or (self._base(l), code) in fac):
             units = self.paid_units_of(l) if l.get("line_key") else 1
             frate, fbasis, fr = self._yardstick(l, code, "facility", comp, pool=False)
             if fr is not None and frate and frate < rate and abs(allowed / max(units, 1) - frate) <= 1:
@@ -2774,7 +2931,7 @@ class Detector:
 
     def mppr_pct(self, l: dict) -> tuple[float, bool]:
         """Share of the usual rate this payer normally allows for a 2nd or later procedure, and whether it was learned from its remits."""
-        p = self.mppr.get((l["payer_group"], 2 if l.get("surg_rank", 0) == 2 else 3))
+        p = self.mppr.get((self._base(l), 2 if l.get("surg_rank", 0) == 2 else 3))
         return (p["pct"], True) if p else (0.5, False)
 
     def expected_allowed(self, l: dict, code: str) -> tuple[int | None, str]:
@@ -2836,7 +2993,7 @@ class Detector:
                 continue
             for y in years:
                 for t in ("physician", "nonphysician", "unknown"):
-                    r = self.rates.get((l["payer_group"], y, lower, t, l.get("pos_class", "office")))
+                    r = self.rates.get((self._base(l), y, lower, t, l.get("pos_class", "office")))
                     if r and abs(r["mode"] - allowed) <= 1:
                         return lower
         return None
@@ -3514,13 +3671,13 @@ class Detector:
             if got is None and is_unlisted(code) and charge > 0:
                 return charge, f"{basis}; the charge billed, the most it can bring"
             if floor and (got or 0) < floor * max(units, 1):
-                got, why = int(round(floor * max(units, 1))), (f"the least {l.get('payer_group') or 'the payer'} has paid for {code} in "
+                got, why = int(round(floor * max(units, 1))), (f"the least {self._base(l) or 'the payer'} has paid for {code} in "
                                                                f"this setting (${floor / 100:,.2f}), above {why[0].lower() + why[1:]}")
                 if 0 < charge < got:
                     got, why = charge, f"{why}, capped at the line's charge"
             return got, (f"{basis}; {why}" if is_unlisted(code) else why)
         if floor and exp < floor and not self._same_day_reduced(l, floor):
-            exp, basis = floor, f"{basis}, raised to the least {l.get('payer_group') or 'the payer'} has paid for {code} in this setting"
+            exp, basis = floor, f"{basis}, raised to the least {self._base(l) or 'the payer'} has paid for {code} in this setting"
         if units > 1:
             exp, basis = int(round(exp * units)), f"{basis} x {units:g} units billed"
         if 0 < charge < exp:
@@ -4344,7 +4501,7 @@ class Detector:
         first_at_rate: dict[tuple, str] = {}
         wanted = {(k[0], k[2].split("-")[0]) for k in usual}
         for l in self.lines:
-            if not l.get("clean") or (l["payer_group"], l["procedure_code"]) not in wanted:
+            if not l.get("clean") or (l.rate_base, l["procedure_code"]) not in wanted:
                 continue
             rate_l, _b, rr = self.usual_rate(l, l["procedure_code"])
             key = rr.get("key") if rr else None
@@ -4445,7 +4602,7 @@ class Detector:
         now, more = self._answered_since(l)
         if not more or self._gone(l):
             return False
-        key = self.line_to_old.get(l["line_key"]) or (l["payer_group"], l["year"])
+        key = self.line_to_old.get(l["line_key"]) or (self._base(l), l["year"])
         self.old_gone[key].append((l, r, now, max(e[0] for e in more),
                                    [{"date": e[0], "amount_cents": e[2], "kind": "payment", "claim": e[4], "trace": e[1],
                                      "code": l.get("procedure_code")} for e in more]))
@@ -4485,7 +4642,7 @@ class Detector:
         mine = l.get("payment_date") or l.get("txn_payment_date") or ""
         again = [e for e in self.paid_cover(bill_of(l.get("patient_control_number")), l.get("procedure_code"), l.get("service_date"))
                  if e[0] and e[0] > mine]
-        key = self.line_to_old.get(l["line_key"]) or (l["payer_group"], l["year"])
+        key = self.line_to_old.get(l["line_key"]) or (self._base(l), l["year"])
         self.old_gone[key].append((l, r, sum(e[2] or 0 for e in again), max((e[0] for e in again), default=None),
                                    [{"date": e[0], "amount_cents": e[2], "kind": "payment", "claim": e[4], "trace": e[1],
                                      "code": l.get("procedure_code")} for e in again]))
@@ -4535,8 +4692,8 @@ class Detector:
         date order."""
         by_pair: dict[tuple, list] = defaultdict(list)
         for l in self.lines:
-            if l.get("clean") and l.get("service_date") and (l["payer_group"], l["year"]) in wanted:
-                by_pair[(l["payer_group"], l["year"])].append(l)
+            if l.get("clean") and l.get("service_date") and (l.rate_base, l["year"]) in wanted:
+                by_pair[(l.rate_base, l["year"])].append(l)
         out: dict[tuple, str] = {}
         first_code: dict[tuple, str] = {}
         n_code: Counter = Counter()
@@ -4656,11 +4813,10 @@ class Detector:
             return
         prev_y = str(int(year) - 1) if year.isdigit() else "the previous"
         lines_all = [l for l, _n in rows] or [l for l, *_x in repriced]
-        first = lines_all[0]
         deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
         by_code: dict[str, dict] = {}
         for l, new in rows:
-            rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
+            rule = appeal_rule(l.get("payer_group") or grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
             d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
             if d:
                 deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
@@ -4714,7 +4870,8 @@ class Detector:
         if taken:
             evidence["taken_back"] = [[l.get("patient_control_number"), l.get("service_date"), l["procedure_code"], l.get("paid_cents"),
                                        l["line_key"]] for l, _r in taken]
-        base = {"payer_group": grp, "payer_kind": first.get("payer_kind"),
+        pgrp, pkind = self._payer_of(lines_all)
+        base = {"payer_group": pgrp or grp, "payer_kind": pkind,
                 "payer_name": Counter(l.get("payer_name") for l in lines_all).most_common(1)[0][0] or grp, "year": year,
                 "procedure_code": codes[0] if len(codes) == 1 else None, "payment_date": last_paid}
         n_all = len(rows) or len(repriced)
@@ -4763,7 +4920,7 @@ class Detector:
                 once a person worked the review)."""
                 l = x[0]
                 if not worked:
-                    rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
+                    rule = appeal_rule(l.get("payer_group") or grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
                     if (window_end(l.get("payment_date") or l.get("txn_payment_date"), rule) or "9999-12-31") < self.today:
                         return 0
                 return x[1][6] - (l.get("allowed_cents") or 0)
@@ -4783,7 +4940,7 @@ class Detector:
                 c["lines"] += 1
             deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
             for l, _u, g in gaps:
-                rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
+                rule = appeal_rule(l.get("payer_group") or grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
                 d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
                 if d:
                     deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
@@ -4807,7 +4964,8 @@ class Detector:
                                    for l, _u, _g in ordered],
                         "deadlines": [[d, v[0], v[1]] for d, v in sorted(by_due.items(), key=lambda x: (x[0] is None, x[0] or ""))],
                         "line_keys": [l["line_key"] for l, _u, _g in ordered]}
-            base = {"payer_group": grp, "payer_kind": first.get("payer_kind"), "payer_name": Counter(l.get("payer_name") for l in lines).most_common(1)[0][0] or grp,
+            pgrp, pkind = self._payer_of(lines)
+            base = {"payer_group": pgrp or grp, "payer_kind": pkind, "payer_name": Counter(l.get("payer_name") for l in lines).most_common(1)[0][0] or grp,
                     "rendering_provider_npi": npi, "rendering_provider_name": name, "provider_tier": first.get("provider_tier"),
                     "year": max(l.get("year") or "" for l in lines) or None,
                     "procedure_code": codes.most_common(1)[0][0] if len(codes) == 1 else None,
@@ -4831,6 +4989,16 @@ class Detector:
                                        if lo[0] != hi[0] else f"all {len(lines)} claims. {hi[1]}")
                 f["hint"] = f"Filing windows close {lo[0]} to {hi[0]}" if lo[0] != hi[0] else None
 
+    @staticmethod
+    def _payer_of(lines: list) -> tuple[str | None, str | None]:
+        """The payer group and kind most of an item's lines carry (ties by name). An item keyed by a rate base can hold the
+        lines of a plan filed under another indicator (the insurer map): its windows, routes and filters keep reading the
+        payer group, as before, until the owner says whether they follow the plan (question 5)."""
+        if not lines:
+            return None, None
+        (g, k), _n = top_of(Counter((l.get("payer_group") or "", l.get("payer_kind") or "") for l in lines))
+        return g or None, k or None
+
     def _emit_pattern(self, kp: tuple, lines: list, rate: int | None, note: str, continues: str | None, by_tier: Counter | None = None,
                       by_state: Counter | None = None, by_plan: Counter | None = None, at_amount: int | None = None, for_code: int | None = None,
                       left: list | None = None) -> None:
@@ -4846,7 +5014,7 @@ class Detector:
         names = Counter(l.get("payer_name") for l in lines)
         deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
         for l in lines:
-            rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
+            rule = appeal_rule(l.get("payer_group") or grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
             d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
             if d:
                 deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
@@ -4858,7 +5026,8 @@ class Detector:
         # the claims still inside their windows today (a window unknown counts); the item holds every claim, and the deadline
         # views count each by its own window (pattern_windows)
         live = [l for l in lines if (due.get(l["line_key"]) or "9999-12-31") >= self.today]
-        base = {"payer_group": grp, "payer_kind": self.kinds.get(grp), "payer_name": names.most_common(1)[0][0] or grp, "year": year,
+        pgrp, pkind = self._payer_of(lines)
+        base = {"payer_group": pgrp or grp, "payer_kind": pkind, "payer_name": names.most_common(1)[0][0] or grp, "year": year,
                 "procedure_code": code, "provider_tier": tier, "pos_class": pos,
                 "payment_date": max((l.get("payment_date") or l.get("txn_payment_date") or "") for l in lines) or None}
         ordered = sorted(lines, key=lambda x: (x.get("service_date") or "", x.get("patient_control_number") or ""))
@@ -5945,7 +6114,7 @@ class Detector:
                         if self._gone(l):
                             self._note_gone(l, r)
                         elif not self._note_paid_more(l, r):
-                            self.old_schedule[(l["payer_group"], l["year"])].append((l, None, r, old))
+                            self.old_schedule[(self._base(l), l["year"])].append((l, None, r, old))
         self._settle_mppr_candidates()
         stakes.settle_em25(self)        # guard JLM (K14): one owner's question for a payer's routine cut, else one-offs
         self._settle_co45_candidates()
@@ -6208,7 +6377,7 @@ class Detector:
         for o in above:
             if o.get("procedure_code") == l.get("procedure_code"):
                 return True
-            n, first = order.get((l.get("payer_group"), l.get("procedure_code"), o.get("procedure_code")), (0, 0))
+            n, first = order.get((self._base(l), l.get("procedure_code"), o.get("procedure_code")), (0, 0))
             if n < PAIR_ORDER_MIN or first < PAIR_ORDER_SHARE * n:
                 return True
         return False
@@ -6227,7 +6396,7 @@ class Detector:
             best: dict[str, int] = {}
             for x in surg:
                 best[x["procedure_code"]] = max(best.get(x["procedure_code"], 0), x.get("allowed_cents") or 0)
-            grp = surg[0].get("payer_group")
+            grp = self._base(surg[0])
             for a, va in best.items():
                 for b, vb in best.items():
                     if a != b:
@@ -6252,7 +6421,7 @@ class Detector:
                         # as recovered on its own line, as a claim taken back and paid again is (below)
                         self._emit(*one_off)
                         return
-                    self.old_schedule[(l["payer_group"], l["year"])].append((l, one_off, r, old))
+                    self.old_schedule[(self._base(l), l["year"])].append((l, one_off, r, old))
                     return
                 # priced on the old schedule, then taken back by the payer (fix7c-r2-1): no claim of the repricing request.
                 # Repriced since (paid again): a one-off the archive rules close as recovered, its recovery counted once, on
@@ -6262,7 +6431,7 @@ class Detector:
                     return
         disc = r.get("discount")
         if not worked and disc and abs(allowed - disc["mode"]) <= 1:
-            self.provider_gaps[(l["payer_group"], disc["npi"])].append((l, one_off, r))
+            self.provider_gaps[(self._base(l), disc["npi"])].append((l, one_off, r))
             return
         key = r.get("key")
         # grouped only against the line's own year: lines measured by the year before's rate stay one-offs of their year
@@ -6383,7 +6552,8 @@ class Detector:
             mine = (bill_of(l.get("patient_control_number")), l.get("procedure_code"), l.get("service_date"))
             others, own_later = [], []
             for x in same_day.get(l.get("service_date"), []) if l.get("service_date") else ():
-                if x["line_key"] == l["line_key"] or x["claim_key"] == l["claim_key"] or x.get("payer_group") != l.get("payer_group") \
+                if x["line_key"] == l["line_key"] or x["claim_key"] == l["claim_key"] \
+                        or (self._family_lob(x) or x.get("payer_group")) != (self._family_lob(l) or l.get("payer_group")) \
                         or not one_clinician(l, x) or not one_person(l, x):
                     continue
                 if (bill_of(x.get("patient_control_number")), x.get("procedure_code"), x.get("service_date")) == mine:
@@ -6578,7 +6748,7 @@ class Detector:
         share, so an item is never more than the day owes."""
         if not day:
             return ("usual",)
-        grp = l.get("payer_group")
+        grp = self._base(l)
         worth = {x["line_key"]: self._procedure_worth(x, fac) for x in day}
         units = {x["line_key"]: self._day_units(x) for x in day}
 
@@ -6685,7 +6855,7 @@ class Detector:
         has no answer on file (the 837's), has no rate of the payer's own, or was paid above its share, or where the
         higher-valued one is an item of its own (it carries the day). `at_share`: this line was paid its share within $1 (else
         within the payer's usual spread under it: only the top procedure's own half, at a strong rate, is listed then)."""
-        grp = l.get("payer_group")
+        grp = self._base(l)
         pct2, _learned = self.mppr_pct({"payer_group": grp, "surg_rank": 2})
         rows, top = [], None
         for x in sorted(day, key=order):
@@ -14615,7 +14785,7 @@ class Detector:
         whose short procedures are all on such codes lists them alone, so the rule lets the item go whole."""
         short = []
         for l in self.lines:
-            if l["payer_group"] != grp or l.get("surg_rank", 0) < 3 or not is_surgical(l.get("procedure_code")) or l.get("procedure_code") in ADD_ON_CODES \
+            if l.rate_base != grp or l.get("surg_rank", 0) < 3 or not is_surgical(l.get("procedure_code")) or l.get("procedure_code") in ADD_ON_CODES \
                     or l.get("claim_status_code") not in ("1", "19") or (l.get("paid_cents") or 0) <= 0:
                 continue
             rate, _b, r = self.usual_rate(l, l["procedure_code"])

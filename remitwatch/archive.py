@@ -2011,8 +2011,9 @@ def _post_lock_keys(det: Any, locked: set[str]) -> set[tuple]:
                                        WHERE t.transaction_key IN ({','.join('?' * len(part))})""", part):
             if at:
                 read_at[tk] = str(at)
-    return {(l["payer_group"], l["year"], l["procedure_code"], l.get("provider_tier"), l.get("pos_class")) for l in lines
-            if read_at.get(l["transaction_key"], "") >= str(when.get(str(l["year"])) or "~")}
+    # keyed as detection's rates are: by the line's rate base (the insurer map), its payer group where it has none
+    return {(l.get("rate_base") or l["payer_group"], l["year"], l["procedure_code"], l.get("provider_tier"), l.get("pos_class"))
+            for l in lines if read_at.get(l["transaction_key"], "") >= str(when.get(str(l["year"])) or "~")}
 
 
 # the items whose inputs never leave the store (provider-level adjustments, EMA's own reports): measured afresh every run
