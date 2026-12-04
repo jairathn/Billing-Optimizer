@@ -1066,8 +1066,10 @@ def test_a_second_procedure_billed_from_a_surgery_center_is_measured_against_the
 
 def _humana_11102_day(w, pos_837: str, *, year: str = "2025"):
     """Humana Medicare Advantage pays 11102 $82.33 at the office (25 lines) and has no facility line of it; a claim of 17311
-    paid in full and 11102 (59) allowed $16.38, the remittance giving an office (POS 13); its 837 billed from `pos_837`."""
-    from remitwatch.x12_837 import DDL as DDL_837
+    paid in full and 11102 (59) allowed $16.38, the remittance giving an office (POS 13); its 837 billed from `pos_837`, at a
+    service facility in Kentucky, as the claim on file names it (the fee schedule's share is the office's state's: no state is
+    assumed for an office nothing places, the insurer map's rate audit d)."""
+    from remitwatch.x12_837 import DDL as DDL_837, ensure_schema
     from tests.test_plan_rates import DR, claim, many, pcn, types
     from tests.test_sizes_and_rates import DOC, sv as psv
     types(w, (DOC, "127.80", DR, 1))
@@ -1078,8 +1080,9 @@ def _humana_11102_day(w, pos_837: str, *, year: str = "2025"):
         psv("11102", "120.00", "16.38", "16.38", "1", "CAS*CO*45*103.62~", f"{year}0401", "59")
     w.remit([claim(800, lines, "1020.00", "601.50", cfi="16", pos="13")], f"{year}0410", **hum)
     w.store.conn.executescript(DDL_837)
-    w.store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, place_of_service, service_date) "
-                         "VALUES ('k837-800', ?, ?, ?)", (pcn(800), pos_837, f"{year}-04-01"))
+    ensure_schema(w.store.conn)
+    w.store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, place_of_service, service_date, facility_name, "
+                         "facility_state) VALUES ('k837-800', ?, ?, ?, 'TEST SURGERY CENTER', 'KY')", (pcn(800), pos_837, f"{year}-04-01"))
     w.store.conn.commit()
     return pcn(800)
 

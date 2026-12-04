@@ -19,6 +19,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import codes  # noqa: E402
+from remitwatch.x12_837 import DDL as DDL_837, ensure_schema  # noqa: E402
 from tests.test_plan_rates import DR, _site_837, claim, many, pcn, types, visit  # noqa: E402
 from tests.test_sizes_and_rates import DOC, World, sv  # noqa: E402
 
@@ -170,4 +171,97 @@ def test_a_second_procedure_billed_from_a_surgery_center_is_held_to_its_rate_bas
     got = w.rows(f"patient_control_number='{pcn(800)}'")
     assert not got, [(r["signal"], r["procedure_code"], r["shortfall_cents"], r["ev"].get("basis")) for r in got]
     assert det.ema_counts.get("mppr_at_facility_rate") == 1, dict(det.ema_counts)
+    w.store.close()
+
+
+# =============================================================================================== d: the office state
+def _facility_837(w: World, rows: list[tuple[int, str | None]]) -> None:
+    """The 837s of these claims: billed from a surgery center (place of service 24) in the state given (2310C), or naming
+    no state at all (None: no service facility, no billing provider's state)."""
+    w.store.conn.executescript(DDL_837)
+    ensure_schema(w.store.conn)
+    for i, state in rows:
+        w.store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, place_of_service, service_date, "
+                             "facility_name, facility_state) VALUES (?, ?, '24', '2026-04-01', ?, ?)",
+                             (f"k837-{i}", pcn(i), "TEST SURGERY CENTER" if state else None, state))
+    w.store.conn.commit()
+
+
+def _repairs(w: World) -> None:
+    """Anthem-like commercial lines: a repair (13132) is $1,000.00 at the office (25 lines); the payer has no facility rate
+    of its own for it, so a surgery center's claim is held to the office rate at the fee schedule's facility share."""
+    w.remit(many(100, 25, "13132", "1500.00", "1000.00"), "20260420", **ANTHEM)
+
+
+def test_a_surgery_centers_repair_is_held_to_the_facility_share_of_its_offices_state(tmp_path, kind):
+    """A repair billed from a surgery center in Indiana (its 837 names the center's state), its remittance giving an office,
+    allowed $547.42: the payer's office rate at Indiana's fee schedule facility share (54.7 percent). Priced at the facility,
+    it is not short. The payer group's name names no state, which used to mean Kentucky's share ($562.21), so the repair was
+    listed as $452.58 short of the office rate. (The clinician's Medicare claims that day went to Kentucky's carrier: the
+    837's state comes first.)"""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    _repairs(w)
+    w.remit([visit(800, "13132", "1500.00", "547.42")], "20260425", **ANTHEM)
+    _facility_837(w, [(800, "IN")])
+    det = w.run(today="2026-06-15")
+    line = next(x for x in det.lines if x.get("patient_control_number") == pcn(800))
+    assert det._office_state(line) == "IN"
+    got = w.rows(f"patient_control_number='{pcn(800)}'")
+    assert not got, [(r["signal"], r["shortfall_cents"], r["ev"].get("basis")) for r in got]
+    w.store.close()
+
+
+def test_a_surgery_center_claim_of_no_known_state_has_no_fee_schedule_share(tmp_path, kind):
+    """The same repair, its 837 naming no state, on a day the clinician sent Medicare nothing and with no EMA location: its
+    office's state is not known. No state is assumed for it: the payer's own figure for the facility setting is not made from
+    any state's fee schedule share, so the line is measured as one of no known facility price (it was held to Kentucky's
+    share before)."""
+    w = World(tmp_path, kind)
+    _repairs(w)
+    w.remit([visit(800, "13132", "1500.00", "562.21")], "20260425", **ANTHEM)
+    _facility_837(w, [(800, None)])
+    det = w.run(today="2026-06-15")
+    line = next(x for x in det.lines if x.get("patient_control_number") == pcn(800))
+    assert det._office_state(line) is None
+    assert det._facility_figure(line, "13132", "") is None
+    w.store.close()
+
+
+def test_a_medicare_or_medicaid_group_that_names_its_state_keeps_it_when_the_office_is_not_known(tmp_path, kind):
+    """The name is the last thing read: a line of a payer group whose name carries its state ('Medicaid IN') and whose
+    office's state nothing else tells is priced by that state's fee schedule share; a line whose 837 names its office's
+    state is priced by the office's."""
+    w = World(tmp_path, kind)
+    w.remit(many(100, 25, "13132", "1500.00", "1000.00", cfi="MC"), "20260420", payer="INDIANA MEDICAID", payer_id="INTEST")
+    w.remit([visit(800, "13132", "1500.00", "547.42", cfi="MC"), visit(801, "13132", "1500.00", "562.21", cfi="MC")],
+            "20260425", payer="INDIANA MEDICAID", payer_id="INTEST")
+    _facility_837(w, [(800, None), (801, "KY")])
+    det = w.run(today="2026-06-15")
+    lines = {x["patient_control_number"]: x for x in det.lines if x.get("patient_control_number") in (pcn(800), pcn(801))}
+    assert lines[pcn(800)]["payer_group"] == "Medicaid IN", lines[pcn(800)]["payer_group"]
+    assert det._facility_figure(lines[pcn(800)], "13132", "")[0] == 54742
+    assert det._facility_figure(lines[pcn(801)], "13132", "")[0] == 56221
+    w.store.close()
+
+
+@pytest.mark.parametrize("state, size, words", [
+    ("IN", 54742, "facility share of it (55%)"),
+    ("KY", 56221, "facility share of it (56%)"),
+    (None, 100000, "the office's state is not known"),
+])
+def test_a_denied_surgery_center_repair_is_sized_at_its_offices_states_facility_share(tmp_path, kind, state, size, words):
+    """A repair the surgery center billed (the remittance says place of service 24) is denied. The payer has no facility
+    rate for it, so its size is the payer's office rate at the fee schedule's facility share, of the state its 837 names for
+    the center: Indiana's 54.7 percent ($547.42), Kentucky's 56.2 percent ($562.21). It was Kentucky's for every office. An
+    837 naming no state, with nothing else placing the office, assumes no state: the office figure, and the size says why."""
+    w = World(tmp_path, kind)
+    _repairs(w)
+    w.remit([claim(800, sv("13132", "1500.00", "0.00", None, "1", "CAS*CO*50*1500.00~"), "1500.00", "0.00", pos="24")],
+            "20260425", **ANTHEM)
+    _facility_837(w, [(800, state)])
+    w.run(today="2026-06-15")
+    got = w.rows(f"patient_control_number='{pcn(800)}'")
+    assert [r["expected_cents"] for r in got] == [size], [(r["signal"], r["expected_cents"], r["ev"].get("basis")) for r in got]
+    assert words in got[0]["ev"]["basis"], got[0]["ev"]["basis"]
     w.store.close()

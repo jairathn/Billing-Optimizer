@@ -902,7 +902,9 @@ def test_a_facility_line_takes_the_payers_office_figure_at_the_fee_schedules_sha
     det.build_baselines()
 
     def size(group, pos):
-        return det.usual_rate({"payer_group": group, "year": "2026", "provider_tier": "physician", "pos_class": pos}, "14020")[:2]
+        # (an office in Kentucky, as its 837 names it: the fee schedule's share is the office's state's, never assumed)
+        return det.usual_rate({"payer_group": group, "year": "2026", "provider_tier": "physician", "pos_class": pos,
+                               "office_837": "KY"}, "14020")[:2]
     share = medicare_amount("2026", "KY", "14020", facility=True) / medicare_amount("2026", "KY", "14020")
     rate, basis = size("Aetna", "facility")
     assert rate == int(round(80000 * share)) and "facility share" in basis, (rate, basis)

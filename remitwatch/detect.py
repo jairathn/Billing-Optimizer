@@ -1928,6 +1928,23 @@ class Detector:
             return st
         return loc_state.get(self.claim_location.get(l.get("patient_control_number") or "") or "") if loc_state else None
 
+    _NAMED_STATE = re.compile(r"\b(KY|IN)\b")
+
+    def _fee_state(self, l, *names: str | None) -> str | None:
+        """The state whose fee schedule gives a line its Medicare yardstick: its office's (_office_state: its claim's latest
+        837, else the clinician's Medicare carrier that day, else its EMA location's); else, read last, the state a payer
+        group's or rate base's own name carries ('Medicare IN (WPS J8)', 'Medicaid KY'); else None. No state is assumed for a
+        line no one places (as _product_keys treats it): a group whose name carries no state is never priced by Kentucky's
+        fee schedule by default (the insurer map's rate audit, item d)."""
+        st = self._office_state(l) if l is not None else None
+        if st:
+            return st
+        for name in names:
+            m = self._NAMED_STATE.search(name or "")
+            if m:
+                return m.group(1)
+        return None
+
     # ------------------------------------------------------------------ baselines
     def _person_npis(self) -> set[str]:
         """The NPIs the remittances give a person's first name for: a clinician. A group's NPI (NM1*82*2) stands for every
@@ -3015,11 +3032,16 @@ class Detector:
             if rate is not None:
                 from .mpfs import medicare_amount
                 y = str(l.get("year") or "")
-                off, fac = medicare_amount(y, "KY", code), medicare_amount(y, "KY", code, facility=True)
+                # the share of the office's own state's fee schedule (_fee_state); never Kentucky's by default for an office
+                # no one places: that line keeps the office figure, and says why
+                st = self._fee_state(l, l.get("payer_group"), self._base(l))
+                off, fac = (medicare_amount(y, st, code), medicare_amount(y, st, code, facility=True)) if st else (None, None)
                 if off and fac and fac < off:
                     return (int(round(rate * fac / off)), basis + f" at the fee schedule's facility share of it ({fac / off:.0%}); "
                                                                   "no facility-setting baseline", None)
-                return rate, basis + " (office-setting figure; no facility-setting baseline)", None
+                return rate, basis + (" (office-setting figure; no facility-setting baseline" if st else
+                                      " (office-setting figure; no facility-setting baseline, and the office's state is not known for "
+                                      "the fee schedule's facility share of it") + ")", None
             if l.get("pool", True):
                 # no office figure either: the class's few facility lines, then its lines of every setting together
                 rate, basis, r = self._yardstick(l, code, pos, comp, pool=True)
@@ -6893,7 +6915,9 @@ class Detector:
             return None
         from .mpfs import medicare_amount
         grp, year = x.get("payer_group") or "", str(x.get("year") or "")
-        state = "IN" if " IN" in grp else "KY"
+        state = self._fee_state(x, grp, self._base(x))
+        if not state:
+            return None                 # (no office state known: no state's fee schedule share is assumed, _fee_state)
         off, fat = medicare_amount(year, state, code), medicare_amount(year, state, code, facility=True)
         if not off or not fat or fat >= off:
             return None
