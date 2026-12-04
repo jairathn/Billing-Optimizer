@@ -79,9 +79,12 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
-VERSION = "3"                               # the attribution rules: every figure and snapshot records it (2: money
+VERSION = "4"                               # the attribution rules: every figure and snapshot records it (2: money
                                             # taken back and paid again, bookkeeping, every counted dollar, rv2; 3: the
-                                            # owner's work out of lost to deadlines, on a line of its own, 1 Dec 2026)
+                                            # owner's work out of lost to deadlines, on a line of its own, 1 Dec 2026; 4:
+                                            # "I asked the payer" is work, an unposted payment's posting is never (a), the
+                                            # other part of a service, the payer the work was aimed at, PLB recoupments
+                                            # taken back, review E-1, E-2, E-5, E-6, E-7)
 DASH_KEY = "results:dashboard"              # meta: the figures the run worked out
 MONTHS_SHOWN = 24                           # the return on cost's months on the page (every month counts in its totals)
 LISTS_KEY = "results:lists"                 # meta: the items behind each figure (counts equal lists)
