@@ -9236,7 +9236,8 @@ class Detector:
         by other commercial plans' amounts ($662.20) above its own in EMA ($628.90 a session)."""
         grp, kind = line.get("payer_group"), line.get("payer_kind")
         rate, basis, r = self.usual_rate(line, cpt)
-        own = r is not None or basis.startswith(f"{grp}'s own")
+        # (usual_rate writes the payer's own few amounts under the line's rate base, the insurer map's name for them)
+        own = r is not None or basis.startswith(f"{self._base(line)}'s own")
         if own:
             return rate, basis
         got = self._ema_allowed(cpt, str(line.get("year") or ""), ema, grp)

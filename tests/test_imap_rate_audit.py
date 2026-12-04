@@ -265,3 +265,22 @@ def test_a_denied_surgery_center_repair_is_sized_at_its_offices_states_facility_
     assert [r["expected_cents"] for r in got] == [size], [(r["signal"], r["expected_cents"], r["ev"].get("basis")) for r in got]
     assert words in got[0]["ev"]["basis"], got[0]["ev"]["basis"]
     w.store.close()
+
+
+# =============================================================================================== e: a never-answered line's own rate
+def test_a_never_answered_line_priced_by_its_rate_bases_own_amounts_counts_them_as_the_payers_own(tmp_path, kind):
+    """A claim no payer answered, of Anthem's commercial payer group (no remittance of that group is on file) whose rate base
+    is the payer's Medicare Advantage plan: that plan's three biopsies paid $95.00 are the plan's own amounts, too few for a
+    rate but agreeing (usual_rate writes them as the rate base's own). They size the line. Read against the payer group's
+    name, they were not taken as the payer's own, and the line was left with no yardstick at all (ranked last, no dollars)."""
+    w = World(tmp_path, kind)
+    w.remit(many(100, 3, "11104", "200.00", "95.00", cfi="16"), "20260420", **ANTHEM)
+    det = w.run(today="2026-06-15")
+    base, _bkind = codes.payer_group_kind("ANTHEM", "16")
+    grp, gkind = codes.payer_group_kind("ANTHEM", "12")
+    assert base != grp and det._has_835(base) and not det._has_835(grp)
+    line = {"payer_group": grp, "payer_kind": gkind, "rate_base": base, "year": "2026", "provider_tier": "unknown",
+            "pos_class": "office", "modifiers_list": [], "service_date": "2026-05-01"}
+    rate, basis = det._unanswered_rate(line, "11104", None)
+    assert rate == 9500 and basis.startswith(f"{base}'s own 2026 amount for 11104"), (rate, basis)
+    w.store.close()
