@@ -651,9 +651,13 @@ class AlertEngine:
         from .states import last_day_sql
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(findings)")}
         last = last_day_sql(self.today, has_legal="legal_deadline" in cols, has_closes="closes_on" in cols)
+        # only what Work now lists: an item the rules put in Waiting, Done or Expired is no money reaching its last day
+        # unworked (states.todo_sql; review E-3)
+        from .states import todo_sql
         rows = [dict(r) for r in self.conn.execute(
             f"""SELECT payer_group, COUNT(*) n, SUM(shortfall_cents) cents, MIN({last}) first FROM findings
-               WHERE status IN ('open','in_progress') AND COALESCE(stale,0) = 0 AND actionable IN ('appeal','correct_and_resubmit')
+               WHERE status IN ('open','in_progress') AND {todo_sql(self.conn, self.today)} AND COALESCE(stale,0) = 0
+                 AND actionable IN ('appeal','correct_and_resubmit')
                  AND signal NOT IN {OWNER_WORK_SQL}{skin}
                  AND {last} >= ? AND {last} <= ? GROUP BY 1 ORDER BY cents DESC""", (self.today, horizon))]
         rows = sorted(rows, key=lambda r: -(r["cents"] or 0))
