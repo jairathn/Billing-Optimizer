@@ -167,8 +167,10 @@ MATCH_KEYS = ("id", "covers", "reverses", "before_flag", "read")
 WORK_KINDS = {"fax": "Fax or appeal sent through RemitWatch", "sent": "Corrected claim or appeal marked sent",
               "call": "Call or portal check logged", "posted": "Payment marked posted", "billed": "Patient or second payer billed",
               "fix": "Fix recorded (credentialing, authorization, coding)"}
+# 'asked': the route card's "I asked the payer" (api.EVENT_KINDS), a claim status call or portal check a person made and
+# logged in RemitWatch: the owner's decision 1 counts a logged call or portal check as work (review E-5, G-3)
 EVENT_WORK = {"sent": "sent", "resubmitted": "sent", "corrected": "sent", "appeal": "sent", "mark_sent": "sent",
-              "call": "call", "portal": "call", "outcome": "call", "log_outcome": "call",
+              "call": "call", "portal": "call", "outcome": "call", "log_outcome": "call", "asked": "call",
               "posted": "posted", "mark_posted": "posted", "billed": "billed", "mark_billed": "billed", "fix": "fix"}
 WORK_PHRASES = {"fax": "fax sent through RemitWatch", "sent": "claim or appeal marked Sent", "call": "call or portal check",
                 "posted": "payment marked posted", "billed": "billing of the patient or second payer", "fix": "fix recorded"}
