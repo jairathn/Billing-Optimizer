@@ -101,9 +101,11 @@ def test_a_group_the_remittances_name_keeps_its_own_label(tmp_path, kind):
 
 
 def test_a_group_holding_part_of_a_products_lines_is_a_schedule_of_its_own_beside_the_products_other_lines(tmp_path, kind):
-    """The 837s name the group on 44 of the plan's lines; 12 more of its lines carry no group. The group is read apart under
-    its own label, and the product's other lines under the product's: two schedules, never one label for both (their lines
-    would be read as one schedule)."""
+    """The 837s name the group on 44 of the plan's lines; 12 more of its lines carry no group. Two schedules, never one label
+    for both (their lines would be read as one schedule). The group holds most of the product's lines, so it is the schedule
+    the release before read as the product: it keeps the product's label, and the review the release before listed keeps
+    its id (check 3: under a new label the upgrade listed it again beside the old one). The product's other 12 lines, read
+    apart on their own, take a label of their own. Round 2 gave the group a new label here, and the review a new id."""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     claims = (_network(100) + _at_share(600, (4, 30, 4), 0.8, cls=PLAN) + many(660, 6, "99213", "156.66", "42.64", cls=PLAN)
@@ -111,8 +113,11 @@ def test_a_group_holding_part_of_a_products_lines_is_a_schedule_of_its_own_besid
     w.remit(claims, "20260601", payer="ANTHEM", payer_id="ANTTEST")
     _sbr03(w, list(range(600, 638)) + list(range(660, 666)))
     det = w.run(today="2026-06-15")
-    group, product = ik.rate_group("Anthem / BCBS", ik.split_label("g", GROUP)), ik.rate_group("Anthem / BCBS", ik.split_label("c", PLAN))
-    assert sorted((k[0], s.rate_group) for k, s in det.splits.items()) == [("c", product), ("g", group)], det.splits
+    product = ik.rate_group("Anthem / BCBS", ik.split_label("c", PLAN))
+    by_dim = {k[0]: s.rate_group for k, s in det.splits.items()}
+    assert sorted(by_dim) == ["c", "g"] and by_dim["g"] == product, det.splits
+    rest = by_dim["c"]
+    assert rest != product and ik.rate_group_parts(rest)[0] == "Anthem / BCBS", det.splits
     rgs = {pcn(i): det._rate_group(l) for l in det.lines for i in (600, 660, 700) if l.patient_control_number == pcn(i)}
-    assert rgs == {pcn(600): group, pcn(660): group, pcn(700): product}, rgs
+    assert rgs == {pcn(600): product, pcn(660): product, pcn(700): rest}, rgs
     w.store.close()

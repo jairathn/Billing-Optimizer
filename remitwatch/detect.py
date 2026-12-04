@@ -1733,7 +1733,7 @@ class Detector:
         self.products: list = []
         # what the last load's splits said is indexed by its products: read again from this load's (_plan_schedules)
         self.splits = {}
-        for k in ("_rg_by_prod", "_near_splits", "_base_type", "_type_n", "_plan_labels"):
+        for k in ("_rg_by_prod", "_split_of", "_near_splits", "_base_type", "_type_n", "_plan_labels"):
             self.__dict__.pop(k, None)
         for l in self.lines:
             g, s3 = l.group_number, None
@@ -2267,6 +2267,7 @@ class Detector:
         self._base_type = {b: top_of(cnt)[0] for b, cnt in by_base.items()}
         self._type_n = type_n
         held = bytearray(len(lines))
+        made: dict[tuple, dict] = {}                # split key -> what it holds (its label, below)
         for dim in ("g", "t", "c"):
             want = []
             for ks in keys_of:
@@ -2345,56 +2346,78 @@ class Detector:
                     for kk, cnt in codes.items():
                         removed[(b,) + kk].update(cnt)
             del total, part, own, removed
-            spelt: dict[tuple, Counter] = defaultdict(Counter)
-            if dim == "c":
-                # fix7c labelled a product by its contract class as the remittances spell it. The map reads a class in one
-                # form, so two spellings are one product; its label stays fix7c's, of the spelling most of the split's lines
-                # carry (ties: the one that sorts first). A plan fix7c read apart keeps its rate group and its review its id:
-                # under a new id, the upgrade listed the review again beside the old one, and Work now counted it twice
-                for i, l in enumerate(lines):
-                    if per_of[i] and not held[i] and want[l.iprod] in apart:
-                        spelt[want[l.iprod]][l.get("plan") or ""] += 1
-            elif apart:
-                # a schedule read apart by its type, or by a group number no remittance names (the 837's SBR03), whose clean
-                # lines are exactly one named product's clean lines in its base: fix7c read those same lines apart by their
-                # contract class. It keeps fix7c's label, spelt as above, so its review keeps its id (the same doubled
-                # review). A schedule holding other lines too, or a group a remittance names, keeps its own label
-                one: dict[tuple, Counter] = defaultdict(Counter)    # split -> (contract class label, spelling) of its lines
-                mixed: set[tuple] = set()
-                of_class: Counter = Counter()                        # (base, contract class label) -> its clean lines left
-                for i, l in enumerate(lines):
-                    if not per_of[i] or held[i]:
-                        continue
+            # what each schedule read apart holds in its home base, for its label (chosen once every dimension is read)
+            for i, l in enumerate(lines):
+                if not per_of[i] or held[i]:
+                    continue
+                u = want[l.iprod]
+                if u not in apart:
+                    continue
+                info = made.get(u)
+                if info is None:
+                    info = made[u] = {"dim": dim, "n": 0, "cc": Counter(), "spell": defaultdict(Counter), "named": False}
+                if l.rate_base == home[u]:
+                    info["n"] += 1
                     cc = prods[l.iprod].cc_label
                     if cc:
-                        of_class[(l.rate_base, cc)] += 1
-                    u = want[l.iprod]
-                    if u in apart:
-                        if cc and l.rate_base == home[u] and not (dim == "g" and l.group_number):
-                            one[u][(cc, l.get("plan") or "")] += 1
-                        else:
-                            mixed.add(u)
-                for u, cnt in one.items():
-                    ccs = {cc for cc, _s in cnt}
-                    if u not in mixed and len(ccs) == 1 and sum(cnt.values()) == of_class[(home[u], next(iter(ccs)))]:
-                        for (_cc, s), n in cnt.items():
-                            spelt[u][s] += n
-                del one, mixed, of_class
+                        info["cc"][cc] += 1
+                        info["spell"][cc][l.get("plan") or ""] += 1
+                if dim == "g" and l.group_number:
+                    info["named"] = True
             for u in sorted(apart):
-                # the label: the contract class's as spelt (above), else the type's digest or the group's own (fix7c's form)
-                if spelt.get(u):
-                    label = ik.split_label("c", min(spelt[u].items(), key=lambda kv: (-kv[1], kv[0]))[0])
-                elif dim == "t":
-                    label = ik.split_label("t", u[2])
-                else:
-                    label = u[-1]
-                p = next(prods[pi] for pi, ks in enumerate(keys_of) if u in ks)
-                self.splits[u] = ik.Split(ik.rate_group(home[u], label), dim, ik.split_display(home[u], dim, p))
+                made.setdefault(u, {"dim": dim, "n": 0, "cc": Counter(), "spell": defaultdict(Counter), "named": False})
+                made[u]["home"] = home[u]
             for i, l in enumerate(lines):
                 if not held[i] and want[l.iprod] in apart:
                     held[i] = 1
         del held
-        self._rg_by_prod = [ik.rate_group_of(p, self.splits) for p in prods]
+        # Each schedule's label. fix7c read a plan apart by its contract class (spelt as the remittances spell it), and a
+        # review's id carries that label: a schedule that came to hold the plan's lines under a new label listed the review
+        # again beside the old one on an upgrade, and Work now counted it twice (the map's check 2). So the class's label
+        # goes to the schedule that holds the most of the class's clean lines in its base: its own schedule, or a type, or a
+        # group number only an 837 names, where the class is more than half of that schedule's clean lines there. A group
+        # a remittance names keeps its own label (fix7c read it apart by the group first). A schedule of the class that
+        # does not take the label is read under one of its own, so two schedules never share a label. The class's lines no
+        # schedule holds (too few to be read apart alone: claims with no 837 on file) are read in the schedule that took its
+        # label, at the plan's own rate, as fix7c read them, never at the network's (_split_of).
+        owner: dict[tuple, tuple] = {}
+        for u, info in made.items():
+            if not info["cc"]:
+                continue
+            cc, n = min(info["cc"].items(), key=lambda kv: (-kv[1], kv[0]))
+            if info["dim"] != "c" and (info["named"] or n * 2 <= info["n"]):
+                continue
+            ck = (info["home"], cc)
+            rank = (-n, info["dim"] != "c", repr(u))
+            if ck not in owner or rank < owner[ck][0]:
+                owner[ck] = (rank, u, cc)
+        label_of: dict[tuple, str] = {}
+        for _ck, (_rank, u, cc) in owner.items():
+            spell = made[u]["spell"][cc]
+            label_of[u] = ik.split_label("c", min(spell.items(), key=lambda kv: (-kv[1], kv[0]))[0])
+        for u in sorted(made, key=lambda k: ("gtc".index(made[k]["dim"]), k)):     # by dimension, then key, as read
+            info = made[u]
+            dim = info["dim"]
+            label = label_of.get(u)
+            if label is None:
+                if dim == "c":
+                    # the class's label is another schedule's: this one, the rest of the class, is read under its own, made
+                    # from the class's digest (u[2]), not a spelling, so a new spelling never gives its review a new id
+                    label = ik.split_label("c", "\x1frest\x1f" + u[2])
+                elif dim == "t":
+                    label = ik.split_label("t", u[2])
+                else:
+                    label = u[-1]
+            p = next(prods[pi] for pi, ks in enumerate(keys_of) if u in ks)
+            self.splits[u] = ik.Split(ik.rate_group(info["home"], label), dim, ik.split_display(info["home"], dim, p))
+        self._split_of = dict(self.splits)
+        for (base, cc), (_rank, u, _cc) in owner.items():
+            ck = ("c", base, cc)
+            p = next((prods[pi] for pi, ks in enumerate(keys_of) if ck in ks), None)
+            if p is not None and self.splits[u].dim != "c" and ck not in self.splits:
+                self._split_of[ck] = ik.Split(self.splits[u].rate_group, "c", ik.split_display(base, "c", p))
+        del made, owner, label_of
+        self._rg_by_prod = [ik.rate_group_of(p, self._split_of) for p in prods]
         self._near_splits: dict[tuple, list] = {}
         self.__dict__.pop("_plan_labels", None)         # what titles and pages call the plans: read from these splits
         self.ema_counts["plans_with_own_schedule"] = len(self.splits)
@@ -2409,7 +2432,7 @@ class Detector:
         if i >= len(rgs):
             # a product the run added after the splits were read (_plan_of_837: the plan a never-answered claim's 837 bills)
             from . import insurer_key as ik
-            rgs.extend(ik.rate_group_of(p, self.splits) for p in self.products[len(rgs):])
+            rgs.extend(ik.rate_group_of(p, self.__dict__.get("_split_of") or self.splits) for p in self.products[len(rgs):])
         return rgs[i]
 
     def _too_new(self, l) -> bool:
@@ -2457,7 +2480,8 @@ class Detector:
                 out = ik.display_label(p, self._key_salt())
             else:
                 # the split that holds the product, in the order rate_group_of reads them (its rate group is the line's)
-                s = next((self.splits[k] for k in ik.split_keys(p) if k in self.splits), None)
+                of = self.__dict__.get("_split_of") or self.splits
+                s = next((of[k] for k in ik.split_keys(p) if k in of), None)
                 out = ik.split_display(ik.rate_group_parts(s.rate_group)[0], s.dim, p, self._key_salt()) if s else None
         memo[(kind, i)] = out
         return out

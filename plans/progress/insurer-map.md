@@ -234,3 +234,47 @@ checks do not apply.
 - Unit 5: titles with `display_label(p, short=True)`; the "#" labels need the store's salt
   (`ema_reports.stored_salt`, or `key_salt` where a run may make it).
 - CLAUDE.md's map of the code does not name `insurer_key.py` yet (CLAUDE.md is not edited by a unit).
+
+## Fix round 3: check 2's three defects (on 7f80409, branch `wip/imap-integ`)
+
+Check 2 found three highs on 7f80409. None is live: the map is not released.
+1. An HMO type schedule holding a named product's lines and any other HMO line kept the type's label, so the routine-rate
+   review the release before keyed by the product's contract class got a new id on upgrade and was listed twice ($219.36
+   listed for one $109.68 question in the check's case).
+2. A group only the 837s name (SBR03), holding most but not all of a product's lines (3 of 44 claims with no 837), kept
+   the group's label: the same doubled review.
+3. The product's lines the group did not take (claims with no 837 on file) fell back to the payer group's base and were
+   measured at the network's rate: a denied 99213 sized $76.15 instead of the plan's $60.92, a 99213 paid $50.00 listed
+   $26.15 short instead of $10.92.
+
+The rule now (`Detector._plan_schedules`): the labels are chosen once every dimension is read. A contract class's label
+(the release before's: the class as most of its lines spell it) goes to the schedule holding the most of the class's
+clean lines in its base: the class's own schedule, a type, or a group number no remittance names, where the class is
+more than half of that schedule's clean lines there. A tie goes to the class's own schedule. A group a remittance names
+keeps its own label, as the release before read it apart by that number first. A class schedule that does not take the
+label is read under a label of its own (made from the class's digest, so a new spelling never moves it): two schedules
+never share a label. A class with no schedule of its own (its other lines too few to read apart) is read in the
+schedule that took its label, at the plan's rate (`Detector._split_of`, used for every product's rate group and for the
+schedule's name).
+
+Round 2's guard test changed (tests/test_imap_r2_group_label.py): the group holding 44 of the plan's 56 lines now takes
+the plan's label, so the review keeps the id the release before gave it (round 2 gave the group its own label, and the
+review a new id); the plan's other 12 lines are read apart under a label of their own.
+
+Known edges, not measured yet: two large named products in one type schedule (only the larger keeps its label; the
+other's review takes a new id once); and ownership moving between runs when lines move (a group that comes to hold more
+of a class than the class's own schedule): both reviews then take new ids once.
+
+Tests (the checker's, invented data, both store kinds): tests/test_imap_r3_type_with_other_lines.py,
+test_imap_r3_sbr03_on_most_claims.py, test_imap_r3_no_837_plan_rate.py. 8 failed on 7f80409; all pass now.
+
+Break checks, each restored by copying the saved file back (`cmp` equal after each): no alias for a class with no
+schedule of its own (test_imap_r3_no_837_plan_rate fails, 2); owners keep their own dimension's label (the type and SBR03
+tests fail, 4 and 2); the class's other schedule shares the owner's label (test_imap_r2_group_label fails, 2); no
+majority test for a type (test_imap_r2_type_label fails, 2); a group a remittance names takes the class's label
+(test_imap_r2_group_label fails, 2).
+
+Suites: every insurer map, plan rate and product test (tests/test_imap_*.py, test_insurer_key.py, test_product_rates.py,
+test_plan_rates.py, test_office_state_837.py, test_sizes_and_rates.py, test_rvC_*.py, test_rv_check_*.py, and the
+checker's round 1 and 2 tests): 574 passed, 1 skipped, on python3. The four environments, the node checks and a private
+measurement come with the round's other items (#694, and wip/rv-fix's two commits), before check 3.
