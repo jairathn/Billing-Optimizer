@@ -225,14 +225,15 @@ def test_the_rate_base_for_every_corrected_kind(name, cfi, cc, base, kind):
 
 
 def test_one_plan_reaches_one_rate_base_under_each_of_its_payers_names():
-    """Where the contract class confirms the kind CLP06 gives, but today's group would name a group for two kinds ('Humana
-    Medicare Advantage Medicaid': the Medicare Advantage payer name filed MC), the plan joins its family's base for that
-    kind, where its lines under the payer's other name are. With no contract class, today's group."""
+    """Where the contract class confirms the kind CLP06 gives, the plan joins its family's base for that kind, where its
+    lines under the payer's other name are. Today's group names the Medicare Advantage payer name filed MC by its family's
+    Medicaid base as well (the people review's F8: 'Humana Medicaid', no longer a group for two kinds); with no contract
+    class, today's group."""
     a = p("HUMANA CARE PLAN", "MC", "TEST CAPITATED MEDICAID")
     b = p("HUMANA", "MC", "TEST CAPITATED MEDICAID")
     assert (a.rate_base, a.rate_kind) == (b.rate_base, b.rate_kind) == ("Humana Medicaid", "medicaid")
-    assert codes.payer_group_kind("HUMANA CARE PLAN", "MC")[0] == "Humana Medicare Advantage Medicaid"     # today's name
-    assert p("HUMANA CARE PLAN", "MC").rate_base == "Humana Medicare Advantage Medicaid"                  # no plan named
+    assert codes.payer_group_kind("HUMANA CARE PLAN", "MC")[0] == "Humana Medicaid"     # today's name (F8)
+    assert p("HUMANA CARE PLAN", "MC").rate_base == "Humana Medicaid"                  # no plan named
     assert a.filed_as is None and ik.product_key(a) == ik.product_key(b)
     c = p("ANTHEM MEDICAID", "16", "TESTSTATE MEDICARE PLAN")
     assert (c.rate_base, c.rate_kind, c.filed_as) == ("Anthem / BCBS Medicare Advantage", "medicare_advantage", None)

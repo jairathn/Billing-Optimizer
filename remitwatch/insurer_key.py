@@ -322,8 +322,8 @@ def product_of(payer_name: str | None, cfi: str | None, contract_class: str | No
     new_kind = KIND_OF_LOB[lob]
     if by_cc:
         # the contract class says which plan this is: its kind's base, named from the group's stem. That is today's group
-        # wherever the contract class only confirms CLP06, except a group today's rule names for two kinds ('Humana
-        # Medicare Advantage Medicaid'), whose plan joins its lines under the payer's other name. Only the rates move:
+        # wherever the contract class only confirms CLP06 (a Medicare Advantage payer name filed MC included: today's rule
+        # names it by its family's Medicaid base since the people review's F8, 'Humana Medicaid'). Only the rates move:
         # windows and routes keep codes.payer_group_kind's group and kind until the owner says whether they follow the
         # plan the contract class names too (the insurer map's open question 5; some windows would shorten)
         rate_base, rate_kind = _corrected_base(group, kind, new_kind), new_kind
