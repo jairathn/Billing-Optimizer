@@ -1476,9 +1476,7 @@ def _resends_837(fx: dict) -> list[dict]:
     # the service under a newer claim id (a claim of the same id sent as an original may be the one the payer answered)
     from .settled import SEND_LEAD_DAYS
     ans = str(after)[:10]
-    recv = min((str(x["received"])[:10] for x in own_rows(fx) if str(x.get("date") or "")[:10] == ans and x["status"] != "22"
-                and x.get("received")), default=None)
-    recv = min(recv, ans) if recv else None
+    recv = answered_received(fx, ans)
     lead = _add(ans, -SEND_LEAD_DAYS) or ans
     pcn = f.get("patient_control_number")
     # the independent check of 4 Dec 2026: in those days a send is the denial's work only when it went to the payer that
@@ -1489,6 +1487,7 @@ def _resends_837(fx: dict) -> list[dict]:
     # replacement may be the very claim this answer answers
     before = {x.get("payer_id") for x in sends if x["claim_id"] == pcn and x["freq"] != "8" and x.get("payer_id")
               and (x["date"] <= recv if recv else x["date"] < lead)}
+    answered |= before          # the claim the payer received, though its 837 is dated the day after an answer that day
     last = max((str(x.get("date") or "")[:10] for x in fx["r835"]["rows"] if x.get("pcn") == pcn and x.get("status") != "22"
                 and str(x.get("date") or "")[:10] < ans), default="")
     out = []
@@ -1501,6 +1500,8 @@ def _resends_837(fx: dict) -> list[dict]:
         same = (s.get("payer_id") in answered) or (bool(company) and company == mine)
         if not same and not elsewhere:
             continue
+        if same and recv and s["claim_id"] == pcn and s["date"] <= recv:
+            continue        # the claim the payer received (dated the day after, answered that day: answered_received)
         if same and lead <= s["date"] <= ans and not ((bool(company) and company == mine) or s.get("payer_id") in before):
             # the claim billed to another payer in those days: a bill elsewhere (work only where the reason asks for one,
             # by the rule below), never a send to the payer that answered
@@ -1899,6 +1900,23 @@ def own_rows(fx: dict) -> list[dict]:
     if f.get("claim_key"):
         return [x for x in rows if x["claim_key"] == f["claim_key"]]
     return []
+
+
+def answered_received(fx: dict, answer: str) -> str | None:
+    """The day the payer received the claim the item's answer of `answer` answered: its 835 lines' received date (the
+    earliest of that day's answer, never after it), or None when the 835 carries none. An 837 is dated by the day its file
+    was made (BHT04), and in about one claim in forty on file (measured 4 Dec 2026) that day is the day after the payer's
+    received date, with no earlier send of the claim: that send is the claim the payer received, not one sent after it,
+    so the day after stands for the received date (dates two or more days apart are not read this way)."""
+    recv = min((str(x["received"])[:10] for x in own_rows(fx) if str(x.get("date") or "")[:10] == answer and x["status"] != "22"
+                and x.get("received")), default=None)
+    if not recv:
+        return None
+    recv = min(recv, answer)
+    pcn = fx["item"].get("patient_control_number")
+    sent = {str(s.get("date") or "")[:10] for s in fx.get("s837") or [] if s.get("claim_id") == pcn and s.get("freq") != "8"}
+    nxt = _add(recv, 1)
+    return nxt if nxt in sent and not any(d <= recv for d in sent) else recv
 
 
 def saved_last_day(st: dict) -> str | None:
@@ -4559,9 +4577,7 @@ def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis: 
     grp = f.get("payer_group") or "the payer"
     from .settled import SEND_LEAD_DAYS, same_company
     # the claim the item's answer answered: the one the payer had received by the answer's received date
-    recv = min((str(x["received"])[:10] for x in own_rows(fx) if str(x.get("date") or "")[:10] == answer and x["status"] != "22"
-                and x.get("received")), default=None)
-    recv = min(recv, answer) if recv else None
+    recv = answered_received(fx, answer)
     floor = _add(answer, -SEND_LEAD_DAYS) or answer
     later = [s for s in ours if (s["date"] > recv if recv else s["date"] >= floor)]
     if not later and not ours:

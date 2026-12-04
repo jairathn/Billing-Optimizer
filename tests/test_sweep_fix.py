@@ -80,11 +80,11 @@ def b(n: int) -> str:
     return d(n, B1)
 
 
-def p1_world(s, ledger, tmp_path, *, action: str = CORRECTED, report: int = 415, feed: int | None = 430) -> str:
-    """Medicare KY answered 88331-59 ($90.44) CO-16 MA130 on day 29, to the claim sent on day 22. EMA's claim action on
-    the line is already on the first Production report (day `report`): its own date is unknown. Another bill's claim
-    carries the 837 feed to day `feed` (None: the feed ends with this bill's own send)."""
-    send(s, day=b(22), payer=MEDICARE, payer_id="MCR15", code="88331", svc=S1)
+def p1_world(s, ledger, tmp_path, *, action: str = CORRECTED, report: int = 415, feed: int | None = 430, sent: int = 22) -> str:
+    """Medicare KY answered 88331-59 ($90.44) CO-16 MA130 on day 29, to the claim sent on day `sent` (22) that it received
+    on day 24. EMA's claim action on the line is already on the first Production report (day `report`): its own date is
+    unknown. Another bill's claim carries the 837 feed to day `feed` (None: the feed ends with this bill's own send)."""
+    send(s, day=b(sent), payer=MEDICARE, payer_id="MCR15", code="88331", svc=S1)
     tk = remit(s, trace=F.check_no(1), paid_on=b(29), payer=MEDICARE, claims=[
         {"pcn": F.claim_id(1), "cfi": "MB", "received": b(24),
          "lines": [ln("88331", 90.44, 0, [("CO", "16", 90.44)], rmk=("MA130",), lcn="1", mods="59", svc=S1)]}])
@@ -125,6 +125,17 @@ def test_p1_a_corrected_claim_action_with_no_corrected_claim_sent_is_lost_once_e
     out = story.explain(store.conn, "F1", ledger=None, today=b(420))
     plain(out)
     assert out["next_step"]["route"] == "nothing" and "lost to the deadline" in out["next_step"]["action"], out["next_step"]
+
+
+def test_p1_a_the_claims_only_837_dated_the_day_after_the_payer_received_it_is_no_corrected_claim(store, ledger, tmp_path):
+    """The claim's only 837 is dated day 25, the day after Medicare says it received the claim (day 24): an 837 is dated by
+    the day its file was made, and in about one claim in forty on file that is the day after the received date. That send
+    is the claim Medicare answered on day 29, not a corrected claim after it: no corrected claim reached the payer, and
+    every window has closed. Lost to the deadline, as when the 837 is dated before the receipt."""
+    p1_world(store, ledger, tmp_path, sent=25)
+    x = st(store, b(420))
+    assert (x["work_state"], x["rule"]) == ("expired", "work_unanswered_expired"), (x["rule"], x["state_basis"])
+    assert x["state_basis"].startswith("No corrected claim reached the payer"), x["state_basis"]
 
 
 def test_p1_b_a_corrected_claim_under_another_code_that_the_payer_answered_is_lost_too(store, ledger, tmp_path):

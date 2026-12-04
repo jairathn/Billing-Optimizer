@@ -51,3 +51,28 @@ def test_the_replacement_claim_a_denial_answers_is_not_that_denials_work(tmp_pat
     rows = _denials(s)
     assert rows and all(r["work_state"] == "work_now" for r in rows), rows
     s.close()
+
+
+@pytest.mark.parametrize("received, sent_on, state", [("20260913", "20260914", "work_now"), ("20260915", "20260916", "work_now"),
+                                                      ("20260912", "20260914", "waiting")],
+                         ids=["day_after_receipt", "day_after_an_answer_that_day", "two_days_after_receipt"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_only_send_dated_the_day_after_the_payer_received_the_claim_is_that_claim_not_a_resend(tmp_path, kind, received,
+                                                                                                  sent_on, state):
+    """An 837 is dated by the day its file was made, and in about one claim in forty on file that day is the day after the
+    date the payer says it received the claim, with no earlier send. Anthem denied D01's visit CO-16 (payment date Sep 15)
+    on the claim it received on `received`; the claim's only 837 is dated `sent_on`. Dated the day after the receipt, it is
+    the claim Anthem answered, even when Anthem answered it that same day: nobody has worked the denial, so it is in Work
+    now and its reason never says the bill was sent again. Control: two days after the receipt (a lag the 837s on file never
+    show) the send is not that claim, and the denial waits for its answer as before."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000D01C017", V814)], sent_on)
+    _remits(s, tmp_path, [_denied("CB0000D01C017", received=received)], "20260915")
+    _remits(s, tmp_path, _visits(), "20260918")
+    Detector(s, run_id="t1", today="2026-09-20").run()
+    rows = [dict(r) for r in s.query("""SELECT work_state, state_rule, state_basis FROM findings
+                                        WHERE patient_control_number='CB0000D01C017' AND COALESCE(stale,0)=0""")]
+    assert rows and all(r["work_state"] == state for r in rows), rows
+    if state == "work_now":
+        assert all(r["state_rule"] != "work_answered" and "Sent again" not in (r["state_basis"] or "") for r in rows), rows
+    s.close()
