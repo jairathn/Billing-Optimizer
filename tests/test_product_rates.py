@@ -8,8 +8,9 @@ indicator give (the owner has not said whether windows follow the contract class
 Clinician type: Medicare's payments decide; a clinician they do not type is typed by the same vote on Medicare Advantage
 lines, then by the 837's rendering taxonomy; a group's NPI is never typed.
 Splits: an employer group (one plan across the payers of its family when its number is long enough), a product type and
-a named product are read apart where their own fees differ; an HMO or EPO product too new to judge is sized by its base's
-fee and never called short.
+a named product are read apart where their own fees differ. An HMO or EPO product too new to judge is sized by its base's
+fee; it is never called short only where detect.TOO_NEW_HELD is on, which is off until the owner answers (held, its short
+lines would leave Work now where its rate base is its payer group).
 
 Everything here is invented: payer and plan names, group numbers, member numbers, NPIs, claim ids, traces and amounts.
 Each test runs on both kinds of store: the server's file and the serverless image held in memory."""
@@ -420,11 +421,18 @@ def test_a_type_that_pays_alike_is_not_read_apart(tmp_path, kind):
     w.store.close()
 
 
+@pytest.mark.parametrize("held", [False, True])
 @pytest.mark.parametrize("alike, listed", [(3, False), (9, True)])
-def test_an_hmo_product_too_new_to_judge_is_sized_by_its_base_and_never_called_short(tmp_path, kind, alike, listed):
+def test_an_hmo_product_too_new_to_judge_is_sized_by_its_base_and_never_called_short(tmp_path, kind, alike, listed, held,
+                                                                                     monkeypatch):
     """An HMO product with 4 clean lines in a PPO base (3 at the network fee and one at 70 percent): too few to tell whether
-    it pays fees of its own. The short line is not listed; it is sized at the base's fee. With 10 (9 at the fee), the
-    product shows it pays the base's fees: the short line is listed. A short POS line is listed either way."""
+    it pays fees of its own. Held (detect.TOO_NEW_HELD, the owner's question), the short line is not listed; it is sized at
+    the base's fee. With 10 (9 at the fee), the product shows it pays the base's fees: the short line is listed. A short
+    POS line is listed either way. Not held (the default until the owner answers), the short HMO line is listed as before,
+    sized at the base's fee: no item changes where the rate base is the payer group."""
+    if held:
+        monkeypatch.setattr(detect, "TOO_NEW_HELD", True)
+    listed = listed or not held
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     claims = network(100) + many(500, alike, "11102", "150.00", "112.74", cls="TEST HMO ONE")
@@ -438,6 +446,7 @@ def test_an_hmo_product_too_new_to_judge_is_sized_by_its_base_and_never_called_s
     l = next(x for x in det.lines if x.patient_control_number == pcn(900))
     rate, basis, r = det.usual_rate(l, "11102")
     assert rate == 11274 and bool(r.get("plan_unknown")) is not listed, (rate, basis, r)
+    assert ("HMO product has too few lines" in basis) is not listed, basis
     w.store.close()
 
 

@@ -839,6 +839,14 @@ MAX_UNITS = 20                  # a count past this is a misread quantity: count
 # few percent off its payer's rate is never called short by it). PLAN_SEP joins the payer group and the plan's label.
 PLAN_UNIT_MIN, PLAN_MIN, PLAN_DIFFER_MIN, PLAN_GAP = 10, 3, 2, 0.05
 PLAN_SEP = "#plan:"
+# An HMO or EPO product too new to judge (Detector._too_new: fewer than PLAN_UNIT_MIN clean lines of its type in a rate
+# base whose commonest type is another) is sized by its base's rate either way. Held (the insurer map, 4.3), none of its
+# lines is called short until enough lines show whether it pays fees of its own. Off until the owner answers: held, such
+# a product's short lines leave Work now with no evidence of a fee of its own, where the release lists them (coding K12:
+# two HMO lines at one amount are short) and the owner's rule is that no item changes where the rate base is the payer
+# group. Turning it on also needs a route for the items an earlier release listed for those lines (as
+# paid_product_own_amount has), or the self-check keeps them as items that vanished for no reason
+TOO_NEW_HELD = False
 # A code raised later in the year than the payer's new schedule shows it by this many old-amount visits after the payer's
 # new rates took effect and this many paid at its own raised rate (emit_old_schedules)
 OLD_RUN_LINES = 5
@@ -2355,7 +2363,8 @@ class Detector:
     def _too_new(self, l) -> bool:
         """An HMO or EPO product in a rate base whose commonest type is another, with fewer than PLAN_UNIT_MIN clean lines of
         its type there (not known to be a PA's or NP's): narrow-network products often pay fees of their own, and until
-        enough lines show whether this one does, calling it short would be a guess (the insurer map, 4.3)."""
+        enough lines show whether this one does, calling it short would be a guess (the insurer map, 4.3). usual_rate
+        holds such a line only where TOO_NEW_HELD, which waits for the owner."""
         i = l.get("iprod")
         if i is None:
             return False
@@ -2962,9 +2971,9 @@ class Detector:
         A line of an employer plan or product that pays a schedule of its own (_plan_schedules) is held to that plan's rate;
         where the plan shows none for the code, the payer's other plans' rate sizes the line, and the record says so
         ('plan_unknown': no line is called short against another plan's rate). An HMO or EPO product too new to judge
-        (_too_new) is sized by its base's rate and marked the same way. Where the payer pays PAs and NPs by the
-        office's state (np_state), a PA's or NP's line is held to the rate of the state of the visit (_office_state), the
-        lower of the states' where that is not known."""
+        (_too_new) is sized by its base's rate, and marked the same way where TOO_NEW_HELD (off until the owner answers).
+        Where the payer pays PAs and NPs by the office's state (np_state), a PA's or NP's line is held to the rate of the
+        state of the visit (_office_state), the lower of the states' where that is not known."""
         grp, year = self._base(l), str(l.get("year") or "")
         rg = self._rate_group(l)
         kind = self._rate_kind(l) or self.kinds.get(grp) or self.kind_of_group.get(grp)
@@ -2978,7 +2987,7 @@ class Detector:
             # sizes the line, and no line is called short against it
             r, y, split = self._own_rate(grp, year, code, pos, comp)
             plan_unknown = r is not None
-        elif r is not None and not plan and self._too_new(l):
+        elif r is not None and not plan and TOO_NEW_HELD and self._too_new(l):
             plan_unknown = too_new = True       # an HMO or EPO product too new to judge: sized by its base, never called short
         if r is None:
             np_q = self._np_ratio_of(rg, grp, year)
