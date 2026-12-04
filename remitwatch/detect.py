@@ -731,6 +731,12 @@ LINE_COLUMNS = ("line_key", "claim_key", "transaction_key", "procedure_code", "m
 # DTM*232/233) in load(); one that covers several days stays undated, and an undated line is never matched to a payment.
 # l.get("statement_from") is not a column here and always comes back empty. group_number is the claim's REF*1L, the
 # employer plan (_plan_schedules): it is read only to tell one plan's rates from another's and is never shown or logged.
+# A drug line the payer answers under its NDC (SVC01 qualifier N4, the 11-digit drug code) with the billed code beside it
+# (SVC06, a HCPCS code) answers the billed code: the NDC names the drug, it is no change of code. load() reads such a line as
+# the billed code with its modifiers, as the same answer under the J-code, so the denial and payment rules run on it (#692:
+# read as a change of code, a drug denied for missing information or as not covered was on no list).
+NDC_ANSWER = ("(l.procedure_qualifier = 'N4' AND COALESCE(l.original_procedure_qualifier, 'HC') = 'HC' "
+              "AND COALESCE(l.original_procedure_code, '') <> '')")
 LINE_DERIVED = ("modifiers_list", "year", "payer_group", "payer_kind", "pricing_mod", "pos", "pos_class", "plan", "month",
                 "provider_tier", "surg_rank", "surg_count", "clean")
 
@@ -1468,9 +1474,14 @@ class Detector:
         # the member ids on file and their cores (_member_forms) are read again for the data this load reads
         self._mforms_built = False
         # only the columns the rules read, and repeated strings shared: this list is the bulk of the memory a run needs
-        cur = c.execute("""
-            SELECT l.line_key, l.claim_key, l.transaction_key, l.procedure_code, l.modifiers, l.charge_cents, l.paid_cents, l.paid_units,
-                   l.original_procedure_code, l.original_modifiers, l.original_units,
+        cur = c.execute(f"""
+            SELECT l.line_key, l.claim_key, l.transaction_key,
+                   CASE WHEN {NDC_ANSWER} THEN l.original_procedure_code ELSE l.procedure_code END AS procedure_code,
+                   CASE WHEN {NDC_ANSWER} THEN l.original_modifiers ELSE l.modifiers END AS modifiers,
+                   l.charge_cents, l.paid_cents, l.paid_units,
+                   CASE WHEN {NDC_ANSWER} THEN NULL ELSE l.original_procedure_code END AS original_procedure_code,
+                   CASE WHEN {NDC_ANSWER} THEN NULL ELSE l.original_modifiers END AS original_modifiers,
+                   l.original_units,
                    COALESCE(l.service_date,
                             CASE WHEN l.service_period_start = COALESCE(l.service_period_end, l.service_period_start) THEN l.service_period_start END,
                             CASE WHEN cl.statement_from = COALESCE(cl.statement_to, cl.statement_from) THEN cl.statement_from END) AS service_date,
