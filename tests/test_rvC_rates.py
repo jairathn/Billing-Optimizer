@@ -159,3 +159,49 @@ def test_a_visit_is_still_called_short_against_its_own_years_rate(tmp_path, kind
            for r in w.rows("category='underpayment'")]
     assert got == [("CB0000300C017", "UNDERPAID_VS_OWN_RATE", 8330, 1330)], got
     w.store.close()
+
+
+def _setting_world(tmp_path, kind):
+    """Anthem pays 17311 at $600.00 in the office (25 claims, CLP08 11) and $280.00 at the surgery center (25 claims, CLP08
+    24), as in the surgery center test above."""
+    from remitwatch.store import Store
+    from tests.test_837_sends import _remits
+    from tests.test_features import claim, svc
+    s = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
+    office = [claim(500 + i, svc("17311", "900.00", "600.00", "600.00", "CAS*CO*45*300.00~")) for i in range(25)]
+    asc = [claim(600 + i, svc("17311", "900.00", "280.00", "280.00", "CAS*CO*45*620.00~"), pos="24") for i in range(25)]
+    _remits(s, tmp_path, office + asc, "20261110")
+    return s
+
+
+def test_a_never_answered_office_claim_keeps_the_office_rate(tmp_path, kind):
+    """Control for the surgery center test: the same claim sent from the office (CLM05 11) is worth the office rate, $600.00."""
+    from tests.test_837_sends import _chased, send
+    from tests.test_fx_837 import clm837
+    s = _setting_world(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000S01C017", [("17311", "900.00", "20260914")])], "20260915")
+    got = _chased(s, "t1").get("CB0000S01C017")
+    assert got is not None and got["shortfall_cents"] == 60000, got and (got["shortfall_cents"], got["title"])
+    s.close()
+
+
+def test_a_never_answered_claims_setting_comes_from_its_ema_location_where_no_837_names_it(tmp_path, kind):
+    """No 837 on file names where a claim was billed from; EMA puts it at a location whose answered claims all came from the
+    surgery center (25 of 25 at place of service 24): it is priced at the payer's facility rate, $280.00, as an answered
+    line of that location whose remittance names no place of service is held to it (_fill_setting). A claim at the office's
+    location, one at no location, and one with no claim id keep the office rate, $600.00."""
+    from remitwatch.detect import Detector
+    s = _setting_world(tmp_path, kind)
+    rows = ([(f"o{i}", f"CB{500 + i:07d}C017", "TEST OFFICE") for i in range(25)]
+            + [(f"a{i}", f"CB{600 + i:07d}C017", "TEST SURGERY CENTER") for i in range(25)]
+            + [("q1", "CB0000901C017", "TEST SURGERY CENTER"), ("q2", "CB0000902C017", "TEST OFFICE")])
+    s.conn.executemany("INSERT INTO ema_rows (row_fingerprint, claim_id, location) VALUES (?, ?, ?)", rows)
+    s.conn.commit()
+    det = Detector(s, run_id="t1", today="2026-11-20")
+    det.run()
+
+    def worth(pcn):
+        return det.price_unanswered_lines("Anthem / BCBS", "commercial", "2026", [("17311", "2026-09-14", 90000, 1, None)],
+                                          where={"patient_control_number": pcn})[0][3]
+    assert [worth(p) for p in ("CB0000901C017", "CB0000902C017", "CB0000903C017", None)] == [28000, 60000, 60000, 60000]
+    s.close()

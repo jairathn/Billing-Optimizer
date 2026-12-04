@@ -1642,19 +1642,7 @@ class Detector:
                         latest[pcn] = (rank, pos)
             fac837 = {pcn: v[1] for pcn, v in latest.items()}
             del latest, want
-        loc_pos: dict[str, str] = {}
-        if self.claim_location:
-            per_loc: dict[str, Counter] = defaultdict(Counter)
-            seen: set[str] = set()
-            for l in self.lines:
-                loc = self.claim_location.get(l.get("patient_control_number") or "")
-                if loc and l.get("pos") and l["claim_key"] not in seen:
-                    seen.add(l["claim_key"])
-                    per_loc[loc][l["pos"]] += 1
-            for loc, v in per_loc.items():
-                top, n = top_of(v)
-                if sum(v.values()) >= 20 and n >= 0.9 * sum(v.values()):
-                    loc_pos[loc] = top
+        loc_pos = self._location_settings()
         if not fac837 and not loc_pos:
             return
         filled = Counter()
@@ -1666,6 +1654,49 @@ class Detector:
                 l["pos_class"] = pos_class(pos)
                 filled[l["pos_class"]] += 1
         self.ema_counts["setting_from_837_or_location"] = sum(filled.values())
+
+    def _location_settings(self) -> dict[str, str]:
+        """Each EMA location's place of service where the remittances that name one show the location is one setting (90
+        percent of at least 20 claims: a surgery center), read once a run from the lines' own places of service (those the
+        remittance gives; _fill_setting runs it before it fills the others)."""
+        got = self.__dict__.get("_loc_settings")
+        if got is None:
+            got = self._loc_settings = {}
+            if self.claim_location:
+                per_loc: dict[str, Counter] = defaultdict(Counter)
+                seen: set[str] = set()
+                for l in self.lines:
+                    loc = self.claim_location.get(l.get("patient_control_number") or "")
+                    if loc and l.get("pos") and l["claim_key"] not in seen:
+                        seen.add(l["claim_key"])
+                        per_loc[loc][l["pos"]] += 1
+                for loc, v in per_loc.items():
+                    top, n = top_of(v)
+                    if sum(v.values()) >= 20 and n >= 0.9 * sum(v.values()):
+                        got[loc] = top
+        return got
+
+    def _setting_of_claim(self, pcn: str | None) -> str | None:
+        """The place of service a claim no payer answered was billed from, read as _fill_setting reads it for a line whose
+        remittance names none: the claim's latest 837 (a correction, frequency 7, over the claim first sent, then the newest
+        file), else that of its EMA location where the remittances show the location is one setting. None when neither
+        tells: the claim is priced as an office claim, as before (review C: a surgery center's claim no payer answered was
+        priced at the payer's office rate, more than twice its facility rate)."""
+        if not pcn:
+            return None
+        if self.__dict__.get("_has_837") is None:
+            self._has_837 = bool(self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claims_837'").fetchone())
+        best = None
+        if self._has_837:
+            for pos, freq, made, key in self.conn.execute(
+                    """SELECT TRIM(place_of_service), TRIM(frequency_code), bht_created, claim_837_key FROM claims_837
+                       WHERE patient_control_number=? AND COALESCE(TRIM(place_of_service), '') <> ''""", (pcn,)):
+                rank = (freq == "7", made or "", key or "")
+                if best is None or rank > best[0]:
+                    best = (rank, pos)
+        if best:
+            return best[1]
+        return self._location_settings().get(self.claim_location.get(pcn) or "") or None
 
     def _office_state(self, l) -> str | None:
         """The state of the office a visit was in ('KY', 'IN'): the state of the Medicare carrier the same clinician's claims
@@ -8705,13 +8736,16 @@ class Detector:
         (_unanswered_rate). `bases`: filled with each line's yardstick and why, in the order returned (the item's proof).
         `where`: the claim's clinician (rendering_provider_npi) and claim id (patient_control_number), with each line's date
         the office's state of the visit (_office_state), for a payer that pays PAs and NPs by it (b23ad740: an NP's Kentucky
-        visit was priced at the lower, Indiana, rate)."""
+        visit was priced at the lower, Indiana, rate). The claim id also gives the setting the claim was billed from
+        (_setting_of_claim: its latest 837, else its EMA location), so a surgery center's claim is priced at the payer's
+        facility rate, as an answered line of that setting is held to it."""
         priced = []
+        pos = self._setting_of_claim((where or {}).get("patient_control_number"))
         for cpt, dos, charge, units, mods in sorted(lines, key=lambda x: (x[1] or "", x[0] or "")):
             if isinstance(mods, str):
                 mods = re.findall(r"[A-Za-z0-9]{2}", mods)      # EMA's JSON list or a comma list: modifiers are two characters
-            line = {"payer_group": grp, "payer_kind": kind, "year": year, "provider_tier": tier or "unknown", "pos_class": "office",
-                    "modifiers_list": list(mods or []), "service_date": dos,
+            line = {"payer_group": grp, "payer_kind": kind, "year": year, "provider_tier": tier or "unknown", "pos_class": pos_class(pos),
+                    **({"pos": pos} if pos else {}), "modifiers_list": list(mods or []), "service_date": dos,
                     **{k: v for k, v in (where or {}).items() if k in ("rendering_provider_npi", "patient_control_number") and v}}
             rate, basis = self._unanswered_rate(line, cpt, ema)
             u = max(1, int(abs(units))) if units else 1
