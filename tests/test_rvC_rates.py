@@ -117,3 +117,45 @@ def test_a_routine_rate_reviews_claims_keep_their_payers_own_windows(tmp_path, k
     shown = sorted({c[3] for c in sr["ev"]["claims"]})
     assert shown == [last], (shown, last, rule.get("label"))
     w.store.close()
+
+
+# ---------------------------------------------------------------- added with the fixes: what an earlier release listed, and edges
+
+
+def test_an_item_listed_against_the_next_years_rate_leaves_by_a_known_route_and_a_worked_one_stays(tmp_path, kind):
+    """An earlier release listed a December 2025 visit as $6.22 short of the payer's 2026 rate (the first test's case). These
+    rules no longer make it: it leaves Work now by the retired route, with the counter that holds it, never kept as an item
+    that vanished for no reason. With a person's note on it, it stays listed, the note intact."""
+    from tests.test_expected_amounts import _old_listed
+    w = World(tmp_path, kind)
+    w.remit(clean(100, 25, "99213", "156.66", "89.52", dos="20260112"), "20260130")
+    w.remit(clean(200, 2, "99213", "156.66", "83.30", dos="20251215"), "20251231")
+    w.run(today="2026-02-15")
+    fid = _old_listed(w, "CB0000200C017", "99213", "UNDERPAID_VS_OWN_RATE", "Anthem / BCBS", 622)
+    det = w.run(today="2026-02-15")
+    assert det.retired.get(fid) == "later_year_rate", det.retired
+    row = w.store.conn.execute("SELECT stale, work_state FROM findings WHERE finding_id=?", (fid,)).fetchone()
+    assert row is None or row["stale"] or row["work_state"] not in ("work_now", "waiting"), dict(row)
+    assert (det.selfcheck or {}).get("kept", 0) == 0, det.selfcheck
+    w.store.conn.execute("DELETE FROM findings WHERE finding_id=?", (fid,))
+    w.store.conn.commit()
+    fid = _old_listed(w, "CB0000200C017", "99213", "UNDERPAID_VS_OWN_RATE", "Anthem / BCBS", 622, notes="Asked the payer to reprocess")
+    w.run(today="2026-02-15")
+    row = w.store.conn.execute("SELECT stale, work_state, notes FROM findings WHERE finding_id=?", (fid,)).fetchone()
+    assert row is not None and row["notes"] == "Asked the payer to reprocess"
+    assert not row["stale"] and row["work_state"] in ("work_now", "waiting"), dict(row)
+    w.store.close()
+
+
+def test_a_visit_is_still_called_short_against_its_own_years_rate(tmp_path, kind):
+    """Control for the first test: with 25 visits of 2025 at $83.30 on file, the payer has a 2025 rate of its own, and a 2025
+    visit paid $70.00 is $13.30 short of it (one item, held to the 2025 rate, not to 2026's $89.52)."""
+    w = World(tmp_path, kind)
+    w.remit(clean(100, 25, "99213", "156.66", "89.52", dos="20260112"), "20260130")
+    w.remit(clean(200, 25, "99213", "156.66", "83.30", dos="20251110"), "20251130")
+    w.remit(clean(300, 1, "99213", "156.66", "70.00", dos="20251215"), "20251231")
+    w.run(today="2026-02-15")
+    got = [(r["patient_control_number"], r["signal"], r["expected_cents"], r["shortfall_cents"])
+           for r in w.rows("category='underpayment'")]
+    assert got == [("CB0000300C017", "UNDERPAID_VS_OWN_RATE", 8330, 1330)], got
+    w.store.close()

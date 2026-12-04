@@ -419,7 +419,10 @@ def _detect(tmp_path, claims: list[str], pay: str, payer: str, payer_id: str, co
 @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
 def test_detection_dates_each_item_by_its_payers_own_words(tmp_path, compact):
     """The dates detection gives, on the server's store file and on the compact image the serverless cycle builds."""
-    under = lambda dos, **kw: clean_visits(1, 25, "99214", "223.65", "117.60", dos=dos, **kw) + [            # noqa: E731
+    # the 25 visits are dated on their lines as on their claims: clean_visits dates every line 1 April 2026, which put the
+    # Humana case's rate a year after its short visit (a rate of a later year calls no visit short: review C)
+    under = lambda dos, **kw: [claim(1 + i, svc("99214", "223.65", "117.60", "117.60", "CAS*CO*45*106.05~", dos=dos), dos=dos, **kw)  # noqa: E731
+                               for i in range(25)] + [
         claim(202, svc("99214", "223.65", "110.00", "110.00", "CAS*CO*45*113.65~", dos=dos), dos=dos, **kw)]
     hum = _detect(tmp_path, under("20250515", cfi="16"), "20250524", "HUMANA", "61101", compact)
     assert hum["UNDERPAID_VS_OWN_RATE"] == "2026-11-24"                                  # 18 months, not 540 days (2026-11-15)

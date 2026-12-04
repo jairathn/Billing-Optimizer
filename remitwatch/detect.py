@@ -2613,10 +2613,19 @@ class Detector:
                      "schedule of its own and shows no rate of its own for the code, so the line is sized by it but not called short")
         else:
             basis = f"{grp} usual {y} rate for {part} ({tier}{where}, n={r['n']}{split})"
+        # the payer's rate of a later year than the service's (none of its own for the service's year or the year before:
+        # _own_yard): it sizes the line, but no service is called short against it, as no line is against another plan's
+        # rate (review C: a 2025 visit paid the payer's own 2025 amount was listed short of its 2026 raise; fix7c had read
+        # a plan's own rates for their own year only)
+        later = y.isdigit() and year.isdigit() and int(y) > int(year)
+        if later and not plan_unknown:
+            basis += f"; none of its own for {year}, so the line is sized by its {y} rate but not called short against it"
         suffix = label[4:]
         out = {"mode": full, "n": r["n"], "share": r["share"], "key": (grp, y, part, label, pos), "payer_key": pk, "tier": "full"}
         if plan_unknown:
             out["plan_unknown"] = True
+        if later:
+            out["later_year"] = True
         npi = l.get("rendering_provider_npi")
         rule = self._np_state_of(pk[0], grp, y) if tier == "nonphysician" and professional_service(code) and not split else None
         if rule:
@@ -5781,6 +5790,9 @@ class Detector:
                     continue
                 if self._own_plan_amount(l, code, allowed):
                     continue        # paid exactly a plan's own schedule under a group number not read apart (fix7c-r2-13)
+                # held to the payer's rate of a later year (_yardstick's later_year): never called short against it. An
+                # item an earlier release listed so leaves by the route the self-check knows; a person's own item stays
+                later = bool(r.get("later_year")) and l["line_key"] not in self.worked_underpaid
                 rank = l.get("surg_rank", 0)
                 top_cut = rank >= 2 and is_surgical(code) and code not in ADD_ON_CODES and not self._outranked(l, rate)
                 if rank >= 2 and is_surgical(code) and code not in ADD_ON_CODES and not top_cut:
@@ -5804,6 +5816,10 @@ class Detector:
                         self.ema_counts["mppr_own_product_rate"] += 1
                         self.ema_counts["mppr_own_product_rate_cents"] += max(0, int(round(rate * policy)) - allowed)
                         self._retire(_fid("MPPR_EXCESS", l["line_key"]), "mppr_own_product_rate")
+                        continue
+                    if pct_paid < policy - 0.07 and later:
+                        self.ema_counts["later_year_rate"] += 1
+                        self._retire(_fid("MPPR_EXCESS", l["line_key"]), "later_year_rate")
                         continue
                     if pct_paid < policy - 0.07:
                         exp = int(round(rate * policy))
@@ -5832,6 +5848,12 @@ class Detector:
                     self._emit(*den_k17[:5], l, rate, rate - allowed, den_k17[5], rarc, {"basis": basis, "allowed_cents": allowed},
                                id_signal="UNDERPAID_VS_OWN_RATE",
                                resolved_by=self.later_payment(l, expected=rate, min_paid=paid + (rate - allowed) // 2))
+                    continue
+                if allowed < rate and (rate - allowed) >= 200 and (rate - allowed) / rate >= 0.05 and later:
+                    # no one-off, routine-rate line, day of procedures or clinician's rate gap against a later year's rate
+                    self.ema_counts["later_year_rate"] += 1
+                    for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
+                        self._retire(_fid(sig, l["line_key"]), "later_year_rate")
                     continue
                 if allowed < rate and (rate - allowed) >= 200 and (rate - allowed) / rate >= 0.05:
                     one_off = ("UNDERPAID_VS_OWN_RATE", "underpayment", "medium", "appeal",
