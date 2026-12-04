@@ -569,32 +569,40 @@ def _flag_info(f: dict) -> str:
 
 
 def _windowed_lines(f: dict) -> list[tuple] | None:
-    """The claims of a routine-rate review or a clinician's rate gap as (line key, the claim's filing deadline, its dollars
+    """The claims of a routine-rate review or a clinician's rate gap as (line key, the claim's last day, its dollars
     short) from the item's evidence (detect._emit_pattern, emit_provider_gaps), or None when the evidence does not list
-    them. A review's dollars are its usual rate less what was allowed, claim by claim (its shortfall's own sum). A rate gap
-    keeps its dollars by deadline only (evidence 'deadlines': [day, claims, cents]): each claim carries its share of its
-    day's cents, the day's total kept to the cent."""
+    them. Each claim is dated as a one-off item of it is (release check F1): its row is [claim, date, allowed, due], with
+    the payer's own last day after it where that is later, and the claim's last day is the later of the two, the day a
+    one-off item of it expires. A review's dollars are its usual rate less what was allowed, claim by claim (its
+    shortfall's own sum). A rate gap keeps its dollars by deadline only (evidence 'deadlines': [due, claims, cents], with
+    the payer's own last day after them where there is one): each claim carries its share of its row's cents, the row's
+    total kept to the cent."""
+    def day(v: Any) -> str | None:
+        return str(v or "")[:10] or None
+
+    def last(due: str | None, own: str | None) -> str | None:
+        return max(due, own) if due and own else due
     ev = _json(f.get("evidence"))
     keys = ev.get("line_keys") if isinstance(ev.get("line_keys"), list) else []
     claims = ev.get("claims") if isinstance(ev.get("claims"), list) else []
-    rows = [(keys[i] if i < len(keys) else None, str(c[3] or "")[:10] or None, c) for i, c in enumerate(claims)
+    rows = [(keys[i] if i < len(keys) else None, day(c[3]), day(c[4]) if len(c) > 4 else None, c) for i, c in enumerate(claims)
             if isinstance(c, list) and len(c) >= 4]
     if not rows:
         return None
     if f.get("signal") == "SECOND_RATE":
         rate = int(ev.get("usual_cents") or 0)
-        return [(lk, due, max(rate - int(c[2] or 0), 0)) for lk, due, c in rows]
+        return [(lk, last(due, own), max(rate - int(c[2] or 0), 0)) for lk, due, own, c in rows]
     days: dict = defaultdict(list)
-    for lk, due, _c in rows:
-        days[due].append(lk)
+    for lk, due, own, _c in rows:
+        days[(due, own)].append(lk)
     out = []
     for d in ev.get("deadlines") or []:
-        if not (isinstance(d, list) and len(d) == 3):
+        if not (isinstance(d, list) and len(d) in (3, 4)):
             continue
-        day, cents = (str(d[0])[:10] if d[0] else None), int(d[2] or 0)
-        lks = days.pop(day, [])
+        due, own, cents = day(d[0]), (day(d[3]) if len(d) == 4 else None), int(d[2] or 0)
+        lks = days.pop((due, own), [])
         for i, lk in enumerate(lks):
-            out.append((lk, day, cents // len(lks) + (1 if i < cents % len(lks) else 0)))
+            out.append((lk, last(due, own), cents // len(lks) + (1 if i < cents % len(lks) else 0)))
     return out
 
 
@@ -2697,6 +2705,12 @@ def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
 LIVE_KEYS = tuple([f"state:{s}" for s in STATE_LABELS] + ["at_risk", "given_up", "given_up:recoverable", "given_up:past", "owner_work"])
 
 
+# The last day of one row of a windowed item's 'deadlines' ([due, claims, cents], with the payer's own last day after them
+# where that is later: detect._deadline_rows), as SQL over json_each's `d`: the later of the two, as a one-off item of
+# those claims stays open until (release check F1); a row with no due date (no payment date on the remittance) is open.
+_ROW_LAST_DAY = "MAX(COALESCE(json_extract(d.value, '$[0]'), '9999-12-31'), COALESCE(json_extract(d.value, '$[3]'), ''))"
+
+
 def live_cents(key: str, today: str) -> tuple[str, list]:
     """The dollars one item adds to a live figure, as an expression over `findings f` with its parameters: the figure and
     the list it opens add the same dollars (live_figures, list_entries). Given up counts what was written off; every other
@@ -2712,7 +2726,7 @@ def live_cents(key: str, today: str) -> tuple[str, list]:
         # nested CASE: the JSON is read only on a windowed item whose evidence parses
         return (f"(CASE WHEN f.signal IN ({sigs}) AND json_valid(f.evidence) THEN (CASE WHEN json_type(f.evidence, '$.deadlines') = 'array' "
                 f"THEN MIN(COALESCE(f.shortfall_cents, 0), (SELECT COALESCE(SUM(CAST(json_extract(d.value, '$[2]') AS INTEGER)), 0) "
-                f"FROM json_each(f.evidence, '$.deadlines') d WHERE COALESCE(json_extract(d.value, '$[0]'), '9999-12-31') >= ?)) "
+                f"FROM json_each(f.evidence, '$.deadlines') d WHERE {_ROW_LAST_DAY} >= ?)) "
                 f"ELSE f.shortfall_cents END) ELSE f.shortfall_cents END)", [today])
     return "f.shortfall_cents", []
 
@@ -4001,7 +4015,7 @@ def skin_policy_figure(conn: sqlite3.Connection, today: Any = None) -> dict:
     sigs = ",".join(f"'{s}'" for s in WINDOWED_SIGNALS)
     inside_cents = ("(CASE WHEN f.signal IN (" + sigs + ") AND json_valid(f.evidence) AND json_type(f.evidence, '$.deadlines') = 'array' "
                     "THEN MIN(COALESCE(f.shortfall_cents, 0), (SELECT COALESCE(SUM(CAST(json_extract(d.value, '$[2]') AS INTEGER)), 0) "
-                    "FROM json_each(f.evidence, '$.deadlines') d WHERE COALESCE(json_extract(d.value, '$[0]'), '9999-12-31') >= ?)) "
+                    f"FROM json_each(f.evidence, '$.deadlines') d WHERE {_ROW_LAST_DAY} >= ?)) "
                     f"WHEN {inside} THEN COALESCE(f.shortfall_cents, 0) ELSE 0 END)") if "evidence" in fc and "signal" in fc else \
         f"(CASE WHEN {inside} THEN COALESCE(f.shortfall_cents, 0) ELSE 0 END)"
     n_args = 3 if "evidence" in fc and "signal" in fc else 2
