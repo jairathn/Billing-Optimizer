@@ -222,7 +222,8 @@ others. The item leaves everyone's list at once, as your decision, under your na
 for "waiting on the payer". No later run overwrites it. A waiting item comes back to Work now on its follow-up day unless
 the payer has answered since; a payment from the payer after it closes it as Paid, as for any item a person marked Sent,
 and from then on the payer's Paid stands ("Put it back on the list" is no longer offered for it). "Put it back on the
-list" in the item's panel undoes a report while it stands, and both stay in the item's history.
+list" in the item's panel undoes a report while it stands, and both stay in the item's history; neither then counts as
+anyone's work.
 
 A report is never money recovered, written off, lost or given up, and never work sent or paid: the Results tab counts it
 apart under "Listed by mistake", by reason, week by week and by pattern, with the items like it still on Work now. Today's

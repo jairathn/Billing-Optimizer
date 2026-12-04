@@ -192,10 +192,21 @@ def apply_event(conn: sqlite3.Connection, a: dict) -> bool:
         return False
     at, kind, note = a.get("at") or _now(), a.get("event") or "fax", a.get("note") or ""
     if not conn.execute("SELECT 1 FROM finding_events WHERE finding_id=? AND at=? AND kind=? AND COALESCE(note,'')=?",
-                        (fid, at, kind, note)).fetchone():
+                        (fid, at, kind, note)).fetchone() and not _taken_back(conn, fid, at, kind, note):
         conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note) VALUES (?,?,?,?,?,?,?,?)",
                      (fid, at, kind, r[0], r[0], a.get("amount_cents"), a.get("actor") or "", note))
     return True
+
+
+def _taken_back(conn: sqlite3.Connection, finding_id: str, at: str, kind: str, note: str) -> bool:
+    """Whether this line is in the item's history already, taken back by an Undo with the Sent it went with (undo_change:
+    kept as UNDONE, its own kind in its undo column). A journal entry folded again (the next run, another instance's copy)
+    must not write it a second time, as work nobody undid."""
+    if UNDO_COLUMN not in {r[1] for r in conn.execute("PRAGMA table_info(finding_events)")}:
+        return False
+    return any(_json_dict(r[0]).get("was") == kind for r in conn.execute(
+        f"SELECT {UNDO_COLUMN} FROM finding_events WHERE finding_id=? AND at=? AND kind=? AND COALESCE(note,'')=?",
+        (finding_id, at, UNDONE, note)))
 
 
 # Hide rules: a reason a payer is known not to pay (a visit with modifier 57 at a payer that never pays it) leaves the lists.
@@ -565,6 +576,10 @@ STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "
 # UNDO_SECONDS: else it is refused and nothing changes. The change's line stays in the history as UNDONE and the Undo
 # writes a line of its own (UNDO): neither is a decision (DECIDING_KINDS) nor anybody's work (states._rw, results.work_of,
 # api.people, hindsight, the decision log's person check), so every rule reads the item as if the change was never made.
+# The line the change's status line repeats goes with it (results.repeated_line, results' one rule of "the same work"):
+# Mark billed writes its own 'billed' line and then the Sent that says who was billed; the Undo of that Sent keeps the
+# 'billed' line too as UNDONE, its kind in its undo column ({"was", "with"}), so neither press counts as work anywhere
+# and the history still shows both. "Put it back on the list" (remitwatch.mistakes.apply_undo) is an Undo the same way.
 UNDONE = "undone"
 UNDO = "undo"
 UNDO_COLUMN = "undo"
@@ -730,9 +745,10 @@ def undo_change(conn: sqlite3.Connection, finding_id: str, change: str, actor: s
     out: NOT_APPLIED), 'undone_already', 'changed' (the item moved since: a later decision in its history, another
     person's, a hide, the run's Paid or reopening, a second change, or fields no longer as the change left them, as after
     an analysis), 'too_late' (more than UNDO_SECONDS after the change). Only 'undone' with write=True writes: the item's
-    fields as before the change, the reports the change ended in force again, the change's line kept as UNDONE and a line
-    for the Undo, from the status the change set to the one put back. Writes nothing that commits: the caller holds the
-    transaction (a server's request) or commits after the journal (cloud.apply_actions)."""
+    fields as before the change, the reports the change ended in force again, the change's line kept as UNDONE (and the
+    line its status line repeats: Mark billed's 'billed' line, results.repeated_line) and a line for the Undo, from the
+    status the change set to the one put back. Writes nothing that commits: the caller holds the transaction (a server's
+    request) or commits after the journal (cloud.apply_actions)."""
     conn.row_factory = sqlite3.Row
     fid = heir_of(conn, finding_id)
     if not fid or not conn.execute("SELECT 1 FROM findings WHERE finding_id=?", (fid,)).fetchone():
@@ -774,11 +790,16 @@ def undo_change(conn: sqlite3.Connection, finding_id: str, change: str, actor: s
         # the report the change ended is in force again (end_reports wrote exactly this end)
         conn.execute(f"""UPDATE item_reports SET ended_at=NULL, ended_how=NULL WHERE finding_id=? AND ended_how='changed' AND ended_at=?
                          AND report_id IN ({','.join('?' * len(reports))})""", (fid, line["at"], *reports))
+    from .results import repeated_line
+    also = [x for x in [repeated_line(conn, fid, line["id"])] if x is not None]     # read while the status line still counts
     conn.execute("UPDATE finding_events SET kind=? WHERE id=?", (UNDONE, line["id"]))
+    for x in also:
+        was = conn.execute("SELECT kind FROM finding_events WHERE id=?", (x,)).fetchone()[0]
+        conn.execute(f"UPDATE finding_events SET kind=?, {UNDO_COLUMN}=? WHERE id=?", (UNDONE, json.dumps({"was": was, "with": change}), x))
     conn.execute(f"""INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note, run_id, {UNDO_COLUMN})
                      VALUES (?,?,?,?,?,NULL,?,NULL,?,?)""",
                  (fid, now, UNDO, line["to_status"], back.get("status", line["to_status"]), actor, JOURNAL_RUN + entry if entry else None,
-                  json.dumps({"of": change, "line": line["id"], "restored": back, "reports": reports}, default=str)))
+                  json.dumps({"of": change, "line": line["id"], "also": also, "restored": back, "reports": reports}, default=str)))
     return "undone", fid
 
 

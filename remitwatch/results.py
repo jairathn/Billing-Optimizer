@@ -86,7 +86,9 @@ VERSION = "5"                               # the attribution rules: every figur
                                             # other part of a service, the payer the work was aimed at, PLB recoupments
                                             # taken back, review E-1, E-2, E-5, E-6, E-7; 5: a loss dated once, on the day
                                             # the run first saw the item closed (_closing_day), and withdrawn when the item
-                                            # comes back to Work now, review E-4 and the lost-ahead follow-ups)
+                                            # comes back to Work now, review E-4 and the lost-ahead follow-ups; an Undo's
+                                            # lines are no work: Mark billed's line goes with its Sent, and a report put
+                                            # back on the list is no work, release brief of 4 Dec, (a) and (b))
 DASH_KEY = "results:dashboard"              # meta: the figures the run worked out
 MONTHS_SHOWN = 24                           # the return on cost's months on the page (every month counts in its totals)
 LISTS_KEY = "results:lists"                 # meta: the items behind each figure (counts equal lists)
@@ -917,18 +919,59 @@ def _work_kind(kind: Any, to_status: Any, actor: Any, note: Any = None) -> str |
     return EVENT_WORK.get(str(kind or ""))
 
 
+def _repeats(w: dict, o: dict) -> bool:
+    """Whether the status line `w` repeats the work `o`: the status line the app writes beside a fax that went out
+    ("Faxed to ...") or beside Mark billed's own 'billed' line ("Billed: ...") is that same work, not a second one, when
+    the two are at most FOLD_DAYS apart. The one rule of "the same work": work_of counts the two once (_fold_work), and an
+    Undo of the status line takes the other back with it (repeated_line)."""
+    if w.get("src") != "status" or w.get("kind") not in ("fax", "billed"):
+        return False
+    twin = "fax" if w["kind"] == "fax" else "event"
+    return o.get("src") == twin and o.get("kind") == w["kind"] and _near(o.get("date"), w.get("date"), FOLD_DAYS)
+
+
 def _fold_work(ws: list[dict]) -> list[dict]:
-    """One piece of work counted once: the status line the app writes beside a fax that went out ("Faxed to ...") or
-    beside Mark billed's own 'billed' line ("Billed: ...") is that same work, not a second one (a status line with no such
-    twin, a fax whose own record never settled say, still counts, as the work it says)."""
-    keep = []
-    for w in ws:
-        if w.get("src") == "status" and w["kind"] in ("fax", "billed"):
-            twin = "fax" if w["kind"] == "fax" else "event"
-            if any(o.get("src") == twin and o["kind"] == w["kind"] and _near(o["date"], w["date"], FOLD_DAYS) for o in ws):
-                continue
-        keep.append(w)
-    return keep
+    """One piece of work counted once (_repeats): a status line with no such twin, a fax whose own record never settled
+    say, still counts, as the work it says."""
+    return [w for w in ws if not any(_repeats(w, o) for o in ws)]
+
+
+def repeated_line(conn: sqlite3.Connection, finding_id: str, line_id: int) -> int | None:
+    """The line of the item's history that the person's status line `line_id` repeats (_repeats: Mark billed's own
+    'billed' line beside its Sent), or None. An Undo of the status line takes this line back with it
+    (actions.undo_change), so the press it undoes counts as work nowhere. Only the same person's line, and only the one
+    nearest the status line in time, of those nearer to it than to any other status line of that person that repeats them:
+    of two presses of Mark billed, the Undo of the second takes back the second's line, never the first's. A fax is never
+    taken back (it went out); a line with no person's name is no work to begin with (_work_kind)."""
+    from .runtime import practice_date
+    from .states import _moment
+    if not _table(conn, "finding_events"):
+        return None
+    note = "note" if "note" in _cols(conn, "finding_events") else "NULL"
+    rows = []
+    for lid, at, kind, to, actor, text in conn.execute(f"""SELECT id, at, kind, to_status, actor, {note} FROM finding_events
+                                                           WHERE finding_id=? ORDER BY at, id""", (finding_id,)):
+        k = _work_kind(kind, to, actor, text)
+        if k and at:
+            rows.append({"id": lid, "at": str(at), "date": practice_date(str(at)), "kind": k, "who": str(actor or "").strip(),
+                         "src": "status" if kind == "manual" else "event"})
+    me = next((r for r in rows if r["id"] == line_id and r["src"] == "status"), None)
+    if me is None:
+        return None
+
+    def gap(a: dict, b: dict) -> float:
+        x, y = _moment(a["at"]), _moment(b["at"])
+        return abs((x - y).total_seconds()) if x and y else float("inf")
+
+    def nearest(of: dict, among: list[dict]) -> dict | None:
+        return min(among, key=lambda r: (gap(of, r), r["id"])) if among else None
+
+    mine = [e for e in rows if e["src"] == "event" and e["who"] == me["who"] and _repeats(me, e)]
+    # each such line goes with the status line nearest it (of the same person's that repeat it)
+    mine = [e for e in mine
+            if (nearest(e, [s for s in rows if s["src"] == "status" and s["who"] == e["who"] and _repeats(s, e)]) or {}).get("id") == line_id]
+    got = nearest(me, mine)
+    return got["id"] if got else None
 
 
 def real_work(ws: list[dict] | None) -> list[dict]:

@@ -245,9 +245,11 @@ def test_put_back_on_the_list_undoes_it_and_is_recorded_too(site):
     assert (after["status"], after["work_state"]) == (before["status"], before["work_state"]) == ("open", "work_now")
     d = site.c.get(f"/api/findings/{fid}").json()
     assert d["report"] is None and d["reportable"] is True
-    manual = [x for x in d["events"] if x["kind"] == "manual"]
-    assert [m["to_status"] for m in manual] == ["open", "resolved"] and manual[0]["actor"] == OTHER
-    assert manual[0]["note"].startswith("Put back on the list")
+    # the history keeps both, newest first: the put-back is an Undo line, and the report's own line is kept as undone
+    # (release brief of 4 Dec, (b): neither counts as anyone's work)
+    lines = [x for x in d["events"] if x["kind"] in ("manual", "undo", "undone")]
+    assert [(m["kind"], m["to_status"], m["actor"]) for m in lines] == [("undo", "open", OTHER), ("undone", "resolved", STAFF)]
+    assert lines[0]["note"].startswith("Put back on the list") and lines[1]["note"].startswith("Listed by mistake")
     conn = _copy_or_store(site)
     try:
         row = conn.execute("SELECT undone_by, undone_at IS NOT NULL, ended_how FROM item_reports WHERE report_id=?", (rid,)).fetchone()

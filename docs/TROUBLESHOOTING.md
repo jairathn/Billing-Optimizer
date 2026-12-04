@@ -258,7 +258,13 @@ changed the item after that change (another person, a second change, an analysis
 change, or while a fax for the item is going out; nothing changes then. On Vercel an instance can take an Undo on a copy
 drawn before a run that analysed the item: the next run keeps the item as it is, writes a `not_applied` line ("Undo
 pressed: not applied, ...") in the item's history and an `undo_refused` event (finding id and reason) in its log. An
-undone change stays in the history as `undone` beside its `undo` line; neither counts as work or as a decision.
+undone change stays in the history as `undone` beside its `undo` line; neither counts as work or as a decision. Mark
+billed writes two lines, its own `billed` line and then the Sent that says who was billed: the Undo of that Sent keeps the
+`billed` line as `undone` too (its kind is kept in its `undo` column), so the press counts as work nowhere. The pairing is
+`results.repeated_line`: the same rule that counts the two lines once as work, and only the same person's line nearest the
+Sent. "Put it back on the list" is an Undo the same way: the report's line stays as `undone`, the put-back's line is
+`undo`, and the day the report's line gave the item's work days goes with it. A put-back an older release made left both
+as `manual` lines: Today leaves those out (`mistakes.report_event_sql`), the scoreboard still counts them.
 
 **Billing notes read by keywords only** (the Data tab's line under EMA's reports: "... read by the AI, ... by keywords
 only"). The A/R note reader (remitwatch/note_reader.py) reads each new billing note once, when the A/R report is read,

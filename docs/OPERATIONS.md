@@ -235,7 +235,8 @@ When a payer is known never to pay something (a visit with modifier 57 at some p
 When a biller opens an item that was already worked or paid, they press "Already worked or paid?" on its row or in its
 panel and pick what happened. (The row has the button where the list has room for it whole; beside the docked panel and
 on a phone it is in the item's panel.) It leaves everyone's list at once as their decision, and "Put it back on the
-list" in the item's panel undoes it while the report stands. A payment the payer makes later closes a waiting report as
+list" in the item's panel undoes it while the report stands; neither the report nor the put-back then counts as anyone's
+work. A payment the payer makes later closes a waiting report as
 Paid, and that Paid stands. A spot check answered "already worked" or "already paid" does the same. Today, Progress and
 the weekly email never count a report as sent or paid.
 
@@ -438,7 +439,8 @@ report. What each column counts, and where it comes from:
   claim-status export, the 837 files). Each analysis keeps on the item the days it read, so a later A/R that holds only the
   newest note never erases an earlier day. Work already on the first EMA report has no date of its own and is not counted.
   It is an undercount: EMA's A/R keeps only the newest note of a line, so work done between two pulls can be missed. Read
-  it as the least that was done, never more.
+  it as the least that was done, never more. A change a person undid is no work: the toast's Undo (for Mark billed, both
+  of its lines) and "Put it back on the list" for a report leave neither the change nor the Undo counted.
 - **Money back** (dollars). Money paid on denied or short-paid lines: what came after RemitWatch flagged the item ("after
   flag" in each week and "of it after RemitWatch flagged it" on the Since
   line), and the payment that closed an item that the money after the flag does not hold: one paid before RemitWatch

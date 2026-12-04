@@ -204,7 +204,8 @@ an item on a list can be reported. `GET /api/results/mistakes` counts the report
 each number are the `mistake:*` keys of `/api/results/list`. `results` counts a report as listed by mistake in the open
 book, never as work in RemitWatch, a recovery or a loss made late; `selfcheck.track_record` keeps it apart from
 RemitWatch's own waits. A report is no money and no work anywhere else either: Today's "Sent or paid this week"
-(`insights.done`) leaves out a report's status line and its undo's (`mistakes.report_event_sql`), and the Progress page
+(`insights.done`) leaves out a report's status line and its undo's (`mistakes.report_event_sql`; a put-back keeps them
+as `undone` and `undo`, which no reader counts as work: see Undo of a status change), and the Progress page
 (`api.progress`) and the weekly report's items by status count an item whose report is in force on a row of its own,
 `reported` (`mistakes.reported_sql`), never as Paid back, paid later or being worked. The hint on similar items reads the
 spot checks where the host keeps them (`api._spot_rows_here`): a server's store, or on Vercel the state folder's files
@@ -229,6 +230,17 @@ drawer says "Marked Sent, then undone". On a server it is one transaction on the
 dashboard's copy, journaled (`status_undo`) and applied to the copy at once, and the next run folds it once by its entry
 id (`actions.apply_status_undo`). An Undo the copy took but the store image refuses (a run analysed the item in between)
 leaves the item as it is, with a `not_applied` line that says why, and an `undo_refused` event in that run's log.
+
+Mark billed writes its own `billed` line and then the Sent that says who was billed. The Undo of that Sent keeps the
+`billed` line as `undone` too, with its kind in its `undo` column (`{"was", "with"}`), so the press is nobody's work on the
+scoreboard, Today, People or the weekly email, and the history still shows both. Which line goes with the Sent is
+`results.repeated_line`: the rule `results.work_of` already uses to count the two once (`results._repeats`, within
+`FOLD_DAYS`), narrowed to the same person's line nearest the Sent, so the Undo of a second press never takes the first
+one's line. A fax is never taken back: it went out. A journal entry folded again never writes the taken-back line a second
+time (`actions.apply_event`). "Put it back on the list" is an Undo the same way (`mistakes.apply_undo`, `_take_back`): the
+report's line, and the line of a report it stood on (two people at once), stay as `undone`; the put-back's own line is an
+`undo` line with what it put back, so safe mode puts it back as it does an Undo; and a day the report's line gave the
+item's work days goes too, unless a person's standing Sent or Started or a fax that went out is on that day.
 
 ## Serving
 

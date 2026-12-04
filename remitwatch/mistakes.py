@@ -23,11 +23,14 @@ reason), so no later run overwrites it. A payment the payer makes after a waitin
 payment after a person's Sent does (detect.save), and that money is counted as money after the flag, never as a report.
 The item's state is decided by remitwatch.states like any other (its rule for a report: RULES), and the report writes the
 state it gives at once, so every list and count shows it before the next run. "Put it back on the list" undoes it: the item
-gets back the status and the state it had, and the undo is recorded too. A person's later status (a Started, another
-report) ends the report in force (actions.end_reports): the later decision wins and both stay on record. A report is in
-force only while the item stands as the report left it (in_force_sql): a status the run sets by itself (the Paid it finds
-on a payment that came after a waiting report) supersedes it, so "Put it back on the list" never reopens that Paid, and a
-held run that puts the item back as it was brings the report back with it.
+gets back the status and the state it had, and the undo is recorded too. It is an Undo, as the panel's Undo of a status is
+(actions.undo_change; release brief of 4 Dec, (b)): the report's own line is kept as undone and the put-back's line is an
+Undo line, so neither is anyone's work on the scoreboard, Today, People or the weekly email, the item's history still
+shows both, and a day of work the report's line gave the item (findings.work_days) goes with it. A person's later status
+(a Started, another report) ends the report in force (actions.end_reports): the later decision wins and both stay on
+record. A report is in force only while the item stands as the report left it (in_force_sql): a status the run sets by
+itself (the Paid it finds on a payment that came after a waiting report) supersedes it, so "Put it back on the list" never
+reopens that Paid, and a held run that puts the item back as it was brings the report back with it.
 
 Counting (the owner's rules 2 and 5). A report is not a recovery ($0.00 recovered, never a Paid the Results tab counts),
 not a write-off, not money lost and never "given up without a decision" (it is a person's decision). The money accounting
@@ -144,7 +147,8 @@ def report_event_sql(e: str = "e.") -> str:
     """'This line of an item's history is a report or its undo' as SQL over finding_events (alias `e`, with its dot): the
     person's status line a report wrote (its words start with REPORT_NOTE) or the one its undo wrote (UNDO_NOTE), each at
     the moment its record in item_reports keeps. Neither is work done or money moved: Today's "Sent or paid this week"
-    leaves both out."""
+    leaves both out. A put-back now relabels both lines ('undone', 'undo': apply_undo), which no reader counts as work;
+    this rule still holds for a report in force and for a put-back an older release wrote, whose lines stay 'manual'."""
     rep, undo = REPORT_NOTE + ":", UNDO_NOTE + ":"
     return (f"((substr(COALESCE({e}note, ''), 1, {len(rep)}) = '{rep}' AND EXISTS (SELECT 1 FROM item_reports r "
             f"WHERE r.finding_id = {e}finding_id AND r.reported_at = {e}at)) "
@@ -445,10 +449,13 @@ def apply_report(conn: sqlite3.Connection, a: dict) -> bool:
 def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
     """Put a report back ("Put it back on the list"): the item gets back the status and the state it had before the report,
     the report is marked undone (by whom, when) and stays on record, and the item's history and the decision log say so.
-    Nothing to undo (undone already, or a person's later decision ended the report: that one stands) changes nothing. A
-    report the run superseded since (its Paid on the payer's payment: in_force_sql) is not undone either: the run's change
-    and its money stand, and a line in the item's history says what was pressed (actions.NOT_APPLIED), as for a status
-    pressed on a page drawn before the run's change. False when the item is not in this copy."""
+    It is an Undo (actions.undo_change): the report's line in the history (and the line of a report it stood on, two people
+    at once) is kept as actions.UNDONE and the put-back's own line is actions.UNDO, so neither is anybody's work or decision
+    anywhere and the item stands as before the report (_take_back). Nothing to undo (undone already, or a person's later
+    decision ended the report: that one stands) changes nothing. A report the run superseded since (its Paid on the payer's
+    payment: in_force_sql) is not undone either: the run's change and its money stand, and a line in the item's history
+    says what was pressed (actions.NOT_APPLIED), as for a status pressed on a page drawn before the run's change. A journal
+    entry is applied once by its id. False when the item is not in this copy."""
     from . import actions
     ensure_schema(conn)
     fid = actions.heir_of(conn, str(a.get("finding_id") or ""))
@@ -457,15 +464,16 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
     at = str(a.get("at") or actions._now())
     actor = str(a.get("actor") or "")
     entry = str(a.get("entry") or "") or None
-    if entry and conn.execute(f"SELECT 1 FROM finding_events WHERE finding_id=? AND kind IN ('manual', '{actions.NOT_APPLIED}') AND run_id=?",
-                              (fid, actions.JOURNAL_RUN + entry)).fetchone():
+    # applied already: its line is the put-back's Undo line (a put-back written before that was a 'manual' line)
+    if entry and conn.execute(f"""SELECT 1 FROM finding_events WHERE finding_id=? AND kind IN ('manual', '{actions.UNDO}', '{actions.NOT_APPLIED}')
+                                  AND run_id=?""", (fid, actions.JOURNAL_RUN + entry)).fetchone():
         return True
     now_row = conn.execute("SELECT status, auto_note, status_changed_at FROM findings WHERE finding_id=?", (fid,)).fetchone()
     if not now_row:
         return False
     item = {"status": now_row[0], "auto_note": now_row[1], "status_changed_at": now_row[2]}
     want = str(a.get("report_id") or "")
-    rep = conn.execute("SELECT report_id, reason, status_before, recovered_before, state_before, reported_at FROM item_reports WHERE finding_id=? "
+    rep = conn.execute("SELECT report_id, reason, status_before, recovered_before, state_before, reported_at, who FROM item_reports WHERE finding_id=? "
                        "AND ended_at IS NULL" + (" AND report_id=?" if want else "") + " ORDER BY reported_at DESC, rowid DESC LIMIT 1",
                        (fid, want) if want else (fid,)).fetchone()
     if rep is None:
@@ -485,6 +493,8 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
                           actions.JOURNAL_RUN + entry if entry else None))
         return True
     before = before if before in actions.STATUSES else "open"
+    keep = actions.ensure_undo_column(conn)
+    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM finding_events WHERE finding_id=?", (fid,)).fetchone()[0]
     # the status the person's panel showed: the one the report set (apply_status keeps a change the run made since)
     if not actions.apply_status(conn, fid, before, f"{UNDO_NOTE}: the report \"{label(reason)}\" was taken back",
                                 cents if before == "resolved" else None, actor, at, status_of(reason), entry):
@@ -498,9 +508,95 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
         was = {}
     if isinstance(was, dict):
         _write_state(conn, fid, dict({c: was.get(c) for c in STATE_COLS}, **({"appealed_at": was.get("appealed_at")} if "appealed_at" in was else {})))
+    if keep:
+        _take_back(conn, fid, rid, {"reported_at": rep[5], "who": rep[6], "reason": reason, "status_before": rep[2],
+                                    "recovered_before": rep[3], "state_before": rep[4]}, top)
     _log(conn, fid, at, "report_undone", "person:report_undone", {"status": [status_of(reason), before]},
          [{"source": "person", "reason": reason}])
     return True
+
+
+def _report_line(conn: sqlite3.Connection, fid: str, rep: dict, top: int) -> int | None:
+    """The status line a report wrote in the item's history (apply_report: a 'manual' line at the report's moment, by its
+    person, to its status, in its words), written before the put-back (id <= top), or None."""
+    from . import actions
+    prefix = REPORT_NOTE + ":"
+    r = conn.execute(f"""SELECT MAX(id) FROM finding_events WHERE finding_id=? AND id <= ? AND kind='manual' AND at=?
+                         AND COALESCE(actor, '')=? AND to_status=? AND substr(COALESCE(note, ''), 1, {len(prefix)})=?""",
+                     (fid, top, rep["reported_at"], rep.get("who") or "", status_of(str(rep.get("reason") or "")), prefix)).fetchone()
+    return int(r[0]) if r and r[0] is not None else None
+
+
+def _stood_on(conn: sqlite3.Connection, fid: str, rep: dict, seen: set) -> dict | None:
+    """The report this one stood on (two people at once: apply_report took the first's status and state as what the item
+    was before, and the second's status ended the first at the second's moment), or None."""
+    def same(r: dict) -> bool:
+        try:
+            a, b = (json.loads(x) if x else None for x in (r.get("state_before"), rep.get("state_before")))
+        except ValueError:
+            return False
+        return (r.get("status_before"), r.get("recovered_before"), a) == (rep.get("status_before"), rep.get("recovered_before"), b)
+    for row in conn.execute("""SELECT report_id, reported_at, who, reason, status_before, recovered_before, state_before FROM item_reports
+                               WHERE finding_id=? AND ended_how='changed' AND ended_at=? ORDER BY reported_at DESC, rowid DESC""",
+                            (fid, rep["reported_at"])).fetchall():
+        r = dict(zip(("report_id", "reported_at", "who", "reason", "status_before", "recovered_before", "state_before"), tuple(row)))
+        if r["report_id"] not in seen and same(r):
+            return r
+    return None
+
+
+def _take_back(conn: sqlite3.Connection, fid: str, rid: str, rep: dict, top: int) -> None:
+    """The put-back is an Undo (actions.undo_change): the report's line, and the line of each report it stood on, are kept
+    as actions.UNDONE ({"was", "with"} in the undo column), and the put-back's own line (the one apply_status just wrote,
+    after `top`) is actions.UNDO with what it put back ("restored": safe mode puts it back as it does an Undo,
+    selfcheck._reapply_person_changes). Neither is anybody's work or decision anywhere (states._rw, results.work_of, the
+    scoreboard, Today, api.people, hindsight) and the history still shows both. A waiting report's Sent that a run read
+    as work in between left its day in the item's work days (detect.merge_work_days keeps every day it saw): that day goes
+    too, unless a person's standing status or a fax that went out that day is work of its own."""
+    from . import actions
+    from .runtime import practice_date
+    from .states import fax_day
+    lines, seen, cur = [], {rid}, dict(rep)
+    while cur is not None:
+        lid = _report_line(conn, fid, cur, top)
+        if lid is not None and lid not in lines:
+            lines.append(lid)
+        cur = _stood_on(conn, fid, cur, seen)
+        if cur is not None:
+            seen.add(cur["report_id"])
+    taken = [tuple(r) for r in conn.execute(f"SELECT id, at, to_status FROM finding_events WHERE id IN ({','.join('?' * len(lines))})",
+                                            lines)] if lines else []
+    for lid in lines:
+        conn.execute(f"UPDATE finding_events SET kind=?, {actions.UNDO_COLUMN}=? WHERE id=?",
+                     (actions.UNDONE, json.dumps({"was": "manual", "with": rid}), lid))
+    back = actions._undo_values(conn, fid, actions._findings_cols(conn))
+    for (own,) in conn.execute("SELECT id FROM finding_events WHERE finding_id=? AND id > ? AND kind='manual' ORDER BY id",
+                               (fid, top)).fetchall():
+        conn.execute(f"UPDATE finding_events SET kind=?, {actions.UNDO_COLUMN}=? WHERE id=?",
+                     (actions.UNDO, json.dumps({"of": rid, "line": lines[0] if lines else None, "also": lines[1:], "restored": back,
+                                                "reports": []}, default=str), own))
+    days = {practice_date(str(at)) for _id, at, to in taken if to in ("appealed", "in_progress") and at}
+    if not days or "work_days" not in actions._findings_cols(conn):
+        return
+    # a person's standing status (to Sent or Started) or a fax that went out on that day keeps the day
+    for at, to in conn.execute("SELECT at, to_status FROM finding_events WHERE finding_id=? AND kind='manual'", (fid,)).fetchall():
+        if to in ("appealed", "in_progress") and at:
+            days.discard(practice_date(str(at)))
+    if days and _table(conn, "faxes") and {"finding_id", "direction", "status", "sent_at", "created_at"} <= _cols(conn, "faxes"):
+        for sent_at, created_at in conn.execute("""SELECT sent_at, created_at FROM faxes WHERE finding_id=? AND direction='out'
+                                                   AND status='sent'""", (fid,)).fetchall():
+            days.discard(fax_day(sent_at, created_at))
+    raw = conn.execute("SELECT work_days FROM findings WHERE finding_id=?", (fid,)).fetchone()
+    try:
+        kept = json.loads(raw[0]) if raw and raw[0] else []
+    except ValueError as exc:
+        from . import runlog
+        runlog.caught(exc, "mistakes:work_days", level="warning")       # nothing read, nothing changed
+        return
+    if isinstance(kept, list) and days & {str(d)[:10] for d in kept}:
+        left = [d for d in kept if str(d)[:10] not in days]
+        conn.execute("UPDATE findings SET work_days=? WHERE finding_id=?",
+                     (json.dumps(left, separators=(",", ":")) if left else None, fid))
 
 
 # ------------------------------------------------------------------------------------------------------- reading
