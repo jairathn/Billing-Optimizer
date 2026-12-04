@@ -2844,8 +2844,9 @@ class Detector:
         A PLB entry is skipped where a reversal of the claim the same day already took back as much (not a J1: it withholds
         the new payment beside the reversal), and where that payer's reversal of the claim (any date) already took the claim
         back and carried its balance forward under a reference naming no claim: the entry recovers that balance, not the
-        claim's payment again. What the PLB entries took from each payment is kept (self.plb_took), for the services a
-        takeback left unpaid (_taken_back_items)."""
+        claim's payment again. What the PLB entries took from each payment is kept (self.plb_took), and what each reversal
+        took, sent with its service lines or without them (self.rev_took, review B-6), for the services a takeback left
+        unpaid (_taken_back_items)."""
         when = lambda l: l.get("payment_date") or l.get("txn_payment_date") or ""          # noqa: E731
         payer = lambda l: l.get("payer_id") or l.get("payer_name")                         # noqa: E731
         payer_word = lambda name: re.sub(r"[^A-Z0-9]", "", (name or "").upper())         # noqa: E731
@@ -2876,8 +2877,9 @@ class Detector:
         # what the PLB entries took from each payment: (the payment's line, the day, cents, the entry: its reference, reasons,
         # payer name), for the services a takeback left unpaid (_taken_back_items)
         self.plb_took: list[tuple] = []
-        # what each line reversal took (payment line, day, cents, entry): judged by _taken_back_items as the recoupments are,
-        # so a reversal no new answer, payment or denial followed is on an item (m1-fx-ledger-1)
+        # what each reversal took (payment line, day, cents, entry), a line reversal or one sent without service lines: judged
+        # by _taken_back_items as the recoupments are, so a reversal no new answer, payment or denial followed is on an item
+        # (m1-fx-ledger-1, review B-6)
         self.rev_took: list[tuple] = []
         # the payments whose takeback is on an item of its own (a TAKEBACK item of the line, or the recoupment's own listing),
         # and those whose takeback the payer's own denial of the service carries (_taken_back_items), marked in ledger_taken
@@ -3075,11 +3077,19 @@ class Detector:
         # none: its recoupments take back nothing of their own (fx-ledger-r2-1)
         self.plb_claimed: dict[tuple, int] = {}
         self.plb_entries = dict(entries_of)
-        takebacks += [(tuple(x for x in (pcn, cn) if x), -paid, day, ("key", who), "reversal") for pcn, cn, paid, day, who in self.conn.execute(
-            """SELECT c.patient_control_number, c.payer_claim_control_number, c.paid_cents, COALESCE(c.payment_date, t.payment_date), COALESCE(t.payer_id, t.payer_name)
-               FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
-               WHERE t.superseded = 0 AND c.claim_status_code = '22' AND c.paid_cents < 0
-                 AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.claim_key = c.claim_key)""")]
+        # the reversals sent without service lines, and the payer name each was sent under (the smallest, whatever order the
+        # remittances were read in): what they take is judged as a line reversal's is (rev_took, review B-6)
+        lineless: dict[tuple, str] = {}
+        for pcn, cn, paid, day, who, pname in self.conn.execute(
+                """SELECT c.patient_control_number, c.payer_claim_control_number, c.paid_cents, COALESCE(c.payment_date, t.payment_date),
+                          COALESCE(t.payer_id, t.payer_name), t.payer_name
+                   FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
+                   WHERE t.superseded = 0 AND c.claim_status_code = '22' AND c.paid_cents < 0
+                     AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.claim_key = c.claim_key)"""):
+            k = (tuple(x for x in (pcn, cn) if x), day, ("key", who))
+            takebacks.append((k[0], -paid, day, k[2], "reversal"))
+            if pname and (not lineless.get(k) or pname < lineless[k]):
+                lineless[k] = pname
         by_id: dict[str, set] = defaultdict(set)        # claim id -> claims
         by_number: dict[str, set] = defaultdict(set)    # payer claim number -> claims
         if takebacks:
@@ -3140,6 +3150,13 @@ class Detector:
                 for l in sorted(paid, key=lambda l: (left[l["line_key"]] != amount, -left[l["line_key"]], l["line_key"])):
                     take = min(left[l["line_key"]], amount)
                     take_from(l, take, day, entry)
+                    if kind == "reversal" and take > 0:
+                        # a reversal sent without service lines took this payment back as a line reversal would: judged
+                        # with them, so a payment it took that no new answer followed is on an item (review B-6: it was on
+                        # none, and in no Data-tab count)
+                        self.rev_took.append((l, day or "", take, {
+                            "claim": refs_[0], "reasons": ["reversal"], "payer": lineless.get((refs_, day, by)) or l.get("payer_name"),
+                            "cents": take, "day": day or "", "reference": None, "reversal": True}))
                     amount -= take
                     if amount <= 0:
                         break
@@ -3753,6 +3770,14 @@ class Detector:
             shares[ck] = share
         return shares[ck]
 
+    def _claim_paid(self, lk: str) -> int:
+        """What a paying line's claim paid of the money standing on it, in cents: that money at its claim's share
+        (_claim_share). A second payer's line that pays as if first while its claim takes the first payer's payment back
+        at the claim level (OA-23 or PI-22 naming it) brought only what its claim paid, which is what a closure by that
+        payer's answer counts (review B-3: the line's whole payment was counted as recovered)."""
+        amt = self.standing.get(lk, 0) or 0
+        return int(round(amt * self._claim_share(lk))) if amt > 0 else 0
+
     def _gained(self, keys: list, part: str | None, mine: str, own_pcn: str | None, evs: list,
                 own_line: str | None = None) -> tuple[float, set, Counter]:
         """What a service gained since an item's answer (review money-4): the money every payer's payments of it hold now,
@@ -4009,15 +4034,18 @@ class Detector:
         (evidence settled_by and paid_later). What that payer paid after its denial is recovered: as secondary, its own
         payment (never the primary's), on `paid_rows` where given (a whole claim: every line of its codes the payer paid
         since, the ones its payment rules already counted included), else on the settling lines; to the patient, only what
-        it paid on a claim's other codes. Where no other payer's answer as primary to the service is on file, the item says
-        the primary's remittance is missing, as a claim only a secondary answered does (T-C2)."""
+        it paid on a claim's other codes. Its payment is what its claims paid of those lines (_claim_paid): a line that
+        pays as if first while its claim takes the first payer's payment back brought only the difference (review B-3).
+        Where no other payer's answer as primary to the service is on file, the item says the primary's remittance is
+        missing, as a claim only a secondary answered does (T-C2)."""
         at = lambda o: o.get("payment_date") or o.get("txn_payment_date") or ""      # noqa: E731
         first = min(rows, key=lambda o: (at(o), o["patient_control_number"], o["line_key"]))
         day, other_id = at(first), first["patient_control_number"]
         grp = first.get("payer_group") or first.get("payer_name") or "The payer"
         what = "service" if f.get("line_key") else "claim"
         detail: dict = {"payer": grp, "date": day, "claim": other_id}
-        paid = sum(self.standing.get(o["line_key"], 0) for o in (rows if paid_rows is None else paid_rows))
+        # what the payer's claims paid of the money standing on these lines (_claim_paid), never the lines' own amounts
+        paid = sum(self._claim_paid(o["line_key"]) for o in (rows if paid_rows is None else paid_rows))
         if how == "as_secondary":
             itself = (first.get("payer_id") or first.get("payer_name"), first.get("payer_group"), first.get("payer_name"))
             served = {(o.get("procedure_code"), o.get("service_date")) for o in rows}
@@ -4112,11 +4140,13 @@ class Detector:
         return out
 
     def _credit_lines(self, rows: list, cap: int | None = None) -> tuple[int, int, list, bool]:
-        """What a closure by the payer's own later answer recovered (_close_by_answer): the money standing on these answer
-        lines, counted through the same per-line ledger as _recover (self.used_units: each unit of a paying line counts on
-        one item only, so a secondary's payment another item's recovery already counted is not counted again; review
-        money-3), at most `cap` (the item's shortfall), the earliest payments first: what is past the cap stays free.
-        Returns _recover's shape (cents, the payments' cents, [event, units, cents], every unit counted elsewhere)."""
+        """What a closure by the payer's own later answer recovered (_close_by_answer): what the claims paid of the money
+        standing on these answer lines (_claim_paid: a second payer's line paying as if first, its claim taking the first
+        payer's payment back, brought only the difference; review B-3), counted through the same per-line ledger as
+        _recover (self.used_units: each unit of a paying line counts on one item only, so a secondary's payment another
+        item's recovery already counted is not counted again; review money-3), at most `cap` (the item's shortfall), the
+        earliest payments first: what is past the cap stays free. Returns _recover's shape (cents, the payments' cents,
+        [event, units, cents], every unit counted elsewhere)."""
         at = lambda o: o.get("payment_date") or o.get("txn_payment_date") or ""      # noqa: E731
         picks, seen, done = [], False, set()
         for o in sorted(rows, key=lambda o: (at(o), o["patient_control_number"], o["line_key"])):
@@ -4129,7 +4159,7 @@ class Detector:
             if free <= 0:
                 seen = True
                 continue
-            picks.append([self._event_of(o, amt), free, amt * free / units])
+            picks.append([self._event_of(o, amt), free, self._claim_paid(o["line_key"]) * free / units])
         value = sum(p[2] for p in picks)
         rest = value if cap is None else min(value, max(float(cap), 0.0))
         rec, kept = rest, []
@@ -4148,7 +4178,8 @@ class Detector:
         """What the payer that denied the item as primary owes for its services as secondary, and what is left after what
         it paid (archive_rules.owed_in_second_role): its answer lines (the settling ones and the ones it paid since), their
         claim's OA-23 where no line of that claim carries one, and what the other payers paid for those services (their
-        standing payments on the bill)."""
+        standing payments on the bill). Each line's money is what its claim paid of it (_claim_paid; review B-3), as the
+        archive rules read a claim that pays less than its lines (archive_rules._restated_claims)."""
         from .archive_rules import owed_in_second_role
         mine = {o["line_key"]: o for o in list(rows) + list(paid_rows or [])}
         with_line_oa23 = {o["claim_key"] for o in mine.values()
@@ -4162,15 +4193,15 @@ class Detector:
                 # the prior payer's answer applied once, on the claim (a line with no reason of its own)
                 adj += [(g, rc, a) for g, rc, a in self.claim_adj.get(ck, []) if g == "OA" and rc == "23"]
                 claim_done.add(ck)
-            lines.append({"allowed": o.get("allowed_cents"), "charge": o.get("charge_cents"), "paid": self.standing.get(o["line_key"], 0),
+            lines.append({"allowed": o.get("allowed_cents"), "charge": o.get("charge_cents"), "paid": self._claim_paid(o["line_key"]),
                           "adj": adj})
         served = {(o.get("procedure_code"), o.get("service_date")) for o in mine.values()}
         firsts = [o for o in answers if not self._one_payer(o, itself) and (o.get("procedure_code"), o.get("service_date")) in served
                   and o.get("claim_status_code") != "22"]
-        others = sum(self.standing.get(o["line_key"], 0) for o in firsts)
+        others = sum(self._claim_paid(o["line_key"]) for o in firsts)
         # what the other payers left on the line (the patient share on their answers that paid): the most this payer can
         # owe in its role (review r1-7)
-        paying = [o for o in firsts if self.standing.get(o["line_key"], 0) > 0]
+        paying = [o for o in firsts if self._claim_paid(o["line_key"]) > 0]
         left = sum(a for o in paying for g, _rc, a in self.adj.get(o["line_key"], []) if g == "PR") if paying else None
         return owed_in_second_role(lines, others, f.get("expected_cents"), left)
 
@@ -13207,8 +13238,10 @@ class Detector:
           - the payer paid less, or answered without paying: kept listed at what is left, its answer in the evidence
             (second_answer), for a person to work (states._billed_second: 'work its answer').
         What the payer owes is the share billed to it, or, where its own 835 answer gives its allowed amount, what it owes
-        for the service as second payer (archive_rules.owed_in_second_role, decision 3), never more than the share. Returns
-        False when nobody answered and the patient paid nothing since: the rule's own path decides the line."""
+        for the service as second payer (archive_rules.owed_in_second_role, decision 3), never more than the share. What it
+        paid on its 835 lines is what its claims paid of them (_claim_paid: a line that pays as if first while its claim
+        takes the first payer's payment back paid only the difference). Returns False when nobody answered and the patient
+        paid nothing since: the rule's own path decides the line."""
         from .archive_rules import owed_in_second_role
         at = lambda o: (o.get("payment_date") or o.get("txn_payment_date") or "")[:10]      # noqa: E731
         paid_on = at(l)
@@ -13221,8 +13254,11 @@ class Detector:
         answers = [x for x in seconds if (self.standing.get(x["line_key"]) or 0) > 0
                    or x.get("claim_status_code") in ("2", "3", "20", "21", "22")
                    or (x.get("payer_group") != l.get("payer_group") and at(x) >= paid_on)]
-        paying = [x for x in answers if (self.standing.get(x["line_key"]) or 0) > 0]
-        paid_835 = sum(self.standing.get(x["line_key"]) or 0 for x in paying)
+        # what the second payer paid is what its claims paid of the money standing on its lines (_claim_paid): a line that
+        # pays as if first while its claim takes the first payer's payment back at the claim level paid only the difference,
+        # and nothing where the claim paid nothing (review B-3: such an answer closed the item as Paid)
+        paying = [x for x in answers if self._claim_paid(x["line_key"]) > 0]
+        paid_835 = sum(self._claim_paid(x["line_key"]) for x in paying)
         if e is None and row.get("ema_link") is not None:
             e = self._snb_ema_line_of(row["ema_link"], key)
         posts = self._snb_second_postings(e, key) if e else []
@@ -13238,8 +13274,8 @@ class Detector:
             if all((x.get("allowed_cents") or 0) > 0 for x in paying):
                 pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE)
                 due = owed_in_second_role([{"allowed": x.get("allowed_cents"), "charge": x.get("charge_cents"),
-                                            "paid": self.standing.get(x["line_key"]) or 0, "adj": self.adj.get(x["line_key"], [])}
-                                           for x in paying], self.standing.get(l["line_key"]) or 0, None, pr)
+                                            "paid": self._claim_paid(x["line_key"]), "adj": self.adj.get(x["line_key"], [])}
+                                           for x in paying], self._claim_paid(l["line_key"]), None, pr)
                 if due is not None and due["owed_cents"] < billed:
                     owed = due["owed_cents"]
                     owed_words = (f"the {_usd(owed)} it owes as second payer by its own allowed amount "
@@ -13768,7 +13804,8 @@ class Detector:
     def _voided_denials(self) -> None:
         """A denial of a claim the practice voided afterwards is done, the void its proof (F1's routed need): the newest 837
         send of the claim since the denial is a void (frequency 8) with nothing sent after it, or EMA shows the charge
-        voided (_voided_services, read with the denial's own answer day as the day). Archive rule h reads the payer's
+        voided (_voided_services, read with the denial's own answer day as the day). The proof names the void found there:
+        its day and the claim id it was sent under, or EMA's charge voided (review B-5). Archive rule h reads the payer's
         answer to such a void; this reads the practice's own void when no answer to it is on file. Every service the item
         lists must be voided; an item a person worked keeps its listing (states._decide's archive branch). It runs after
         resolve_elsewhere: a claim voided and billed again under a new bill that paid is closed as paid at its own size
@@ -13793,21 +13830,31 @@ class Detector:
             ks = svcs.get(f["finding_id"])
             if not ks or not all((k[0], k[1], k[2], k[4]) in voided for k in ks):
                 continue
-            day = None
-            try:
-                day = self.conn.execute("SELECT MAX(bht_created) FROM claims_837 WHERE patient_control_number = ? "
-                                        "AND TRIM(COALESCE(frequency_code, '')) = '8'", (f["patient_control_number"],)).fetchone()[0]
-            except sqlite3.Error as exc:
-                from .runlog import caught
-                caught(exc, "detect.voided_denials")
-            day = real_day(day) if day else None
-            proof = [{"date": day, "source": "837" if day else "ema", "kind": "void", "payer": f.get("payer_name"), "amount_cents": 0,
-                      "codes": sorted({k[1] for k in ks}), "decisive": True, "line_key": f.get("line_key"), "claim_key": f["claim_key"],
-                      "trace": None, "claim_status": None, "code": f.get("procedure_code"), "units": None, "allowed_cents": None,
-                      "text": (f"The practice sent a void of this claim (frequency 8) on {day}, and nothing for it since" if day else
-                               "EMA shows the charge voided (every line of the service a void, the charges netting to nothing)")}]
-            hint = ("The practice voided this claim after the payer's denial" + (f" (the void was sent on {day})" if day else " (EMA shows the charge voided)")
-                    + ", and nothing was billed for it since. Nothing is left to work unless the claim was voided by mistake.")
+            # the proof is the void that withdrew each service, as _voided_services found it: a send under the claim's own
+            # id, one naming the payer's claim number (the next submission's claim id: EMA gives each send a new suffix) or
+            # one to the same payer listing the service, else EMA's charge voided. Never a void looked up again by the
+            # item's own claim id alone: one sent under another claim id was written up as EMA's, with no date (review B-5)
+            found: dict[tuple, set] = defaultdict(set)
+            for k in ks:
+                v = voided[(k[0], k[1], k[2], k[4])]
+                found[(v.get("date") or "", v.get("claim") or "", v.get("how") or "")].add(k[1])
+            proof, said = [], []
+            for (day, claim, how), codes in sorted(found.items()):
+                if day:
+                    where = ("" if how == "claim" else f" as claim {claim}, naming this claim by the payer's claim number" if how == "reference"
+                             else f" as claim {claim}, to the same payer for this service")
+                    text = (f"The practice sent a void of this claim (frequency 8) on {day}, and nothing for it since" if how == "claim"
+                            else f"The practice sent a void (frequency 8) on {day}{where}, and nothing for it since")
+                    said.append(f"the void was sent on {day}{where}")
+                else:
+                    text = "EMA shows the charge voided (every line of the service a void, the charges netting to nothing)"
+                    said.append("EMA shows the charge voided")
+                proof.append({"date": day or None, "source": "837" if day else "ema", "kind": "void", "payer": f.get("payer_name"),
+                              "amount_cents": 0, "codes": sorted(codes), "decisive": True, "line_key": f.get("line_key"),
+                              "claim_key": f["claim_key"], "claim": claim or None, "trace": None, "claim_status": None,
+                              "code": f.get("procedure_code"), "units": None, "allowed_cents": None, "text": text})
+            hint = (f"The practice voided this claim after the payer's denial ({'; '.join(said)}), and nothing was billed for it since. "
+                    "Nothing is left to work unless the claim was voided by mistake.")
             acts.append(_reclass(R_SAME_DAY, f, "voided", "Voided by the practice", hint, 0, "done", proof))
         if acts:
             n = apply_actions(self, acts)
@@ -14301,21 +14348,23 @@ class Detector:
         return any(rc in AFTER_OTHER_CARCS and g != "PR" for g, rc, _a in self.adj.get(l["line_key"], [])) \
             or any(rc in AFTER_OTHER_CARCS and g != "PR" for g, rc, _a in self.claim_adj.get(l.get("claim_key"), []))
 
-    def _voided_services(self, svcs: set[tuple]) -> set[tuple]:
+    def _voided_services(self, svcs: set[tuple]) -> dict[tuple, dict]:
         """The taken-back payments (bill, code, date, the payment's day, its claim id, its claim, its payer group) whose claim
-        the practice voided after the payment, as (bill, code, date, claim id): the newest 837 send since the payment of that
-        claim (its claim id, a send whose original reference is its payer claim number, or a send to the same payer that lists the
-        service's code and date) is a void
-        (frequency 8) with no other send of it that day or later (a void and a new claim the same day is a replacement); or
-        EMA's lines of the service show its charge voided (every line's status a void and the charges netting to nothing: a
-        posted void of the charge, not a status alone). A void of another payer's claim of the bill (the wrong second payer
-        billed, then voided) withdraws nothing this payer paid (fx-ledger-r2-2). The 835s' own void answers (CLP09 8) make no
-        item already (T-N5)."""
+        the practice voided after the payment, as {(bill, code, date, claim id): the void}: the newest 837 send since the
+        payment of that claim (its claim id, a send whose original reference is its payer claim number, or a send to the
+        same payer that lists the service's code and date) is a void (frequency 8) with no other send of it that day or
+        later (a void and a new claim the same day is a replacement), the void being {'date': its day, 'claim': the claim id
+        it was sent under, 'how': 'claim', 'reference' or 'service', the way it names the claim}; or EMA's lines of the
+        service show its charge voided (every line's status a void and the charges netting to nothing: a posted void of the
+        charge, not a status alone), the void being {'date': None, 'how': 'ema'}. A closure names the void found here as
+        its proof (review B-5). A void of another payer's claim of the bill (the wrong second payer billed, then voided)
+        withdraws nothing this payer paid (fx-ledger-r2-2). The 835s' own void answers (CLP09 8) make no item already
+        (T-N5)."""
         if not svcs:
-            return set()
+            return {}
         c = self.conn
         tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('claims_837', 'ema_lines')")}
-        out: set[tuple] = set()
+        out: dict[tuple, dict] = {}
         bills = sorted({s_[0] for s_ in svcs if s_[0]})
         if "claims_837" in tables:
             pccn: dict[str, str] = {}
@@ -14343,11 +14392,18 @@ class Detector:
                 return (code, (dos or "")[:10]) in svc_of[k837]
             for b, code, dos, paid_on, pcn, ck, grp in svcs:
                 n = pccn.get(ck)
-                mine = [(d, f) for d, f, x, ref, g, k in sends.get(b, []) if x == pcn or (n and ref == n)
-                        or (grp and g == grp and bills_service(k, code, dos))]
-                voids = [d for d, f in mine if f == "8" and d and d >= (paid_on or "")]
-                if voids and not any(f != "8" and d >= max(voids) for d, f in mine):
-                    out.add((b, code, dos, pcn))
+                mine = []                   # (day, frequency, the send's claim id, how it names the claim)
+                for d, f, x, ref, g, k in sends.get(b, []):
+                    how = ("claim" if x == pcn else "reference" if n and ref == n
+                           else "service" if grp and g == grp and bills_service(k, code, dos) else None)
+                    if how:
+                        mine.append((d, f, x, how))
+                voids = [(d, x, how) for d, f, x, how in mine if f == "8" and d and d >= (paid_on or "")]
+                last = max((d for d, _x, _h in voids), default=None)
+                if last and not any(f != "8" and d >= last for d, f, _x, _h in mine):
+                    # the newest void, the claim's own id first where several were sent that day
+                    d, x, how = max(voids, key=lambda v: (v[0], v[2] == "claim", v[2] == "reference", v[1]))
+                    out[(b, code, dos, pcn)] = {"date": d, "claim": x, "how": how}
         if "ema_lines" in tables:
             from .ema_reports import status_class
             for b, code, dos, _paid_on, pcn, _ck, _grp in svcs:
@@ -14355,7 +14411,7 @@ class Detector:
                     continue
                 rows = c.execute("SELECT status, charges FROM ema_lines WHERE bill = ? AND svc = ? AND cpt = ?", (b, dos, code)).fetchall()
                 if rows and all(status_class(st) == "void" for st, _ch in rows) and sum(ch or 0 for _st, ch in rows) <= 0:
-                    out.add((b, code, dos, pcn))
+                    out[(b, code, dos, pcn)] = {"date": None, "claim": None, "how": "ema"}
         return out
 
     @staticmethod

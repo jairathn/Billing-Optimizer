@@ -162,7 +162,9 @@ only its own payer group's money counts (a second payer paying the copay is not 
 payment counts net of what the payer later took back by a provider-level adjustment (PLB WO, FB, J1 or L6 naming the
 paying claim by its claim id or the payer's claim number, dated on or after the payment, from the same company: a
 Medicare Advantage or Medicaid plan's PLB carries only the company's name), and only for what a reversal of that payment
-did not already take back (one takeback counts once). A later answer that repeats the item's own (the same claim id, code
+did not already take back (one takeback counts once). A claim's WO, FB and J1 entries net with the same payer's CS and 72
+entries naming it, as the ledger nets them: a recoupment the payer's own adjustment cancels, or a balance carried forward
+and recovered later, takes nothing back. A later answer that repeats the item's own (the same claim id, code
 and paid amount: a reprocessing at the same amount, or the plan's network answering under another name) is no new
 money, nor is a reversal of the item's own amount beside it, whatever order the lines of one remittance come in. To
 do: hand-check the examples; a real offender is an item a rule should have closed.
