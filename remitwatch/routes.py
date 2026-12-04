@@ -1238,10 +1238,12 @@ def _refund_cents(f: dict, explain: dict) -> int:
 
 def _references(conn: sqlite3.Connection, finding_id: str) -> list[str]:
     """The reference numbers a person recorded on this item (the 'Reference X' that I sent it and I asked the payer put at
-    the end of their note), newest first: what a next level asks for from earlier attempts (review routes-r2-14)."""
+    the end of their note), newest first: what a next level asks for from earlier attempts (review routes-r2-14). A Sent
+    the person undid (actions.UNDONE) was no attempt."""
+    from .actions import UNDONE
     try:
-        rows = conn.execute("SELECT note FROM finding_events WHERE finding_id=? AND note LIKE '%Reference %' ORDER BY at DESC, id DESC",
-                            (finding_id,)).fetchall()
+        rows = conn.execute("SELECT note FROM finding_events WHERE finding_id=? AND note LIKE '%Reference %' AND COALESCE(kind, '') <> ? "
+                            "ORDER BY at DESC, id DESC", (finding_id, UNDONE)).fetchall()
     except sqlite3.Error as exc:
         runlog.caught(exc, "routes.references", level="warning")
         return []

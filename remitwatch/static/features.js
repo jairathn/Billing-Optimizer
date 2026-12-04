@@ -304,9 +304,13 @@ function drawerExtras(f, r){
 // One line of an item's history (its panel, and Activity on Progress): a status change, from → to, or what happened with
 // no change of status: a fax, the visit note looked up by "Build packets from EMA" (none found, or a person has to choose),
 // or a packet built by it (on a serverless host), a change pressed on a page drawn before the run changed the item (kept out).
+// A status change a person undid keeps its line ('undone'), said as what it was, and the Undo has its own ('undo').
 const EVENT_WORDS = {fax:'Fax', note_lookup:'Note lookup', packet:'Packet built', note_check:'Note checked by a person', not_applied:'Not applied',
   asked:'Asked the payer'};
 function eventWhat(e){
+  const word = s => esc((typeof STATUS_WORDS !== 'undefined' && STATUS_WORDS[s]) || s || '');
+  if(e.kind === 'undone') return `Marked <b>${word(e.to_status)}</b>, then undone`;
+  if(e.kind === 'undo') return `<b>Undone</b>: back to ${word(e.to_status)}`;
   return EVENT_WORDS[e.kind] ? `<b>${EVENT_WORDS[e.kind]}</b>` : `${esc(e.from_status||'')} → <b>${esc(e.to_status||'')}</b>`;
 }
 const REC_LABEL ={appeal:['Appeal','ok'], appeal_with_caution:['Appeal with caution','sev-medium'], do_not_appeal:['Do not appeal','sev-high'], correct_and_resubmit:['Correct and resubmit','sev-medium'], review_manually:['Review by hand','muted']};
@@ -938,8 +942,9 @@ function xpBind(f, x, r, d, done){
   const err = msg => { const e = d.querySelector('#xpErr'); if(e) e.textContent = msg; };
   const say = msg => { const m = d.querySelector('#xpMsg'); if(m){ m.className = 'small ok'; m.textContent = msg; } };
   const copy = async (text, what) => { try { await navigator.clipboard.writeText(text); say(`${what} copied.`); return true; } catch(e){ err('Could not copy here: select the text and copy it by hand.'); return false; } };
-  // every change carries the status this panel showed (hotfix 2, H3): one made elsewhere since is not undone (409 changed)
-  const status = async (st, notes, extra, o) => { await post('/api/findings/' + f.finding_id + '/status', Object.assign({status: st, seen_status: f.status}, notes ? {notes} : {}, extra || {})); state.brief = null; state.dirty = true; done(st, o); };
+  // every change carries the status this panel showed (hotfix 2, H3): one made elsewhere since is not undone (409 changed);
+  // the id the site gives the change goes to the toast's Undo (panelChanged)
+  const status = async (st, notes, extra, o) => { const got = await post('/api/findings/' + f.finding_id + '/status', Object.assign({status: st, seen_status: f.status}, notes ? {notes} : {}, extra || {})); state.brief = null; state.dirty = true; done(st, Object.assign({}, o, {change: (got && got.change) || null})); };
   // a status a form took, checked as the menu's are (a reason for Let go and Lost, an amount for Paid): why it was not sent, or nothing
   const saveBy = async (st, given) => { const a = stAnswers(f, st, given, x); if(a.why) return a.why; await status(st, a.notes, a.extra); return null; };
   const form = spec => stForm(d, spec);
@@ -1334,15 +1339,15 @@ function stAnswers(f, st, given, x){
   const why = stReasonWhy(f.signal, st, note);
   return why ? {why} : out;
 }
-// A status set from an item's panel with what its form took (no browser box): {saved: true}, or {why} when the answers are
-// not enough (nothing is sent then). given: {note, amount}. seen: the status the panel showed; the site leaves an item that
-// changed since as it is (and says so).
+// A status set from an item's panel with what its form took (no browser box): {saved: true, change} (the id the site gave
+// the change, which its Undo names), or {why} when the answers are not enough (nothing is sent then). given: {note,
+// amount}. seen: the status the panel showed; the site leaves an item that changed since as it is (and says so).
 async function setFindingStatus(id, status, shortfall, signal, seen, charge, given){
   const f = state.detailId === id && state.detailF ? state.detailF : {finding_id: id, signal, charge_cents: charge};
   const a = stAnswers(Object.assign({}, f, {signal, charge_cents: charge}), status, given, state.detailId === id ? state.detailX : null);
   if(a.why) return {why: a.why};
-  await post('/api/findings/' + id + '/status', Object.assign({status}, seen ? {seen_status: seen} : {}, a.notes ? {notes: a.notes} : {}, a.extra));
-  return {saved: true};
+  const got = await post('/api/findings/' + id + '/status', Object.assign({status}, seen ? {seen_status: seen} : {}, a.notes ? {notes: a.notes} : {}, a.extra));
+  return got && got.change ? {saved: true, change: got.change} : {saved: true};
 }
 function stFormClose(d){
   const fm = d && d.querySelector && d.querySelector('#stForm');
@@ -1407,7 +1412,7 @@ function stSpec(f, st, saveWith, x){
 async function stChange(f, seq, st, given){
   const got = await setFindingStatus(f.finding_id, st, f.shortfall_cents, f.signal, f.status, f.charge_cents, given);
   if(got.why) return got.why;
-  panelChanged(f, st, seq);
+  panelChanged(f, st, seq, {change: got.change});
   return null;
 }
 function stOpen(f, d, seq, st){
@@ -1424,12 +1429,13 @@ function stOpen(f, d, seq, st){
 }
 function stSay(d, text){ const el = d && d.querySelector && d.querySelector('.st-err'); if(el) el.textContent = text; }
 // after a change: the lists are drawn again when the panel closes, kept answers are dropped, the toast says what changed
-// with Undo, and the walk goes on (a status that ends the work here opens the next item; Started and To do stay)
+// with Undo (o.change: the id the site gave the change, which the Undo names; none, no Undo), and the walk goes on (a
+// status that ends the work here opens the next item; Started and To do stay)
 function panelChanged(f, st, seq, o){
   o = o || {};
   const what = (state.brief && state.brief.labels ? labelOf(state.brief, f.signal).label : (f.title || 'the item')) + (f.payer_group ? ' · ' + f.payer_group : '');
   state.brief = null; state.dirty = true; panelCacheDrop();
-  state.panelUndo = st === f.status ? null : {id: f.finding_id, from: f.status, to: st, cents: f.recovered_cents, at: Date.now(), what};
+  state.panelUndo = st === f.status || !o.change ? null : {id: f.finding_id, from: f.status, to: st, change: o.change, at: Date.now(), what};
   panelToast(o.said || `${ST_SAID[st] || STATUS_WORDS[st] || st}: ${what}.`, {undo: state.panelUndo});      // this toast's Undo undoes this change
   const here = seq == null ? state.detailId === f.finding_id : (typeof panelShows !== 'function' || panelShows(seq, f.finding_id));
   if(!here || typeof openDetail !== 'function') return;
@@ -1446,15 +1452,16 @@ async function panelWalk(id, seq){
   if(!here()) return;
   return nx ? openDetail(nx, {walk: true}) : openDetail(id);
 }
-// Undo: the status back to what it was, with the status this change set as the one seen (one made elsewhere since is kept)
+// Undo: the site puts the item back exactly as it was before the change this toast names (its id), and records the change
+// and the Undo as neither work nor a decision (review G-1). It refuses, and changes nothing, when anything changed the item
+// since (another change, a person, an analysis): its words say so
 async function panelUndo(which){
   const u = which || state.panelUndo;          // a toast's own change (review uiv-f), or the newest one (the u key)
-  if(!u || u.done || Date.now() - u.at > 10000){ panelToast('Nothing to undo.'); return false; }
+  if(!u || u.done || !u.change || Date.now() - u.at > 10000){ panelToast('Nothing to undo.'); return false; }
   u.done = true; if(state.panelUndo === u) state.panelUndo = null;
-  const body = {status: u.from, seen_status: u.to, notes: 'Undone: back to ' + (STATUS_WORDS[u.from] || u.from)};
-  if(u.from === 'resolved' && u.cents != null) body.recovered_cents = u.cents;
-  try { await post('/api/findings/' + u.id + '/status', body); }
-  catch(e){ panelToast('Not undone: ' + (e.message || 'the site did not answer') + '.', {error: true, stay: true}); return true; }
+  try { await post('/api/findings/' + u.id + '/status', {undo_of: u.change}); }
+  catch(e){ if(e.code === 'changed'){ state.dirty = true; panelCacheDrop(); }      // the item moved since: show it as it is now
+    panelToast(e.code ? e.message : 'Not undone: ' + (e.message || 'the site did not answer') + '.', {error: true, stay: true}); return true; }
   state.brief = null; state.dirty = true; panelCacheDrop();
   panelToast(`Undone: ${u.what || 'the item'} is back to ${STATUS_WORDS[u.from] || u.from}.`);
   if(state.detailId === u.id && typeof openDetail === 'function') openDetail(u.id);

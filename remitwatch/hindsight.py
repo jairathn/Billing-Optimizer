@@ -697,8 +697,10 @@ def _moved_by(row: dict, fx: dict | None, ts: list[dict]) -> dict | None:
 
 
 def _acted_since(conn: sqlite3.Connection, listed: dict[str, str]) -> set[str]:
-    """The items a person acted on (any line of its history not the run's own) on or after the day each was listed."""
+    """The items a person acted on (any line of its history not the run's own) on or after the day each was listed. A
+    status change the person undid and the Undo itself are no act (actions.UNDONE, UNDO: the item is as it was)."""
     from . import states as S
+    from .actions import UNDO, UNDONE
     out: set[str] = set()
     if not listed or not _table(conn, "finding_events"):
         return out
@@ -706,7 +708,8 @@ def _acted_since(conn: sqlite3.Connection, listed: dict[str, str]) -> set[str]:
     for i in range(0, len(fids), 500):
         part = fids[i:i + 500]
         for fid, at in conn.execute(f"""SELECT finding_id, MAX(at) FROM finding_events WHERE finding_id IN ({','.join('?' * len(part))})
-                                        AND COALESCE(actor, '') != 'system' GROUP BY finding_id""", part):
+                                        AND COALESCE(actor, '') != 'system' AND COALESCE(kind, '') NOT IN (?, ?) GROUP BY finding_id""",
+                                    (*part, UNDONE, UNDO)):
             if at and S._pday(at) >= listed[fid]:
                 out.add(fid)
     return out
