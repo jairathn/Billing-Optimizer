@@ -22,11 +22,16 @@ On the same Federal Employee Program claims (180 days used as a safe date, two y
 grouped as a routine-rate review and as one-off items (SECOND_RATE_MIN_LINES raised, as tests/test_review_rates.py's V2
 does), these tests show the two agree on: what is listed, the dates shown, what is at risk in the next 14 days, what the
 skin substitute policy holds that can still be recovered, the day the items expire, the act-by words, the "Filing
-windows" words and the "valid" filter. Every name, number and amount here is invented. Both store kinds (the server's
-file store and the compact image the serverless cycle holds in memory)."""
+windows" words, the "valid" filter, and the page's own drawer and What to do box (in node). Every name, number and
+amount here is invented. Both store kinds (the server's file store and the compact image the serverless cycle holds in
+memory)."""
 from __future__ import annotations
 
+import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 from datetime import date, datetime, timedelta
 
@@ -41,6 +46,7 @@ from tests.test_review_rates import claim  # noqa: E402
 from tests.test_sizes_and_rates import World  # noqa: E402
 
 FEP = "FEDERAL EMPLOYEE PROGRAM"
+STATIC = os.path.join(ROOT, "remitwatch", "static")
 DUE, LAST = "2025-06-08", "2026-12-10"        # 180 days and two years from the remittance of 10 December 2024
 DUE2, LAST2 = "2025-07-09", "2027-01-10"      # the same from the remittance of 10 January 2025 (the second batch)
 SHORT = 11760 - 10000                         # each FEP visit's dollars short of the payer's usual $117.60
@@ -287,3 +293,50 @@ def test_the_valid_filter_dates_a_patterns_claims_by_their_target_as_it_dates_on
     assert got[("one_off", "2026-12-05")] == {"valid": none, "week": five, "month": five}, got
     for d in days[1:]:
         assert got[("pattern", d)] == got[("one_off", d)], (d, got[("pattern", d)], got[("one_off", d)])
+
+def _as_served(r: dict) -> dict:
+    """An item as the page receives it: the finding's columns the drawer and the What to do box read, its evidence read."""
+    keys = ("finding_id", "signal", "status", "shortfall_cents", "appeal_deadline", "legal_deadline", "deadline_basis")
+    return dict({k: r.get(k) for k in keys}, evidence=r["ev"])
+
+
+def _page(tmp_path, day: str, items: list[dict]) -> list[dict]:
+    """The page's own drawer notes (features.js drawerExtras) and What to do box (today.js whatToDoHtml) for these items on
+    the practice day `day`, in node (tests/pattern_dates_page_check.js), as plain text."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    f = tmp_path / f"items-{day}.json"
+    f.write_text(json.dumps(items))
+    res = subprocess.run([node, os.path.join(ROOT, "tests", "pattern_dates_page_check.js"), STATIC, day, str(f)],
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    text = lambda h: re.sub(r"\s+([.,;)])", r"\1", re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h))).strip()    # noqa: E731
+    return [{k: text(v) for k, v in o.items()} for o in json.loads(res.stdout)]
+
+
+def test_the_page_dates_a_patterns_claims_as_it_dates_one_offs_of_them(tmp_path, kind, monkeypatch):
+    """The page's own code, in node, on the items the daily runs made and kept. On 15 January 2025 a one-off's What to do
+    box says to file by 8 June 2025, and so does the review's. On 1 December 2026, past every safe date and inside the
+    payer's own last day, each one-off's box says to file by 10 December 2026 (as its words say to act by then), and so does
+    the review's; the review's drawer counts its five claims still inside their windows, the next closing on 10 December
+    2026, and each claim's File by names that day as the payer's own last day. On 11 December 2026 every window has closed,
+    for both."""
+    days = ["2025-01-15", "2026-12-01", "2026-12-11"]
+    got = _both(tmp_path, kind, monkeypatch, days, lambda w, d: [_as_served(r) for r in _fep(w)])
+    want = {"2025-01-15": ("File by Jun 8, 2025 (in 144 days)", "5 of its 5 lines ($88.00 of the gap) are still inside their "
+                           "windows today; the next closes on 2025-06-08.", "2025-06-08"),
+            "2026-12-01": ("File by Dec 10, 2026 (in 9 days)", "5 of its 5 lines ($88.00 of the gap) are still inside their "
+                           "windows today; the next closes on 2026-12-10.", "2026-12-10 (the payer's own last day)"),
+            "2026-12-11": ("The filing window closed on Dec 10, 2026.", "No line with a known deadline is still inside its "
+                           "window; the last closed on 2026-12-10.", "2026-12-10 (passed)")}
+    for day in days:
+        pattern, one_off = got[("pattern", day)], got[("one_off", day)]
+        assert [r["signal"] for r in pattern] == ["SECOND_RATE"] and [r["signal"] for r in one_off] == ["UNDERPAID_VS_OWN_RATE"] * 5
+        page = _page(tmp_path, day, pattern + one_off)
+        box, note, file_by = want[day]
+        assert [box in p["todo"] for p in page] == [True] * 6, (day, [p["todo"][:120] for p in page])
+        assert note in page[0]["drawer"], (day, page[0]["drawer"][:400])
+        # each claim's File by cell (after its allowed amount), with the words beside the date where there are any
+        cells = re.findall(r"\$100\.00 (\d{4}-\d\d-\d\d(?: \([^)]*\))?)", page[0]["drawer"])
+        assert cells == [file_by] * 5, (day, cells)
