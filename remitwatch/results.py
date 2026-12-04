@@ -19,7 +19,10 @@ THE MONEY AFTER THE FLAG (the lists "returned", by week, month, payer and reason
         sent through RemitWatch, a corrected claim or appeal marked Sent, a call or portal check logged, a patient or
         second payer billed; bookkeeping, marking a payment posted in EMA, is never work that brings money: real_work)
         and inside that payer's answer time after the work (the 90th percentile from the archive, states.response_days,
-        by the kind of work). When the work is on another item of the same service, the proof names that item;
+        by the kind of work), from the payer the work was aimed at (an appeal, a call or a fix: the item's payer; a bill to
+        a second payer, or any work on a second payer nobody billed: another payer, or the item's payer answering as the
+        second payer, the owner's decision 3; _aimed_at, review E-1). When the work is on another item of the same
+        service, the proof names that item;
     (b) missed by the practice's own systems, not worked in RemitWatch in time: money the practice's own systems missed,
         on the payment's own record (money from a payer other than the one that answered, on a service where no second
         payer had been billed; an 835 payment EMA never posted, then posted, always here whatever work came before it:
@@ -160,8 +163,9 @@ BUCKET_LABELS = {"a": "After work in RemitWatch", "b": "Missed by your systems, 
 # money the payer took back and paid again counts in the weaker of the two payments' groups (review rv3-money-1): RemitWatch's
 # own (a) only when both were, and money your systems missed (b) before money that came with nothing found (c)
 STRENGTH = {"a": 3, "b": 2, "c": 1}
-# what a money record carries only while it is matched (attribute's settle): never kept in an item's events
-MATCH_KEYS = ("id", "covers", "reverses", "before_flag", "read")
+# what a money record carries only while it is matched (attribute's settle): never kept in an item's events. 'role': the role
+# the payer paid in, 'primary' or 'secondary' (_payment_role), which only says whose money the work was aimed at (_aimed_at)
+MATCH_KEYS = ("id", "covers", "reverses", "before_flag", "read", "role")
 
 # What counts as a person's work on an item in RemitWatch, and how long the payer is given to answer each kind
 # (states.response_days: the payer's 90th percentile from the archive, at least its appeal decision time for an appeal)
@@ -1287,13 +1291,14 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
                 continue        # a payment on or before the flag: its reversal takes back money paid before the flag
             out[pair[0]].append({"id": rid, "date": d, "cents": amt, "kind": "payment", "source": "835", "payer": x.get("payer") or "",
                                  "group": _row_payer(x), "covers": cl, "reversed": True, "read": x.get("read"),
+                                 "role": _payment_role(x.get("status")),
                                  "text": f"{x.get('payer') or 'The payer'} paid {usd(amt)}{_line_words(x)} on {d} (835 remittance, "
                                          f"reversed on {str(by_key[x['reversed_by']].get('date') or '')[:10]})"})
             continue
         elig = [m for m in cl if d > items[m]["F"] and not _own(items[m]["item"], x)]
         if elig:
             out[elig[0]].append({"id": rid, "date": d, "cents": amt, "kind": "payment", "source": "835", "payer": x.get("payer") or "",
-                                 "group": _row_payer(x), "covers": cl, "read": x.get("read"),
+                                 "group": _row_payer(x), "covers": cl, "read": x.get("read"), "role": _payment_role(x.get("status")),
                                  "text": f"{x.get('payer') or 'The payer'} paid {usd(amt)}{_line_words(x)} on {d} (835 remittance)"})
     rev_of = {pid: rid for rid, pid in unseen.items() if pid is not None}
     for pid, p in sorted(pays.items(), key=lambda kv: (str(kv[1].get("posted") or ""), str(kv[0]))):
@@ -1322,6 +1327,7 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
         back_on = str(rows[rid].get("date") or "")[:10] if rid is not None else ""
         ev = {"id": pid, "date": posted, "cents": cents, "kind": "payment" if cents > 0 else "takeback", "source": "production",
               "payer": who, "group": p.get("group") or None, "covers": cl,
+              "role": p.get("role") if p.get("role") in ("primary", "secondary") else None,
               "text": (f"EMA posted {usd(cents)} from {who}{_line_words(p)} on {posted} (a check no 835 carries"
                        + (f", reversed on {back_on})" if back_on else ")")
                        if cents > 0 else f"EMA posted a takeback of {usd(-cents)} from {who}{_line_words(p)} on {posted}")}
@@ -1410,6 +1416,32 @@ def _known_payer(group: Any) -> bool:
     return group not in (None, "", "Unknown")
 
 
+def _payment_role(status: Any) -> str | None:
+    """The role an 835 payment came in, by its claim status: 'primary' (states.FIRST_PAYER_STATUS), 'secondary' (as the
+    second or third payer, states.SECOND_STATUS), else None."""
+    from .states import FIRST_PAYER_STATUS, SECOND_STATUS
+    s = str(status or "")
+    return "primary" if s in FIRST_PAYER_STATUS else "secondary" if s in SECOND_STATUS else None
+
+
+def _aimed_at(w: dict, r: dict, ev: dict) -> bool:
+    """Whether a payment is money from the payer a person's work was aimed at (review E-1; decision 1: only money the work
+    brought). Billing a second payer, and any work on an item whose work goes to another payer (routes.OTHER_PAYER: the
+    second plan never billed), is aimed at a payer other than the item's: the item's own payer paying as primary since is
+    its own reprocessing, never what the bill brought, while the item's payer answering in the second role after denying
+    as primary is what arrived (the owner's decision 3). Any other work (an appeal, a corrected claim, a call, a fix) is
+    aimed at the item's payer: another payer's money, a second payer's routine share say, is not what it brought. A payer
+    not named on either side is never a guess: the work keeps its credit."""
+    from .routes import OTHER_PAYER
+    item, paid = r.get("payer_group"), ev.get("group")
+    if not (_known_payer(item) and _known_payer(paid)):
+        return True
+    same = _same_payer(paid, item)
+    if w["kind"] == "billed" or r.get("signal") in OTHER_PAYER:
+        return not (same and ev.get("role") == "primary")
+    return same
+
+
 def _before_answer(w: dict, read: datetime | None, read_day: str) -> bool:
     """Whether work came before RemitWatch read the payment's remittance (the payer's answer on file): by the moments when
     both are known, else by the practice's days."""
@@ -1429,9 +1461,11 @@ def _bucket(conn: sqlite3.Connection, ev: dict, cover: list[str], reg: dict, wor
     payment carries: an 835 often comes days before its payment date, and a call made after the answer was on file did not
     bring the answer (review rv3-money-3). Else (b) when the money is money the practice's own systems missed (_found_why);
     else (c). EMA's posting of an 835 payment it had not posted is always (b): the payer paid before the flag, and posting
-    it is bookkeeping, never money a person's work brought (review E-7). Returns (bucket, the work credited with the item
-    that holds it ('item'), the answer time, why it was found, the newest work left out only because it came after the
-    remittance was on file (for the proof), or None)."""
+    it is bookkeeping, never money a person's work brought (review E-7). Work aimed at another payer than the one that paid
+    never brought the payment either (_aimed_at, review E-1). Returns (bucket, the work credited with the item that holds
+    it ('item'), the answer time, why it was found, the newest work left out only because it came after the remittance was
+    on file, with under 'aimed' the newest work inside the answer time left out only because it was aimed at another
+    payer (for the proof), or None)."""
     if ev.get("kind") == "posting":
         return "b", None, None, "unposted", None
     from .runtime import practice_date
@@ -1440,6 +1474,7 @@ def _bucket(conn: sqlite3.Connection, ev: dict, cover: list[str], reg: dict, wor
     read_day = practice_date(str(ev.get("read") or "")) if ev.get("read") else ""
     works = sorted(((w, m) for m in cover for w in real_work(work.get(m))), key=lambda wm: wm[0]["at"], reverse=True)
     late = None
+    aimed = None
     for w, m in works:
         if w["date"] >= ev["date"]:
             continue
@@ -1450,7 +1485,11 @@ def _bucket(conn: sqlite3.Connection, ev: dict, cover: list[str], reg: dict, wor
         win = _window(conn, r.get("payer_group"), r.get("payer_kind"), w["kind"], cache)
         gap = _days(w["date"], ev["date"])
         if gap is not None and gap <= win:
-            return "a", dict(w, item=m), win, None, None
+            if _aimed_at(w, r, ev):
+                return "a", dict(w, item=m), win, None, None
+            aimed = aimed or dict(w, item=m)
+    if aimed:
+        late = dict(late or {}, aimed=aimed)
     why = _found_why(ev, cover, reg)
     return ("b", None, None, why, late) if why else ("c", None, None, None, late)
 
@@ -1459,13 +1498,18 @@ def _rule_text(bucket: str, ev: dict, credit: dict | None, win: int | None, F: s
                late: dict | None = None) -> str:
     """Why a payment counts where it does, in words a person checks by hand. Work on another item of the same service is
     named with that item, so the list opens an item and its proof says where the work is (review rv2-12); work left out
-    because the payer's remittance was on file before it is named with the day it was on file (review rv3-money-3)."""
+    because the payer's remittance was on file before it is named with the day it was on file (review rv3-money-3), and
+    work aimed at another payer than the one that paid is named as such (review E-1)."""
     if bucket == "a" and credit:
         where = f" on item {credit['item']}, another item for this service" if credit.get("item") and own and credit["item"] != own else ""
         return (f"{ev['text']}: {_days(credit['date'], ev['date'])} days after the {WORK_PHRASES.get(credit['kind'], 'work')} of "
                 f"{credit['date']} by {credit['who']}{where}, inside the payer's {win}-day answer time")
     after = (f" before its remittance was on file on {late['read_day']} (the {WORK_PHRASES.get(late['kind'], 'work')} of "
              f"{late['date']} came after it)" if late and late.get("read_day") else "")
+    if late and late.get("aimed"):
+        aim = late["aimed"]
+        after += (f" toward the payer that paid (the {WORK_PHRASES.get(aim['kind'], 'work')} of {aim['date']} by {aim['who']} "
+                  f"was aimed at another payer)")
     if bucket == "b" and why == "unposted":
         # the rule that decided it (_bucket): work logged before EMA's posting is there and must not read as absent (E-7)
         return (f"{ev['text']}: money on {FOUND_WHY['unposted']}, flagged by RemitWatch on {F}; the payer had paid it before "
