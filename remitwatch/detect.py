@@ -263,6 +263,8 @@ VA_PAYER_IDS = frozenset({"VACCN", "TWVACCN"})
 VA_GROUP = ("VA Community Care", "va")
 # payer groups that hold many payers: within one, only the payer's own name says who a claim went to
 MANY_PAYER_GROUPS = ("Medicare Supplement carriers", "Self-funded plan TPAs")
+# the line items a G2211 denied for missing or invalid information is listed as (_g2211_correctable), by its remark
+G2211_LINE_SIGNALS = ("DENIED_MISSING_INFO", "DENIED_CODING", "DENIED_MISSING_MODIFIER", "ADDON_BUNDLED")
 # a Payment row in EMA is the insurer's when its activity or payment method says so (a copay or a card payment is the patient's)
 INSURER_PAYMENT = re.compile(r"INSURANCE|\bINS\b|ERA|835|EFT|PAYER", re.I)
 _SUBMISSION = re.compile(r"C(\d{1,3})$")
@@ -5997,8 +5999,8 @@ class Detector:
                 # each unit billed is a service of its own (a second Mohs stage, a third specimen): the denial is of all of
                 # them, each at the payer's rate for the part billed, never above the charge (T-C7); a payment the payer took
                 # back before this answer, or Medicare's share once another payer paid the coinsurance, is what it is worth
-                # to this payer (answered_worth, K14)
-                exp, basis = self.answered_worth(l, code, *self.line_expected(l, code))
+                # to this payer (answered_worth, K14). A G2211 at a payer with no G2211 rate yet: what it allows (_g2211_size)
+                exp, basis = self.answered_worth(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code)))
                 later = self.later_payment(l, expected=exp)
                 emit = self._emit
                 self._emit = lambda *a, **k: emit(*a, **dict(k, resolved_by=later))  # noqa: E731
@@ -12084,33 +12086,171 @@ class Detector:
 
     def _g2211_correctable(self, l: dict, top: str | None) -> bool:
         """A G2211 the payer declined for missing or invalid information (INFO_CARCS: CO-16 and its kin, the diagnosis pointer
-        among them) at a payer group that paid G2211 on more than half of at least 10 answers in the line's year: a claim to
+        among them) at a payer that paid G2211 on more than half of at least 10 answers in the line's year: a claim to
         correct and send again, like any other line's (the hand-check of 4 Dec 2026: Medicare Advantage G2211 lines denied
         CO-16 MA63 were on no list). Any other G2211 denial is the payer's G2211 policy: the owner's question G2211_DENIED, one
-        per payer and year. Answers are counted as that question counts them (stakes.g2211_answer: a duplicate is no answer,
-        an amount put on the patient is a payment). Not when the claim's visit carries modifier 25: Medicare does not pay
-        G2211 with such a visit (MLN Matters MM13473; plans that follow Medicare's rules do the same), so a corrected claim
-        would not be paid either."""
+        per payer and year, on the same count (_g2211_counts: in a group of many payers, each payer's own answers). Not when
+        the visit it is billed with carries modifier 25 on any answer the payer gave for that patient and day (_g2211_day):
+        Medicare does not pay G2211 with such a visit (MLN Matters MM13473; plans that follow Medicare's rules do the same),
+        so a corrected claim would not be paid either; nor when no answer of the payer shows an office visit that day (G2211
+        is an add-on to the visit: with no visit there is nothing to correct). A G2211 the rule no longer lists that an
+        earlier run listed leaves by the rule that let it go, unless a person worked it (_g2211_kept)."""
         if top not in INFO_CARCS:
             return False
-        if any(o.get("procedure_code") in EM_CODES and "25" in (o.get("modifiers_list") or [])
-               for o in self.lines_by_claim.get(l["claim_key"], [])):
-            return False
-        stats = self.__dict__.get("_g2211_stats")
-        if stats is None:
-            stats = self._g2211_stats = {}
+        memo = self.__dict__.setdefault("_g2211_memo", {})
+        if l["line_key"] in memo:
+            return memo[l["line_key"]]
+        d = self._g2211_counts().get(stakes.g2211_who(l) + (l["year"],)) or {}
+        paid, tot = d.get("paid", 0), d.get("paid", 0) + d.get("zero", 0)
+        why = None
+        if not (tot >= 10 and paid * 2 > tot):
+            why = "g2211_payer_policy"
+        else:
+            day = self._g2211_day(l)
+            if any(o.get("procedure_code") in EM_CODES and "25" in (o.get("modifiers_list") or []) for o in day):
+                why = "g2211_visit_25"
+            elif not any(o.get("procedure_code") in EM_CODES for o in day):
+                why = "g2211_no_visit"
+        memo[l["line_key"]] = ok = True if why is None else self._g2211_kept(l, why)
+        return ok
+
+    def _g2211_counts(self) -> dict[tuple, dict]:
+        """Every payer's G2211 answers in a year, counted once a run for both G2211 rules, the line rule (_g2211_correctable)
+        and the owner's question (G2211_DENIED), so the two can never both hold for one payer and year: {(payer group, the
+        payer's own name in a group of many payers or '', year): {'paid', 'zero', 'charge', 'allowed', 'carcs', 'old_zero',
+        'old_tot', 'kind', 'names', 'allowed_amounts'}}. An answer counts as stakes.g2211_answer says (a duplicate is no answer,
+        an amount put on the patient is a payment). In a group that holds many payers (MANY_PAYER_GROUPS) each payer is counted
+        on its own (stakes.g2211_who): one administrator's payments say nothing of another's. 'allowed_amounts' are the
+        amounts allowed on the answers that paid G2211 or put it on the patient, the size of a G2211 at a payer with no rate
+        of its own yet (_g2211_size)."""
+        got = self.__dict__.get("_g2211_count")
+        if got is not None:
+            return got
+        g: dict[tuple, dict] = defaultdict(lambda: {"paid": 0, "zero": 0, "charge": 0, "allowed": 0, "carcs": Counter(), "old_zero": 0,
+                                                    "old_tot": 0, "names": Counter(), "allowed_amounts": []})
+        for l in self.lines:
+            if l.get("procedure_code") != "G2211" or l.get("claim_status_code") not in ("1", "19"):
+                continue
+            grp, own = stakes.g2211_who(l)
+            d = g[(grp, own, l["year"])]
+            how = stakes.g2211_answer(l, self.adj.get(l["line_key"], []))     # guard JLM (A): a denial only when it is one
+            d["old_zero"] += 0 if (l.get("paid_cents") or 0) > 0 else 1
+            d["old_tot"] += 1
+            if own:
+                d["names"][str(l.get("payer_name") or "").strip()] += 1
+            if how == "skip":
+                continue
+            if (l.get("paid_cents") or 0) > 0 or how == "covered":
+                d["paid"] += 1
+                d["allowed"] += l.get("allowed_cents") or 0
+                if (l.get("allowed_cents") or 0) > 0:
+                    d["allowed_amounts"].append(int(l["allowed_cents"]))
+            else:
+                d["zero"] += 1
+                _a, top, _pr, _c = self._line_carcs(l)
+                if top:
+                    d["carcs"][top] += 1
+            d["charge"] += l.get("charge_cents") or 0
+            d["kind"] = l["payer_kind"]
+        self._g2211_count = dict(g)
+        return self._g2211_count
+
+    def _g2211_day(self, l: dict) -> list[dict]:
+        """Every other line the G2211's payer answered for the same patient and day of service: on the G2211's own answer, on
+        another answer to the same claim id (a payer that splits one claim into two answers), and on the patient's other
+        claims that day (stakes.patient_claims: the same member id and first name). A G2211 with no date of service is read
+        against its own answer alone."""
+        idx = self.__dict__.get("_g2211_index")
+        if idx is None:
+            cands = [x for x in self.lines if x.get("procedure_code") == "G2211" and not (x.get("paid_cents") or 0)]
+            bills = {bill_of(x.get("patient_control_number")) for x in cands} - {""}
+            by_bill: dict[str, set] = defaultdict(set)
             for x in self.lines:
-                if x.get("procedure_code") != "G2211" or x.get("claim_status_code") not in ("1", "19"):
-                    continue
-                how = stakes.g2211_answer(x, self.adj.get(x["line_key"], []))
-                if how == "skip":
-                    continue
-                s = stats.setdefault((x["payer_group"], x["year"]), [0, 0])
-                s[1] += 1
-                if (x.get("paid_cents") or 0) > 0 or how == "covered":
-                    s[0] += 1
-        paid, tot = stats.get((l["payer_group"], l["year"]), (0, 0))
-        return tot >= 10 and paid * 2 > tot
+                b = bill_of(x.get("patient_control_number"))
+                if b in bills:
+                    by_bill[b].add(x["claim_key"])
+            idx = self._g2211_index = {"bill": by_bill,
+                                       "patient": stakes.patient_claims(self, sorted({x["claim_key"] for x in cands}), "g2_pp")}
+        day = lambda x: str(x.get("service_date") or x.get("statement_from") or "")[:10]     # noqa: E731
+        dos, payer, own = day(l), stakes.g2211_who(l), l["claim_key"]
+        if not dos:
+            return [o for o in self.lines_by_claim.get(own, []) if o["line_key"] != l["line_key"]]
+        keys = {own} | idx["bill"].get(bill_of(l.get("patient_control_number")), set()) | set(idx["patient"].get(own, ()))
+        return [o for ck in sorted(keys) for o in self.lines_by_claim.get(ck, [])
+                if o["line_key"] != l["line_key"] and day(o) == dos and (ck == own or stakes.g2211_who(o) == payer)]
+
+    def _g2211_kept(self, l: dict, why: str) -> bool:
+        """A G2211 line the line rule does not list (_g2211_correctable), for the reason `why` names: the payer no longer paid
+        G2211 on more than half of its answers (g2211_payer_policy: its G2211 is the owner's question, G2211_DENIED, once it
+        has 25), a visit with modifier 25 that day (g2211_visit_25), no visit that day (g2211_no_visit). An item an earlier run
+        listed for the line, To do and untouched, leaves by that named rule, its dollars counted under it (meta ema:wiring),
+        the self-check's route out and the decision log's rule (Detector.retired), never vanished. One a person worked (a
+        note, an appeal, a fax, any status of theirs, To do set back included: its status changed at some time), or one the
+        rules closed with its proof, stays as it is: True, the line is still listed. A person's decision is never
+        overwritten."""
+        prior = self.__dict__.get("_g2211_prior")
+        if prior is None:
+            prior = self._g2211_prior = {}
+            c = self.conn
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='findings'").fetchone():
+                rows = c.execute("""SELECT finding_id, line_key, signal, status, shortfall_cents FROM findings
+                                    WHERE procedure_code='G2211' AND line_key IS NOT NULL""").fetchall()
+                work = self._prior_work({r[0] for r in rows})
+                for fid, lk, _sig, st, short in rows:
+                    if fid in {_fid(s, lk) for s in G2211_LINE_SIGNALS}:
+                        w = work.get(fid) or {}
+                        prior.setdefault(lk, []).append({"fid": fid, "status": st or "open", "cents": short or 0,
+                                                         "worked": bool(w.get("worked") or w.get("touched"))})
+        rows = prior.get(l["line_key"]) or []
+        if any(r["worked"] or r["status"] != "open" for r in rows):
+            return True
+        for r in rows:
+            stakes.retire(self, r["fid"], why, r["cents"])
+        return False
+
+    def _g2211_size(self, l: dict) -> tuple[int | None, str]:
+        """What a G2211 the line rule lists is worth: the payer's usual G2211 rate (line_expected); at a payer with no rate of
+        its own yet (its G2211 answers went to the patient's deductible, or too few were paid), the middle of the amounts the
+        payer allowed on its G2211 answers that year that paid G2211 or put it on the patient (_g2211_counts), never above the
+        charge."""
+        rate, _b, _r = self._expected_allowed(l, "G2211")
+        vals = sorted((self._g2211_counts().get(stakes.g2211_who(l) + (l["year"],)) or {}).get("allowed_amounts") or [])
+        if rate is not None or not vals:
+            return self.line_expected(l, "G2211")
+        mid, n = vals[len(vals) // 2], len(vals)
+        who = (l.get("payer_name") if stakes.g2211_who(l)[1] else l.get("payer_group")) or "the payer"
+        basis = (f"no usual G2211 rate for {who} yet: the middle of the amounts it allowed for G2211 on its {n} answer"
+                 f"{'s' if n != 1 else ''} in {l['year']} that paid it or put it on the patient (${mid / 100:,.2f})")
+        charge = l.get("charge_cents") or 0
+        if 0 < charge < mid:
+            return charge, f"{basis}, capped at the line's charge"
+        return mid, basis
+
+    def _g2211_group_question(self, groups: dict[tuple, dict]) -> None:
+        """The G2211 question an earlier release raised for a whole group of many payers on the group's count (G2211_DENIED
+        keyed by the group and year; `groups`, that count summed again from each payer's): each payer of such a group has its
+        own question now (_g2211_counts). The group's item, To do and untouched, leaves by the named rule g2211_per_payer
+        (Detector.retired: the self-check's route out and the decision log's rule), never vanished. One a person worked stays
+        as they left it, raised on the group's count while that count raises it."""
+        if not groups:
+            return
+        fids = {_fid("G2211_DENIED", grp, year): (grp, year) for grp, year in groups}
+        work = self._prior_work(set(fids))
+        for fid, (grp, year) in sorted(fids.items(), key=lambda kv: kv[1]):
+            if fid not in work:
+                continue                    # never raised for the whole group: nothing to carry
+            w = work[fid]
+            if not (w.get("worked") or w.get("touched")):
+                stakes.retire(self, fid, "g2211_per_payer", 0)
+                continue
+            d = groups[(grp, year)]
+            tot = d["paid"] + d["zero"]
+            if tot >= 25 and d["zero"] / tot >= 0.5:
+                base = {"payer_group": grp, "payer_kind": d.get("kind"), "year": year, "payer_name": grp}
+                self._emit("G2211_DENIED", "info", "low", "review", f"{grp} {year}: G2211 denied on {d['zero']} of {tot} visits", None, None, None,
+                           top_of(d["carcs"])[0] if d["carcs"] else None, None,
+                           {"paid": d["paid"], "zero": d["zero"], "carcs": dict(d["carcs"].most_common(4)), "charge_cents": d["charge"],
+                            "kept_for_its_work": True}, key_parts=(grp, year), claim=base)
 
     def _ratio(self, payer_group: str | None, code: str | None) -> float | None:
         """What a payer group paid of the charge for a code over the newest 12 months of remittances (10 paid lines at least)."""
@@ -15065,33 +15205,29 @@ class Detector:
             self._emit("FEE_SKIM", "fees", "medium", "opt_out", f"${f['cents']/100:,.2f} in payment fees withheld by {f['payer_name']} in {f['month']}", None, None, f["cents"], None, None,
                        {"count": f["n"], "references": dict(f["refs"].most_common(5))}, key_parts=key, claim=f)
 
-        g = defaultdict(lambda: {"paid": 0, "zero": 0, "charge": 0, "allowed": 0, "carcs": Counter(), "old_zero": 0, "old_tot": 0})
-        for l in self.lines:
-            if l.get("procedure_code") == "G2211" and l.get("claim_status_code") in ("1", "19"):
-                d = g[(l["payer_group"], l["year"])]
-                how = stakes.g2211_answer(l, self.adj.get(l["line_key"], []))     # guard JLM (A): a denial only when it is one
-                d["old_zero"] += 0 if (l.get("paid_cents") or 0) > 0 else 1
-                d["old_tot"] += 1
-                if how == "skip":
-                    continue
-                if (l.get("paid_cents") or 0) > 0 or how == "covered":
-                    d["paid"] += 1
-                    d["allowed"] += l.get("allowed_cents") or 0
-                else:
-                    d["zero"] += 1
-                    _a, top, _pr, _c = self._line_carcs(l)
-                    if top:
-                        d["carcs"][top] += 1
-                d["charge"] += l.get("charge_cents") or 0
-                d["kind"] = l["payer_kind"]
-        for (grp, year), d in g.items():
+        # the owner's G2211 question, one per payer and year, on the count the line rule reads too (_g2211_counts: in a group
+        # of many payers, each payer's own answers), so a payer's G2211 is never both its question and a line to correct
+        groups: dict[tuple, dict] = {}
+        for (grp, own, year), d in self._g2211_counts().items():
             tot = d["paid"] + d["zero"]
-            stakes.g2211_route(self, grp, year, d, tot)        # guard JLM (A): a question the new count no longer raises leaves by rule
+            if own:
+                # a group of many payers was counted as one before: its own question, summed again (_g2211_group_question)
+                gd = groups.setdefault((grp, year), {"paid": 0, "zero": 0, "charge": 0, "carcs": Counter(), "old_zero": 0, "old_tot": 0})
+                for k in ("paid", "zero", "charge", "old_zero", "old_tot"):
+                    gd[k] += d[k]
+                gd["carcs"].update(d["carcs"])
+                gd["kind"] = d.get("kind") or gd.get("kind")
+            else:
+                stakes.g2211_route(self, (grp, year), d, tot)   # guard JLM (A): a question the new count no longer raises leaves by rule
             if tot >= 25 and d["zero"] / tot >= 0.5:
-                base = {"payer_group": grp, "payer_kind": d.get("kind"), "year": year, "payer_name": grp}
-                self._emit("G2211_DENIED", "info", "low", "review", f"{grp} {year}: G2211 denied on {d['zero']} of {tot} visits", None, None, None,
+                name = (d["names"].most_common(1)[0][0] or own) if own else grp
+                label = f"{name} ({grp})" if own else grp
+                base = {"payer_group": grp, "payer_kind": d.get("kind"), "year": year, "payer_name": name}
+                self._emit("G2211_DENIED", "info", "low", "review", f"{label} {year}: G2211 denied on {d['zero']} of {tot} visits", None, None, None,
                            top_of(d["carcs"])[0] if d["carcs"] else None, None,
-                           {"paid": d["paid"], "zero": d["zero"], "carcs": dict(d["carcs"].most_common(4)), "charge_cents": d["charge"]}, key_parts=(grp, year), claim=base)
+                           {"paid": d["paid"], "zero": d["zero"], "carcs": dict(d["carcs"].most_common(4)), "charge_cents": d["charge"]},
+                           key_parts=(grp, own, year) if own else (grp, year), claim=base)
+        self._g2211_group_question(groups)
 
         for row in c.execute("""SELECT substr(COALESCE(l.service_date,l.payment_date),1,4) yr, a.reason_code, SUM(a.amount_cents) amt, COUNT(*) n
                                 FROM adjustments a JOIN lines l ON l.line_key=a.line_key JOIN transactions t ON t.transaction_key=l.transaction_key
