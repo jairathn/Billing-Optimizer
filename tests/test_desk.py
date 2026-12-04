@@ -20,10 +20,10 @@ CATEGORIES = ("denial", "bundling", "downcoding", "underpayment")
 
 
 def _client(tmp_path, monkeypatch):
-    """A store with a routine-rate pattern whose claims close ten days ago, in three days and in five months; whole
-    claims denied for five reasons; denied, bundled and underpaid lines; two items to decide (one made here, and the
-    whole claim denied as filed too late, which the detector gives no filing date), one sent long ago and one whose
-    window closed last week."""
+    """A store with a routine-rate pattern (made eleven days ago) whose claims close ten days ago, in three days and in
+    five months; whole claims denied for five reasons; denied, bundled and underpaid lines; two items to decide (one
+    made here, and the whole claim denied as filed too late, which the detector gives no filing date), one sent long ago
+    and one whose window closed last week."""
     from fastapi.testclient import TestClient
 
     from remitwatch import api
@@ -51,6 +51,10 @@ def _client(tmp_path, monkeypatch):
                                 + sv("11102", "180.00", "120.00", "120.00", "CAS*CO*45*60.00~", dos=dos), dos=dos, charge="330.00", paid="120.00")
                             for i in range(4)], paid(20))
     st = Store(db)
+    # the routine-rate pattern is made eleven days ago, while every claim was inside its window: a review on file keeps its
+    # claims past their due dates, and a new one lists only the claims a one-off item of them would list (release check of
+    # rv-fix, F1). Then today's run
+    Detector(st, run_id="desk-made", today=(today - timedelta(days=11)).isoformat()).run()
     Detector(st, run_id="desk").run()
     money = "category IN ('denial','bundling','downcoding','underpayment') AND signal != 'SECOND_RATE'"
     # one of these has no filing date: the whole claim denied as filed too late (CO-29), an item to decide. The pages are

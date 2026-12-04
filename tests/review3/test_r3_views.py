@@ -98,7 +98,9 @@ def test_the_weekly_report_says_fewer_findings_are_due_than_it_capped(tmp_path):
 def _big_pattern(tmp_path):
     """Aetna 99214: usual $117.60 on 850 January visits (a clear majority of the year's: a usual rate needs one, trace finding
     T-N4). From March, $100.00 (a rate change): 500 visits paid 215 days ago (windows closed) and 30 visits paid 10 days ago
-    (windows open for 170 more days)."""
+    (windows open for 170 more days). The pattern is found 100 days ago, while the 500 were inside their windows, and the
+    30 join it today: a pattern on file keeps the claims it lists, and a new one lists only the claims inside their windows
+    (release check of rv-fix, F1)."""
     today = date.today()
     old_pay, new_pay = today - timedelta(days=215), today - timedelta(days=10)
     old_dos, new_dos = old_pay - timedelta(days=15), new_pay - timedelta(days=15)
@@ -108,6 +110,7 @@ def _big_pattern(tmp_path):
                         pay_date=f8(jan + timedelta(days=15)))
     store.close()
     store = build_store(tmp_path, [claim(20000 + i, "99214", "223.65", "100.00", dos=f8(old_dos)) for i in range(500)], payer="AETNA", pay_date=f8(old_pay))
+    Detector(store, run_id="t-made", today=(today - timedelta(days=100)).isoformat()).run()
     store.close()
     store = build_store(tmp_path, [claim(30000 + i, "99214", "223.65", "100.00", dos=f8(new_dos)) for i in range(30)], payer="AETNA", pay_date=f8(new_pay))
     Detector(store, run_id="t").run()
