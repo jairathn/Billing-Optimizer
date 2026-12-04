@@ -17,11 +17,17 @@ codes.payer_group_kind gives, the claim filing indicator included). And an answe
 never closes the credit (states._names_medicaid), even with the named-payer hold switched off. So both credits stay
 listed as before #677 (the credit in Work now for a refund, the denial waiting under it); once the named Medicare
 Advantage plan answers under the company's name with its Medicare Advantage filing indicator and denies the claim too,
-the credit closes as #677 has it. Every patient, claim, payer and amount is invented. Both store kinds."""
+the credit closes as #677 has it. Every patient, claim, payer and amount is invented. Both store kinds.
+
+The owner switched the named-payer hold off on 4 Dec 2026 (states.NAMED_PAYER_HOLDS; tests/test_owner_677_named_plan.py).
+The tests here switch it on (the fixture _hold_on) and hold its rules for the day it is switched on. The Medicaid test
+below switches it off again: a named Medicaid plan keeps the credit listed either way."""
 from __future__ import annotations
 
 import os
 import sys
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -34,6 +40,11 @@ from tests.test_sweep_fix3 import _env, kind, run, world  # noqa: E402,F401
 ANSWERING = "ANTHEM TEST"                       # Anthem / BCBS, commercial
 MEDICAID_PLAN = "ANTHEM TEST MEDICAID"          # Anthem / BCBS Medicaid, kind medicaid: the same company by its first word
 MA_PLAN = "ANTHEM TEST MEDICARE ADVANTAGE"      # Anthem Medicare Advantage
+
+
+@pytest.fixture(autouse=True)
+def _hold_on(monkeypatch):
+    monkeypatch.setattr(states, "NAMED_PAYER_HOLDS", True)
 
 
 def _same_company_world(store, lg, tmp_path, *, n, named):
@@ -64,7 +75,7 @@ def test_a_credit_stays_listed_while_the_ma_plan_a_commercial_answer_names_has_n
 
 
 def test_a_named_medicaid_plan_keeps_the_credit_listed_with_the_hold_switched_off(world, tmp_path, monkeypatch):
-    """NAMED_PAYER_HOLDS off (the owner's question): a credit closes on the payers' answers whatever payer they name, but
+    """NAMED_PAYER_HOLDS off (the owner's decision of 4 Dec 2026): a credit closes on the payers' answers whatever payer they name, but
     never when they name a Medicaid plan: the patient is that plan's member, and what such a member paid is a refund
     question."""
     monkeypatch.setattr(states, "NAMED_PAYER_HOLDS", False)

@@ -23,7 +23,11 @@ under the settled credit as 683befd had it.
 Here traditional Medicare answers a visit CO-109 ("send the claim to the right contractor or plan"), or CO-24 (covered
 under a managed care plan), and its 835 names a Medicare Advantage plan as the payer to bill. That plan never answered.
 The patient paid $125.00 of the $223.65 charge and $98.65 was taken off their balance. The plan may still owe the service,
-and the patient's payment may then be owed back. Every patient, claim, payer and amount is invented. Both store kinds."""
+and the patient's payment may then be owed back. Every patient, claim, payer and amount is invented. Both store kinds.
+
+The owner decided on 4 Dec 2026 that #677 closes these credits too, as a denial the patient paid in full is closed: the
+hold is switched off (states.NAMED_PAYER_HOLDS is False) and tests/test_owner_677_named_plan.py holds the rule in force.
+The tests here switch the hold on (the fixture _hold_on) and hold its rules for the day the owner switches it on."""
 from __future__ import annotations
 
 import datetime as dt
@@ -47,6 +51,13 @@ TODAY = "2024-06-03"
 MA_PLAN = "TESTCARE MEDICARE ADVANTAGE"
 BC_835 = "BLUE CROSS TEST"
 BC_PLAN = "BLUE CROSS TEST MEDICARE ADVANTAGE"      # the same company's own Medicare Advantage plan
+
+
+@pytest.fixture(autouse=True)
+def _hold_on(monkeypatch):
+    """The hold is built and switched off by the owner's decision of 4 Dec 2026; these tests hold its rules switched on.
+    A test of the hold switched off sets it off again itself."""
+    monkeypatch.setattr(states, "NAMED_PAYER_HOLDS", True)
 
 
 def after(d: int) -> dt.date:
@@ -156,7 +167,7 @@ def test_the_service_is_listed_as_it_was_before_677(world, tmp_path, reason):
 
 
 def test_the_hold_switches_off_in_one_place(world, tmp_path, monkeypatch):
-    """NAMED_PAYER_HOLDS off: the credit closes as #677 had it, the named plan or not (the owner will be asked)."""
+    """NAMED_PAYER_HOLDS off (the owner's decision of 4 Dec 2026): the credit closes as #677 has it, the named plan or not."""
     monkeypatch.setattr(states, "NAMED_PAYER_HOLDS", False)
     store, lg = world
     link = _world(store, lg, tmp_path, n=81, reason=("CO", "109"), names_plan=True)
