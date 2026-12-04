@@ -9,15 +9,16 @@ payer: its name, its id, or both) and that payer has not answered the claim, the
 (states._named_payer_waits, switched off by states.NAMED_PAYER_HOLDS): the service is listed as it was before #677, the
 credit in Work now (refund the patient's $125.00) and Medicare's denial waiting under that listed credit. The named payer
 has answered when a standing answer of the bill (any submission, paid or denied) comes from that payer's own id or own
-name, or from its company or group where the payer name rules know both names (settled.same_company); so an answer that
-names a plan of the answering payer's own company names no other payer, and the credit closes as before. A name the rules
-do not know is matched by its own words only (as detect._one_payer joins two sends), never by a first word it shares; an
-id is matched by an answer that carries the same payer id (round 2 of the release check). Then (683befd,
-once.listed_once) a denial of a service whose credit the patient settled waits under that credit only when every reason
-it carries is one of NOT_OURS_OR_NOT_COVERED (F7b): its own reason, its own 835 answers' and, for a denial EMA alone
-shows, each of its lines'. Any other reason (a CO-16 to correct and send again, on the 835 or only in EMA), or a line
-with no reason on file, is work of its own and stays in Work now. An item that is no denial, decided as the credit on its
-line, waits under the settled credit as 683befd had it.
+name, or from the same kind of plan of its company where the payer name rules know both names (settled.same_company and
+the kind of plan: a company's commercial plan is not its Medicare Advantage or Medicaid plan); an answer that names a
+Medicaid plan to bill never closes the credit (its patient is that plan's member). A name the rules do not know is
+matched by its own words only (as detect._one_payer joins two sends), never by a first word it shares; an id is matched
+by an answer that carries the same payer id (round 2 of the release check). Then (683befd, once.listed_once) a denial of
+a service whose credit the patient settled waits under that credit only when every reason it carries is one of
+NOT_OURS_OR_NOT_COVERED (F7b): its own reason, its own 835 answers' and, for a denial EMA alone shows, each of its
+lines'. Any other reason (a CO-16 to correct and send again, on the 835 or only in EMA), or a line with no reason on
+file, is work of its own and stays in Work now. An item that is no denial, decided as the credit on its line, waits
+under the settled credit as 683befd had it.
 
 Here traditional Medicare answers a visit CO-109 ("send the claim to the right contractor or plan"), or CO-24 (covered
 under a managed care plan), and its 835 names a Medicare Advantage plan as the payer to bill. That plan never answered.
@@ -220,14 +221,15 @@ def test_two_answers_where_only_one_names_the_plan_hold_the_credit(world, tmp_pa
     _as_before_677(store, link)
 
 
-def test_a_plan_of_the_answering_payers_own_company_is_no_other_payer(world, tmp_path):
-    """The Blue Cross test payer answers CO-109 and names its own Medicare Advantage plan: the same company (Anthem / BCBS
-    and Anthem Medicare Advantage), not another payer, so the credit closes as #677 has it."""
+def test_a_plan_of_the_answering_payers_own_company_is_another_payer(world, tmp_path):
+    """The Blue Cross test payer answers CO-109 on its commercial plan and names its own company's Medicare Advantage plan
+    (Anthem / BCBS and Anthem Medicare Advantage). That plan is another payer, and it has not answered: the service is
+    listed as it was before #677 (round 2 of the release check: tests/test_rv_check_r2_same_company_plan.py)."""
     store, lg = world
     trace = _answer(store, n=86, payer=BC_835, cfi="12", names=BC_PLAN)
     link = _ema(store, lg, tmp_path, n=86, trace=trace, payer=P["bcbs"])
     run(store, TODAY)
-    _closed_as_677(store, link)
+    _as_before_677(store, link)
 
 
 def test_a_payer_that_shares_only_a_first_word_with_the_plan_is_no_answer_of_it(world, tmp_path):

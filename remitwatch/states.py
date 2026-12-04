@@ -3398,10 +3398,11 @@ def _own_words(name: Any) -> str:
 def _payer_answered(name: str, pid: str, rows: list[dict]) -> bool:
     """Whether the payer an 835 named to bill (`name`, `pid`: its name and its id, either may be missing) has answered the
     claim: one of `rows` (the bill's standing answers, every submission, paid or denied) comes from that payer's own id or
-    its own name, or from its company or group (settled.same_company, payer groups as codes.payer_group_kind names them)
-    where the payer name rules know both names. A name the rules do not know, or one only a group of many payers holds, is
-    matched by its own words only, as detect._one_payer joins two sends: never by a first word it shares with another
-    payer."""
+    its own name, or from its company and kind of plan (settled.same_company, and the kind codes.payer_group_kind gives:
+    commercial, Medicare Advantage, Medicaid...) where the payer name rules know both names. A company's other plan is
+    another payer: its commercial plan's answer is no answer of its Medicaid or Medicare Advantage plan (the release check
+    of rv-fix). A name the rules do not know, or one only a group of many payers holds, is matched by its own words only,
+    as detect._one_payer joins two sends: never by a first word it shares with another payer."""
     from .codes import normalize_payer
     from .detect import MANY_PAYER_GROUPS
     from .settled import same_company
@@ -3416,15 +3417,15 @@ def _payer_answered(name: str, pid: str, rows: list[dict]) -> bool:
         if not known or not y.get("payer"):
             continue
         yg, yk = normalize_payer(y["payer"])
-        if yk != "other" and yg not in _LOOSE_GROUPS and yg not in MANY_PAYER_GROUPS and same_company(grp, row_group(y)[0]):
+        rg, rk = row_group(y)
+        if yk != "other" and yg not in _LOOSE_GROUPS and yg not in MANY_PAYER_GROUPS and rk == kind and same_company(grp, rg):
             return True
     return False
 
 
 def _named_payer_waits(fx: dict, mine: list[dict]) -> bool:
     """#677's exception (NAMED_PAYER_HOLDS): one of the answers to the service names a payer to bill (NM1*PR: its name, its
-    id, or both) that has not answered the claim (_payer_answered: by its id, its name, or its company). A plan of the
-    answering payer's own company is no other payer: its answer is the plan's."""
+    id, or both) that has not answered the claim (_payer_answered: by its id, its name, or its company and kind of plan)."""
     if not NAMED_PAYER_HOLDS:
         return False
     rows = standing_rows(list(fx["r835"]["rows"]) + list(fx["r835"].get("day_rows") or ()))
@@ -3435,12 +3436,19 @@ def _named_payer_waits(fx: dict, mine: list[dict]) -> bool:
     return False
 
 
+def _names_medicaid(mine: list[dict]) -> bool:
+    """One of the answers names a Medicaid plan to bill (NM1*PR, by a name the payer name rules place): the 835 says the
+    patient is that plan's member, and what a Medicaid plan's member paid is a refund question (_patient_paid_may_settle)."""
+    from .codes import normalize_payer
+    return any(normalize_payer(str(x["corrected"]).strip())[1] == "medicaid" for x in mine if str(x.get("corrected") or "").strip())
+
+
 def _not_ours_answers(fx: dict, ln: dict, standing: list[dict]) -> tuple[list[dict], set] | None:
     """#677: the standing 835 answers to an EMA line's service (its day and code) and their reasons ((group, code) pairs),
     when there is at least one, every one paid nothing, is no Medicaid plan's, and gives only reasons of
-    NOT_OURS_OR_NOT_COVERED, and none names another payer to bill that has not answered the claim (_named_payer_waits);
-    else None. Never under the owner's switch patient_paid_settles off or for a Medicaid plan's member
-    (_patient_paid_may_settle: what such a member paid is a refund question)."""
+    NOT_OURS_OR_NOT_COVERED, none names a Medicaid plan to bill (_names_medicaid), and none names another payer to bill
+    that has not answered the claim (_named_payer_waits); else None. Never under the owner's switch patient_paid_settles
+    off or for a Medicaid plan's member (_patient_paid_may_settle: what such a member paid is a refund question)."""
     if not _patient_paid_may_settle(fx):
         return None
     mine = [x for x in standing if (x["svc"] or "")[:10] == ln["svc"] and ln["cpt"] in (x["code"], x["ocode"])]
@@ -3454,7 +3462,7 @@ def _not_ours_answers(fx: dict, ln: dict, standing: list[dict]) -> tuple[list[di
         if not here or any(c not in NOT_OURS_OR_NOT_COVERED for _g, c in here):
             return None
         said |= here
-    if _named_payer_waits(fx, mine):
+    if _names_medicaid(mine) or _named_payer_waits(fx, mine):
         return None
     return mine, said
 
