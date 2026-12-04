@@ -928,10 +928,11 @@ def _candidates(conn: sqlite3.Connection, items: dict[str, dict]) -> set[str]:
 
 def _facts(conn: sqlite3.Connection, items: list[dict], today: str, errors: list) -> dict[str, dict]:
     """The 835 adjudications (reversals paired) and EMA's postings of each item's services, from states.facts_of: the
-    same rows the item's story shows."""
+    same rows the item's story shows, less the 835 rows of another part of the service (_same_part)."""
     from . import states
     out: dict[str, dict] = {}
     ctx = None
+    line_of = {it.get("finding_id"): it.get("line_key") for it in items}
     for part in _chunks(items, FACTS_CHUNK):
         try:
             got = states.facts_of(conn, part, outcomes={}, today=today, context=ctx)
@@ -941,11 +942,26 @@ def _facts(conn: sqlite3.Connection, items: list[dict], today: str, errors: list
             errors.append(f"facts_of: {type(exc).__name__}: {str(exc)[:200]}")
             continue
         for fid, fx in got.items():
-            out[fid] = {"rows": (fx.get("r835") or {}).get("rows") or [], "pays": (fx.get("ema") or {}).get("pays") or []}
+            out[fid] = {"rows": _same_part((fx.get("r835") or {}).get("rows") or [], line_of.get(fid)),
+                        "pays": (fx.get("ema") or {}).get("pays") or []}
             if ctx is None:
                 ctx = fx.get("ctx")
         del got
     return out
+
+
+def _same_part(rows: list[dict], line_key: Any) -> list[dict]:
+    """The 835 rows that pay toward the part of the service the item's own line bills (codes.component_of: '26' the
+    reading, 'TC' the technical part, '' the whole service), by detection's rule (detect.pays_part, review money-7). states
+    matches rows by date of service and code only, so a payment of the technical part after work on a denied reading was
+    counted as money back on it (review E-6). An item with no line of its own on file keeps every row, as before."""
+    own = next((x for x in rows if line_key and x.get("line_key") == line_key), None)
+    if own is None:
+        return rows
+    from .codes import component_of
+    from .detect import pays_part
+    want = component_of(own.get("modifiers"))
+    return [x for x in rows if pays_part(component_of(x.get("modifiers")), want)]
 
 
 def _pattern_claims(items: dict[str, dict]) -> tuple[dict[str, dict], dict[str, str]]:
