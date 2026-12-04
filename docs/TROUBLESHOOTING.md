@@ -230,13 +230,19 @@ now past its last window.
 **A loss sits in a week you did not expect.** Each loss gets its day once, from the run that first saw the item closed,
 and keeps it (Results' "Lost to deadlines"; docs/OPERATIONS.md says the rule). Where to look: the item's row in the
 store's `results_items`. `lost_on` is the day of a loss a run saw leave Work now. In `flag_info`, `closed_on` is the day
-of a loss no run saw leave Work now (it was Waiting, or already closed when first flagged), `lost_moved` is the day an
-older build's row was moved to (a frozen week or the run's day decided it), and `reopened` marks an item back in Work
-now while the week of its loss is frozen: the frozen week keeps it, and it counts nowhere else until it closes again.
-The figures carry these days to both hosts (`year_parts.closed_days` in the dashboard's figures, only where a day
-differs from the item's own last day). A loss dated after its item's own last day was found once the week of that
-day had frozen without it, so it counts in the week of the run that found it. The self-check `given_up` counts a write-off on an item the rules closed as already lost, whatever
-the item's own date says, as the scoreboard does.
+an item no run saw leave Work now closed (it was Waiting, or already closed when first flagged, an heir too): a person's
+decision made after it takes no loss back. `lost_moved` is the day a loss counts on when the week of its own day froze
+without it (`results._frozen_rule`: the day of the run that first counted it after, recorded by that run's Results
+step), or the day an older build's row was moved to. `reopened` marks an item back in Work now while a frozen week
+counts its loss: the frozen week keeps it, and it counts nowhere else until it closes again. An item back in Work now
+that no frozen week holds loses all of these. The figures carry these days to both hosts (`year_parts.closed_days` in
+the dashboard's figures, only where a day differs from the item's own last day; `year_parts.window_days`, the day the
+window closed where the loss counts on another; `year_parts.frozen` and `year_parts.held` name the frozen weeks and the
+losses each holds). A loss dated after its item's own last day was not lost when the week of that day froze (paid then
+and taken back, sent in time and marked Started later, or let go after its window closed), so it counts in the week of
+the run that first counted it. A week frozen before the scoreboard kept its own columns holds the registry's losses
+only, with today's reading beside it: a loss dated in it stays in that reading. The self-check `given_up` counts a
+write-off on an item the rules closed as already lost, whatever the item's own date says, as the scoreboard does.
 
 **Reports of "listed by mistake" pile up.** The billers press "Already worked or paid?" on many items: the rules list
 work that was already done. Where to look: the Results tab's "Listed by mistake" panel (by reason, week by week and by
@@ -263,8 +269,12 @@ billed writes two lines, its own `billed` line and then the Sent that says who w
 `billed` line as `undone` too (its kind is kept in its `undo` column), so the press counts as work nowhere. The pairing is
 `results.repeated_line`: the same rule that counts the two lines once as work, and only the same person's line nearest the
 Sent. "Put it back on the list" is an Undo the same way: the report's line stays as `undone`, the put-back's line is
-`undo`, and the day the report's line gave the item's work days goes with it. A put-back an older release made left both
-as `manual` lines: Today leaves those out (`mistakes.report_event_sql`), the scoreboard still counts them.
+`undo`, and the day the report's line gave the item's work days goes with it. A put-back an older release made (before
+4 Dec 2026) left both as `manual` lines. `detect.ensure_schema` relabels them the same way, once
+(`mistakes.relabel_older_put_backs`): at a server's start and at the start of every run on both hosts. A run that
+relabels any logs an `older_put_backs_taken_back` event with the count; a server's start logs nothing. Such a put-back's
+`undo` line has an empty `restored` (safe mode puts nothing back for it). On Vercel the dashboard's copy shows them as
+work until the next run saves the store and makes the copy again.
 
 **Billing notes read by keywords only** (the Data tab's line under EMA's reports: "... read by the AI, ... by keywords
 only"). The A/R note reader (remitwatch/note_reader.py) reads each new billing note once, when the A/R report is read,

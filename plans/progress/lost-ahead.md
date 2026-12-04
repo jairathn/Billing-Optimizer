@@ -40,6 +40,33 @@ disagreed about items the rules closed.
   standing Sent or Started, or a fax that went out, is on that day.
 - tests/test_rv_e4_undo_work.py holds both on both store kinds and both hosts.
 
+## The independent review of wip/rv-e4 (rvE4-1 to rvE4-3, fixed 4 Dec)
+
+- rvE4-1 (high): a loss's day recorded once ('closed_on', or the registry's lost_on) was used again after its week froze
+  without the loss (paid then and taken back, sent in time then marked Started, a registry loss settled by a payment
+  then taken back). Now year_figures reads every loss by one frozen rule (results._frozen_rule): a loss a frozen week
+  holds counts in that week; one whose day falls in a week frozen without it counts on the day of the run that first
+  counted it after, recorded by that run's Results step (flag_info 'lost_moved', results._record_moved), so it never
+  moves again. Between runs a page reads it on the day of the run that stored the figures. The frozen weeks and the
+  losses they hold travel in the figures (year_parts 'frozen' and 'held'), so both hosts read the same. An item back in
+  Work now has its loss taken back unless a frozen week holds it (the test was whether the week of its day had frozen,
+  which kept a loss that no frozen week held).
+- rvE4-2 (high, older): a loss decided late that no run saw expire was dated on its own last day in a week that froze
+  without it. The same rule now dates it on the run's day; the decision is still weighed against the day its window
+  closed (year_parts 'window_days'), so a late decision never takes the loss back. The same holds for an item first
+  registered already closed: its 'closed_on' is the day its window closed, not the run's day. An heir carries its
+  predecessor's late Sent with its own time (detect.carry_to_heirs); weighed against the run's day, that Sent took the
+  loss back and the dollars were on no line.
+- A moved loss whose item comes back to Work now loses its 'lost_moved' with the rest of the loss. Kept, Today counted
+  the open window as closed, and the next loss was dated on the old day.
+- rvE4-3 (medium): put-backs an older release saved (two 'manual' lines) still counted as work on the scoreboard, Results,
+  the weekly email and Who is working, while Today left them out. detect.ensure_schema now relabels them once, as a
+  put-back is written now (mistakes.relabel_older_put_backs: 'undone' and 'undo', the put-back's day out of the work
+  days), at a server's start and at the start of every run on both hosts.
+- Tests: tests/test_rv_e4_review_recorded_day.py, tests/test_rv_e4_review_late_decision.py and
+  tests/test_rv_e4_review_older_put_back.py, both store kinds, both hosts where the pages read it. Each change was broken
+  on purpose and failed its test.
+
 ## Open after wip/rv-e4
 
 - A late decision on an item back in Work now. While its frozen week keeps its loss, the row is 'reopened'. If a person
@@ -52,7 +79,8 @@ disagreed about items the rules closed.
 - A loss taken back when its item came back, whose lines another item counted (flag_info 'lost_elsewhere'), leaves that
   other item's loss uncounted. Rare.
 - The owner's own lost work (owner_lost) is not in the frozen snapshots, so a frozen week does not hold it.
-- Undo: put-backs an older release wrote stay 'manual' lines and count as work. A journal folded out of order across
+- Undo: on Vercel the dashboard's copy shows put-backs an older release wrote as work until the next run saves the store
+  (the run relabels them; the copy is made from the store). A journal folded out of order across
   instances whose clocks differ can leave a 'billed' line counted. The panel's history words a relabelled 'billed' line as
   a status change; better words need static/features.js. A put-back also removes a work day that EMA's A/R notes gave the
   item on the same day. A put-back made while a server run is in flight comes back until the next run, since that run
@@ -70,6 +98,14 @@ disagreed about items the rules closed.
 - An Undo takes back only the same person's 'billed' line nearest its Sent. A put-back leaves the item with no person's
   decision, keeps its own note and status time (it is not an exact restore), and keeps a work day only for a standing
   Sent or Started or a fax.
+
+- A week frozen before the scoreboard kept its own columns ($.lists.year) holds the registry's losses only and shows
+  today's reading beside it: the frozen rule moves no loss out of that reading (rvE4-1 review fix).
+- A loss its frozen week did not count is dated on the day of the run that first counted it after, not on the day of
+  the event that made it a loss (the takeback, the Started, the late decision): a run records it, and a page between
+  runs reads the day of the run that stored the figures.
+- Today's "Window closed in the last 30 days" and the Work list's missed deadlines follow the scoreboard's day for such
+  a loss too (one day per loss on every reader), though its window closed earlier.
 
 ## The problem
 
