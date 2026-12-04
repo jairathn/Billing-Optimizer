@@ -8106,6 +8106,10 @@ class Detector:
         # secondary (CLP02 2 or 3, a crossover) or otherwise, still waits for its primary's remittance (trace finding T-C2):
         # it counts as answered only when that payer is the one EMA billed, which is known once EMA's rows are read (below).
         answered: set[str] = set()
+        # the claims of those a payer answered as primary on a remittance on file: only these carry a visit for the one-visit
+        # rule below, as only the 835 pass works an answer (an answer only EMA's ERA lines show has no item to take the
+        # older bill's work, so that bill stays chased: the 837 pass's rule, prim_bills, reads the remittances alone too)
+        remitted: set[str] = set()
         bill_last: dict[str, str] = {}          # each bill's newest answer of any kind (a submission sent again went out after it)
         bill_answered: dict[str, str] = {}      # each bill's newest answer that counts
         # a bill whose only answers are one payer's denial as primary because another payer covers it first and then its
@@ -8119,6 +8123,7 @@ class Detector:
             bill_last[b] = max(bill_last.get(b, ""), paid_on or "")
             if primary and b not in cob:
                 answered.add(pcn)
+                remitted.add(pcn)
                 bill_answered[b] = max(bill_answered.get(b, ""), paid_on or "")
         second: dict[str, list[tuple]] = defaultdict(list)     # claim id -> the other payers' answers: (date, payer group, paid, CLP02)
         for pcn, st, paid_on, name, cfi, paid in c.execute(
@@ -8197,8 +8202,8 @@ class Detector:
             got = paid_visits.get(hash((patient, x[1], x[0])))
             return bool(got) and part_fits(item_part(x), {p for p, bills in got.items() if bills - {b}})
         claims: dict[str, dict] = {}
-        # the claims a payer answered (on a remittance as its primary, or EMA's posting of its answer): each one's EMA patient,
-        # the day it went out and its charged services, for the one-visit rule (a newer bill answered carries the visit)
+        # the claims a payer answered as its primary on a remittance on file (remitted): each one's EMA patient, the day it
+        # went out and its charged services, for the one-visit rule (a newer bill answered carries the visit)
         ans_visits: dict[str, list] = {}        # claim id -> [Counter(patients), sent, bill made, {(code, date, modifiers)}, voids]
         for (cid, fam, act, item_id, cpt, mods, units, charges, ins_paid, paid, payer, payer_id, patient, provider, dos, created,
              status, _state, sent, denied_on, sha, row, method) in c.execute(
@@ -8215,6 +8220,8 @@ class Detector:
                     voted.add(cid)
                 if act == "charge" and cpt and patient and dos and hash((cid, cpt, dos)) in paid_lines:
                     paid_visits.setdefault(hash((patient, dos, cpt)), {}).setdefault(component_of(mods), set()).add(bill_of(cid))
+                if cid not in remitted:
+                    continue
                 av = ans_visits.get(cid)
                 if av is None:
                     av = ans_visits[cid] = [Counter(), "", "", set(), set()]
@@ -8482,8 +8489,13 @@ class Detector:
                 items = [(code, dos, chg, units, None, mods) for code, dos, chg, units, mods in l8 if (chg or 0) >= 100]
                 tokens = [(code, dos, chg, units, None, mods) for code, dos, chg, units, mods in l8 if 0 < (chg or 0) < 100]
             patient = k["patients"].most_common(1)[0][0] if k["patients"] else None
-            if patient:                     # a visit a payment still stands on under another bill is paid, for its own part
+            if patient and items:           # a visit a payment still stands on under another bill is paid, for its own part
                 items = [x for x in items if not (x[1] and visit_paid(patient, x, b))]
+                if not items:
+                    # every visit on it paid under another bill (a bill made again): an item an earlier run listed leaves
+                    # on purpose (the self-check's route out for an item nobody worked), counted (meta ema:wiring)
+                    self.ema_counts["export_paid_under_another_bill"] += 1
+                    self._retire(_fid("EMA_OPEN_CLAIM", pcn), "export_paid_under_another_bill")
             if not items:
                 continue                    # voided, or every visit on it paid under another bill
             days = sorted({x[1] for x in items if x[1]} or {d for d in k["days"] if d})
@@ -8584,11 +8596,12 @@ class Detector:
                     mark = (cd["sent"], cd["pcn"])
                     if h not in newest_for or mark > newest_for[h][0]:
                         newest_for[h] = (mark, cd["b"])
-        # a newer bill of the visit that a payer answered (as primary on a remittance, or EMA's posting of its answer)
-        # carries it too: the visit's answer is on the newest bill, so the bill the practice replaced keeps giving way once
-        # the newer one is answered (with a denial, say) and is not chased beside that answer; the older item's work goes to
-        # the answer's item (the exports' side of fx-837-r2-6, as _837_answered_carriers does for the 837 pass). The same EMA
-        # patient's visit, date, code and part, by the day each bill went out
+        # a newer bill of the visit that a payer answered as primary on a remittance on file carries it too: the visit's
+        # answer is on the newest bill, so the bill the practice replaced keeps giving way once the newer one is answered
+        # (with a denial, say) and is not chased beside that answer; the older item's work goes to the answer's item (the
+        # exports' side of fx-837-r2-6, as _837_answered_carriers does for the 837 pass). An answer only EMA's ERA lines show
+        # carries nothing: no rule works it from there, so the older bill stays chased. The same EMA patient's visit, date,
+        # code and part, by the day each bill went out
         answered_carrier: dict[str, list] = {}
         for cid, (pats, sent_a, made_a, lines_a, voids_a) in ans_visits.items():
             day = sent_a or made_a
@@ -9606,6 +9619,7 @@ class Detector:
         # went to)] it carries: only a send to the payer that has the visit now is proof of timely filing with it
         # (fx-837-r1-2); a bill first sent to another payer is named in the hint with that payer
         older_of: dict[str, list] = defaultdict(list)
+        whole: set[str] = set()             # the claims every service of which newer bills carry
 
         def payer_of(x: str) -> tuple:
             """The payer a carrier bill went to: its newest 837 send's (id, name), else the payer EMA gives the exports' item."""
@@ -9644,6 +9658,8 @@ class Detector:
             mine = named(r)
             if carrier:
                 kept = [x for x in items if not carrier.get(pcn, {}).get(_visit_line(x))]
+                if items and not kept:
+                    whole.add(pcn)          # every service of it is carried by newer bills: no item of its own
                 if len(kept) < len(items):
                     for x in items:
                         nb = carrier.get(pcn, {}).get(_visit_line(x))
@@ -9784,15 +9800,11 @@ class Detector:
             olds = sorted(set(heirs[e]))
             self.__dict__.setdefault("_heirs", {}).setdefault(ext[e]["fid"], []).extend((OPEN_837_ID, old) for old in olds)
             self._fold_837_into(ext[e]["fid"], olds)
-            f = self.findings.get(ext[e]["fid"])
-            if f is not None:
-                note = (f"This visit was billed before on claim {', '.join(olds)}, which no payer answered either: the practice made "
-                        "the bill again, so only this newer bill is chased")
-                f["hint"] = f"{f['hint']}. {note}" if f.get("hint") else note
-                self._redate_carrier(f, min(((x, p) for _d, p, x, _g in older_of.get(e) or () if x), default=("", "")))
+            self._carry_older_bills(ext[e]["fid"], olds, min(((x, p) for _d, p, x, _g in older_of.get(e) or () if x),
+                                                            default=("", "")))
         # an older bill whose visit a newer bill a payer answered as primary carries: that answer's item takes its work
         # (fx-837-r2-6)
-        self._hand_to_answers({e: sorted(set(heirs[e])) for e in set(heirs) & set(done)}, done)
+        self._hand_to_answers({e: sorted(set(heirs[e])) for e in set(heirs) & set(done)}, done, whole=whole)
         self.payers_behind = sorted(behind.values(), key=lambda h: (-h["billed_cents"], h["payer"]))
         self.no_era = sorted(no_era.values(), key=lambda h: (-h["billed_cents"], h["payer"]))
 
@@ -10213,6 +10225,45 @@ class Detector:
                       "lines": [ln for p in sorted({a[5] for a in rows if a[5]}) for ln in by_claim.get(p, [])]}
         return out
 
+    def _carry_older_bills(self, fid: str, olds: list[str], first: tuple) -> None:
+        """An exports' item that carries the visit of older bills only the 837s know (the one-visit rule): its hint names
+        them, and it is dated from the oldest one's send where that keeps the visit's timely filing (_redate_carrier). Kept
+        by item (_carried_older), so that an item emitted again later in the run (_exports_yield_to_newer_bills, which sizes
+        it again for its other services) says the same and keeps the same date."""
+        self.__dict__.setdefault("_carried_older", {})[fid] = (list(olds), first)
+        f = self.findings.get(fid)
+        if f is None:
+            return
+        note = (f"This visit was billed before on claim {', '.join(olds)}, which no payer answered either: the practice made "
+                "the bill again, so only this newer bill is chased")
+        f["hint"] = f"{f['hint']}. {note}" if f.get("hint") else note
+        self._redate_carrier(f, first)
+
+    def _keep_folded(self, fid: str, old: dict | None) -> None:
+        """The items an item stood for before this run emitted it again ('folded' on `old`, the same id as made earlier in
+        the run: the one-visit rule's older bills, the passes' folds) stay named on the new one: the self-check reads the
+        list as the route each of them left the list by (selfcheck.check_vanished), and save has already been told to hand
+        their work to this id (heir keys), so without them an older bill's item is kept listed beside its carrier."""
+        f = self.findings.get(fid)
+        if f is None or not old or f is old:
+            return
+        try:
+            was = json.loads(old.get("evidence") or "{}")
+            ev = json.loads(f.get("evidence") or "{}")
+        except ValueError as exc:
+            from . import runlog
+            runlog.caught(exc, "detect.keep_folded")
+            return
+        was = (was.get("folded") or []) if isinstance(was, dict) else []
+        if not isinstance(ev, dict) or not was:
+            return
+        folded = list(ev.get("folded") or [])
+        have = {x.get("finding_id") if isinstance(x, dict) else x for x in folded}
+        add = [x for x in was if (x.get("finding_id") if isinstance(x, dict) else x) not in have | {fid}]
+        if add:
+            ev["folded"] = folded + add
+            f["evidence"] = json.dumps(ev, default=str)
+
     def _redate_carrier(self, f: dict, first: tuple) -> None:
         """An exports' item that carries a visit first sent to its payer on an older bill only the 837s know (the one-visit
         rule): when that send was inside the first-filing limit and the item's own was not, the visit keeps its timely filing
@@ -10260,11 +10311,15 @@ class Detector:
             ev["folded"] = folded + add
             f["evidence"] = json.dumps(ev, default=str)
 
-    def _hand_to_answers(self, olds_of: dict[str, list], done: dict, signal: str = OPEN_837_ID) -> None:
+    def _hand_to_answers(self, olds_of: dict[str, list], done: dict, signal: str = OPEN_837_ID, whole: set | None = None) -> None:
         """An older bill whose visit a newer bill a payer answered as primary carries (fx-837-r2-6) hands its work to that
         answer's item (save: heir keys): the newer bill's item on a date and code of the visit (a denial, an underpayment),
-        else the newer bill's claim-level item; none when the answer left nothing to work (paid in full). signal: the older
-        items' id signal (the 837 pass's, or the weekly exports' EMA_OPEN_CLAIM)."""
+        else the newer bill's claim-level item. When the answer left nothing to work (paid in full) no item takes it: an
+        older bill none of whose services is left to list (whole; None: every one in olds_of) leaves the list on purpose,
+        retired as visit_answered_on_newer_bill (meta ema:wiring), the self-check's route out for an item nobody worked
+        (one a person worked stays listed for a person to close; before, every such item was kept as having no reason to
+        leave: a paid visit chased as never answered). signal: the older items' id signal (the 837 pass's, or the weekly
+        exports' EMA_OPEN_CLAIM)."""
         if not olds_of:
             return
         bills = {bill_of(x) for x in olds_of}
@@ -10280,6 +10335,12 @@ class Detector:
             if hit:
                 self.__dict__.setdefault("_heirs", {}).setdefault(hit[0][0], []).extend((signal, o) for o in olds)
                 self._fold_837_into(hit[0][0], olds, signal=signal)
+                continue
+            for o in olds:
+                fid = _fid(signal, o)
+                if (whole is None or o in whole) and fid not in self.findings and fid not in (self.__dict__.get("retired") or {}):
+                    self._retire(fid, "visit_answered_on_newer_bill")
+                    self.ema_counts["visit_answered_on_newer_bill"] += 1
 
     def _837_resends(self, prim: set, ema_ids: set, ema_sub: dict) -> dict[str, tuple]:
         """Bills a payer answered as primary (prim) whose newest submission the 837s show sent again after the bill's first
@@ -10468,6 +10529,9 @@ class Detector:
             items = [x for x in cd["items"] if not paid_elsewhere(m, w, x, b, names, firsts)]
             if not items:
                 self.ema_counts["837_paid_under_another_bill"] += 1
+                # the visit is paid: an item an earlier run listed leaves on purpose (the self-check's route out for an
+                # item nobody worked), never kept as having no reason to leave
+                self._retire(_fid(cd.get("id_signal") or OPEN_837_ID, cd["pcn"]), "837_paid_under_another_bill")
                 continue
             if len(items) < len(cd["items"]):
                 cd = dict(cd, items=items)
@@ -12362,11 +12426,19 @@ class Detector:
                 f["hint"] = f"{f['hint']}. {back}" if f.get("hint") else back
                 continue
             self.ema_counts["export_yields_to_newer_bill"] += 1
-            if left:
-                self._emit_open_claim(cd, left, newest)     # its other services stay chased, sized again
+            old = self.findings.get(fid)
+            if left and self._emit_open_claim(cd, left, newest):     # its other services stay chased, sized again
                 if cd.get("bill_resent_837"):
                     self._note_resent_bill(cd)
+                # what this run recorded on the item it replaces stays: the items it stands for, and the older bills only
+                # the 837s know whose visit it carries (their note, and the date their send keeps)
+                self._keep_folded(fid, old)
+                got = (self.__dict__.get("_carried_older") or {}).get(fid)
+                if got:
+                    self._carry_older_bills(fid, *got)
             else:
+                # (nothing left to chase, or nothing worth listing among what is left: the item made before, every service
+                # on it, is not listed beside the newer bill's)
                 gone_item = self.findings.pop(fid, None)
                 heirs.setdefault(to_fid, []).append((cd.get("id_signal") or "EMA_OPEN_CLAIM", e))
                 self._fold_into(to_fid, fid, "exports_yield_to_newer_bill",
@@ -12583,8 +12655,10 @@ class Detector:
     def run_ema_report_claims(self) -> None:
         """Step 5, from the reports: claims that never left EMA (C3b), claims the reports call Rejected (C3f), and claims
         Production shows no payer answered (G8). A claim the weekly exports' path listed is left to it (that path wins), and
-        so is its EMA claim number. First, with or without EMA's reports, the weekly exports' items yield each visit the
-        practice billed again under a newer bill that only the 837s know (_exports_yield_to_newer_bills)."""
+        so is its EMA claim number; so is one a pass holds on the waiting view, except one the reports call Rejected as of a
+        day after its newest send (_rejected_after_send): listed now. First, with or without EMA's reports, the weekly
+        exports' items yield each visit the practice billed again under a newer bill that only the 837s know
+        (_exports_yield_to_newer_bills)."""
         self._ema_step("exports_yield_to_newer_bills", self._exports_yield_to_newer_bills)
         if not self.ema_on:
             return
@@ -12627,7 +12701,15 @@ class Detector:
                 held = (p.get("claim") or {}).get("patient_control_number")
                 held = held if held in waiting_ids else next((waiting_links[lk] for lk in sorted(links - {None}) if lk in waiting_links),
                                                              None)
-                if held and self._listed_before(p):
+                if held and name == "rejected_claims" and self._rejected_after_send(held, p):
+                    # EMA's report calls the claim Rejected as of a day after its newest send: that send never reached the
+                    # payer either, so no answer will come. Held until its answer is due, it would wait while its filing
+                    # limit runs out; a rejected claim is listed at once (Fix and resubmit), and leaves the waiting view
+                    # (one claim, one place). The pass that held it lists it under its own id once it is due, and takes
+                    # this item over (save: the same claim's chase, or the same EMA claim's)
+                    self.ema_counts[f"{name}_after_send"] += 1
+                    self._unwait(held)
+                elif held and self._listed_before(p):
                     # listed before its claim began waiting: it stays listed as it was (holding a claim on the waiting view
                     # keeps new work from being made early, and never takes work off the list in silence); the claim's own
                     # item takes it over when it is listed (save: the same EMA claim's heir)
@@ -12649,6 +12731,21 @@ class Detector:
                 self._ema_step("left_unsent", self._left_unsent, listed, skip)
         # the waiting view again, with what the report checks and the hand-off added to it
         self._finish_waiting(self.__dict__.get("_wait_since") or "")
+
+    def _rejected_after_send(self, pcn: str, p: dict) -> bool:
+        """Whether a report check's Rejected status for a claim on the waiting view (pcn) is dated after the claim's newest
+        send there: the report knew of that send and still calls the claim rejected, so the send never reached the payer
+        either. A status of the send's own day may be the one before it (a claim corrected and sent again that day, whose
+        answer is still to come): that claim keeps waiting, as one with no day known does."""
+        cd = (self.__dict__.get("_waiting_cds") or {}).get(pcn) or {}
+        sent = real_day(cd.get("sent"))
+        as_of = real_day((p.get("evidence") or {}).get("status_as_of"))
+        return bool(sent and as_of and as_of > sent)
+
+    def _unwait(self, pcn: str) -> None:
+        """Takes a claim off the waiting view: a report check lists it now (_rejected_after_send)."""
+        (self.__dict__.get("_waiting") or {}).pop(pcn, None)
+        (self.__dict__.get("_waiting_cds") or {}).pop(pcn, None)
 
     def _listed_before(self, p: dict) -> bool:
         """Whether the item a report check's proto makes is on record from an earlier run, open and not stale (the store

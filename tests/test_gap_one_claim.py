@@ -282,6 +282,33 @@ def test_a_claim_the_exports_hold_on_the_waiting_view_is_not_listed_again_by_the
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("sent", ["20260420", "20260501"])
+def test_a_waiting_claim_ema_calls_rejected_after_its_send_leaves_the_waiting_view_for_the_list(tmp_path, kind, monkeypatch, sent):
+    """The 837s show claim 74 sent to Blue Cross, so the 837 pass holds it on the waiting view until its answer is due.
+    EMA's Production report of May 1 calls EMA's claim 74 Rejected. Sent April 20, before that report: the send never
+    reached the payer, so no answer will come; the claim is listed now (Fix and resubmit, by Blue Cross's first-filing
+    limit, June 3) and is not on the waiting view as well: one claim, one place. Sent May 1, the report's own day: the
+    status may be the one before the send, so the claim keeps waiting, and its waiting entry names the report's status."""
+    from tests import ema_fixtures as F
+    from tests.test_ema_wiring import charge
+    rows = [charge(F.link_no(N), cpt="11102", amount=86.66, patient=1, svc=D(2026, 3, 5), posted=D(2026, 3, 5), status="Rejected")]
+    s, lg = _world(tmp_path, kind, monkeypatch, rows)
+    _send(s, tmp_path, sent)
+    det = _run(s, "m1")
+    row, w = _waiting_row(s, F.claim_id(N))
+    got = [(r["signal"], r["appeal_deadline"]) for r in _listed(s)]
+    if sent == "20260420":
+        assert got == [("REJECTED_PRE_PAYER", "2026-06-03")], got
+        assert row is None and det.ema_counts.get("rejected_claims_after_send") == 1, (row, dict(det.ema_counts))
+    else:
+        assert got == [], got
+        note = row[5] if row and len(row) > 5 else None
+        assert isinstance(note, dict) and note.get("check") == "rejected" and note.get("status") == "Rejected", row
+    lg.close()
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_an_item_listed_before_its_claim_began_waiting_stays_listed_until_the_claims_own_item_takes_it_over(tmp_path, kind,
                                                                                                          monkeypatch):
     """Month 1: no 837 knows claim 74, and Production shows EMA's claim 74 charged March 5 with no answer: the report checks
