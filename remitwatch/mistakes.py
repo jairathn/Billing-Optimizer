@@ -147,8 +147,9 @@ def report_event_sql(e: str = "e.") -> str:
     """'This line of an item's history is a report or its undo' as SQL over finding_events (alias `e`, with its dot): the
     person's status line a report wrote (its words start with REPORT_NOTE) or the one its undo wrote (UNDO_NOTE), each at
     the moment its record in item_reports keeps. Neither is work done or money moved: Today's "Sent or paid this week"
-    leaves both out. A put-back now relabels both lines ('undone', 'undo': apply_undo), which no reader counts as work;
-    this rule still holds for a report in force and for a put-back an older release wrote, whose lines stay 'manual'."""
+    leaves both out. A put-back relabels both lines ('undone', 'undo': apply_undo; one an older release wrote is relabeled
+    by relabel_older_put_backs), which no reader counts as work; this rule still holds for a report in force, whose line
+    stays 'manual' while it stands, and for a copy not yet relabeled."""
     rep, undo = REPORT_NOTE + ":", UNDO_NOTE + ":"
     return (f"((substr(COALESCE({e}note, ''), 1, {len(rep)}) = '{rep}' AND EXISTS (SELECT 1 FROM item_reports r "
             f"WHERE r.finding_id = {e}finding_id AND r.reported_at = {e}at)) "
@@ -545,14 +546,17 @@ def _stood_on(conn: sqlite3.Connection, fid: str, rep: dict, seen: set) -> dict 
     return None
 
 
-def _take_back(conn: sqlite3.Connection, fid: str, rid: str, rep: dict, top: int) -> None:
+def _take_back(conn: sqlite3.Connection, fid: str, rid: str, rep: dict, top: int, line: int | None = None) -> None:
     """The put-back is an Undo (actions.undo_change): the report's line, and the line of each report it stood on, are kept
     as actions.UNDONE ({"was", "with"} in the undo column), and the put-back's own line (the one apply_status just wrote,
     after `top`) is actions.UNDO with what it put back ("restored": safe mode puts it back as it does an Undo,
     selfcheck._reapply_person_changes). Neither is anybody's work or decision anywhere (states._rw, results.work_of, the
     scoreboard, Today, api.people, hindsight) and the history still shows both. A waiting report's Sent that a run read
     as work in between left its day in the item's work days (detect.merge_work_days keeps every day it saw): that day goes
-    too, unless a person's standing status or a fax that went out that day is work of its own."""
+    too, unless a person's standing status or a fax that went out that day is work of its own. `line`: the put-back's own
+    line where an older release wrote it as a person's status line (relabel_older_put_backs): that line alone, with
+    nothing for safe mode to put back (the item may have changed since), and its day goes as the report's does (a run may
+    have read a put-back to Sent as a Sent)."""
     from . import actions
     from .runtime import practice_date
     from .states import fax_day
@@ -564,14 +568,19 @@ def _take_back(conn: sqlite3.Connection, fid: str, rid: str, rep: dict, top: int
         cur = _stood_on(conn, fid, cur, seen)
         if cur is not None:
             seen.add(cur["report_id"])
-    taken = [tuple(r) for r in conn.execute(f"SELECT id, at, to_status FROM finding_events WHERE id IN ({','.join('?' * len(lines))})",
-                                            lines)] if lines else []
+    gone = lines + ([line] if line is not None else [])
+    taken = [tuple(r) for r in conn.execute(f"SELECT id, at, to_status FROM finding_events WHERE id IN ({','.join('?' * len(gone))})",
+                                            gone)] if gone else []
     for lid in lines:
         conn.execute(f"UPDATE finding_events SET kind=?, {actions.UNDO_COLUMN}=? WHERE id=?",
                      (actions.UNDONE, json.dumps({"was": "manual", "with": rid}), lid))
-    back = actions._undo_values(conn, fid, actions._findings_cols(conn))
-    for (own,) in conn.execute("SELECT id FROM finding_events WHERE finding_id=? AND id > ? AND kind='manual' ORDER BY id",
-                               (fid, top)).fetchall():
+    if line is None:
+        back = actions._undo_values(conn, fid, actions._findings_cols(conn))
+        own_lines = [r[0] for r in conn.execute("SELECT id FROM finding_events WHERE finding_id=? AND id > ? AND kind='manual' ORDER BY id",
+                                                (fid, top)).fetchall()]
+    else:
+        back, own_lines = None, [line]
+    for own in own_lines:
         conn.execute(f"UPDATE finding_events SET kind=?, {actions.UNDO_COLUMN}=? WHERE id=?",
                      (actions.UNDO, json.dumps({"of": rid, "line": lines[0] if lines else None, "also": lines[1:], "restored": back,
                                                 "reports": []}, default=str), own))
@@ -597,6 +606,39 @@ def _take_back(conn: sqlite3.Connection, fid: str, rid: str, rep: dict, top: int
         left = [d for d in kept if str(d)[:10] not in days]
         conn.execute("UPDATE findings SET work_days=? WHERE finding_id=?",
                      (json.dumps(left, separators=(",", ":")) if left else None, fid))
+
+
+def relabel_older_put_backs(conn: sqlite3.Connection) -> int:
+    """A put-back an older release wrote ("Put it back on the list" before 4 Dec 2026) left the report's line and its own
+    as a person's status lines ('manual'): the scoreboard, Results, Who is working and the weekly email read them as work,
+    while Today left both out (report_event_sql). Each is taken back as apply_undo takes one back now (_take_back): the
+    report's line, and the line of a report it stood on, become actions.UNDONE and the put-back's line actions.UNDO, so
+    every reader agrees and the history still shows both. detect.ensure_schema runs this on every store and copy, at a
+    server's start and at the start of every run on both hosts. Once only: a line taken back is no longer 'manual'.
+    Returns how many put-backs it took back."""
+    if not (_table(conn, "item_reports") and _table(conn, "finding_events")):
+        return 0
+    from . import actions
+    if not actions.ensure_undo_column(conn):
+        return 0
+    words = UNDO_NOTE + ":"
+    rows = conn.execute(f"""SELECT r.report_id, r.finding_id, r.reported_at, r.who, r.reason, r.status_before, r.recovered_before,
+                                   r.state_before,
+                                   (SELECT MAX(e.id) FROM finding_events e WHERE e.finding_id = r.finding_id AND e.kind = 'manual'
+                                      AND e.at = r.undone_at AND COALESCE(e.actor, '') = COALESCE(r.undone_by, '')
+                                      AND substr(COALESCE(e.note, ''), 1, {len(words)}) = ?)
+                            FROM item_reports r WHERE r.ended_how = 'undone' AND r.undone_at IS NOT NULL""", (words,)).fetchall()
+    n = 0
+    for rid, fid, at, who, reason, before, cents, state, own in rows:
+        if own is None:
+            continue            # taken back already, or written by this release (its lines are 'undone' and 'undo')
+        _take_back(conn, fid, rid, {"reported_at": at, "who": who, "reason": reason, "status_before": before,
+                                    "recovered_before": cents, "state_before": state}, int(own) - 1, line=int(own))
+        n += 1
+    if n:
+        from . import runlog
+        runlog.event("schema", "older_put_backs_taken_back", counts={"put_backs": n})
+    return n
 
 
 # ------------------------------------------------------------------------------------------------------- reading
