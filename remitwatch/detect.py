@@ -9050,8 +9050,10 @@ class Detector:
             # worth what this claim's pricing gives it (the record of what was left out); a claim wholly on the code (its other
             # lines, if any, billed at nothing) lists the code's lines alone, and the rule lets it go after the save
             in_order = sorted(items, key=lambda x: (x[1] or "", x[0] or ""))
+            # (the claim id: a line is worth the payer's rate of the setting the claim was billed from, as the claim's own
+            # pricing below holds it, 4bbca3f; a surgery center's line left out was worth the office rate)
             priced = self.price_unanswered_lines(grp, kind, days[0][:4], [(x[0], x[1], x[2], x[3], x[5] if len(x) > 5 else None)
-                                                                          for x in in_order])
+                                                                          for x in in_order], where={"patient_control_number": pcn})
             worth = {id(x): p[3] for x, p in zip(in_order, priced)}
             items, left = self._owner_split(items, lambda x: x[0], lambda x: (x[0], x[1], worth.get(id(x)) or 0),
                                             money=lambda x, _v: not _no_charge(x[2]))
@@ -12366,8 +12368,11 @@ class Detector:
                        [part_of[(lk, ln[1], ln[0])]] if part_of.get((lk, ln[1], ln[0])) else [])
                       for ln in left if int(ln[2] or 0) >= 100]
             bases: list = []
+            # (the claim id: a surgery center's claim at the payer's facility rate, as the 837 pass prices it, 4bbca3f)
             priced = (self.price_unanswered_lines(claim.get("payer_group"), claim.get("payer_kind"), year, billed,
-                                                  ema=self._ema_keys_of(lk), bases=bases) if billed else [])
+                                                  ema=self._ema_keys_of(lk), bases=bases,
+                                                  where={"patient_control_number": claim.get("patient_control_number")})
+                      if billed else [])
             cents = {(x[0], x[1]): x[3] for x in priced}
             why = {(x[0], x[1]): b for x, b in zip(priced, bases)}
             # a line no yardstick prices keeps no amount (None, never $0.00, which reads as nothing owed: the checker's finding
