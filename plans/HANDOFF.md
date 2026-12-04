@@ -22,27 +22,105 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (3 Dec 2026, session on `claude/ecstatic-fermi-orfcgo`): items 1, 2, 4 and 9 released; item 3 running
+### Now (4 Dec 2026, session on `claude/ecstatic-fermi-orfcgo`): items 1, 2, 3, 4 and 9 released; item 5 next
 
 This session took over from the handoff of 3 Dec below. Keep this block current; it is the truth about who is doing what.
 - The bundle's 30 branches are restored as local branches of this session's container. They are not pushed (the owner's
   rule: push only to the session's own branch and to main). The private package is unpacked outside the repository.
-- Items 1, 2, 4 and 9 are released: on main and on both sites (the two "Released" blocks below have the details).
-- Item 3, the sweep, is running. Every Work now item of the world3 copy (2,565) gets a de-identified evidence pack
-  (plans/tools/world3/packs.py, with `--compact` and `--today`). The packs now show every 837 sent for a bill no payer
-  answered, with its lines and its payer, and find the same person's other bills through the 837 (its keyed name with
-  birth date, and the member id), because such a bill has no 835 to name its person. Each item is judged by a strong
-  model against a private brief (is work or money already on file that means it should not be in Work now today?), and
-  every WRONG or AMOUNT is checked by a second reader who tries to refute it. On 30 reviewed items the judges agreed with
-  the old review on 13. Most of the gap was in the packs (fixed: the 837s above, and the list's own day, since the
-  decision log carries the clock time of the run that rebuilt the copy) or in the old review, which argued every item
-  wrong first and did not apply the owner's rule that worked items come back when the payer's usual answer time passes.
-  Next: judge all 2,565, cluster the upheld WRONGs by cause and rule, fix each pattern at its rule (failing test first on
-  both store kinds), measure on world3.
+- Items 1, 2, 4 and 9 are released (the two "Released 2026-12-03" blocks below). Item 3's nine fixes are released too
+  (the "Released 2026-12-04" block).
+- Item 3, the sweep, is closed. Every Work now item of the world3 copy (2,565) got a de-identified evidence pack
+  (plans/tools/world3/packs.py, with `--compact` and `--today`), a strong model judged each against a private brief (is
+  work or money already on file that means it should not be in Work now today?), and a second reader tried to refute
+  every WRONG and AMOUNT. Result: 2,382 right, 94 should not be listed, 58 at the wrong amount, 31 unsure. The nine fixes
+  came from those clusters. What is still open is in "Item 3: what is still open" below: credits that wait on the owner,
+  and small groups of 1 to 8 items, none above $480 listed.
+- Next: item 5 (the 837 in the whole equation).
 - Item 3 notes: in world3 no A/R note was read by the note reader (tests make no AI calls), so items whose answer turns
   on a note's words are judged as `note_unread` and stay listed; on the live site the reader reads them. A judge returns
   `concern` (not owed by coding rules, wrong payer, expires soon, data gap) apart from its verdict, so the owner's
   judgment calls are listed for the owner, not counted as mistakes.
+
+### Released 2026-12-04: the sweep's nine fixes (item 3, session on `claude/ecstatic-fermi-orfcgo`)
+
+Pushed to main at 8f2c88f (the branch's commits 1af9280 to 8f2c88f on top of d73d641).
+
+What the billers see:
+- A bill to the patient asks for what is still open on the line, not the denied amount, and a whole claim's balance
+  counts every line of the bill once (tests/test_guard_a_settled.py, tests/test_story.py, tests/test_decisions.py).
+- A second payer's payment that EMA posted on another line of the claim settles the share: no "bill the second payer".
+- A patient's share a person wrote off by hand in EMA (non-contractual, after the payer's last answer, not in a batch)
+  is that person's decision: the item is done with the write-off as its proof and counted on the owner's list of staff
+  write-offs. Not for a pattern the owner chose Pursue for, and not with the staff_writeoffs switch off.
+- A later payer's patient-group answer never bills the patient more than the first payer left on them.
+- A whole service billed again in its two parts (26 and TC) on other claims is done once each part is followed
+  (tests/test_guard_jlm.py, c18b).
+- Credit balances (tests/test_guard_credit.py, both store kinds): the refund asked is what EMA's credit still holds after
+  takebacks it never posted, and a credit the 835s show is a posting gap (nobody paid too much) is done with its proof.
+  The payer named is the one that paid too much, and the refund deadline follows that payer: Medicare's 60 days only when
+  Medicare is named. A takeback EMA never posted counts only what EMA still holds of that payer's money. A credit the
+  patient overpaid is refunded to the patient, with no payer card, no call and no payer deadline. A mixed credit names
+  both parts, and the card asks the payer for its part only.
+
+Measured on world3 (the kept copy of the last release, one server cycle of the new code, then plans/tools/world3/
+gold_check.py against the original): Work now 2,565 items ($279,107.39) before, 2,540 ($278,478.21) after. Gold: RIGHT
+kept 263 to 261, RIGHT left 70 to 72, WRONG still listed 82 (the same), amounts now right 21 to 22. The two right items
+that left are patient-share write-offs from the third fix, each checked by hand. Credits listed: 291 before and after;
+refunds asked $39,294.70 before, $38,300.99 after. Every item each fix moved was checked by hand (private notes).
+
+Four environments on 8f2c88f's code, two shards each, every shard run to its end. Python 3.13 with SQLite 3.53: 4,213
+and 3,626 passed (22 and 44 skipped, 1 xfailed), nothing failed. Newest libraries: 4,215 and 3,651 passed (20 and 19
+skipped, 1 xfailed), nothing failed. Python 3.12 with SQLite 3.45: 4,215 and 3,651 passed (20 and 19 skipped, 1
+xfailed), nothing failed. Python 3.11.1 with SQLite 3.40.0: 3,960 and 3,435 passed; 314 failures and errors (98 and 94
+failed, 92 and 30 errors), every one a store image's Connection.serialize or deserialize, which that build lacks; the
+same 314 tests as the last release. Node checks pass.
+
+### Item 3: what is still open (4 Dec)
+
+Against the judges, on world3 after the release: 43 of the 152 flagged items are resolved (17 left Work now, 26 amounts
+now right). 77 are still listed although the judges say they should not be (32 credits, $6,616 of refunds asked; 45
+others, $3,390 listed). 19 amounts are still off ($1,814 listed) and 13 more cannot be compared by script.
+
+Credits (the owner's calls; nothing built): 32 listed credits the judges call wrong (12 shown as a takeback EMA never
+posted, 17 as refunds, 2 posting gaps, 1 already worked) and 6 refunds whose amount they dispute.
+- The largest group, about 26 across the credit list: the payer said the claim was not its own or not covered, and the
+  patient then paid as self-pay. EMA nets to zero once the self-pay charge it posted off the claim's link is counted.
+  The app says refund the patient. Whether anything is owed depends on coverage. The judges split: 10 close, 11 keep,
+  6 unsure. Options: leave as is; change the step to "check coverage first, refund only if another plan pays"; or
+  close them the way the denial side closes a service the patient paid (settled by the patient).
+- The others differ item by item. The ones read so far: an OA-23 posted as contractual, automatic OA-18 or CO-29
+  write-offs, a stale PR-49, a stale charge, duplicate contractual postings, an appeal in process, the wrong carrier
+  named. No one rule covers them.
+- The 2 posting gaps wait on the owner's policy.
+
+Others (groups of 1 to 8 items):
+- 8 prior-auth denials of one code sized at the expected rate ($152.94) where the payer's own 835 states its allowed
+  ($119.46): $268 over in all. A general rule (size a denial at the payer's own allowed when its 835 states one) would
+  move many items; not built.
+- 5 bundled E/M denials (modifier 25) and 4 single items a person wrote off in EMA. The judges call them done; the
+  owner's rule 2 keeps write-offs counted with what is still recoverable. The owner's call.
+- 5 items whose answer is in an A/R note that world3 never read. On the live site the note reader reads them.
+- The rest are single items: a payment on another bill, a follow-up past its window, a duplicate item, a second payer
+  that already paid.
+
+Seen in the sweep's notes and not checked since:
+- The drawer can say "the claim carries None more than once" (remitwatch/story.py, the repeated-code check of the
+  balance) when the item that reaches it has no procedure code: 68 of the 2,565 packs showed it. Find the caller.
+- The whole-claim view shows nothing for a bill sent only on an 837 (no remits, no EMA rows).
+- Range lookups by bill without the exact-bill filter (the audit after the parts fix): archive.py, archive_rules.py,
+  detect.py, ema_checks.py, results.py, selfcheck.py, states.py.
+- Rule J (send to the covering payer) can fire after the covering payer already processed the service, and
+  next_payer_answer matches on the item's code, so a claim-level item never sees a later payer's answer. Both seen only
+  in invented cases.
+
+Owner questions from item 3 (not decided; each is built the conservative way today):
+- Patient-share write-offs leave Work now for the owner's list of staff write-offs.
+- A credit's patient part is refunded to the patient (the rule of the last credit fix).
+- Medicare above its 835s, and Medicare Secondary Payer cases, keep Medicare's name and 60 days. Another plan is named
+  beside traditional Medicare only within twice the share, or at an exact whole number of shares.
+- A refund or a mistyped takeback under numbers no 835 carries; a third-party administrator's group beside the Medicare
+  Advantage plan it runs (3 items); a few dollars of another insurer riding in the named payer's part on the EMA path.
+- The first-filing date as the closing day of a non-Medicare credit.
 
 ### Released 2026-12-03: guard JLM's follow-ups, the note reader's leftovers and the setup test (session on `claude/ecstatic-fermi-orfcgo`)
 
