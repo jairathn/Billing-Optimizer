@@ -15,14 +15,15 @@ keeps its target as its due date and the payer's own last day apart, where that 
 and its legal_deadline is the last of their own last days, so T-N4 makes no new pattern whose claims are all past their
 targets, as it makes no one-off of them. Every view that counts a pattern's claims (detect.pattern_windows) dates each one
 as a one-off item is dated: our target until it passes, then the payer's own last day (states.last_day); the "valid" filter
-alone keeps the target, for both kinds.
+alone keeps the target, for both kinds. A pattern past its shown date and inside the payer's own last day names that day
+as the day to act by, as a one-off does (9e4ea8e).
 
 On the same Federal Employee Program claims (180 days used as a safe date, two years the last day, "not confirmed"),
 grouped as a routine-rate review and as one-off items (SECOND_RATE_MIN_LINES raised, as tests/test_review_rates.py's V2
 does), these tests show the two agree on: what is listed, the dates shown, what is at risk in the next 14 days, what the
-skin substitute policy holds that can still be recovered, the day the items expire, the "Filing windows" words and the
-"valid" filter. Every name, number and amount here is invented. Both store kinds (the server's file store and the
-compact image the serverless cycle holds in memory)."""
+skin substitute policy holds that can still be recovered, the day the items expire, the act-by words, the "Filing
+windows" words and the "valid" filter. Every name, number and amount here is invented. Both store kinds (the server's
+file store and the compact image the serverless cycle holds in memory)."""
 from __future__ import annotations
 
 import os
@@ -214,6 +215,18 @@ def test_a_pattern_and_one_offs_of_its_claims_expire_on_the_same_day(tmp_path, k
     assert got[("pattern", "2026-12-11")]["states"] == [("SECOND_RATE", "expired")], got
     assert got[("one_off", "2026-12-11")]["closes"] == [LAST], got
     assert got[("pattern", "2026-12-11")]["lost_on"] == got[("one_off", "2026-12-11")]["closes"], got
+
+
+def test_past_its_shown_date_a_pattern_names_the_payers_own_last_day_to_act_by_as_a_one_off_does(tmp_path, kind, monkeypatch):
+    """Made on 15 January 2025. On 1 December 2026 the date shown (8 June 2025) has passed and the payer's own last day has
+    not: every one-off says to act by 10 December 2026, the payer's own last day, and that the earlier date has passed
+    (9e4ea8e). The review of the same claims says the same."""
+    words = "act by Dec 10, 2026, the payer's own last day (the earlier date, Jun 8, 2025, has passed)"
+    got = _both(tmp_path, kind, monkeypatch, ["2025-01-15", "2026-12-01"],
+                lambda w, d: sorted({(r["work_state"], words in (r.get("state_basis") or ""), r.get("state_basis")) for r in _fep(w)}))
+    one_off, pattern = got[("one_off", "2026-12-01")], got[("pattern", "2026-12-01")]
+    assert [x[:2] for x in one_off] == [("work_now", True)], one_off
+    assert [x[:2] for x in pattern] == [("work_now", True)], pattern
 
 
 def test_the_filing_windows_words_of_a_pattern_count_its_claims_as_one_offs_are_counted(tmp_path, kind, monkeypatch):

@@ -5198,19 +5198,26 @@ def _decide(fx: dict, today: str) -> dict:
         if pol:
             return put("accepted", "policy", f"The owner's write-off policy accepts {words}" + (
                 f" (set by {pol.get('by')} on {day(pol.get('at'))})" if pol.get("by") else ""))
+    # an item that stands for many claims is dated as a one-off item of its claims is (release check F1): past the date it
+    # shows (the last of its claims' due dates) and inside the payer's own last day, its words name that day to act by,
+    # as a one-off's do (9e4ea8e)
+    act_by = (res["legal_deadline"] if deadline and today > str(deadline)[:10] and res["legal_deadline"]
+              and res["legal_deadline"] >= today else None)
     if sig in CONTRACT:
         if sig in WINDOWED_CONTRACT and past_all:
             # every claim it stands for is past its window, and nobody worked it (a person's Started or Sent is decided
             # above): no claim of it can be raised any more
             return expired("Every claim it lists is past its filing window")
         res["appeal_block"] = "owner"
-        return put("work_now", "owner_decision", "A contract or billing-policy question for the owner, not a claim to appeal")
+        return put("work_now", "owner_decision", "A contract or billing-policy question for the owner, not a claim to appeal"
+                   + (f"; {_act_by_words(deadline, act_by)}" if act_by and sig in WINDOWED_CONTRACT else ""))
     if sig in BATCH:
         if past_all:
             return expired()
         res["appeal_block"] = "batch"
         return put("work_now", "repricing", f"{grp or 'The payer'} priced the services listed on its earlier fee schedule after its new "
-                   "rates took effect: one repricing request covers every claim still inside its window")
+                   "rates took effect: one repricing request covers every claim still inside its window"
+                   + (f"; {_act_by_words(deadline, act_by)}" if act_by else ""))
     if sig in FEES:
         if sig == "TAKEBACK":
             # each dollar once (remitwatch.once): a takeback that is part of a correction (K10), or a second payer's share
@@ -6640,8 +6647,15 @@ def _open_basis(fx: dict, late: bool = False, act_by: str | None = None) -> str:
         # the 835 archive's reading of the item (a likely 'done' is never done without a person: check it first)
         tail_ = "; " + _hint_text(hint) + ("; check it before working the item" if hint["state_hint"] == "done" else "") + tail_
     if act_by and not late:
-        return head + tail_ + f"; act by {day(act_by)}, the payer's own last day (the earlier date, {day(deadline)}, has passed)"
+        return head + tail_ + f"; {_act_by_words(deadline, act_by)}"
     return head + tail_ + (f"; act by {day(deadline)}" if deadline and not late else "")
+
+
+def _act_by_words(deadline: str | None, act_by: str) -> str:
+    """The day to act by of an open item past the date it shows and inside the payer's own last day (9e4ea8e): that day,
+    and that the earlier date has passed. One sentence for a one-off item (_open_basis) and for an item that stands for
+    many claims (release check F1)."""
+    return f"act by {day(act_by)}, the payer's own last day (the earlier date, {day(deadline)}, has passed)"
 
 
 # --------------------------------------------------------------------------------------------------------- public API
