@@ -83,11 +83,18 @@ Results' at risk and lost to deadlines) leaves it out and says it once, on a lin
 owner: N, $X".
 
 G2211 (the add-on for a visit that is part of ongoing care) is the owner's question where a payer denies it: one
-G2211_DENIED item per payer group and year, once it has 25 answers and half or more paid nothing, and no line of it on a
-list of its own. At a payer group that paid G2211 on more than half of at least 10 answers in the year, a G2211 denied for
-missing or invalid information (CO-16 and its kin, a diagnosis pointer among them) is listed like any other line's denial,
-to correct and send again at the payer's usual G2211 rate, unless the claim's visit carries modifier 25 (Medicare does not
-pay G2211 with such a visit).
+G2211_DENIED item per payer and year, once it has 25 answers and half or more paid nothing, and no line of it on a list of
+its own. A payer is its payer group, except in a group that holds many payers (the self-funded plans' administrators, the
+Medicare supplement carriers): there each payer is counted on its own, and its question carries its name. At a payer that
+paid G2211 on more than half of at least 10 answers in the year (the same count, so a payer never has both), a G2211
+denied for missing or invalid information (CO-16 and its kin, a diagnosis pointer among them) is listed like any other
+line's denial, to correct and send again at the payer's usual G2211 rate. A payer with no usual rate yet (its G2211
+answers all went to the patient's deductible) is priced at the middle of what it allowed for G2211, never above the
+charge, and the item says so. It is not listed when the visit carries modifier 25 on any answer the payer gave for that
+patient and day (the same answer, another answer to the same claim, another claim that day), since Medicare does not pay
+G2211 with such a visit, or when no answer shows an office visit that day (G2211 is an add-on to the visit). One the rule
+stops listing (the payer's count moved, a visit with 25 came in) leaves by a named rule in its decision log, unless a
+person worked it: then it stays as they left it.
 
 ## Quick start (local)
 

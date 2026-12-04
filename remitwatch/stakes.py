@@ -353,19 +353,11 @@ def retire_remainders(det: Any) -> None:
 
 
 # ------------------------------------------------------------------------------------- the same patient's other claims
-def _person_lines(det: Any) -> dict[str, list]:
-    """{claim key: the 835 lines of the same patient on the patient's other claims}, for the claims K9's rule asks about:
-    the same member id as written and the same first name (a family member under the subscriber's number has a first
-    name of their own). Built once a run, for those claims only."""
-    got = det.__dict__.get("_jlm_people")
-    if got is not None:
-        return got
-    from .codes import EM_CODES
-    want = sorted({l["claim_key"] for l in det.lines if l.get("procedure_code") in EM_CODES and not l.get("modifiers_list")
-                   and not (l.get("paid_cents") or 0) and not (l.get("allowed_cents") or 0)
-                   and l.get("claim_status_code") in ("1", "19")})
-    out: dict[str, list] = {}
-    det.__dict__["_jlm_people"] = out
+def patient_claims(det: Any, want: list[str], table: str) -> dict[str, list[str]]:
+    """{claim key: the keys of the same patient's other claims}, for the claims in `want` whose patient the store knows: the
+    same member id as written and the same first name (a family member under the subscriber's number has a first name of
+    their own). `table` names the temporary table the lookup uses (one per rule)."""
+    out: dict[str, list[str]] = {}
     if not want:
         return out
     c = det.conn
@@ -378,14 +370,31 @@ def _person_lines(det: Any) -> dict[str, list]:
                 who[ck] = (str(pid).strip(), first or "")
     if not who:
         return out
-    _temp(c, "jl_pp", ["pid TEXT PRIMARY KEY"], [(p,) for p in sorted({v[0] for v in who.values()})])
+    _temp(c, table, ["pid TEXT PRIMARY KEY"], [(p,) for p in sorted({v[0] for v in who.values()})])
     claims_of: dict[tuple, list] = defaultdict(list)
-    for ck, pid, first in c.execute("""SELECT c.claim_key, c.patient_id, UPPER(TRIM(COALESCE(c.patient_first, '')))
-                                       FROM claims c JOIN temp.jl_pp p ON p.pid = TRIM(c.patient_id)"""):
+    for ck, pid, first in c.execute(f"""SELECT c.claim_key, c.patient_id, UPPER(TRIM(COALESCE(c.patient_first, '')))
+                                        FROM claims c JOIN temp.{table} p ON p.pid = TRIM(c.patient_id)"""):
         claims_of[(str(pid).strip(), first or "")].append(ck)
-    _drop(c, "jl_pp")
+    _drop(c, table)
     for ck, key in who.items():
-        out[ck] = [x for other in claims_of.get(key, ()) if other != ck for x in det.lines_by_claim.get(other, ())]
+        out[ck] = [other for other in claims_of.get(key, ()) if other != ck]
+    return out
+
+
+def _person_lines(det: Any) -> dict[str, list]:
+    """{claim key: the 835 lines of the same patient on the patient's other claims}, for the claims K9's rule asks about
+    (patient_claims). Built once a run, for those claims only."""
+    got = det.__dict__.get("_jlm_people")
+    if got is not None:
+        return got
+    from .codes import EM_CODES
+    want = sorted({l["claim_key"] for l in det.lines if l.get("procedure_code") in EM_CODES and not l.get("modifiers_list")
+                   and not (l.get("paid_cents") or 0) and not (l.get("allowed_cents") or 0)
+                   and l.get("claim_status_code") in ("1", "19")})
+    out: dict[str, list] = {}
+    det.__dict__["_jlm_people"] = out
+    for ck, others in patient_claims(det, want, "jl_pp").items():
+        out[ck] = [x for other in others for x in det.lines_by_claim.get(other, ())]
     return out
 
 
@@ -614,15 +623,29 @@ def g2211_answer(l: dict, adj: list) -> str | None:
     return None
 
 
-def g2211_route(det: Any, grp: str, year: str, d: dict, tot: int) -> None:
+def g2211_who(l: dict) -> tuple[str, str]:
+    """A: the payer a G2211 answer counts for: (its payer group, ''); in a group that holds many payers (detect.MANY_PAYER_GROUPS:
+    the Medicare supplement carriers, the self-funded plans' administrators) each payer is its own, told apart by its own
+    name as the rest of the code tells them apart (payer_family, _one_payer), else its payer id: (group, that name). One
+    administrator's G2211 payments say nothing of whether another pays G2211."""
+    from .detect import MANY_PAYER_GROUPS
+    grp = str(l.get("payer_group") or "")
+    if grp not in MANY_PAYER_GROUPS:
+        return grp, ""
+    own = " ".join(re.findall(r"[A-Z0-9]+", str(l.get("payer_name") or "").upper()))
+    return grp, (own or str(l.get("payer_id") or "").strip().upper() or "?")
+
+
+def g2211_route(det: Any, key_parts: tuple, d: dict, tot: int) -> None:
     """A: a payer's G2211 question the earlier count raised (every zero line a denial) that the new count no longer raises
-    leaves with its rule named (det.retired), never kept as vanished."""
+    leaves with its rule named (det.retired), never kept as vanished. `key_parts` are the question's own (payer group and
+    year)."""
     old_tot = int(d.get("old_tot") or 0)
     was = old_tot >= 25 and int(d.get("old_zero") or 0) / max(old_tot, 1) >= 0.5
     now = tot >= 25 and d["zero"] / max(tot, 1) >= 0.5
     if was and not now:
         from .detect import _fid
-        retire(det, _fid("G2211_DENIED", grp, year), "g2211_not_denials", 0)
+        retire(det, _fid("G2211_DENIED", *key_parts), "g2211_not_denials", 0)
 
 
 # ---------------------------------------------------------------------------------------------- N, C23: enrollment
