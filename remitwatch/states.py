@@ -1523,8 +1523,9 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
             ctx["prod_fresh"] = bool(fr.get("production_fresh"))
             ctx["ar_as_of"] = fr.get("ar_as_of") or ctx["ar_as_of"]
             ctx["boxes"] = fr.get("boxes") or []
-        except Exception:      # noqa: BLE001  (a store without the reports' catalog: no EMA freshness)
-            pass
+        except Exception as exc:      # noqa: BLE001  (a store without the reports' catalog: no EMA freshness, read as not fresh)
+            from . import runlog
+            runlog.caught(exc, "states:freshness", level="warning")
     if _table(conn, "ema_link_events"):
         r = conn.execute("SELECT MIN(first_seen) FROM ema_link_events").fetchone()
         if r and r[0] and (not ctx["first_prod"] or r[0] < ctx["first_prod"]):

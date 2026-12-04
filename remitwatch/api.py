@@ -5417,7 +5417,8 @@ def _preparing(conn: sqlite3.Connection, ids: list[str]) -> set[str]:
         want = {_prep_name(i): i for i in ids}
         try:
             listed = st.list(PREP_DIR)
-        except Exception:
+        except Exception as exc:
+            runlog.caught(exc, "fax:preparing", level="warning")     # read as nothing in flight, as before
             return set()
         return {want[m["name"]] for m in listed if m.get("name") in want and cloud._age_seconds(m.get("modified")) < IN_FLIGHT_S}
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
@@ -5429,8 +5430,8 @@ def _preparing(conn: sqlite3.Connection, ids: list[str]) -> set[str]:
             try:
                 if _young(json.loads(value).get("at")):
                     out.add(key[len(PREP_KEY):])
-            except (TypeError, ValueError, AttributeError):
-                pass
+            except (TypeError, ValueError, AttributeError) as exc:
+                runlog.caught(exc, "fax:preparing_marker", level="warning")     # an unreadable marker is not in flight
     return out
 
 
