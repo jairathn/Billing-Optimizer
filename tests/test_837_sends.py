@@ -55,13 +55,22 @@ def member_of(claim_id: str) -> str:
     return f"W{claim_id[4:9]}00"
 
 
-def clm837(claim_id: str, lines: list[tuple], payer: tuple = ANTHEM, freq: str = "1", member: str | None = None) -> str:
-    """One subscriber loop of an 837P and its claim: the payer it goes to (NM1*PR name and payer id), the member (NM1*IL),
-    the claim (CLM01 the claim id, CLM05-3 its frequency: 1 an original, 7 a replacement, 8 a void) and its service lines
-    (code, charge in dollars, date of service CCYYMMDD, modifiers 'A:B', units)."""
+def il_segment(member: str, who: tuple[str, str] | None = ("SAMPLE", "PAT")) -> str:
+    """The member's NM1*IL: the patient's last and first names (NM103, NM104) as the 837 names them, or no name (None: an
+    837 read before x12_837.READ_VERSION 2 kept none). A test whose EMA reports name the patient passes that patient here
+    (ema_fixtures.x12_name): a real 837 and EMA name the same person."""
+    last, first = who or ("", "")
+    return "*".join(["NM1", "IL", "1", last, first, "", "", "", "MI", member]) + "~"
+
+
+def clm837(claim_id: str, lines: list[tuple], payer: tuple = ANTHEM, freq: str = "1", member: str | None = None,
+           who: tuple[str, str] | None = ("SAMPLE", "PAT")) -> str:
+    """One subscriber loop of an 837P and its claim: the payer it goes to (NM1*PR name and payer id), the member (NM1*IL,
+    naming `who`: il_segment), the claim (CLM01 the claim id, CLM05-3 its frequency: 1 an original, 7 a replacement, 8 a
+    void) and its service lines (code, charge in dollars, date of service CCYYMMDD, modifiers 'A:B', units)."""
     member = member or member_of(claim_id)
     total = sum(float(ln[1]) for ln in lines)
-    out = (f"HL*2*1*22*0~SBR*P*18*GRP1******CI~NM1*IL*1*SAMPLE*PAT****MI*{member}~NM1*PR*2*{payer[0]}*****PI*{payer[1]}~"
+    out = (f"HL*2*1*22*0~SBR*P*18*GRP1******CI~{il_segment(member, who)}NM1*PR*2*{payer[0]}*****PI*{payer[1]}~"
            f"CLM*{claim_id}*{total:.2f}***11:B:{freq}*Y*A*Y*Y~")
     for n, ln in enumerate(lines, 1):
         code, charge, dos = ln[0], ln[1], ln[2]

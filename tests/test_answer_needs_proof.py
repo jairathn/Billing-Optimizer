@@ -307,8 +307,8 @@ def test_an_ema_claim_whose_part_nothing_names_answers_the_part_it_is_charged_fo
         raw_remit(s, trace=f"77716{n}9", paid_on="2026-04-20", claims=[{
             "pcn": F.claim_id(n + 1), "status": "1", "member": f"MEMBER000{n}", "last": last, "first": first,
             "lines": [("2026-02-02", "99213", 150, 90, [("CO", "45", 60)])]}])
-    send(s, tmp_path, [clm837(F.claim_id(n), [("88305", "31.19", "20260302", "TC")], payer=BC, member=f"MEMBER000{n}") for n in (166, 168)],
-         "20260304")
+    send(s, tmp_path, [clm837(F.claim_id(n), [("88305", "31.19", "20260302", "TC")], payer=BC, member=f"MEMBER000{n}",
+                              who=_last_first(n)) for n in (166, 168)], "20260304")
     _run(s, lg)
     got = _listed(s)
     print(sorted(got))

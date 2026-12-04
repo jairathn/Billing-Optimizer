@@ -30,7 +30,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch.detect import UNSEEN_KEY, Detector  # noqa: E402
-from tests.test_837_sends import KINDS, _store, clm837, send  # noqa: E402
+from tests.test_837_sends import KINDS, _store, clm837, il_segment, send  # noqa: E402
 from tests.test_gap_one_claim import _world  # noqa: E402
 
 BC = ("BLUE CROSS TEST", "BCT01")
@@ -55,14 +55,15 @@ def _unseen(s) -> dict:
 
 
 def clm837_second(claim_id: str, lines: list[tuple], payer: tuple, member: str, *, first=("MEDICARE TEST", "00888"),
-                  paid: str = "60.00", left: str | None = "26.66") -> str:
+                  paid: str = "60.00", left: str | None = "26.66", who: tuple[str, str] | None = ("SAMPLE", "PAT")) -> str:
     """One subscriber loop of an 837P sending the claim to `payer` as the visit's SECOND payer (SBR01 S), with the first
-    payer's answer in its other-subscriber loop (2320 SBR P, AMT*D what it paid, AMT*EAF what it left the patient)."""
+    payer's answer in its other-subscriber loop (2320 SBR P, AMT*D what it paid, AMT*EAF what it left the patient). The
+    patient `who` (test_837_sends.il_segment) is the member at both payers."""
     total = sum(float(ln[1]) for ln in lines)
-    out = (f"HL*2*1*22*0~SBR*S*18*GRP2******CI~NM1*IL*1*SAMPLE*PAT****MI*{member}~NM1*PR*2*{payer[0]}*****PI*{payer[1]}~"
+    out = (f"HL*2*1*22*0~SBR*S*18*GRP2******CI~{il_segment(member, who)}NM1*PR*2*{payer[0]}*****PI*{payer[1]}~"
            f"CLM*{claim_id}*{total:.2f}***11:B:1*Y*A*Y*Y~"
            f"SBR*P*18*GRP1******MB~AMT*D*{paid}~" + (f"AMT*EAF*{left}~" if left is not None else "")
-           + f"OI***Y***Y~NM1*IL*1*SAMPLE*PAT****MI*{member}F~NM1*PR*2*{first[0]}*****PI*{first[1]}~")
+           + f"OI***Y***Y~{il_segment(member + 'F', who)}NM1*PR*2*{first[0]}*****PI*{first[1]}~")
     for n, (code, charge, dos) in enumerate(lines, 1):
         out += f"LX*{n}~SV1*HC:{code}*{charge}*UN*1***1~DTP*472*D8*{dos}~"
     return out
@@ -613,7 +614,8 @@ def test_a_claim_sent_to_the_visits_second_payer_is_found_by_its_ema_claims_seco
             pay(F.link_no(70), "PAPER-70A", 60, cpt="11102", patient=1, svc=D(2026, 3, 5), posted=D(2026, 3, 6), payer=MED, **both),
             pay(F.link_no(70), "PAPER-70B", 15, cpt="11102", patient=1, svc=D(2026, 3, 5), posted=D(2026, 4, 10), payer=BCP, **both)]
     s, lg = _world(tmp_path, kind, monkeypatch, rows)
-    send(s, tmp_path, [clm837(F.claim_id(70), [("11102", "86.66", "20260305")], payer=BC, member="MEMBER000070")], "20260309")
+    send(s, tmp_path, [clm837(F.claim_id(70), [("11102", "86.66", "20260305")], payer=BC, member="MEMBER000070",
+                              who=F.x12_name(1))], "20260309")
     det, listed, unseen = _run(s, lg)
     assert F.claim_id(70) not in listed, "EMA shows the second payer's answer after the send: nothing to chase"
     assert (unseen.get("n") or 0) == 0, (
@@ -668,7 +670,8 @@ def _second_payer_world(tmp_path, kind, monkeypatch, *, eaf, contractual, writte
     if written_off:
         rows.append(adj(F.link_no(75), "CO-206", written_off, posted=D(2026, 4, 12), payer=MED, **v, **both))
     s, lg = _world(tmp_path, kind, monkeypatch, rows)
-    send(s, tmp_path, [clm837_second(F.claim_id(75), [("11102", "86.66", "20260305")], BC, "MEMBER000075", left=eaf)], "20260309")
+    send(s, tmp_path, [clm837_second(F.claim_id(75), [("11102", "86.66", "20260305")], BC, "MEMBER000075", left=eaf,
+                                     who=F.x12_name(1))], "20260309")
     det, listed, unseen = _run(s, lg)
     # the denials EMA alone shows on the visit's EMA claim (the first payer's CO-206), listed apart
     det.denials = [dict(r) for r in s.query("SELECT finding_id, shortfall_cents FROM findings WHERE signal='EMA_DENIED' "
@@ -730,7 +733,8 @@ def test_a_claim_to_the_second_payer_never_stands_for_its_ema_claims_own_never_s
     rows = [charge(F.link_no(76), cpt="11102", amount=86.66, patient=1, svc=D(2026, 3, 5), posted=D(2026, 3, 5), status="Invalid",
                    primary=MED, secondary=BCP)]
     s, lg = _world(tmp_path, kind, monkeypatch, rows)
-    send(s, tmp_path, [clm837_second(F.claim_id(76), [("11102", "86.66", "20260305")], BC, "MEMBER000076", paid="0.00", left=None)],
+    send(s, tmp_path, [clm837_second(F.claim_id(76), [("11102", "86.66", "20260305")], BC, "MEMBER000076", paid="0.00", left=None,
+                                     who=F.x12_name(1))],
          sent)
     det = Detector(s, run_id="gap", today="2026-05-03")
     det.run()
@@ -784,7 +788,8 @@ def _patient_paid_world(tmp_path, kind, monkeypatch, pat_paid: float):
             adj(F.link_no(75), "CO-45", 6.66, posted=D(2026, 3, 6), contractual=True, payer=MED, **v, **both),
             F.production_row(link=None, pat_paid=pat_paid, posted=D(2026, 3, 20), payer="Patient", **v)]
     s, lg = _world(tmp_path, kind, monkeypatch, rows)
-    send(s, tmp_path, [clm837_second(F.claim_id(75), [("11102", "86.66", "20260305")], BC, "MEMBER000075", left="20.00")],
+    send(s, tmp_path, [clm837_second(F.claim_id(75), [("11102", "86.66", "20260305")], BC, "MEMBER000075", left="20.00",
+                                     who=F.x12_name(1))],
          "20260309")
     got = s.conn.execute("SELECT SUM(pat_paid_joined), SUM(balance), SUM(noncontractual) FROM ema_lines WHERE link = ?",
                          (F.link_no(75),)).fetchone()
@@ -865,7 +870,8 @@ def test_a_claim_whose_payer_is_its_ema_claims_first_payer_is_answered_by_its_po
                    aging=D(2026, 4, 25), primary=BCP, secondary=MED)]
     s, lg = _world(tmp_path, kind, monkeypatch, rows, ar)
     sub2 = F.claim_id(73, sub=2)
-    send(s, tmp_path, [clm837_second(sub2, [("11102", "86.66", "20260305")], BC, "MEMBER000073", first=("MEDICARE TEST", "00888"))],
+    send(s, tmp_path, [clm837_second(sub2, [("11102", "86.66", "20260305")], BC, "MEMBER000073", first=("MEDICARE TEST", "00888"),
+                                     who=F.x12_name(1))],
          "20260309")
     det, listed, unseen = _run(s, lg)
     s.close()
@@ -895,7 +901,7 @@ def test_one_remainder_is_counted_once_when_the_first_payers_denial_of_it_is_lis
                    svc=D(2026, 3, 5), patient=1, aging=D(2026, 4, 25), primary=MED, secondary=BCP)]
     s, lg = _world(tmp_path, kind, monkeypatch, rows, ar)
     sub2 = F.claim_id(73, sub=2)
-    send(s, tmp_path, [clm837_second(sub2, [("11102", "86.66", "20260305")], BC, "MEMBER000073")], "20260309")
+    send(s, tmp_path, [clm837_second(sub2, [("11102", "86.66", "20260305")], BC, "MEMBER000073", who=F.x12_name(1))], "20260309")
     det, listed, unseen = _run(s, lg)
     denial = [dict(r) for r in s.query("SELECT finding_id, shortfall_cents FROM findings WHERE signal='EMA_DENIED' "
                                        "AND ema_link=? AND COALESCE(stale,0)=0", (F.link_no(73),))]
@@ -939,7 +945,7 @@ def test_the_first_payers_posting_never_answers_a_second_payers_claim_found_by_i
                    svc=D(2026, 3, 5), patient=1, aging=D(2026, 4, 25), primary=MED, secondary=BCP)]
     s, lg = _world(tmp_path, kind, monkeypatch, rows, ar)
     sub2 = F.claim_id(73, sub=2)
-    send(s, tmp_path, [clm837_second(sub2, [("11102", "86.66", "20260305")], BC, "MEMBER000073")], "20260309")
+    send(s, tmp_path, [clm837_second(sub2, [("11102", "86.66", "20260305")], BC, "MEMBER000073", who=F.x12_name(1))], "20260309")
     det, listed, unseen = _run(s, lg)
     counted = [r[0] for r in unseen.get("claims") or []]
     assert sub2 in listed or sub2 in counted, (

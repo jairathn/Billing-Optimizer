@@ -454,7 +454,7 @@ def _token_world(tmp_path, kind, source):
     bc = ("BLUE CROSS TEST", "BCT01")
     if source == "837":
         send(s, tmp_path, [clm837(F.claim_id(n), [(code, f"{amt:.2f}", "20260302") for code, amt in ls], payer=bc,
-                                  member=f"MEMBER0000{n}") for n, ls in lines.items()], "20260320")
+                                  member=f"MEMBER0000{n}", who=F.x12_name(n - 95)) for n, ls in lines.items()], "20260320")
     else:
         for n, ls in lines.items():
             for code, amt in ls:
@@ -938,7 +938,8 @@ def _twins_world(tmp_path, kind, *, token=False, exports=True, ben_answer=None, 
             raw_remit(s, trace=f"BCM{n}", paid_on="2026-02-20", payer="BLUE CROSS TEST",
                       claims=[{"pcn": F.claim_id(160 + n), "status": "1", "member": f"MEMBER0000{n}", "last": "TWINTEST", "first": first,
                                "lines": [("2026-02-02", "99213", 150, 80, [("CO", "45", 70)])]}])
-        send(s, tmp_path, [clm837(F.claim_id(n), lines, payer=BC, member=f"MEMBER0000{n}") for n in (61, 62)], "20260320")
+        # the 837s name no one (read before x12_837.READ_VERSION 2): only each member's earlier remittance names a patient
+        send(s, tmp_path, [clm837(F.claim_id(n), lines, payer=BC, member=f"MEMBER0000{n}", who=None) for n in (61, 62)], "20260320")
     det = Detector(s, run_id="r1", today="2026-05-03")
     det.run()
     assert det.ema_errors == [], det.ema_errors

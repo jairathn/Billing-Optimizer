@@ -58,6 +58,14 @@ PATIENTS = [("Testpatient, Alpha", dt.date(1950, 1, 2), "TSTMRN0001"),
             ("Sample, Bravo Q", dt.date(1961, 7, 14), "TSTMRN0002"),
             ("Example, Charlie Jr", dt.date(1975, 11, 30), "TSTMRN0003"),
             ("Fixture, Delta", dt.date(1988, 3, 21), "TSTMRN0004")]
+
+
+def x12_name(i: int) -> tuple[str, str]:
+    """PATIENTS[i] as an 837 or 835 names the patient (NM103 last, NM104 first, upper case): the person EMA's reports name."""
+    last, first = PATIENTS[i][0].split(", ", 1)
+    return last.upper(), first.split()[0].upper()
+
+
 STAFF = ["Staff One", "Staff Two"]
 CLINICIANS = ["Clinician One", "Clinician Two"]
 NOTES = ["Test note: called the payer about this fixture claim", "Test note: resubmitted fixture claim"]
