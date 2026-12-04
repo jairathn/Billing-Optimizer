@@ -272,7 +272,11 @@ billed writes two lines, its own `billed` line and then the Sent that says who w
 `billed` line as `undone` too (its kind is kept in its `undo` column), so the press counts as work nowhere. The pairing is
 `results.repeated_line`: the same rule that counts the two lines once as work, and only the same person's line nearest the
 Sent. "Put it back on the list" is an Undo the same way: the report's line stays as `undone`, the put-back's line is
-`undo`, and the day the report's line gave the item's work days goes with it. A put-back an older release made (before
+`undo`, and the day the report's line gave the item's work days goes with it. A day that was real work stays: one
+among the item's work days just before the report (`item_reports.work_days_before`, written with each report), or one
+the item's evidence on file gives without the report's lines (a note of that day read after the report). A report made
+before this record has that column empty: its day goes unless a person's status or a fax that day keeps it, and the
+next run keeps the day again if the evidence on file still gives it. A put-back an older release made (before
 4 Dec 2026) left both as `manual` lines. `detect.ensure_schema` relabels them the same way, once
 (`mistakes.relabel_older_put_backs`): at a server's start and at the start of every run on both hosts. A run that
 relabels any logs an `older_put_backs_taken_back` event with the count; a server's start logs nothing. Such a put-back's

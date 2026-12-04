@@ -442,7 +442,9 @@ report. What each column counts, and where it comes from:
   newest note never erases an earlier day. Work already on the first EMA report has no date of its own and is not counted.
   It is an undercount: EMA's A/R keeps only the newest note of a line, so work done between two pulls can be missed. Read
   it as the least that was done, never more. A change a person undid is no work: the toast's Undo (for Mark billed, both
-  of its lines) and "Put it back on the list" for a report leave neither the change nor the Undo counted.
+  of its lines) and "Put it back on the list" for a report leave neither the change nor the Undo counted. A put-back
+  never takes away a day of real work: a day the item already had before the report (a biller's EMA note that day, for
+  example) stays, and so does a day a note read after the report gives.
 - **Money back** (dollars). Money paid on denied or short-paid lines: what came after RemitWatch flagged the item ("after
   flag" in each week and "of it after RemitWatch flagged it" on the Since
   line), and the payment that closed an item that the money after the flag does not hold: one paid before RemitWatch

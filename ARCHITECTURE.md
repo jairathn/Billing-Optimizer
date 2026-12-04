@@ -240,7 +240,12 @@ one's line. A fax is never taken back: it went out. A journal entry folded again
 time (`actions.apply_event`). "Put it back on the list" is an Undo the same way (`mistakes.apply_undo`, `_take_back`): the
 report's line, and the line of a report it stood on (two people at once), stay as `undone`; the put-back's own line is an
 `undo` line with what it put back, so safe mode puts it back as it does an Undo; and a day the report's line gave the
-item's work days goes too, unless a person's standing Sent or Started or a fax that went out is on that day.
+item's work days goes too, unless a person's standing Sent or Started or a fax that went out is on that day. A day of
+real work never goes: each report records the item's work days just before it (`item_reports.work_days_before`; for
+reports that stood one on another, the first one's record counts), and a day among them stays, as does a day the item's
+evidence on file gives once the report's lines are left out (`states.work_days_on_file`, the rule the run keeps the days
+by). A report an older release made has no record (the column is empty): its day goes unless a status or a fax keeps
+it, and the next run keeps it again if the evidence still gives it.
 
 ## Serving
 
