@@ -7509,12 +7509,14 @@ class Detector:
 
     def _billed_lines(self, l, billed: list[tuple], day: list, me: tuple | None = None, ident: dict | None = None) -> list[dict]:
         """The procedures _billed_same_day found for line `l` that the day does not already hold (by bill and code), as lines
-        the ranking can price: the claim's payer, plan, clinician and date with the 837's code, modifiers, units and place of
+        the ranking can price: the claim's payer, plan (its insurer product and rate base, so the procedure is priced in the
+        schedule the claim's own lines are), clinician and date with the 837's code, modifiers, units and place of
         service. What it was allowed: none when no 835 on file answers it ('not on file': the ranking counts it as paid in
         full), else what the same payer's standing answer allows. An answer for another person (a family member under the
         same number, _same_person: fix7c-r2-8) shows the 837 was theirs: no part of the day. A procedure the payer denied,
         or whose payment it took back since, is no part of the day, as for the 835 lines (_settle_mppr_candidates); one
-        another payer answered is that payer's business: both left out."""
+        another payer answered is that payer's business: both left out. Another payer is another company or line of
+        business (_family_lob): the plan's own claim filed under another indicator is the same payer."""
         have = {(bill_of(x.get("patient_control_number")), x.get("procedure_code")) for x in day}
         out = []
         for i, (pcn, code, mods, pos, units, answers) in enumerate(billed):
@@ -7524,7 +7526,9 @@ class Detector:
                 answers = [x for x in answers if self._same_person(me, ident.get(x.get("claim_key")))]
                 if not answers:
                     continue            # answered for another person under the same number: not this patient's procedure
-            mine = [x for x in answers if x.get("payer_group") == l.get("payer_group")]
+            # the answers of the line's own plan: its company and line of business, as a split day joins its claims (a plan's
+            # claim filed under another indicator is in another payer group)
+            mine = [x for x in answers if self._family_lob(x) == self._family_lob(l)]
             if answers and not mine:
                 continue
             allowed, answer = None, None
@@ -7540,6 +7544,7 @@ class Detector:
             out.append({"line_key": f"837:{pcn}:{code}:{i}", "claim_key": None, "patient_control_number": pcn, "procedure_code": code,
                         "modifiers_list": ml, "pos": pos or None, "pos_class": pos_class(pos), "allowed_cents": allowed, "units": units,
                         "payer_group": l.get("payer_group"), "payer_kind": l.get("payer_kind"), "year": l.get("year"),
+                        "rate_base": l.get("rate_base"), "iprod": l.get("iprod"),
                         "plan": l.get("plan"), "group_number": l.get("group_number"), "provider_tier": l.get("provider_tier"),
                         "rendering_provider_npi": l.get("rendering_provider_npi"), "service_date": l.get("service_date"),
                         "answer": answer})

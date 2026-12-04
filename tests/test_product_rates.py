@@ -189,6 +189,31 @@ def test_a_split_day_reads_the_837s_procedure_answered_under_the_plans_other_fil
     w.store.close()
 
 
+def test_a_split_day_takes_the_837s_procedure_its_plan_answered_under_another_payer_group(tmp_path, kind):
+    """The days of the test above, with the surgery center's answers under the patient's whole name and another member
+    number: one person to the 837's answers, but no day of procedures without the 837 (_day_person). Those answers are
+    the plan's own, filed as POS, so their payer group is Humana's commercial one: the day joins them by the plan's
+    company and line of business, not by the payer group. Without that, each Mohs read as the day's only procedure, and
+    the one rightly halved beside the 14301 was listed short by its half."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    hum = dict(payer="HUMANA", payer_id="HUMTEST")
+    w.remit(many(100, 25, "17311", "900.00", "585.12", cfi="16") + many(200, 6, "14040", "1500.00", "491.64", cfi="16", pos="24")
+            + many(220, 6, "14301", "2500.00", "943.80", cfi="16", pos="24"), "20260301", **hum)
+
+    def other_number(c: str, pat: int) -> str:
+        return c.replace(f"****MI*M{pat:08d}~", f"****MI*M{pat + 7000:08d}~")
+    pos_plan = dict(cfi="13", cls="TEST MEDICARE ADVANTAGE POS", pos="24")
+    w.remit([visit(810, "17311", "900.00", "292.56", cfi="16", pat=810, dos="20260302"),
+             other_number(visit(811, "14301", "2500.00", "943.80", pat=810, dos="20260302", **pos_plan), 810),
+             visit(812, "17311", "900.00", "292.56", cfi="16", pat=812, dos="20260303"),
+             other_number(visit(813, "14040", "1500.00", "491.64", pat=812, dos="20260303", **pos_plan), 812)], "20260410", **hum)
+    _sent_837(w, [(811, 810, "20260302", "14301", "24"), (813, 812, "20260303", "14040", "24")])
+    w.run(today="2026-06-15")
+    assert items(w) == {pcn(812): ("UNDERPAID_VS_OWN_RATE", 58512, 4674)}, items(w)
+    w.store.close()
+
+
 def test_the_lines_derived_values_are_pinned():
     """A line holds its insurer product (an index into the run's product list) and its rate base (pooled): two slots, the
     serverless budget's few megabytes. A new derived value is a decision, not a drift."""
@@ -413,6 +438,26 @@ def test_an_hmo_product_too_new_to_judge_is_sized_by_its_base_and_never_called_s
     l = next(x for x in det.lines if x.patient_control_number == pcn(900))
     rate, basis, r = det.usual_rate(l, "11102")
     assert rate == 11274 and bool(r.get("plan_unknown")) is not listed, (rate, basis, r)
+    w.store.close()
+
+
+def test_a_procedure_only_the_837_shows_is_priced_in_the_days_own_plan(tmp_path, kind):
+    """A day's procedure only an 837 shows (_billed_lines) is priced as the day's own claim is: in the schedule read apart
+    that holds the claim's plan (the HMO type, which pays 30 percent less), and in its rate base (a Medicare Advantage
+    plan's claim filed as POS). Without them the procedure was priced at the payer group's fees."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(network(100) + at_share(500, (2, 2, 2), 0.7, cls="TEST HMO ONE") + at_share(520, (2, 2, 2), 0.7, cls="TEST HMO TWO")
+            + [visit(900, "11102", "150.00", "112.74", cfi="13", cls="TEST MEDICARE ADVANTAGE POS")], "20260601", payer="ANTHEM",
+            payer_id="ANTTEST")
+    det = w.run(today="2026-06-15")
+    hmo = next(x for x in det.lines if x.patient_control_number == pcn(500))
+    ma = next(x for x in det.lines if x.patient_control_number == pcn(900))
+    for l in (hmo, ma):
+        made = det._billed_lines(l, [(pcn(990), "11102", "", "11", 1, [])], [])
+        assert len(made) == 1, made
+        assert (det._rate_group(made[0]), det._base(made[0])) == (det._rate_group(l), det._base(l)), (l.patient_control_number, made[0])
+    assert det._rate_group(hmo) != det._base(hmo) and det._base(ma) != ma.payer_group, (det._rate_group(hmo), det._base(ma))
     w.store.close()
 
 
