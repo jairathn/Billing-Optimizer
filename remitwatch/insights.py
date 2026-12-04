@@ -1232,16 +1232,22 @@ def to_decide(conn: sqlite3.Connection, newest: str | None, days: int = 120, tod
 def missed(conn: sqlite3.Connection, today: str, days: int = 30) -> dict:
     """Open items whose filing window closed in the last `days` days without anyone working them: the billers' work only
     (_billers; what the owner's work lost is on the owner's own line in Results). An item that stands for many claims
-    would count when one of its claims closed then, with those claims' cents."""
+    would count when one of its claims closed then, with those claims' cents. An item the rules closed before its own
+    last day (states C60) closed on the day the scoreboard dates its loss (results.closed_days): the same week on every
+    page, never weeks after the scoreboard counted it lost."""
+    from .results import closed_days
     from .states import last_day
     since = (date.fromisoformat(today) - timedelta(days=days)).isoformat()
     wins = claim_windows(conn, ("open",))
+    closed = closed_days(conn)
     n = cents = 0
     legal = _last_day_cols(conn)
     for fid, dl0, lg, cl, c in conn.execute(f"""SELECT finding_id, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings WHERE status='open'
                                        AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""",
                                         MONEY_CATEGORIES):
-        dl = last_day(dl0, lg, today, cl)   # a last-chance item closes on its last window (states.last_day, e-1)
+        # a last-chance item closes on its last window (states.last_day, e-1); a loss the scoreboard dated on another day
+        # (the run that saw the item closed recorded it) closed that day
+        dl = closed.get(fid) or last_day(dl0, lg, today, cl)
         if fid in wins:
             got = [x for d, x, _l in wins[fid] if d and since <= d < today]
             if got:

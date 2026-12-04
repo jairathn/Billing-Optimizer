@@ -1,8 +1,29 @@
 # lost-ahead: a loss the rules close early, dated in a week still to come
 
-Status (2026-11-29): open. A first fix (9ab2ebc) was reverted (0231b35) after two independent reviews. The released code
-(787cae3, the scoreboard year release) keeps the original behaviour described below. Nothing here changes a state, a
-count or a total: it is about which week a loss sits in, and a few readers that disagree about items the rules closed.
+Status (2026-12-04): fixed on wip/rv-e4, not yet released. A first fix (9ab2ebc) was reverted (0231b35) after two
+independent reviews; the second fix follows the design below. Nothing here changes a state: it is about which week a
+loss sits in, an early loss taken back when its item comes back to Work now (review E-4), and a few readers that
+disagreed about items the rules closed.
+
+## What was built (4 Dec, wip/rv-e4)
+
+- One day per loss, recorded once by the run that first sees the item closed (results._closing_day): the item's last day
+  when that had passed, else the run's day, or its first flag day for an item already closed when first flagged (never
+  before Jan 1, 2026: the run's day then). A day in a frozen week becomes the run's day; an item a frozen week already
+  counts lost keeps a day in that week. The registry keeps it in lost_on, or flag_info 'closed_on' for a loss no run saw
+  leave Work now; an older build's row moved once is marked 'lost_moved'. year_parts carries the days that differ from the
+  item's own last day ('closed_days'), so year_figures, Today's "Window closed in the last 30 days" (insights.missed) and
+  the Work list's missed deadlines (api._filters) read the same day on both hosts.
+- E-4: an item back in Work now (or, for a 'closed_on' loss, open again in Waiting with nobody's decision) is no longer
+  lost. If its week is frozen, the row is marked 'reopened': the frozen week keeps it, and it counts nowhere else until it
+  closes again (then on its first day).
+- The decided check compares a person's decision with the same one day. Figures stored ahead by an older build are read
+  in the week of their run until the next analysis (year_figures). results.VERSION 5, so needs_compute works the figures
+  out again after the deploy.
+- selfcheck.given_up and results.live_sql ('given_up:recoverable', 'given_up:past') count a write-off on an item the rules
+  closed as lost (rv-readers-5).
+- rv-readers-6 was done by the E-3 fix on wip/rv-fix (the weekly report's due lists and the due alert read Work now only).
+- Not done here: the Work tiles still date a C60 item by its own last day.
 
 ## The problem
 

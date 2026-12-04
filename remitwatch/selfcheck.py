@@ -3685,7 +3685,9 @@ def given_up(conn: sqlite3.Connection, *, today: Any = None, save: bool = True) 
     posting rule: no person decided) on items no person let go and no owner policy accepts, by payer group, reason and
     service month, split into the part still inside its window (recoverable) and the part already lost. The window is the
     item's own deadlines; an item with none on file is judged by its payer's appeal window from the day the payer answered
-    (codes.py's windows: never 'lost' by default), and one with no date at all counts as recoverable. When the posting
+    (codes.py's windows: never 'lost' by default), and one with no date at all counts as recoverable. An item the rules
+    closed (Expired) is lost whatever its own date says: the rules can close an item before its own last day (states C60,
+    the claim went to another payer whose window to dispute its answer closed), and the scoreboard counts it so. When the posting
     ledger's money check has run, the dollars written off at posting with no RemitWatch item at all (whatever the item's
     status: one a person let go is an item) are given beside it. Kept week by week in meta selfcheck:given_up; Today,
     Progress and the weekly email read it."""
@@ -3698,6 +3700,7 @@ def given_up(conn: sqlite3.Connection, *, today: Any = None, save: bool = True) 
     closes = "closes_on" if "closes_on" in cols else "NULL"     # the item's last window (states.last_window, detect)
     outcome = "ema_outcome" if "ema_outcome" in cols else "NULL"
     kind = "payer_kind" if "payer_kind" in cols else "NULL"
+    wstate = "work_state" if "work_state" in cols else "NULL"
     # the owner's skin substitute policy: a write-off EMA made while it was in force (owner_policy, states.SKIN_POLICY, any
     # state, whatever the switch says later) and every item the policy holds are never given up without a decision; one
     # made before the owner decided or while the policy was off on an item it does not hold stays given up (the weeks kept
@@ -3715,11 +3718,12 @@ def given_up(conn: sqlite3.Connection, *, today: Any = None, save: bool = True) 
     by: dict[tuple, Counter] = defaultdict(Counter)
     tot = Counter()
     for row in conn.execute(f"""SELECT finding_id, payer_group, procedure_code, modifiers, carc, service_date, written_off_cents,
-                                       appeal_deadline, {legal}, status, {outcome}, signal, {kind}, payment_date, {closes}
+                                       appeal_deadline, {legal}, status, {outcome}, signal, {kind}, payment_date, {closes},
+                                       {wstate}
                                 FROM findings WHERE COALESCE(stale, 0) = 0 AND COALESCE(written_off_cents, 0) > 0
                                   AND written_off_when = 'at_posting' AND service_date >= ?
                                   AND status NOT IN ('dismissed', 'lost'){skin}""", (SERVICE_FROM,)):
-        fid, grp, code, mods, carc, svc, cents, ad, ld, status, oc, sig, pkind, paid_on, cl = row
+        fid, grp, code, mods, carc, svc, cents, ad, ld, status, oc, sig, pkind, paid_on, cl, ws = row
         if sig == "EMA_DENIAL_AS_CONTRACTUAL":
             continue
         if any(k in accept for k in _pattern_key({"payer_group": grp, "procedure_code": code, "modifiers": mods, "carc": carc})):
@@ -3731,7 +3735,7 @@ def given_up(conn: sqlite3.Connection, *, today: Any = None, save: bool = True) 
             days, _f = _windows(grp, pkind)
             last = _add(paid_on or svc, days) or ""
             tot["window_from_payer"] += int(cents)
-        part = "recoverable" if not last or last >= t else "lost"
+        part = "lost" if ws == "expired" else ("recoverable" if not last or last >= t else "lost")
         if not last:
             tot["window_unknown"] += int(cents)
         key = (grp or "Unknown", str(carc or "?"), str(svc or "")[:7])

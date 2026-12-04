@@ -79,12 +79,14 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
-VERSION = "4"                               # the attribution rules: every figure and snapshot records it (2: money
+VERSION = "5"                               # the attribution rules: every figure and snapshot records it (2: money
                                             # taken back and paid again, bookkeeping, every counted dollar, rv2; 3: the
                                             # owner's work out of lost to deadlines, on a line of its own, 1 Dec 2026; 4:
                                             # "I asked the payer" is work, an unposted payment's posting is never (a), the
                                             # other part of a service, the payer the work was aimed at, PLB recoupments
-                                            # taken back, review E-1, E-2, E-5, E-6, E-7)
+                                            # taken back, review E-1, E-2, E-5, E-6, E-7; 5: a loss dated once, on the day
+                                            # the run first saw the item closed (_closing_day), and withdrawn when the item
+                                            # comes back to Work now, review E-4 and the lost-ahead follow-ups)
 DASH_KEY = "results:dashboard"              # meta: the figures the run worked out
 MONTHS_SHOWN = 24                           # the return on cost's months on the page (every month counts in its totals)
 LISTS_KEY = "results:lists"                 # meta: the items behind each figure (counts equal lists)
@@ -132,9 +134,14 @@ YEAR_BASIS = {
              "made before it closed (denied and short-paid lines and refunds), at their dollars short, each line once, never "
              "more than the item was ever short less what EMA wrote off on it (counted as given up) and what came back on it. "
              "An item a person let go, sent or marked done before its window closed, or that an owner-approved policy "
-             "accepts, is never lost; a decision made after the window closed does not take the loss back. The owner's work "
-             "(a contract question, a payment vendor's fees) is not counted here: what its windows took is on the owner's "
-             "own line."),
+             "accepts, is never lost; a decision made after the window closed does not take the loss back. A loss is dated "
+             "once, on the day RemitWatch first saw the item closed: its last window's day when that had passed, else the day "
+             "of that run, or the day RemitWatch first flagged it if it was already closed then (the rules can close an item "
+             "before its own last day: the claim went to another payer, whose window to dispute its answer closed). That day "
+             "never changes, and it is never in a week still to come or in a week whose figures were already frozen. An item "
+             "that comes back to Work now is no longer lost, unless the week of its loss was frozen with it: then it is left "
+             "out until it closes again, and the frozen week keeps it. The owner's work (a contract question, a "
+             "payment vendor's fees) is not counted here: what its windows took is on the owner's own line."),
     "given_up": ("What EMA wrote off that week at posting on items no person decided and no owner-approved policy covers "
                  "(service from 2025 on)."),
 }
@@ -511,6 +518,68 @@ def _deadline_of(f: dict) -> str | None:
     return max(vals) if vals else None
 
 
+def _lost_day(f: dict, today: str) -> str:
+    """The day an item's last window closed, as a run that sees it closed reads it: its own last day (_deadline_of) when
+    that has passed, else the run's own day. The rules can close an item before its own last day (states C60: the claim
+    went to another payer, which answered, and that payer's window to dispute the answer closed): its loss is never dated
+    in a week still to come."""
+    d = _deadline_of(f)
+    return d if d and d < today else today
+
+
+def _registry_lost_on(r: dict) -> Any:
+    """The day of a registry row's loss (one loss; a review that expired twice has its parts, _lost_parts_of): the day
+    this build gave it when a frozen week or the day it was moved to decided it (flag_info 'lost_moved'), else lost_on,
+    never after the day the run saw the item close (expired_on): a row a build before this one stored on the item's own
+    later last day reads as the day the run saw it close."""
+    fi = r.get("flag_info")
+    fi = fi if isinstance(fi, dict) else _json(fi)
+    if fi.get("lost_moved"):
+        return fi["lost_moved"]
+    lo, ex = r.get("lost_on"), r.get("expired_on")
+    if lo and ex and str(lo)[:10] > str(ex)[:10]:
+        return ex
+    return lo or ex
+
+
+def _closing_day(f: dict, today: str, first: str | None, frozen: set, held: str | None = None) -> str:
+    """The day a run first saw an item closed, recorded once as its loss's day (YEAR_BASIS['lost']): its last window's day
+    when that had passed (_lost_day), else the run's day, or, for an item already closed when RemitWatch first flagged it,
+    that first flag (`first`; never a day before SCOREBOARD_FROM, which would drop a loss of this year from every week).
+    A loss is never added to a week whose figures were already frozen without it (`frozen`): it is the run's day then. An
+    item a frozen week already counts lost (`held`: that week, as a build before this one froze it) keeps a day in it."""
+    own = _deadline_of(f)
+    if held:
+        return own if own and week_of(own) == held else held
+    day = _lost_day(f, today)
+    if day == today and (not own or own > today) and first and SCOREBOARD_FROM <= first <= today:
+        day = first
+    return today if week_of(day) in frozen else day
+
+
+def _frozen(conn: sqlite3.Connection, today: str) -> tuple[set, dict[str, str]]:
+    """The weeks whose figures are frozen (results_snapshots, from the week of RemitWatch's first run on: a week before it
+    is worked out from the files each time it is read) and the items a frozen week counts lost, {finding id: the first
+    such week}: a loss is never added to a frozen week, nor moved out of one."""
+    if not _table(conn, "results_snapshots"):
+        return set(), {}
+    weeks: set = set()
+    held: dict[str, str] = {}
+    for w, year_lost, lost in conn.execute(
+            """SELECT week, CASE WHEN json_valid(data) THEN json_extract(data, '$.lists.year.lost') END,
+                      CASE WHEN json_valid(data) THEN json_extract(data, '$.lists.lost') END
+               FROM results_snapshots WHERE final=1 AND week >= ? ORDER BY week""", (week_of(first_run_day(conn, today)),)):
+        weeks.add(w)
+        try:
+            rows = json.loads(year_lost if year_lost is not None else (lost or "[]"))
+        except (TypeError, ValueError):
+            rows = []
+        for x in rows if isinstance(rows, list) else ():
+            if isinstance(x, list) and x and int(x[1] if len(x) > 1 and isinstance(x[1], (int, float)) else 0) > 0:
+                held.setdefault(str(x[0]), w)
+    return weeks, held
+
+
 def _pattern_refs(signal: Any, code: Any, ev: dict, left: bool = True) -> list[list]:
     """The claims a routine-rate review names, [claim id, date of service, code, line key or None]: those it lists
     ('claims', their lines in 'line_keys'; a repricing request's claims carry their own code), and with `left` those that
@@ -661,7 +730,10 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
     written with its first-flag date (the item's own first_seen); a listed one keeps the earliest first-flag date ever
     seen; one no longer listed is marked gone (it stays, so money that comes on it later still counts); an item that went
     from Work now to Expired is recorded as lost to its deadline, with its dollars, each line's dollars once (_lost_of).
-    Returns the counts."""
+    Every loss gets its day once, on the run that first sees the item closed (_closing_day; an item no run saw leave Work
+    now keeps it as flag_info 'closed_on' for year_figures), and that day never moves. An item that comes back to Work now
+    is no longer lost: its loss is taken back, unless the week of its loss is frozen (that week keeps it; the item is left
+    out, flag_info 'reopened', until it closes again). Returns the counts."""
     from .runtime import practice_date
     ensure_schema(conn)
     t = _today(today)
@@ -673,6 +745,9 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
         have[r[0]] = r
     if not _fx(conn):
         return {"listed": 0, "new": 0, "gone": 0, "lost": 0}
+    # the weeks already frozen and the losses they hold, read before this run's figures: a loss is never added to a frozen
+    # week or moved out of one
+    frozen, held = _frozen(conn, t)
     fc = _cols(conn, "findings")
     sel = [c for c in FINDING_FIELDS if c in fc]
     cats = ",".join("?" * len(REGISTER_CATEGORIES))
@@ -690,31 +765,53 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
         # UTC's day is lowered to it by the min() below)
         first = practice_date(str(f.get("first_seen") or "")) or t
         ws = f.get("work_state")
+        windowed = f.get("signal") in WINDOWED_SIGNALS
         prev = have.get(fid)
         if prev is None:
             n_new += 1
             ever_open = first if ws in BOOK_STATES else None
             expired_on = lost_on = lost_cents = None
             flagged = f.get("shortfall_cents")
-            info = _flag_info(f)
+            fi = _json(_flag_info(f))
+            if ws == "expired" and not windowed and _deadline_of(f):
+                # already closed when RemitWatch first flagged it: its loss's day, recorded once (a review or a rate gap
+                # is lost claim by claim, each on its own window's day)
+                fi["closed_on"] = _closing_day(f, t, first, frozen, held.get(fid))
         else:
             first = min(prev[1] or first, first)
             ever_open = prev[6] or (t if ws in BOOK_STATES else None)
             expired_on, lost_on, lost_cents = prev[3], prev[4], prev[5]
             flagged = prev[7] if prev[7] is not None else f.get("shortfall_cents")
-            info = prev[9] or _flag_info(f)
+            fi = _json(prev[9] or _flag_info(f))
+            reads = _registry_lost_on({"lost_on": lost_on, "expired_on": expired_on, "flag_info": fi}) \
+                if expired_on and lost_on and not fi.get("lost_parts") and not fi.get("lost_moved") else None
+            if reads and str(reads)[:10] != str(lost_on)[:10]:
+                # a loss a build before this one dated on the item's own later last day, which this build reads on the day
+                # the run saw the item close: written so once, unless a frozen week holds it where it was (it stays there)
+                # or that day's week froze without it (the day of this run). The row then holds its one day for good
+                h = held.get(fid)
+                day = (str(lost_on)[:10] if week_of(lost_on) == h else h) if h else \
+                    (t if week_of(reads) in frozen else str(reads)[:10])
+                lost_on = day
+                if day > str(expired_on)[:10]:
+                    fi["lost_moved"] = day
             if prev[2] == "work_now" and ws == "expired" and not expired_on:
                 if counted is None:
                     counted = _counted_lost(conn)
                 lost_cents, mine, elsewhere = _lost_of(f, first, counted)
-                expired_on, lost_on = t, _deadline_of(f) or t
+                # the day the run first saw it closed: the one it was given before when a frozen week kept it while the
+                # item was back in Work now (flag_info 'closed_on'), else this run's reading (_closing_day)
+                expired_on = t
+                lost_on = str(fi.pop("closed_on", "") or "")[:10] or _closing_day(f, t, None, frozen, held.get(fid))
+                fi.pop("reopened", None)
                 for k in mine:
                     counted.setdefault(k, fid)
-                if elsewhere or (f.get("signal") in WINDOWED_SIGNALS and mine):
-                    info = _info_with(info, lost_lines=mine if f.get("signal") in WINDOWED_SIGNALS else None,
-                                      lost_elsewhere=elsewhere)
+                if windowed and mine:
+                    fi["lost_lines"] = mine
+                if elsewhere:
+                    fi["lost_elsewhere"] = elsewhere
                 n_lost += 1
-            elif prev[2] == "work_now" and ws == "expired" and f.get("signal") in WINDOWED_SIGNALS:
+            elif prev[2] == "work_now" and ws == "expired" and windowed:
                 # a review or rate gap listed again after its loss, for claims the payer paid the same way since, that
                 # expired again unworked: the claims it was listed for since are lost too (rule 5: no dollar drops
                 # silently), each line once (the lines it counted before are in `counted`), and in the week their own
@@ -723,29 +820,47 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
                     counted = _counted_lost(conn)
                 more, mine, _elsewhere = _lost_of(f, first, counted)
                 if more > 0:
-                    day = _deadline_of(f) or t
-                    fi = _json(info)
-                    parts = [[str(p[0]), int(p[1])] for p in _lost_parts_of(fi, lost_on or expired_on, lost_cents)] + [[day, more]]
+                    day = _closing_day(f, t, None, frozen)
+                    was = _registry_lost_on({"lost_on": lost_on, "expired_on": expired_on, "flag_info": fi})
+                    parts = [[str(p[0]), int(p[1])] for p in _lost_parts_of(fi, was, lost_cents)] + [[day, more]]
                     for k in mine:
                         counted.setdefault(k, fid)
                     fi.pop("lost_elsewhere", None)      # the item now holds a loss of its own
+                    fi.pop("lost_moved", None)          # each part keeps its own day
                     fi["lost_lines"] = sorted(set(fi.get("lost_lines") or []) | set(mine))
                     fi["lost_parts"] = parts
-                    info = json.dumps(fi, separators=(",", ":"))
                     lost_cents, lost_on = sum(p[1] for p in parts), day
                     n_lost += 1
+            elif ws == "expired" and not expired_on and not windowed and not fi.get("closed_on") and _deadline_of(f):
+                # closed with no run having seen it leave Work now (it was Waiting, or already closed when an older build
+                # registered it): its loss's day, recorded once (year_figures' second path reads it)
+                fi["closed_on"] = _closing_day(f, t, first if not prev[6] and prev[2] == "expired" else None, frozen,
+                                               held.get(fid))
+            if ws == "expired":
+                fi.pop("reopened", None)        # closed again: the loss its frozen week kept counts again, on its day
+            back = ws == "work_now" or (ws == "waiting" and not expired_on and f.get("status") in ("open", "in_progress"))
+            if back and not windowed and (expired_on or fi.get("closed_on")):
+                # back in Work now (review E-4: the rules found a window still open), or, for a loss no run saw leave Work
+                # now, open again with nobody's decision: no longer lost, never lost and at risk at once. A loss whose week
+                # is frozen stays in that week; the item is left out of the losses until it closes again
+                day = _registry_lost_on({"lost_on": lost_on, "expired_on": expired_on, "flag_info": fi}) if expired_on \
+                    else fi.get("closed_on")
+                if day and week_of(day) in frozen:
+                    fi.setdefault("reopened", t)
+                else:
+                    expired_on = lost_on = lost_cents = None
+                    for k in ("closed_on", "lost_lines", "lost_parts", "lost_elsewhere", "done_rule", "lost_moved", "reopened"):
+                        fi.pop(k, None)
             if expired_on:
                 # a loss's item that turns done: the rule that made it done is kept beside the loss (flag_info 'done_rule'),
                 # and dropped when it is no longer done, so the figure can tell money that came after all from a person's
                 # Done or a stale row (_lost)
-                fi = _json(info)
                 rule = (f.get("state_rule") or "unknown") if ws == "done" else None
-                if fi.get("done_rule") != rule:
-                    if rule:
-                        fi["done_rule"] = rule
-                    else:
-                        fi.pop("done_rule", None)
-                    info = json.dumps(fi, separators=(",", ":"))
+                if rule:
+                    fi["done_rule"] = rule
+                else:
+                    fi.pop("done_rule", None)
+        info = json.dumps(fi, separators=(",", ":"))
         rows.append((fid, first, t, None, ever_open, f.get("signal"), f.get("category"), f.get("payer_group"), f.get("payer_kind"),
                      f.get("procedure_code"), f.get("carc"), f.get("service_date"), flagged, f.get("shortfall_cents"), ws,
                      f.get("status"), expired_on, lost_on, lost_cents, info, _item_json(f, prev[10] if prev else None)))
@@ -2448,17 +2563,19 @@ def _lost(reg: dict) -> tuple[dict, dict]:
     item's loss, never a second one. An item done since by money (its last state done by a rule that proves a payment or a
     person's Paid: say paid before by another payer once the link map gave a visit's denial its EMA claim back) lost
     nothing: the registry keeps its expiry, the figure leaves it out. One a person let go or marked Done (nothing
-    recovered), or that left the list, after it expired stays lost: the loss came at the deadline."""
+    recovered), or that left the list, after it expired stays lost: the loss came at the deadline. One back in Work now
+    while the week of its loss is frozen (flag_info 'reopened', update_registry) is left out until it closes again: the
+    frozen week keeps it, and it is never lost and at risk at once. Each loss is read on its one day (_registry_lost_on)."""
     rows = sorted(((fid, r) for fid, r in reg.items() if r.get("expired_on") and not (r.get("flag_info") or {}).get("lost_elsewhere")
-                   and not _settled_after_loss(r)),
+                   and not (r.get("flag_info") or {}).get("reopened") and not _settled_after_loss(r)),
                   key=lambda x: (-(x[1].get("lost_cents") or 0), x[0]))
     weeks: dict = defaultdict(lambda: [0, 0])
     by_week: dict = defaultdict(list)
     for fid, r in rows:
         # a routine-rate review that expired twice (listed again for new claims) has two losses, each in its own week
         fi = r.get("flag_info") or {}
-        parts = _lost_parts_of(fi, r.get("lost_on") or r.get("expired_on"), r.get("lost_cents")) if fi.get("lost_parts") else \
-            [(r.get("lost_on") or r.get("expired_on"), int(r.get("lost_cents") or 0))]
+        parts = _lost_parts_of(fi, _registry_lost_on(r), r.get("lost_cents")) if fi.get("lost_parts") else \
+            [(_registry_lost_on(r), int(r.get("lost_cents") or 0))]
         for day, cents in parts:
             w = week_of(day)
             weeks[w][0] += 1
@@ -2681,11 +2798,14 @@ def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
                 f"AND f.status='open' AND {keep}"
                 f"AND NOT EXISTS (SELECT 1 FROM finding_events e WHERE e.finding_id=f.finding_id AND e.kind IN ('manual','hidden'))")
         params: list = [GIVEN_UP_FROM]
+        # still inside a window: its last day is not past and the rules have not closed it (an item the rules closed
+        # before its own last day, states C60, can no longer be appealed: its write-off is given up for good, as the
+        # scoreboard counts it)
         if key == "given_up:recoverable":
-            cond += f" AND {last} >= ?"
+            cond += f" AND {last} >= ? AND COALESCE(f.work_state,'') <> 'expired'"
             params.append(today)
         elif key == "given_up:past":
-            cond += f" AND ({last} IS NULL OR {last} < ?)"
+            cond += f" AND ({last} IS NULL OR {last} < ? OR COALESCE(f.work_state,'') = 'expired')"
             params.append(today)
         return cond, params
     if key == "hours:investigate":
@@ -2897,13 +3017,68 @@ def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict, att: dict |
         for m in set(members or []) | {fid}:
             days[m] |= {x for x in got if x}
     lines = sorted(_counted_lost(conn)) if _table(conn, "results_items") else []
-    lost_items = sorted({f for f, _c in lists.get("lost") or []})
+    closed, reopened = _closing_days(conn)
+    # an item back in Work now while the week of its loss is frozen is no loss as read today, on either path (the frozen
+    # week keeps it): never counted again on year_figures' second path
+    lost_items = sorted({f for f, _c in lists.get("lost") or []} | reopened)
     # the most each lost item was short when it was first flagged (the registry's dollars): a loss is never cut below what
     # was left once a part payment came, nor counted beside a write-off for more than the item was ever short
     sizes = {fid: int(c) for fid, c in _in_rows(conn, "SELECT finding_id, flagged_cents FROM results_items WHERE finding_id IN ({ids})",
                                                 lost_items) if c is not None} if lost_items and _table(conn, "results_items") else {}
-    return dict(parts, lost_items=lost_items, lost_lines=lines, lost_sizes=sizes,
+    return dict(parts, lost_items=lost_items, lost_lines=lines, lost_sizes=sizes, closed_days=closed,
                 paid_days={k: sorted(v) for k, v in _line_mates(conn, days).items() if v})
+
+
+def _closing_days(conn: sqlite3.Connection) -> tuple[dict[str, str], set[str]]:
+    """The day each loss was recorded on (update_registry: the registry's loss day, or flag_info 'closed_on' for an item no
+    run saw leave Work now) where it is not the item's own last day as the findings hold it now ({finding id: day}: the
+    rules closed it early, or a frozen week decided its day), and the items back in Work now while the week of their loss
+    is frozen. The figures carry both (year_parts), so every reader on either host dates a loss on the one day the
+    scoreboard does: year_figures, Today's "Window closed in the last 30 days" and the Work list's missed deadlines
+    (closed_days below). A review or a rate gap is lost claim by claim on each claim's own day: never here."""
+    if not _table(conn, "results_items"):
+        return {}, set()
+    days: dict[str, str] = {}
+    reopened: set[str] = set()
+    for fid, sig, ex, lo, info in conn.execute(
+            """SELECT finding_id, signal, expired_on, lost_on, flag_info FROM results_items WHERE gone_on IS NULL
+               AND (expired_on IS NOT NULL OR flag_info LIKE '%"closed_on"%' OR flag_info LIKE '%"reopened"%')"""):
+        fi = _json(info)
+        if fi.get("reopened"):
+            reopened.add(fid)
+        elif sig not in WINDOWED_SIGNALS:
+            day = _registry_lost_on({"lost_on": lo, "expired_on": ex, "flag_info": fi}) if ex else fi.get("closed_on")
+            if day:
+                days[fid] = str(day)[:10]
+    if days and _fx(conn):
+        fc = _cols(conn, "findings")
+        dcols = [c for c in ("appeal_deadline", "legal_deadline", "closes_on") if c in fc]
+        own = {}
+        if dcols:
+            for row in _in_rows(conn, f"SELECT finding_id, {', '.join(dcols)} FROM findings WHERE finding_id IN ({{ids}})", sorted(days)):
+                own[row[0]] = _deadline_of(dict(zip(dcols, row[1:])))
+        days = {fid: d for fid, d in days.items() if fid in own and d != own[fid]}
+    return dict(sorted(days.items())), reopened
+
+
+def closed_days(conn: sqlite3.Connection, d: dict | None = None) -> dict[str, str]:
+    """The day each loss was dated on where it differs from the item's own last day, as the newest figures carry it (both
+    hosts: the dashboard's copy holds them): {finding id: day}. Read straight from the stored figures, not the whole
+    payload: Today and the Work list read it on every page."""
+    if d is not None:
+        got = ((d or {}).get("year_parts") or {}).get("closed_days")
+    elif not _table(conn, "meta"):
+        return {}
+    else:
+        try:
+            row = conn.execute("SELECT CASE WHEN json_valid(value) THEN json_extract(value, '$.year_parts.closed_days') END "
+                               "FROM meta WHERE key=?", (DASH_KEY,)).fetchone()
+            got = json.loads(row[0]) if row and row[0] else None
+        except (sqlite3.Error, TypeError, ValueError) as exc:
+            from . import runlog
+            runlog.caught(exc, "results.closed_days")
+            got = ((_meta(conn, DASH_KEY, None) or {}).get("year_parts") or {}).get("closed_days")
+    return {str(k): str(v)[:10] for k, v in got.items() if k and v} if isinstance(got, dict) else {}
 
 
 def _pay_key(line_key: Any, claim_key: Any) -> str | None:
@@ -3114,12 +3289,17 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
     # (owner_rule_figure counts it on its own line)
     from .actions import owner_rule_ids
     ruled = owner_rule_ids(conn) if _table(conn, "finding_events") else set()
-    # the registry's losses: items that expired while they were in Work now, each line once, as the run counted them
+    # the registry's losses: items that expired while they were in Work now, each line once, as the run counted them. A
+    # loss figures a build before this one stored in a week still to come at its run (on the item's own later last day) is
+    # read in the week of that run, the day this build would have given it, until the next run works the figures out again
+    ran = str((d or {}).get("today") or "")[:10] or None
+    ran_week = week_of(ran) if ran else None
     for w, rows in ((parts or {}).get("lost") or {}).items():
+        at = ran_week if ran_week and w > ran_week else w
         for fid, cents in rows:
             if int(cents or 0) > 0:
                 if fid not in ruled:
-                    losses[fid].append([w, int(cents)])
+                    losses[fid].append([at, int(cents)])
                 gross[w] += int(cents)
     for w, r in d_weeks.items():
         rest = int(r.get("lost_cents") or 0) - gross.get(w, 0)
@@ -3171,21 +3351,30 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
                 x = day_of(at)
                 if x:
                     decided[fid] = x
+        # the day each loss was recorded on where it is not the item's own last day (update_registry: the day a run first
+        # saw the item closed, once; year_parts carries it to both hosts). An item no run recorded (figures a build before
+        # this one stored) is dated by its own last day once that has passed; one still expired with its own day ahead, by
+        # the day of the run that stored the figures: never in a week still to come, never moving from read to read
+        closed = (parts or {}).get("closed_days") or {}
         keep: list[tuple] = []
         for r in rows:
-            fid, sig, day, ws, st = r[0], r[1], str(r[3] or "")[:10], r[6], r[7]
+            fid, sig, own, ws, st = r[0], r[1], str(r[3] or "")[:10], r[6], r[7]
             if fid in ruled:
                 continue                # the owner's rule for a code let it go: a policy, never lost (above)
-            if ws == "expired" and st in ("open", "in_progress"):
-                keep.append((r, None))
+            undecided = ws == "expired" and st in ("open", "in_progress")
+            day = str(closed.get(fid) or "")[:10] or (
+                own if not own or own < t or not undecided else min(x for x in (own, ran, t) if x))
+            if undecided:
+                keep.append((r, None, day))
             elif ws == "accepted" and st not in ("dismissed", "lost"):
                 continue                # an owner-approved policy accepts it (a person's let go is accepted too, and decided)
             elif fid in decided and sig in WINDOWED_SIGNALS:
-                keep.append((r, decided[fid]))      # its claims whose windows had closed before the decision
+                keep.append((r, decided[fid], own))     # its claims whose windows had closed before the decision
             elif fid in decided and day and day < t and decided[fid] > day:
-                keep.append((r, decided[fid]))
-        for r, before in sorted(keep, key=lambda x: (str(x[0][3] or ""), x[0][0])):
-            fid, sig, short, day, lk, evid = r[:6]
+                # decided after the day its last window closed (the one day its loss is dated on): the loss came then
+                keep.append((r, decided[fid], day))
+        for r, before, day in sorted(keep, key=lambda x: (x[2], x[0][0])):
+            fid, sig, short, _own, lk, evid = r[:6]
             if fid in counted:
                 continue
             if sig in WINDOWED_SIGNALS:

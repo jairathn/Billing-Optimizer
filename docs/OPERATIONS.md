@@ -471,6 +471,14 @@ report. What each column counts, and where it comes from:
   counts as given up and what came back on it counts as money back, never as lost as well, and a remainder left after a
   part payment is lost at what was left. An item an owner-approved policy accepts and the skin substitute policy's money
   are never lost.
+  A loss gets its day once, from the run that first saw the item closed: its last window's day when that had passed,
+  else the day of that run, or the day RemitWatch first flagged it if it was already closed then. The rules can close an
+  item before its own last day: the claim was rebilled to another payer, which answered, and that payer's window to
+  dispute the answer closed. That day never changes. It is never in a week still to come, and never in a week that had
+  already frozen without the loss (the day of the run then). Today's "Window closed in the last 30 days" and the Work
+  list's missed deadlines use the same day. An item that comes back to Work now (a later analysis found a window still
+  open) is no longer lost: it counts at risk instead, never both. If the week of its loss had already frozen, that week
+  keeps it, and the item is left out of the losses until it closes again.
 - **At risk** (dollars). Work now items a biller works whose last day falls in the next 14 days. It is a reading at a
   moment, so each past week shows what was at risk when it was measured, and a week nobody measured shows a dash.
 - **Given up without a decision** (dollars, items). What EMA wrote off at posting in that week on items no person decided

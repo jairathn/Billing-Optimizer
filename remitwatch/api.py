@@ -785,6 +785,17 @@ def _pattern_cents(w: str, params: list, deadline: str | None) -> tuple[int, dic
 _WINDOWS_MEMO: ContextVar[dict | None] = ContextVar("_WINDOWS_MEMO", default=None)
 
 
+def _closed_days() -> dict[str, str]:
+    """The day each loss was dated on where it is not the item's own last day (results.closed_days, from the newest
+    figures on either host): the missed deadlines date a closing by it, as the scoreboard and Today do."""
+    from .results import closed_days
+    conn = db()
+    try:
+        return closed_days(conn)
+    finally:
+        conn.close()
+
+
 def _windows(statuses: tuple = ("open",)) -> list[tuple]:
     memo = _WINDOWS_MEMO.get()
     if memo is not None and statuses in memo:
@@ -1283,8 +1294,21 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
         # decision 2). The soon and the closed ranges go by the last day the money can be asked for (_last_day)
         last = "appeal_deadline" if deadline == "valid" else _last_day()
         dated = f"{last} >= ?" + ("" if hi is None else f" AND {last} < ?")
+        dparams = [lo] + ([] if hi is None else [hi])
+        if deadline == "missed":
+            # an item the rules closed before its own last day closed on the day the scoreboard dates its loss
+            # (results.closed_days), as Today's "Window closed in the last 30 days" counts it (insights.missed)
+            closed = _closed_days()
+            inside = sorted(f for f, d in closed.items() if d >= lo and (hi is None or d < hi))
+            outside = sorted(f for f in closed if f not in set(inside))
+            if outside:
+                dated += f" AND finding_id NOT IN ({','.join('?' * len(outside))})"
+                dparams += outside
+            if inside:
+                dated = f"(({dated}) OR finding_id IN ({','.join('?' * len(inside))}))"
+                dparams += inside
         where.append(f"((COALESCE(signal,'') NOT IN {PATTERN_SQL} AND {dated})" + (f" OR finding_id IN ({','.join('?' * len(ids))})" if ids else "") + ")")
-        params.extend([lo] + ([] if hi is None else [hi]) + ids)
+        params.extend(dparams + ids)
     elif deadline == "none":
         where.append("appeal_deadline IS NULL")
     elif deadline == "followup":

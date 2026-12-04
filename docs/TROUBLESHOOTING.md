@@ -227,6 +227,17 @@ closed (the first loss keeps its week); while it is listed again, 'at risk in th
 still inside their windows. A person's Started or Sent keeps it listed. The self-check past_window names one still Work
 now past its last window.
 
+**A loss sits in a week you did not expect.** Each loss gets its day once, from the run that first saw the item closed,
+and keeps it (Results' "Lost to deadlines"; docs/OPERATIONS.md says the rule). Where to look: the item's row in the
+store's `results_items`. `lost_on` is the day of a loss a run saw leave Work now. In `flag_info`, `closed_on` is the day
+of a loss no run saw leave Work now (it was Waiting, or already closed when first flagged), `lost_moved` is the day an
+older build's row was moved to (a frozen week or the run's day decided it), and `reopened` marks an item back in Work
+now while the week of its loss is frozen: the frozen week keeps it, and it counts nowhere else until it closes again.
+The figures carry these days to both hosts (`year_parts.closed_days` in the dashboard's figures, only where a day
+differs from the item's own last day). A loss dated after its item's own last day was found once the week of that
+day had frozen without it, so it counts in the week of the run that found it. The self-check `given_up` counts a write-off on an item the rules closed as already lost, whatever
+the item's own date says, as the scoreboard does.
+
 **Reports of "listed by mistake" pile up.** The billers press "Already worked or paid?" on many items: the rules list
 work that was already done. Where to look: the Results tab's "Listed by mistake" panel (by reason, week by week and by
 pattern, each with the rule that listed the items), and `listed_by_mistake.json` in the diagnostic bundle (the same
