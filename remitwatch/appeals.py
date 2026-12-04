@@ -143,6 +143,12 @@ def next_step(f: dict) -> str | None:
 def _process(f: dict) -> str:
     """Name the payer's own first-level process so the request lands in the right queue."""
     grp, kind = f.get("payer_group") or "", f.get("payer_kind")
+    from .codes import rule_facts
+    # a rule that names its route (Anthem's clinical appeal, or the clinical appeal or payment dispute a BlueCard or
+    # unknown member's denial may take) speaks for the item's own facts: its plan and its reason (catch-up review D)
+    r = appeal_rule(f.get("payer_group"), kind, **rule_facts(f))
+    if r.get("process"):
+        return r["process"]
     if grp.startswith("Anthem") and kind in ("commercial", "supplement", "other"):
         return ("This is a Claim Payment Reconsideration, the first step of the Claim Payment Dispute process in the Anthem provider manual, "
                 "filed within the two years the manual allows from the issue date of the Explanation of Payment.")

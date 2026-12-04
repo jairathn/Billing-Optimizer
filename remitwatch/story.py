@@ -1942,6 +1942,12 @@ APPEAL_CHANNELS = [
 def _appeal_channel(f: dict) -> str:
     """Where the payer takes a first-level dispute, in one step (M15)."""
     grp, kind = f.get("payer_group") or "", f.get("payer_kind")
+    from .codes import appeal_rule, rule_facts
+    # a rule that names its route speaks for the item's own facts (its plan and its reason): an Anthem clinical denial goes
+    # as a clinical appeal, not a Claim Payment Dispute (catch-up review D)
+    r = appeal_rule(f.get("payer_group"), kind, **rule_facts(f))
+    if r.get("channel"):
+        return r["channel"]
     for rx, k, words in APPEAL_CHANNELS:
         if re.search(rx, grp) and (k is None or k == kind):
             return words
