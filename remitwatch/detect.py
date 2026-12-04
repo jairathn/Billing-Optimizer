@@ -9148,9 +9148,16 @@ class Detector:
         the office's state of the visit (_office_state), for a payer that pays PAs and NPs by it (b23ad740: an NP's Kentucky
         visit was priced at the lower, Indiana, rate). The claim id also gives the setting the claim was billed from
         (_setting_of_claim: its latest 837, else its EMA location), so a surgery center's claim is priced at the payer's
-        facility rate, as an answered line of that setting is held to it."""
+        facility rate, as an answered line of that setting is held to it. And it gives the plan the claim's 837 bills
+        (_plan_of_837: a company's Medicare Advantage or Medicaid plan billed under its commercial name): each line at that
+        plan's own amount for the code where the plan has one (its rate base, as an answered line of the plan is read), else
+        as the payer group's, and a later procedure at that plan's share where it has one learned, else the payer group's;
+        the proof says which, and why."""
         priced = []
-        pos = self._setting_of_claim((where or {}).get("patient_control_number"))
+        claim_id = (where or {}).get("patient_control_number")
+        pos = self._setting_of_claim(claim_id)
+        plan = self._plan_of_837(grp, claim_id)
+        base = plan[1] if plan else None
         for cpt, dos, charge, units, mods in sorted(lines, key=lambda x: (x[1] or "", x[0] or "")):
             if isinstance(mods, str):
                 mods = re.findall(r"[A-Za-z0-9]{2}", mods)      # EMA's JSON list or a comma list: modifiers are two characters
@@ -9158,34 +9165,55 @@ class Detector:
                     **({"pos": pos} if pos else {}), "modifiers_list": list(mods or []), "service_date": dos,
                     **{k: v for k, v in (where or {}).items() if k in ("rendering_provider_npi", "patient_control_number") and v}}
             rate, basis = self._unanswered_rate(line, cpt, ema)
+            note = ""
+            if plan:
+                # the plan's own amount for the code (usual_rate writes it under the plan's rate base); a plan with too few
+                # paid lines to learn one from leaves the line sized as the payer group's, as usual_rate sizes a line of a
+                # plan that shows no rate of its own by its payer's other plans
+                mine = dict(line, iprod=plan[0], rate_base=base)
+                b_rate, b_basis = self._unanswered_rate(mine, cpt, ema)
+                if b_rate and b_basis.startswith((f"{base} usual ", f"{base}'s own ")):
+                    line, rate, basis = mine, b_rate, b_basis
+                    note = f"; the claim's 837 bills {base}, so the line is sized at that plan's own amount"
+                else:
+                    note = (f"; the claim's 837 bills {base}, which has "
+                            + (f"too few paid lines of its own for {cpt} to learn an amount from" if self._has_835(base)
+                               else "no paid line on file") + f": sized as {grp}'s")
             u = max(1, int(abs(units))) if units else 1
             whole = None                # a line with no rate: its size by the payer's own level, ranked by it per unit
             if not rate and not _no_charge(charge):
                 whole, why = self.no_rate_size(line, cpt, charge, units)
                 basis = why if whole is not None else basis
             worth = rate or (int(round(whole / u)) if whole else None)
-            priced.append([cpt, dos, charge, rate, u, line, worth, whole, basis])
+            priced.append([cpt, dos, charge, rate, u, line, worth, whole, basis, note])
         # a second and later surgical procedure at this payer's usual share, as the payer would price them; a procedure no
-        # yardstick prices still takes its place in the order (_unanswered_order)
+        # yardstick prices still takes its place in the order (_unanswered_order). The plan the 837 bills: its own share
+        # where it has one learned (mppr_pct, by rate base), else the payer group's, as before
         surg, how = self._unanswered_order([p for p in priced if is_surgical(p[0]) and not _no_charge(p[2])], grp, year)
         for rank, p in enumerate(surg, 1):
             if rank >= 2:
-                pct = self.mppr_pct({"payer_group": grp, "surg_rank": 2 if rank == 2 else 3})[0]
+                k = 2 if rank == 2 else 3
+                pct, learned = self.mppr_pct({"rate_base": base, "surg_rank": k}) if plan else (0.5, False)
+                whose = f" (the share {base} pays)" if learned else ""
+                if not learned:
+                    pct, by_group = self.mppr_pct({"payer_group": grp, "surg_rank": k})
+                    if plan and by_group:
+                        whose = f" (the share {grp} pays: {base} has too few later procedures of its own to learn one from)"
                 if p[3]:
                     p[3] = int(round(p[3] * pct))
                 elif p[7]:
                     p[7] = int(round(p[7] * pct))
-                p[8] = f"{p[8]}; multiple-procedure rank {2 if rank == 2 else 3} -> {int(pct * 100)}%" + (f" ({how})" if how else "")
+                p[8] = f"{p[8]}; multiple-procedure rank {k} -> {int(pct * 100)}%{whose}" + (f" ({how})" if how else "")
         # a line whose known charge is $0, or a token under $1 (a post-operative visit EMA bills at a penny so the line goes
         # out), is worth nothing: the payer allows the lesser of its rate and the charge (answers-3). Only a line whose charge
         # is not known keeps the payer's rate.
         out = []
-        for cpt, dos, charge, rate, units, _line, _worth, whole, basis in priced:
+        for cpt, dos, charge, rate, units, _line, _worth, whole, basis, note in priced:
             cents = (0 if _no_charge(charge) else (min(rate * units, charge) if charge is not None else rate * units) if rate else whole)
             if bases is not None:
                 bases.append("billed at nothing" if _no_charge(charge) else
                              f"{basis}{' x ' + str(units) + ' units' if rate and units > 1 else ''}"
-                             f"{', capped at the line charge' if rate and charge is not None and cents == charge < rate * units else ''}")
+                             f"{', capped at the line charge' if rate and charge is not None and cents == charge < rate * units else ''}{note}")
             out.append([cpt, dos, charge, cents])
         return out
 
@@ -9223,6 +9251,54 @@ class Detector:
         if got is None:
             got = self._groups_835 = {l.get("payer_group") for l in self.lines} | set(self.__dict__.get("kind_of_group") or ())
         return bool(grp) and grp in got
+
+    def _plan_of_837(self, grp: str | None, claim_id: str | None) -> tuple[int, str] | None:
+        """The insurer product a claim no payer answered was billed to, where its 837 names one its payer group's name does
+        not: (its index in self.products, its rate base), read as the insurer map reads an 837 (insurer_key.product_of,
+        source '837': the payer's name and id with the claim filing indicator, SBR09). A filing indicator of 16 under a
+        commercial payer's name is that company's Medicare Advantage plan, MC its Medicaid plan. The claim's latest 837 sent
+        to its payer group decides (a correction, frequency 7, over the claim first sent, then the newest file, as
+        _setting_of_claim reads it). None where the claim has no such 837, it names no filing indicator, or the plan's rate
+        base is the payer group (most claims): the claim is sized as its payer group's, as before. Only an 837 whose payer
+        name gives the claim's payer group is read: where the payer's answers (the same member's answered claims, or most
+        claims sent under the payer id) or the VA's payer id named the claim a group its payer name does not give (the
+        company's Medicare Advantage plan, say), that group stands, since a plan the payer's answers name is better evidence
+        than a filing indicator an office may leave at its commercial default. The plan's employer group (SBR03) is not read
+        here: a plan's own schedule is the insurer map's unit 4."""
+        if not grp or not claim_id or not self.products:
+            return None
+        cols = self.__dict__.get("_cols_837")
+        if cols is None:
+            cols = self._cols_837 = {r[1] for r in self.conn.execute("PRAGMA table_info(claims_837)")}
+        if "filing_indicator" not in cols:
+            return None                 # (no 837 on file, or a store read before the 837 reader kept SBR09)
+        best = None
+        for name, pid, cfi, freq, made, key in self.conn.execute(
+                """SELECT payer_name, payer_id, UPPER(TRIM(filing_indicator)), TRIM(frequency_code), bht_created, claim_837_key
+                   FROM claims_837 WHERE patient_control_number=?""", (claim_id,)):
+            if not name or normalize_payer(name)[0] != grp:
+                continue
+            rank = (freq == "7", made or "", key or "")
+            if best is None or rank > best[0]:
+                best = (rank, name, pid, cfi)
+        if best is None or not best[3]:
+            return None
+        _rank, name, pid, cfi = best
+        # one product per payer name, filing indicator and payer id, appended to the run's products (Line.iprod's list), the
+        # cache started again whenever the run builds that list anew
+        held = self.__dict__.get("_plans_837")
+        if held is None or held[0] is not self.products:
+            held = self._plans_837 = (self.products, {})
+        made = held[1]
+        k = (name, cfi, pid)
+        if k not in made:
+            from . import insurer_key as ik
+            p = ik.product_of(name, cfi, None, None, pid, source="837")
+            made[k] = None if p.rate_base == grp else len(self.products)
+            if made[k] is not None:
+                self.products.append(p)
+        i = made[k]
+        return (i, self.products[i].rate_base) if i is not None else None
 
     def _unanswered_rate(self, line: dict, cpt: str, ema: dict | None) -> tuple[int | None, str]:
         """The rate per unit a line of a claim no payer answered is priced by, and its basis (the item's proof). The payer's

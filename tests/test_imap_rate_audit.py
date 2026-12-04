@@ -11,6 +11,7 @@ Everything here is invented: payer and plan names, payer ids, NPIs, claim ids, m
 runs detection runs on both kinds of store: the server's file and the serverless image held in memory."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -351,4 +352,137 @@ def test_where_each_lines_rate_base_is_its_payer_group_the_em25_question_keeps_i
     assert item["shortfall_cents"] == 5 * 10000 - (5000 + 4990 + 5010 + 4980 + 5020)
     assert (item["ev"]["lines"], item["ev"]["listed_lines"], item["ev"]["halved_of_visits_by_code"]) == (5, 5, {"99214": [5, 7]})
     assert not w.rows("signal='UNDERPAID_VS_OWN_RATE'")
+    w.store.close()
+
+
+# =============================================================================================== f: a never-answered claim's plan
+def _sent_837(w: World, rows: list[tuple[int, str | None]], payer: str = "ANTHEM") -> None:
+    """The 837s of claims no payer answered, read before detection: (claim number, claim filing indicator SBR09 or None),
+    each sent once to `payer` on 2 May 2026 for an office visit of 1 May."""
+    w.store.conn.executescript(DDL_837)
+    ensure_schema(w.store.conn)
+    for i, cfi in rows:
+        w.store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, payer_name, payer_id, filing_indicator, "
+                             "bht_created, frequency_code, place_of_service, service_date) "
+                             "VALUES (?, ?, ?, 'ANTTEST', ?, '2026-05-02', '1', '11', '2026-05-01')", (f"f837-{i}", pcn(i), payer, cfi))
+    w.store.conn.commit()
+
+
+@pytest.mark.parametrize("cfi, sizes", [("16", [7500, 60000]), ("12", [15000, 60000]), (None, [15000, 60000])])
+def test_a_never_answered_claims_second_procedure_takes_the_share_of_the_plan_its_837_bills(tmp_path, kind, cfi, sizes):
+    """Anthem-like (_shares): its commercial plans pay a second procedure in full, its Medicare Advantage plan pays half. A
+    claim no payer answered holds a Mohs (17311) and a biopsy (11104); the never-answered passes name its payer group from
+    the payer's name, Anthem's commercial group. Its 837 says which plan it went to: filed 16, it is the Medicare Advantage
+    plan's claim, and the biopsy, the day's second procedure, is worth that plan's half of $150.00 (it was sized at the
+    commercial plans' share, in full, before). Filed 12, or naming no filing indicator, it is the payer group's claim: in
+    full, as before."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    _shares(w)
+    _sent_837(w, [(900, cfi)])
+    det = w.run(today="2026-06-15")
+    grp, gkind = codes.payer_group_kind("ANTHEM", "12")
+    base, _k = codes.payer_group_kind("ANTHEM", "16")
+    assert det.mppr[(base, 2)]["pct"] == 0.5 and det.mppr[(grp, 2)]["pct"] == 1.0, det.mppr
+    bases: list = []
+    got = det.price_unanswered_lines(grp, gkind, "2026", [("17311", "2026-05-01", 90000, 1, None), ("11104", "2026-05-01", 20000, 1, None)],
+                                     bases=bases, where={"patient_control_number": pcn(900)})
+    assert [x[3] for x in got] == sizes, (got, bases)                  # in code order: the biopsy, then the Mohs
+    if cfi == "16":
+        assert all(b.startswith(f"{base} usual") and f"the claim's 837 bills {base}" in b for b in bases), bases
+        assert f"rank 2 -> 50% (the share {base} pays)" in bases[0], bases
+    else:
+        assert all(b.startswith(f"{grp} usual") and "837" not in b for b in bases), bases
+    w.store.close()
+
+
+@pytest.mark.parametrize("cfi, cents", [("16", 11760), ("CI", 10000)])
+def test_a_never_answered_visit_is_sized_at_the_rate_of_the_plan_its_837_bills(tmp_path, kind, monkeypatch, cfi, cents):
+    """Anthem-like: its Medicare Advantage plan pays 99214 $117.60 (25 visits filed 16), its commercial plans $100.00 (25
+    visits filed 12). A visit no payer answered went out on an 837 to Anthem; the 837 pass names the claim's payer group
+    from the payer's name (Anthem's commercial group: no answered claim of the member or of the payer id says otherwise).
+    The 837's claim filing indicator says which plan it was billed to: filed 16, it is the Medicare Advantage plan's visit,
+    worth that plan's $117.60 (it was sized at the commercial plans' $100.00 before); filed CI, the commercial plans'
+    $100.00, as before. Its payer group, and so its windows and routes, stay the payer group's (the insurer map's open
+    question 5)."""
+    from remitwatch import ema_reports as er
+    from remitwatch.detect import Detector
+    from remitwatch.store import Store
+    from tests.test_837_sends import _remits, send
+    from tests.test_features import claim as claim_835, svc
+    from tests.test_fx_837 import clm837
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_LEDGER", "REMITWATCH_TODAY"):
+        monkeypatch.delenv(k, raising=False)
+    claim_id = "CB0000M01C017"
+    s = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
+    er.ensure_schema(s.conn)
+    ma = [claim_835(500 + i, svc("99214", "223.65", "117.60", "117.60", "CAS*CO*45*106.05~"), cfi="16") for i in range(25)]
+    com = [claim_835(600 + i, svc("99214", "223.65", "100.00", "100.00", "CAS*CO*45*123.65~"), cfi="12") for i in range(25)]
+    _remits(s, tmp_path, ma + com, "20261110")
+    send(s, tmp_path, [clm837(claim_id, [("99214", "223.65", "20260914")], cfi=cfi)], "20260915")
+    Detector(s, run_id="t1", today="2026-11-20").run()
+    rows = [dict(r) for r in s.query("SELECT signal, payer_group, expected_cents, evidence FROM findings "
+                                     "WHERE patient_control_number=? AND COALESCE(stale,0)=0", (claim_id,))]
+    s.close()
+    grp, _gkind = codes.payer_group_kind("ANTHEM", "12")
+    base, _bkind = codes.payer_group_kind("ANTHEM", "16")
+    assert [(r["signal"], r["payer_group"], r["expected_cents"]) for r in rows] == [("NO_ANSWER", grp, cents)], \
+        [(r["signal"], r["payer_group"], r["expected_cents"], json.loads(r["evidence"]).get("line_basis")) for r in rows]
+    why = json.loads(rows[0]["evidence"])["line_basis"][0]
+    assert (f"the claim's 837 bills {base}" in why) == (cfi == "16"), why
+
+
+def test_a_never_answered_line_its_837s_plan_has_no_amount_for_is_sized_as_its_payer_groups_and_says_so(tmp_path, kind):
+    """The plan an 837 bills may have too few paid lines to learn a rate from. Anthem-like: its Medicare Advantage plan has
+    paid only office visits (25 visits filed 16 at $117.60); its commercial plans pay 99214 $100.00 and a biopsy (11104)
+    $150.00 (25 lines each). A claim no payer answered, billed on an 837 filed 16, holds a visit and a biopsy: the visit is
+    worth its plan's $117.60, and the biopsy, which its plan has no amount of its own for, is sized as the payer group's
+    ($150.00), as usual_rate sizes a line of a plan that shows no rate of its own; the proof says so. Medicare's fee for the
+    biopsy is on file ($95.00, the figure a Medicare Advantage plan's own yardstick reaches next): it is not the plan's own
+    amount, so it does not size the line, which keeps its size of before. The same claim billed to Anthem's Medicaid plan
+    (filed MC), of which no paid line is on file, is sized as the payer group's on both lines, and the proof says that too."""
+    w = World(tmp_path, kind)
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(200, 25, "99214", "223.65", "100.00", cfi="12")
+            + many(300, 25, "11104", "200.00", "150.00", cfi="12"), "20260420", **ANTHEM)
+    w.remit(many(400, 25, "11104", "200.00", "95.00", cfi="MB"), "20260301", payer="KY MEDICARE", payer_id="15102")
+    _sent_837(w, [(900, "16"), (901, "MC")])
+    det = w.run(today="2026-06-15")
+    grp, gkind = codes.payer_group_kind("ANTHEM", "12")
+    ma, _k = codes.payer_group_kind("ANTHEM", "16")
+    mcd, _k = codes.payer_group_kind("ANTHEM", "MC")
+    assert len({grp, ma, mcd}) == 3 and det._has_835(ma) and not det._has_835(mcd)
+    # the test has teeth: read in the plan's own base, the biopsy would reach Medicare's fee
+    plan = det._plan_of_837(grp, pcn(900))
+    mine = {"payer_group": grp, "payer_kind": gkind, "iprod": plan[0], "rate_base": plan[1], "procedure_code": "11104",
+            "year": "2026", "pos_class": "office", "service_date": "2026-05-01", "modifiers_list": []}
+    assert det._unanswered_rate(mine, "11104", None)[0] == 9500, det._unanswered_rate(mine, "11104", None)
+    billed = [("99214", "2026-05-01", 22365, 1, None), ("11104", "2026-05-01", 20000, 1, None)]
+    b900: list = []
+    b901: list = []
+    got900 = det.price_unanswered_lines(grp, gkind, "2026", billed, bases=b900, where={"patient_control_number": pcn(900)})
+    got901 = det.price_unanswered_lines(grp, gkind, "2026", billed, bases=b901, where={"patient_control_number": pcn(901)})
+    assert [x[3] for x in got900] == [15000, 11760], (got900, b900)    # in code order: the biopsy, then the visit
+    assert b900[1].startswith(f"{ma} usual") and f"the claim's 837 bills {ma}" in b900[1], b900
+    assert b900[0].startswith(f"{grp} usual") and f"{ma}, which has too few paid lines of its own for 11104" in b900[0], b900
+    assert [x[3] for x in got901] == [15000, 10000], (got901, b901)
+    assert all(b.startswith(f"{grp} usual") and f"{mcd}, which has no paid line on file" in b for b in b901), b901
+    w.store.close()
+
+
+def test_a_never_answered_claim_the_payers_answers_name_as_a_plan_keeps_that_plan_whatever_its_837_was_filed_as(tmp_path, kind):
+    """The other way round: a claim whose payer group the remittances gave (the same member's answered claims, or most claims
+    sent under the payer id, were Anthem's Medicare Advantage plan's) went out on an 837 filed as commercial (CI, what an
+    office may write for any plan). The payer's own answers name its plan better than the filing indicator the office wrote:
+    the claim is sized as the Medicare Advantage plan's, as before, and its proof names no other plan."""
+    w = World(tmp_path, kind)
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(200, 25, "99214", "223.65", "100.00", cfi="12"),
+            "20260420", **ANTHEM)
+    _sent_837(w, [(900, "CI")])
+    det = w.run(today="2026-06-15")
+    ma, makind = codes.payer_group_kind("ANTHEM", "16")
+    bases: list = []
+    got = det.price_unanswered_lines(ma, makind, "2026", [("99214", "2026-05-01", 22365, 1, None)], bases=bases,
+                                     where={"patient_control_number": pcn(900)})
+    assert [x[3] for x in got] == [11760] and "837" not in bases[0], (got, bases)
     w.store.close()
