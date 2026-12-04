@@ -82,6 +82,13 @@ figure of money a biller can recover or of money at risk (Work now, Today's plan
 Results' at risk and lost to deadlines) leaves it out and says it once, on a line of its own: "Contract questions for the
 owner: N, $X".
 
+G2211 (the add-on for a visit that is part of ongoing care) is the owner's question where a payer denies it: one
+G2211_DENIED item per payer group and year, once it has 25 answers and half or more paid nothing, and no line of it on a
+list of its own. At a payer group that paid G2211 on more than half of at least 10 answers in the year, a G2211 denied for
+missing or invalid information (CO-16 and its kin, a diagnosis pointer among them) is listed like any other line's denial,
+to correct and send again at the payer's usual G2211 rate, unless the claim's visit carries modifier 25 (Medicare does not
+pay G2211 with such a visit).
+
 ## Quick start (local)
 
 ```bash

@@ -5976,7 +5976,8 @@ class Detector:
             if paid == 0 and (allowed == 0 or self._denied_as_priced(adj, top, allowed, status)) and pr == 0 \
                     and (l.get("charge_cents") or 0) > 0 and top:
                 cat = code_category(code)
-                if code == "99024" or code == "G2211" or (l.get("charge_cents") or 0) <= 100:
+                if code == "99024" or (code == "G2211" and not self._g2211_correctable(l, top)) \
+                        or (l.get("charge_cents") or 0) <= 100:
                     continue
                 # each unit billed is a service of its own (a second Mohs stage, a third specimen): the denial is of all of
                 # them, each at the payer's rate for the part billed, never above the charge (T-C7); a payment the payer took
@@ -12057,6 +12058,36 @@ class Detector:
             if rate is not None:
                 return rate
         return None
+
+    def _g2211_correctable(self, l: dict, top: str | None) -> bool:
+        """A G2211 the payer declined for missing or invalid information (INFO_CARCS: CO-16 and its kin, the diagnosis pointer
+        among them) at a payer group that paid G2211 on more than half of at least 10 answers in the line's year: a claim to
+        correct and send again, like any other line's (the hand-check of 4 Dec 2026: Medicare Advantage G2211 lines denied
+        CO-16 MA63 were on no list). Any other G2211 denial is the payer's G2211 policy: the owner's question G2211_DENIED, one
+        per payer and year. Answers are counted as that question counts them (stakes.g2211_answer: a duplicate is no answer,
+        an amount put on the patient is a payment). Not when the claim's visit carries modifier 25: Medicare does not pay
+        G2211 with such a visit (MLN Matters MM13473; plans that follow Medicare's rules do the same), so a corrected claim
+        would not be paid either."""
+        if top not in INFO_CARCS:
+            return False
+        if any(o.get("procedure_code") in EM_CODES and "25" in (o.get("modifiers_list") or [])
+               for o in self.lines_by_claim.get(l["claim_key"], [])):
+            return False
+        stats = self.__dict__.get("_g2211_stats")
+        if stats is None:
+            stats = self._g2211_stats = {}
+            for x in self.lines:
+                if x.get("procedure_code") != "G2211" or x.get("claim_status_code") not in ("1", "19"):
+                    continue
+                how = stakes.g2211_answer(x, self.adj.get(x["line_key"], []))
+                if how == "skip":
+                    continue
+                s = stats.setdefault((x["payer_group"], x["year"]), [0, 0])
+                s[1] += 1
+                if (x.get("paid_cents") or 0) > 0 or how == "covered":
+                    s[0] += 1
+        paid, tot = stats.get((l["payer_group"], l["year"]), (0, 0))
+        return tot >= 10 and paid * 2 > tot
 
     def _ratio(self, payer_group: str | None, code: str | None) -> float | None:
         """What a payer group paid of the charge for a code over the newest 12 months of remittances (10 paid lines at least)."""
