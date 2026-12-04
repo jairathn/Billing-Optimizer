@@ -742,7 +742,12 @@ LINE_COLUMNS = ("line_key", "claim_key", "transaction_key", "procedure_code", "m
 # A drug line the payer answers under its NDC (SVC01 qualifier N4, the 11-digit drug code) with the billed code beside it
 # (SVC06, a HCPCS code) answers the billed code: the NDC names the drug, it is no change of code. load() reads such a line as
 # the billed code with its modifiers, as the same answer under the J-code, so the denial and payment rules run on it (#692:
-# read as a change of code, a drug denied for missing information or as not covered was on no list).
+# read as a change of code, a drug denied for missing information or as not covered was on no list). Its units are not
+# SVC05's: under an NDC, SVC05 counts the drug's own quantity (a vial, a milliliter), not the billed code's units. The line
+# is read with SVC07's units (the billed code's) where the payer gives them, else as a line whose remittance does not say
+# its units (0): paid_units_of and billed_units_of take the units billed, and no per-unit rate is read from it or held
+# against it unless the bill on file gives its units (rate_units; a dose of 4 units read as one unit's payment made the
+# payer's rate four times too high, and a correctly paid one-unit dose looked short).
 NDC_ANSWER = ("(l.procedure_qualifier = 'N4' AND COALESCE(l.original_procedure_qualifier, 'HC') = 'HC' "
               "AND COALESCE(l.original_procedure_code, '') <> '')")
 LINE_DERIVED = ("modifiers_list", "year", "payer_group", "payer_kind", "pricing_mod", "pos", "pos_class", "plan", "month",
@@ -1127,14 +1132,16 @@ def _rate_line_keys(f: dict) -> set:
     return keys
 
 
-def _late_cents(f: dict, today: str) -> tuple[int, int, bool]:
+def _late_cents(f: dict, today: str) -> tuple[int, int, bool, int, int]:
     """What one rate item detect.save does not make (T-N4) leaves short: (cents, cents still inside the payer's own last day,
-    whether any of it is). An item that stands for many claims counts its claims' own rows (evidence 'deadlines': [due,
+    whether any of it is, the payments it stands for, how many of those are still inside). An item that stands for many
+    claims counts its claims' own rows (evidence 'deadlines': [due,
     claims, cents], with the payer's own last day after it where that is later), as the deadline views date them: a
     clinician's rate gap's own amount is only what is still inside a window (emit_provider_gaps), so a gap found past every
     window would count nothing. A claim with no date counts as still open, as a one-off item with no due date is made. Any
     other item counts its shortfall, open while its legal_deadline (set where the payer's own last day is later than our
-    target date) is still ahead."""
+    target date) is still ahead. The payments: a pattern's claims (a clinician's rate gap on 12 claims is 12 payments below
+    the rate, never one), any other item one."""
     ev = f.get("evidence")
     if isinstance(ev, str) and ev:
         try:
@@ -1145,20 +1152,23 @@ def _late_cents(f: dict, today: str) -> tuple[int, int, bool]:
             ev = None
     rows = [r for r in (ev.get("deadlines") or []) if isinstance(r, list) and len(r) >= 3] if isinstance(ev, dict) else []
     if rows:
-        cents = still = 0
+        cents = still = claims = open_claims = 0
         any_open = False
         for r in rows:
             c = max(0, int(r[2] or 0))
+            n = max(0, int(r[1])) if isinstance(r[1], (int, float)) else 0
             last = (r[3] if len(r) > 3 and r[3] else r[0]) or None
             cents += c
+            claims += n
             if last is None or str(last)[:10] >= today:
                 still += c
+                open_claims += n
                 any_open = True
-        return cents, still, any_open
+        return cents, still, any_open, claims or 1, (open_claims or 1) if any_open else 0
     cents = max(0, int(f.get("shortfall_cents") or 0))
     legal = f.get("legal_deadline")
     inside = bool(legal and str(legal)[:10] >= today)
-    return cents, cents if inside else 0, inside
+    return cents, cents if inside else 0, inside, 1, 1 if inside else 0
 
 
 def _past_due_counts(items: list, on_file, today: str) -> dict:
@@ -1176,19 +1186,25 @@ def _past_due_counts(items: list, on_file, today: str) -> dict:
         keys = _rate_line_keys(f)
         if keys and keys <= held:
             continue
-        cents, still, inside = _late_cents(f, today)
+        cents, still, inside, pays, open_pays = _late_cents(f, today)
+        if cents <= 0:
+            continue        # nothing short (a claim paid twice read against the rate): no dollars on no list
         k = (f.get("signal") or "", f.get("payer_group") or "")
-        row = by.setdefault(k, {"signal": k[0], "payer_group": k[1], "items": 0, "cents": 0, "open_items": 0, "open_cents": 0})
+        row = by.setdefault(k, {"signal": k[0], "payer_group": k[1], "items": 0, "payments": 0, "cents": 0, "open_items": 0,
+                                "open_payments": 0, "open_cents": 0})
         row["items"] += 1
+        row["payments"] += pays
         row["cents"] += cents
         if inside:
             row["open_items"] += 1
+            row["open_payments"] += open_pays
             row["open_cents"] += still
     if not by:
         return {}
     rows = sorted(by.values(), key=lambda r: (-r["cents"], r["signal"], r["payer_group"]))
-    return {"items": sum(r["items"] for r in rows), "cents": sum(r["cents"] for r in rows),
-            "open_items": sum(r["open_items"] for r in rows), "open_cents": sum(r["open_cents"] for r in rows), "by": rows}
+    return {"items": sum(r["items"] for r in rows), "payments": sum(r["payments"] for r in rows),
+            "cents": sum(r["cents"] for r in rows), "open_items": sum(r["open_items"] for r in rows),
+            "open_payments": sum(r["open_payments"] for r in rows), "open_cents": sum(r["open_cents"] for r in rows), "by": rows}
 
 
 def _later_legal(last: dict, due: str | None) -> str | None:
@@ -1567,7 +1583,8 @@ class Detector:
             SELECT l.line_key, l.claim_key, l.transaction_key,
                    CASE WHEN {NDC_ANSWER} THEN l.original_procedure_code ELSE l.procedure_code END AS procedure_code,
                    CASE WHEN {NDC_ANSWER} THEN l.original_modifiers ELSE l.modifiers END AS modifiers,
-                   l.charge_cents, l.paid_cents, l.paid_units,
+                   l.charge_cents, l.paid_cents,
+                   CASE WHEN {NDC_ANSWER} THEN COALESCE(l.original_units, 0) ELSE l.paid_units END AS paid_units,
                    CASE WHEN {NDC_ANSWER} THEN NULL ELSE l.original_procedure_code END AS original_procedure_code,
                    CASE WHEN {NDC_ANSWER} THEN NULL ELSE l.original_modifiers END AS original_modifiers,
                    l.original_units,
@@ -1624,6 +1641,10 @@ class Detector:
             mo = (l.get("payment_date") or l.get("txn_payment_date") or "")[:7]
             l["month"] = pool.setdefault(mo, mo)
         del mods_of, kind_of
+        # the drug lines answered under their NDC with no SVC07: their units are the bill's, or unknown (rate_units)
+        self.ndc_units_open = {r[0] for r in c.execute(
+            f"SELECT l.line_key FROM lines l JOIN transactions t ON t.transaction_key = l.transaction_key "
+            f"WHERE t.superseded = 0 AND {NDC_ANSWER} AND COALESCE(l.original_units, 0) = 0")}
         adj = defaultdict(list)
         same: dict[tuple, tuple] = {}       # (group, reason, amount) repeats across lines: the same fee-schedule cut
         for r in c.execute("SELECT line_key, group_code, reason_code, amount_cents FROM adjustments WHERE line_key IS NOT NULL"):
@@ -2058,8 +2079,8 @@ class Detector:
             return None
         if self._same_day_policy_claim(l):
             return None
-        u = self.paid_units_of(l)
-        if u != 1 and (u < 1 or u > MAX_UNITS or u != int(u) or DRUG_RE.match(code) or SKIN_SUBSTITUTE_RE.match(code)):
+        u = self.rate_units(l)
+        if not u or (u != 1 and (u < 1 or u > MAX_UNITS or u != int(u) or DRUG_RE.match(code) or SKIN_SUBSTITUTE_RE.match(code))):
             return None
         per = int(round(l["allowed_cents"] / u))
         return (per, component_of(mods)) if per > 0 else None
@@ -2323,7 +2344,7 @@ class Detector:
             idx = self._product_amounts = defaultdict(Counter)
             for x in self.lines:
                 if x.get("claim_status_code") in ("1", "19") and (x.get("allowed_cents") or 0) > 0 and x.get("procedure_code") \
-                        and (x.get("claim_filing_indicator") or "").strip() and self.paid_units_of(x) == 1 and not self._gone(x):
+                        and (x.get("claim_filing_indicator") or "").strip() and self.rate_units(x) == 1 and not self._gone(x):
                     for key in self._product_keys(x, x["procedure_code"]):
                         idx[key][x["allowed_cents"]] += 1
         for key in self._product_keys(l, code):
@@ -3633,6 +3654,14 @@ class Detector:
         """The units a payment pays: SVC05, else (empty or 0) the units billed where the line's adjustments account for its
         whole charge, else 1."""
         return abs(l.get("paid_units") or 0) or self._units_from_bill(l) or 1
+
+    def rate_units(self, l) -> float | None:
+        """The units a payer's rate is read per on a line: paid_units_of, except on a drug line the payer answered under its
+        NDC with no SVC07 (NDC_ANSWER: SVC05 there counts the drug's own quantity), whose units only the bill can give
+        (_units_from_bill); None where it does not, and no rate is read from the line."""
+        if l.get("line_key") in getattr(self, "ndc_units_open", ()):
+            return self._units_from_bill(l)
+        return self.paid_units_of(l)
 
     def billed_units(self, l) -> float:
         """The units one line billed, for sizing its denial: the units the payer reports as billed (SVC07) or the line's
@@ -7903,13 +7932,17 @@ class Detector:
         file (else all payers'), never under NO_ANSWER_DAYS. Written to meta at once: the states of this run's save read
         it (a bill sent again waits that long for its answer).
 
-        Each answer is measured from the latest send of its claim id on or before it: a send followed by another send of
-        the same claim id before any answer is not measured, since that answer is the later send's. Paired with every
-        earlier send, the answer to a bill sent again counted the whole time from a first send nobody answered, and one
-        payer group's answer time read months longer than its payers take."""
+        Each answer is measured from the latest send of its claim id before it: a send followed by another send of the
+        same claim id before any answer is not measured, since that answer is the later send's. Paired with every earlier
+        send, the answer to a bill sent again counted the whole time from a first send nobody answered, and one payer
+        group's answer time read months longer than its payers take. A send dated the day of an answer is that answer's
+        send only when no send came before it: a payer does not answer a claim the day it is sent, and a biller who sends a
+        denied claim again the day the denial is dated would otherwise turn the denial into a 0-day answer and leave the
+        later answer unmeasured."""
         c = self.conn
         since = _add_days(newest, -730) or ""
-        answered: dict[tuple, tuple] = {}     # (claim id, answer day) -> (the latest send on or before it, payer, filing code)
+        answered: dict[tuple, tuple] = {}     # (claim id, answer day) -> (the latest send before it, payer, filing code)
+        same_day: dict[tuple, tuple] = {}     # (claim id, answer day) -> a send that day, used where no send came before it
         for pcn, sent, paid_on, pname, cfi in c.execute(
                 """SELECT c8.patient_control_number, c8.bht_created, t.payment_date, t.payer_name, cl.claim_filing_indicator
                    FROM claims_837 c8 JOIN claims cl ON cl.patient_control_number = c8.patient_control_number
@@ -7917,8 +7950,12 @@ class Detector:
                    WHERE COALESCE(t.superseded,0)=0 AND c8.bht_created >= ? AND t.payment_date >= c8.bht_created
                      AND cl.claim_status_code IN ('1','2','3','4','19','20','21')""", (since,)):
             k = (pcn, paid_on or "")
-            if k not in answered or sent > answered[k][0]:
+            if sent == (paid_on or ""):
+                same_day[k] = (sent, pname, cfi)
+            elif k not in answered or sent > answered[k][0]:
                 answered[k] = (sent, pname, cfi)
+        for k, v in same_day.items():
+            answered.setdefault(k, v)
         first: dict[tuple, tuple] = {}        # (claim id, send) -> its first answer
         for (pcn, paid_on), (sent, pname, cfi) in answered.items():
             k = (pcn, sent)
@@ -15238,15 +15275,121 @@ class Detector:
     def _rate_past_due(self) -> dict:
         """RATE_PAST_DUE_META for this run (_past_due_counts), worked out once the save and the checks after it are done: a
         line counts as listed only when a rate item on file then lists it. An item the save dropped and the check of vanished
-        items put back lists its line; one that stayed off the list lists nothing."""
+        items put back lists its line; one that stayed off the list lists nothing.
+        Only what is still owed counts (the independent check of 4 Dec, finding 1): a payment the run found on the line since
+        (the recovery a made item is closed by) takes its amount off, and an item the states would call done (a later payment
+        on file, states.paid_proof, or any other rule that settles it) counts nothing, as a made item would leave Work now.
+        A late item is not on file, so its state is worked out here by the same rules (states.states_of): a payer that paid
+        the rest after our target date is never shown as money on no list."""
         late = getattr(self, "_late_rate", None) or []
         if not late:
             return {}
         marks = ",".join("?" * len(RATE_SIGNALS))
-        on_file = [{"signal": r[0], "stale": r[1], "line_key": r[2], "evidence": r[3]} for r in self.conn.execute(
-            f"SELECT signal, stale, line_key, evidence FROM findings WHERE signal IN ({marks}) AND COALESCE(stale, 0) = 0",
-            RATE_SIGNALS)]
-        return _past_due_counts(late, on_file, self.today)
+        on_file = [{"signal": r[0], "stale": r[1], "line_key": r[2], "evidence": r[3], "payer_group": r[4]}
+                   for r in self.conn.execute(
+            f"SELECT signal, stale, line_key, evidence, payer_group FROM findings WHERE signal IN ({marks}) "
+            f"AND COALESCE(stale, 0) = 0", RATE_SIGNALS)]
+        listed = self._late_listed_elsewhere(late, on_file)
+        owed = []
+        for f in late:
+            if f.get("finding_id") in listed:
+                continue                # another answer to the same billed line is on a list: its money is listed there
+            rec = int(f.get("recovered_cents") or 0) if f.get("auto_status") else 0
+            if rec > 0:
+                left = max(0, int(f.get("shortfall_cents") or 0) - rec)
+                if left <= 0:
+                    continue            # the run found the rest paid since: a made item is closed as Paid
+                f = dict(f, shortfall_cents=left)
+            owed.append(f)
+        if owed:
+            from . import runlog, states
+            try:
+                done = {fid for fid, st in states.states_of(self.conn, [dict(f, status="open") for f in owed],
+                                                             today=self.today).items() if st.get("work_state") == "done"}
+            except Exception as exc:        # noqa: BLE001  (counted as before; logged, the analysis is saved)
+                runlog.caught(exc, "rate_past_due.states", level="warning")
+                done = set()
+            owed = [f for f in owed if f.get("finding_id") not in done]
+        return _past_due_counts(owed, on_file, self.today)
+
+    def _late_listed_elsewhere(self, late: list, on_file: list) -> set:
+        """The late one-off rate items (RATE_PAST_DUE_META) whose billed line a rate item on file lists through another
+        answer of the same payer group: a payer that answered the visit again (a top-up that still left it short) has the
+        newer answer's item made and the older answer's item late, and the line's shortfall is on a list once. One billed
+        line, as archive_rules._line_identity tells repeats of a line from other units: the same claim id, date of service,
+        code and payer group, and the code billed once that day on each answer, or the same modifiers billed once each, or
+        the same line control number. Anything less certain stays counted: a dollar on no list is never hidden."""
+        held: dict = {}
+        for f in on_file:
+            if f.get("signal") in RATE_SIGNALS and not f.get("stale"):
+                for k in _rate_line_keys(f):
+                    held.setdefault(k, f.get("payer_group") or "")
+        cands = [f for f in late if f.get("line_key") and f.get("signal") not in PATTERN_SIGNALS
+                 and f["line_key"] not in held and f.get("patient_control_number") and f.get("service_date")]
+        if not cands or not held:
+            return set()
+        want = {(f["patient_control_number"], str(f["service_date"])[:10]) for f in cands}
+        rows: dict = {}
+        keys = list(held) + [f["line_key"] for f in cands]
+        for i in range(0, len(keys), 500):
+            part = keys[i:i + 500]
+            for r in self.conn.execute(
+                    "SELECT line_key, claim_key, patient_control_number, substr(service_date, 1, 10), procedure_code, "
+                    "original_procedure_code, modifiers, line_control_number FROM lines "
+                    f"WHERE line_key IN ({','.join('?' * len(part))})", part):
+                if (r[2], r[3]) in want:
+                    rows[r[0]] = r
+        if not any(k in rows for k in held):
+            return set()
+        claims = sorted({r[1] for r in rows.values() if r[1]})
+        billed: dict = defaultdict(list)
+        for i in range(0, len(claims), 500):
+            part = claims[i:i + 500]
+            for r in self.conn.execute(
+                    "SELECT claim_key, substr(service_date, 1, 10), procedure_code, original_procedure_code, modifiers, "
+                    f"charge_cents FROM lines WHERE claim_key IN ({','.join('?' * len(part))})", part):
+                if (r[5] or 0) > 0:
+                    billed[r[0]].append(r)
+
+        def mods(v) -> tuple:
+            try:
+                got = json.loads(v) if isinstance(v, str) and v.startswith("[") else v
+            except ValueError:
+                got = None
+            if isinstance(got, list):
+                return tuple(sorted(str(m) for m in got if m))
+            return tuple(sorted(m for m in str(v or "").replace(",", ":").split(":") if m))
+
+        def codes(r) -> set:
+            return {c for c in (r[4], r[5]) if c}
+
+        def times(ck, dos, cs, mo=None) -> int:
+            return sum(1 for x in billed.get(ck, []) if x[1] == dos and ({x[2], x[3]} & cs)
+                       and (mo is None or mods(x[4]) == mo))
+
+        out = set()
+        for f in cands:
+            me = rows.get(f["line_key"])
+            if not me:
+                continue
+            group = f.get("payer_group") or ""
+            for k, grp in held.items():
+                h = rows.get(k)
+                if not h or grp != group or (h[2], h[3]) != (me[2], me[3]) or not (codes(h) & codes(me)):
+                    continue
+                cs = codes(h) | codes(me)
+                if times(me[1], me[3], cs) == 1 and times(h[1], h[3], cs) == 1:
+                    out.add(f.get("finding_id"))
+                    break
+                mo = mods(me[6])
+                if mo == mods(h[6]) and times(me[1], me[3], cs, mo) == 1 and times(h[1], h[3], cs, mo) == 1:
+                    out.add(f.get("finding_id"))
+                    break
+                if me[7] and me[7] == h[7]:
+                    out.add(f.get("finding_id"))
+                    break
+        out.discard(None)
+        return out
 
     # ------------------------------------------------------------------ persistence
     def save(self) -> dict:

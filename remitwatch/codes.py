@@ -407,10 +407,13 @@ def normalize_payer(name: str | None) -> tuple[str, str]:
 # plan for people on both Medicare and Medicaid, whose members are Medicaid members) whatever else the company sells: a
 # company's name alone (Molina, CareSource, Amerigroup, MDwise, Managed Health Services) is not one, since the same name
 # also sells marketplace or Medicare Advantage plans, and a name that says Medicare or Advantage, or Ambetter (a
-# marketplace plan), is not read by this list. Each brand is matched as whole words: Medi-Cal only with its hyphen, so the
-# word MEDICAL in a commercial plan's name never matches
+# marketplace plan), is not read by this list. Each brand is matched as whole words, one space between them whatever the
+# name's spacing (names_medicaid_plan): Medi-Cal only with its hyphen, so the word MEDICAL in a commercial plan's name never
+# matches, and Healthy Blue not where a Blue plan names its commercial HMO or PPO products with it (Healthy Blue Living,
+# Healthy Blue Outcomes)
 MEDICAID_BRANDS = re.compile(
-    r"\bAETNA BETTER HEALTH\b|(?:\bUNITED ?HEALTH ?CARE|\bUHC)\W+COMMUNITY PLAN\b|\bHEALTHY HORIZONS\b|\bHEALTHY BLUE\b|"
+    r"\bAETNA BETTER HEALTH\b|(?:\bUNITED ?HEALTH ?CARE|\bUHC)\W+COMMUNITY PLAN\b|\bHEALTHY HORIZONS\b|"
+    r"\bHEALTHY BLUE\b(?! (?:LIVING|OUTCOMES)\b)|"
     r"\bHEALTHKEEPERS PLUS\b|\bPASSPORT HEALTH PLAN\b|\bHOOSIER HEALTHWISE\b|\bHEALTHY INDIANA PLAN\b|"
     r"\bHOOSIER CARE CONNECT\b|\bPATHWAYS FOR AGING\b|\bMEDI-CAL\b|\bMASSHEALTH\b|\bTENNCARE\b|\bSOONERCARE\b|"
     r"\bBADGERCARE\b|\bKANCARE\b|\bMAINECARE\b|\bAHCCCS\b")
@@ -420,7 +423,7 @@ _NOT_A_MEDICAID_BRAND = re.compile(r"MEDICARE|ADVANTAGE|AMBETTER")
 def names_medicaid_plan(name: str | None) -> bool:
     """Whether a payer's name names a Medicaid plan by itself, with no filing indicator: the payer name rules place it as
     Medicaid (the word Medicaid in any spelling they know), or it is a Medicaid brand (MEDICAID_BRANDS)."""
-    u = str(name or "").strip().upper()
+    u = " ".join(str(name or "").upper().split())      # two spaces or a tab between a brand's words is the same brand
     if not u:
         return False
     if normalize_payer(u)[1] == "medicaid":

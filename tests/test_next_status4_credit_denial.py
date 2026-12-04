@@ -4,10 +4,10 @@ still listed.
 The #677 fixer's case (plans/HANDOFF.md, the next release's item 5): traditional Medicare denies the whole claim, the visit
 CO-109 (another payer covers it) and a biopsy CO-16 (information missing: correct it and send it again). The patient paid
 $125.00 for the visit, so EMA holds a credit and #677 settles that credit as the patient's. The biopsy's CO-16 is the
-practice's own work, whatever happens to the visit's credit. The fixer found it on no list when the claim was answered as
-denied whole; since 9600869 (a denial with a reason of its own stays in Work now beside a credit the patient settled) it is
-listed either way: as its own item when the claim was processed (CLP02 1), inside the whole claim's item when it was
-denied whole (CLP02 4). These tests hold that. What the whole claim's item then says to do is in plans/HANDOFF.md (the
+practice's own work, whatever happens to the visit's credit. When the claim was processed (CLP02 1) the biopsy was
+already listed as its own item. When it was denied whole (CLP02 4) the fixer found it on no list; since 9600869 (a denial
+with a reason of its own stays in Work now beside a credit the patient settled) it is listed inside the whole claim's item.
+These tests hold both. What the whole claim's item then says to do is in plans/HANDOFF.md (the
 owner's #677 decision settles the visit, while the claim's item still reads the visit's payment).
 
 Every patient, claim, payer and amount here is invented. Both store kinds."""
