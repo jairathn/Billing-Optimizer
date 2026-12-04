@@ -19,8 +19,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import codes  # noqa: E402
-from tests.test_plan_rates import DR, many, pcn, types, visit  # noqa: E402
-from tests.test_sizes_and_rates import DOC, World  # noqa: E402
+from tests.test_plan_rates import DR, _site_837, claim, many, pcn, types, visit  # noqa: E402
+from tests.test_sizes_and_rates import DOC, World, sv  # noqa: E402
 
 ANTHEM = dict(payer="ANTHEM", payer_id="ANTTEST")
 MA_PPO = "TEST MEDICARE ADVANTAGE PPO"      # a Medicare Advantage plan's contract class, filed as a commercial PPO (12)
@@ -104,4 +104,70 @@ def test_the_pa_np_rule_a_line_its_837_names_an_np_is_held_to_is_its_rate_bases(
     det.np_ratio = {(base, "2026"): 0.70}                         # the rate base's own rule is read
     assert det._paid_np_rate_by_837(line, 11760, 8232, key) is True
     assert det._paid_np_rate_by_837(line, 11760, 8232, None) is True
+    w.store.close()
+
+
+# =============================================================================================== c: the multiple-procedure share
+def _two_procedures(i: int, second: str, *, cfi: str, cls: str | None = None, cas: str | None = None) -> str:
+    """One claim: a Mohs (17311) paid $600.00 and a biopsy (11104) paid `second` ("0.00" with `cas`: denied)."""
+    mohs = sv("17311", "900.00", "600.00", "600.00", "1", "CAS*CO*45*300.00~")
+    if cas:
+        bx = sv("11104", "200.00", "0.00", None, "1", cas)
+    else:
+        bx = sv("11104", "200.00", second, second, "1", f"CAS*CO*45*{200 - float(second):.2f}~")
+    return claim(i, mohs + bx, "1100.00", f"{600 + float(second):.2f}", cfi=cfi, cls=cls)
+
+
+def _shares(w: World) -> None:
+    """Anthem-like: its commercial plans (filed 12) pay a second procedure in full (15 days: the biopsy $150.00 beside a
+    Mohs), its Medicare Advantage plan (filed 16) pays it half, as Medicare does (15 days at $75.00). Each base's biopsy rate
+    is $150.00 on 25 lines of their own."""
+    w.remit(many(100, 25, "11104", "200.00", "150.00", cfi="12") + many(130, 25, "11104", "200.00", "150.00", cfi="16")
+            + [_two_procedures(200 + k, "150.00", cfi="12") for k in range(15)]
+            + [_two_procedures(300 + k, "75.00", cfi="16") for k in range(15)], "20260420", **ANTHEM)
+
+
+@pytest.mark.parametrize("cas, size, words", [
+    ("CAS*CO*236*200.00~", 7500, "rank 2 -> 50% (this payer's usual practice)"),
+    # priced by the payer at $120.00 before it denied it (CO-45 $80.00): above the plan's half ($75.00), so it was not
+    # taken as a later procedure and keeps its full rate; read against the commercial plans' share (in full), it would be
+    # sized at the plan's half
+    ("CAS*CO*45*80.00*CO*236*120.00~", 15000, None),
+])
+def test_a_denied_second_procedure_is_sized_by_its_rate_bases_multiple_procedure_share(tmp_path, kind, cas, size, words):
+    """A Medicare Advantage PPO filed as a commercial PPO (12) denies the biopsy beside a Mohs it paid. The biopsy is the
+    day's second procedure, worth its plan's share of its rate: half of $150.00, the share its rate base (the plan's
+    Medicare Advantage lines) pays, never the commercial plans' share of the same payer group (in full, which sized it at
+    $150.00 before)."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    _shares(w)
+    w.remit([_two_procedures(800, "0.00", cfi="12", cls=MA_PPO, cas=cas)], "20260425", **ANTHEM)
+    det = w.run(today="2026-06-15")
+    base, _k = codes.payer_group_kind("ANTHEM", "16")
+    grp, _k = codes.payer_group_kind("ANTHEM", "12")
+    assert det.mppr[(base, 2)]["pct"] == 0.5 and det.mppr[(grp, 2)]["pct"] == 1.0, det.mppr
+    got = w.rows(f"patient_control_number='{pcn(800)}' AND procedure_code='11104'")
+    assert [r["shortfall_cents"] for r in got] == [size], [(r["signal"], r["shortfall_cents"], r["ev"].get("basis")) for r in got]
+    if words:
+        assert words in got[0]["ev"]["basis"], got[0]["ev"]["basis"]
+    w.store.close()
+
+
+def test_a_second_procedure_billed_from_a_surgery_center_is_held_to_its_rate_bases_share_of_the_facility_rate(tmp_path, kind):
+    """The same plan's biopsy beside a Mohs, billed from a surgery center (its 837 says place of service 24; its remittance
+    gives an office), allowed $45.00: half the plan's own facility rate of $90.00, the share its rate base pays a second
+    procedure. Priced at the facility as the plan's second procedure: no excess cut to appeal (_facility_priced). Read with
+    the commercial plans' share of the same payer group (in full), it was listed as a second procedure paid 30% of the
+    office rate."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    _shares(w)
+    w.remit(many(400, 25, "11104", "200.00", "90.00", cfi="16", pos="24"), "20260420", **ANTHEM)
+    w.remit([_two_procedures(800, "45.00", cfi="12", cls=MA_PPO)], "20260425", **ANTHEM)
+    _site_837(w, [(800, "24")])
+    det = w.run(today="2026-06-15")
+    got = w.rows(f"patient_control_number='{pcn(800)}'")
+    assert not got, [(r["signal"], r["procedure_code"], r["shortfall_cents"], r["ev"].get("basis")) for r in got]
+    assert det.ema_counts.get("mppr_at_facility_rate") == 1, dict(det.ema_counts)
     w.store.close()

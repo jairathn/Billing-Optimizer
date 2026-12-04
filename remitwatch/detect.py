@@ -3026,7 +3026,10 @@ class Detector:
         return rate, basis, r
 
     def mppr_pct(self, l: dict) -> tuple[float, bool]:
-        """Share of the usual rate this payer normally allows for a 2nd or later procedure, and whether it was learned from its remits."""
+        """Share of the usual rate this payer normally allows for a 2nd or later procedure, and whether it was learned from its remits.
+        Learned and read in the line's rate base (the insurer map), never its payer group: a family's Medicare Advantage plan
+        may cut a second procedure to half while its commercial plans of the same payer group pay it in full. A base with too
+        few later procedures of its own has no share learned and takes the usual half."""
         p = self.mppr.get((self._base(l), 2 if l.get("surg_rank", 0) == 2 else 3))
         return (p["pct"], True) if p else (0.5, False)
 
@@ -3048,7 +3051,9 @@ class Detector:
             if rank >= 2 and self._priced_as_first(l, rate, rank):
                 rank, why = 0, ""
         if rank >= 2 and code not in ADD_ON_CODES and is_surgical(code):
-            pct, learned = self.mppr_pct({"payer_group": l.get("payer_group"), "surg_rank": rank})
+            # (the share its rate base pays: a family's Medicare Advantage plan and its commercial plans under one payer
+            # group may cut a later procedure differently, mppr_pct)
+            pct, learned = self.mppr_pct({"rate_base": self._base(l), "surg_rank": rank})
             note = " (this payer's usual practice)" if learned else ""
             return int(round(rate * pct)), f"{basis}; multiple-procedure rank {rank} -> {int(pct*100)}%{note}{why}", r
         if self._same_day_reduced(l, rate):
@@ -3920,7 +3925,7 @@ class Detector:
         denied = sum(a for g, rc, a in adj if g in ("CO", "OA", "PI") and rc not in IGNORE_CARCS)
         if not charge or contractual <= 0 or denied <= 0:
             return False
-        pct, _learned = self.mppr_pct({"payer_group": l.get("payer_group"), "surg_rank": rank})
+        pct, _learned = self.mppr_pct({"rate_base": self._base(l), "surg_rank": rank})
         return charge - contractual - cut > rate * pct + 100
 
     def _day_procedures(self, l) -> list:
@@ -6866,7 +6871,7 @@ class Detector:
             return None
         frate, fbasis = got
         per = int(round((x.get("allowed_cents") or 0) / max(self._day_units(x), 1)))
-        pct2, _learned = self.mppr_pct({"payer_group": x.get("payer_group"), "surg_rank": 2})
+        pct2, _learned = self.mppr_pct({"rate_base": self._base(x), "surg_rank": 2})
         if abs(per - frate) <= 100 or abs(per - frate * pct2) <= 100:
             return frate, (f"{fbasis}; billed from a facility and allowed the payer's facility rate or its share of it, though the "
                            "remittance gives an office place of service: held to the facility rate")
