@@ -1364,6 +1364,11 @@ class Detector:
         self.worked_gaps: set[str] = {r[0] for r in store.conn.execute(
             """SELECT finding_id FROM findings WHERE signal='PROVIDER_RATE_GAP'
                AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL)""")}
+        # a code change (N22) or level cut someone worked keeps its item, whatever year's rate it was measured against, as a
+        # worked one-off underpayment does (_later_year_short)
+        self.worked_downcodes: set[str] = {r[0] for r in store.conn.execute(
+            """SELECT finding_id FROM findings WHERE signal IN ('CODE_CHANGED', 'DOWNCODE_LEVEL_REDUCED')
+               AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL)""")}
         # a repricing request someone worked keeps the claims it was sent with, as a worked routine-rate review does: its lines
         # are kept with it whatever the rules now say, and services found since go to a request of their own (emit_old_schedules)
         self.old_known: set[str] = set()                # every repricing request on file (one all repriced since closes)
@@ -5640,16 +5645,22 @@ class Detector:
                     continue
                 # payment cut for the level with the billed code left in place (Anthem's CARC 186 pattern)
                 if level_flag and code in EM_CODES and allowed > 0:
-                    usual, basis, _r = self.usual_rate(l, code)
+                    usual, basis, usual_r = self.usual_rate(l, code)
                     codes186 = "/".join(sorted(carcs & LEVEL_CARCS)) or (rarc or "")
-                    exp = usual
+                    exp, own_adjustment = usual, False
                     if level_amt > 0 and (not usual or allowed + level_amt < usual):
                         # the payer's own adjustment amount, unless it exceeds its usual rate for this provider type (it is
                         # computed from the physician fee even when the visit is paid at the non-physician rate)
                         exp, basis = allowed + level_amt, f"allowed amount plus the payer's own level-of-care adjustment ({codes186} ${level_amt/100:.2f})"
+                        own_adjustment = True
                     short = (exp - allowed) if exp else None
                     if short and short > 0:
                         like = self.paid_like(l, code, allowed)
+                        if not own_adjustment and not like and self._later_year_short(l, usual_r, "DOWNCODE_LEVEL_REDUCED"):
+                            # short only of the payer's rate of a later year: never called short against it. Sized by the
+                            # payer's own level adjustment, or paid exactly a lower level's own amount (a downcode on the
+                            # payer's own year, as DOWNCODE_RATE's), the visit stays listed
+                            continue
                         self._emit("DOWNCODE_LEVEL_REDUCED", "downcoding", "high", "appeal",
                                    f"{code} paid at a reduced level with the code unchanged ({codes186}{', paid like ' + like if like else ''}, {l['payer_group']})",
                                    l, exp, short, next(iter(sorted(carcs & LEVEL_CARCS)), top), rarc,
@@ -5657,12 +5668,16 @@ class Detector:
                                    resolved_by=self.later_payment(l, expected=exp, min_paid=paid + short // 2))
                         continue
                 if code in EM_CODES and allowed > 0 and paid > 0 and l.get("paid_units") in (None, 1, 1.0) and not l["pricing_mod"]:
-                    own, _b, own_r = self.usual_rate(l, code)
+                    own, own_basis, own_r = self.usual_rate(l, code)
                     if own and own_r and allowed < own:
                         lower = self.paid_like(l, code, allowed)
                         if lower:
+                            # paid exactly a lower level's own amount: a downcode on the payer's own year, sized by the billed
+                            # level's rate, whose year (a later one where the payer has none of its own) the basis says, in the
+                            # underpayment items' keys and words
                             self._emit("DOWNCODE_RATE", "downcoding", "medium", "appeal",
-                                       f"{code} allowed at the {lower} rate ({l['payer_group']})", l, own, own - allowed, top, rarc, {"paid_like": lower},
+                                       f"{code} allowed at the {lower} rate ({l['payer_group']})", l, own, own - allowed, top, rarc,
+                                       {"basis": own_basis, "usual_share": round(own_r["share"], 3), "usual_n": own_r["n"], "paid_like": lower},
                                        resolved_by=self.later_payment(l, expected=own, min_paid=paid + (own - allowed) // 2))
                             continue
                 # remark N22 says the payer added or changed the code but no original code was reported
@@ -5671,6 +5686,8 @@ class Detector:
                     exp, basis = self.expected_allowed(l, code)         # rank-aware: a correctly reduced second procedure is not short
                     short_n22 = (exp - allowed) if (exp and r and exp > allowed) else 0
                     if stakes.n22_listed(self, l, short_n22):           # guard JLM (K3): nothing short, or a B13 answer: no item
+                        if self._later_year_short(l, r, "CODE_CHANGED"):
+                            continue        # short only of the payer's rate of a later year: never called short against it
                         self._emit("CODE_CHANGED", "downcoding", "medium", "review",
                                    f"Payer says it added or changed {code} (remark N22) without reporting the billed code ({l['payer_group']})",
                                    l, exp, short_n22, top, rarc, {"basis": basis, "claim_status": status})
@@ -13017,6 +13034,21 @@ class Detector:
         if isinstance(retired, dict):
             retired.setdefault(fid, counter)
 
+    def _later_year_short(self, l: dict, r: dict | None, signal: str) -> bool:
+        """True when this line would be called short only against the payer's rate of a later year than its service's (`r`,
+        the rate record usual_rate gave; _yardstick marks it later_year): such a rate sizes a line, but no line is called
+        short against it (584f8b6). The underpayment loop's rule, for the other rules that compare a line with that rate (a
+        code change under remark N22, a visit's level cut): no item, and the item `signal` an earlier release listed for the
+        line leaves by the route the self-check knows, with the counter that holds it. An item a person worked stays."""
+        if not (r and r.get("later_year")):
+            return False
+        fid = _fid(signal, l["line_key"])
+        if fid in self.worked_downcodes:
+            return False
+        self.ema_counts["later_year_rate"] += 1
+        self._retire(fid, "later_year_rate")
+        return True
+
     def _second_remainder_once(self) -> int:
         """A claim to the visit's second payer (gapfix G6) is worth what the first payer left on the visit's lines. When the
         visit's EMA claim also carries an item of its own on those lines (the first payer's denial only EMA saw, C5's
@@ -14665,6 +14697,8 @@ class Detector:
                     or l.get("claim_status_code") not in ("1", "19") or (l.get("paid_cents") or 0) <= 0:
                 continue
             rate, _b, r = self.usual_rate(l, l["procedure_code"])
+            if r and r.get("later_year"):
+                continue        # the payer's rate of a later year than the service's: no procedure is called short against it
             if rate and r and (l.get("allowed_cents") or 0) < 0.5 * rate:
                 short.append((l, int(0.5 * rate) - (l.get("allowed_cents") or 0)))
         short, left = self._owner_split(short, lambda x: x[0].get("procedure_code"),
