@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from remitwatch import codes  # noqa: E402
 from remitwatch import detect  # noqa: E402
 from remitwatch.x12_837 import DDL as DDL_837  # noqa: E402
-from tests.test_plan_rates import DR, by_pcn, claim, many, pcn, types, visit  # noqa: E402
+from tests.test_plan_rates import DR, _sent_837, by_pcn, claim, many, pcn, types, visit  # noqa: E402
 from tests.test_sizes_and_rates import DOC, World, sv  # noqa: E402
 
 DOC2 = "1555555554"         # another invented physician
@@ -74,6 +74,7 @@ def test_a_plan_whose_contract_class_names_its_line_of_business_is_priced_in_tha
     grp, gkind = codes.payer_group_kind(payer, filed)
     base, bkind = codes.payer_group_kind(payer, own_cfi)
     assert (item["payer_group"], item["payer_kind"]) == (grp, gkind)
+    assert item["ev"]["basis"].startswith(f"{base} usual 2026 rate for 99214 ("), item["ev"]["basis"]
     mine = codes.window_end("2026-06-01", codes.appeal_rule(grp, gkind, cls))
     assert item["appeal_deadline"] == mine, (item["appeal_deadline"], mine)
     rates = {(r["payer_group"], r["payer_kind"]): r["n"] for r in w.store.query(
@@ -127,6 +128,21 @@ def test_a_routine_amount_of_a_corrected_plan_is_one_review_in_its_base_with_its
     w.store.close()
 
 
+def test_a_routine_amount_paid_before_a_corrected_plans_rate_rose_names_the_rise(tmp_path, kind):
+    """Every claim of the plan is filed as Medicaid under its Medicare contract class: the usual $117.60 from 1 May, six
+    visits of April at $100.00. The routine amount's reasons are read on the base's own lines, so the review says the
+    plan's rate was raised since."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="MC", cls="TESTSTATE MEDICARE PLAN", dos="20260501")
+            + many(200, 6, "99214", "223.65", "100.00", cfi="MC", cls="TESTSTATE MEDICARE PLAN"), "20260601", payer="ANTHEM",
+            payer_id="ANTTEST")
+    w.run(today="2026-06-15")
+    item = w.one("signal='SECOND_RATE'")
+    assert "raised since" in item["ev"]["note"], item["ev"]["note"]
+    w.store.close()
+
+
 def test_a_split_day_across_the_plans_two_filing_indicators_is_ranked_as_one_day(tmp_path, kind):
     """Humana Medicare Advantage-like: a Mohs on a claim filed 16 is halved; the patient's repair that day was filed as POS
     under the plan's Medicare Advantage contract class and paid in full. One family and line of business: the day is
@@ -145,6 +161,31 @@ def test_a_split_day_across_the_plans_two_filing_indicators_is_ranked_as_one_day
     f = w.one(f"patient_control_number='{pcn(800)}'")
     assert f["ev"]["highest_valued"] is True
     assert {d["code"]: d["claim"] for d in f["ev"]["same_day"]}["13132"] == pcn(801)
+    w.store.close()
+
+
+def test_a_split_day_reads_the_837s_procedure_answered_under_the_plans_other_filing_indicator(tmp_path, kind):
+    """The surgery center's claims of the day are answered as POS under the plan's Medicare Advantage contract class, with
+    the patient's name spelled another way, so only the 837s tie them to the day; their answers are the plan's own. A Mohs
+    halved beside a 14301 allowed $943.80 was rightly the second procedure: no item. One halved beside a 14040 allowed
+    $491.64 in full is owed $292.56 less $245.82, $46.74 (main took both answers for another payer's and listed each
+    half whole)."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    hum = dict(payer="HUMANA", payer_id="HUMTEST")
+    w.remit(many(100, 25, "17311", "900.00", "585.12", cfi="16") + many(200, 6, "14040", "1500.00", "491.64", cfi="16", pos="24")
+            + many(220, 6, "14301", "2500.00", "943.80", cfi="16", pos="24"), "20260301", **hum)
+
+    def other_name(c: str) -> str:
+        return c.replace("NM1*QC*1*PATIENT*", "NM1*QC*1*PATIENTE*")
+    pos_plan = dict(cfi="13", cls="TEST MEDICARE ADVANTAGE POS", pos="24")
+    w.remit([visit(810, "17311", "900.00", "292.56", cfi="16", pat=810, dos="20260302"),
+             other_name(visit(811, "14301", "2500.00", "943.80", pat=810, dos="20260302", **pos_plan)),
+             visit(812, "17311", "900.00", "292.56", cfi="16", pat=812, dos="20260303"),
+             other_name(visit(813, "14040", "1500.00", "491.64", pat=812, dos="20260303", **pos_plan))], "20260410", **hum)
+    _sent_837(w, [(811, 810, "20260302", "14301", "24"), (813, 812, "20260303", "14040", "24")])
+    w.run(today="2026-06-15")
+    assert items(w) == {pcn(812): ("UNDERPAID_VS_OWN_RATE", 58512, 4674)}, items(w)
     w.store.close()
 
 
@@ -233,3 +274,212 @@ def test_the_clinicians_type_medicare_first_then_medicare_advantage_then_the_837
     assert tiers(w) == first
     w.store.close()
 
+
+# =============================================================================================== unit 4: splits g, t and c
+# Anthem-like network fees: a biopsy $112.74, a visit $76.15, a destruction $73.45; 20 clean lines of each make them firm
+NET = (("11102", "150.00", "112.74"), ("99213", "156.66", "76.15"), ("17000", "90.00", "73.45"))
+
+
+def network(start: int, **kw) -> list[str]:
+    out = []
+    for j, (code, charge, fee) in enumerate(NET):
+        out += many(start + 100 * j, 20, code, charge, fee, **kw)
+    return out
+
+
+def at_share(start: int, per_code: tuple[int, int, int], share: float, **kw) -> list[str]:
+    """Clean lines paid `share` of the network fee, `per_code` of them on each of the three codes."""
+    out, k = [], 0
+    for (code, charge, fee), n in zip(NET, per_code):
+        out += many(start + k, n, code, charge, f"{float(fee) * share:.2f}", **kw)
+        k += n
+    return out
+
+
+def splits(det) -> dict:
+    return {k: (s.dim, s.rate_group.partition("#plan:")[0]) for k, s in det.splits.items()}
+
+
+def test_an_hmo_type_is_read_apart_where_each_of_its_products_is_too_small_alone(tmp_path, kind):
+    """Two named HMO products of 6 clean lines each pay 30 percent less on three codes: neither has the 10 lines a named
+    product needs, together they have 12. The HMO type is read apart from the PPO base and its lines are not short (main
+    listed each of them). A PPO line paid 70 percent is short."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(network(100) + at_share(500, (2, 2, 2), 0.7, cls="TEST HMO ONE") + at_share(520, (2, 2, 2), 0.7, cls="TEST HMO TWO")
+            + [visit(900, "11102", "150.00", "78.92")], "20260601", payer="ANTHEM", payer_id="ANTTEST")
+    det = w.run(today="2026-06-15")
+    assert splits(det) == {("t", "Anthem / BCBS", "HMO"): ("t", "Anthem / BCBS")}, splits(det)
+    assert items(w) == {pcn(900): ("UNDERPAID_VS_OWN_RATE", 11274, 3382)}, items(w)
+    w.store.close()
+
+
+@pytest.mark.parametrize("sbr", [False, True])
+def test_an_employer_plan_paid_through_two_payers_of_one_family_is_read_apart_once(tmp_path, kind, sbr):
+    """UMR and Wausau-like administrators of one family pay the network fees; one employer plan (group G0000001) pays 80
+    percent of them through both, 8 clean lines through UMR and 6 through Wausau: too few in either alone, one schedule of
+    its own together. It is read apart once, in UMR's base (it holds most of the plan's lines), and holds both payers'
+    lines: none is short. A Wausau claim of the same plan under a new group number, paid exactly the plan's fee, is not
+    called short either. With `sbr`, the Wausau claims' remittances carry no group number and their 837s (READ_VERSION
+    5's sbr_group_number) do: one sent to another payer does not count."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(network(100) + at_share(500, (3, 3, 2), 0.8, group="G0000001"), "20260601", payer="UMR", payer_id="UMRTEST")
+    plan = at_share(600, (2, 2, 2), 0.8, group=None if sbr else "G0000001")
+    w.remit(network(1000) + plan + [visit(900, "11102", "150.00", "90.19", group="G0000002")], "20260601", payer="WAUSAU",
+            payer_id="WAUTEST")
+    if sbr:
+        c = w.store.conn
+        c.executescript(DDL_837)
+        if "sbr_group_number" not in {r[1] for r in c.execute("PRAGMA table_info(claims_837)")}:
+            c.execute("ALTER TABLE claims_837 ADD COLUMN sbr_group_number TEXT")
+        rows = [(f"s837-{600 + k}", pcn(600 + k), "WAUSAU BENEFITS", "G0000001") for k in range(6)]
+        rows += [("s837-x", pcn(600), "ANTHEM", "G9999999")]       # the same claim id sent to another payer: not this plan's
+        c.executemany("INSERT INTO claims_837 (claim_837_key, patient_control_number, payer_name, sbr_group_number, frequency_code, "
+                      "bht_created, service_date) VALUES (?, ?, ?, ?, '1', '20260402', '2026-04-01')", rows)
+        c.commit()
+    det = w.run(today="2026-06-15")
+    got = splits(det)
+    assert len(got) == 1 and list(got.values()) == [("g", "UMR")] and list(got)[0][:3] == ("g", "UnitedHealth", "commercial"), got
+    rg = next(iter(det.splits.values())).rate_group
+    held = {det._rate_group(l) for l in det.lines if l.patient_control_number in {pcn(500 + k) for k in range(8)} | {pcn(600 + k) for k in range(6)}}
+    assert held == {rg}, held
+    assert items(w) == {}, items(w)
+    w.store.close()
+
+
+def test_a_named_product_is_read_on_the_lines_no_employer_plan_read_apart_holds(tmp_path, kind):
+    """An employer plan's twelve lines, all under one named product, pay 80 percent: the plan is read apart. The product's
+    two other lines are too few to read the product apart on: the plan's lines belong to the plan only."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(network(100) + at_share(500, (4, 4, 4), 0.8, group="G0000001", cls="TEST PPO HRA")
+            + at_share(600, (2, 0, 0), 0.8, cls="TEST PPO HRA"), "20260601", payer="ANTHEM", payer_id="ANTTEST")
+    det = w.run(today="2026-06-15")
+    assert [k[0] for k in det.splits] == ["g"], splits(det)
+    w.store.close()
+
+
+def test_a_group_number_of_four_characters_is_not_one_plan_across_payers(tmp_path, kind):
+    """The same plan under a 4-character group number: too short to be one employer's across two payers (a short number
+    repeats between payers), and too few lines in either payer alone. Nothing is read apart; its lines are short against
+    each payer's network fees."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(network(100) + at_share(500, (3, 3, 2), 0.8, group="G001"), "20260601", payer="UMR", payer_id="UMRTEST")
+    w.remit(network(1000) + at_share(600, (2, 2, 2), 0.8, group="G001"), "20260601", payer="WAUSAU", payer_id="WAUTEST")
+    det = w.run(today="2026-06-15")
+    assert splits(det) == {}
+    assert len(items(w)) == 14, items(w)
+    w.store.close()
+
+
+def test_the_bases_commonest_type_is_never_read_apart(tmp_path, kind):
+    """The PPO lines (the base's commonest type) pay 30 percent more than the base's lines that state no type: the rest of
+    the base never stands for anything but its commonest type, so PPO is not read apart."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(network(100) + at_share(500, (10, 10, 10), 1 / 1.3, cfi="CI"), "20260601", payer="ANTHEM", payer_id="ANTTEST")
+    det = w.run(today="2026-06-15")
+    assert splits(det) == {}, splits(det)
+    w.store.close()
+
+
+def test_a_type_that_pays_alike_is_not_read_apart(tmp_path, kind):
+    """Twelve HMO lines paid the network fees: nothing of their own."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    w.remit(network(100) + at_share(500, (4, 4, 4), 1.0, cls="TEST HMO ONE"), "20260601", payer="ANTHEM", payer_id="ANTTEST")
+    det = w.run(today="2026-06-15")
+    assert splits(det) == {} and items(w) == {}, (splits(det), items(w))
+    w.store.close()
+
+
+@pytest.mark.parametrize("alike, listed", [(3, False), (9, True)])
+def test_an_hmo_product_too_new_to_judge_is_sized_by_its_base_and_never_called_short(tmp_path, kind, alike, listed):
+    """An HMO product with 4 clean lines in a PPO base (3 at the network fee and one at 70 percent): too few to tell whether
+    it pays fees of its own. The short line is not listed; it is sized at the base's fee. With 10 (9 at the fee), the
+    product shows it pays the base's fees: the short line is listed. A short POS line is listed either way."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    claims = network(100) + many(500, alike, "11102", "150.00", "112.74", cls="TEST HMO ONE")
+    claims += [visit(900, "11102", "150.00", "78.92", cls="TEST HMO ONE"), visit(901, "11102", "150.00", "78.92", cfi="13")]
+    w.remit(claims, "20260601", payer="ANTHEM", payer_id="ANTTEST")
+    det = w.run(today="2026-06-15")
+    assert splits(det) == {}
+    want = {pcn(900): ("UNDERPAID_VS_OWN_RATE", 11274, 3382)} if listed else {}
+    want[pcn(901)] = ("UNDERPAID_VS_OWN_RATE", 11274, 3382)          # a POS line: only an HMO or EPO product is too new
+    assert items(w) == want, items(w)
+    l = next(x for x in det.lines if x.patient_control_number == pcn(900))
+    rate, basis, r = det.usual_rate(l, "11102")
+    assert rate == 11274 and bool(r.get("plan_unknown")) is not listed, (rate, basis, r)
+    w.store.close()
+
+
+def test_the_splits_and_items_do_not_depend_on_the_order_the_files_are_read_in(tmp_path, kind):
+    """The HMO type and the employer plan of the tests above, fed in two orders: the same splits and the same items (a
+    line's key is made from its file's hash, so the items are compared by claim, signal and amounts)."""
+    def build(sub: str, order: int) -> tuple:
+        os.makedirs(tmp_path / sub, exist_ok=True)
+        w = World(tmp_path / sub, kind)
+        types(w, (DOC, "127.80", DR, 1))
+        feeds = [(network(100) + at_share(500, (2, 2, 2), 0.7, cls="TEST HMO ONE") + at_share(520, (2, 2, 2), 0.7, cls="TEST HMO TWO")
+                  + [visit(900, "11102", "150.00", "78.92")], dict(payer="ANTHEM", payer_id="ANTTEST")),
+                 (network(1100) + at_share(1500, (3, 3, 2), 0.8, group="G0000001"), dict(payer="UMR", payer_id="UMRTEST")),
+                 (network(2100) + at_share(2600, (2, 2, 2), 0.8, group="G0000001"), dict(payer="WAUSAU", payer_id="WAUTEST"))]
+        for claims, who in (feeds if order == 0 else feeds[::-1]):
+            w.remit(claims if order == 0 else claims[::-1], "20260601", **who)
+        det = w.run(today="2026-06-15")
+        got = (sorted((k, tuple(s)) for k, s in det.splits.items()),
+               sorted((r["patient_control_number"] or "", r["signal"], r["expected_cents"], r["shortfall_cents"]) for r in w.rows()))
+        w.store.close()
+        return got
+    first, second = build("a", 0), build("b", 1)
+    assert first == second
+    assert len(first[0]) == 2 and first[1]
+
+
+def claims_of(r: dict) -> tuple:
+    """The claims an item covers: its own, or a routine-rate review's listed claims."""
+    return tuple(sorted(({r["patient_control_number"]} | {c[0] for c in r["ev"].get("claims") or []}) - {None}))
+
+
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_split_never_changes_an_items_id_where_the_split_equals_the_base(tmp_path, kind, monkeypatch, apart):
+    """An employer group (G0000003), an HMO product and a named PPO product each have the lines to be read apart, and pay the
+    network fees: none is read apart, and every item (its id, title and dollars) is the one a run with no split dimensions
+    at all makes. Among the items: the HMO product's routine lower amount on 99213 (a review whose id carries the rate
+    group it was read in) and a short line of each product and of the base. With `apart`, an employer plan (G0000001)
+    paying 80 percent is read apart: the items of every line read in its base are still the same."""
+    from remitwatch import insurer_key as ik
+    plan = {pcn(800 + k) for k in range(12)}
+
+    def build(sub: str, dims: bool) -> tuple:
+        os.makedirs(tmp_path / sub, exist_ok=True)
+        w = World(tmp_path / sub, kind)
+        types(w, (DOC, "127.80", DR, 1))
+        claims = (network(100)
+                  + at_share(500, (4, 4, 4), 1.0, cls="TEST HMO ONE") + many(520, 6, "99213", "156.66", "45.69", cls="TEST HMO ONE")
+                  + at_share(600, (4, 4, 4), 1.0, cls="TEST PPO HRA") + [visit(630, "17000", "90.00", "51.42", cls="TEST PPO HRA")]
+                  + at_share(700, (4, 4, 4), 1.0, group="G0000003") + [visit(730, "11102", "150.00", "78.92", group="G0000003")]
+                  + [visit(900, "99213", "156.66", "53.31")])
+        if apart:
+            claims += at_share(800, (4, 4, 4), 0.8, group="G0000001")
+        w.remit(claims, "20260601", payer="ANTHEM", payer_id="ANTTEST")
+        with monkeypatch.context() as m:
+            if not dims:
+                m.setattr(ik, "split_keys", lambda p: ())
+            det = w.run(today="2026-06-15")
+        got = {r["finding_id"]: (r["signal"], r["title"], r["expected_cents"], r["shortfall_cents"], claims_of(r)) for r in w.rows()}
+        w.store.close()
+        return splits(det), got
+
+    (on_splits, on), (off_splits, off) = build("on", True), build("off", False)
+    if apart:
+        off = {k: v for k, v in off.items() if not plan & set(v[-1])}     # the plan's lines are paid its own fees
+    assert on == off, (sorted(on.values()), sorted(off.values()))
+    assert off_splits == {} and list(on_splits.values()) == ([("g", "Anthem / BCBS")] if apart else []), on_splits
+    review = [v for v in on.values() if v[0] == "SECOND_RATE"]
+    assert len(review) == 1 and set(review[0][-1]) == {pcn(520 + k) for k in range(6)}, review
+    short = {v[-1] for v in on.values() if v[0] == "UNDERPAID_VS_OWN_RATE"}
+    assert {(pcn(630),), (pcn(730),), (pcn(900),)} <= short, short

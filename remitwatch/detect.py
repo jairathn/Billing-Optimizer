@@ -1377,7 +1377,7 @@ class Detector:
         self.provider_gaps: dict[tuple, list] = defaultdict(list)    # (payer group, NPI) -> lines at a clinician's unexplained discount
         self.old_schedule: dict[tuple, list] = defaultdict(list)     # (payer group, year) -> lines paid on the year before's schedule
         self.products: list = []                                      # the run's insurer products (insurer_key), Line.iprod indexes it
-        self.own_plans: dict[str, dict] = {}                          # rate base -> its plans with a schedule of their own
+        self.splits: dict = {}                                        # split key -> the schedule read apart (_plan_schedules)
         self.np_state: dict[tuple, dict] = {}                         # (rate group, year) -> {state: PA/NP share} where it differs
         self._day_state: tuple | None = None                          # _office_state's (clinician days, EMA locations) by state
         self.yard_obs: dict[tuple, Counter] = {}
@@ -1718,6 +1718,10 @@ class Detector:
         name_group: dict = {}
         index: dict[tuple, int] = {}
         self.products: list = []
+        # what the last load's splits said is indexed by its products: read again from this load's (_plan_schedules)
+        self.splits = {}
+        for k in ("_rg_by_prod", "_near_splits", "_base_type", "_type_n"):
+            self.__dict__.pop(k, None)
         for l in self.lines:
             g, s3 = l.group_number, None
             if not g and sbr:
@@ -2200,55 +2204,86 @@ class Detector:
         return per_of, comp_of
 
     def _plan_schedules(self, per_of: array | None = None, comp_of: bytearray | None = None) -> None:
-        """The employer plans (the claim's group number, REF*1L) and products (its contract class, REF*CE) of a payer group
-        that pay a schedule of their own (fix7c: the hand-check of the underpayments the 60 percent rule dropped found one
-        large employer plan paying its own amounts beside the payer's network rate, a product with amounts of its own, a
-        group paying Medicare's). A plan with at least PLAN_UNIT_MIN clean lines shows its own rate for a code (year, place,
-        component) where its physicians' lines hold one amount (PLAN_MIN lines, a clear majority); the rest of the payer's
-        lines, those of the plans already read apart left out, show the payer's. A plan whose own amounts differ from the
-        rest on PLAN_DIFFER_MIN codes or more, and on more codes than they agree, pays a schedule of its own. The plan that
-        differs most is read apart first (ties: the smaller), then the others are compared again, so the network the rest
-        stands for is never the large plan's own schedule. The group number is read first; a product is read on the lines no
-        employer plan of its own holds. Sets self.own_plans: {payer group: {(dimension, value): label}}; the label is a
-        digest, so neither the group number nor the product's name is ever part of a key, a title or a log."""
-        self.own_plans: dict[str, dict] = {}
+        """The schedules read apart from a rate base (fix7c's plans, by the insurer map's three dimensions, 4.2), each
+        dimension on the lines no earlier one holds:
+        - g, the employer group (the claim's group number): one plan across the payers of its family and line of business
+          where the number has insurer_key.EMPLOYER_POOL_MIN characters or more (an employer plan paid through two of a
+          family's administrators is learned once, on all its lines), else within the rate base. Its rate group is in the
+          rate base holding most of its clean lines (ties by name), and it is compared with that base's other lines;
+        - t, the product type within the rate base: an HMO type reads apart together products each too small alone. The
+          base's own commonest type never: it is what the rest of the base stands for;
+        - c, the named product (or a coded contract class) within the rate base.
+        fix7c's hand-check found one large employer plan paying its own amounts beside the payer's network rate, a product
+        with amounts of its own, a group paying Medicare's. A value with PLAN_UNIT_MIN clean lines shows its own rate for a
+        code (year, place, component) where its physicians' lines hold one amount (PLAN_MIN lines, a clear majority); the
+        rest of its base's lines, those of the values already read apart left out, show the base's. A value whose own
+        amounts differ from the rest on PLAN_DIFFER_MIN codes or more, each by PLAN_GAP and $2, and on more codes than they
+        agree, pays a schedule of its own. The value that differs most is read apart first (ties: the smaller, then its
+        key), then the others are compared again, so the network the rest stands for is never a large plan's own schedule.
+        Sets self.splits ({split key: insurer_key.Split}) and each product's rate group (_rate_group), and for the product
+        too new to judge (_too_new) each base's commonest type and each (base, type)'s clean lines. A split's label is a
+        digest: no group number or contract class is ever part of a key, a title or a log."""
+        from . import insurer_key as ik
+        self.splits: dict[tuple, ik.Split] = {}
         if per_of is None or comp_of is None:
             per_of, comp_of = self._rate_lines()
-        lines = self.lines
-        for dim in ("g", "c"):
-            # two passes: the plans' sizes first, then the amounts of the payers that have a plan large enough to read
-            # (memory: one counter per code of the payer and of each of its large plans, not of the thousands of small ones)
-            units = Counter()
+        lines, prods = self.lines, self.products
+        keys_of = [ik.split_keys(p) for p in prods]
+        # each base's types by its clean lines not known to be a PA's or NP's: its commonest (ties by name), and how many
+        # lines each (base, type) has (_too_new)
+        type_n: Counter = Counter()
+        for i, l in enumerate(lines):
+            if per_of[i] and l.provider_tier != "nonphysician" and prods[l.iprod].ptype:
+                type_n[(l.rate_base, prods[l.iprod].ptype)] += 1
+        by_base: dict[str, Counter] = defaultdict(Counter)
+        for (b, t), n in type_n.items():
+            by_base[b][t] = n
+        self._base_type = {b: top_of(cnt)[0] for b, cnt in by_base.items()}
+        self._type_n = type_n
+        held = bytearray(len(lines))
+        for dim in ("g", "t", "c"):
+            want = []
+            for ks in keys_of:
+                k = next((x for x in ks if x[0] == dim), None)
+                want.append(None if k is None or (dim == "t" and self._base_type.get(k[1]) == k[2]) else k)
+            # two passes: the values' sizes first, then the amounts of the bases that hold a value large enough to read
+            # (memory: one counter per code of those bases and of each large value, not of the thousands of small ones)
+            units: Counter = Counter()
+            where: dict[tuple, Counter] = defaultdict(Counter)
             for i, l in enumerate(lines):
-                if per_of[i]:
-                    v = self._plan_value(l, dim)
-                    if v:
-                        units[(l.rate_base, v)] += 1
-            big = {u for u, n in units.items() if n >= PLAN_UNIT_MIN}
-            sizes = {u: units[u] for u in big}
-            del units
+                if per_of[i] and not held[i]:
+                    k = want[l.iprod]
+                    if k is not None:
+                        units[k] += 1
+                        where[k][l.rate_base] += 1
+            big = {k for k, n in units.items() if n >= PLAN_UNIT_MIN}
             if not big:
                 continue
-            groups = {g for g, _v in big}
+            home = {k: min(where[k].items(), key=lambda kv: (-kv[1], kv[0]))[0] for k in big}
+            del where
+            bases = set(home.values())
             total: dict[tuple, Counter] = defaultdict(Counter)
             obs_u: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))
+            part: dict[tuple, dict] = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))   # value -> base -> code -> amounts
             for i, l in enumerate(lines):
                 per = per_of[i]
-                if not per or l.rate_base not in groups or l.provider_tier == "nonphysician":
+                if not per or held[i] or l.provider_tier == "nonphysician":
                     continue
-                if dim == "c" and self._own_employer_plan(l):
-                    continue                # read in its employer plan's own schedule
-                k = (l.year, l.procedure_code, l.pos_class, RATE_COMPONENTS[comp_of[i]])
-                total[(l.rate_base,) + k][per] += 1
-                v = self._plan_value(l, dim)
-                if v and (l.rate_base, v) in big:
-                    obs_u[(l.rate_base, v)][k][per] += 1
+                kk = (l.year, l.procedure_code, l.pos_class, RATE_COMPONENTS[comp_of[i]])
+                b = l.rate_base
+                if b in bases:
+                    total[(b,) + kk][per] += 1
+                k = want[l.iprod]
+                if k in big:
+                    obs_u[k][kk][per] += 1
+                    if b in bases:
+                        part[k][b][kk][per] += 1
             own: dict[tuple, dict] = {}
             for u, keys in obs_u.items():
-                for k, cnt in keys.items():
-                    r = full_rate(cnt, halves=is_surgical(k[1])) if sum(cnt.values()) >= PLAN_MIN else None
+                for kk, cnt in keys.items():
+                    r = full_rate(cnt, halves=is_surgical(kk[1])) if sum(cnt.values()) >= PLAN_MIN else None
                     if r is not None and r["n"] >= PLAN_MIN and r["share"] >= FULL_SHARE:
-                        own.setdefault(u, {})[k] = (r["mode"], cnt)
+                        own.setdefault(u, {})[kk] = (r["mode"], cnt)
             del obs_u
             removed: dict[tuple, Counter] = defaultdict(Counter)
             apart: set[tuple] = set()
@@ -2257,13 +2292,15 @@ class Detector:
                 for u, rates in own.items():
                     if u in apart:
                         continue
+                    hb = home[u]
+                    mine = part[u][hb]
                     differ = agree = 0
-                    for k, (mode, cnt) in rates.items():
-                        tk = (u[0],) + k
-                        rest = total[tk] - removed[tk] - cnt
+                    for kk, (mode, _cnt) in rates.items():
+                        tk = (hb,) + kk
+                        rest = total[tk] - removed[tk] - mine.get(kk, Counter())
                         if sum(rest.values()) < 5:
-                            continue        # too few other lines of the payer to compare with
-                        rr = full_rate(rest, halves=is_surgical(k[1]))
+                            continue        # too few other lines of the base to compare with
+                        rr = full_rate(rest, halves=is_surgical(kk[1]))
                         if rr is None or rr["share"] < FULL_SHARE:
                             continue
                         if abs(mode / rr["mode"] - 1) <= SAME_BAND:
@@ -2271,42 +2308,56 @@ class Detector:
                         elif abs(mode / rr["mode"] - 1) >= PLAN_GAP and abs(mode - rr["mode"]) >= 200:
                             differ += 1     # by as much as an underpayment is: a smaller gap is never called short anyway
                     if differ >= PLAN_DIFFER_MIN and differ > agree:
-                        score = (differ - agree, -sizes[u], u[1])
+                        score = (differ - agree, -units[u], u)
                         if best is None or score > best[0]:
                             best = (score, u)
                 if best is None:
                     break
                 u = best[1]
                 apart.add(u)
-                for k, (_mode, cnt) in own[u].items():
-                    removed[(u[0],) + k].update(cnt)
-            for g, v in sorted(apart):
-                self.own_plans.setdefault(g, {})[(dim, v)] = dim + hashlib.sha256(f"{dim}|{v}".encode()).hexdigest()[:8]
-        self.ema_counts["plans_with_own_schedule"] = sum(len(v) for v in self.own_plans.values())
-
-    def _own_employer_plan(self, l) -> bool:
-        g = l.get("group_number")
-        return bool(g) and ("g", g) in self.own_plans.get(self._base(l), {})
-
-    def _plan_value(self, l, dim: str) -> str | None:
-        """A line's employer plan ('g': the claim's group number) or product ('c': its contract class); for the product, only
-        where its employer plan does not pay a schedule of its own (that plan is read first)."""
-        if dim == "g":
-            return l.get("group_number") or None
-        return None if self._own_employer_plan(l) else (l.get("plan") or None)
+                for b, codes in part[u].items():
+                    for kk, cnt in codes.items():
+                        removed[(b,) + kk].update(cnt)
+            del total, part, own, removed
+            for u in sorted(apart):
+                # the label: the type's digest, or the group's or contract class's own (fix7c's form, so a plan fix7c read
+                # apart keeps its rate group and its items their ids)
+                label = ik.split_label("t", u[2]) if dim == "t" else u[-1]
+                p = next(prods[pi] for pi, ks in enumerate(keys_of) if u in ks)
+                self.splits[u] = ik.Split(ik.rate_group(home[u], label), dim, ik.split_display(home[u], dim, p))
+            for i, l in enumerate(lines):
+                if not held[i] and want[l.iprod] in apart:
+                    held[i] = 1
+        del held
+        self._rg_by_prod = [ik.rate_group_of(p, self.splits) for p in prods]
+        self._near_splits: dict[tuple, list] = {}
+        self.ema_counts["plans_with_own_schedule"] = len(self.splits)
 
     def _rate_group(self, l) -> str:
-        """The group a line's rate is read in: its payer group, or that group with the label of its employer plan or product
-        where that pays a schedule of its own (_plan_schedules)."""
-        grp = self._base(l)
-        own = self.own_plans.get(grp)
-        if not own:
-            return grp
-        g = l.get("group_number")
-        label = own.get(("g", g)) if g else None
-        if label is None and l.get("plan"):
-            label = own.get(("c", l["plan"]))
-        return f"{grp}{PLAN_SEP}{label}" if label else grp
+        """The group a line's rate is read in: its rate base, or the rate group of the schedule read apart from it that holds
+        its product (_plan_schedules, insurer_key.rate_group_of). A line no remittance carries: its payer group."""
+        i = l.get("iprod")
+        rgs = self.__dict__.get("_rg_by_prod")
+        if i is None or rgs is None:
+            return self._base(l)
+        if i >= len(rgs):
+            # a product the run added after the splits were read (_plan_of_837: the plan a never-answered claim's 837 bills)
+            from . import insurer_key as ik
+            rgs.extend(ik.rate_group_of(p, self.splits) for p in self.products[len(rgs):])
+        return rgs[i]
+
+    def _too_new(self, l) -> bool:
+        """An HMO or EPO product in a rate base whose commonest type is another, with fewer than PLAN_UNIT_MIN clean lines of
+        its type there (not known to be a PA's or NP's): narrow-network products often pay fees of their own, and until
+        enough lines show whether this one does, calling it short would be a guess (the insurer map, 4.3)."""
+        i = l.get("iprod")
+        if i is None:
+            return False
+        p = self.products[i]
+        if p.ptype not in ("HMO", "EPO"):
+            return False
+        commonest = (self.__dict__.get("_base_type") or {}).get(p.rate_base, p.ptype)
+        return commonest != p.ptype and (self.__dict__.get("_type_n") or {}).get((p.rate_base, p.ptype), 0) < PLAN_UNIT_MIN
 
     @staticmethod
     def _split_group(rg: str) -> tuple[str, str | None]:
@@ -2404,19 +2455,25 @@ class Detector:
         return max(hits, key=lambda t: (t[1], t[0])) if hits else None
 
     def _own_plan_amount(self, l, code: str, allowed: int) -> bool:
-        """A line of a payer that has plans with schedules of their own (_plan_schedules), read on the payer's other plans,
-        allowed exactly one of those plans' own rates for the code (its full rate, or its PA/NP rate): most likely that
-        plan's own schedule under a group number too new or too small to be read apart (an employer's plan renumbered in
-        mid-year). It is left unjudged, as a plan's line with no rate of its own is: never called short against the network
-        rate (fix7c-r2-13)."""
+        """A line of a rate base that has schedules read apart from it (_plan_schedules), read on the base's other lines,
+        allowed exactly one of those schedules' own rates for the code (its full rate, or its PA/NP rate), or one of an
+        employer plan read across its family's payers: most likely that schedule under a group number too new or too small
+        to be read apart (an employer's plan renumbered in mid-year). It is left unjudged, as a plan's line with no rate of
+        its own is: never called short against the network rate (fix7c-r2-13)."""
         grp = self._base(l)
-        plans = self.own_plans.get(grp)
-        if not plans or self._rate_group(l) != grp or allowed <= 0:
+        if not self.__dict__.get("splits") or self._rate_group(l) != grp or allowed <= 0:
             return False
+        fl = self._family_lob(l)
+        near = self._near_splits.get((grp, fl))
+        if near is None:
+            # the schedules read apart from the line's base, and the employer plans read across its family and line of
+            # business (one in another administrator's base)
+            near = self._near_splits[(grp, fl)] = sorted({s.rate_group for k, s in self.splits.items()
+                                                          if self._split_group(s.rate_group)[0] == grp
+                                                          or (k[0] == "g" and len(k) == 4 and (k[1], k[2]) == fl)})
         year, pos, comp = str(l.get("year") or ""), l.get("pos_class") or "office", component_of(l.get("modifiers_list"))
         per = allowed / max(self.paid_units_of(l), 1)
-        for label in plans.values():
-            pg = f"{grp}{PLAN_SEP}{label}"
+        for pg in near:
             rec = self.yard.get((pg, year, code, pos, comp))
             if not rec:
                 continue
@@ -2862,7 +2919,8 @@ class Detector:
         the typical amount of the same product class (commercial, Medicaid...), never another class's.
         A line of an employer plan or product that pays a schedule of its own (_plan_schedules) is held to that plan's rate;
         where the plan shows none for the code, the payer's other plans' rate sizes the line, and the record says so
-        ('plan_unknown': no line is called short against another plan's rate). Where the payer pays PAs and NPs by the
+        ('plan_unknown': no line is called short against another plan's rate). An HMO or EPO product too new to judge
+        (_too_new) is sized by its base's rate and marked the same way. Where the payer pays PAs and NPs by the
         office's state (np_state), a PA's or NP's line is held to the rate of the state of the visit (_office_state), the
         lower of the states' where that is not known."""
         grp, year = self._base(l), str(l.get("year") or "")
@@ -2872,12 +2930,14 @@ class Detector:
         where = {"office": "", "any": ", all settings"}.get(pos, ", facility setting")
         part = f"{code}-{comp}" if comp else code
         r, y, split = self._own_rate(rg, year, code, pos, comp)
-        plan, plan_unknown = (rg != grp), False
+        plan, plan_unknown, too_new = (rg != grp), False, False
         if r is None and plan:
             # the plan pays a schedule of its own and shows no rate of its own for the code: its payer's other plans' rate
             # sizes the line, and no line is called short against it
             r, y, split = self._own_rate(grp, year, code, pos, comp)
             plan_unknown = r is not None
+        elif r is not None and not plan and self._too_new(l):
+            plan_unknown = too_new = True       # an HMO or EPO product too new to judge: sized by its base, never called short
         if r is None:
             np_q = self._np_ratio_of(rg, grp, year)
             # the payer's own amounts in this setting where they agree, though too few for a rate of its own (fix7c-r1-4: a
@@ -2930,6 +2990,10 @@ class Detector:
             label = f"full plan {self._split_group(rg)[1]}"
             basis = (f"{grp} usual {y} rate for {part} in this claim's plan, which pays a schedule of its own (its group number or "
                      f"product on the remittance) ({tier}{where}, n={r['n']}{split})")
+        elif too_new:
+            ptype = self.products[l["iprod"]].ptype
+            basis = (f"{grp} usual {y} rate for {part} ({tier}{where}, n={r['n']}{split}); this claim's {ptype} product has too few "
+                     f"lines with {grp} to tell whether it pays fees of its own, so the line is sized by it but not called short")
         elif plan_unknown:
             basis = (f"{grp} usual {y} rate for {part} on its other plans ({tier}{where}, n={r['n']}{split}); this claim's plan pays a "
                      "schedule of its own and shows no rate of its own for the code, so the line is sized by it but not called short")
