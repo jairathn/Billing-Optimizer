@@ -1881,7 +1881,9 @@ def prune_store(conn: sqlite3.Connection, *, now: datetime | None = None) -> dic
 TRACKED = ("status", "work_state", "follow_up_on", "appeal_deadline", "legal_deadline", "signal", "stale", "shortfall_cents",
            "expected_cents", "expected_value_cents", "recovery_rate", "ema_outcome")
 CARRIED = ("line_key", "claim_key", "category", "payer_group")
-_PERSON_KINDS = ("manual", "unhidden")
+# (a person's status change they undid, actions.UNDONE, and the Undo's own line, actions.UNDO, are a person's too: an Undo
+# after the run's 'before' puts the item back to what it was before the person's change, never the run's doing)
+_PERSON_KINDS = ("manual", "unhidden", "undone", "undo")
 KIND_ORDER = ("closed", "reopened", "hidden", "raised", "signal_changed", "folded", "gone", "state", "outcome", "deadline",
               "value", "follow_up", "stale", "status")
 
@@ -2099,11 +2101,11 @@ def _closed_rule(ev: dict, row: dict) -> str:
 
 
 def _person_touched(conn: sqlite3.Connection, since: str | None, after_event: int | None = None) -> set[str]:
-    """The items a person changed after the run's 'before' was taken: a status or unhide line (finding_events) whose id is
-    above the snapshot's newest (after_event). A line written before the snapshot is already in it, so what differs
-    between before and after on that item is the run's own doing and is logged (review r1 of replay-fix-2a: a status set
-    before the run hid the run's own changes from the log). With no id to go by (a snapshot built by hand), the lines
-    written since `since` (the previous run's end) count, as before."""
+    """The items a person changed after the run's 'before' was taken: a status, unhide or Undo line (finding_events,
+    _PERSON_KINDS) whose id is above the snapshot's newest (after_event). A line written before the snapshot is already in
+    it, so what differs between before and after on that item is the run's own doing and is logged (review r1 of
+    replay-fix-2a: a status set before the run hid the run's own changes from the log). With no id to go by (a snapshot
+    built by hand), the lines written since `since` (the previous run's end) count, as before."""
     cur = conn.cursor()
     cur.row_factory = None
     kinds = ",".join("?" * len(_PERSON_KINDS))

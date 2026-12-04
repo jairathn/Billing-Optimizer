@@ -691,6 +691,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE findings ADD COLUMN {col} {decl}")
     if "auto_note" not in have:     # older stores kept the automatic note in the notes column
         conn.execute(f"UPDATE findings SET auto_note = notes, notes = NULL WHERE notes LIKE '{AUTO_NOTE_PREFIX}%'")
+    from .actions import ensure_undo_column; ensure_undo_column(conn)      # noqa: E702  (what a person's Undo puts back)
     conn.executescript("""CREATE INDEX IF NOT EXISTS ix_f_month ON findings(month);
                           CREATE INDEX IF NOT EXISTS ix_f_npi ON findings(rendering_provider_npi);""")
     conn.commit()
@@ -12902,9 +12903,10 @@ class Detector:
         if not got or not got[0] or got[1] != got[0]:
             return False
         try:
+            from .actions import UNDO, UNDONE         # a change a person undid, and the Undo, are nobody's work (states._rw)
             worked = self.conn.execute(f"""SELECT 1 FROM finding_events WHERE finding_id = ? AND COALESCE(actor, '') NOT IN
-                                           ('', {','.join('?' * len(SYSTEM_ACTORS))}) LIMIT 1""",
-                                       (fid, *sorted(SYSTEM_ACTORS))).fetchone() is not None
+                                           ('', {','.join('?' * len(SYSTEM_ACTORS))}) AND COALESCE(kind, '') NOT IN (?, ?) LIMIT 1""",
+                                       (fid, *sorted(SYSTEM_ACTORS), UNDONE, UNDO)).fetchone() is not None
             if not worked and self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='faxes'").fetchone():
                 worked = self.conn.execute("SELECT 1 FROM faxes WHERE finding_id = ? AND COALESCE(direction, 'out') = 'out' LIMIT 1",
                                            (fid,)).fetchone() is not None

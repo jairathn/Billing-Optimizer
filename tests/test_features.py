@@ -389,7 +389,8 @@ def test_breakdown_progress_alerts_status_and_webhook(tmp_path, monkeypatch):
 
     # state-changing calls need the header a cross-site form cannot send
     assert c.post(f"/api/findings/{fid}/status", json={"status": "appealed"}).status_code == 400
-    assert c.post(f"/api/findings/{fid}/status", json={"status": "appealed"}, headers=xhr).json() == {"ok": True}
+    got = c.post(f"/api/findings/{fid}/status", json={"status": "appealed"}, headers=xhr).json()
+    assert set(got) == {"ok", "change"} and got["ok"] is True and len(got["change"]) == 16, got      # the id its Undo names
     assert c.post(f"/api/findings/{fid}/status", json={"status": "resolved", "recovered_cents": 4000}, headers=xhr).status_code == 200
     assert c.post(f"/api/findings/{fid}/status", json={"status": "bogus"}, headers=xhr).status_code == 400
     d = c.get(f"/api/findings/{fid}").json()

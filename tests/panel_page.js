@@ -22,6 +22,10 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
   page.on('request', r => { const u = r.url().replace(base, '/');
     if (r.method() === 'POST' && /\/status$/.test(u)) posts.push({ url: u, body: JSON.parse(r.postData() || '{}') });
     if (r.method() === 'GET' && /^\/api\/findings\/[^/?]+$/.test(u)) gets.push(u); });
+  // what the site answered each status change: the change's id, which the toast's Undo names (review G-1)
+  const answers = [];
+  page.on('response', async r => { const u = r.url().replace(base, '/');
+    if (r.request().method() === 'POST' && /\/status$/.test(u)) answers.push(await r.json().catch(() => null)); });
   const status = async id => (await (await page.request.get(base + 'api/findings/' + id)).json()).finding.status;
   const shows = (id, sel) => page.waitForFunction(([i, s]) => { const d = document.querySelector('#drawer');
     return d.classList.contains('open') && d.dataset.fid === i && !!d.querySelector(s); }, [id, sel || '#xpBox'], { timeout: 20000 });
@@ -60,7 +64,8 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
   out.letgo_chip = await page.$eval('#drawer [data-chip="0"]', b => b.innerText);
   await page.click('#drawer [data-chip="0"]'); await page.click('#drawer #stSave');
   await page.waitForSelector('.toast .t-undo', { timeout: 10000 }); await sleep(400);
-  out.letgo = { sent: posts.slice(n0).map(p => p.body), status: await status(ids[1]), panel: await page.$eval('#drawer', d => d.dataset.fid) };
+  out.letgo = { sent: posts.slice(n0).map(p => p.body), status: await status(ids[1]), panel: await page.$eval('#drawer', d => d.dataset.fid),
+    change: (answers[answers.length - 1] || {}).change || null };
   const n1 = posts.length;
   await page.click('.toast .t-undo'); await sleep(1200);
   out.undo = { sent: posts.slice(n1).map(p => p.body), status: await status(ids[1]), before };

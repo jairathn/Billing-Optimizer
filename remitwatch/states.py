@@ -1244,7 +1244,10 @@ def _ar_gone(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
 
 
 def _rw(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
-    """RemitWatch's own records of each item: its history (statuses, events) and its faxes."""
+    """RemitWatch's own records of each item: its history (statuses, events) and its faxes. A status change a person undid
+    (actions.UNDONE) and the Undo's own line (actions.UNDO) are left out: the item stands as if the change was never made,
+    so no rule reads either as work, a decision or a step of the item's story (the drawer's history still shows both)."""
+    from .actions import UNDO, UNDONE
     out: dict[str, dict] = {f["finding_id"]: {"events": [], "faxes": []} for f in items}
     fids = sorted(out)
     if _table(conn, "finding_events"):
@@ -1252,7 +1255,8 @@ def _rw(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
             _temp(conn, "st_fe", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
             for fid, at, kind, fr, to, cents, actor, note in conn.execute(
                     """SELECT e.finding_id, e.at, e.kind, e.from_status, e.to_status, e.amount_cents, e.actor, e.note
-                       FROM finding_events e WHERE e.finding_id IN (SELECT fid FROM temp.st_fe) ORDER BY e.at, e.id"""):
+                       FROM finding_events e WHERE e.finding_id IN (SELECT fid FROM temp.st_fe) AND COALESCE(e.kind, '') NOT IN (?, ?)
+                       ORDER BY e.at, e.id""", (UNDONE, UNDO)):
                 out[fid]["events"].append({"at": at, "kind": kind, "from": fr, "to": to, "cents": cents, "actor": actor or "",
                                            "note": note})
         _drop(conn, "st_fe")

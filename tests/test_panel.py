@@ -73,7 +73,10 @@ def test_the_panel_works_without_a_browser_box_from_the_keyboard_and_at_once(tmp
     first = out["ids"][1]
     assert out["letgo"]["sent"] == [{"status": "dismissed", "seen_status": "open", "notes": out["letgo_chip"]}], out["letgo"]
     assert out["letgo"]["status"] == "dismissed" and out["letgo"]["panel"] != first, out["letgo"]
-    assert out["undo"]["sent"] == [{"status": "open", "seen_status": "dismissed", "notes": "Undone: back to To do"}], out["undo"]
+    # Undo names the change the Let go's answer gave, and nothing else: the site puts the item back as it was (review G-1)
+    change = out["letgo"]["change"]
+    assert isinstance(change, str) and len(change) == 16, out["letgo"]
+    assert out["undo"]["sent"] == [{"undo_of": change}], out["undo"]
     assert out["undo"]["status"] == out["undo"]["before"] == "open", out["undo"]
     # the keyboard path: s opens Sent with the focus in its field; Enter saves it (with what the panel showed) and walks on
     assert out["sent_form"] == "INPUT", out["sent_form"]

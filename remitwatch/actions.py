@@ -6,11 +6,13 @@ in the state folder (remitwatch.cloud) so that it survives and reaches the next 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
+from typing import Any
 
 STATUSES = ("open", "in_progress", "appealed", "resolved", "lost", "dismissed")
 
@@ -555,6 +557,21 @@ JOURNAL_RUN = "journal:"        # a manual event's run_id: the journal entry it 
 # in the item's history says so. It changes no status, so it is no decision anywhere (DECIDING_KINDS, detect.save).
 NOT_APPLIED = "not_applied"
 STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go"}
+# Undo, the toast's button after a status change in an item's panel (static/features.js panelUndo, review G-1). The change
+# is named by its id (api's set_status answers with it; on a serverless host it is the journal entry's own id), and its
+# line keeps what the item had before it and a digest of what it had right after (finding_events.undo: UNDO_FIELDS, the
+# state the rules wrote, the reports it ended). Undo puts all of that back, and only while the item stands as the change
+# left it (no later decision in its history and the same digest: no other person, no run, no second change) and within
+# UNDO_SECONDS: else it is refused and nothing changes. The change's line stays in the history as UNDONE and the Undo
+# writes a line of its own (UNDO): neither is a decision (DECIDING_KINDS) nor anybody's work (states._rw, results.work_of,
+# api.people, hindsight, the decision log's person check), so every rule reads the item as if the change was never made.
+UNDONE = "undone"
+UNDO = "undo"
+UNDO_COLUMN = "undo"
+UNDO_SECONDS = 120          # the page offers Undo for 10 seconds; the rest allows for the network and a busy store
+UNDO_FIELDS = ("status", "notes", "status_changed_at", "recovered_cents", "recovered_date", "appealed_at", "auto_note", "prev_status")
+UNDO_STATE = ("work_state", "follow_up_on", "state_basis", "state_rule", "appeal_block")
+UNDO_WATCH = ("run_id", "last_seen", "stale")       # what an analysis writes on every item it finds: a run since moves them
 
 
 def _changed_by_run(conn: sqlite3.Connection, finding_id: str, status: str, auto_note: str | None) -> str | None:
@@ -574,15 +591,18 @@ def _changed_by_run(conn: sqlite3.Connection, finding_id: str, status: str, auto
 
 
 def apply_status(conn: sqlite3.Connection, finding_id: str, status: str, notes: str | None = None, recovered_cents: int | None = None,
-                 actor: str = "", at: str | None = None, seen: str | None = None, entry: str | None = None) -> bool:
+                 actor: str = "", at: str | None = None, seen: str | None = None, entry: str | None = None,
+                 change: str | None = None) -> bool:
     """Set a finding's status and log the change. Returns False when the finding does not exist. `seen` is the status the
     person was looking at when they made the change (recorded in the journal on a serverless host): it is logged as the
     status they changed from, because the copy this is replayed on may have moved since. `entry`: the journal entry's own
-    id; an entry is applied once by that id. An entry written before entries had one is recognised as before. A status
-    written for an item whose money has a new id since (a page opened before the run, a journal entry folded after it) is
-    the heir's (heir_of): applied to it, and checked against it for being applied already. A change whose page showed
-    another status than the item has now, where the change since was the run's own (a Paid it found, a reason hidden for
-    the payer), is not applied: a line in the item's history says so (NOT_APPLIED), and a person decides."""
+    id; an entry is applied once by that id (an entry whose change was undone since stays applied: UNDONE). An entry
+    written before entries had one is recognised as before. A status written for an item whose money has a new id since
+    (a page opened before the run, a journal entry folded after it) is the heir's (heir_of): applied to it, and checked
+    against it for being applied already. A change whose page showed another status than the item has now, where the
+    change since was the run's own (a Paid it found, a reason hidden for the payer), is not applied: a line in the item's
+    history says so (NOT_APPLIED), and a person decides. `change`: the id a person's Undo names this change by (one item's
+    change from its panel): its line keeps what Undo puts back (undo_change)."""
     if status not in STATUSES:
         raise ValueError("bad status")
     conn.row_factory = sqlite3.Row
@@ -592,9 +612,9 @@ def apply_status(conn: sqlite3.Connection, finding_id: str, status: str, notes: 
         return False
     now = at or _now()
     if entry:
-        if conn.execute(f"SELECT 1 FROM finding_events WHERE finding_id=? AND kind IN ('manual', '{NOT_APPLIED}') AND run_id=?",
+        if conn.execute(f"SELECT 1 FROM finding_events WHERE finding_id=? AND kind IN ('manual', '{NOT_APPLIED}', '{UNDONE}') AND run_id=?",
                         (finding_id, JOURNAL_RUN + entry)).fetchone():
-            return True     # a journal entry being replayed: it is already in this copy
+            return True     # a journal entry being replayed: it is already in this copy (undone since, it stays undone)
     elif at and conn.execute("SELECT 1 FROM finding_events WHERE finding_id=? AND at=? AND kind='manual' AND to_status=? AND COALESCE(actor,'')=?",
                              (finding_id, at, status, actor or "")).fetchone():
         return True     # a journal entry being replayed: it is already in this copy
@@ -616,14 +636,22 @@ def apply_status(conn: sqlite3.Connection, finding_id: str, status: str, notes: 
     # the next analysis does not close it again on the same grounds (remitwatch.detect save()). A Paid pressed at 8 PM
     # Eastern was recovered that day where the practice is (its week and year on the scoreboard), not UTC's next day.
     from .runtime import practice_date
+    keep = have = None
+    if change and ensure_undo_column(conn):
+        # what this change's Undo puts back (undo_change): the item as it is now, and the reports the change ends
+        have = _findings_cols(conn)
+        keep = {"id": change, "before": _undo_values(conn, finding_id, have), "reports": _reports_ended_by(conn, finding_id, now)}
     conn.execute("""UPDATE findings SET status=?, notes=COALESCE(?, notes), status_changed_at=?, recovered_cents=?, recovered_date=?,
                     appealed_at=CASE WHEN ?='appealed' AND appealed_at IS NULL THEN ? ELSE appealed_at END, auto_note=NULL, prev_status=NULL
                     WHERE finding_id=?""",
                  (status, notes, now, recovered, practice_date(now) if status == "resolved" else None, status, now, finding_id))
-    conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note, run_id) VALUES (?,?,?,?,?,?,?,?,?)",
-                 (finding_id, now, "manual", seen or r["status"], status, recovered if status == "resolved" else r["shortfall_cents"], actor, notes,
-                  JOURNAL_RUN + entry if entry else None))
+    line = conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note, run_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (finding_id, now, "manual", seen or r["status"], status, recovered if status == "resolved" else r["shortfall_cents"], actor, notes,
+                         JOURNAL_RUN + entry if entry else None)).lastrowid
     end_reports(conn, finding_id, now)
+    if keep is not None:
+        keep["after"] = _undo_digest(conn, finding_id, have)
+        conn.execute(f"UPDATE finding_events SET {UNDO_COLUMN}=? WHERE id=?", (json.dumps(keep, default=str), line))
     return True
 
 
@@ -634,6 +662,153 @@ def end_reports(conn: sqlite3.Connection, finding_id: str, at: str) -> None:
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_reports'").fetchone():
         conn.execute("UPDATE item_reports SET ended_at=?, ended_how='changed' WHERE finding_id=? AND ended_at IS NULL AND reported_at <= ?",
                      (at, finding_id, at))
+
+
+# ------------------------------------------------------------------------------------------------ Undo of a status change
+def ensure_undo_column(conn: sqlite3.Connection) -> bool:
+    """finding_events.undo, where a status change keeps what its Undo puts back: detect.ensure_schema adds it to every store
+    and to the dashboard's copy, and a copy an older build made gets it here. False where the copy keeps no history."""
+    have = {r[1] for r in conn.execute("PRAGMA table_info(finding_events)")}
+    if not have:
+        return False
+    if UNDO_COLUMN not in have:
+        conn.execute(f"ALTER TABLE finding_events ADD COLUMN {UNDO_COLUMN} TEXT")
+    return True
+
+
+def _findings_cols(conn: sqlite3.Connection) -> set[str]:
+    return {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+
+
+def _undo_values(conn: sqlite3.Connection, finding_id: str, have: set[str]) -> dict:
+    """The fields an Undo puts back, as the item has them now (the columns this copy has)."""
+    cols = [c for c in UNDO_FIELDS + UNDO_STATE if c in have]
+    r = conn.execute(f"SELECT {', '.join(cols)} FROM findings WHERE finding_id=?", (finding_id,)).fetchone()
+    return dict(zip(cols, tuple(r))) if r else {}
+
+
+def _undo_digest(conn: sqlite3.Connection, finding_id: str, have: set[str]) -> str | None:
+    """A digest of what a person's change and a run write on the item: equal before an Undo only while nothing moved it."""
+    cols = [c for c in UNDO_FIELDS + UNDO_STATE + UNDO_WATCH if c in have]
+    r = conn.execute(f"SELECT {', '.join(cols)} FROM findings WHERE finding_id=?", (finding_id,)).fetchone()
+    if r is None:
+        return None
+    return hashlib.sha256(json.dumps(dict(zip(cols, tuple(r))), sort_keys=True, default=str).encode()).hexdigest()[:32]
+
+
+def _reports_ended_by(conn: sqlite3.Connection, finding_id: str, at: str) -> list[str]:
+    """The reports in force that a status set at `at` ends (end_reports' own rule)."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_reports'").fetchone():
+        return []
+    return [r[0] for r in conn.execute("SELECT report_id FROM item_reports WHERE finding_id=? AND ended_at IS NULL AND reported_at <= ?",
+                                       (finding_id, at))]
+
+
+def _soon_after(then: Any, now: Any) -> bool:
+    """Whether `now` is within UNDO_SECONDS of `then` (both moments as the history keeps them)."""
+    try:
+        a, b = (datetime.fromisoformat(str(x).replace("Z", "+00:00")) for x in (then, now))
+    except ValueError:
+        return False
+    a, b = (x if x.tzinfo else x.replace(tzinfo=timezone.utc) for x in (a, b))
+    return abs((b - a).total_seconds()) <= UNDO_SECONDS
+
+
+def _json_dict(raw: Any) -> dict:
+    try:
+        v = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def undo_change(conn: sqlite3.Connection, finding_id: str, change: str, actor: str = "", at: str | None = None,
+                entry: str | None = None, write: bool = True) -> tuple[str, str]:
+    """Undo one status change, named by its id, on whichever copy of the store is at hand: (verdict, the item's id). The
+    verdicts: 'undone' (put back; with write=False, it would be), 'replayed' (this journal entry is in this copy already),
+    'missing' (no such item here), 'unknown' (no change by that id on the item), 'not_applied' (the change itself was kept
+    out: NOT_APPLIED), 'undone_already', 'changed' (the item moved since: a later decision in its history, another
+    person's, a hide, the run's Paid or reopening, a second change, or fields no longer as the change left them, as after
+    an analysis), 'too_late' (more than UNDO_SECONDS after the change). Only 'undone' with write=True writes: the item's
+    fields as before the change, the reports the change ended in force again, the change's line kept as UNDONE and a line
+    for the Undo, from the status the change set to the one put back. Writes nothing that commits: the caller holds the
+    transaction (a server's request) or commits after the journal (cloud.apply_actions)."""
+    conn.row_factory = sqlite3.Row
+    fid = heir_of(conn, finding_id)
+    if not fid or not conn.execute("SELECT 1 FROM findings WHERE finding_id=?", (fid,)).fetchone():
+        return "missing", fid
+    if UNDO_COLUMN not in {r[1] for r in conn.execute("PRAGMA table_info(finding_events)")}:
+        return "unknown", fid               # a copy that never kept what an Undo puts back
+    if entry and conn.execute(f"SELECT 1 FROM finding_events WHERE finding_id=? AND kind IN ('{UNDO}', '{NOT_APPLIED}') AND run_id=?",
+                              (fid, JOURNAL_RUN + entry)).fetchone():
+        return "replayed", fid
+    line, snap = None, {}
+    for r in conn.execute(f"""SELECT id, at, kind, to_status, {UNDO_COLUMN} FROM finding_events WHERE finding_id=?
+                              AND {UNDO_COLUMN} IS NOT NULL AND kind IN ('manual', '{UNDONE}') ORDER BY id DESC""", (fid,)):
+        d = _json_dict(r[4])
+        if change and d.get("id") == change:
+            line, snap = r, d
+            break
+    if line is None:
+        if change and conn.execute(f"SELECT 1 FROM finding_events WHERE finding_id=? AND kind='{NOT_APPLIED}' AND run_id=?",
+                                   (fid, JOURNAL_RUN + change)).fetchone():
+            return "not_applied", fid
+        return "unknown", fid
+    if line["kind"] == UNDONE:
+        return "undone_already", fid
+    have = _findings_cols(conn)
+    if conn.execute(f"SELECT 1 FROM finding_events WHERE finding_id=? AND id > ? AND kind IN {DECIDING_KINDS} LIMIT 1",
+                    (fid, line["id"])).fetchone() or _undo_digest(conn, fid, have) != snap.get("after"):
+        return "changed", fid
+    now = at or _now()
+    if not _soon_after(line["at"], now):
+        return "too_late", fid
+    if not write:
+        return "undone", fid
+    before = snap.get("before") if isinstance(snap.get("before"), dict) else {}
+    back = {c: before.get(c) for c in UNDO_FIELDS + UNDO_STATE if c in have and c in before}
+    if back:
+        conn.execute(f"UPDATE findings SET {', '.join(f'{c}=?' for c in back)} WHERE finding_id=?", (*back.values(), fid))
+    reports = [str(x) for x in snap.get("reports") or [] if x]
+    if reports and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_reports'").fetchone():
+        # the report the change ended is in force again (end_reports wrote exactly this end)
+        conn.execute(f"""UPDATE item_reports SET ended_at=NULL, ended_how=NULL WHERE finding_id=? AND ended_how='changed' AND ended_at=?
+                         AND report_id IN ({','.join('?' * len(reports))})""", (fid, line["at"], *reports))
+    conn.execute("UPDATE finding_events SET kind=? WHERE id=?", (UNDONE, line["id"]))
+    conn.execute(f"""INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note, run_id, {UNDO_COLUMN})
+                     VALUES (?,?,?,?,?,NULL,?,NULL,?,?)""",
+                 (fid, now, UNDO, line["to_status"], back.get("status", line["to_status"]), actor, JOURNAL_RUN + entry if entry else None,
+                  json.dumps({"of": change, "line": line["id"], "restored": back, "reports": reports}, default=str)))
+    return "undone", fid
+
+
+# what a refused Undo's line in the item's history says (apply_status_undo), by verdict
+UNDO_KEPT_OUT = {"changed": "the item changed after that change (another change, or an analysis)",
+                 "too_late": "it came too long after the change"}
+
+
+def apply_status_undo(conn: sqlite3.Connection, a: dict) -> bool:
+    """A journal entry's Undo ('status_undo': finding_id, change, actor, at, entry), applied once by its id. Where the copy
+    it is folded into shows that the item moved since the change (or the Undo came too late), the item keeps what it has:
+    a line in its history says the Undo was not applied (NOT_APPLIED), and the run's log says why. False while the item
+    or the change is not in this copy (the journal keeps the entry and tries it again)."""
+    entry = str(a.get("entry") or "") or None
+    at = str(a.get("at") or "") or None
+    actor = str(a.get("actor") or "")
+    verdict, fid = undo_change(conn, str(a.get("finding_id") or ""), str(a.get("change") or ""), actor, at, entry)
+    if verdict in ("undone", "replayed"):
+        return True
+    if verdict in ("missing", "unknown"):
+        return False
+    from . import runlog
+    # kept out on the store though the page took it: a warning; pressed twice, or a change that was itself kept out: noted
+    runlog.event("journal", "undo_refused", level="warning" if verdict in UNDO_KEPT_OUT else "info", item=fid, detail={"why": verdict})
+    if verdict in UNDO_KEPT_OUT:
+        st = conn.execute("SELECT status FROM findings WHERE finding_id=?", (fid,)).fetchone()[0]
+        conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note, run_id) VALUES (?,?,?,?,?,NULL,?,?,?)",
+                     (fid, at or _now(), NOT_APPLIED, st, st, actor, f"Undo pressed: not applied, {UNDO_KEPT_OUT[verdict]}.",
+                      JOURNAL_RUN + entry if entry else None))
+    return True
 
 
 def apply_alert_ack(conn: sqlite3.Connection, alert_id: str, at: str | None = None) -> None:
@@ -674,7 +849,10 @@ def apply(conn: sqlite3.Connection, action: dict) -> bool:
     kind = action.get("kind")
     if kind == "status":
         return apply_status(conn, action["finding_id"], action["status"], action.get("notes"), action.get("recovered_cents"),
-                            action.get("actor") or "", action.get("at"), action.get("seen"), action.get("entry"))
+                            action.get("actor") or "", action.get("at"), action.get("seen"), action.get("entry"), action.get("change"))
+    if kind == "status_undo":
+        # the panel's Undo of one status change (undo_change), refused where the item moved since
+        return apply_status_undo(conn, action)
     if kind == "alert_ack":
         apply_alert_ack(conn, action["alert_id"], action.get("at"))
         return True

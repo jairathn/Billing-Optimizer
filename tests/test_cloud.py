@@ -374,9 +374,12 @@ def test_dashboard_reads_the_copy_and_changes_go_through_the_journal(site):
     detail = tc.get(f"/api/findings/{fid}", headers=auth).json()
     assert detail["claim"]["patient"] == "PS" and "patient_last" not in detail["claim"] and len(detail["lines"]) == 1 and detail["remit"]
     assert tc.get("/api/breakdown?dim=payer&family=downcoding", headers=auth).json()["rows"][0]["lines"] == 53
-    assert tc.post(f"/api/findings/{fid}/status", json={"status": "appealed", "notes": "faxed"}, headers=xhr).json() == {"ok": True}
+    got = tc.post(f"/api/findings/{fid}/status", json={"status": "appealed", "notes": "faxed"}, headers=xhr).json()
+    # the answer names the change (the panel's Undo names it back: review G-1); here it is the journal entry's own id
+    assert set(got) == {"ok", "change"} and got["ok"] is True and len(got["change"]) == 16, got
     assert tc.get(f"/api/findings/{fid}", headers=auth).json()["finding"]["status"] == "appealed"
     assert len(state.list(cloud.ACTIONS)) == 1
+    assert json.loads(state.get(state.list(cloud.ACTIONS)[0]["name"]))["entry"] == got["change"]
     assert tc.post("/api/findings/nope/status", json={"status": "appealed"}, headers=xhr).status_code == 404
     others = [i["finding_id"] for i in listing["items"][1:]]
     assert tc.post("/api/findings/bulk-status", json={"ids": others + ["nope"], "status": "dismissed", "notes": "below the cost to chase"},
