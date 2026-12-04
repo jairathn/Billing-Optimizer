@@ -24,6 +24,52 @@ disagreed about items the rules closed.
   closed as lost (rv-readers-5).
 - rv-readers-6 was done by the E-3 fix on wip/rv-fix (the weekly report's due lists and the due alert read Work now only).
 - Not done here: the Work tiles still date a C60 item by its own last day.
+- Each rule has a test. Breaking each change on purpose showed rules no test held; tests/test_rv_e4_loss_day.py now
+  holds them on both store kinds (a loss found after its week froze, a frozen week that already holds the loss, a day that
+  never moves, an item back in Work now or in Waiting, a late decision, figures stored without closing days, a write-off
+  on an item closed early, the version marker), and tests/test_rate_reviews_expire_past_every_window.py holds a rate
+  review listed again whose new claims' week froze first.
+
+## The Undo items of the 4 Dec brief (wip/rv-e4)
+
+- (a) The panel's Undo of a Mark billed relabels the 'billed' line its Sent repeats as 'undone' (actions.undo_change, with
+  results.repeated_line on the FOLD_DAYS pairing: the same person's line nearest the Sent). Every reader already leaves
+  'undone' and 'undo' lines out, so the scoreboard, Today, Who is working, Results and the weekly email agree.
+- (b) "Put it back on the list" (mistakes.apply_undo) is an Undo the same way: the report's line, and the line of a report
+  it stood on, become 'undone', and the put-back's own line is 'undo'. The report's work day goes too, unless a person's
+  standing Sent or Started, or a fax that went out, is on that day.
+- tests/test_rv_e4_undo_work.py holds both on both store kinds and both hosts.
+
+## Open after wip/rv-e4
+
+- A late decision on an item back in Work now. While its frozen week keeps its loss, the row is 'reopened'. If a person
+  lets it go, or marks it Lost or Sent, after its new last day passed and before any run saw it close, it stays
+  'reopened': the frozen week shows its loss and the Since line leaves it out, so the week rows add up to more than Since
+  by its amount. The tests hold only that no second week counts it. This needs the owner's rule.
+- The serverless site shows the figures the build before stored until someone presses "Run the analysis now".
+- An expired item with no last day of its own that no run saw leave Work now gets no closing day, so year_figures' second
+  path does not count it (as before this branch).
+- A loss taken back when its item came back, whose lines another item counted (flag_info 'lost_elsewhere'), leaves that
+  other item's loss uncounted. Rare.
+- The owner's own lost work (owner_lost) is not in the frozen snapshots, so a frozen week does not hold it.
+- Undo: put-backs an older release wrote stay 'manual' lines and count as work. A journal folded out of order across
+  instances whose clocks differ can leave a 'billed' line counted. The panel's history words a relabelled 'billed' line as
+  a status change; better words need static/features.js. A put-back also removes a work day that EMA's A/R notes gave the
+  item on the same day. A put-back made while a server run is in flight comes back until the next run, since that run
+  saves the work days it loaded.
+
+## The owner's calls (defaults kept)
+
+- While an item is back in Work now and its frozen week keeps the loss, the week rows add up to more than Since by its
+  amount: a frozen week never changes, and the item is never lost and at risk at once.
+- An item first flagged before Jan 1, 2026, already closed, counts on the run's day. A loss found after its week froze
+  counts in the week of the run that found it.
+- A loss is taken back only when its item is back in Work now; a 'closed_on' loss also when it is back in Waiting with
+  nobody's decision.
+- A report in force counts as worked on the scoreboard, and Today leaves it out (as before this branch).
+- An Undo takes back only the same person's 'billed' line nearest its Sent. A put-back leaves the item with no person's
+  decision, keeps its own note and status time (it is not an exact restore), and keeps a work day only for a standing
+  Sent or Started or a fax.
 
 ## The problem
 
