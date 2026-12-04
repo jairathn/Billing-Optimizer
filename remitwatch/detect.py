@@ -13787,7 +13787,8 @@ class Detector:
     def _voided_denials(self) -> None:
         """A denial of a claim the practice voided afterwards is done, the void its proof (F1's routed need): the newest 837
         send of the claim since the denial is a void (frequency 8) with nothing sent after it, or EMA shows the charge
-        voided (_voided_services, read with the denial's own answer day as the day). Archive rule h reads the payer's
+        voided (_voided_services, read with the denial's own answer day as the day). The proof names the void found there:
+        its day and the claim id it was sent under, or EMA's charge voided (review B-5). Archive rule h reads the payer's
         answer to such a void; this reads the practice's own void when no answer to it is on file. Every service the item
         lists must be voided; an item a person worked keeps its listing (states._decide's archive branch). It runs after
         resolve_elsewhere: a claim voided and billed again under a new bill that paid is closed as paid at its own size
@@ -13812,21 +13813,31 @@ class Detector:
             ks = svcs.get(f["finding_id"])
             if not ks or not all((k[0], k[1], k[2], k[4]) in voided for k in ks):
                 continue
-            day = None
-            try:
-                day = self.conn.execute("SELECT MAX(bht_created) FROM claims_837 WHERE patient_control_number = ? "
-                                        "AND TRIM(COALESCE(frequency_code, '')) = '8'", (f["patient_control_number"],)).fetchone()[0]
-            except sqlite3.Error as exc:
-                from .runlog import caught
-                caught(exc, "detect.voided_denials")
-            day = real_day(day) if day else None
-            proof = [{"date": day, "source": "837" if day else "ema", "kind": "void", "payer": f.get("payer_name"), "amount_cents": 0,
-                      "codes": sorted({k[1] for k in ks}), "decisive": True, "line_key": f.get("line_key"), "claim_key": f["claim_key"],
-                      "trace": None, "claim_status": None, "code": f.get("procedure_code"), "units": None, "allowed_cents": None,
-                      "text": (f"The practice sent a void of this claim (frequency 8) on {day}, and nothing for it since" if day else
-                               "EMA shows the charge voided (every line of the service a void, the charges netting to nothing)")}]
-            hint = ("The practice voided this claim after the payer's denial" + (f" (the void was sent on {day})" if day else " (EMA shows the charge voided)")
-                    + ", and nothing was billed for it since. Nothing is left to work unless the claim was voided by mistake.")
+            # the proof is the void that withdrew each service, as _voided_services found it: a send under the claim's own
+            # id, one naming the payer's claim number (the next submission's claim id: EMA gives each send a new suffix) or
+            # one to the same payer listing the service, else EMA's charge voided. Never a void looked up again by the
+            # item's own claim id alone: one sent under another claim id was written up as EMA's, with no date (review B-5)
+            found: dict[tuple, set] = defaultdict(set)
+            for k in ks:
+                v = voided[(k[0], k[1], k[2], k[4])]
+                found[(v.get("date") or "", v.get("claim") or "", v.get("how") or "")].add(k[1])
+            proof, said = [], []
+            for (day, claim, how), codes in sorted(found.items()):
+                if day:
+                    where = ("" if how == "claim" else f" as claim {claim}, naming this claim by the payer's claim number" if how == "reference"
+                             else f" as claim {claim}, to the same payer for this service")
+                    text = (f"The practice sent a void of this claim (frequency 8) on {day}, and nothing for it since" if how == "claim"
+                            else f"The practice sent a void (frequency 8) on {day}{where}, and nothing for it since")
+                    said.append(f"the void was sent on {day}{where}")
+                else:
+                    text = "EMA shows the charge voided (every line of the service a void, the charges netting to nothing)"
+                    said.append("EMA shows the charge voided")
+                proof.append({"date": day or None, "source": "837" if day else "ema", "kind": "void", "payer": f.get("payer_name"),
+                              "amount_cents": 0, "codes": sorted(codes), "decisive": True, "line_key": f.get("line_key"),
+                              "claim_key": f["claim_key"], "claim": claim or None, "trace": None, "claim_status": None,
+                              "code": f.get("procedure_code"), "units": None, "allowed_cents": None, "text": text})
+            hint = (f"The practice voided this claim after the payer's denial ({'; '.join(said)}), and nothing was billed for it since. "
+                    "Nothing is left to work unless the claim was voided by mistake.")
             acts.append(_reclass(R_SAME_DAY, f, "voided", "Voided by the practice", hint, 0, "done", proof))
         if acts:
             n = apply_actions(self, acts)
@@ -14320,21 +14331,23 @@ class Detector:
         return any(rc in AFTER_OTHER_CARCS and g != "PR" for g, rc, _a in self.adj.get(l["line_key"], [])) \
             or any(rc in AFTER_OTHER_CARCS and g != "PR" for g, rc, _a in self.claim_adj.get(l.get("claim_key"), []))
 
-    def _voided_services(self, svcs: set[tuple]) -> set[tuple]:
+    def _voided_services(self, svcs: set[tuple]) -> dict[tuple, dict]:
         """The taken-back payments (bill, code, date, the payment's day, its claim id, its claim, its payer group) whose claim
-        the practice voided after the payment, as (bill, code, date, claim id): the newest 837 send since the payment of that
-        claim (its claim id, a send whose original reference is its payer claim number, or a send to the same payer that lists the
-        service's code and date) is a void
-        (frequency 8) with no other send of it that day or later (a void and a new claim the same day is a replacement); or
-        EMA's lines of the service show its charge voided (every line's status a void and the charges netting to nothing: a
-        posted void of the charge, not a status alone). A void of another payer's claim of the bill (the wrong second payer
-        billed, then voided) withdraws nothing this payer paid (fx-ledger-r2-2). The 835s' own void answers (CLP09 8) make no
-        item already (T-N5)."""
+        the practice voided after the payment, as {(bill, code, date, claim id): the void}: the newest 837 send since the
+        payment of that claim (its claim id, a send whose original reference is its payer claim number, or a send to the
+        same payer that lists the service's code and date) is a void (frequency 8) with no other send of it that day or
+        later (a void and a new claim the same day is a replacement), the void being {'date': its day, 'claim': the claim id
+        it was sent under, 'how': 'claim', 'reference' or 'service', the way it names the claim}; or EMA's lines of the
+        service show its charge voided (every line's status a void and the charges netting to nothing: a posted void of the
+        charge, not a status alone), the void being {'date': None, 'how': 'ema'}. A closure names the void found here as
+        its proof (review B-5). A void of another payer's claim of the bill (the wrong second payer billed, then voided)
+        withdraws nothing this payer paid (fx-ledger-r2-2). The 835s' own void answers (CLP09 8) make no item already
+        (T-N5)."""
         if not svcs:
-            return set()
+            return {}
         c = self.conn
         tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('claims_837', 'ema_lines')")}
-        out: set[tuple] = set()
+        out: dict[tuple, dict] = {}
         bills = sorted({s_[0] for s_ in svcs if s_[0]})
         if "claims_837" in tables:
             pccn: dict[str, str] = {}
@@ -14362,11 +14375,18 @@ class Detector:
                 return (code, (dos or "")[:10]) in svc_of[k837]
             for b, code, dos, paid_on, pcn, ck, grp in svcs:
                 n = pccn.get(ck)
-                mine = [(d, f) for d, f, x, ref, g, k in sends.get(b, []) if x == pcn or (n and ref == n)
-                        or (grp and g == grp and bills_service(k, code, dos))]
-                voids = [d for d, f in mine if f == "8" and d and d >= (paid_on or "")]
-                if voids and not any(f != "8" and d >= max(voids) for d, f in mine):
-                    out.add((b, code, dos, pcn))
+                mine = []                   # (day, frequency, the send's claim id, how it names the claim)
+                for d, f, x, ref, g, k in sends.get(b, []):
+                    how = ("claim" if x == pcn else "reference" if n and ref == n
+                           else "service" if grp and g == grp and bills_service(k, code, dos) else None)
+                    if how:
+                        mine.append((d, f, x, how))
+                voids = [(d, x, how) for d, f, x, how in mine if f == "8" and d and d >= (paid_on or "")]
+                last = max((d for d, _x, _h in voids), default=None)
+                if last and not any(f != "8" and d >= last for d, f, _x, _h in mine):
+                    # the newest void, the claim's own id first where several were sent that day
+                    d, x, how = max(voids, key=lambda v: (v[0], v[2] == "claim", v[2] == "reference", v[1]))
+                    out[(b, code, dos, pcn)] = {"date": d, "claim": x, "how": how}
         if "ema_lines" in tables:
             from .ema_reports import status_class
             for b, code, dos, _paid_on, pcn, _ck, _grp in svcs:
@@ -14374,7 +14394,7 @@ class Detector:
                     continue
                 rows = c.execute("SELECT status, charges FROM ema_lines WHERE bill = ? AND svc = ? AND cpt = ?", (b, dos, code)).fetchall()
                 if rows and all(status_class(st) == "void" for st, _ch in rows) and sum(ch or 0 for _st, ch in rows) <= 0:
-                    out.add((b, code, dos, pcn))
+                    out[(b, code, dos, pcn)] = {"date": None, "claim": None, "how": "ema"}
         return out
 
     @staticmethod
