@@ -5,18 +5,19 @@ What the code does: states.credit_off_claim closes a self-pay credit as settled 
 every standing 835 answer to the service, from every payer on the bill, paid nothing and gave only reasons of
 NOT_OURS_OR_NOT_COVERED (WRONG_PAYER_CARCS, which holds 109 and 24, plus 96, 204, 49), under the owner's switch and never
 for a Medicaid plan or member. When one of those answers names another payer to bill (NM1*PR, the corrected priority
-payer: its name, or only its id) and that payer has not answered the claim, the credit is not closed
+payer: its name, its id, or both) and that payer has not answered the claim, the credit is not closed
 (states._named_payer_waits, switched off by states.NAMED_PAYER_HOLDS): the service is listed as it was before #677, the
 credit in Work now (refund the patient's $125.00) and Medicare's denial waiting under that listed credit. The named payer
-has answered when a standing answer of the bill (any submission, paid or denied) comes from that payer's own name, or from
-its company or group where the payer name rules know both names (settled.same_company); so an answer that names a plan of
-the answering payer's own company names no other payer, and the credit closes as before. A name the rules do not know is
-matched by its own words only (as detect._one_payer joins two sends), never by a first word it shares; an id with no
-name matches nothing. Then (683befd, once.listed_once) a denial of a service whose credit the patient settled waits under
-that credit only when every reason it carries is one of NOT_OURS_OR_NOT_COVERED (F7b): its own reason, its own 835
-answers' and, for a denial EMA alone shows, each of its lines'. Any other reason (a CO-16 to correct and send again, on the
-835 or only in EMA), or a line with no reason on file, is work of its own and stays in Work now. An item that is no
-denial, decided as the credit on its line, waits under the settled credit as 683befd had it.
+has answered when a standing answer of the bill (any submission, paid or denied) comes from that payer's own id or own
+name, or from its company or group where the payer name rules know both names (settled.same_company); so an answer that
+names a plan of the answering payer's own company names no other payer, and the credit closes as before. A name the rules
+do not know is matched by its own words only (as detect._one_payer joins two sends), never by a first word it shares; an
+id is matched by an answer that carries the same payer id (round 2 of the release check). Then (683befd,
+once.listed_once) a denial of a service whose credit the patient settled waits under that credit only when every reason
+it carries is one of NOT_OURS_OR_NOT_COVERED (F7b): its own reason, its own 835 answers' and, for a denial EMA alone
+shows, each of its lines'. Any other reason (a CO-16 to correct and send again, on the 835 or only in EMA), or a line
+with no reason on file, is work of its own and stays in Work now. An item that is no denial, decided as the credit on its
+line, waits under the settled credit as 683befd had it.
 
 Here traditional Medicare answers a visit CO-109 ("send the claim to the right contractor or plan"), or CO-24 (covered
 under a managed care plan), and its 835 names a Medicare Advantage plan as the payer to bill. That plan never answered.
@@ -196,7 +197,7 @@ def test_the_named_plan_paid_and_put_the_rest_on_the_patient_and_the_credit_clos
 
 # ------------------------------------------------------------------------------------------- who the named payer is
 def test_a_plan_named_by_its_id_alone_holds_the_credit(world, tmp_path):
-    """NM1*PR with the payer's id and no name: no answer can be matched to it, so the plan has not answered."""
+    """NM1*PR with the payer's id and no name: no answer carries that id, so the plan has not answered."""
     store, lg = world
     trace = _answer(store, n=84)
     store.conn.execute("UPDATE claims SET corrected_payer_id = 'TESTMAPLAN', corrected_payer_name = NULL WHERE trace_number = ?",

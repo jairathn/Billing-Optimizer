@@ -764,6 +764,9 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
     xover = "c.crossover_carrier_name" if "crossover_carrier_name" in ccols else "NULL"
     corr = "c.corrected_payer_name" if "corrected_payer_name" in ccols else "NULL"
     corr_id = "c.corrected_payer_id" if "corrected_payer_id" in ccols else "NULL"
+    # the answering payer's own id (N1*PR, REF*2U): an 835 may name the payer to bill by its id alone (_payer_answered)
+    pid = ("COALESCE(c.payer_id, t.payer_id)" if "payer_id" in ccols and "payer_id" in tcols else
+           "c.payer_id" if "payer_id" in ccols else "t.payer_id" if "payer_id" in tcols else "NULL")
     cpat = "c.patient_responsibility_cents" if "patient_responsibility_cents" in ccols else "NULL"
     lcn = "l.line_control_number" if "line_control_number" in lcols else "NULL"
     units = "l.paid_units" if "paid_units" in lcols else "NULL"
@@ -785,7 +788,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                     t.payment_date, {trace}, {method}, {recv}, {freq}, {pccn}, {xover}, c.charge_cents, c.paid_cents, {cpat},
                     l.line_key, COALESCE(l.service_date, c.statement_from), l.procedure_code, l.original_procedure_code, {mods},
                     l.charge_cents, l.paid_cents, {allowed}, {units}, {ounits}, {lcn}, c.transaction_key, c.claim_filing_indicator,
-                    {read}, {corr}, {corr_id}
+                    {read}, {corr}, {corr_id}, {pid}
                 FROM temp.st_b b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
                 JOIN transactions t ON t.transaction_key = c.transaction_key
                 {read_join}
@@ -870,6 +873,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                          "claim_paid": r[13], "claim_pr": r[14], "line_key": r[15], "svc": r[16], "code": r[17], "ocode": r[18],
                          "modifiers": r[19], "charge": r[20], "paid": r[21], "allowed": r[22], "units": r[23], "ounits": r[24],
                          "lcn": r[25], "tk": r[26], "cfi": r[27], "read": r[28], "corrected": r[29], "corrected_id": r[30],
+                         "payer_id": r[31],
                          "taken": (taken_l.get(r[15]) or (0, False))[0] if r[15] else 0,
                          "taken_listed": (taken_l.get(r[15]) or (0, 0))[1] if r[15] else 0,
                          "adj": adj_l.get(r[15], []) if r[15] else [], "rmk": rmk_l.get(r[15], []) if r[15] else [],
@@ -3391,19 +3395,22 @@ def _own_words(name: Any) -> str:
     return " ".join(re.findall(r"[A-Z0-9]+", str(name or "").upper()))
 
 
-def _payer_answered(name: str, rows: list[dict]) -> bool:
-    """Whether the payer an 835 named to bill has answered the claim: one of `rows` (the bill's standing answers, every
-    submission, paid or denied) comes from that payer's own name, or from its company or group (settled.same_company,
-    payer groups as codes.payer_group_kind names them) where the payer name rules know both names. A name the rules do not
-    know, or one only a group of many payers holds, is matched by its own words only, as detect._one_payer joins two sends:
-    never by a first word it shares with another payer."""
+def _payer_answered(name: str, pid: str, rows: list[dict]) -> bool:
+    """Whether the payer an 835 named to bill (`name`, `pid`: its name and its id, either may be missing) has answered the
+    claim: one of `rows` (the bill's standing answers, every submission, paid or denied) comes from that payer's own id or
+    its own name, or from its company or group (settled.same_company, payer groups as codes.payer_group_kind names them)
+    where the payer name rules know both names. A name the rules do not know, or one only a group of many payers holds, is
+    matched by its own words only, as detect._one_payer joins two sends: never by a first word it shares with another
+    payer."""
     from .codes import normalize_payer
     from .detect import MANY_PAYER_GROUPS
     from .settled import same_company
-    own = _own_words(name)
-    grp, kind = normalize_payer(name)
+    own, ident = _own_words(name), _own_words(pid)
+    grp, kind = normalize_payer(name) if own else ("Unknown", "other")
     known = kind != "other" and grp not in _LOOSE_GROUPS and grp not in MANY_PAYER_GROUPS
     for y in rows:
+        if ident and _own_words(y.get("payer_id")) == ident:
+            return True
         if own and _own_words(y.get("payer")) == own:
             return True
         if not known or not y.get("payer"):
@@ -3415,17 +3422,15 @@ def _payer_answered(name: str, rows: list[dict]) -> bool:
 
 
 def _named_payer_waits(fx: dict, mine: list[dict]) -> bool:
-    """#677's exception (NAMED_PAYER_HOLDS): one of the answers to the service names a payer to bill (NM1*PR: its name, or
-    only its id) that has not answered the claim (_payer_answered). An id with no name matches no answer: that payer has
-    not answered. A plan of the answering payer's own company is no other payer: its answer is the plan's."""
+    """#677's exception (NAMED_PAYER_HOLDS): one of the answers to the service names a payer to bill (NM1*PR: its name, its
+    id, or both) that has not answered the claim (_payer_answered: by its id, its name, or its company). A plan of the
+    answering payer's own company is no other payer: its answer is the plan's."""
     if not NAMED_PAYER_HOLDS:
         return False
     rows = standing_rows(list(fx["r835"]["rows"]) + list(fx["r835"].get("day_rows") or ()))
     for x in mine:
-        name = str(x.get("corrected") or "").strip()
-        if name and not _payer_answered(name, rows):
-            return True
-        if not name and str(x.get("corrected_id") or "").strip():
+        name, pid = str(x.get("corrected") or "").strip(), str(x.get("corrected_id") or "").strip()
+        if (name or pid) and not _payer_answered(name, pid, rows):
             return True
     return False
 
