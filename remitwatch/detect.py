@@ -1720,7 +1720,7 @@ class Detector:
         self.products: list = []
         # what the last load's splits said is indexed by its products: read again from this load's (_plan_schedules)
         self.splits = {}
-        for k in ("_rg_by_prod", "_near_splits", "_base_type", "_type_n"):
+        for k in ("_rg_by_prod", "_near_splits", "_base_type", "_type_n", "_plan_labels"):
             self.__dict__.pop(k, None)
         for l in self.lines:
             g, s3 = l.group_number, None
@@ -2331,6 +2331,7 @@ class Detector:
         del held
         self._rg_by_prod = [ik.rate_group_of(p, self.splits) for p in prods]
         self._near_splits: dict[tuple, list] = {}
+        self.__dict__.pop("_plan_labels", None)         # what titles and pages call the plans: read from these splits
         self.ema_counts["plans_with_own_schedule"] = len(self.splits)
 
     def _rate_group(self, l) -> str:
@@ -2358,6 +2359,42 @@ class Detector:
             return False
         commonest = (self.__dict__.get("_base_type") or {}).get(p.rate_base, p.ptype)
         return commonest != p.ptype and (self.__dict__.get("_type_n") or {}).get((p.rate_base, p.ptype), 0) < PLAN_UNIT_MIN
+
+    def _key_salt(self) -> bytes | None:
+        """The store's key salt for the '#' labels a page shows (ema_reports.stored_salt: read, never made; None for a store
+        that never read an EMA report, whose pages name a group and a coded product in words). Read once a run."""
+        if "_salt" not in self.__dict__:
+            from . import ema_reports as er
+            self._salt = er.stored_salt(self.conn)
+        return self._salt
+
+    def _plan_label(self, l, kind: str) -> str | None:
+        """What titles and pages call the plan a line's fees are read in, where it is a schedule read apart from the line's
+        rate base (_plan_schedules); None for a line read in its rate base, or one no remittance carries. `kind`: 'short',
+        a title's (insurer_key.display_label, short: the family, its line of business and its type, never a group number
+        or a '#' label, since the letters to the payer quote a title); 'full', a page's name of the line's product
+        (display_label: the named product and the employer group too); 'schedule', a page's name of the schedule read apart
+        (insurer_key.split_display). A page's names show an employer group and a coded product by a '#' label keyed with
+        the store's salt, in words where the store has none: never the raw value. Kept per product for the run."""
+        i = l.get("iprod")
+        if i is None:
+            return None
+        memo = self.__dict__.setdefault("_plan_labels", {})
+        if (kind, i) in memo:
+            return memo[(kind, i)]
+        from . import insurer_key as ik
+        p, out = self.products[i], None
+        if self._rate_group(l) != p.rate_base:
+            if kind == "short":
+                out = ik.display_label(p, short=True)
+            elif kind == "full":
+                out = ik.display_label(p, self._key_salt())
+            else:
+                # the split that holds the product, in the order rate_group_of reads them (its rate group is the line's)
+                s = next((self.splits[k] for k in ik.split_keys(p) if k in self.splits), None)
+                out = ik.split_display(ik.rate_group_parts(s.rate_group)[0], s.dim, p, self._key_salt()) if s else None
+        memo[(kind, i)] = out
+        return out
 
     @staticmethod
     def _split_group(rg: str) -> tuple[str, str | None]:
@@ -5449,7 +5486,11 @@ class Detector:
             # the claims the payer took back or paid more since, no longer short at this amount: [claim id, date of service,
             # why, the payer's money on it now, its line] (results.py keeps counting the review's money on them)
             evidence["left"] = [[x[0], x[1], x[2], x[4], x[3]] for x in left]
-        title = (f"{grp} allowed {code} at ${amount/100:,.2f} instead of its usual ${rate/100:,.2f} on {n} line{'s' if n != 1 else ''} "
+        # a plan read apart (the insurer map) is named by its short name, the commonest of its lines' (ties by name); a
+        # review of a payer group's lines names the group, as before
+        words = Counter(w for w in (self._plan_label(l, "short") for l in lines) if w)
+        who = top_of(words)[0] if words else grp
+        title = (f"{who} allowed {code} at ${amount/100:,.2f} instead of its usual ${rate/100:,.2f} on {n} line{'s' if n != 1 else ''} "
                  f"in {year} ({ratio:.0%} of usual)" + (": paid since an earlier finding at this amount was worked" if continues else ""))
         # the id is _fid("SECOND_RATE", *kp), and kp itself starts with "SECOND_RATE": kept as the first release had it
         self._emit("SECOND_RATE", "underpayment", "medium" if gap >= 100000 else "low", "review", title, None, rate * n, gap,
@@ -6445,8 +6486,11 @@ class Detector:
                         self._retire(_fid(sig, l["line_key"]), "later_year_rate")
                     continue
                 if allowed < rate and (rate - allowed) >= 200 and (rate - allowed) / rate >= 0.05:
+                    # whose usual rate: the plan read apart whose own rate the line is held to, by its short name (the
+                    # insurer map), else the payer group, as before
+                    who = self._plan_label(l, "short") or l['payer_group']
                     one_off = ("UNDERPAID_VS_OWN_RATE", "underpayment", "medium", "appeal",
-                               f"{code} allowed ${allowed/100:.2f} vs usual ${rate/100:.2f} ({l['payer_group']})", l, rate, rate - allowed, top, rarc,
+                               f"{code} allowed ${allowed/100:.2f} vs usual ${rate/100:.2f} ({who})", l, rate, rate - allowed, top, rarc,
                                {"basis": basis, "usual_share": round(r["share"], 3), "usual_n": r["n"], "rank": rank})
                     if top_cut:
                         # the payer cut this one as a second procedure, but it is the highest-valued procedure on the claim
@@ -6454,7 +6498,7 @@ class Detector:
                         ev = dict(one_off[10], highest_valued=True,
                                   note="Reduced as a second procedure although it is the highest-valued procedure on the claim: "
                                        "the multiple-procedure cut belongs on the lower-valued one")
-                        one_off = one_off[:4] + (f"{code} allowed ${allowed/100:.2f} vs usual ${rate/100:.2f} ({l['payer_group']}): "
+                        one_off = one_off[:4] + (f"{code} allowed ${allowed/100:.2f} vs usual ${rate/100:.2f} ({who}): "
                                                  "cut as a second procedure although it is the highest-valued one on the claim",) \
                             + one_off[5:10] + (ev,)
                         self.ema_counts["mppr_highest_cut"] += 1
@@ -6934,14 +6978,17 @@ class Detector:
                 one_off = one_off[:4] + (f"{l['procedure_code']} allowed {_usd(allowed)} vs usual {_usd(rate)} ({l['payer_group']})",
                                          l, rate, rate - allowed) + one_off[8:10] + (dict(one_off[10], basis=basis),)
                 r = None                    # its office record is not the rate it is held to: never grouped by it
-            v = self._rank_day(l, rate, allowed, basis, one_off, [x for x in others if not self._gone(x)] + extra, cand_keys, fac)
+            # whose usual rate the day's title names: the plan read apart whose own rate the line is held to, by its short
+            # name (the insurer map); the payer group where the facility figure replaced it, as the one-off's title says
+            who = self._plan_label(l, "short") if r is not None else None
+            v = self._rank_day(l, rate, allowed, basis, one_off, [x for x in others if not self._gone(x)] + extra, cand_keys, fac, who=who)
             if v[0] not in ("highest", "every_cut", "every_cut_top"):
                 # the payer reprocessed the day since this service was answered (a procedure of it taken back and paid again):
                 # what the day owed then and owes no more now came in
                 then = [x for x in others if (x.get("payment_date") or x.get("txn_payment_date") or "") <= at]
                 gone = [x for x in then if self._gone(x)]
                 if gone:
-                    v0 = self._rank_day(l, rate, allowed, basis, one_off, then + extra, cand_keys, fac)
+                    v0 = self._rank_day(l, rate, allowed, basis, one_off, then + extra, cand_keys, fac, who=who)
                     if v0[0] in ("highest", "every_cut", "every_cut_top") and self._close_fixed_day(l, rate, one_off, v0, gone):
                         continue
             if v[0] in ("highest", "every_cut", "every_cut_top"):
@@ -7099,7 +7146,7 @@ class Detector:
         return int(u) if 1 <= u <= MAX_UNITS and u == int(u) else 1
 
     def _rank_day(self, l, rate: int, allowed: int, basis: str, one_off: tuple, day: list, cand_keys: set,
-                  fac: set | frozenset = frozenset()) -> tuple:
+                  fac: set | frozenset = frozenset(), who: str | None = None) -> tuple:
         """The verdict on a candidate (_settle_mppr_candidates) from its day's other procedures: ('usual',) (no other
         procedure, or nothing else that day changes what it is owed: the usual rules), ('second',) (rightly a later
         procedure: at, or within the payer's usual spread of, its share, or above it), ('excess', rank, share, learned,
@@ -7109,7 +7156,8 @@ class Detector:
         top line, top rate) (on the top procedure's line). Units count one by one, each at the share of its rank. The day's
         total: what the payer allowed the day's procedures against the top procedure's full rate plus the payer's share
         for each later one; what a correct ranking takes back from the others ('back') is what each was paid above its own
-        share, so an item is never more than the day owes."""
+        share, so an item is never more than the day owes. `who`: whose usual rate the title names, the short name of the
+        plan read apart that holds the line (Detector._plan_label), else its payer group."""
         if not day:
             return ("usual",)
         grp = self._base(l)
@@ -7199,8 +7247,8 @@ class Detector:
                 + (". That is the least owed: if the payer cut the other claim too, the whole difference is owed" if unseen else ""))
         ev = dict(one_off[10], highest_valued=True, same_day=rows, net_cents=net, back_cents=back, note=note,
                   ranked_with="the patient's other claims of the day, by the payer's own rate in each setting")
-        title = (f"{code} allowed {_usd(allowed)} vs usual {_usd(rate)} ({grp}): cut as a second procedure although it is the "
-                 f"highest-valued one that day" + (f"; {_usd(net)} net with the other claim" if back else ""))
+        title = (f"{code} allowed {_usd(allowed)} vs usual {_usd(rate)} ({who or grp}): cut as a second procedure although it is "
+                 f"the highest-valued one that day" + (f"; {_usd(net)} net with the other claim" if back else ""))
         return ("highest", title, net, ev)
 
     def _every_procedure_cut(self, l, rate: int, allowed: int, one_off: tuple, day: list, worth: dict, units: dict, order,
