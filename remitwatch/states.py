@@ -3341,20 +3341,53 @@ def takeback_rows(fx: dict, tb: dict, credit: int) -> list[dict]:
     return out
 
 
+# #677 (the owner's decision of 4 Dec 2026): the payer's answers after which a patient who paid for the service out of pocket
+# settled it, as settled.settled_by_patient closes a denial the patient paid in full. The claim is not the payer's (another
+# payer's, not its member, its coverage dates: WRONG_PAYER_CARCS) or the service is not covered (96 non-covered charges, 204
+# not covered under the patient's current plan, 49 routine or preventive). A reason that puts the money on the practice (45,
+# 16, 252, A1 and the rest) is never one of them: the patient may then be owed a refund
+NOT_OURS_OR_NOT_COVERED = WRONG_PAYER_CARCS | frozenset({"96", "204", "49"})
+
+
+def _not_ours_answers(fx: dict, ln: dict, standing: list[dict]) -> tuple[list[dict], set] | None:
+    """#677: the standing 835 answers to an EMA line's service (its day and code) and their reasons ((group, code) pairs),
+    when there is at least one, every one paid nothing, is no Medicaid plan's, and gives only reasons of
+    NOT_OURS_OR_NOT_COVERED; else None. Never under the owner's switch patient_paid_settles off or for a Medicaid plan's
+    member (_patient_paid_may_settle: what such a member paid is a refund question)."""
+    if not _patient_paid_may_settle(fx):
+        return None
+    mine = [x for x in standing if (x["svc"] or "")[:10] == ln["svc"] and ln["cpt"] in (x["code"], x["ocode"])]
+    if not mine:
+        return None
+    said: set = set()
+    for x in mine:
+        if (x["paid"] or 0) != 0 or row_group(x)[1] == "medicaid":
+            return None
+        here = {(g, c) for g, c, a in x["adj"] if a}
+        if not here or any(c not in NOT_OURS_OR_NOT_COVERED for _g, c in here):
+            return None
+        said |= here
+    return mine, said
+
+
 def credit_off_claim(fx: dict) -> dict | None:
     """A credit only the patient's money makes on an EMA claim whose lines hold no charge, where EMA posted the service's
     charge off the claim's link, beside that money (sweep fix 3, P2): every credit line holds no charge, no insurer money
     and no write-down, its patient money comes from the one claim line of the patient's day and code (pat_join 'one'), and
     those postings off the link carry the charge and net to $0 (charge = patient paid + patient adjustments); and either no
     cash was paid (adjustments only) or the payer's standing 835 answer put at least the patient's payment on the patient
-    (PR, never PR-22, which holds it for another payer). Then there is no credit. A patient who paid for a service the payer
-    put on the practice, or held for another payer, may be owed a refund: never here. {'text', 'rows'}, else None."""
+    (PR, never PR-22, which holds it for another payer). Then there is no credit. Or (#677, the owner's decision of 4 Dec
+    2026) every standing answer to a service the patient paid for paid nothing and said the claim is not the payer's or the
+    service is not covered (_not_ours_answers): the patient settled it ('rule' credit_settled_by_patient), as a denial the
+    patient paid in full is (settled.settled_by_patient), under the same owner's switch and never for a Medicaid plan's
+    member. A patient who paid for a service the payer put on the practice may be owed a refund: never here. {'text',
+    'rows', 'rule' when it is not credit_settled_off_claim}, else None."""
     f = fx["item"]
     lines = fx["ema"]["lines"]
     if f.get("signal") != "CREDIT_BALANCE" or not lines or (f.get("charge_cents") or 0) != 0:
         return None
     standing = [x for x in standing_rows(fx["r835"]["rows"]) if x.get("line_key")]
-    rows, parts = [], []
+    rows, parts, said = [], [], set()
     for ln in sorted(lines, key=lambda ln: -(ln.get("pat_charge_joined") or 0)):
         ch = int(ln.get("pat_charge_joined") or 0)
         pp, pa = int(ln.get("pat_paid_joined") or 0), int(ln.get("pat_adj_joined") or 0)
@@ -3365,18 +3398,37 @@ def credit_off_claim(fx: dict) -> dict | None:
             prs = [(x, sum(a for g, c, a in x["adj"] if g == "PR" and c != "22" and a > 0)) for x in standing
                    if (x["svc"] or "")[:10] == ln["svc"] and ln["cpt"] in (x["code"], x["ocode"])]
             best = max(prs, key=lambda t: (t[1], t[0]["date"] or ""), default=None)
-            if best is None or best[1] + 1 < pp:
-                return None
-            x = best[0]
-            codes = ", ".join(sorted({f"PR-{c}" for g, c, a in x["adj"] if g == "PR" and c != "22" and a > 0}))
-            rows.append({"source": "835", "kind": "answer", "date": x["date"],
-                         "text": f"{row_group(x)[0]} put {usd(best[1])} of {ln['cpt']} on the patient ({codes}) on {day(x['date'])}"})
+            if best is not None and best[1] + 1 >= pp:
+                x = best[0]
+                codes = ", ".join(sorted({f"PR-{c}" for g, c, a in x["adj"] if g == "PR" and c != "22" and a > 0}))
+                rows.append({"source": "835", "kind": "answer", "date": x["date"],
+                             "text": f"{row_group(x)[0]} put {usd(best[1])} of {ln['cpt']} on the patient ({codes}) on {day(x['date'])}"})
+            else:
+                nos = _not_ours_answers(fx, ln, standing)
+                if nos is None:
+                    return None
+                mine, here = nos
+                said |= here
+                for x in sorted(mine, key=lambda x: x["date"] or ""):
+                    codes = ", ".join(sorted(f"{g}-{c}" for g, c, a in x["adj"] if a))
+                    rows.append({"source": "835", "kind": "answer", "date": x["date"],
+                                 "text": f"{row_group(x)[0]} paid nothing on {ln['cpt']} of {day(ln['svc'])} and said the claim is not "
+                                         f"its own or the service is not covered ({codes}) on {day(x['date'])}"})
         parts.append((ln, ch, pp, pa))
         rows.append({"source": "production", "kind": "off_claim", "date": ln.get("as_of"),
                      "text": f"{ln['cpt']} of {day(ln['svc'])}: EMA's postings without the claim's link carry the charge {usd(ch)}, "
                              f"the patient's payments of {usd(pp)} and adjustments of {usd(pa)}, and nothing is left"})
     ln, ch, pp, pa = parts[0]
     more = f" (and {len(parts) - 1} more line{'s' if len(parts) > 2 else ''} alike)" if len(parts) > 1 else ""
+    if said:
+        # the patient's money settled it (#677): the denial side's words (settled.settled_by_patient), the share taken off the
+        # patient's balance named as there. The sentence is kept to the 300 characters a state's words keep (put), the more
+        # lines last: the rows name every line
+        adj = f"; {usd(pa)} was taken off the patient's balance with no reason on file" if pp + 100 < ch and pa > 0 else ""
+        text = (f"Settled by the patient: EMA shows the patient paid {usd(pp)} of the {usd(ch)} charge, no insurance money and nothing "
+                f"left; the payer said another payer covers it or it is not covered ({', '.join(sorted(f'{g}-{c}' for g, c in said))}), "
+                f"so no refund is due{adj}{more}")
+        return {"text": text, "rows": rows, "rule": "credit_settled_by_patient"}
     text = (f"EMA holds this service's charge and the patient's payments on postings without the claim's link: charge {usd(ch)} = "
             f"patient paid {usd(pp)} + patient adjustments {usd(pa)}, nothing left{more}. There is no credit")
     return {"text": text, "rows": rows}
@@ -5164,7 +5216,8 @@ def _decide(fx: dict, today: str) -> dict:
         if off:
             # sweep fix 3 (P2): the charge EMA posted off the claim's link cancels the patient's money: no credit at all
             res["appeal_block"], res["credit_cents"] = "paid", 0
-            return put("done", "credit_settled_off_claim", off["text"], off["rows"])
+            # #677: or the patient's payment settled a service the payer said was not its own or not covered
+            return put("done", off.get("rule", "credit_settled_off_claim"), off["text"], off["rows"])
         whole = int(e.get("credit_cents") or f.get("shortfall_cents") or 0)
         left, tb = _credit_left(fx, whole)
         if tb["cents"] and not left:

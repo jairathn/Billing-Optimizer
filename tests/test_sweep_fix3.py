@@ -1076,17 +1076,25 @@ def test_p5_a_later_payment_by_the_payer_brings_it_back_to_todays_rules(world, t
 SVC_P2 = D(2024, 2, 29)                 # a leap day
 
 
-def p2_world(store, lg, tmp_path, *, n, reason=("PR", "200"), paid=125.00, adj=98.65, unlinked_charge=223.65, twin=False):
+def p2_world(store, lg, tmp_path, *, n, reason=("PR", "200"), paid=125.00, adj=98.65, unlinked_charge=223.65, twin=False,
+             payer_paid=0.0, cfi=None):
     """EMA claim n holds 99214 and G2211 with only the payer's $0 answer rows (no charge, no money on the claim's link).
     The same patient's postings with no claim link carry the charges and the patient's side: 99214 charged $223.65, the
     patient paid $125.00 and $98.65 was taken off their balance; G2211 charged $29.19, all taken off. On the 835 the payer
-    denied both lines with `reason` for the whole charge. twin: a second EMA claim of the same patient holds the same
-    date and codes (the patient's money cannot be tied to one claim)."""
+    denied both lines with `reason` for the whole charge (a list of (group, reason, dollars): 99214's mixed answer, and
+    G2211's whole charge under the first). twin: a second EMA claim of the same patient holds the same date and codes (the
+    patient's money cannot be tied to one claim). payer_paid: what the 835 paid on 99214 (`reason` for the rest; EMA
+    posted none of it). cfi: the 835 claim's filing indicator (MC: a Medicaid plan)."""
     cid, link, day = F.claim_id(n), F.link_no(n), SVC_P2.isoformat()
     after = lambda d: SVC_P2 + dt.timedelta(days=d)      # noqa: E731
-    remit(store, trace=f"8871{n:02d}101", paid_on=after(20).isoformat(), payer="BLUE CROSS TEST", claims=[
-        {"pcn": cid, "icn": f"PCNP{n:03d}", "received": after(5).isoformat(), "lines": [
-            ln("99214", 223.65, 0, [(reason[0], reason[1], 223.65)], svc=day), ln("G2211", 29.19, 0, [(reason[0], reason[1], 29.19)], svc=day)]}])
+    mixed = isinstance(reason, list)
+    adj99 = list(reason) if mixed else [(reason[0], reason[1], round(223.65 - payer_paid, 2))]
+    g2 = reason[0][:2] if mixed else reason
+    claim = {"pcn": cid, "icn": f"PCNP{n:03d}", "received": after(5).isoformat(), "lines": [
+        ln("99214", 223.65, payer_paid, adj99, svc=day), ln("G2211", 29.19, 0, [(g2[0], g2[1], 29.19)], svc=day)]}
+    if cfi:
+        claim["cfi"] = cfi
+    remit(store, trace=f"8871{n:02d}101", paid_on=after(20).isoformat(), payer="BLUE CROSS TEST", claims=[claim])
     rows = [pay(link, f"8871{n:02d}101", 0, "99214", svc=SVC_P2, posted=after(22)),
             pay(link, f"8871{n:02d}101", 0, "G2211", svc=SVC_P2, posted=after(22)),
             F.production_row(payer="Patient", link=None, cpt="99214", svc=SVC_P2, posted=after(1), charges=unlinked_charge),
@@ -1127,20 +1135,67 @@ def test_p2_a_credit_made_only_by_a_charge_posted_off_the_claim_is_no_credit(wor
         assert "PR-200" in said and "$29.19" in said, st["evidence"]
 
 
-@pytest.mark.parametrize("variant", ["co_denial", "pr22", "nets_negative", "twin"])
+@pytest.mark.parametrize("variant", ["co_denial", "nets_negative", "twin"])
 def test_p2_controls_a_patient_who_may_be_owed_a_refund_stays_listed(world, tmp_path, variant):
-    """Controls: the payer denied the line CO-97 (the patient paid for the practice's denial); PR-22 only (held for another
-    payer); the patient paid $150.00 on a $100.00 charge (the group nets to -$50.00: a real credit); a second EMA claim
-    holds the same date and codes (the patient's money cannot be tied to one claim: nothing is joined, untouched). None
-    is closed by this rule."""
+    """Controls: the payer denied the line CO-97 (the patient paid for the practice's denial); the patient paid $150.00 on
+    a $100.00 charge (the group nets to -$50.00: a real credit); a second EMA claim holds the same date and codes (the
+    patient's money cannot be tied to one claim: nothing is joined, untouched). None is closed by this rule. (PR-22 only,
+    held for another payer, was a control here until the owner's decision of 4 Dec 2026, #677: the patient's payment
+    settles it, test_677_... below.)"""
     store, lg = world
-    kw = {"co_denial": {"reason": ("CO", "97")}, "pr22": {"reason": ("PR", "22")},
+    kw = {"co_denial": {"reason": ("CO", "97")},
           "nets_negative": {"unlinked_charge": 100.00, "paid": 150.00, "adj": 0.0}, "twin": {"twin": True}}[variant]
     link = p2_world(store, lg, tmp_path, n=72, **kw)
     run(store, TODAY_P2)
-    assert not [r for r in p2_credit(store, link) if r["state_rule"] == "credit_settled_off_claim"], brief(p2_credit(store, link))
-    if variant in ("co_denial", "pr22", "nets_negative"):
+    assert not [r for r in p2_credit(store, link) if r["state_rule"] in ("credit_settled_off_claim", "credit_settled_by_patient")], \
+        brief(p2_credit(store, link))
+    if variant in ("co_denial", "nets_negative"):
         assert [r["work_state"] for r in p2_credit(store, link)] == ["work_now"], brief(p2_credit(store, link))
+
+
+@pytest.mark.parametrize("reason", [("CO", "109"), ("PR", "22"), ("OA", "22"), ("CO", "96")], ids=lambda r: "-".join(r))
+def test_677_a_credit_the_patient_paid_after_a_not_ours_or_not_covered_answer_is_settled_by_the_patient(world, tmp_path, reason):
+    """#677, the owner's decision of 4 Dec 2026: close these "the way the app already closes denials the patient paid in
+    full" (settled.settled_by_patient). The payer paid nothing and said the claim is not its own (CO-109; 22, held for
+    another payer) or the service is not covered (CO-96); the patient paid $125.00 of the $223.65 charge on postings
+    without the claim's link and $98.65 was taken off their balance. Before: a refund to the patient in Work now (the
+    world's 24 such credits). Now done, settled by the patient in the denial side's words, the payer's answer and EMA's
+    postings as proof."""
+    store, lg = world
+    link = p2_world(store, lg, tmp_path, n=73, reason=reason)
+    run(store, TODAY_P2)
+    got = p2_credit(store, link)
+    assert got and all(r["work_state"] != "work_now" for r in got), brief(got)
+    r = got[0]
+    assert (r["work_state"], r["state_rule"]) == ("done", "credit_settled_by_patient"), (r["state_rule"], r["state_basis"])
+    b = r["state_basis"]
+    assert b.startswith("Settled by the patient") and f"{reason[0]}-{reason[1]}" in b, b
+    assert "$125.00 of the $223.65 charge" in b and "$98.65 was taken off the patient's balance" in b, b
+    st = state_now(store, r, TODAY_P2)
+    kinds = [e.get("kind") for e in st["evidence"]]
+    said = " ".join(e.get("text", "") for e in st["evidence"])
+    assert "answer" in kinds and "off_claim" in kinds and "paid nothing on 99214" in said and "$29.19" in said, st["evidence"]
+
+
+@pytest.mark.parametrize("variant", ["co45", "co16", "mixed", "medicaid", "switch_off", "payer_paid"])
+def test_677_controls_a_patient_who_may_be_owed_a_refund_stays_listed(world, tmp_path, variant):
+    """Controls of #677: the payer put the service on the practice (CO-45, CO-16: the patient may be owed what they paid);
+    a mixed answer (CO-45 beside PR-96 on 99214, PR short of the patient's payment); a Medicaid plan's claim (what its
+    member paid is a refund question); the owner's switch patient_paid_settles off; the payer paid $50.00 of the line
+    (CO-109 for the rest: the credit may hold the payer's money). None is settled by the patient."""
+    store, lg = world
+    kw = {"co45": {"reason": ("CO", "45")}, "co16": {"reason": ("CO", "16")},
+          "mixed": {"reason": [("CO", "45", 100.00), ("PR", "96", 123.65)]},
+          "medicaid": {"reason": ("CO", "109"), "cfi": "MC"}, "switch_off": {"reason": ("CO", "109")},
+          "payer_paid": {"reason": ("CO", "109"), "payer_paid": 50.00}}[variant]
+    if variant == "switch_off":
+        actions.apply(store.conn, {"kind": "owner_switch", "name": "patient_paid_settles", "on": False, "actor": "Owner"})
+    link = p2_world(store, lg, tmp_path, n=74, **kw)
+    run(store, TODAY_P2)
+    got = p2_credit(store, link)
+    assert not [r for r in got if r["state_rule"] in ("credit_settled_by_patient", "credit_settled_off_claim")], brief(got)
+    if variant != "payer_paid":
+        assert [r["work_state"] for r in got] == ["work_now"], brief(got)
 
 
 def test_p5_control_a_coordination_of_benefits_denial_stays_a_task_to_find_the_first_payer(world, tmp_path):
