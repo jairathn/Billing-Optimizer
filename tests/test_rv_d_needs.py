@@ -66,6 +66,31 @@ def test_a_never_answered_send_to_the_va_network_keeps_twelve_months_past_the_fi
         s.close()
 
 
+@pytest.mark.parametrize("kind", ["file", "compact"])
+def test_a_va_item_open_past_its_shown_date_says_to_act_by_the_day_still_open(tmp_path, kind, monkeypatch):
+    """The words of the item above once it is in Work now. On the real copy all 14 never-answered VA items the D fix kept
+    open said "act by" the 90-day date, 21 to 192 days gone, while they sat in Work now: a biller reads that as lost. The
+    words name the payer's own last day (February 6, 2028) and say the earlier date (May 7, 2027) has passed. This world
+    has no EMA Production report, so the item would be "can't check"; the test takes that reason away to reach the words
+    an item gets with one."""
+    from remitwatch import states
+    from tests.test_837_sends import VA, _chased, _remits, _store, _visits, clm837, send
+    monkeypatch.setattr(states, "_cant_check", lambda fx, today: None)
+    s = _store(tmp_path, kind)
+    try:
+        send(s, tmp_path, [clm837("CB0000V01C017", [("99214", "100.00", "20260810")], payer=VA, member="V00000001")], "20260812")
+        _remits(s, tmp_path, _visits(), "20261110")
+        a = _chased(s, "t1", today="2027-06-01")["CB0000V01C017"]
+        assert (a["work_state"], a["state_rule"]) == ("work_now", "open"), (a["work_state"], a["state_rule"], a["state_basis"])
+        assert "act by May 7, 2027" not in a["state_basis"], a["state_basis"]
+        assert "act by Feb 6, 2028" in a["state_basis"] and "May 7, 2027, has passed" in a["state_basis"], a["state_basis"]
+        # before its shown date the words are as they were: act by that date
+        b = _chased(s, "t2", today="2027-03-01")["CB0000V01C017"]
+        assert "act by May 7, 2027" in b["state_basis"] and "has passed" not in b["state_basis"], b["state_basis"]
+    finally:
+        s.close()
+
+
 
 @pytest.mark.parametrize("kind", ["file", "compact"])
 def test_an_exports_bill_carrying_a_va_visit_first_sent_on_time_keeps_twelve_months_past_its_window(tmp_path, kind):

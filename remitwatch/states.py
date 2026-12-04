@@ -5592,6 +5592,10 @@ def _decide(fx: dict, today: str) -> dict:
     if late:
         return put("work_now", "open_late", f"Past its deadline of {day(own_last)}, but {late['what']} is open until {day(late['date'])} "
                    f"({_short_label(late['basis'])}): " + _lower(_open_basis(fx, late=True)))
+    if deadline and today > str(deadline)[:10] and res["legal_deadline"] and res["legal_deadline"] >= today:
+        # past the date shown and inside the payer's own last day (VA Community Care's 12 months beside the 90 days nobody
+        # has confirmed): the words name the day still open, never the one gone (catch-up review D's 14 VA items)
+        return put("work_now", "open", _open_basis(fx, act_by=res["legal_deadline"]))
     return put("work_now", "open", _open_basis(fx))
 
 
@@ -6449,9 +6453,10 @@ def _carcs_text(fx: dict) -> str:
     return f"{g}-{carc}" if g and carc else (f"reason {carc}" if carc else "the denial")
 
 
-def _open_basis(fx: dict, late: bool = False) -> str:
+def _open_basis(fx: dict, late: bool = False, act_by: str | None = None) -> str:
     """The basis of an automatic Work now: what the item is and what EMA did with it, and the date to act by (not when
-    the item is open only under a later window: that window's date leads the basis then)."""
+    the item is open only under a later window: that window's date leads the basis then). act_by: the payer's own last
+    day, when the date the item shows has passed and that day has not: it is the date to act by, with the one gone."""
     f = fx["item"]
     o = fx.get("outcome") or {}
     deadline, _b = _deadline(f)
@@ -6497,6 +6502,8 @@ def _open_basis(fx: dict, late: bool = False) -> str:
     if hint and f.get("signal") not in CLAIM_SIGNALS and _hint_text(hint):
         # the 835 archive's reading of the item (a likely 'done' is never done without a person: check it first)
         tail_ = "; " + _hint_text(hint) + ("; check it before working the item" if hint["state_hint"] == "done" else "") + tail_
+    if act_by and not late:
+        return head + tail_ + f"; act by {day(act_by)}, the payer's own last day (the earlier date, {day(deadline)}, has passed)"
     return head + tail_ + (f"; act by {day(deadline)}" if deadline and not late else "")
 
 
