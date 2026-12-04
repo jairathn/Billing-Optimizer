@@ -9137,10 +9137,10 @@ class Detector:
                        None, None, ev, key_parts=(pcn,), claim=claim, id_signal=cd.get("id_signal") or "EMA_OPEN_CLAIM")
         f = self.findings[_fid(cd.get("id_signal") or "EMA_OPEN_CLAIM", pcn)]
         f["appeal_deadline"], f["deadline_basis"] = deadline, dbasis
-        if not timely:
-            # dated by the first-filing limit: the payer's own last day beside it where later (42 CFR 424.44(c): a weekend or a
-            # Federal holiday moves Medicare's to the next workday; Ambetter's 180 days for a participating provider)
-            f["legal_deadline"] = file_legal if file_legal and deadline and file_legal > deadline else None
+        # the payer's own last day beside the date shown where later: past the first-filing limit (42 CFR 424.44(c): a weekend
+        # or a Federal holiday moves Medicare's to the next workday; Ambetter's 180 days for a participating provider), or, for
+        # a claim sent on time, past the appeal window that date runs (VA Community Care's 12 months: catch-up review D)
+        f["legal_deadline"] = file_legal if file_legal and deadline and file_legal > deadline else None
         f["source"] = cd.get("source") or "ema"
         if cd.get("ema_link") is not None and not cd.get("ema_second"):
             # (a claim to the visit's second payer names its EMA claim in its evidence only, 'visit_ema_claim': that EMA
@@ -9256,9 +9256,14 @@ class Detector:
         prior = (visit_first if (not timely and visit_first and visit_first[0] and not unsent and kind != "medicare" and file_by
                                  and visit_first[0] <= on_time_by and visit_first[0] < (sent or "9999")) else None)
         limit = rule["label"] + ("" if rule["verified"] else ", not confirmed against the payer's current manual")
+        legal = file_legal
         if timely or prior:
             ap = appeal_rule(grp, kind, payer_name=ema_payer, payer_id=payer_id)
-            deadline = window_end(max(file_by, due or file_by), ap)
+            start = max(file_by, due or file_by)
+            deadline = window_end(start, ap)
+            # the payer's own last day for the window that date runs, where later (VA Community Care's 12 months beside the
+            # 90 days nobody has confirmed): an item is never closed early on a window not confirmed (catch-up review D)
+            legal = legal_deadline(start, ap)
             by = f"by {early_by} where you can, and by {file_by} at the latest" if early_by else f"by {file_by}"
             if prior:
                 again = (f"it was sent again {sent}" if pcn and prior[1] == pcn else f"the bill was made again and went out {sent}")
@@ -9283,7 +9288,7 @@ class Detector:
                           f"by this date at the latest: {limit}" if early_by else
                           f"If the payer has no record of the claim, it must reach the payer by this date: {limit}")
         on_time = timely or bool(prior)
-        return {"timely": on_time, "deadline": deadline, "basis": dbasis, "legal": file_legal,
+        return {"timely": on_time, "deadline": deadline, "basis": dbasis, "legal": legal,
                 "first": early_by or (file_by if on_time else deadline), "prior": prior}
 
     def run_837_open_claims(self) -> None:
@@ -10196,7 +10201,9 @@ class Detector:
                                     ev.get("answer_due"), ev.get("sent_basis"), f.get("signal") == "REJECTED_PRE_PAYER",
                                     bool(ev.get("not_sent")), first)
         if dt["prior"]:
-            f["appeal_deadline"], f["deadline_basis"], f["legal_deadline"] = dt["deadline"], dt["basis"], None
+            # the payer's own last day for that window where later, as _emit_open_claim keeps it (catch-up review D)
+            legal = dt["legal"] if dt["legal"] and dt["deadline"] and dt["legal"] > dt["deadline"] else None
+            f["appeal_deadline"], f["deadline_basis"], f["legal_deadline"] = dt["deadline"], dt["basis"], legal
 
     def _fold_837_into(self, fid: str, olds, signal: str = OPEN_837_ID) -> None:
         """The never-answered items of the older bills a carrier item now stands for (the one-visit rule), named in its
