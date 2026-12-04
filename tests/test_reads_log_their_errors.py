@@ -21,6 +21,9 @@ FUNCTIONS = {
     "remitwatch/states.py": ("_context",),
     "remitwatch/api.py": ("_preparing",),
     "remitwatch/diagnose.py": ("_decision_counts",),
+    # the release check of 4 Dec 2026 (F6): Undo's moment check, a record's JSON read, and the held run's fax records
+    "remitwatch/actions.py": ("_soon_after", "_json_dict"),
+    "remitwatch/selfcheck.py": ("_unmove_heirs",),
 }
 
 
@@ -78,3 +81,35 @@ def test_a_callback_that_keeps_failing_in_the_ema_denial_pass_is_logged_once_a_p
     assert [once("has_835_finding") for _ in range(5)] == [True, False, False, False, False]
     assert once("ratio") is True and once("paid_share") is True and once("ratio") is False
     assert ema_checks._once_a_pass()("has_835_finding") is True
+
+
+@pytest.mark.parametrize("kind", ["file", "compact"])
+def test_undo_moments_records_and_a_held_runs_fax_records_keep_their_fallbacks_and_say_so(kind, tmp_path):
+    """F6 of the release check of 4 Dec 2026. Undo's check of two moments that do not read as dates, a record that is not
+    JSON, and a payer's fax whose record does not read while a held run's items are put back: each carries on as before
+    (not soon after, an empty record, that fax left as it was while the item's own fax comes back) and now says so in the
+    run's log. Invented data only."""
+    from remitwatch import actions, selfcheck
+    from remitwatch.detect import HEIRS_DDL
+    store = make_store(kind, tmp_path)
+    conn = store.conn
+    actions.ensure_fax_tables(conn)
+    conn.execute(HEIRS_DDL)
+    old, new = "a1" * 12, "b2" * 12
+    conn.execute("INSERT INTO findings (finding_id) VALUES (?)", (old,))
+    conn.execute("INSERT INTO finding_heirs (old_id, new_id, at, run_id) VALUES (?, ?, '2026-12-04T10:00:00+00:00', 'rheld')", (old, new))
+    conn.execute("INSERT INTO faxes (fax_key, direction, finding_id, status) VALUES ('fx-out', 'out', ?, 'sent')", (new,))
+    conn.execute("INSERT INTO faxes (fax_key, direction, status, doc) VALUES ('fx-in', 'in', 'received', '{not a record')")
+    rl = runlog.start_run("cycle", conn=conn, logs_dir=str(tmp_path / "logs"), host="server")
+    try:
+        assert actions._soon_after("not a moment", "2026-12-04T10:00:00Z") is False
+        assert actions._json_dict("{not a record") == {}
+        assert selfcheck._unmove_heirs(conn, "rheld") == 1
+    finally:
+        rl.finish(conn=conn)
+    assert conn.execute("SELECT finding_id FROM faxes WHERE fax_key = 'fx-out'").fetchone()[0] == old
+    assert conn.execute("SELECT doc FROM faxes WHERE fax_key = 'fx-in'").fetchone()[0] == "{not a record"
+    steps = [e.get("step") for e in rl.manifest["errors"]]
+    assert {"actions:soon_after", "actions:json_dict", "selfcheck:unmove_heirs"} <= set(steps), steps
+    assert not [e for e in rl.manifest["errors"] if "not a moment" in str(e) or "not a record" in str(e)], rl.manifest["errors"]
+    store.close()

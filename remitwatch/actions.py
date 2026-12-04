@@ -708,7 +708,9 @@ def _soon_after(then: Any, now: Any) -> bool:
     """Whether `now` is within UNDO_SECONDS of `then` (both moments as the history keeps them)."""
     try:
         a, b = (datetime.fromisoformat(str(x).replace("Z", "+00:00")) for x in (then, now))
-    except ValueError:
+    except ValueError as exc:
+        from . import runlog
+        runlog.caught(exc, "actions:soon_after", level="warning")      # a moment that does not read: not soon after
         return False
     a, b = (x if x.tzinfo else x.replace(tzinfo=timezone.utc) for x in (a, b))
     return abs((b - a).total_seconds()) <= UNDO_SECONDS
@@ -717,7 +719,9 @@ def _soon_after(then: Any, now: Any) -> bool:
 def _json_dict(raw: Any) -> dict:
     try:
         v = json.loads(raw) if isinstance(raw, str) else None
-    except ValueError:
+    except ValueError as exc:
+        from . import runlog
+        runlog.caught(exc, "actions:json_dict", level="warning")      # a record that does not read: an empty one
         return {}
     return v if isinstance(v, dict) else {}
 

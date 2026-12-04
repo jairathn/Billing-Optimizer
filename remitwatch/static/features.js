@@ -262,7 +262,10 @@ function drawerExtras(f, r){
   // the end of its last day is still open that evening
   const now = new Date(), today = typeof siteDay === 'function' ? siteDay() : `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
   const dl = f.signal==='SECOND_RATE' && Array.isArray(ev.deadlines) ? ev.deadlines.filter(x=>Array.isArray(x)) : [];
-  const dated = dl.filter(x=>x[0]).sort((a,b)=>a[0]<b[0]?-1:1), live = dated.filter(x=>x[0]>=today);
+  // each claim is dated as a one-off item of it is (states.last_day, release check F1): our target until it passes, then the
+  // payer's own last day a row carries after it ('deadlines' [due, claims, cents, last day], 'claims' [.., due, last day])
+  const lastOf = (due, own) => due && due < today && own && own > due ? own : due;
+  const dated = dl.filter(x=>x[0]).map(x=>[lastOf(x[0], x[3]), x[1], x[2]]).sort((a,b)=>a[0]<b[0]?-1:1), live = dated.filter(x=>x[0]>=today);
   const listed = dl.reduce((a,x)=>a+(x[1]||0),0), unknown = dl.filter(x=>!x[0]).reduce((a,x)=>a+(x[1]||0),0) + Math.max((ev.lines||0) - listed, 0);
   const sumN = xs => xs.reduce((a,x)=>a+(x[1]||0),0), sumC = xs => xs.reduce((a,x)=>a+(x[2]||0),0);
   const windows = dl.length || unknown ? `<div class="note"><b>Filing windows.</b> ${live.length
@@ -276,8 +279,10 @@ function drawerExtras(f, r){
     : ev.adjudicated_elsewhere ? `<div class="note"><b>Processed on another claim.</b> Claim ${esc(ev.adjudicated_elsewhere.claim)} for this patient, date and code was processed on ${esc(ev.adjudicated_elsewhere.payment_date)} with ${money2(ev.adjudicated_elsewhere.patient_owes_cents)} owed by the patient (deductible, coinsurance or copay). If that is this service, the payer has decided it.</div>`
     : ev.maybe_paid_later ? `<div class="note"><b>Possibly paid on another claim.</b> Claim ${esc(ev.maybe_paid_later.claim)} for this patient and date paid ${esc((ev.maybe_paid_later.codes_paid||[]).join(', '))} on ${esc(ev.maybe_paid_later.payment_date)}. It was not closed automatically because ${esc(ev.maybe_paid_later.why_not_closed)}. If that claim covers this line, mark it Paid.</div>`
     : ev.ema_shows_paid ? emaPaidNote(ev.ema_shows_paid) : '';
+  // a claim's File by: its last day as a one-off item of it shows it, naming the payer's own last day once our date has passed
+  const fileBy = (by, due) => `<td class="${by && by < today ? 'muted' : ''}">${by ? esc(by) + (by < today ? ' (passed)' : by !== due ? " (the payer's own last day)" : '') : '<span class="muted">unknown</span>'}</td>`;
   const claims = f.signal==='SECOND_RATE' && (ev.claims||[]).length ? `<h3 class="small">Claims paid at this amount${ev.lines > ev.claims.length ? ' (first '+ev.claims.length+' of '+ev.lines+')' : ''}</h3>
-    <table class="small"><thead><tr><th>EMA claim ID</th><th>Date of service</th><th class="num">Allowed</th><th>File by</th></tr></thead><tbody>${ev.claims.map(c=>`<tr><td>${c[0] ? `<a href="#" class="claim-link" data-claim="${esc(c[0])}" title="Every remittance for this claim">${esc(c[0])}</a>` : ''}</td><td>${esc(c[1])}</td><td class="num">${money2(c[2])}</td><td class="${c[3] && c[3] < today ? 'muted' : ''}">${c[3] ? esc(c[3]) + (c[3] < today ? ' (passed)' : '') : '<span class="muted">unknown</span>'}</td></tr>`).join('')}</tbody></table>` : '';
+    <table class="small"><thead><tr><th>EMA claim ID</th><th>Date of service</th><th class="num">Allowed</th><th>File by</th></tr></thead><tbody>${ev.claims.map(c=>`<tr><td>${c[0] ? `<a href="#" class="claim-link" data-claim="${esc(c[0])}" title="Every remittance for this claim">${esc(c[0])}</a>` : ''}</td><td>${esc(c[1])}</td><td class="num">${money2(c[2])}</td>${fileBy(lastOf(c[3], c[4]), c[3])}</tr>`).join('')}</tbody></table>` : '';
   // what bears on the next step stays in view; the facts and the note builder go in the drawer's folds
   const openWindow = !f.appeal_deadline || f.appeal_deadline >= today;
   // the same rule as Today's step and the list it opens: a filing date on file that has not passed

@@ -666,7 +666,7 @@ class AlertEngine:
         # own windows close in the period: each review once, with those claims' dollars
         held = {r[0] for r in self.conn.execute(f"SELECT finding_id FROM findings WHERE {skin_held_sql(self.conn)}")} if skin else set()
         mine: dict[str, int] = {}
-        for fid, _grp, _code, d, _n, c in pattern_windows(self.conn, ("open", "in_progress")):
+        for fid, _grp, _code, d, _n, c in pattern_windows(self.conn, ("open", "in_progress"), today=self.today):
             if d and self.today <= d <= horizon and fid not in held:
                 mine[fid] = mine.get(fid, 0) + (c or 0)
         owner = {"n": len(mine), "cents": sum(mine.values())}
