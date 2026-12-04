@@ -319,6 +319,11 @@ EXTRA_FINDING_COLS = {
     # A/R pull that holds only a line's newest note never erases the day an earlier note was seen: the scoreboard's Worked
     # column counts the items worked week by week from them (results.year_figures)
     "work_days": "TEXT",
+    # what a page calls the plan the item's fees are read in where it is a plan read apart from its rate base (the
+    # insurer map: Detector._plan_label): an employer group and a coded product by a '#' label keyed with the store's
+    # salt, in words where the store has none, never by a raw value. NULL for an item read in its rate base. A label
+    # only: no state, count, figure or id reads it
+    "plan_name": "TEXT",
 }
 WORK_DAYS_KEEP = 400            # the newest days kept on one item (a year of daily work and more)
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
@@ -5486,10 +5491,12 @@ class Detector:
             # the claims the payer took back or paid more since, no longer short at this amount: [claim id, date of service,
             # why, the payer's money on it now, its line] (results.py keeps counting the review's money on them)
             evidence["left"] = [[x[0], x[1], x[2], x[4], x[3]] for x in left]
-        # a plan read apart (the insurer map) is named by its short name, the commonest of its lines' (ties by name); a
-        # review of a payer group's lines names the group, as before
+        # a plan read apart (the insurer map) is named by its short name, the commonest of its lines' (ties by name), and a
+        # page names its schedule in full (plan_name); a review of a payer group's lines names the group, as before
         words = Counter(w for w in (self._plan_label(l, "short") for l in lines) if w)
         who = top_of(words)[0] if words else grp
+        sched = Counter(w for w in (self._plan_label(l, "schedule") for l in lines) if w)
+        base["plan_name"] = top_of(sched)[0] if sched else None
         title = (f"{who} allowed {code} at ${amount/100:,.2f} instead of its usual ${rate/100:,.2f} on {n} line{'s' if n != 1 else ''} "
                  f"in {year} ({ratio:.0%} of usual)" + (": paid since an earlier finding at this amount was worked" if continues else ""))
         # the id is _fid("SECOND_RATE", *kp), and kp itself starts with "SECOND_RATE": kept as the first release had it
@@ -6004,6 +6011,8 @@ class Detector:
             "billed_code": billed, "code_pair": pair, "level_drop": level_drop,
             "pos": base.get("pos") or base.get("facility_type_code"), "pos_class": base.get("pos_class") or pos_class(base.get("facility_type_code")),
             "plan": plan, "month": (pay_date or "")[:7] or None, "service_month": (dos or "")[:7] or None,
+            # what a page calls a plan read apart: the line's product in full, or a review's schedule (_emit_pattern)
+            "plan_name": self._plan_label(l, "full") if l is not None else (claim or {}).get("plan_name"),
             "modifier_class": modifier_class(base.get("modifiers_list") or []) if code else None,
             "location": (link or {}).get("location") or self.claim_location.get(base.get("patient_control_number") or "")
                         or (self.npi_location.get(base.get("rendering_provider_npi") or "", "") + " (provider's usual site)"
