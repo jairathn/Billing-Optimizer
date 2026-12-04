@@ -205,6 +205,34 @@ def test_control_production_lists_the_other_patients_never_answered_claim_when_n
 
 
 # ============================================================ a claim EMA calls Rejected, held on the waiting view
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_claim_ema_calls_rejected_after_its_send_is_listed_to_be_fixed_not_held_until_its_answer_is_due(tmp_path, kind,
+                                                                                                       monkeypatch):
+    """Claim F.claim_id(74): a 11102 at $86.66 for a February 10 visit, sent to Blue Cross April 20 (the 837s); Blue Cross's
+    first-filing limit is 90 days from the visit (May 11). EMA's Production report of May 1 calls EMA's claim 74 (charged April
+    20) Rejected: it never reached the payer. Today is May 3. The 837 pass puts the claim on the waiting view until its
+    answer is due (May 20) and, since gapfix G8, the rejected-claims check leaves it to that pass (a note on the waiting row):
+    no item tells anyone to fix and resend it until May 20, nine days after the payer's limit. On 4a4ea05 the check listed
+    it at once (Fix and resubmit, by May 11). Expected: listed now (REJECTED_PRE_PAYER)."""
+    from tests import ema_fixtures as F
+    from tests.test_ema_wiring import charge
+    from tests.test_gap_one_claim import _run, _world
+    rows = [charge(F.link_no(74), cpt="11102", amount=86.66, patient=1, svc=D(2026, 2, 10), posted=D(2026, 4, 20),
+                   status="Rejected")]
+    s, lg = _world(tmp_path, kind, monkeypatch, rows)
+    send(s, tmp_path, [clm837(F.claim_id(74), [("11102", "86.66", "20260210")], payer=BC, member="MEMBER000074")], "20260420")
+    _run(s, "m1", today="2026-05-03")
+    lg.close()
+    got = [dict(r) for r in s.query("SELECT signal, patient_control_number, ema_link, status, appeal_deadline FROM findings "
+                                    "WHERE COALESCE(stale,0)=0 AND signal IN ('NO_ANSWER','REJECTED_PRE_PAYER','NOT_SENT')")]
+    w = json.loads((s.conn.execute("SELECT value FROM meta WHERE key='feed:waiting_837'").fetchone() or ["{}"])[0])
+    row = next((r for r in w.get("claims") or [] if r and r[0] == F.claim_id(74)), None)
+    print("listed:", got, "| waiting row:", row)
+    assert [g for g in got if g["patient_control_number"] == F.claim_id(74) or g["ema_link"] == F.link_no(74)], (
+        f"the rejected claim is on no work list (waiting row {row}); its first-filing limit is May 11")
+    s.close()
+
+
 # ============================================================ an 837 claim and C5's denial of the same claim
 @pytest.mark.parametrize("kind", KINDS)
 def test_an_837_claim_whose_denial_only_ema_shows_is_listed_once(tmp_path, kind, monkeypatch):

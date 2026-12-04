@@ -12560,8 +12560,10 @@ class Detector:
     def run_ema_report_claims(self) -> None:
         """Step 5, from the reports: claims that never left EMA (C3b), claims the reports call Rejected (C3f), and claims
         Production shows no payer answered (G8). A claim the weekly exports' path listed is left to it (that path wins), and
-        so is its EMA claim number. First, with or without EMA's reports, the weekly exports' items yield each visit the
-        practice billed again under a newer bill that only the 837s know (_exports_yield_to_newer_bills)."""
+        so is its EMA claim number; so is one a pass holds on the waiting view, except one the reports call Rejected as of a
+        day after its newest send (_rejected_after_send): listed now. First, with or without EMA's reports, the weekly
+        exports' items yield each visit the practice billed again under a newer bill that only the 837s know
+        (_exports_yield_to_newer_bills)."""
         self._ema_step("exports_yield_to_newer_bills", self._exports_yield_to_newer_bills)
         if not self.ema_on:
             return
@@ -12604,7 +12606,15 @@ class Detector:
                 held = (p.get("claim") or {}).get("patient_control_number")
                 held = held if held in waiting_ids else next((waiting_links[lk] for lk in sorted(links - {None}) if lk in waiting_links),
                                                              None)
-                if held and self._listed_before(p):
+                if held and name == "rejected_claims" and self._rejected_after_send(held, p):
+                    # EMA's report calls the claim Rejected as of a day after its newest send: that send never reached the
+                    # payer either, so no answer will come. Held until its answer is due, it would wait while its filing
+                    # limit runs out; a rejected claim is listed at once (Fix and resubmit), and leaves the waiting view
+                    # (one claim, one place). The pass that held it lists it under its own id once it is due, and takes
+                    # this item over (save: the same claim's chase, or the same EMA claim's)
+                    self.ema_counts[f"{name}_after_send"] += 1
+                    self._unwait(held)
+                elif held and self._listed_before(p):
                     # listed before its claim began waiting: it stays listed as it was (holding a claim on the waiting view
                     # keeps new work from being made early, and never takes work off the list in silence); the claim's own
                     # item takes it over when it is listed (save: the same EMA claim's heir)
@@ -12626,6 +12636,21 @@ class Detector:
                 self._ema_step("left_unsent", self._left_unsent, listed, skip)
         # the waiting view again, with what the report checks and the hand-off added to it
         self._finish_waiting(self.__dict__.get("_wait_since") or "")
+
+    def _rejected_after_send(self, pcn: str, p: dict) -> bool:
+        """Whether a report check's Rejected status for a claim on the waiting view (pcn) is dated after the claim's newest
+        send there: the report knew of that send and still calls the claim rejected, so the send never reached the payer
+        either. A status of the send's own day may be the one before it (a claim corrected and sent again that day, whose
+        answer is still to come): that claim keeps waiting, as one with no day known does."""
+        cd = (self.__dict__.get("_waiting_cds") or {}).get(pcn) or {}
+        sent = real_day(cd.get("sent"))
+        as_of = real_day((p.get("evidence") or {}).get("status_as_of"))
+        return bool(sent and as_of and as_of > sent)
+
+    def _unwait(self, pcn: str) -> None:
+        """Takes a claim off the waiting view: a report check lists it now (_rejected_after_send)."""
+        (self.__dict__.get("_waiting") or {}).pop(pcn, None)
+        (self.__dict__.get("_waiting_cds") or {}).pop(pcn, None)
 
     def _listed_before(self, p: dict) -> bool:
         """Whether the item a report check's proto makes is on record from an earlier run, open and not stale (the store
