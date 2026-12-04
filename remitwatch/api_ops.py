@@ -134,7 +134,7 @@ def analysis_status(conn=None) -> dict:
     # that stopped after its last allowed run: each is said with what stands and what to do (cloud.stopped_note)
     failed = None if going else cloud.stopped_note(last, conn, stalled=status.get("stalled"))
     # what this site reads of EMA's reports (the A/R only, by default here): its lists can differ from the server's
-    return {"press_only": True, "text": cloud.PRESS_ONLY_TEXT, "ema": cloud.ema_reads_text(), "analysed": last.get("analysed"),
+    return {"press_only": True, "text": cloud.PRESS_ONLY_TEXT, "ema": cloud.ema_reads_text(), "analysed": cloud.analysed_of(last, conn),
             "running": going,
             "unchecked": last.get("unchecked"), "failed": failed, "lists": lists,
             "last_run": {k: last.get(k) for k in ("started", "finished", "trigger", "error", "more", "halted", "deferred")}}

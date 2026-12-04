@@ -2095,6 +2095,30 @@ def _last_detection(conn) -> dict | None:
     return {"at": r[1], "run_id": r[0], "trigger": None, "findings": r[2]} if r and r[1] else None
 
 
+def analysed_of(last: dict | None, conn=None) -> dict | None:
+    """When this site last analysed, as the pages say it: the runs' status keeps it ('analysed'). A status written before
+    runs kept it (a run of the code before the owner's decision 1) has none, and the pages then name the analysis the
+    dashboard's copy holds (_last_detection), never "not analysed yet" above the lists that analysis made (catch-up review
+    F-analysed). conn: the dashboard's copy; None opens the one this process serves, only when the status has no
+    'analysed'."""
+    a = (last or {}).get("analysed")
+    if a:
+        return a
+    try:
+        c = conn if conn is not None else SERVING_COPY.connection()
+    except Exception as exc:        # noqa: BLE001  (storage did not answer: the page says what the status says)
+        from . import runlog
+        runlog.caught(exc, "analysed_of", level="warning")
+        return None
+    try:        # a copy never analysed (no detection_runs yet) is a normal state, not a warning on every page's poll
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='detection_runs'").fetchone() is None:
+            return None
+        return _last_detection(c)
+    finally:
+        if conn is None:
+            c.close()
+
+
 # why a run handed the analysis on, in the note's words (the self-regulation's worst pressure names its own)
 DEFER_REASONS = {
     "time": "This run did not have the time left for it, so a fresh run does it.",
@@ -3278,7 +3302,7 @@ def setup_status(base_url: str | None = None, probe: bool = True) -> dict:
     if not server:      # the owner's decision 1: this site analyses only on a press; the page says when it last did
         out["press_only"] = True
         out["press_text"] = press_only_text()
-        out["analysed"] = (out.get("last_cycle") or {}).get("analysed")
+        out["analysed"] = analysed_of(out.get("last_cycle")) if out.get("has_data") else (out.get("last_cycle") or {}).get("analysed")
     required = [c for c in checks if c["key"] in (("password", "dropbox_app", "dropbox_token", "data_folder", "store") if server else
                                                     ("password", "cron_secret", "dropbox_app", "dropbox_token", "data_folder", "state_folder"))]
     out["ready"] = all(c["ok"] for c in required)

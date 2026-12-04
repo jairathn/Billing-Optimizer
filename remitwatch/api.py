@@ -4126,7 +4126,7 @@ def _cloud_sync_status() -> dict:
             # the owner's decision 1: this site analyses only on a press; every page says when it last did, and that the
             # last run did not finish its work: an error, the platform stopping it (its lock left, no status of its own:
             # cloud.run_killed), or the chain stopping after its last allowed run
-            "press_only": True, "analysed": lc.get("analysed"), "unchecked": lc.get("unchecked"),
+            "press_only": True, "analysed": cloud.analysed_of(lc), "unchecked": lc.get("unchecked"),
             "last_failed": bool(lc.get("error") or lc.get("halted") or cloud.run_killed(st.get("stalled"), lc)) and not st.get("running")}
 
 
