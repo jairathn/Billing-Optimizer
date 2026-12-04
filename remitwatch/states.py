@@ -3383,10 +3383,11 @@ def takeback_rows(fx: dict, tb: dict, credit: int) -> list[dict]:
 NOT_OURS_OR_NOT_COVERED = WRONG_PAYER_CARCS | frozenset({"96", "204", "49"})
 
 # #677's exception (release check of 4 Dec 2026, F7): an answer that names another payer to bill (NM1*PR, the corrected
-# priority payer) while that payer has not answered the claim settles nothing. The plan may still owe the service, and the
-# patient's payment may then be owed back, so the service stays listed as it was before #677. False turns the exception
-# off (the owner's question), and #677 closes such a credit again
-NAMED_PAYER_HOLDS = True
+# priority payer) while that payer has not answered the claim. Built and switched off: the owner decided on 4 Dec 2026 that
+# #677 closes such a credit too, as a denial the patient paid in full is closed, rather than list the patient's payment as
+# a refund while the named payer has not answered. True turns the hold on: the service is then listed as it was before
+# #677 until the named payer answers. A named Medicaid plan keeps the credit listed either way (_names_medicaid)
+NAMED_PAYER_HOLDS = False
 # payer groups that hold many payers or every name the rules place only roughly: a name in one is matched by its own words
 _LOOSE_GROUPS = frozenset({"Unknown", "Medicare (other)", "Medicaid (other)"})
 

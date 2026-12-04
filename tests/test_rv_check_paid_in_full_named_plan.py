@@ -1,4 +1,4 @@
-"""Release check of wip/rv-fix (4 Dec 2026), a report beside F7: the same hole in settled.settled_by_patient.
+"""Release check of wip/rv-fix (4 Dec 2026), a report beside F7: the same question for settled.settled_by_patient.
 
 What the code does: settled.settled_by_patient (called from states._decide, rule settled_by_patient, under the owner's
 switch patient_paid_settles) closes a payer's denial as done when EMA shows the patient paid the whole charge of the
@@ -8,17 +8,16 @@ another payer to bill (NM1*PR, the corrected priority payer) that has not answer
 
 Here traditional Medicare answers a visit CO-109 and names a Medicare Advantage plan to bill. That plan never answered.
 The patient paid the whole $223.65 on the claim's line. The denial is closed as "settled by the patient ... leaves nothing
-to collect", although the plan may still owe the service and the patient's payment may then be owed back. Whether that
-closure should wait for the named plan is the owner's to decide: the first test shows the hole and is marked as expected
-to fail until the owner answers; the second pins the owner's rule where no payer is named. Every patient, claim, payer
-and amount is invented. Both store kinds."""
+to collect", although the plan may still owe the service and the patient's payment may then be owed back. The owner
+decided on 4 Dec 2026 that it stays closed: a refund takes money from the practice, so the patient's payment of the whole
+charge settles the denial whether or not the answer names another payer to bill, as #677 closes the patient's credit. The
+first test pins that with a named plan that never answered, the second where no payer is named. Every patient, claim,
+payer and amount is invented. Both store kinds."""
 from __future__ import annotations
 
 import datetime as dt
 import os
 import sys
-
-import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -31,9 +30,6 @@ SVC = dt.date(2024, 2, 29)              # a leap day
 DAY = SVC.isoformat()
 TODAY = "2024-06-03"
 MA_PLAN = "TESTCARE MEDICARE ADVANTAGE"
-QUESTION = ("owner question: should the patient's payment of the whole charge settle a payer's denial "
-            "(settled.settled_by_patient, rule settled_by_patient, called from states._decide) while the payer's answer names "
-            "another payer to bill (NM1*PR) that has not answered the claim?")
 
 
 def after(d: int) -> dt.date:
@@ -63,13 +59,15 @@ def _denial(store):
     return [r for r in items(store) if r["signal"] != "CREDIT_BALANCE" and r["procedure_code"] == "99214"]
 
 
-@pytest.mark.xfail(strict=True, reason=QUESTION)
-def test_a_denial_the_patient_paid_in_full_stays_listed_while_the_named_plan_has_not_answered(world, tmp_path):
+def test_a_denial_the_patient_paid_in_full_is_settled_also_while_the_named_plan_has_not_answered(world, tmp_path):
+    """The owner's decision of 4 Dec 2026: a named plan that never answered does not hold the closure."""
     store, lg = world
     _world(store, lg, tmp_path, n=91, names_plan=True)
     run(store, TODAY)
+    rows = store.conn.execute("SELECT corrected_payer_name FROM claims WHERE corrected_payer_name IS NOT NULL").fetchall()
+    assert rows and rows[0][0] == MA_PLAN, rows          # the 835 names the plan to bill
     den = _denial(store)
-    assert den and not [r for r in den if r["state_rule"] == "settled_by_patient"], (brief(den), [r["state_basis"] for r in den])
+    assert [(r["work_state"], r["state_rule"]) for r in den] == [("done", "settled_by_patient")], (brief(den), [r["state_basis"] for r in den])
 
 
 def test_without_a_named_payer_the_patients_whole_payment_settles_the_denial(world, tmp_path):

@@ -14,7 +14,10 @@ states._payer_answered counts an answer from the named id as the named payer's, 
 id only, or by name and id with the plan answering under another spelling of its name, the credit closes as #677 has it
 once the plan has denied the claim too. A plan named by an id no answer carries is still waited for (control below, and
 the fixer's test_a_plan_named_by_its_id_alone_holds_the_credit). Every patient, claim, payer and amount is invented. Both
-store kinds."""
+store kinds.
+
+The owner switched the named-payer hold off on 4 Dec 2026 (states.NAMED_PAYER_HOLDS; tests/test_owner_677_named_plan.py).
+The tests here switch it on (the fixture _hold_on) and hold its rules for the day it is switched on."""
 from __future__ import annotations
 
 import os
@@ -25,12 +28,18 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from remitwatch import states  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
 from tests.test_rv_check_677_named_plan import (MA_PLAN, TODAY, _answer, _as_before_677, _closed_as_677, _credit,  # noqa: E402
                                                 _denials, _ema, _lines, _why, after)
 from tests.test_sweep_fix3 import _env, kind, remit, run, world  # noqa: E402,F401
 
 PLAN_ID = "TESTMAPLAN"
+
+
+@pytest.fixture(autouse=True)
+def _hold_on(monkeypatch):
+    monkeypatch.setattr(states, "NAMED_PAYER_HOLDS", True)
 
 
 @pytest.mark.parametrize("named", ["id_only", "name_and_id_other_spelling"])

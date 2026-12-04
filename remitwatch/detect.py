@@ -997,6 +997,16 @@ def second_rate_reason(ratio: float, key_tier: str, tiers: Counter, states: Coun
     return ". ".join(parts) + ".", True
 
 
+def _left_out_note(note: str, n: int, k: int) -> str:
+    """A new routine-rate review's note when it leaves claims out (Detector._listed_or_due): its reason counts all `n` lines
+    the payer paid at the amount, and `k` of them, past their due dates before any review listed them, are not on it. The
+    note says so, so its counts and the claims it lists add up for a person checking it by hand."""
+    said = (f"{k} of them were past their due dates before any review listed them, so they are not listed here" if k > 1
+            else "1 of them was past its due date before any review listed it, so it is not listed here")
+    head = note.strip().rstrip(".")
+    return (head + ". " if head else "") + f"The payer paid this amount on {n} lines in all. {said}."
+
+
 # Items that stand for many claims, each with its own filing deadline (evidence 'deadlines'): a routine-rate review and a
 # repricing request. Their amount is every claim's; the deadline views count each claim by its own date (pattern_windows).
 PATTERN_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE")
@@ -1449,6 +1459,8 @@ class Detector:
         self.line_to_pattern: dict[str, str] = {}
         self.claim_to_pattern: dict[tuple, str] = {}    # (claim id, code, date, allowed): a remittance delivered again has new line keys
         self.pattern_lines: dict[str, list] = defaultdict(list)
+        # the claims every routine-rate review on file lists (line keys, claim rows), read when first needed (_listed_in_a_review)
+        self._review_claims: tuple[set, set] | None = None
         for fid, code, ev in store.conn.execute("""SELECT finding_id, procedure_code, evidence FROM findings WHERE signal='SECOND_RATE'
                                                    AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL)"""):
             e = json.loads(ev) if ev else {}
@@ -4711,8 +4723,69 @@ class Detector:
                 continues = _fid("SECOND_RATE", *kp)
                 n += 1
                 kp = ("SECOND_RATE", grp, year, code, ylabel, pos, amount, "continuation", n)
+            # the reason above reads every line (the payer's routine); the review lists the claims a one-off item would list
+            # (_listed_or_due): a claim already past its due date is its own one-off item, which save makes only when it is
+            # on file, unless a review on file already lists it
+            lines, late, days_of = self._listed_or_due(group, grp)
+            for one_off in late:
+                self._emit(*one_off)
+            if not lines:
+                continue
+            if late:
+                tiers = Counter(l.get("provider_tier") or "unknown" for l in lines)
+                states = Counter(state_of(l) for l in lines)
+                plans = Counter((l.get("contract_class") or "").strip() or "(none)" for l in lines)
+                note = _left_out_note(note, len(group), len(late))       # the reason counts them: the note says they are left out
             self._emit_pattern(kp, lines, rate, note, continues, by_tier=tiers, by_state=states, by_plan=plans,
-                               at_amount=self.yard_obs.get(r.get("payer_key"), {}).get(amount, 0), for_code=r["n"], left=left)
+                               at_amount=self.yard_obs.get(r.get("payer_key"), {}).get(amount, 0), for_code=r["n"], left=left,
+                               days_of=days_of)
+
+    def _listed_or_due(self, group: list, grp: str) -> tuple[list, list, dict]:
+        """detect.save's T-N4 rule, claim by claim, for a routine-rate review: (the lines the review lists, the one-off items
+        of the others, each listed line's dates as _claim_last_day gives them). save makes no new rate item already past its
+        due date. A one-off item is due on its claim's own due date, and a review on the last of its claims' due dates, so a
+        new review with claims on both sides of their due dates was made with every claim (release check of rv-fix: ten
+        claims and $176.00 listed where one-off items of the same claims listed five and $88.00). Now a claim past its own
+        due date (our target date, as a one-off item of it is due) stays with the review only when a review on file already
+        lists it (_listed_in_a_review), as save never drops an item on file. Any other such claim is the one-off item it
+        would be, which save makes only when that item is on file. A claim with no date (no payment date on its remittance)
+        stays, as a one-off item with no due date is made. `group`: the review's (line, one-off item) pairs."""
+        keep, late, days_of = [], [], {}
+        for l, one_off in group:
+            got = self._claim_last_day(l, grp, "SECOND_RATE")
+            days = got[0]
+            if days and days[0] < self.today and not self._listed_in_a_review(l):
+                late.append(one_off)
+                continue
+            keep.append(l)
+            days_of[l["line_key"]] = got
+        return keep, late, days_of
+
+    def _listed_in_a_review(self, l: dict) -> bool:
+        """Whether a routine-rate review on file lists this claim: by its line, or by its claim row (claim id, code, date of
+        service, allowed: a remittance delivered again has new line keys). Any review on file counts, under its own id or
+        another (a review whose payer group or rate label moved since keeps its claims listed in the review that holds them
+        now). The reviews on file are read once a run, when first asked; one whose evidence cannot be read lists nothing
+        (counted, never raised)."""
+        if self._review_claims is None:
+            keys: set = set()
+            rows: set = set()
+            for code, raw in self.conn.execute("SELECT procedure_code, evidence FROM findings WHERE signal='SECOND_RATE'"):
+                try:
+                    ev = json.loads(raw) if raw else {}
+                except ValueError as exc:
+                    from .runlog import caught
+                    caught(exc, "detect.listed_in_a_review", level="warning")
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                keys.update(k for k in ev.get("line_keys") or [] if isinstance(k, str))
+                rows.update((c[0], code, c[1], c[2]) for c in ev.get("claims") or []
+                            if isinstance(c, list) and len(c) >= 3 and all(x is None or isinstance(x, (str, int)) for x in c[:3]))
+            self._review_claims = (keys, rows)
+        keys, rows = self._review_claims
+        return l["line_key"] in keys or \
+            (l.get("patient_control_number"), l.get("procedure_code"), l.get("service_date"), l.get("allowed_cents")) in rows
 
     def _still_short(self, lines: list) -> tuple[list, list]:
         """The lines of a routine-rate review the payer has not answered again since: (still short, left). A line leaves
@@ -5262,9 +5335,10 @@ class Detector:
 
     def _emit_pattern(self, kp: tuple, lines: list, rate: int | None, note: str, continues: str | None, by_tier: Counter | None = None,
                       by_state: Counter | None = None, by_plan: Counter | None = None, at_amount: int | None = None, for_code: int | None = None,
-                      left: list | None = None) -> None:
+                      left: list | None = None, days_of: dict | None = None) -> None:
         """One SECOND_RATE finding for these lines, with each claim's filing deadline; `left`, the claims that left it since
-        (_still_short), named in its evidence."""
+        (_still_short), named in its evidence. `days_of`: each line's dates where the caller worked them out already
+        (_listed_or_due), by line key."""
         _sig, grp, year, code, tier, pos, amount = kp[:7]
         rate = rate or max((l.get("allowed_cents") or 0) for l in lines)
         n = len(lines)
@@ -5276,7 +5350,7 @@ class Detector:
         deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
         dated: dict[str, tuple] = {}        # each claim's (due date, the payer's own last day where later); due: its last day
         for l in lines:
-            days, why = self._claim_last_day(l, grp, "SECOND_RATE")
+            days, why = (days_of or {}).get(l["line_key"]) or self._claim_last_day(l, grp, "SECOND_RATE")
             if days:
                 deadlines.append((days[0], why))
                 due[l["line_key"]], dated[l["line_key"]] = _last_of(days), days

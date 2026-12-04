@@ -200,7 +200,9 @@ def test_patterns_and_whole_claim_denials_count_the_same_on_the_home_screen_and_
                    who=f"SAMPLE*P{n:05d}****MI*M{n:08d}")
     # Aetna (180 days from the remittance) allows $700, but $400 on one plan: a routine second rate. Its claims' windows
     # closed ten days ago, close in three days, and close in five months. The usual visits sit beside each batch, so the
-    # rate holds in whichever calendar year a batch falls.
+    # rate holds in whichever calendar year a batch falls. The pattern is made eleven days ago, while every claim was
+    # inside its window: a review on file keeps its claims past their due dates, and a new one lists only the claims a
+    # one-off item of them would list (release check of rv-fix, F1)
     paid = lambda back: ymd(today - timedelta(days=back))                       # noqa: E731
     for k, back in enumerate((190, 177, 30)):
         add_file(tmp_path, db, [visit(1000 + 100 * k + i, "700.00", paid(back + 10), "PPO") for i in range(25)]
@@ -211,6 +213,7 @@ def test_patterns_and_whole_claim_denials_count_the_same_on_the_home_screen_and_
     add_file(tmp_path, db, [clm(pcn(90 + i), "4", sv("99214", "223.65", "0.00", cas=f"CAS*CO*{carc}*223.65~", dos=dos), dos=dos, charge="223.65")
                             for i, carc in enumerate(("197", "16", "97", "29", "208"))], paid(30))
     st = Store(db)
+    Detector(st, run_id="mix-made", today=(today - timedelta(days=11)).isoformat()).run()
     Detector(st, run_id="mix").run()
     assert st.conn.execute("SELECT COUNT(*) FROM findings WHERE signal='SECOND_RATE'").fetchone()[0] == 1
     # the CO-208 claim (the clinician's NPI not matched) is an enrollment question on the owner's line (guard JLM)
