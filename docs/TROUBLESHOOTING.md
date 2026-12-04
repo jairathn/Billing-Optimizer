@@ -240,6 +240,13 @@ the payer then paid shows no "Put it back on the list": the run closed it as Pai
 (the report stays on record, out of force, with `ended_at` empty: `mistakes.in_force_sql`). A "Put it back on the list"
 folded from Vercel's journal after that run is a `not_applied` line in the item's history, and nothing changes.
 
+**An Undo did not undo.** The toast's Undo after a status change is refused, with the reason in words, when anything
+changed the item after that change (another person, a second change, an analysis), when it comes too long after the
+change, or while a fax for the item is going out; nothing changes then. On Vercel an instance can take an Undo on a copy
+drawn before a run that analysed the item: the next run keeps the item as it is, writes a `not_applied` line ("Undo
+pressed: not applied, ...") in the item's history and an `undo_refused` event (finding id and reason) in its log. An
+undone change stays in the history as `undone` beside its `undo` line; neither counts as work or as a decision.
+
 **Billing notes read by keywords only** (the Data tab's line under EMA's reports: "... read by the AI, ... by keywords
 only"). The A/R note reader (remitwatch/note_reader.py) reads each new billing note once, when the A/R report is read,
 on a site whose `ANTHROPIC_API_KEY` is set. A note it did not read keeps the keyword reader's kind, exactly as before

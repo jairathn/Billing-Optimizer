@@ -214,6 +214,22 @@ and shows only where the What column has room for it whole (a CSS container quer
 has it. The weekly report has one line (`mistakes.week_line`) and the diagnostic bundle has
 `listed_by_mistake.json` (`mistakes.bundle_counts`: counts, dollars and finding ids by pattern; never a note or a person).
 
+## Undo of a status change
+
+The toast after a status change in an item's panel offers Undo for 10 seconds (static/features.js `panelUndo`). The answer
+to `POST /api/findings/{id}/status` names the change (`change`, an id; on Vercel the journal entry's own), and the Undo
+posts `{"undo_of": that id}` and nothing else. The change's line in `finding_events` keeps, in its `undo` column, what the
+item had before it (`actions.UNDO_FIELDS`, the state the run wrote, the reports it ended) and a digest of what it had right
+after. `actions.undo_change` puts all of that back only while the item stands as the change left it: no later decision in
+its history, the same digest (no other person, no run, no second change), within `actions.UNDO_SECONDS`, and no fax for
+the item going out. Otherwise it is refused (409, with the reason in words) and nothing changes. The change's line stays as
+`undone` and the Undo writes an `undo` line: neither is a decision (`DECIDING_KINDS`) nor anybody's work (`states._rw`,
+`results.work_of`, `api.people`, `hindsight`), so every rule reads the item as if the change was never made, and the
+drawer says "Marked Sent, then undone". On a server it is one transaction on the store. On Vercel it is checked on the
+dashboard's copy, journaled (`status_undo`) and applied to the copy at once, and the next run folds it once by its entry
+id (`actions.apply_status_undo`). An Undo the copy took but the store image refuses (a run analysed the item in between)
+leaves the item as it is, with a `not_applied` line that says why, and an `undo_refused` event in that run's log.
+
 ## Serving
 
 `api.py` exposes JSON endpoints: `brief` (everything Today and Bigger wins show, and the red number on each category tab), `desk` (a category page's tiles and kinds of work), `claims/search` and `claims/{bill}` (find a claim; the whole bill), `fees/payers` and `fees/letter` (payment fees by payer and each payer's request letter), summary, findings with filters and CSV export, `worklist/counts`, finding detail, payer rates, `breakdown` (any one or two of 23 dimensions with denominators), `progress`, `alerts`, `sync/status`, `sync/run`, the Dropbox webhook, the appeal packet endpoints, `coverage` (how complete the newest months are and which payer weeks are missing) and `activity/overview|trend|recent|provider/{id}` (what each clinician did). `static/index.html`, `static/features.js`, `static/providers.js`, `static/today.js`, `static/desk.js` and `static/claim.js` are a single-page dashboard (vanilla JS, Chart.js from a CDN, no build step). The scripts share one global scope, so a test checks that no top-level name is declared twice.
