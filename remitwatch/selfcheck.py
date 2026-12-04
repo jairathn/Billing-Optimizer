@@ -2323,6 +2323,7 @@ def _hold(conn: sqlite3.Connection, run_id: str, at: str, ctx: dict, results: li
     conn.execute(f"INSERT OR IGNORE INTO findings ({', '.join(cols)}) SELECT {', '.join(cols)} FROM temp.sc_new_rows")
     for tb in ("sc_new", "sc_new_rows"):
         conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
+    unmoved = _unmove_heirs(conn, run_id)
     if ev_cols:
         conn.execute("DELETE FROM finding_events WHERE run_id = ?", (run_id,))
     person = _reapply_person_changes(conn, ctx.get("events_max"))
@@ -2339,7 +2340,47 @@ def _hold(conn: sqlite3.Connection, run_id: str, at: str, ctx: dict, results: li
     return {"held_items": len(held_rows), "held_events": len(events), "held_closures": closures,
             "kept_items": conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0], "new_items": len(new_ids),
             "new_items_cents": cents(new_ids), "new_items_held": len(held_new), "new_items_held_cents": cents(held_new),
-            "new_items_why": why_new, "person_changes": person}
+            "new_items_why": why_new, "person_changes": person, "heirs_put_back": unmoved}
+
+
+def _unmove_heirs(conn: sqlite3.Connection, run_id: str) -> int:
+    """A held run's items are put back under the ids they had (_hold), so what that run's save moved to their heirs comes
+    back with them: the faxes, packets, history and reports (detect.Detector.save and carry_to_heirs move them before the
+    self-check runs), the payer's letters tied to the item, and the older ids that pointed at the item. Else, while safe
+    mode holds, the item shows no fax and no history, its appeal is not chased, and the guard against a second appeal does
+    not see the first (catch-up review F-held). Only the run's own pairs (finding_heirs.run_id) whose old id is listed again
+    and whose heir is in no list; the save makes each heir once, from one old id. Returns the pairs put back."""
+    if not _has_table(conn, "finding_heirs"):
+        return 0
+    pairs = conn.execute("""SELECT old_id, new_id FROM finding_heirs WHERE run_id = ? AND old_id <> new_id
+                            AND old_id IN (SELECT finding_id FROM findings)
+                            AND new_id NOT IN (SELECT finding_id FROM findings)""", (run_id,)).fetchall()
+    if not pairs:
+        return 0
+    back = {n: o for o, n in pairs}
+    for table in ("faxes", "appeal_packets", "finding_events", "item_reports"):
+        if _has_table(conn, table):
+            conn.executemany(f"UPDATE {table} SET finding_id = ? WHERE finding_id = ?", [(o, n) for n, o in back.items()])
+    if _has_table(conn, "faxes"):           # a payer's letter tied to the item (or offered to it) names it in its record
+        for key, doc in conn.execute("SELECT fax_key, doc FROM faxes WHERE direction = 'in' AND doc IS NOT NULL").fetchall():
+            try:
+                d = json.loads(doc)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            changed = False
+            for field in ("tied", "suggested"):
+                ids = d.get(field)
+                if isinstance(ids, list) and any(i in back for i in ids):
+                    d[field] = list(dict.fromkeys(back.get(i, i) for i in ids))
+                    changed = True
+            if changed:
+                conn.execute("UPDATE faxes SET doc = ? WHERE fax_key = ?", (json.dumps(d, default=str), key))
+    # an older id the run pointed at the heir points at the item again; the item, listed again, is nobody's heir
+    conn.executemany("UPDATE finding_heirs SET new_id = ? WHERE new_id = ? AND old_id <> ?", [(o, n, o) for n, o in back.items()])
+    conn.execute("DELETE FROM finding_heirs WHERE old_id = new_id OR old_id IN (SELECT finding_id FROM findings)")
+    return len(pairs)
 
 
 # The owner's acceptance of a release's changes, written in the code because the owner asked for it instead of pressing
