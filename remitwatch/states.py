@@ -1481,6 +1481,16 @@ def _resends_837(fx: dict) -> list[dict]:
     recv = min(recv, ans) if recv else None
     lead = _add(ans, -SEND_LEAD_DAYS) or ans
     pcn = f.get("patient_control_number")
+    # the independent check of 4 Dec 2026: in those days a send is the denial's work only when it went to the payer that
+    # answered (the company the 835's payer stands for, or a payer id this claim went to before the answer could have been
+    # made: on or before the received date, else before those days), so the same claim billed to the patient's other plan
+    # is not; and, with no received date, a replacement claim of the answer's own claim id only when an earlier send of that
+    # claim was still waiting for an answer (sent on or after the payer's last answer of it before this one), since the
+    # replacement may be the very claim this answer answers
+    before = {x.get("payer_id") for x in sends if x["claim_id"] == pcn and x["freq"] != "8" and x.get("payer_id")
+              and (x["date"] <= recv if recv else x["date"] < lead)}
+    last = max((str(x.get("date") or "")[:10] for x in fx["r835"]["rows"] if x.get("pcn") == pcn and x.get("status") != "22"
+                and str(x.get("date") or "")[:10] < ans), default="")
     out = []
     for s in sends:
         if s["freq"] == "8":
@@ -1491,8 +1501,20 @@ def _resends_837(fx: dict) -> list[dict]:
         same = (s.get("payer_id") in answered) or (bool(company) and company == mine)
         if not same and not elsewhere:
             continue
+        if same and lead <= s["date"] <= ans and not ((bool(company) and company == mine) or s.get("payer_id") in before):
+            # the claim billed to another payer in those days: a bill elsewhere (work only where the reason asks for one,
+            # by the rule below), never a send to the payer that answered
+            same = False
+            if not elsewhere:
+                continue
         if same and lead <= s["date"] <= ans:
-            if (s["date"] <= recv) if recv else not (s["freq"] == "7" or submission_no(s["claim_id"]) > submission_no(pcn)):
+            if recv:
+                if s["date"] <= recv:
+                    continue
+            elif not (submission_no(s["claim_id"]) > submission_no(pcn)
+                      or (s["freq"] == "7" and (s["claim_id"] != pcn
+                                                or any(x["claim_id"] == pcn and x["freq"] != "8" and last <= x["date"] < s["date"]
+                                                       for x in sends)))):
                 continue
         elif s["date"] <= (after if same else min(after, since)):
             continue

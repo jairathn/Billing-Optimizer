@@ -2908,13 +2908,24 @@ def _post_step(f: dict, fx: dict, st: dict):
         p = S._ev(f).get("posted_off")
         if isinstance(p, dict) and p.get("rows"):
             # #700: EMA posted an answer's reason 23, 18 or B13 as an adjustment; that posting is the whole credit
-            from .once import POSTED_NOT_OWED
-            top, many = p["rows"][0], len(p["rows"]) > 1
+            from .once import POSTED_NOT_OWED, posted_off_taken
+            pos = [r for r in p["rows"] if int(r.get("cents") or 0) > 0] or p["rows"]
+            top, many = pos[0], len(pos) > 1
             what = "-".join(x for x in (str(top.get("grp") or ""), str(top.get("code") or "")) if x)
-            action = (f"Posting problem in EMA: reverse {top.get('payer') or 'the payer'}'s {what} adjustment of {usd(top.get('cents'))}, "
-                      f"posted {day(top.get('first'))} on this claim. That reason reports {POSTED_NOT_OWED.get(str(top.get('code')), 'no money off the claim')}"
-                      f", never money off the claim, so EMA's credit of {usd(credit)} is nobody's money: do not refund it.")
-            steps = [f"Find the adjustment{'s' if many else ''} in EMA (the rows below) and reverse {'them' if many else 'it'}.",
+            gross, back = posted_off_taken(p)
+            why = (f"That reason reports {POSTED_NOT_OWED.get(str(top.get('code')), 'no money off the claim')}, never money off the "
+                   f"claim, so EMA's credit of {usd(credit)} is nobody's money: do not refund it.")
+            if back:
+                # the independent check of 4 Dec 2026: part of it was taken back since; only what is still posted is reversed
+                action = (f"Posting problem in EMA: reverse the {usd(p.get('cents'))} still posted of {top.get('payer') or 'the payer'}'s "
+                          f"{what} adjustment{'s' if many else ''} on this claim ({usd(gross)} posted, {usd(back)} of it taken back "
+                          f"since). {why}")
+            else:
+                action = (f"Posting problem in EMA: reverse {top.get('payer') or 'the payer'}'s {what} adjustment of {usd(top.get('cents'))}, "
+                          f"posted {day(top.get('first'))} on this claim. {why}")
+            steps = [(f"Find the adjustment{'s' if many else ''} and what was taken back of {'them' if many else 'it'} in EMA (the rows "
+                      f"below), and reverse the {usd(p.get('cents'))} still posted." if back else
+                      f"Find the adjustment{'s' if many else ''} in EMA (the rows below) and reverse {'them' if many else 'it'}."),
                      "If the first payer's own contractual adjustment on this claim was never posted, post it as its 835 shows it.",
                      "Check the claim's balance against the 835s: it should no longer show a credit.",
                      "Then mark it posted."]

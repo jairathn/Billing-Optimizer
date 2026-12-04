@@ -25,7 +25,8 @@ function labelOf(b, sig){ return (b.labels||{})[sig] || {label: sig, next: '', w
 // a credit nobody is owed (the rules' posting rules: a takeback EMA never posted, EMA's own posting) is named on the Work list
 // as what it is, a posting problem in EMA, never as money to refund (the owner, 4 Dec 2026)
 const POSTING_CREDIT = new Set(['credit_unposted_takeback', 'credit_posting_gap']);
-const POSTING_LABEL = {label: 'Posting problem in EMA: nothing is owed back', short: 'Posting problem in EMA'};
+const POSTING_LABEL = {label: 'Posting problem in EMA: nothing is owed back', short: 'Posting problem in EMA',
+  next: 'Fix the posting in EMA as the item shows. Nobody is owed the credit: do not refund it.'};
 function rowLabelOf(b, r){ return r.signal === 'CREDIT_BALANCE' && POSTING_CREDIT.has(r.state_rule) ? POSTING_LABEL : labelOf(b, r.signal); }
 // today as the site counts it: the brief's date, the practice's day (a window stays open until midnight where the practice
 // is), so the page agrees with the lists on which windows are still open. Before the brief is read: the reader's own day.

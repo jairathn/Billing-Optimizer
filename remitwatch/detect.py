@@ -14443,8 +14443,9 @@ class Detector:
                 ev["medicare_kept"] = {"payer": kept["payer"], "ema_cents": kept["ema_cents"]}     # why Medicare's 60 days stand
             if posted_off:
                 ev["posted_off"] = posted_off        # the proof: EMA's adjustments of reasons that never take money off a claim
-                ev["next_step"] = ("Fix EMA's posting: reverse the adjustment it posted for the payer's reason "
-                                   f"{posted_off['rows'][0]['code']}; nobody is owed the credit.")
+                taken = once.posted_off_taken(posted_off)[1]
+                ev["next_step"] = ("Fix EMA's posting: reverse " + (f"the {_usd(posted_off['cents'])} still posted of " if taken else "")
+                                   + f"the adjustment it posted for the payer's reason {posted_off['rows'][0]['code']}; nobody is owed the credit.")
             size = credit
             if by835:
                 # the money owed back as the 835s size it; a credit nobody is owed keeps EMA's amount, the posting to fix

@@ -128,6 +128,8 @@ def test_the_work_list_and_the_drawer_name_a_posting_credit_a_posting_problem_in
     today_js = (STATIC / "today.js").read_text()
     assert "const POSTING_CREDIT = new Set(['credit_unposted_takeback', 'credit_posting_gap']);" in today_js
     assert "short: 'Posting problem in EMA'" in today_js
+    # an item with no next step of its own still says what to do (the independent check of 4 Dec 2026)
+    assert "next: 'Fix the posting in EMA as the item shows. Nobody is owed the credit: do not refund it.'};" in today_js
     assert ("function rowLabelOf(b, r){ return r.signal === 'CREDIT_BALANCE' && POSTING_CREDIT.has(r.state_rule) ? POSTING_LABEL "
             ": labelOf(b, r.signal); }") in today_js
     desk = (STATIC / "desk.js").read_text()

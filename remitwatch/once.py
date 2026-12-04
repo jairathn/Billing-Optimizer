@@ -1301,15 +1301,37 @@ def credit_posted_off(det, link: Any, credit: int, money_in: int, charge: int, p
         runlog.caught(exc, "once.credit_posted_off", level="warning")
         return None
     net: dict = defaultdict(int)
+    posted: dict = defaultdict(int)
     for _s, _c, _g, code, _p, cents, _f in rows:
         net[str(code or "")] += int(cents or 0)
+        posted[str(code or "")] += max(0, int(cents or 0))
     held = sum(max(0, net[c]) for c in POSTED_NOT_OWED)
     if not held or credit > held + TOLERANCE_CENTS:
         return None
+    # the independent check of 4 Dec 2026: an 18 or a B13 rightly takes a copy's charge off the claim (the service was
+    # answered on another claim, or paid before), so it explains a credit only when the claim was settled without it (the
+    # credit is the whole of it). A credit smaller than it is money paid on the copy (the patient's, or the payer's paid
+    # twice): a refund to decide as before, never nobody's money
+    dup = sum(max(0, net[c]) for c in ("18", "B13"))
+    if dup and credit + TOLERANCE_CENTS < dup:
+        return None
+    # every posting of a code still standing, its takebacks too (negative), the largest code first and its largest posting
+    # at the head: what is still posted is the code's net, the part to reverse, never a posting already taken back
     out = [{"svc": s, "cpt": c, "grp": g, "code": str(code), "payer": p, "cents": int(cents or 0), "first": f}
-           for s, c, g, code, p, cents, f in rows if str(code or "") in POSTED_NOT_OWED and int(cents or 0) > 0]
-    out.sort(key=lambda r: (-r["cents"], str(r["first"] or ""), str(r["cpt"] or "")))
-    return {"cents": held, "rows": out[:8], "money_in_cents": money_in, "charge_cents": charge}
+           for s, c, g, code, p, cents, f in rows if str(code or "") in POSTED_NOT_OWED and int(cents or 0) and net[str(code or "")] > 0]
+    out.sort(key=lambda r: (-net[r["code"]], r["cents"] <= 0, -abs(r["cents"]), str(r["first"] or ""), str(r["cpt"] or "")))
+    stand = [c for c in POSTED_NOT_OWED if net[c] > 0]
+    return {"cents": held, "rows": out[:8], "money_in_cents": money_in, "charge_cents": charge,
+            "net": {c: net[c] for c in stand}, "posted": {c: posted[c] for c in stand}}
+
+
+def posted_off_taken(p: dict) -> tuple[int, int]:
+    """What EMA posted of credit_posted_off's reasons (before any takeback) and how much of that it took back since, in
+    cents: (posted, taken back). Taken back is 0 within the tolerance."""
+    held = int(p.get("cents") or 0)
+    gross = sum(int(v or 0) for v in (p.get("posted") or {}).values()) or held
+    back = gross - held
+    return gross, back if back > TOLERANCE_CENTS else 0
 
 
 def credit_posted_decided(ev: dict, whole: int, res: dict, put) -> dict | None:
@@ -1318,20 +1340,37 @@ def credit_posted_decided(ev: dict, whole: int, res: dict, put) -> dict | None:
     p = ev.get("posted_off")
     if not isinstance(p, dict) or not p.get("rows"):
         return None
-    top = p["rows"][0]
-    more = len(p["rows"]) - 1
+    pos = [r for r in p["rows"] if int(r.get("cents") or 0) > 0]
+    if not pos:
+        return None
+    top = pos[0]
+    more = len(pos) - 1
+    held = int(p.get("cents") or 0)
+    gross, back = posted_off_taken(p)
 
     def what(r: dict) -> str:
         return "-".join(x for x in (str(r.get("grp") or ""), r["code"]) if x)
 
     res["credit_cents"] = 0
     res["deadline"] = res["deadline_basis"] = res["last_window"] = res["late_window"] = res["legal_deadline"] = None
-    also = f" (and {more} more such adjustment{'s' if more > 1 else ''}, {_usd(p['cents'])} in all)" if more else ""
-    text = (f"EMA shows a credit of {_usd(whole)} on this claim only because it posted {top.get('payer') or 'a payer'}'s {what(top)} of "
-            f"{_usd(top['cents'])} as an adjustment{also}: that reason reports {POSTED_NOT_OWED[top['code']]}, never money off the "
-            "claim. Reverse it in EMA; nobody is owed the credit")
+    # the independent check of 4 Dec 2026: part of it taken back since, only what is still posted is reversed (reversing
+    # the whole would leave the claim owing what was taken back)
+    extra = ([f"and {more} more such adjustment{'s' if more > 1 else ''}, {_usd(gross)} in all"] if more else []) \
+        + ([f"{_usd(back)} of it since taken back"] if back else [])
+    paren = f" ({', '.join(extra)})" if extra else ""
+    posting = f"{what(top)} of {_usd(top['cents'])} as an adjustment{paren}"
+    why = f"that reason reports {POSTED_NOT_OWED[top['code']]}, never money off the claim"
+    fix = (f"Reverse the {_usd(held)} still posted in EMA" if back else "Reverse it in EMA") + "; nobody is owed the credit"
+    # the fullest words that fit the state's 300 characters (states._fit), the shortest last
+    said = [f"EMA shows a credit of {_usd(whole)} on this claim only because it posted {top.get('payer') or 'a payer'}'s {posting}: {why}. {fix}",
+            f"EMA shows a credit of {_usd(whole)} only because it posted {top.get('payer') or 'a payer'}'s {posting}: {why}. {fix}",
+            f"EMA shows a credit of {_usd(whole)} only because it posted the payer's {posting}: {why}. {fix}",
+            f"EMA's credit of {_usd(whole)} is only a payer's {what(top)} of {_usd(top['cents'])} posted as an adjustment{paren}; that "
+            f"reason never takes money off a claim. {fix}"]
+    text = next((x for x in said if len(x) <= 300), said[-1][:300].rsplit(" ", 1)[0])
     rows = [{"source": "production", "kind": "adjustment", "date": r.get("first"), "cents": r["cents"],
-             "text": f"EMA posted {r.get('payer') or 'a payer'}'s {what(r)} of {_usd(r['cents'])} as an adjustment"
+             "text": (f"EMA posted {r.get('payer') or 'a payer'}'s {what(r)} of {_usd(r['cents'])} as an adjustment" if r["cents"] > 0 else
+                      f"EMA took back {_usd(-r['cents'])} of {r.get('payer') or 'a payer'}'s {what(r)} adjustment")
                      + (f" on {r['cpt']}" if r.get("cpt") else "")} for r in p["rows"]]
     rows.append({"source": "production", "kind": "money_in", "date": None, "cents": int(p.get("money_in_cents") or 0),
                  "text": f"Insurance and the patient paid {_usd(p.get('money_in_cents'))} in all, no more than the charge of "
