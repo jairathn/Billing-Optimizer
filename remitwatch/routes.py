@@ -180,13 +180,20 @@ def sent_request(text: str | None) -> str | None:
     return None
 
 
+# A person's no to what was sent: the old Log what happened box's words, and the call form's Denied (features.js xpOutcome).
+# The call form's other answers (no claim on file, records needed, wrong payer) are no denial of what was sent.
+_SAID_NO = ("The payer said no", "Call or portal check: denied")
+_CALL = "Call or portal check"
+
+
 def _first_level(conn: sqlite3.Connection | None, f: dict, st: dict) -> dict:
     """What last went to the payer on this item and whether the payer turned it down: {'sent': the request it carried
     (sent_request: None when its note does not say), 'denied', 'day': the day of the payer's no}. Turned down: the payer's
-    unpaid answer on a remittance to the work a person or the app sent (states rule work_answered), or a person's 'The
-    payer said no' logged after a Sent. A person's status changes only (kind 'manual'): a line in the history ('asked', a
-    fax, an outcome) repeats the status and is no Sent. A corrected claim sent again is no level: its denial is worked as
-    a new denial."""
+    unpaid answer on a remittance to the work a person or the app sent (states rule work_answered), or a person's no
+    logged after a Sent ('The payer said no', or the call form's 'Call or portal check: denied': _SAID_NO). A person's
+    status changes only (kind 'manual'): a line in the history ('asked', a fax, an outcome) repeats the status and is no
+    Sent, and a call that found what was sent in process (Started again) is no new Sent either: what was sent stands
+    (catch-up review G-2). A corrected claim sent again is no level: its denial is worked as a new denial."""
     out: dict = {"sent": None, "denied": False, "day": None}
     if f.get("actionable") == "correct_and_resubmit":
         return out
@@ -205,9 +212,11 @@ def _first_level(conn: sqlite3.Connection | None, f: dict, st: dict) -> dict:
         return out
     sent_note = None
     for at, to, note in rows:
+        n = str(note or "")
         if to == "appealed":
-            sent_note = str(note or "")
-        elif sent_note is not None and to == "in_progress" and str(note or "").startswith("The payer said no"):
+            if sent_note is None or not n.startswith(_CALL):
+                sent_note = n
+        elif sent_note is not None and to == "in_progress" and n.startswith(_SAID_NO):
             out.update(denied=True, day=str(at)[:10], sent=sent_request(sent_note))
     return out
 
