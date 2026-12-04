@@ -19,6 +19,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import codes  # noqa: E402
+from remitwatch.detect import _fid  # noqa: E402
 from remitwatch.x12_837 import DDL as DDL_837, ensure_schema  # noqa: E402
 from tests.test_plan_rates import DR, _site_837, claim, many, pcn, types, visit  # noqa: E402
 from tests.test_sizes_and_rates import DOC, World, sv  # noqa: E402
@@ -283,4 +284,71 @@ def test_a_never_answered_line_priced_by_its_rate_bases_own_amounts_counts_them_
             "pos_class": "office", "modifiers_list": [], "service_date": "2026-05-01"}
     rate, basis = det._unanswered_rate(line, "11104", None)
     assert rate == 9500 and basis.startswith(f"{base}'s own 2026 amount for 11104"), (rate, basis)
+    w.store.close()
+
+
+# =============================================================================================== g: the E/M-with-25 policy
+def _visit_25(i: int, allowed: str, *, cfi: str, cls: str | None = None) -> str:
+    """One claim: a visit (99214) with modifier 25 paid `allowed`, beside a minor procedure (17000, a 10-day global) paid
+    $40.00."""
+    em = sv("99214", "223.65", allowed, allowed, "1", f"CAS*CO*45*{223.65 - float(allowed):.2f}~", mods="25")
+    proc = sv("17000", "61.33", "40.00", "40.00", "1", "CAS*CO*45*21.33~")
+    return claim(i, em + proc, "284.98", f"{float(allowed) + 40:.2f}", cfi=cfi, cls=cls)
+
+
+HALVED = ("58.80", "58.70", "58.90", "58.60", "58.75")        # each within a hundredth of half the plan's $117.60
+
+
+@pytest.mark.parametrize("n16", [2, 3])
+def test_a_plans_routine_half_rate_for_a_visit_with_25_is_one_owners_question_whatever_indicator_it_was_filed_under(
+        tmp_path, kind, n16):
+    """Anthem-like: its Medicare Advantage plan pays 99214 $117.60 (25 visits filed 16) and halves a visit with 25 beside a
+    minor procedure on five of seven such visits: some filed 16, the rest filed as a commercial PPO (12) under the plan's
+    contract class, as are the two it paid in full. Its commercial plans pay $100.00 and pay six such visits in full. The
+    plan's cut is its routine: one owner's question for the plan (its rate base), with all five visits and their dollars,
+    weighed against the plan's own seven visits, never one-off appeals. Pooled by payer group, the visits filed 12 were
+    weighed against the commercial plans' visits paid in full (chance), and the plan's visits filed 16 alone were too few
+    (two) or made a question without the others (three)."""
+    w = World(tmp_path, kind)
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(200, 25, "99214", "223.65", "100.00", cfi="12")
+            + [_visit_25(300 + k, a, cfi="16") for k, a in enumerate(HALVED[:n16])]
+            + [_visit_25(310 + k, a, cfi="12", cls=MA_PPO) for k, a in enumerate(HALVED[n16:])]
+            + [_visit_25(320 + k, "100.00", cfi="12") for k in range(6)]
+            + [_visit_25(330 + k, "117.60", cfi="12", cls=MA_PPO) for k in range(2)], "20260420", **ANTHEM)
+    w.run(today="2026-06-15")
+    base, _bkind = codes.payer_group_kind("ANTHEM", "16")
+    grp, _gkind = codes.payer_group_kind("ANTHEM", "12")
+    item = w.one("signal='EM25_REDUCTION_POLICY'")
+    gaps = [11760 - int(round(float(a) * 100)) for a in HALVED]
+    assert item["finding_id"] == _fid("EM25_REDUCTION_POLICY", "EM25_REDUCTION_POLICY", base, "2026"), (item["title"], item["ev"].get("line_keys"))
+    assert (item["ev"]["lines"], item["ev"]["listed_lines"], item["ev"]["halved_of_visits_by_code"]) == (5, 5, {"99214": [5, 7]})
+    assert item["shortfall_cents"] == sum(gaps), (item["shortfall_cents"], sum(gaps))
+    assert item["title"] == (f"{base} 2026: a visit with modifier 25 beside a minor procedure allowed at half the payer's own "
+                             "rate on 5 of 7 such visits"), item["title"]
+    # its payer group is the one most of its claims carry (windows, routes and filters stay on the payer group: question 5)
+    assert item["payer_group"] == (base if n16 > 5 - n16 else grp), item["payer_group"]
+    assert not w.rows("signal='UNDERPAID_VS_OWN_RATE' AND procedure_code='99214'"), \
+        [(r["patient_control_number"], r["shortfall_cents"]) for r in w.rows("signal='UNDERPAID_VS_OWN_RATE'")]
+    w.store.close()
+
+
+def test_where_each_lines_rate_base_is_its_payer_group_the_em25_question_keeps_its_id_title_and_dollars(tmp_path, kind):
+    """Most lines: a payer whose every plan's rate base is its payer group (no contract class names another line of
+    business). Its routine half rate for a visit with 25 (five of seven such visits) is the owner's question it was before
+    the insurer map: the same id (the payer group and year), title, payer group and dollars, and no one-offs."""
+    w = World(tmp_path, kind)
+    w.remit(many(200, 25, "99214", "223.65", "100.00", cfi="12")
+            + [_visit_25(300 + k, a, cfi="12") for k, a in enumerate(("50.00", "49.90", "50.10", "49.80", "50.20"))]
+            + [_visit_25(320 + k, "100.00", cfi="12") for k in range(2)], "20260420", **ANTHEM)
+    det = w.run(today="2026-06-15")
+    grp, gkind = codes.payer_group_kind("ANTHEM", "12")
+    assert {det._base(l) for l in det.lines} == {grp}
+    item = w.one("signal='EM25_REDUCTION_POLICY'")
+    assert item["finding_id"] == _fid("EM25_REDUCTION_POLICY", "EM25_REDUCTION_POLICY", grp, "2026")
+    assert (item["payer_group"], item["payer_kind"], item["payer_name"]) == (grp, gkind, grp)
+    assert item["title"] == (f"{grp} 2026: a visit with modifier 25 beside a minor procedure allowed at half the payer's own "
+                             "rate on 5 of 7 such visits"), item["title"]
+    assert item["shortfall_cents"] == 5 * 10000 - (5000 + 4990 + 5010 + 4980 + 5020)
+    assert (item["ev"]["lines"], item["ev"]["listed_lines"], item["ev"]["halved_of_visits_by_code"]) == (5, 5, {"99214": [5, 7]})
+    assert not w.rows("signal='UNDERPAID_VS_OWN_RATE'")
     w.store.close()

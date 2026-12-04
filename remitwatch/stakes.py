@@ -487,26 +487,31 @@ def settle_em25(det: Any) -> None:
     dollars; never a one-off underpayment a biller appeals line by line. Weighed code by code: the payer's usual rate for
     one code can be read wrong (a plan's own schedule), and its lines must not hide another code's routine cut. A code the
     payer halved now and then: each line stays a one-off, as before. A one-off a person already worked was never held: it
-    keeps its own item and dollars, and counts here only as one of the payer's halved visits (lines_worked_apart)."""
+    keeps its own item and dollars, and counts here only as one of the payer's halved visits (lines_worked_apart).
+    The visits are pooled by their rate base (the insurer map: the payer group with the line of business its contract class
+    names), as the rate they are halved from is read: a Medicare Advantage plan filed as a commercial PPO is weighed with
+    the plan's own visits, never against the commercial plans' visits paid in full. Where the base is the payer group (most
+    lines), the item is the one it was: the same id, words and dollars. Its payer group is the one most of its claims carry
+    (Detector._payer_of: windows, routes and filters stay on the payer group until the owner answers question 5)."""
     held = det.__dict__.pop("_jlm_em25", None) or []
     if not held:
         return
     from .codes import EM_CODES
-    groups = {(h[0].get("payer_group"), h[0].get("year")) for h in held}
+    groups = {(det._base(h[0]), h[0].get("year")) for h in held}
     # every visit with 25 beside a minor procedure the payer paid that year, by code, and those it allowed at half its own
     # rate (whatever list they are on: a routine amount of five lines or more is already the owner's own question)
     seen: dict[tuple, int] = defaultdict(int)
     cut: dict[tuple, int] = defaultdict(int)
     apart: dict[tuple, int] = defaultdict(int)         # halved lines a person works as one-offs (em25_hold leaves them be)
     for l in det.lines:
-        if (l.get("payer_group"), l.get("year")) not in groups or l.get("procedure_code") not in EM_CODES \
+        if (det._base(l), l.get("year")) not in groups or l.get("procedure_code") not in EM_CODES \
                 or "25" not in (l.get("modifiers_list") or []) or (l.get("paid_cents") or 0) <= 0 \
                 or l.get("claim_status_code") not in ("1", "19") or not _minor_procedure_beside(det, l):
             continue
         rate, _b, _r = det.usual_rate(l, l["procedure_code"])
         if not rate:
             continue
-        key = (l.get("payer_group"), l.get("year"), l["procedure_code"])
+        key = (det._base(l), l.get("year"), l["procedure_code"])
         seen[key] += 1
         if abs((l.get("allowed_cents") or 0) / rate - EM25_SHARE) <= EM25_TOLERANCE:
             cut[key] += 1
@@ -514,7 +519,7 @@ def settle_em25(det: Any) -> None:
                 apart[key] += 1
     by: dict[tuple, list] = defaultdict(list)
     for h in held:
-        by[(h[0].get("payer_group"), h[0].get("year"))].append(h)
+        by[(det._base(h[0]), h[0].get("year"))].append(h)
     for (grp, year), all_hs in sorted(by.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
         hs, n, den, per = [], 0, 0, {}
         for code in sorted({h[0]["procedure_code"] for h in all_hs}):
@@ -538,7 +543,10 @@ def settle_em25(det: Any) -> None:
         gap = sum(rate - allowed for _l, allowed, rate, _r, _o in hs)
         codes = sorted({h[0].get("procedure_code") for h in hs})
         worked = sum(apart.get((grp, year, code), 0) for code in per)
-        base = {"payer_group": grp, "payer_kind": hs[0][0].get("payer_kind"), "payer_name": grp, "year": year}
+        pgrp, pkind = det._payer_of([h[0] for h in hs])
+        # the kind of the first line of that payer group (where the base is the payer group: the first line's, as before)
+        pkind = next((h[0].get("payer_kind") for h in hs if h[0].get("payer_group") == pgrp), pkind)
+        base = {"payer_group": pgrp or grp, "payer_kind": pkind, "payer_name": grp, "year": year}
         ev = {"lines": n, "listed_lines": len(hs), "visits_with_25_beside_a_minor_procedure": den, "share": round(n / den, 3), "codes": codes,
               "halved_of_visits_by_code": per, "lines_worked_apart": worked,
               "pct_of_rate": EM25_SHARE, "line_keys": sorted(h[0]["line_key"] for h in hs)[:200],
