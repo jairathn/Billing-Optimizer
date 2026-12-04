@@ -3753,6 +3753,14 @@ class Detector:
             shares[ck] = share
         return shares[ck]
 
+    def _claim_paid(self, lk: str) -> int:
+        """What a paying line's claim paid of the money standing on it, in cents: that money at its claim's share
+        (_claim_share). A second payer's line that pays as if first while its claim takes the first payer's payment back
+        at the claim level (OA-23 or PI-22 naming it) brought only what its claim paid, which is what a closure by that
+        payer's answer counts (review B-3: the line's whole payment was counted as recovered)."""
+        amt = self.standing.get(lk, 0) or 0
+        return int(round(amt * self._claim_share(lk))) if amt > 0 else 0
+
     def _gained(self, keys: list, part: str | None, mine: str, own_pcn: str | None, evs: list,
                 own_line: str | None = None) -> tuple[float, set, Counter]:
         """What a service gained since an item's answer (review money-4): the money every payer's payments of it hold now,
@@ -4009,15 +4017,18 @@ class Detector:
         (evidence settled_by and paid_later). What that payer paid after its denial is recovered: as secondary, its own
         payment (never the primary's), on `paid_rows` where given (a whole claim: every line of its codes the payer paid
         since, the ones its payment rules already counted included), else on the settling lines; to the patient, only what
-        it paid on a claim's other codes. Where no other payer's answer as primary to the service is on file, the item says
-        the primary's remittance is missing, as a claim only a secondary answered does (T-C2)."""
+        it paid on a claim's other codes. Its payment is what its claims paid of those lines (_claim_paid): a line that
+        pays as if first while its claim takes the first payer's payment back brought only the difference (review B-3).
+        Where no other payer's answer as primary to the service is on file, the item says the primary's remittance is
+        missing, as a claim only a secondary answered does (T-C2)."""
         at = lambda o: o.get("payment_date") or o.get("txn_payment_date") or ""      # noqa: E731
         first = min(rows, key=lambda o: (at(o), o["patient_control_number"], o["line_key"]))
         day, other_id = at(first), first["patient_control_number"]
         grp = first.get("payer_group") or first.get("payer_name") or "The payer"
         what = "service" if f.get("line_key") else "claim"
         detail: dict = {"payer": grp, "date": day, "claim": other_id}
-        paid = sum(self.standing.get(o["line_key"], 0) for o in (rows if paid_rows is None else paid_rows))
+        # what the payer's claims paid of the money standing on these lines (_claim_paid), never the lines' own amounts
+        paid = sum(self._claim_paid(o["line_key"]) for o in (rows if paid_rows is None else paid_rows))
         if how == "as_secondary":
             itself = (first.get("payer_id") or first.get("payer_name"), first.get("payer_group"), first.get("payer_name"))
             served = {(o.get("procedure_code"), o.get("service_date")) for o in rows}
@@ -4112,11 +4123,13 @@ class Detector:
         return out
 
     def _credit_lines(self, rows: list, cap: int | None = None) -> tuple[int, int, list, bool]:
-        """What a closure by the payer's own later answer recovered (_close_by_answer): the money standing on these answer
-        lines, counted through the same per-line ledger as _recover (self.used_units: each unit of a paying line counts on
-        one item only, so a secondary's payment another item's recovery already counted is not counted again; review
-        money-3), at most `cap` (the item's shortfall), the earliest payments first: what is past the cap stays free.
-        Returns _recover's shape (cents, the payments' cents, [event, units, cents], every unit counted elsewhere)."""
+        """What a closure by the payer's own later answer recovered (_close_by_answer): what the claims paid of the money
+        standing on these answer lines (_claim_paid: a second payer's line paying as if first, its claim taking the first
+        payer's payment back, brought only the difference; review B-3), counted through the same per-line ledger as
+        _recover (self.used_units: each unit of a paying line counts on one item only, so a secondary's payment another
+        item's recovery already counted is not counted again; review money-3), at most `cap` (the item's shortfall), the
+        earliest payments first: what is past the cap stays free. Returns _recover's shape (cents, the payments' cents,
+        [event, units, cents], every unit counted elsewhere)."""
         at = lambda o: o.get("payment_date") or o.get("txn_payment_date") or ""      # noqa: E731
         picks, seen, done = [], False, set()
         for o in sorted(rows, key=lambda o: (at(o), o["patient_control_number"], o["line_key"])):
@@ -4129,7 +4142,7 @@ class Detector:
             if free <= 0:
                 seen = True
                 continue
-            picks.append([self._event_of(o, amt), free, amt * free / units])
+            picks.append([self._event_of(o, amt), free, self._claim_paid(o["line_key"]) * free / units])
         value = sum(p[2] for p in picks)
         rest = value if cap is None else min(value, max(float(cap), 0.0))
         rec, kept = rest, []
@@ -4148,7 +4161,8 @@ class Detector:
         """What the payer that denied the item as primary owes for its services as secondary, and what is left after what
         it paid (archive_rules.owed_in_second_role): its answer lines (the settling ones and the ones it paid since), their
         claim's OA-23 where no line of that claim carries one, and what the other payers paid for those services (their
-        standing payments on the bill)."""
+        standing payments on the bill). Each line's money is what its claim paid of it (_claim_paid; review B-3), as the
+        archive rules read a claim that pays less than its lines (archive_rules._restated_claims)."""
         from .archive_rules import owed_in_second_role
         mine = {o["line_key"]: o for o in list(rows) + list(paid_rows or [])}
         with_line_oa23 = {o["claim_key"] for o in mine.values()
@@ -4162,15 +4176,15 @@ class Detector:
                 # the prior payer's answer applied once, on the claim (a line with no reason of its own)
                 adj += [(g, rc, a) for g, rc, a in self.claim_adj.get(ck, []) if g == "OA" and rc == "23"]
                 claim_done.add(ck)
-            lines.append({"allowed": o.get("allowed_cents"), "charge": o.get("charge_cents"), "paid": self.standing.get(o["line_key"], 0),
+            lines.append({"allowed": o.get("allowed_cents"), "charge": o.get("charge_cents"), "paid": self._claim_paid(o["line_key"]),
                           "adj": adj})
         served = {(o.get("procedure_code"), o.get("service_date")) for o in mine.values()}
         firsts = [o for o in answers if not self._one_payer(o, itself) and (o.get("procedure_code"), o.get("service_date")) in served
                   and o.get("claim_status_code") != "22"]
-        others = sum(self.standing.get(o["line_key"], 0) for o in firsts)
+        others = sum(self._claim_paid(o["line_key"]) for o in firsts)
         # what the other payers left on the line (the patient share on their answers that paid): the most this payer can
         # owe in its role (review r1-7)
-        paying = [o for o in firsts if self.standing.get(o["line_key"], 0) > 0]
+        paying = [o for o in firsts if self._claim_paid(o["line_key"]) > 0]
         left = sum(a for o in paying for g, _rc, a in self.adj.get(o["line_key"], []) if g == "PR") if paying else None
         return owed_in_second_role(lines, others, f.get("expected_cents"), left)
 
