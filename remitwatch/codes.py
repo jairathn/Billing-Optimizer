@@ -400,6 +400,34 @@ def normalize_payer(name: str | None) -> tuple[str, str]:
     return (name.strip().title(), "other")
 
 
+# Medicaid plans named by a brand without the word Medicaid: the large companies' Medicaid managed care plans and the
+# states' own names for their Medicaid programs. The payer name rules read the company's name in such a brand as its
+# commercial plan; on a plan's own claims the filing indicator (MC) tells (payer_group_kind), but a name an 835 gives as the
+# payer to bill next (NM1*PR), or a plan's name alone, has no filing indicator. Only names that mean a Medicaid plan (or a
+# plan for people on both Medicare and Medicaid, whose members are Medicaid members) whatever else the company sells: a
+# company's name alone (Molina, CareSource, Amerigroup, MDwise, Managed Health Services) is not one, since the same name
+# also sells marketplace or Medicare Advantage plans, and a name that says Medicare or Advantage, or Ambetter (a
+# marketplace plan), is not read by this list. Each brand is matched as whole words: Medi-Cal only with its hyphen, so the
+# word MEDICAL in a commercial plan's name never matches
+MEDICAID_BRANDS = re.compile(
+    r"\bAETNA BETTER HEALTH\b|(?:\bUNITED ?HEALTH ?CARE|\bUHC)\W+COMMUNITY PLAN\b|\bHEALTHY HORIZONS\b|\bHEALTHY BLUE\b|"
+    r"\bHEALTHKEEPERS PLUS\b|\bPASSPORT HEALTH PLAN\b|\bHOOSIER HEALTHWISE\b|\bHEALTHY INDIANA PLAN\b|"
+    r"\bHOOSIER CARE CONNECT\b|\bPATHWAYS FOR AGING\b|\bMEDI-CAL\b|\bMASSHEALTH\b|\bTENNCARE\b|\bSOONERCARE\b|"
+    r"\bBADGERCARE\b|\bKANCARE\b|\bMAINECARE\b|\bAHCCCS\b")
+_NOT_A_MEDICAID_BRAND = re.compile(r"MEDICARE|ADVANTAGE|AMBETTER")
+
+
+def names_medicaid_plan(name: str | None) -> bool:
+    """Whether a payer's name names a Medicaid plan by itself, with no filing indicator: the payer name rules place it as
+    Medicaid (the word Medicaid in any spelling they know), or it is a Medicaid brand (MEDICAID_BRANDS)."""
+    u = str(name or "").strip().upper()
+    if not u:
+        return False
+    if normalize_payer(u)[1] == "medicaid":
+        return True
+    return bool(MEDICAID_BRANDS.search(u)) and not _NOT_A_MEDICAID_BRAND.search(u)
+
+
 def payer_kind_from_cfi(cfi: str | None, default: str) -> str:
     """Refine kind with the claim filing indicator (CLP06)."""
     if cfi == "16":

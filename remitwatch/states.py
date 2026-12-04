@@ -3438,10 +3438,11 @@ def _named_payer_waits(fx: dict, mine: list[dict]) -> bool:
 
 
 def _names_medicaid(mine: list[dict]) -> bool:
-    """One of the answers names a Medicaid plan to bill (NM1*PR, by a name the payer name rules place): the 835 says the
-    patient is that plan's member, and what a Medicaid plan's member paid is a refund question (_patient_paid_may_settle)."""
-    from .codes import normalize_payer
-    return any(normalize_payer(str(x["corrected"]).strip())[1] == "medicaid" for x in mine if str(x.get("corrected") or "").strip())
+    """One of the answers names a Medicaid plan to bill (NM1*PR, by a name the payer name rules place or a Medicaid brand:
+    codes.names_medicaid_plan): the 835 says the patient is that plan's member, and what a Medicaid plan's member paid is a
+    refund question (_patient_paid_may_settle)."""
+    from .codes import names_medicaid_plan
+    return any(names_medicaid_plan(x.get("corrected")) for x in mine)
 
 
 def _not_ours_answers(fx: dict, ln: dict, standing: list[dict]) -> tuple[list[dict], set] | None:
@@ -3849,7 +3850,7 @@ UNTOLD_KINDS = frozenset({"", "commercial", "other"})
 def medicaid_member(fx: dict) -> str:
     """'yes' (the item's member is on a Medicaid plan), 'no', or 'unclear' (its remittance does not tell which of its
     company's plans the member is on)."""
-    from .codes import normalize_payer
+    from .codes import names_medicaid_plan
     f = fx["item"]
     if f.get("payer_kind") == "medicaid":
         return "yes"
@@ -3858,8 +3859,8 @@ def medicaid_member(fx: dict) -> str:
     if "medicaid" in kinds:
         return "yes"
     names = [f.get("plan"), f.get("payer_name")] + [x.get("payer") for x in own]
-    if any(normalize_payer(str(n))[1] == "medicaid" for n in names if n and str(n).strip()):
-        return "yes"
+    if any(names_medicaid_plan(n) for n in names):
+        return "yes"            # the word Medicaid, or a Medicaid brand (AETNA BETTER HEALTH, HEALTHY HORIZONS...)
     cfis = {str(x.get("cfi") or "").strip().upper() for x in own} or {str(f.get("claim_filing_indicator") or "").strip().upper()}
     if kinds <= UNTOLD_KINDS and not str(f.get("plan") or "").strip() and cfis <= UNTOLD_CFI:
         return "unclear"
