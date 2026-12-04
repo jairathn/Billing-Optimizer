@@ -742,12 +742,11 @@ LINE_COLUMNS = ("line_key", "claim_key", "transaction_key", "procedure_code", "m
 # A drug line the payer answers under its NDC (SVC01 qualifier N4, the 11-digit drug code) with the billed code beside it
 # (SVC06, a HCPCS code) answers the billed code: the NDC names the drug, it is no change of code. load() reads such a line as
 # the billed code with its modifiers, as the same answer under the J-code, so the denial and payment rules run on it (#692:
-# read as a change of code, a drug denied for missing information or as not covered was on no list). Its units are not
-# SVC05's: under an NDC, SVC05 counts the drug's own quantity (a vial, a milliliter), not the billed code's units. The line
-# is read with SVC07's units (the billed code's) where the payer gives them, else as a line whose remittance does not say
-# its units (0): paid_units_of and billed_units_of take the units billed, and no per-unit rate is read from it or held
-# against it unless the bill on file gives its units (rate_units; a dose of 4 units read as one unit's payment made the
-# payer's rate four times too high, and a correctly paid one-unit dose looked short).
+# read as a change of code, a drug denied for missing information or as not covered was on no list). Its units are read as
+# under the J-code, SVC05 the units paid and SVC07 the units billed: the practice's payers put the billed code's units in
+# SVC05 under an NDC too (on the private copy every NDC answer did, none with SVC07, at the same amount a unit as the same
+# payer's J-code answers). Read as the drug's own quantity with the units unknown, one-unit doses made no rate and a denial
+# paid in full on a later answer recovered 1/200 of the payment (tests/test_next_ndc_units.py and test_next_ndc_later_payment.py).
 NDC_ANSWER = ("(l.procedure_qualifier = 'N4' AND COALESCE(l.original_procedure_qualifier, 'HC') = 'HC' "
               "AND COALESCE(l.original_procedure_code, '') <> '')")
 LINE_DERIVED = ("modifiers_list", "year", "payer_group", "payer_kind", "pricing_mod", "pos", "pos_class", "plan", "month",
@@ -1583,8 +1582,7 @@ class Detector:
             SELECT l.line_key, l.claim_key, l.transaction_key,
                    CASE WHEN {NDC_ANSWER} THEN l.original_procedure_code ELSE l.procedure_code END AS procedure_code,
                    CASE WHEN {NDC_ANSWER} THEN l.original_modifiers ELSE l.modifiers END AS modifiers,
-                   l.charge_cents, l.paid_cents,
-                   CASE WHEN {NDC_ANSWER} THEN COALESCE(l.original_units, 0) ELSE l.paid_units END AS paid_units,
+                   l.charge_cents, l.paid_cents, l.paid_units,
                    CASE WHEN {NDC_ANSWER} THEN NULL ELSE l.original_procedure_code END AS original_procedure_code,
                    CASE WHEN {NDC_ANSWER} THEN NULL ELSE l.original_modifiers END AS original_modifiers,
                    l.original_units,
@@ -1641,10 +1639,6 @@ class Detector:
             mo = (l.get("payment_date") or l.get("txn_payment_date") or "")[:7]
             l["month"] = pool.setdefault(mo, mo)
         del mods_of, kind_of
-        # the drug lines answered under their NDC with no SVC07: their units are the bill's, or unknown (rate_units)
-        self.ndc_units_open = {r[0] for r in c.execute(
-            f"SELECT l.line_key FROM lines l JOIN transactions t ON t.transaction_key = l.transaction_key "
-            f"WHERE t.superseded = 0 AND {NDC_ANSWER} AND COALESCE(l.original_units, 0) = 0")}
         adj = defaultdict(list)
         same: dict[tuple, tuple] = {}       # (group, reason, amount) repeats across lines: the same fee-schedule cut
         for r in c.execute("SELECT line_key, group_code, reason_code, amount_cents FROM adjustments WHERE line_key IS NOT NULL"):
@@ -2079,8 +2073,8 @@ class Detector:
             return None
         if self._same_day_policy_claim(l):
             return None
-        u = self.rate_units(l)
-        if not u or (u != 1 and (u < 1 or u > MAX_UNITS or u != int(u) or DRUG_RE.match(code) or SKIN_SUBSTITUTE_RE.match(code))):
+        u = self.paid_units_of(l)
+        if u != 1 and (u < 1 or u > MAX_UNITS or u != int(u) or DRUG_RE.match(code) or SKIN_SUBSTITUTE_RE.match(code)):
             return None
         per = int(round(l["allowed_cents"] / u))
         return (per, component_of(mods)) if per > 0 else None
@@ -2344,7 +2338,7 @@ class Detector:
             idx = self._product_amounts = defaultdict(Counter)
             for x in self.lines:
                 if x.get("claim_status_code") in ("1", "19") and (x.get("allowed_cents") or 0) > 0 and x.get("procedure_code") \
-                        and (x.get("claim_filing_indicator") or "").strip() and self.rate_units(x) == 1 and not self._gone(x):
+                        and (x.get("claim_filing_indicator") or "").strip() and self.paid_units_of(x) == 1 and not self._gone(x):
                     for key in self._product_keys(x, x["procedure_code"]):
                         idx[key][x["allowed_cents"]] += 1
         for key in self._product_keys(l, code):
@@ -3654,14 +3648,6 @@ class Detector:
         """The units a payment pays: SVC05, else (empty or 0) the units billed where the line's adjustments account for its
         whole charge, else 1."""
         return abs(l.get("paid_units") or 0) or self._units_from_bill(l) or 1
-
-    def rate_units(self, l) -> float | None:
-        """The units a payer's rate is read per on a line: paid_units_of, except on a drug line the payer answered under its
-        NDC with no SVC07 (NDC_ANSWER: SVC05 there counts the drug's own quantity), whose units only the bill can give
-        (_units_from_bill); None where it does not, and no rate is read from the line."""
-        if l.get("line_key") in getattr(self, "ndc_units_open", ()):
-            return self._units_from_bill(l)
-        return self.paid_units_of(l)
 
     def billed_units(self, l) -> float:
         """The units one line billed, for sizing its denial: the units the payer reports as billed (SVC07) or the line's
