@@ -2400,7 +2400,8 @@ class Detector:
         return False
 
     def _own_product_amount(self, l, code: str, allowed: int, rate: int) -> bool:
-        """A line allowed exactly the amount its own product pays the code: the lines of the same payer group, claim filing
+        """A line allowed exactly the amount its own product pays the code: the lines of the same rate base (the insurer map:
+        never another base's lines filed under the same payer group and indicator, _product_keys), claim filing
         indicator, office state, clinician type, setting, year and part (its plan's first, else every plan's of the product),
         PRODUCT_MIN_LINES or more, that amount on two in three of them and on another line than this one (a half of it
         counting for it on a code the multiple-procedure rule reduces). That is the product's own schedule, not a one-off
@@ -2432,14 +2433,17 @@ class Detector:
 
     def _product_keys(self, x, code: str) -> list[tuple]:
         """A line's product for _own_product_amount, narrowest first: with its plan, then without it. None where the
-        remittance names no claim filing indicator or the office's state is not known."""
+        remittance names no claim filing indicator or the office's state is not known. Keyed by the line's rate base (the
+        insurer map), never its payer group: a Medicare Advantage plan filed as a commercial PPO shares the payer group and
+        the indicator of the payer's commercial lines, whose amount is another base's and never its own product's. A base
+        with too few lines of the product has no amount of its own (PRODUCT_MIN_LINES), and the line is judged as before."""
         cfi, state = (x.get("claim_filing_indicator") or "").strip(), self._office_state(x)
         if not cfi or not state:
             return []           # (an office of no known state is no product of its own: the states' rates differ)
-        base = (x.get("payer_group"), cfi, state, x.get("provider_tier") or "unknown", x.get("pos_class") or "office",
-                str(x.get("year") or ""), code, component_of(x.get("modifiers_list")))
+        key = (self._base(x), cfi, state, x.get("provider_tier") or "unknown", x.get("pos_class") or "office",
+               str(x.get("year") or ""), code, component_of(x.get("modifiers_list")))
         plan = x.get("plan") or (x.get("contract_class") or "").strip() or None
-        return ([("plan", plan) + base] if plan else []) + [("product",) + base]
+        return ([("plan", plan) + key] if plan else []) + [("product",) + key]
 
     def _tier_from_837(self) -> None:
         """The PA's and NP's lines among those whose remittance names no rendering clinician: the clinician the claim's latest

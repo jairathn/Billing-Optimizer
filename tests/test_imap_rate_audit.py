@@ -19,7 +19,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import codes  # noqa: E402
-from tests.test_plan_rates import DR, many, types  # noqa: E402
+from tests.test_plan_rates import DR, many, pcn, types, visit  # noqa: E402
 from tests.test_sizes_and_rates import DOC, World  # noqa: E402
 
 ANTHEM = dict(payer="ANTHEM", payer_id="ANTTEST")
@@ -57,4 +57,25 @@ def test_a_routine_amount_keyed_by_a_rate_base_dates_each_claim_by_its_payer_gro
     assert [c[3:] for c in item["ev"]["claims"]] == [want] * 6, item["ev"]["claims"]
     assert item["ev"]["deadlines"] == [want[:1] + [6, 6 * 1760] + want[1:]], item["ev"]["deadlines"]
     assert item["appeal_deadline"] == due, (item["appeal_deadline"], due)
+    w.store.close()
+
+
+# =============================================================================================== a: the product's own amount
+def test_a_plans_line_is_judged_by_its_own_rate_bases_product_not_another_bases_lines_filed_alike(tmp_path, kind):
+    """Anthem-like: its commercial lines filed 12 pay 99214 $100.00 (25 lines); its Medicare Advantage plan pays $117.60 (25
+    lines filed 16). A visit of a Medicare Advantage PPO filed as a commercial PPO (12) paid $100.00 is short $17.60 against
+    its plan's rate base. The commercial lines filed 12 share its payer group and filing indicator, but they are another
+    rate base's product: they never make the visit "paid its own product's amount" (before: read by the payer group, the
+    visit was dropped as paid its product's own amount and its $17.60 left off the list). Control: a commercial visit paid
+    $100.00 is paid its rate and listed nowhere."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))            # (Medicare's carrier that day: the office is in Kentucky)
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(200, 25, "99214", "223.65", "100.00", cfi="12"),
+            "20260420", **ANTHEM)
+    w.remit([visit(800, "99214", "223.65", "100.00", cfi="12", cls=MA_PPO), visit(801, "99214", "223.65", "100.00", cfi="12")],
+            "20260425", **ANTHEM)
+    det = w.run(today="2026-06-15")
+    got = {r["patient_control_number"]: (r["expected_cents"], r["shortfall_cents"]) for r in w.rows("category='underpayment'")}
+    assert got == {pcn(800): (11760, 1760)}, got
+    assert not det.ema_counts.get("paid_product_own_amount"), dict(det.ema_counts)
     w.store.close()
