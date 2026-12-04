@@ -1183,6 +1183,29 @@ def _via835(conn: sqlite3.Connection, facts: dict[str, dict]) -> None:
             p["via835"] = bool(p.get("in_835")) or (str(p.get("check") or ""), str(p.get("payer") or "")) in carried
 
 
+def _plb_taken(conn: sqlite3.Connection, facts: dict[str, dict]) -> None:
+    """What the payer's recoupments naming a claim (PLB WO, FB, J1) took from each 835 payment line,
+    as the detection run's ledger paired them (ledger_taken, detect._save_taken: the cents taken and the day of the last
+    take). Only 835 reversals took money back here, so a payment recouped this way stayed counted (review E-2). Sets
+    'plb_taken' (day, cents) on the payment rows of `facts` a recoupment took from."""
+    if not _table(conn, "ledger_taken") or not {"line_key", "taken_cents", "taken_on"} <= _cols(conn, "ledger_taken"):
+        return
+    keys = sorted({x["line_key"] for fx in facts.values() for x in fx.get("rows", [])
+                   if x.get("line_key") and x.get("status") != "22" and _amount(x) > 0})
+    got: dict[str, tuple] = {}
+    for part in _chunks(keys):
+        _temp_ids(conn, "rs_lt", part)
+        for lk, cents, on in conn.execute("""SELECT t.line_key, t.taken_cents, t.taken_on FROM ledger_taken t
+                                             JOIN temp.rs_lt k ON k.id = t.line_key"""):
+            if int(cents or 0) > 0 and on:
+                got[lk] = (str(on)[:10], int(cents))
+    _drop(conn, "rs_lt")
+    for fx in facts.values():
+        for x in fx.get("rows", []):
+            if x.get("line_key") in got and x.get("status") != "22" and _amount(x) > 0:
+                x["plb_taken"] = got[x["line_key"]]
+
+
 def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[str, list[dict]]:
     """The money on one group's records, each record given to the earliest item that covers it and was flagged before it
     (never the remittance that raised that item): standing 835 payments, less the 835 reversals after the line's first
@@ -1193,9 +1216,11 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
     counts in its own right) or, with none, money paid before the flag. An 835 payment after the flag that a later
     reversal cancels counts where it was paid, and its reversal takes it back on the same item (settle pays such money
     back first, in the group it was counted in: a reprocessing never turns money paid before the work into money the work
-    brought, review rv2-5); the payment is marked 'reversed' (never an answer won). Each event names the items that
-    cover its record ('covers': whose work and signals decide its part of the split) and the record's payer group.
-    {finding id: [event, ...]}."""
+    brought, review rv2-5); the payment is marked 'reversed' (never an answer won). What a recoupment naming the claim
+    took of an 835 payment (_plb_taken, the ledger's pairing) takes it back the same way, on the day of the take; of a
+    payment made on or before the flag and recouped after it, it is money paid before the flag (review E-2). Each event
+    names the items that cover its record ('covers': whose work and signals decide its part of the split) and the
+    record's payer group. {finding id: [event, ...]}."""
     out: dict[str, list[dict]] = defaultdict(list)
 
     def order(ids: Iterable[str]) -> list[str]:
@@ -1300,6 +1325,19 @@ def _assign_events(rows: dict, pays: dict, claim_of: dict, items: dict) -> dict[
             out[elig[0]].append({"id": rid, "date": d, "cents": amt, "kind": "payment", "source": "835", "payer": x.get("payer") or "",
                                  "group": _row_payer(x), "covers": cl, "read": x.get("read"), "role": _payment_role(x.get("status")),
                                  "text": f"{x.get('payer') or 'The payer'} paid {usd(amt)}{_line_words(x)} on {d} (835 remittance)"})
+        if x.get("plb_taken"):
+            # a recoupment of this payment (a reversed payment above is taken back in full by its reversal): it takes the
+            # payment back on the item that holds it, or, paid on or before the flag, it is money paid before the flag
+            on, cents = max(x["plb_taken"][0], d), min(int(x["plb_taken"][1]), amt)
+            F0 = items[cl[0]]["F"]
+            ev = {"id": ("plb", rid[1]), "date": on, "cents": -cents, "kind": "takeback", "source": "835", "payer": x.get("payer") or "",
+                  "group": _row_payer(x), "covers": cl,
+                  "text": f"{x.get('payer') or 'The payer'} took back {usd(cents)}{_line_words(x)} on {on} (a recoupment naming the "
+                          f"claim, of the payment of {d})"}
+            if elig:
+                out[elig[0]].append(dict(ev, reverses=rid))
+            elif d <= F0 < on:
+                out[cl[0]].append(dict(ev, before_flag=True))
     rev_of = {pid: rid for rid, pid in unseen.items() if pid is not None}
     for pid, p in sorted(pays.items(), key=lambda kv: (str(kv[1].get("posted") or ""), str(kv[0]))):
         posted = str(p.get("posted") or "")[:10]
@@ -1612,6 +1650,7 @@ def attribute(conn: sqlite3.Connection, today: Any = None, *, registry: dict | N
     for c, f in sub_of.items():
         work[c] = work.get(f) or []
     _via835(conn, facts)
+    _plb_taken(conn, facts)
     # one group per set of items that share a payment record (union by the records' identities)
     parent: dict[str, str] = {}
 
