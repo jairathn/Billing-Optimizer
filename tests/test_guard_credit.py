@@ -11,6 +11,16 @@ Credit balances: the list's amount and the payer named (sweep 3, the judged list
       supplement paid the share twice and took part of it back, and the item named Medicare, at EMA's whole credit, with
       Medicare's 60 days.
   M3  A payment its payer took back in full is held no more: the 835s' sizing (once.credit_by_835) never counts it.
+  N1-N4 (#674) The payer a credit names brings its own payer group, kind and clock: Medicare's 60 days run only where
+      traditional Medicare is named, a carrier of a group of many is named by its name, and a credit made only of
+      takebacks EMA never posted says so ('nothing is owed back') and runs no clock. N5: Medicare's 60 days stand where
+      Medicare holds money its own 835s do not clear, even beside a larger holder.
+  O1-O5 (#675) A payer's takebacks EMA never posted explain a credit only up to what EMA still holds of that payer's money
+      beyond what its 835s leave it: a reversal recouped later, part of it booked under the recoupment's check (O1), or
+      under another check an 835 carries (O5), is still to post only in part, and the drawer's balance line says the same
+      amount; a reversal or recoupment of a payment EMA never posted explains none of the credit (O2, O3), the proof says
+      why. A refund the practice sent, posted under a number no 835 carries, is no takeback EMA booked (O4): the payer
+      may have recovered the same money twice, and the reversal stays all still to post.
 
 Controls: Medicare's money in EMA above its own 835s keeps today's naming and clock; two other insurers holding money,
 neither named alone; a supplement holding no more than the share is never named; no takeback left unposted keeps EMA's
@@ -449,3 +459,433 @@ def test_the_credit_rules_live_in_files_whose_change_reanalyses_the_archive():
     """The naming and the sizing are detection rules (once.py, detect.py): a change to either changes the rules version."""
     from remitwatch import detect
     assert {"once.py", "detect.py"} <= set(detect.RULE_FILES), detect.RULE_FILES
+
+
+# ------------------------------------------------- #674: the payer named, the item's payer fields and Medicare's clock
+MEDIGAP_835, MEDIGAP_EMA = "MEDIGAP TEST MUTUAL", "Medigap Test Mutual"     # another carrier of the supplement group
+DEDUCTIBLE = [("CO", "45", 500), ("PR", "1", 300), ("PR", "2", 120)]         # Medicare paid $80.00 of its $500.00 allowed
+SUPP_FIELDS = (SUPP_EMA, "Medicare Supplement carriers", "supplement")
+MEDICARE_FIELDS = ("Medicare KY (CGS J15)", "Medicare KY (CGS J15)", "medicare")
+
+
+def named(store, cid, who, fields, *, clock):
+    """The item names `who`, carries the payer, group and kind `fields`, and Medicare's 60 days only when `clock`."""
+    r, ev = credit_item(store, cid)
+    assert ev["overpaid_by"] == who, (cid, ev["overpaid_by"], ev.get("overpayer"), ev.get("medicare_kept"))
+    assert (r["payer_name"], r["payer_group"], r["payer_kind"]) == fields, (cid, r["payer_name"], r["payer_group"], r["payer_kind"])
+    if clock:
+        assert r["appeal_deadline"] and "Medicare expects its overpayment" in (r["deadline_basis"] or ""), (cid, r["deadline_basis"])
+        assert "Medicare expects it back by" in (r["state_basis"] or ""), (cid, r["state_basis"])
+    else:
+        assert r["appeal_deadline"] is None and "Medicare expects" not in (r["deadline_basis"] or ""), (cid, r["appeal_deadline"])
+        assert "Medicare expects" not in (r["state_basis"] or ""), (cid, r["state_basis"])
+    return r, ev
+
+
+def test_n1_n2_the_payer_named_on_emas_money_brings_its_own_group_kind_and_clock(world, tmp_path):
+    """#674 (sweep 3): the payer a credit names from EMA's money, and the item's payer group and kind and Medicare's 60
+    days, are that payer's, never those of the plan EMA registers the claim to (EMA's lines). (a) Medicare paid $80.00 (its
+    $500.00 allowed mostly on the deductible, $420.00 left on the patient) and EMA holds just that; the supplement paid the
+    $420.00 twice and holds the most money. The item named the supplement group's label ('Medicare Supplement carriers', a
+    group of many carriers) with Medicare's group, kind and 60 days. Medicare is cleared by its 835s and EMA, and the
+    supplement is named by its own name, with its group and kind and no Medicare clock. (b) Medicare put the whole allowed
+    on the deductible and paid nothing; the supplement paid it twice: the same. (c) EMA registers the claim to a commercial
+    plan and Medicare's money holds the credit (posted twice, none of its 835s on file): Medicare was named with the plan's
+    group and kind and no clock; it is named with its own, and its 60 days run. Across a year end."""
+    store, lg = world
+    svc = D(2025, 12, 29)
+    day = svc.isoformat()
+    answer(store, 31, svc, lines=[ln("17311", 1000, 80, DEDUCTIBLE, svc=day)])
+    answer(store, 32, svc, lines=[ln("17311", 1000, 0, [("CO", "45", 500), ("PR", "1", 500)], svc=day)])
+    built = [ema_claim(31, svc, [(SUPP_EMA, 420), (SUPP_EMA, 420)], first_paid=80, contractual=500),
+             ema_claim(32, svc, [(SUPP_EMA, 500), (SUPP_EMA, 500)], first_paid=0, contractual=500),
+             ema_claim(33, svc, [(MEDICARE_EMA, 480)], primary=ANTHEM_EMA, secondary=MEDICARE_EMA)]
+    load_claims(store, lg, tmp_path, built, svc)
+    run(store, today="2026-06-01")
+    r, ev = named(store, F.claim_id(31), SUPP_EMA, SUPP_FIELDS, clock=False)
+    assert ev["credit_cents"] == 42000 and r["shortfall_cents"] == 42000, (ev["credit_cents"], r["shortfall_cents"])
+    assert ev["overpayer"]["settled"] == {"Medicare KY (CGS J15)": 8000} and ev["overpayer"]["share_cents"] == 42000, ev["overpayer"]
+    assert r["title"].startswith(f"Credit of $420.00: {SUPP_EMA} paid more than this claim was owed"), r["title"]
+    r, ev = named(store, F.claim_id(32), SUPP_EMA, SUPP_FIELDS, clock=False)
+    assert ev["credit_cents"] == 50000 and "carriers" not in r["title"], (ev["credit_cents"], r["title"])
+    r, ev = named(store, F.claim_id(33), "Medicare KY (CGS J15)", MEDICARE_FIELDS, clock=True)
+    assert ev["credit_cents"] == 36000 and "Medicare expects its overpayment ($360.00)" in r["deadline_basis"], r["deadline_basis"]
+
+
+def test_n3_a_carrier_of_a_group_of_many_is_named_by_its_name_where_the_835s_size_the_credit(world, tmp_path):
+    """#674: where the payers' 835s size the credit (once.credit_by_835), the carriers of a group of many are one company
+    (the judged list's supplement sent its 835s under its old name and its new one), and the item named the group's label
+    ('Medicare Supplement carriers paid more than this claim was owed') with the group and kind of the plan EMA registers
+    the claim to (Medicare). The supplement paid the $120.00 share twice, once under each name, and EMA posted both under
+    its one name: that carrier is named, with its group and kind, and no Medicare clock. Control: EMA posted the two
+    payments under two carriers of the group: the 835s cannot say which holds the money, so the group's label stays
+    (with its own group and kind). On a leap day."""
+    store, lg = world
+    svc = D(2024, 2, 29)
+    day = svc.isoformat()
+    m = {"primary": MEDICARE_EMA, "secondary": SUPP_EMA}
+    built = []
+    for n, second in ((36, SUPP_EMA), (37, MEDIGAP_EMA)):
+        answer(store, n, svc)
+        for k, (payer, after) in enumerate(((SUPP_835, 30), (MEDIGAP_835, 60))):
+            remit(store, trace=f"88900{n}{k:02d}", paid_on=_day(svc, after).isoformat(), payer=payer, claims=[
+                {"pcn": F.claim_id(n), "icn": f"SP{n}{k:02d}", "status": "2", "lines": [ln("17311", 1000, 120, [("OA", "23", 880)], svc=day)]}])
+        rows, ar = ema_claim(n, svc, [])
+        link = F.link_no(n)
+        rows += [pay(link, f"88900{n}00", 120, "17311", svc=svc, posted=_day(svc, 32), payer=SUPP_EMA, **m),
+                 pay(link, f"88900{n}01", 120, "17311", svc=svc, posted=_day(svc, 62), payer=second, **m)]
+        built.append((rows, ar))
+    load_claims(store, lg, tmp_path, built, svc)
+    run(store, today="2024-09-03")
+    r, ev = named(store, F.claim_id(36), SUPP_EMA, SUPP_FIELDS, clock=False)
+    assert ev["by_835"]["payer_over_cents"] == 12000 and ev["by_835"]["payer"] == SUPP_EMA, ev["by_835"]
+    assert r["title"].startswith(f"Credit of $120.00: {SUPP_EMA} paid more than this claim was owed"), r["title"]
+    label = "Medicare Supplement carriers"
+    r, ev = named(store, F.claim_id(37), label, (label, label, "supplement"), clock=False)
+    assert ev["by_835"]["payer_over_cents"] == 12000 and ev["by_835"]["payer"] == label, ev["by_835"]
+
+
+def test_n4_a_credit_made_only_of_takebacks_emas_never_posted_says_so_and_runs_no_clock(world, tmp_path):
+    """#674: a credit made only of takebacks EMA never posted is a posting to make, and nothing is owed back (states:
+    credit_unposted_takeback). Its title said '<payer> paid more than this claim was owed', and where Medicare was named
+    the item kept Medicare's 60 days and the Work page's due date. (a) The supplement took its second payment of the share
+    back by a recoupment EMA never posted: EMA's $120.00 credit is that takeback (the supplement named). (b) EMA posted
+    Medicare's correction check twice, $80.00 above its 835s, and nothing else (Medicare named). (c) Both, with the
+    supplement's recoupment: the takebacks of two payers. The title says what it is, and no clock or due date stands.
+    Across a year end."""
+    store, lg = world
+    svc = D(2025, 12, 31)
+    a, rows_a, ar_a = crossover(store, n=34, svc=svc, unposted=120)
+    b, rows_b, ar_b = crossover(store, n=35, svc=svc, supp_again=False, ema_medicare_again=80)
+    c, rows_c, ar_c = crossover(store, n=38, svc=svc, unposted=120, ema_medicare_again=80)
+    later = charge(F.link_no(99), cpt="99212", patient=3, svc=svc, posted=_day(svc, 290), status="Payment Pending")
+    load(store, lg, tmp_path, rows_a + rows_b + rows_c + [later], ar_a + ar_b + ar_c)
+    run(store, today="2026-11-16")
+    for cid, credit, words in ((a, "$120.00", "a takeback EMA never posted"), (b, "$80.00", "a takeback EMA never posted"),
+                               (c, "$200.00", "takebacks EMA never posted")):
+        r, ev = credit_item(store, cid)
+        assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_unposted_takeback"), (cid, r["state_rule"], r["state_basis"])
+        assert r["title"].startswith(f"Credit of {credit}: {words}; nothing is owed back ("), (cid, r["title"])
+        assert (r["appeal_deadline"], r["legal_deadline"], r["deadline_basis"], r["closes_on"]) == (None, None, None, None), \
+            (cid, r["appeal_deadline"], r["legal_deadline"], r["deadline_basis"], r["closes_on"])
+        assert "Medicare expects" not in r["state_basis"], (cid, r["state_basis"])
+    from remitwatch import states
+    fid = credit_item(store, b)[0]["finding_id"]
+    store.conn.row_factory = sqlite3.Row
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id=?", (fid,)).fetchone())
+    st = states.state_of(store.conn, f, today="2026-11-16")
+    store.conn.row_factory = None
+    assert st["rule"] == "credit_unposted_takeback" and not st.get("deadline") and not st.get("last_window"), (st.get("deadline"), st.get("last_window"))
+
+
+def test_n5_controls_medicare_money_its_835s_do_not_clear_keeps_its_clock_beside_a_larger_holder(world, tmp_path):
+    """Controls (#674): Medicare's 60 days stand wherever Medicare holds money its own 835s do not clear, even when another
+    payer holds more: nobody is named ('check who overpaid'), the item carries Medicare's group and kind, and its proof
+    says why. (a) EMA posted Medicare's $80.00 twice ($80.00 above its 835s); the supplement paid the $420.00 share twice.
+    (b) Medicare's 835s and EMA agree, but beside it a commercial plan holds $700.00 (5.8 shares: paid as a first payer
+    would, so Medicare's own payment may be the one owed back under the Medicare Secondary Payer rules). On a leap day."""
+    store, lg = world
+    svc = D(2024, 2, 29)
+    day = svc.isoformat()
+    answer(store, 39, svc, lines=[ln("17311", 1000, 80, DEDUCTIBLE, svc=day)])
+    answer(store, 40, svc)
+    rows, ar = ema_claim(39, svc, [(SUPP_EMA, 420), (SUPP_EMA, 420)], first_paid=80, contractual=500)
+    rows.append(pay(F.link_no(39), "887003901", 80, "17311", svc=svc, posted=_day(svc, 25), payer=MEDICARE_EMA,
+                    primary=MEDICARE_EMA, secondary=SUPP_EMA))
+    built = [(rows, ar), ema_claim(40, svc, [(ANTHEM_EMA, 700)])]
+    load_claims(store, lg, tmp_path, built, svc)
+    run(store, today="2024-09-03")
+    for n, held in ((39, 16000), (40, 48000)):
+        r, ev = named(store, F.claim_id(n), "check who overpaid", MEDICARE_FIELDS, clock=True)
+        assert r["title"].startswith("Credit of ") and "check who overpaid this claim" in r["title"], (n, r["title"])
+        assert ev["medicare_kept"] == {"payer": "Medicare KY (CGS J15)", "ema_cents": held}, (n, ev.get("medicare_kept"))
+        assert "overpayer" not in ev, (n, ev.get("overpayer"))
+        from remitwatch import states
+        store.conn.row_factory = sqlite3.Row
+        f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id=?", (r["finding_id"],)).fetchone())
+        proof = [x["text"] for x in states.state_of(store.conn, f, today="2024-09-03")["evidence"] if x.get("kind") == "proof"]
+        store.conn.row_factory = None
+        assert any(t.startswith("Medicare KY (CGS J15) holds ") and "its 60 days stand" in t for t in proof), (n, proof)
+
+
+# ------------------------------------------------- #675: a payer's takebacks count only what EMA still holds of its money
+BCBS = "Anthem / BCBS"
+SHARE_LINE = [("CO", "45", 400), ("PR", "2", 120)]
+
+
+def bcbs_answer(store, n, svc, k, after, *, icn=None, status="1", sign=1, plb=(), others=False):
+    """A remittance of BLUE CROSS TEST (Anthem / BCBS), check k of claim n, `after` days after the service: by default it
+    pays the claim $480.00 of $1,000.00 (CO-45 $400.00, PR-2 $120.00); sign -1 reverses that answer (status 22). plb:
+    its provider-level adjustments, (reason, reference, dollars). others: the check pays another patient's claim instead
+    (a recoupment naming this claim is taken from it)."""
+    if others:
+        claims = [{"pcn": F.claim_id(9), "last": "OTHERPATIENT",
+                   "lines": [ln("99213", 600, 500, [("CO", "45", 100)], svc=_day(svc, after - 20).isoformat())]}]
+    else:
+        claims = [{"pcn": F.claim_id(n), "icn": icn or f"BX{n}{k:02d}", "status": status,
+                   "lines": [ln("17311", 1000 * sign, 480 * sign, [(g, r, a * sign) for g, r, a in SHARE_LINE], svc=svc.isoformat())]}]
+    remit(store, trace=f"88900{n}{k:02d}", paid_on=_day(svc, after).isoformat(), plb=list(plb), claims=claims)
+
+
+def bcbs_ema(n, svc, pays, *, contractual=400, patient=120, others=()):
+    """EMA's side: the $1,000.00 charge, its contractual and the patient's payment, and each (check k, dollars, days after
+    the service) of `pays` posted from the payer under that check's number; each (payer, dollars) of `others` posted from
+    another insurer (none of its answers on file). EMA registers the payer first and Testcare Health second."""
+    link = F.link_no(n)
+    m = {"primary": F.PAYERS["bcbs"], "secondary": OTHER_EMA}
+    rows = [charge(link, "17311", 1000, svc=svc, contractual=contractual, pat_paid=patient, **m)]
+    rows += [pay(link, f"88900{n}{k:02d}", dollars, "17311", svc=svc, posted=_day(svc, after), **m) for k, dollars, after in pays]
+    rows += [pay(link, f"OT{n}{j:02d}", dollars, "17311", svc=svc, posted=_day(svc, 45 + j), payer=who, **m)
+             for j, (who, dollars) in enumerate(others)]
+    return rows, [F.ar_row(claim=F.claim_id(n), link=link, svc=svc, current=0, aging=_day(svc, 160))]
+
+
+def credit_state(store, cid, today):
+    """The credit item, its evidence and its state as states.state_of decides it today."""
+    from remitwatch import states
+    r, ev = credit_item(store, cid)
+    store.conn.row_factory = sqlite3.Row
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id=?", (r["finding_id"],)).fetchone())
+    st = states.state_of(store.conn, f, today=today)
+    store.conn.row_factory = None
+    return r, ev, st
+
+
+def proof_texts(st):
+    return [x["text"] for x in st.get("evidence") or [] if x.get("kind") == "proof"]
+
+
+def test_o1_a_reversal_recouped_by_later_takebacks_counts_only_the_recoupment_ema_never_booked(world, tmp_path):
+    """#675 (the judged list of 4 Dec 2026): the payer paid the claim twice ($480.00 under each of two claim numbers),
+    reversed the second payment on a remittance that carried the negative balance forward (FB), and recouped it later by
+    two provider-level adjustments naming the claim, WO $300.00 and then WO $180.00. EMA posted both payments and the
+    first recoupment, never the second: EMA's $180.00 credit is that recoupment. It was read as the whole reversal, $480.00
+    EMA never posted (nothing in EMA under the reversal's own check), and the next step said to post the reversal as the
+    835 shows it: that would take $480.00 back again, $300.00 of it already posted. The payer's 835s leave it $480.00 and
+    EMA holds $660.00 of its money: $180.00 is still to post, the recoupment EMA never booked. Control (b): EMA booked
+    neither recoupment: it holds $960.00, and the reversal's $480.00 is all still to post, as before. Across a year end."""
+    store, lg = world
+    svc = D(2025, 12, 29)
+    built = []
+    for n, booked in ((51, True), (52, False)):
+        bcbs_answer(store, n, svc, 1, 19)
+        bcbs_answer(store, n, svc, 2, 33)
+        bcbs_answer(store, n, svc, 3, 90, icn=f"BX{n}02", status="22", sign=-1, plb=[("FB", f"BX{n}02 {F.claim_id(n)}", -480)])
+        bcbs_answer(store, n, svc, 4, 120, others=True, plb=[("WO", f"BX{n}02 {F.claim_id(n)}", 300)])
+        bcbs_answer(store, n, svc, 5, 150, others=True, plb=[("WO", f"BX{n}02 {F.claim_id(n)}", 180)])
+        built.append(bcbs_ema(n, svc, [(1, 480, 21), (2, 480, 35)] + ([(4, -300, 122)] if booked else [])))
+    load_claims(store, lg, tmp_path, built, svc)
+    run(store, today="2026-07-01")
+    from remitwatch import story
+    r, ev, st = credit_state(store, F.claim_id(51), "2026-07-01")
+    assert ev["credit_cents"] == 18000 and st["rule"] == "credit_unposted_takeback", (ev["credit_cents"], st["rule"], st["state_basis"])
+    tb = st["takeback"]
+    assert tb["cents"] == 18000 and [(x["kind"], x["cents"]) for x in tb["rows"]] == [("plb", 18000)], tb
+    assert r["title"].startswith("Credit of $180.00: a takeback EMA never posted; nothing is owed back ("), r["title"]
+    cut = f"{BCBS}'s 835s leave it $480.00 on this claim and EMA holds $660.00 of its money: only $180.00 of its $480.00 in takebacks is still to post"
+    assert cut in proof_texts(st), proof_texts(st)
+    nxt = story.explain(store.conn, r["finding_id"], today="2026-07-01")["next_step"]
+    assert "$180.00" in nxt["action"] and "$480.00" not in nxt["action"], nxt["action"]
+    assert any(s.startswith(f"Post $180.00 from {BCBS} as a negative payment on this claim, under the check that took it back") for s in nxt["steps"]), nxt["steps"]
+    assert not any(s.startswith("Post the reversal as the 835 shows it") for s in nxt["steps"]), nxt["steps"]
+    # the drawer's balance line says the same $180.00: EMA posted $300.00 of the reversal under the first recoupment's check
+    bal = story.explain(store.conn, r["finding_id"], today="2026-07-01")["story"]["balance"]
+    assert bal["gap_cents"] == 18000, (bal["gap_cents"], [g["cause"] for g in bal.get("gap_items") or []])
+    assert any("EMA posted $300.00 of it under the check of a later recoupment, and not the other $180.00" in g["cause"]
+               for g in bal["gap_items"]), [g["cause"] for g in bal["gap_items"]]
+    r, ev, st = credit_state(store, F.claim_id(52), "2026-07-01")
+    assert ev["credit_cents"] == 48000 and st["rule"] == "credit_unposted_takeback", (ev["credit_cents"], st["rule"], st["state_basis"])
+    assert [(x["kind"], x["cents"]) for x in st["takeback"]["rows"]] == [("reversal", 48000)], st["takeback"]
+    assert not any("in takebacks is still to post" in t for t in proof_texts(st)), proof_texts(st)
+    bal = story.explain(store.conn, r["finding_id"], today="2026-07-01")["story"]["balance"]
+    assert bal["gap_cents"] == 48000, (bal["gap_cents"], [g["cause"] for g in bal.get("gap_items") or []])
+
+
+def test_o4_a_refund_the_practice_sent_is_no_takeback_ema_booked(world, tmp_path):
+    """#675 (control): the o1 claim, but EMA's $300.00 takeback is a refund the practice sent, posted under its own check
+    number (no 835 carries it), and the payer recouped all of its $480.00 as well. The cap read the refund as the
+    payer's takeback EMA booked, counted only $180.00 of the reversal as still to post, and once that was posted EMA
+    would match the 835s: the $300.00 the payer recovered twice would never show. A takeback EMA posted under a number
+    no 835 carries is money that went back outside the 835s: the reversal's $480.00 is all still to post, as before
+    #675, and the drawer's balance line says the same. On the last day of a year."""
+    store, lg = world
+    n, svc = 55, D(2025, 12, 31)
+    bcbs_answer(store, n, svc, 1, 19)
+    bcbs_answer(store, n, svc, 2, 33)
+    bcbs_answer(store, n, svc, 3, 90, icn=f"BX{n}02", status="22", sign=-1, plb=[("FB", f"BX{n}02 {F.claim_id(n)}", -480)])
+    bcbs_answer(store, n, svc, 4, 120, others=True, plb=[("WO", f"BX{n}02 {F.claim_id(n)}", 300)])
+    bcbs_answer(store, n, svc, 5, 150, others=True, plb=[("WO", f"BX{n}02 {F.claim_id(n)}", 180)])
+    rows, ar = bcbs_ema(n, svc, [(1, 480, 21), (2, 480, 35)])
+    m = {"primary": F.PAYERS["bcbs"], "secondary": OTHER_EMA}
+    rows.append(pay(F.link_no(n), f"RF{n}01", -300, "17311", svc=svc, posted=_day(svc, 70), **m))
+    load_claims(store, lg, tmp_path, [(rows, ar)], svc)
+    run(store, today="2026-07-01")
+    r, ev, st = credit_state(store, F.claim_id(n), "2026-07-01")
+    assert ev["credit_cents"] == 18000 and st["rule"] == "credit_unposted_takeback", (ev["credit_cents"], st["rule"], st["state_basis"])
+    assert [(x["kind"], x["cents"]) for x in st["takeback"]["rows"]] == [("reversal", 48000)], st["takeback"]
+    assert not any("in takebacks is still to post" in t for t in proof_texts(st)), proof_texts(st)
+    from remitwatch import story
+    bal = story.explain(store.conn, r["finding_id"], today="2026-07-01")["story"]["balance"]
+    assert bal["gap_cents"] == 48000, (bal["gap_cents"], [g["cause"] for g in bal.get("gap_items") or []])
+
+
+def test_o5_a_takeback_ema_booked_under_another_check_of_the_payer_counts_against_the_reversal(world, tmp_path):
+    """#675: the o1 claim, but the payer's two recoupments name the claim in a way that ties them to no claim on file (a
+    reference of its own), so no provider-level takeback names the claim. EMA posted the first, $300.00, under that
+    recoupment's check, which an 835 carries: it is EMA's booking of a takeback of this payer, and the reversal's $480.00
+    is still to post only in part, $180.00. The drawer's balance line says the same."""
+    store, lg = world
+    n, svc = 56, D(2026, 1, 30)
+    bcbs_answer(store, n, svc, 1, 19)
+    bcbs_answer(store, n, svc, 2, 33)
+    bcbs_answer(store, n, svc, 3, 90, icn=f"BX{n}02", status="22", sign=-1, plb=[("FB", "RECOUPMENT", -480)])
+    bcbs_answer(store, n, svc, 4, 120, others=True, plb=[("WO", "RECOUPMENT", 300)])
+    bcbs_answer(store, n, svc, 5, 150, others=True, plb=[("WO", "RECOUPMENT", 180)])
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21), (2, 480, 35), (4, -300, 122)])], svc)
+    run(store, today="2026-10-01")
+    r, ev, st = credit_state(store, F.claim_id(n), "2026-10-01")
+    assert ev["credit_cents"] == 18000 and st["rule"] == "credit_unposted_takeback", (ev["credit_cents"], st["rule"], st["state_basis"])
+    assert [(x["kind"], x["cents"], x.get("of_cents")) for x in st["takeback"]["rows"]] == [("reversal", 18000, 48000)], st["takeback"]
+    cut = f"{BCBS}'s 835s leave it $480.00 on this claim and EMA holds $660.00 of its money: only $180.00 of its $480.00 in takebacks is still to post"
+    assert cut in proof_texts(st), proof_texts(st)
+    from remitwatch import story
+    bal = story.explain(store.conn, r["finding_id"], today="2026-10-01")["story"]["balance"]
+    assert bal["gap_cents"] == 18000, (bal["gap_cents"], [g["cause"] for g in bal.get("gap_items") or []])
+    assert any("EMA posted $300.00 of it under another of its checks, and not the other $180.00" in g["cause"]
+               for g in bal["gap_items"]), [g["cause"] for g in bal["gap_items"]]
+
+
+def test_o6_a_recoupment_counted_in_part_says_how_much_of_it_is_still_to_post(world, tmp_path):
+    """#675: the o1 claim, but the poster booked $350.00 under the first recoupment's check (it took $300.00 back from
+    this claim) and nothing of the second ($180.00). No EMA takeback matches either recoupment ($300.00, $180.00 or their
+    $480.00), so both read as never booked. EMA holds $610.00 of the payer's money and its 835s leave it $480.00: $130.00
+    is still to post, part of the newer recoupment. The step says to post $130.00 of its $180.00 under the check that took
+    it, never the reversal; the takeback's proof row says the payer took back $180.00, $130.00 of it still to post; the
+    drawer's balance line says $130.00. Service on a leap day, the run on the last day of a year."""
+    store, lg = world
+    n, svc, today = 57, D(2024, 2, 29), "2024-12-31"
+    ref = f"BX{n}02 {F.claim_id(n)}"
+    bcbs_answer(store, n, svc, 1, 19)
+    bcbs_answer(store, n, svc, 2, 33)
+    bcbs_answer(store, n, svc, 3, 90, icn=f"BX{n}02", status="22", sign=-1, plb=[("FB", ref, -480)])
+    bcbs_answer(store, n, svc, 4, 120, others=True, plb=[("WO", ref, 300)])
+    bcbs_answer(store, n, svc, 5, 150, others=True, plb=[("WO", ref, 180)])
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21), (2, 480, 35), (4, -350, 122)])], svc)
+    run(store, today=today)
+    r, ev, st = credit_state(store, F.claim_id(n), today)
+    assert ev["credit_cents"] == 13000 and st["rule"] == "credit_unposted_takeback", (ev["credit_cents"], st["rule"], st["state_basis"])
+    assert [(x["kind"], x["cents"], x.get("of_cents")) for x in st["takeback"]["rows"]] == [("plb", 13000, 18000)], st["takeback"]
+    cut = f"{BCBS}'s 835s leave it $480.00 on this claim and EMA holds $610.00 of its money: only $130.00 of its $480.00 in takebacks is still to post"
+    assert cut in proof_texts(st), proof_texts(st)
+    took = [x["text"] for x in st.get("evidence") or [] if x.get("kind") == "takeback"]
+    assert len(took) == 1 and took[0].startswith(f"{BCBS} took back $180.00 on ") and took[0].endswith("; $130.00 of it is still to post in EMA"), took
+    from remitwatch import story
+    got = story.explain(store.conn, r["finding_id"], today=today)
+    steps = got["next_step"]["steps"]
+    assert any(s.startswith(f"Post $130.00 from {BCBS} as a negative payment on this claim, under the check that took it back")
+               and s.endswith("Only $130.00 of its $180.00 is still to post: EMA holds no more of this payer's money than that.") for s in steps), steps
+    assert not any(s.startswith("Post the reversal as the 835 shows it") for s in steps), steps
+    bal = got["story"]["balance"]
+    assert bal["gap_cents"] == 13000, (bal["gap_cents"], [g["cause"] for g in bal.get("gap_items") or []])
+    assert any("EMA posted $350.00 of it under the check of a later recoupment, and not the other $130.00" in g["cause"]
+               for g in bal["gap_items"]), [g["cause"] for g in bal["gap_items"]]
+
+
+def test_o7_the_balance_line_counts_a_reversal_posted_under_later_recoupment_checks_once(world, tmp_path):
+    """#675, the drawer's balance line: the o1 claim, the payer's reversal of $480.00 recouped by WO $300.00 and WO
+    $180.00 on later checks. (a) EMA posted both recoupments under their own checks (and the patient paid $200.00 of a
+    $120.00 share): the reversal agrees, posted under the checks of later recoupments, where it read as $480.00 EMA never
+    posted. (b) EMA posted $300.00 of the reversal under its own check and $180.00 under the second recoupment's check
+    (the patient paid $200.00 again): the reversal's other $180.00 agrees the same way. (c) As (b), but $200.00 under the
+    reversal's check: $100.00 is still to post, and the state, its proof and the balance line all say $100.00 (part of the
+    $300.00 recoupment no EMA row matches)."""
+    store, lg = world
+    svc, today = D(2025, 6, 2), "2026-03-02"
+    built = []
+    for n, pays, patient in ((58, [(1, 480, 21), (2, 480, 35), (4, -300, 122), (5, -180, 152)], 200),
+                             (59, [(1, 480, 21), (2, 480, 35), (3, -300, 92), (5, -180, 152)], 200),
+                             (60, [(1, 480, 21), (2, 480, 35), (3, -200, 92), (5, -180, 152)], 120)):
+        ref = f"BX{n}02 {F.claim_id(n)}"
+        bcbs_answer(store, n, svc, 1, 19)
+        bcbs_answer(store, n, svc, 2, 33)
+        bcbs_answer(store, n, svc, 3, 90, icn=f"BX{n}02", status="22", sign=-1, plb=[("FB", ref, -480)])
+        bcbs_answer(store, n, svc, 4, 120, others=True, plb=[("WO", ref, 300)])
+        bcbs_answer(store, n, svc, 5, 150, others=True, plb=[("WO", ref, 180)])
+        built.append(bcbs_ema(n, svc, pays, patient=patient))
+    load_claims(store, lg, tmp_path, built, svc)
+    run(store, today=today)
+    from remitwatch import story
+
+    def balance(n):
+        r, ev, st = credit_state(store, F.claim_id(n), today)
+        bal = story.explain(store.conn, r["finding_id"], today=today)["story"]["balance"]
+        agrees = [c.get("why") or "" for c in bal.get("checks") or [] if c.get("agrees")]
+        return ev, st, bal, [g["cause"] for g in bal.get("gap_items") or []], agrees
+    ev, st, bal, gaps, agrees = balance(58)
+    assert ev["credit_cents"] == 8000 and st["rule"] == "credit_refund" and not st.get("takeback"), (ev["credit_cents"], st["rule"], st.get("takeback"))
+    assert f"{BCBS}'s 835s leave it $480.00 on this claim and EMA holds $480.00 of its money: none of its $480.00 in takebacks is still to post" in proof_texts(st), proof_texts(st)
+    assert bal["gap_cents"] == 0 and not gaps, (bal["gap_cents"], gaps)
+    assert any("took back $480.00 on 17311 (" in w and w.endswith("a reversal); EMA posted it under the check of a later recoupment") for w in agrees), agrees
+    ev, st, bal, gaps, agrees = balance(59)
+    assert ev["credit_cents"] == 8000 and st["rule"] == "credit_refund" and not st.get("takeback"), (ev["credit_cents"], st["rule"], st.get("takeback"))
+    assert bal["gap_cents"] == 0 and not gaps, (bal["gap_cents"], gaps)
+    assert any(w.startswith(f"EMA posted {BCBS}'s takeback of $180.00 (the 835 of ") and w.endswith(") under the check of a later recoupment")
+               for w in agrees), agrees
+    ev, st, bal, gaps, agrees = balance(60)
+    assert ev["credit_cents"] == 10000 and st["rule"] == "credit_unposted_takeback", (ev["credit_cents"], st["rule"], st["state_basis"])
+    assert [(x["kind"], x["cents"], x.get("of_cents")) for x in st["takeback"]["rows"]] == [("plb", 10000, 30000)], st["takeback"]
+    assert (f"{BCBS}'s 835s leave it $480.00 on this claim and EMA holds $580.00 of its money: only $100.00 of its $280.00 in takebacks is "
+            "still to post") in proof_texts(st), proof_texts(st)
+    assert bal["gap_cents"] == 10000 and len(gaps) == 1, (bal["gap_cents"], gaps)
+    assert gaps[0].startswith(f"EMA never posted $100.00 of {BCBS}'s takeback of $280.00 (the 835 of ") and gaps[0].endswith(
+        "reverses an earlier answer of this line; EMA posted $180.00 of it under the check of a later recoupment)"), gaps
+
+
+def test_o2_a_reversal_ema_never_posted_beside_the_repayment_it_never_posted_explains_none_of_the_credit(world, tmp_path):
+    """#675: the payer reversed its $480.00 answer on a remittance that carried the negative balance forward (FB) and paid
+    the claim again, $480.00 under a new claim number, on a remittance that recovered that balance: EMA posted the first
+    payment and nothing of the other two, so it holds the $480.00 the payer's 835s leave on the claim. The second payer
+    paid the $120.00 share twice: EMA's $120.00 credit is its money, owed back. The reversal was read as a takeback EMA
+    never posted ($480.00 under its check, where EMA holds nothing), and the item said nothing is owed back. It is a
+    refund to decide; the reversal is no takeback to post, and the proof says why."""
+    store, lg = world
+    n, svc = 53, D(2026, 2, 9)
+    ref = f"BX{n}01 {F.claim_id(n)}"
+    bcbs_answer(store, n, svc, 1, 19)
+    bcbs_answer(store, n, svc, 2, 60, icn=f"BX{n}01", status="22", sign=-1, plb=[("FB", ref, -480)])
+    bcbs_answer(store, n, svc, 3, 75, plb=[("FB", ref, 480)])
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21)], patient=0, others=[(OTHER_EMA, 120), (OTHER_EMA, 120)])], svc)
+    run(store, today="2026-09-01")
+    r, ev, st = credit_state(store, F.claim_id(n), "2026-09-01")
+    assert ev["credit_cents"] == 12000 and st["rule"] == "credit_refund", (ev["credit_cents"], st["rule"], st["state_basis"])
+    assert r["shortfall_cents"] == 12000 and not st.get("takeback"), (r["shortfall_cents"], st.get("takeback"))
+    assert "nothing is owed back" not in r["title"] and "takeback" not in st["state_basis"], (r["title"], st["state_basis"])
+    cut = f"{BCBS}'s 835s leave it $480.00 on this claim and EMA holds $480.00 of its money: none of its $480.00 in takebacks is still to post"
+    assert cut in proof_texts(st), proof_texts(st)
+    from remitwatch import story
+    nxt = story.explain(store.conn, r["finding_id"], today="2026-09-01")["next_step"]
+    assert not any(s.startswith("First post") for s in nxt["steps"]), nxt["steps"]
+
+
+def test_o3_a_recoupment_of_a_payment_ema_never_posted_explains_none_of_the_credit(world, tmp_path):
+    """#675: the payer paid the claim twice ($480.00 under each of two claim numbers) and recouped the second in full by a
+    provider-level adjustment naming the claim (WO $480.00); EMA posted only the first payment, so it holds the $480.00
+    the payer's 835s leave on the claim. EMA's $120.00 credit is its own contractual, $120.00 above the 835's CO-45:
+    nobody is owed it. The recoupment was read as a takeback EMA never posted, and the next step said to post $480.00
+    back as a negative payment, which would leave a $360.00 balance nobody owes. It is a posting to fix; the recoupment is
+    no takeback to post, and the proof says why. On a leap day."""
+    store, lg = world
+    n, svc = 54, D(2024, 2, 29)
+    bcbs_answer(store, n, svc, 1, 19)
+    bcbs_answer(store, n, svc, 2, 33)
+    bcbs_answer(store, n, svc, 4, 120, others=True, plb=[("WO", f"BX{n}02 {F.claim_id(n)}", 480)])
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21)], contractual=520)], svc)
+    run(store, today="2024-09-03")
+    r, ev, st = credit_state(store, F.claim_id(n), "2024-09-03")
+    assert ev["credit_cents"] == 12000 and st["rule"] == "credit_posting_gap", (ev["credit_cents"], st["rule"], st["state_basis"])
+    assert not st.get("takeback") and "takeback" not in st["state_basis"], (st.get("takeback"), st["state_basis"])
+    cut = f"{BCBS}'s 835s leave it $480.00 on this claim and EMA holds $480.00 of its money: none of its $480.00 in takebacks is still to post"
+    assert cut in proof_texts(st), proof_texts(st)
+    from remitwatch import story
+    nxt = story.explain(store.conn, r["finding_id"], today="2024-09-03")["next_step"]
+    assert not any("as a negative payment" in s for s in nxt["steps"]), nxt["steps"]

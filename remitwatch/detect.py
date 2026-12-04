@@ -13608,15 +13608,35 @@ class Detector:
             if by835:
                 ins_over, pat_over = by835["payer_over_cents"], by835["patient_over_cents"]
             insurance = ins_over > 100
-            payer_name = (by835 or {}).get("payer") or ((pays[0][0] or pays[0][1]) if pays else (grp or "insurance"))
             # M2 (remitwatch.once, sweep 3): EMA's first payer whose own 835s and EMA's postings agree overpaid nothing: it is
             # never the one named, nor its clock run; the one other insurer holding money above the share it left is
+            top = once.payer_label(pays[0][0], pays[0][1]) if pays else (None, None, None)
             over = (once.credit_overpayer(self, lk, line_keys.get(lk, []), (pays[0][0], pays[0][1]), ins_over)
                     if insurance and not by835 and pays else None)
+            kept = None
+            if insurance and not by835 and pays and over is None and top[2] != "medicare":
+                # #674: Medicare holds money beside a payer holding more: Medicare is cleared by its own 835s and EMA, or
+                # its 60 days stand (who holds the most never drops them)
+                over, kept = once.credit_medicare_beside(self, lk, line_keys.get(lk, []), ins_over)
+                self.ema_counts["credit_medicare_kept" if kept else "credit_medicare_cleared_beside" if over else
+                                "credit_no_medicare_beside"] += 1
+            # #674: the payer named, and the item's payer, group and kind with it (never those of the plan EMA registers the
+            # claim to): the one other insurer named, Medicare kept, the payer the 835s size, else EMA's payer holding the most
+            # (a carrier of a group of many carriers by its own name)
             if over and over["payer"]:
-                payer_name = over["payer"]
-            if over and not over["payer"]:
-                who = "check who overpaid"          # the first payer is cleared, and no one other insurer holds the excess
+                label = (over["payer"], over["group"], over["kind"])
+            elif kept:
+                label = (kept["payer"], kept["group"], "medicare")
+            elif by835 and by835.get("payer"):
+                label = (by835["payer"], by835.get("payer_group") or by835["payer"], by835.get("payer_kind"))
+            elif top[0]:
+                label = top
+            else:
+                label = (grp or "insurance", grp, kind)
+            payer_name = label[0]
+            if (over and not over["payer"]) or kept:
+                who = "check who overpaid"          # the first payer is cleared and no one other insurer holds the excess,
+                                                    # or Medicare's money nothing clears sits beside a payer holding more
             elif insurance and pat_over <= 100:
                 who = payer_name
             elif insurance:
@@ -13628,17 +13648,17 @@ class Detector:
             else:
                 who = "the patient"
             age = _days_between(last, as_of) if last and as_of else None
-            medicare = insurance and (over["kind"] == "medicare" if over else
-                                      (by835 or {}).get("payer_kind") == "medicare" if by835 else kind == "medicare")
+            # Medicare's 60 days run for the payer named when it is Medicare, or for Medicare's money nothing clears; never
+            # where nobody is named because the payer holding the most is cleared (#674: never by the plan EMA registers)
+            medicare = insurance and label[2] == "medicare" and not (over and not over["payer"])
             title = ((f"Credit of {_usd(credit)}: check who overpaid this claim" if who == "check who overpaid" else
                       f"Credit of {_usd(credit)}: EMA's postings differ from the payers' 835s; nothing is owed back"
                       if who == "nobody" else f"Credit of {_usd(credit)}: {who} paid more than this claim was owed")
                      + (f" ({age} days since the last posting)" if age is not None else ""))
             ema_side = insurance or who == "nobody"
-            named = bool(over and over["payer"])      # the finding carries the payer named, where it is not EMA's first payer
             claim = {"patient_control_number": cid or bill, "payer_name": (payer_name if insurance else grp or "insurance") if ema_side else who,
-                     "payer_group": (over["group"] if named else grp) if ema_side else "Patient",
-                     "payer_kind": (over["kind"] if named else kind) if ema_side else "other", "service_date": svc,
+                     "payer_group": (label[1] if insurance else grp) if ema_side else "Patient",
+                     "payer_kind": (label[2] if insurance else kind) if ema_side else "other", "service_date": svc,
                      "year": (svc or "")[:4] or None, "procedure_code": max(lines, key=lambda x: -x[2])[0] if lines else None,
                      "charge_cents": chg or None}
             ev = {"credit_cents": credit, "lines": lines, "overpaid_by": who, "insurance_paid_cents": ins, "patient_paid_cents": pat,
@@ -13650,6 +13670,8 @@ class Detector:
                                 "then refund the payer, or let it take the money back from a later payment.")}
             if over:
                 ev["overpayer"] = over               # the proof: the payer cleared, by its 835s and EMA, and who holds what
+            if kept:
+                ev["medicare_kept"] = {"payer": kept["payer"], "ema_cents": kept["ema_cents"]}     # why Medicare's 60 days stand
             size = credit
             if by835:
                 # the money owed back as the 835s size it; a credit nobody is owed keeps EMA's amount, the posting to fix
@@ -13825,6 +13847,8 @@ class Detector:
             r["state_basis"] = (st.get("state_basis") or "")[:300] or None
             r["appeal_block"] = st.get("appeal_block") or self._never_payable_block(r, st)
             r["state_rule"] = st.get("rule")
+            if r.get("signal") == "CREDIT_BALANCE" and st.get("rule") == "credit_unposted_takeback":
+                self._credit_takeback_only(r, st, states)
             r["closes_on"] = states.saved_last_day(st)
             r["owner_policy"] = st.get("owner_policy")
             late = st.get("late_window") or {}
@@ -13871,6 +13895,22 @@ class Detector:
                     r["shortfall_cents"] = left
                     self.ema_counts["recoded_part_sized"] += 1
             self.ema_counts["state_" + str(st.get("work_state"))] += 1
+
+    def _credit_takeback_only(self, r: dict, st: dict, states) -> None:
+        """#674 (sweep 3): a credit made only of takebacks EMA never posted (states: credit_unposted_takeback) is a posting
+        to make and nothing is owed back: its title names no payer as paid too much, and no clock stands (Medicare's 60
+        days are for money owed back; states clears the windows, so the Work page shows no due date either)."""
+        ev = states._ev(r)
+        credit = int(ev.get("credit_cents") or r.get("shortfall_cents") or 0)
+        age = ev.get("days_since_last_posting")
+        what = "takebacks" if states._takeback_many(st.get("takeback") or {}) else "a takeback"
+        r["title"] = (f"Credit of {_usd(credit)}: {what} EMA never posted; nothing is owed back"
+                      + (f" ({age} days since the last posting)" if age is not None else ""))
+        if r.get("appeal_deadline") or r.get("legal_deadline") or r.get("deadline_basis"):
+            self.ema_counts["credit_takeback_clock_cleared"] += 1
+        r["appeal_deadline"] = r["legal_deadline"] = r["deadline_basis"] = None
+        if r.get("severity") == "high" and credit < 50000:
+            r["severity"] = "medium"        # high only for Medicare's clock past 60 days, or a credit of $500 or more
 
     def _payer_work_size(self, r: dict, st: dict, states) -> None:
         """A patient-group denial whose work is with the payer (a corrected claim or a resubmission sent, its follow-up: any

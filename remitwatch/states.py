@@ -3092,11 +3092,16 @@ def plb_unposted(fx: dict, checks: list[dict] | None = None) -> list[dict]:
     and nets against its takebacks. Another company's reversal accounts for none of them: a supplement's recoupment
     beside Medicare's own reversal and reprocessing is a takeback of its own. What is left is listed newest first, the
     last one cut to what is left."""
+    return _plb_netted(fx, check_money(fx) if checks is None else checks, plb_unbooked(fx))
+
+
+def _plb_netted(fx: dict, checks: list[dict], plbs: list[dict]) -> list[dict]:
+    """plb_unposted's netting of any provider-level takebacks naming the claim (`plbs`), payer company by company: what
+    no reversal of the same company accounts for, newest first, the last one cut to what is left."""
     from .settled import same_company
-    checks = check_money(fx) if checks is None else checks
     own = fx["r835"]["rows"] + list(fx["r835"].get("day_rows") or [])
     by_co: list[tuple[str, list]] = []
-    for p in plb_unbooked(fx):
+    for p in plbs:
         who = _grp_kind(p.get("payer"))[0] if p.get("payer") else ""
         hit = next((ps for k, ps in by_co if who and k and same_company(k, who)), None)
         if hit is None:
@@ -3127,17 +3132,173 @@ def unposted_takebacks(fx: dict) -> dict:
     reversal on another check never hides it: sweep fix 3, A). {'cents', 'rows': [{'cents', 'date', 'payer',
     'check_tail', 'kind'}]}; nothing when EMA does not hold the line."""
     if not fx["ema"]["lines"]:
-        return {"cents": 0, "rows": []}
+        return {"cents": 0, "rows": [], "cut": []}
     rows = []
     checks = check_money(fx)
     for d in checks:
         if d["reversal"] and d["ema"] - d["net_835"] > 0:
             rows.append({"cents": d["ema"] - d["net_835"], "date": d["date"], "payer": d["payer"], "check_tail": d["trace_tail"],
-                         "kind": "reversal"})
+                         "kind": "reversal", "group": d["group"]})
     for p in plb_unposted(fx, checks):
         rows.append({"cents": abs(p["cents"] or 0), "date": p["date"], "payer": p["payer"], "check_tail": p["check_tail"], "kind": "plb",
                      "reason": p["reason"]})
-    return {"cents": sum(r["cents"] for r in rows), "rows": rows}
+    rows, cut = _within_held(fx, checks, rows)
+    return {"cents": sum(r["cents"] for r in rows), "rows": rows, "cut": cut}
+
+
+def _co_of(name: Any, cos: list[dict]) -> dict | None:
+    """The company of `cos` a payer group belongs to (settled.same_company), else None."""
+    from .settled import same_company
+    if not name or name == "Unknown":
+        return None
+    return next((c for c in cos if same_company(c["payer"], name)), None)
+
+
+def _payer_money(fx: dict, checks: list[dict]) -> list[dict]:
+    """#675: each payer company's money on the item's services, [{'payer', 'paid', 'ema'}]: what its 835s leave it (every
+    answer's net, reversals included, less its provider-level takebacks naming the claim that none of its reversals
+    accounts for: plb_unposted's netting over every takeback, booked in EMA or not), and what EMA holds of its money (each
+    posting under the company of the 835 check it was posted under, else of EMA's payer group or name; a takeback EMA
+    posted under a number no 835 carries is left out: _ema_negs_elsewhere)."""
+    cos: list[dict] = []
+
+    def co(name: Any) -> dict | None:
+        if not name or name == "Unknown":
+            return None
+        hit = _co_of(name, cos)
+        if hit is None:
+            hit = {"payer": name, "paid": 0, "ema": 0}
+            cos.append(hit)
+        return hit
+    for d in checks:
+        c = co(d["group"])
+        if c is not None:
+            c["paid"] += d["net_835"] or 0
+    every = [p for p in fx["r835"].get("plb") or [] if p["reason"] in ("WO", "72")]
+    for p in _plb_netted(fx, checks, every):
+        c = co(_grp_kind(p.get("payer"))[0] if p.get("payer") else None)
+        if c is not None:
+            c["paid"] -= abs(p["cents"] or 0)
+    by_tk = {d["tk"]: d for d in checks if d.get("tk")}
+    away = {id(e["pay"]): e for e in _ema_negs_elsewhere(fx, checks)}
+    for p in fx["ema"]["pays"]:
+        d = by_tk.get(p.get("trace_key")) if p.get("trace_key") else None
+        if d is None and p.get("check"):
+            d = next((d for d in checks if d.get("trace") and _same_check(p["check"], d["trace"])), None)
+        if d is None and (p["cents"] or 0) < 0 and id(p) not in away:
+            continue        # money that went back outside the 835s (a refund the practice sent): not EMA's booking of a takeback
+        names = ([d["group"]] if d is not None else [away[id(p)]["company"]] if id(p) in away
+                 else [p.get("group"), _grp_kind(p.get("payer"))[0] if p.get("payer") else None])
+        c = next((x for x in (_co_of(n, cos) for n in names) if x is not None), None)
+        if c is not None:
+            c["ema"] += p["cents"] or 0
+    return cos
+
+
+def _ema_negs_elsewhere(fx: dict, checks: list[dict]) -> list[dict]:
+    """#675: EMA's takebacks (negative postings) on the item's lines under a check none of the item's 835 answers came on
+    that an 835 carries: the check of a later recoupment naming the claim (a provider-level takeback, PLB WO or 72: its
+    payer company is the recoupment's, 'recoup' True), or another check an 835 carries (EMA's payer group or name).
+    [{'pay' (the posting), 'company' (a payer group name), 'recoup'}]. A negative posting under a number no 835 carries
+    (a refund the practice sent, say) is none of them: it is money that went back outside the 835s, never a takeback of
+    theirs EMA booked, and counting it would hide a payer that recovered the same money twice."""
+    tks = {d["tk"] for d in checks if d.get("tk")}
+    recoup = [q for q in fx["r835"].get("plb") or [] if q["reason"] in ("WO", "72") and (q["cents"] or 0) > 0]
+    out = []
+    for p in fx["ema"]["pays"]:
+        if (p["cents"] or 0) >= 0 or (p.get("trace_key") and p["trace_key"] in tks):
+            continue
+        if p.get("check") and any(d.get("trace") and _same_check(p["check"], d["trace"]) for d in checks):
+            continue
+        under = next((q for q in recoup if (p.get("trace_key") and q.get("tk") == p["trace_key"])
+                      or (p.get("check") and q.get("trace") and _same_check(p["check"], q["trace"]))), None)
+        if under is not None and under.get("payer"):
+            out.append({"pay": p, "company": _grp_kind(under["payer"])[0], "recoup": True})
+        elif p.get("in_835") or p.get("trace_key"):
+            out.append({"pay": p, "company": p.get("group") or (_grp_kind(p["payer"])[0] if p.get("payer") else None), "recoup": False})
+    return out
+
+
+def ema_takebacks_elsewhere(fx: dict, checks: list[dict]) -> list[dict]:
+    """#675: _ema_negs_elsewhere by the payer company of the item's 835 checks they belong to: [{'payer', 'cents' (above
+    zero), 'recoup' (all of it under the checks of later recoupments naming the claim)}]. The story's balance line counts
+    them against that company's reversals: a reversal recouped later is posted in EMA under the recoupment's check."""
+    cos: list[dict] = []
+    for d in checks:
+        if d["group"] and d["group"] != "Unknown" and _co_of(d["group"], cos) is None:
+            cos.append({"payer": d["group"], "cents": 0, "recoup": True})
+    for e in _ema_negs_elsewhere(fx, checks):
+        c = _co_of(e["company"], cos)
+        if c is not None:
+            c["cents"] -= e["pay"]["cents"] or 0
+            c["recoup"] = c["recoup"] and e["recoup"]
+    return [c for c in cos if c["cents"] > 0]
+
+
+def _within_held(fx: dict, checks: list[dict], rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """#675 (sweep 3, the judged list of 4 Dec 2026): a payer's takebacks EMA never posted explain a credit only as far as
+    EMA holds more of that payer's money than its 835s leave it (_payer_money). A takeback of a payment EMA never posted
+    either (the duplicate it recouped, the answer whose repayment EMA never posted) took back nothing EMA holds, and a
+    reversal the payer recouped by provider-level takebacks on later checks is posted in EMA as those recoupments. Where
+    a company's takebacks are more than that, by more than $1, they are cut to it: first its provider-level takebacks EMA
+    never booked, newest first (each still to post under the check that took it), then its reversals, newest first; the
+    last one counted keeps its whole amount ('of_cents'). A company whose 835s on file leave it less than nothing (its
+    answers are not in the archive) keeps its takebacks. Returns (rows, cut): the rows, and for each company cut {'payer',
+    'paid', 'ema', 'took', 'counted'} (the proof rows of _cut_rows)."""
+    if not rows:
+        return rows, []
+    money = _payer_money(fx, checks)
+    revs = [d for d in checks if d["reversal"]]
+
+    def company(r: dict) -> dict | None:
+        return _co_of(r.get("group") or (_grp_kind(r.get("payer"))[0] if r.get("payer") else None), money)
+    out, cut, done = [], [], set()
+    for m in money:
+        mine = [r for r in rows if id(r) not in done and company(r) is m]
+        if not mine:
+            continue
+        done.update(id(r) for r in mine)
+        took = sum(r["cents"] for r in mine)
+        room = m["ema"] - m["paid"]
+        if m["paid"] < 0 or took <= max(0, room) + 100:
+            continue
+        room = max(0, room)
+        own_revs = [d for d in revs if _co_of(d["group"], [m]) is m]
+        plbs = [p for p in plb_unbooked(fx) if (p["cents"] or 0) > 0 and p.get("payer") and _co_of(_grp_kind(p["payer"])[0], [m]) is m
+                and not any((p.get("tk") and p["tk"] == d["tk"]) or (p.get("trace") and d.get("trace") and _same_check(p["trace"], d["trace"]))
+                            for d in own_revs)]
+        cands = [{"cents": p["cents"], "date": p["date"], "payer": p["payer"], "check_tail": p["check_tail"], "kind": "plb",
+                  "reason": p["reason"]} for p in sorted(plbs, key=lambda p: (p["date"] or "", p["cents"]), reverse=True)]
+        cands += sorted((r for r in mine if r["kind"] != "plb"), key=lambda r: r["date"] or "", reverse=True)
+        left, kept = room, []
+        for r in cands:
+            if left <= 100:
+                break
+            part = min(r["cents"], left)
+            kept.append(r if part == r["cents"] else dict(r, cents=part, of_cents=r["cents"]))
+            left -= part
+        out.append((mine, kept))
+        cut.append({"payer": m["payer"], "paid": m["paid"], "ema": m["ema"], "took": took, "counted": sum(r["cents"] for r in kept)})
+    if not cut:
+        return rows, []
+    dropped = {id(r) for mine, _k in out for r in mine}
+    return [r for r in rows if id(r) not in dropped] + [r for _m, kept in out for r in kept], cut
+
+
+def _cut_rows(fx: dict, tb: dict) -> list[dict]:
+    """#675: the proof of each company whose takebacks were cut to what EMA holds of its money (_within_held)."""
+    if not (tb or {}).get("cut"):
+        return []
+    where = "claim" if fx["item"].get("signal") == "CREDIT_BALANCE" else "line"
+    as_of = next((ln.get("as_of") for ln in fx["ema"]["lines"] if ln.get("as_of")), None) or _ev(fx["item"]).get("ema_as_of")
+    out = []
+    for c in tb["cut"]:
+        who = c["payer"] + ("'" if str(c["payer"]).endswith("s") else "'s")
+        tail = (f"only {usd(c['counted'])} of its {usd(c['took'])} in takebacks is still to post" if c["counted"] > 0 else
+                f"none of its {usd(c['took'])} in takebacks is still to post")
+        out.append({"source": "835", "kind": "proof", "date": as_of, "cents": c["counted"],
+                    "text": f"{who} 835s leave it {usd(c['paid'])} on this {where} and EMA holds {usd(c['ema'])} of its money: {tail}"})
+    return out
 
 
 def takeback_rows(fx: dict, tb: dict, credit: int) -> list[dict]:
@@ -3152,8 +3313,10 @@ def takeback_rows(fx: dict, tb: dict, credit: int) -> list[dict]:
         whos.add(who)
         what = (f"a provider-level adjustment {r.get('reason') or 'WO'} naming this claim" if r.get("kind") == "plb" else "a reversal")
         check = f"check ending {r['check_tail']}, " if r.get("check_tail") else ""
+        # #675: a takeback counted in part (what EMA still holds of the payer's money) says how much of it is still to post
+        tail = f"{usd(r['cents'])} of it is still to post in EMA" if r.get("of_cents") else "EMA shows no takeback"
         out.append({"source": "835", "kind": "takeback", "date": r.get("date"), "cents": r["cents"],
-                    "text": f"{who} took back {usd(r['cents'])} on {day(r.get('date'))} ({check}{what}); EMA shows no takeback"})
+                    "text": f"{who} took back {usd(r.get('of_cents') or r['cents'])} on {day(r.get('date'))} ({check}{what}); {tail}"})
     paid: dict = {}
     for x in fx["r835"]["rows"]:
         if x["status"] == "22" or (x["paid"] or 0) <= 0 or not any(same_company(w, row_group(x)[0]) for w in whos):
@@ -3164,6 +3327,7 @@ def takeback_rows(fx: dict, tb: dict, credit: int) -> list[dict]:
     for p in sorted(paid.values(), key=lambda p: (p["date"] or "", p["check_tail"] or "")):
         out.append({"source": "835", "kind": "payment", "date": p["date"], "cents": p["cents"],
                     "text": f"{p['payer']} paid {usd(p['cents'])} on {day(p['date'])}" + (f" (check ending {p['check_tail']})" if p.get("check_tail") else "")})
+    out += _cut_rows(fx, tb)
     as_of = next((ln.get("as_of") for ln in fx["ema"]["lines"] if ln.get("as_of")), None) or _ev(fx["item"]).get("ema_as_of")
     out.append({"source": "production", "kind": "credit", "date": as_of, "cents": credit,
                 "text": f"EMA shows a credit of {usd(credit)}" + (f" (its report of {day(as_of)})" if as_of else "")})
@@ -3234,6 +3398,18 @@ def _overpayer_rows(ov: Any, as_of: Any = None) -> list[dict]:
         rows.append({"source": "production", "kind": "proof", "date": as_of, "cents": c,
                      "text": f"{who} holds {usd(c)} in EMA, against the {usd(ov.get('share_cents') or 0)} share {first} left on the patient"})
     return rows
+
+
+def _medicare_kept_rows(e: dict) -> list[dict]:
+    """#674: why Medicare's 60 days stand on a credit that names nobody (remitwatch.once.credit_medicare_beside): Medicare's
+    money in EMA, beside a payer holding more, that its own 835s and EMA's postings cannot clear."""
+    k = e.get("medicare_kept")
+    if not isinstance(k, dict) or not k.get("payer"):
+        return []
+    c = int(k.get("ema_cents") or 0)
+    return [{"source": "production", "kind": "proof", "date": e.get("ema_as_of"), "cents": c,
+             "text": f"{k['payer']} holds {usd(c)} in EMA, and its 835s and EMA's postings cannot rule out that it paid too much: "
+                     "its 60 days stand"}]
 
 
 def _takeback_payers(tb: dict) -> dict[str, int]:
@@ -4955,6 +5131,9 @@ def _decide(fx: dict, today: str) -> dict:
         left, tb = _credit_left(fx, whole)
         if tb["cents"] and not left:
             res["takeback"], res["credit_cents"] = tb, 0
+            # #674: nothing is owed back, so no clock or last day stands (Medicare's 60 days, the Work page's due date): the
+            # posting has no deadline of its own
+            res["deadline"] = res["deadline_basis"] = res["last_window"] = res["late_window"] = res["legal_deadline"] = None
             return put("work_now", "credit_unposted_takeback", f"EMA shows a credit of {usd(whole)} on this claim only because it never "
                        f"posted {_takeback_words(tb)}: post {'them' if _takeback_many(tb) else 'the takeback'}; nothing is owed back",
                        takeback_rows(fx, tb, whole))
@@ -4966,6 +5145,8 @@ def _decide(fx: dict, today: str) -> dict:
         from . import once as O
         got = O.credit_decided(e, whole, res, put, due)
         if got:
+            # #675: why the payer's takebacks explain none (or only part) of the credit stays in the proof
+            got["evidence"] = list(got.get("evidence") or []) + _cut_rows(fx, tb)
             return got
         res["credit_cents"], res["takeback"] = left, (tb if tb["cents"] else None)
         if tb["cents"] and left != whole:
@@ -4985,7 +5166,8 @@ def _decide(fx: dict, today: str) -> dict:
                     f"{usd(left)} was overpaid.")
             if len(f"{head}{part}{due}") > 300:
                 head, due = head + due, ""
-        rows = _overpayer_rows(e.get("overpayer"), e.get("ema_as_of")) + (takeback_rows(fx, tb, whole) if tb["cents"] else [])
+        rows = (_overpayer_rows(e.get("overpayer"), e.get("ema_as_of")) + _medicare_kept_rows(e)
+                + (takeback_rows(fx, tb, whole) if tb["cents"] else _cut_rows(fx, tb)))
         return put("work_now", "credit_refund", f"{head}{part}{due}".rstrip(), rows)
     if sig == "SECONDARY_NOT_BILLED":
         acct = share_paid_by_account(fx)
@@ -5037,7 +5219,7 @@ def _decide(fx: dict, today: str) -> dict:
         res["credit_cents"], res["takeback"] = left, (tb if tb["cents"] else None)
         part = _takeback_part(tb) if tb["cents"] else ""
         return put("work_now", "credit_refund", f"EMA shows a credit of {usd(credit)} on this line: insurance paid {usd(left)} more than the "
-                   f"line was owed; decide refund or recoupment (owner).{part}")
+                   f"line was owed; decide refund or recoupment (owner).{part}", _cut_rows(fx, tb))
     o = fx.get("outcome") or {}
     if o.get("outcome") == "written_off_by_policy":
         pol = (ctx.get("policy") or {}).get(o.get("pattern") or "") or {}

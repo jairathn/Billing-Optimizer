@@ -2306,15 +2306,18 @@ def _credits(conn: sqlite3.Connection, today: str) -> dict:
     out = {"open_n": 0, "open_cents": 0, "settled_n": 0, "settled_cents": 0, "medicare_overdue_n": 0}
     fc = _cols(conn, "findings")
     ws = "work_state" if "work_state" in fc else "NULL"
-    for st, wst, kind, cents, first in conn.execute(f"""SELECT status, {ws}, payer_kind, shortfall_cents, first_seen FROM findings
-                                                         WHERE signal='CREDIT_BALANCE' AND COALESCE(stale,0)=0"""):
+    # #674: Medicare's 60 days are the clock detection set (Medicare named, or its money nothing clears), never the kind
+    # alone: a Medicare its own 835s clear, or a credit that is only a takeback EMA never posted, owes nothing back
+    clock = "appeal_deadline" if "appeal_deadline" in fc else "NULL"
+    for st, wst, kind, cents, first, due in conn.execute(f"""SELECT status, {ws}, payer_kind, shortfall_cents, first_seen, {clock}
+                                                              FROM findings WHERE signal='CREDIT_BALANCE' AND COALESCE(stale,0)=0"""):
         if st == "resolved" or wst == "done":
             out["settled_n"] += 1
             out["settled_cents"] += int(cents or 0)
         elif st not in ("dismissed", "lost"):
             out["open_n"] += 1
             out["open_cents"] += int(cents or 0)
-            if kind == "medicare" and (_days(first, today) or 0) > 60:
+            if kind == "medicare" and due and (_days(first, today) or 0) > 60:
                 out["medicare_overdue_n"] += 1
     return out
 

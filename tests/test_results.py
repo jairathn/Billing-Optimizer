@@ -1818,6 +1818,19 @@ def test_a_medicare_credit_flagged_in_the_evening_is_overdue_61_practice_days_la
     assert results._credits(store.conn, "2027-01-23")["medicare_overdue_n"] == 0        # 60 days: not yet
 
 
+def test_a_credit_carrying_medicares_kind_without_its_clock_is_never_counted_overdue(store):
+    """#674: a credit whose item carries Medicare's kind but no 60-day clock (Medicare cleared by its own 835s and EMA, or
+    a credit that is only a takeback EMA never posted: nothing is owed back) is never counted among the Medicare credits
+    open past 60 days. The count reads the clock detection set, never the kind alone. Beside it, one with the clock is."""
+    item(store, finding_id="F-credit-0", signal="CREDIT_BALANCE", category="credit", payer_kind="medicare", status="open",
+         work_state="work_now", first_seen="2026-09-01T15:00:00+00:00", shortfall_cents=4200, appeal_deadline=None,
+         deadline_basis=None)
+    item(store, finding_id="F-credit-1", signal="CREDIT_BALANCE", category="credit", payer_kind="medicare", status="open",
+         work_state="work_now", first_seen="2026-09-01T15:00:00+00:00", shortfall_cents=1000, appeal_deadline="2026-10-31")
+    got = results._credits(store.conn, "2027-01-24")
+    assert got["open_n"] == 2 and got["medicare_overdue_n"] == 1, got
+
+
 def test_an_appeal_packet_built_on_sunday_evening_counts_in_that_week(store):
     """A packet built at 9:30 PM Eastern on Sunday Nov 22 is that week's work (the week of Monday Nov 16), priced by the
     minutes in force that week; UTC's day is Monday the 23rd, the next week."""

@@ -718,7 +718,18 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
         paired = {v[1] for v in mis.values() if v[1]}
         spare = [p for p in pays if (p["cents"] or 0) > 0 and not p.get("in_835") and not (mis.get((p.get("check"), p.get("payer") or "")) or (False,))[0]]
         code = f.get("procedure_code") or "the line"
-        for d in S.check_money(fx):
+        checks = S.check_money(fx)
+        elsewhere = S.ema_takebacks_elsewhere(fx, checks)
+
+        def posted_elsewhere(group: Any, cents: int) -> tuple[int, str]:
+            # #675: what EMA posted of a reversal's takeback under another check an 835 carries, a later recoupment's as a
+            # rule (each dollar counted once), and where
+            c = S._co_of(group, elsewhere)
+            got = min(cents, c["cents"]) if c is not None else 0
+            if got:
+                c["cents"] -= got
+            return got, ("under the check of a later recoupment" if c is not None and c["recoup"] else "under another of its checks")
+        for d in checks:
             if d["net_835"] == d["ema"]:
                 if d["ema_rows"] or d["net_835"]:
                     out["checks"].append({"source": "835", "agrees": True, "check_tail": d["trace_tail"], "date": d["date"]})
@@ -739,13 +750,33 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
                         continue
                     gaps.append((d["net_835"], f"the 835 of {day(d['date'])} paid {usd(d['net_835'])} on {code} ({tail_}), and EMA has not posted it"))
                 else:
-                    gaps.append((-d["net_835"], f"the 835 of {day(d['date'])} took back {usd(-d['net_835'])} on {code} ({tail_}, a reversal), and "
-                                                "EMA has not posted the takeback"))
+                    took = -d["net_835"]
+                    there, where = posted_elsewhere(d["group"], took) if d["reversal"] else (0, "")
+                    if there and took - there <= 0:
+                        out["checks"].append({"source": "835", "agrees": True, "check_tail": d["trace_tail"], "date": d["date"],
+                                              "why": f"the 835 of {day(d['date'])} took back {usd(took)} on {code} ({tail_}, a reversal); EMA "
+                                                     f"posted it {where}"})
+                    elif there:
+                        gaps.append((took - there, f"the 835 of {day(d['date'])} took back {usd(took)} on {code} ({tail_}, a reversal); EMA "
+                                                   f"posted {usd(there)} of it {where}, and not the other {usd(took - there)}"))
+                    else:
+                        gaps.append((took, f"the 835 of {day(d['date'])} took back {usd(took)} on {code} ({tail_}, a reversal), and "
+                                           "EMA has not posted the takeback"))
                 continue
             diff = d["ema"] - d["net_835"]
             if diff > 0 and d["reversal"]:
-                gaps.append((diff, f"EMA never posted {_poss(d['group'])} takeback of {usd(diff)} (the 835 of {day(d['date'])}, {tail_}, reverses "
-                                   "an earlier answer of this line)"))
+                there, where = posted_elsewhere(d["group"], diff)
+                if there and diff - there <= 0:
+                    out["checks"].append({"source": "835", "agrees": True, "check_tail": d["trace_tail"], "date": d["date"],
+                                          "why": f"EMA posted {_poss(d['group'])} takeback of {usd(diff)} (the 835 of {day(d['date'])}, {tail_}) "
+                                                 f"{where}"})
+                elif there:
+                    gaps.append((diff - there, f"EMA never posted {usd(diff - there)} of {_poss(d['group'])} takeback of {usd(diff)} (the 835 of "
+                                               f"{day(d['date'])}, {tail_}, reverses an earlier answer of this line; EMA posted {usd(there)} of it "
+                                               f"{where})"))
+                else:
+                    gaps.append((diff, f"EMA never posted {_poss(d['group'])} takeback of {usd(diff)} (the 835 of {day(d['date'])}, {tail_}, reverses "
+                                       "an earlier answer of this line)"))
             elif diff > 0:
                 gaps.append((diff, f"EMA posted {usd(d['ema'])} under {tail_}, {usd(diff)} more than the 835 of {day(d['date'])} paid "
                                    f"({usd(d['net_835'])})"))
@@ -2795,8 +2826,15 @@ def _post_step(f: dict, fx: dict, st: dict):
         steps = [f"Post {usd(r['cents'])} from {S._grp_kind(r.get('payer'))[0] if r.get('payer') else grp} as a negative payment on this "
                  f"claim, under the check that took it back ({'ending ' + str(r['check_tail']) + ', ' if r.get('check_tail') else ''}"
                  f"{day(r.get('date'))}): its 835 shows a provider-level adjustment {r.get('reason') or 'WO'} naming this claim, not a "
-                 "reversal." for r in rows if r.get("kind") == "plb"]
-        if not steps or any(r.get("kind") != "plb" for r in rows):
+                 "reversal." + (f" Only {usd(r['cents'])} of its {usd(r['of_cents'])} is still to post: EMA holds no more of this payer's "
+                                "money than that." if r.get("of_cents") else "") for r in rows if r.get("kind") == "plb"]
+        # #675: a reversal counted in part (EMA holds less of the payer's money than the reversal took back) is never posted
+        # whole: compare first
+        steps += [f"Compare EMA's postings of {S._grp_kind(r.get('payer'))[0] if r.get('payer') else grp} on this claim with its 835s: its "
+                  f"reversal of {day(r.get('date'))} ({'check ending ' + str(r['check_tail']) + ', ' if r.get('check_tail') else ''}"
+                  f"{usd(r['of_cents'])}) is still to post only in part, {usd(r['cents'])}, as far as EMA holds more of its money than its "
+                  "835s leave it." for r in rows if r.get("kind") != "plb" and r.get("of_cents")]
+        if not steps or any(r.get("kind") != "plb" and not r.get("of_cents") for r in rows):
             steps += ["Post the reversal as the 835 shows it: the payer's negative payment and the reversed adjustments, under that check.",
                       "Then post the payer's new answer on the same check if it has one, so the line shows what the payer finally paid."]
         steps.append("Check the line afterwards: EMA's balance should match the 835 (the story's balance line).")

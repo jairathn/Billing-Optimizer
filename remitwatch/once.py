@@ -899,6 +899,7 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     adj = getattr(det, "adj", None) or {}
     procs: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))     # (company, service) -> claim key -> lines
     names: dict[str, tuple] = {}
+    sent: dict[str, set] = defaultdict(set)            # company -> the payer names its 835s carry
     for b in sorted({k[0] for k in keys}):
         for l in idx.get(b, ()):
             day = str(l.get("service_date") or "")[:10]
@@ -913,6 +914,8 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
             comp = _company_of(l.get("payer_group"), l.get("payer_name"))
             procs[(comp, k)][str(l.get("claim_key") or l.get("line_key"))].append(l)
             names.setdefault(comp, (l.get("payer_group") or l.get("payer_name") or comp, l.get("payer_kind")))
+            if l.get("payer_name"):
+                sent[comp].add(str(l["payer_name"]))
     gross: dict[str, int] = defaultdict(int)
     over: dict[str, int] = defaultdict(int)
     share: dict[tuple, int] = {}
@@ -986,8 +989,30 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
         return None                                    # money above what was owed no rule here assigns (two payers paying
                                                        # one share, a second payer's own reading of the share): not sized
     top = max(payer_over, key=lambda c: (payer_over[c], c)) if payer_over else None
-    return {"payer_over": {names[c][0]: v for c, v in sorted(payer_over.items())}, "payer_over_cents": sum(payer_over.values()),
-            "payer": names[top][0] if top else None, "payer_kind": names[top][1] if top else None,
+    # #674 (sweep 3): the carriers of a group of many are one company here (a carrier's 835s under its old name and its new
+    # one), but the payer named is a carrier, never the group's label: the one carrier of the company holding money in EMA,
+    # else the one name its 835s carry; the label stays only where several carriers hold the money and the 835s cannot say
+    from .detect import MANY_PAYER_GROUPS
+    carriers: dict[str, dict] = defaultdict(lambda: defaultdict(int))
+    for grp, payer, cents in ema:
+        if grp in MANY_PAYER_GROUPS and payer:
+            carriers[_company_of(grp, payer)][str(payer)] += int(cents or 0)
+
+    def shown(comp: str) -> str:
+        label = names[comp][0]
+        if label not in MANY_PAYER_GROUPS:
+            return label
+        held = sorted(p for p, c in carriers.get(comp, {}).items() if c > TOLERANCE_CENTS)
+        if len(held) == 1:
+            return held[0]
+        names_sent = sorted(sent.get(comp) or ())
+        return names_sent[0] if len(names_sent) == 1 else label
+    over_by: dict[str, int] = {}
+    for c, v in sorted(payer_over.items()):
+        over_by[shown(c)] = over_by.get(shown(c), 0) + v
+    return {"payer_over": over_by, "payer_over_cents": sum(payer_over.values()),
+            "payer": shown(top) if top else None, "payer_group": names[top][0] if top else None,
+            "payer_kind": names[top][1] if top else None,
             "patient_over_cents": pat_over, "patient_share_cents": left, "posting_gap_cents": max(0, credit - owed_back),
             "owed_back_cents": owed_back, "processings": sum(len(v) for v in procs.values())}
 
@@ -999,6 +1024,45 @@ def _group_kind(group: Any, payer: Any) -> str:
     from .codes import PAYER_RULES, normalize_payer
     kinds = {g: k for _rx, g, k in reversed(PAYER_RULES)}
     return kinds.get(str(group or "")) or normalize_payer(payer or group)[1]
+
+
+def payer_label(group: Any, payer: Any) -> tuple:
+    """#674 (sweep 3): the payer a credit names from EMA's money, with its payer group and kind (the item's fields): a
+    carrier of a group of many carriers by its own name (the group's label names no one), any other payer by its group.
+    (None, None, None) where EMA names neither."""
+    if not (group or payer):
+        return (None, None, None)
+    from .detect import MANY_PAYER_GROUPS
+    name = payer if (group in MANY_PAYER_GROUPS and payer) else (group or payer)
+    return (str(name), str(group or payer), _group_kind(group, payer))
+
+
+def credit_medicare_beside(det, link: Any, keys: Iterable[tuple], ins_over: int) -> tuple:
+    """#674 (sweep 3): a credit whose most money in EMA is another payer's, where traditional Medicare holds money on the
+    claim too. Medicare's 60 days never follow the look of who holds the most: Medicare is cleared by its own 835s and
+    EMA's postings as credit_overpayer clears a first payer (with Medicare as the payer to clear), and then the one other
+    insurer holding the excess above the share is named, or nobody ('check who overpaid'). Where Medicare is not cleared
+    (its 835s and EMA differ, none of its 835s is on file, or a payer beside it cannot be named safely: credit_overpayer's
+    guards), its 60 days stand and nobody is named. Returns (overpayer, kept): credit_overpayer's answer for Medicare, or
+    Medicare's label, group and money in EMA kept; (None, None) where Medicare holds no money on the claim."""
+    try:
+        rows = det.conn.execute("""SELECT payer_group, payer, SUM(COALESCE(ins_paid, 0)) FROM ema_line_payments WHERE link = ?
+                                   GROUP BY payer_group, payer ORDER BY 3 DESC, 1, 2""", (link,)).fetchall()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "once.credit_medicare_beside", level="warning")
+        return None, None
+    held = [(g, p) for g, p, c in rows if int(c or 0) > TOLERANCE_CENTS and _group_kind(g, p) == "medicare"]
+    if not held:
+        return None, None
+    g, p = held[0]
+    over = credit_overpayer(det, link, keys, (g, p), ins_over)
+    if over:
+        return over, None
+    comp = _company_of(g, p)
+    name, group, _kind = payer_label(g, p)
+    cents = sum(int(c or 0) for g2, p2, c in rows if _company_of(g2, p2) == comp)
+    return None, {"payer": name, "group": group, "ema_cents": cents}
 
 
 SECOND_TO_MEDICARE = ("supplement", "tricare", "medicaid")     # kinds of plan that pay after Medicare by law
