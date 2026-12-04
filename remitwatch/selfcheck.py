@@ -137,6 +137,11 @@ LATER_PAID_SHARE = 0.95             # a later payment of at least this share of 
 # carried forward and recovered, Medicare's withholding, interest given back): later_payments nets them, as detection's
 # ledger and states.py read them
 TAKEBACK_PLB = ("WO", "FB", "J1", "L6")
+# of them, those detection's ledger nets per claim and payer (detect._build_ledger; states.TAKEBACK_REASONS), with an
+# adjustment (CS) or an authorized return (72) naming the claim, which never starts a takeback alone: a recoupment its own
+# adjustment cancels, or a balance carried forward and recovered later, takes nothing (fx-ledger-r2-1, review B-7)
+LEDGER_TAKEBACK_PLB = ("WO", "FB", "J1")
+LEDGER_NET_PLB = ("WO", "FB", "J1", "CS", "72")
 # items about a payer's own rate or level (a downcode, an underpayment): only that payer's later money pays them; another
 # payer's payment after them is its share of what the first left (a second payer's copay), never the first payer's money
 OWN_PAYER_CATEGORIES = ("downcoding", "underpayment")
@@ -1147,8 +1152,9 @@ def later_payments(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dic
         payment after it is that payer's share of what the first payer left (a second payer paying the copay), never the
         first payer's level change or rate paid;
       - a payment a later provider-level adjustment took back (PLB WO, FB, J1 or L6 whose reference names the paying claim,
-        by its claim id or the payer's claim number, dated on or after the payment: _plb_taken) counts only for what is
-        left of it;
+        by its claim id or the payer's claim number, dated on or after the payment, the WO, FB and J1 entries netted with
+        the payer's CS and 72 entries naming the claim as detection's ledger nets them: _plb_taken) counts only for what
+        is left of it;
       - a later answer that repeats the item's own (the same claim id, code and paid amount: the plan's network answering
         the claim again under another payer name) is no new money, nor is the reversal of such a repeat."""
     out: dict[str, dict] = {}
@@ -1251,17 +1257,21 @@ def later_payments(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dic
 
 
 def _plb_taken(conn: sqlite3.Connection, rows_of: dict[str, list]) -> dict[str, int]:
-    """What the payers' provider-level takebacks (TAKEBACK_PLB, a positive amount) took from the payments in `rows_of`
-    (later_payments' rows by bill): {line key: cents}. An entry names a claim as detection's ledger and states.py read a
-    reference: its whole text is the claim id; else exactly one claim id of these bills inside it (detect.CLAIM_ID_IN_TEXT);
-    else a word of it (6 characters or more) is the payer's claim number of exactly one of these claims. It takes from
-    that claim's payments by the same company (detect.payer_company with LEDGER_COMPANIES, as detection's ledger compares
-    payers: a PLB remittance carries no claim, so its payer name gives the company's commercial group, while a Medicare
-    Advantage or Medicaid plan's payment carries its product) dated on or before it, the newest first, each at most to
-    what is left of it. A claim status 22 reversal, which later_payments counts itself, first takes the payment it
-    reverses (the same claim id, company, date of service and code, dated before it, the newest first): a PLB entry
-    recovering the balance that reversal carried forward takes only what the reversal left, so one takeback is never
-    counted twice (detection's ledger skips such an entry the same way)."""
+    """What the payers' provider-level takebacks (TAKEBACK_PLB) took from the payments in `rows_of` (later_payments'
+    rows by bill): {line key: cents}. An entry names a claim as detection's ledger and states.py read a reference: its
+    whole text is the claim id; else exactly one claim id of these bills inside it (detect.CLAIM_ID_IN_TEXT); else a word
+    of it (6 characters or more) is the payer's claim number of exactly one of these claims. A claim's entries of one
+    company net as detection's ledger nets them (LEDGER_NET_PLB, any sign: a recoupment the payer's own adjustment naming
+    the claim cancels, or a balance it carried forward and recovered later, takes nothing; review B-7, where every
+    positive entry took on its own and the guard counted as taken a payment the ledger says stands): a positive net with
+    a WO, FB or J1 among them takes, dated as their latest. A positive L6 (interest given back, which the ledger does not
+    read) takes on its own. Each takes from that claim's payments by the same company (detect.payer_company with
+    LEDGER_COMPANIES, as detection's ledger compares payers: a PLB remittance carries no claim, so its payer name gives
+    the company's commercial group, while a Medicare Advantage or Medicaid plan's payment carries its product) dated on
+    or before it, the newest first, each at most to what is left of it. A claim status 22 reversal, which later_payments
+    counts itself, first takes the payment it reverses (the same claim id, company, date of service and code, dated
+    before it, the newest first): a PLB entry recovering the balance that reversal carried forward takes only what the
+    reversal left, so one takeback is never counted twice (detection's ledger skips such an entry the same way)."""
     out: dict[str, int] = {}
     if not rows_of or not _has_table(conn, "plb") or not {"reference", "amount_cents", "reason_code"} <= set(_cols(conn, "plb")):
         return out
@@ -1287,11 +1297,12 @@ def _plb_taken(conn: sqlite3.Connection, rows_of: dict[str, list]) -> dict[str, 
                              str(sd or "")[:10], {pc, opc} - {None, ""}))
     if not pays:
         return out
-    codes = ",".join("'" + c + "'" for c in TAKEBACK_PLB)
-    entries = conn.execute(f"""SELECT p.reference, p.amount_cents, COALESCE(p.payment_date, t.payment_date), COALESCE(p.payer_name, t.payer_name)
+    codes = ",".join("'" + c + "'" for c in sorted(set(TAKEBACK_PLB) | set(LEDGER_NET_PLB)))
+    entries = conn.execute(f"""SELECT p.reference, p.amount_cents, COALESCE(p.payment_date, t.payment_date), COALESCE(p.payer_name, t.payer_name),
+                                      upper(COALESCE(p.reason_code, ''))
                                FROM plb p JOIN transactions t ON t.transaction_key = p.transaction_key
                                WHERE COALESCE(t.superseded, 0) = 0 AND upper(COALESCE(p.reason_code, '')) IN ({codes})
-                                 AND COALESCE(p.amount_cents, 0) > 0 AND COALESCE(p.reference, '') <> ''""").fetchall()
+                                 AND COALESCE(p.amount_cents, 0) <> 0 AND COALESCE(p.reference, '') <> ''""").fetchall()
     if not entries:
         return out
     left = {p[1]: p[2] for ps in pays.values() for p in ps}
@@ -1305,7 +1316,11 @@ def _plb_taken(conn: sqlite3.Connection, rows_of: dict[str, list]) -> dict[str, 
             take = min(cents, left[lk])
             left[lk] -= take
             cents -= take
-    for ref, cents, day, payer in sorted(entries, key=lambda e: (str(e[2] or ""), str(e[0]), int(e[1] or 0))):
+    # (claim id, company) -> [its entries' net, their latest day, a WO, FB or J1 among them]: netted as detection's ledger
+    # nets a claim's entries; a positive L6 takes on its own
+    nets: dict[tuple, list] = {}
+    takes: list[tuple] = []                         # (day, claim id, company, cents)
+    for ref, cents, day, payer, code in entries:
         text = str(ref or "").strip().upper()
         name = text if text in pays else None
         if name is None:
@@ -1317,12 +1332,20 @@ def _plb_taken(conn: sqlite3.Connection, rows_of: dict[str, list]) -> dict[str, 
             name = next(iter(found)) if len(found) == 1 else None
         if name is None or name not in pays:
             continue
-        co = company(_group_kind(payer)[0]) if payer else None
-        rest = int(cents or 0)
+        co = (company(_group_kind(payer)[0]) if payer else None) or ""
+        if code in LEDGER_NET_PLB:
+            n = nets.setdefault((name, co), [0, "", False])
+            n[0] += int(cents or 0)
+            n[1] = max(n[1], str(day or "")[:10])
+            n[2] = n[2] or code in LEDGER_TAKEBACK_PLB
+        elif int(cents or 0) > 0:
+            takes.append((str(day or "")[:10], name, co, int(cents)))
+    takes += [(day, name, co, net) for (name, co), (net, day, starts) in nets.items() if net > 0 and starts]
+    for day, name, co, rest in sorted(takes):
         for d, lk, _paid, g, _sd, _codes in sorted(pays[name], key=lambda x: (x[0], x[1]), reverse=True):
             if rest <= 0:
                 break
-            if d > str(day or "")[:10] or (co and g and co != g) or left.get(lk, 0) <= 0:
+            if d > day or (co and g and co != g) or left.get(lk, 0) <= 0:
                 continue
             take = min(rest, left[lk])
             left[lk] -= take
