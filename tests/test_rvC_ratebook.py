@@ -129,3 +129,48 @@ def test_one_misdated_line_does_not_empty_this_years_column(store, tmp_path):
     d = ratebook.read(store.conn)
     assert d["info"]["year"] == "2026", d["info"]["year"]
     assert all(r[10] is not None for r in d["rows"]), [(r[0], r[10]) for r in d["rows"]]
+
+
+# ---------------------------------------------------------------- added with the fixes: the edges of the three rules above
+
+
+def _lesions(n0: int, count: int, cas: str = "CAS*CO*45*36.00~CAS*PR*2*10.80~") -> str:
+    """17003 lines allowed $54.00 with SVC05 and SVC07 both empty."""
+    from tests.test_sizes_and_rates import sv
+    return "".join(clp(n0 + i, sv("17003", "90.00", "43.20", "54.00", units="", cas=cas, dos=D)) for i in range(count))
+
+
+def test_allowed_per_unit_reads_the_units_the_837_billed_where_the_remittance_gives_none(store, tmp_path):
+    """The same lines with neither SVC05 nor SVC07: each claim's 837 billed the 17003 at three units. Where the line's
+    adjustments account for its whole charge (the payer answered every unit billed), it is three units, $18.00 a unit, as
+    detection reads it; where $10.80 of the charge is not accounted for, nothing says so, and it is one unit, as before."""
+    from tests.test_837_sends import send
+    from tests.test_fx_837 import clm837
+    assert store.ingest_835_paths([_write(tmp_path, "a.RMT", _lesions(400, 3), "ALPHA HEALTH PLAN", "20260320", "000000401"),
+                                   _write(tmp_path, "b.RMT", _lesions(500, 3, cas="CAS*CO*45*36.00~"), "BRAVO PPO PLAN", "20260320",
+                                          "000000402")])["errors"] == 0
+    send(store, tmp_path, [clm837(f"CB{n:07d}C017", [("17003", "90.00", D, "", 3)]) for n in (400, 401, 402, 500, 501, 502)],
+         "20260303")
+    ratebook.build(store.conn, log=lambda *a: None)
+    d = ratebook.read(store.conn)
+    rows = {(r[0], r[1]): dict(zip(d["columns"], r)) for r in d["rows"]}
+    assert rows[("17003", "ALPHA HEALTH PLAN")]["allowed_avg_cents"] == 1800, rows[("17003", "ALPHA HEALTH PLAN")]
+    assert rows[("17003", "BRAVO PPO PLAN")]["allowed_avg_cents"] == 5400, rows[("17003", "BRAVO PPO PLAN")]
+
+
+def _mb(n0: int, count: int, code: str, allowed: str, who: str) -> str:
+    """Medicare Part B lines of `code` allowed `allowed` (80 percent paid, 20 percent the patient's), billed by `who`."""
+    a = float(allowed)
+    cas = f"CAS*CO*45*{150 - a:.2f}~CAS*PR*2*{a * 0.2:.2f}~"
+    return "".join(clp(n0 + i, svc(code, "150.00", f"{a * 0.8:.2f}", allowed, D, lcn=f"M{n0 + i}", cas=cas), cfi="MB", who=who)
+                   for i in range(count))
+
+
+def test_the_medicare_yardstick_leaves_out_only_the_pa_np_share(store, tmp_path):
+    """Only an amount at 85 percent of another of Medicare's for the code is the PA/NP rate. Two amounts that are not (a
+    physician's $100.00 on 4 visits, $90.00 on 5) are both Medicare's own: the yardstick is their median, $90.00, as before.
+    A code only a nurse practitioner billed to Medicare keeps her amount: nothing on file gives the physician's."""
+    m = _mb(100, 4, "99213", "100.00", "ann") + _mb(200, 5, "99213", "90.00", "bob") + _mb(300, 3, "99212", "85.00", "bob")
+    assert store.ingest_835_paths([_write(tmp_path, "m.RMT", m, "MEDICARE PART B CONTRACTOR", "20260321", "000000501")])["errors"] == 0
+    ratebook.build(store.conn, log=lambda *a: None)
+    assert ratebook.read(store.conn)["medicare"] == {"99213": 9000, "99212": 8500}
