@@ -1959,6 +1959,18 @@ class Detector:
 
     _NAMED_STATE = re.compile(r"\b(KY|IN)\b")
 
+    @staticmethod
+    def _facility_shares(year: str, code: str) -> dict[str, tuple[int, int]]:
+        """Each of the practice's states whose fee schedule prices a code lower at a facility than in an office: state ->
+        (facility cents, office cents) of that year's schedule. Empty when neither does."""
+        from .mpfs import medicare_amount
+        out = {}
+        for st in sorted(STATE_NAMES):
+            off, fac = medicare_amount(year, st, code), medicare_amount(year, st, code, facility=True)
+            if off and fac and fac < off:
+                out[st] = (fac, off)
+        return out
+
     def _fee_state(self, l, *names: str | None) -> str | None:
         """The state whose fee schedule gives a line its Medicare yardstick: its office's (_office_state: its claim's latest
         837, else the clinician's Medicare carrier that day, else its EMA location's); else, read last, the state a payer
@@ -3173,12 +3185,22 @@ class Detector:
                 from .mpfs import medicare_amount
                 y = str(l.get("year") or "")
                 # the share of the office's own state's fee schedule (_fee_state); never Kentucky's by default for an office
-                # no one places: that line keeps the office figure, and says why
+                # no one places
                 st = self._fee_state(l, l.get("payer_group"), self._base(l))
                 off, fac = (medicare_amount(y, st, code), medicare_amount(y, st, code, facility=True)) if st else (None, None)
                 if off and fac and fac < off:
                     return (int(round(rate * fac / off)), basis + f" at the fee schedule's facility share of it ({fac / off:.0%}); "
                                                                   "no facility-setting baseline", None)
+                shares = self._facility_shares(y, code) if not st else {}
+                if shares:
+                    # no state is assumed, but neither state's fee schedule pays a surgery center the office figure: the lower
+                    # of the two states' shares sizes it, as the lower of the states' rates holds for a PA or NP visit of no
+                    # known state (the office figure overstated a denied repair by three quarters)
+                    f, o = min(shares.values(), key=lambda v: v[0] / v[1])
+                    each = ", ".join(f"{STATE_NAMES[s]} {sf / so:.0%}" for s, (sf, so) in sorted(shares.items()))
+                    return (int(round(rate * f / o)), basis + f" at the lower of the states' fee schedule facility shares of it "
+                                                              f"({f / o:.0%}; {each}): the office's state is not known; no "
+                                                              "facility-setting baseline", None)
                 return rate, basis + (" (office-setting figure; no facility-setting baseline" if st else
                                       " (office-setting figure; no facility-setting baseline, and the office's state is not known for "
                                       "the fee schedule's facility share of it") + ")", None
@@ -7130,23 +7152,28 @@ class Detector:
         if (x.get("pos_class") or "office") == "facility" or x.get("patient_control_number") not in fac:
             return None
         code = x.get("procedure_code") or ""
-        got = self._facility_figure(x, code, component_of(x.get("modifiers_list")))
-        if got is None:
+        comp = component_of(x.get("modifiers_list"))
+        got = self._facility_figure(x, code, comp)
+        # an office no one places (_fee_state): no state is assumed, so either state's share is a facility price the payer may
+        # have allowed, the lower tried first (a line paid one state's share was listed short of the full office rate)
+        figures = [got] if got else sorted(f for st in sorted(STATE_NAMES) if (f := self._facility_figure(x, code, comp, unplaced=st)))
+        if not figures:
             return None
-        frate, fbasis = got
         per = int(round((x.get("allowed_cents") or 0) / max(self._day_units(x), 1)))
         pct2, _learned = self.mppr_pct({"rate_base": self._base(x), "surg_rank": 2})
-        if abs(per - frate) <= 100 or abs(per - frate * pct2) <= 100:
-            return frate, (f"{fbasis}; billed from a facility and allowed the payer's facility rate or its share of it, though the "
-                           "remittance gives an office place of service: held to the facility rate")
+        for frate, fbasis in figures:
+            if abs(per - frate) <= 100 or abs(per - frate * pct2) <= 100:
+                return frate, (f"{fbasis}; billed from a facility and allowed the payer's facility rate or its share of it, though "
+                               "the remittance gives an office place of service: held to the facility rate")
         return None
 
-    def _facility_figure(self, x, code: str, comp: str) -> tuple[int, str] | None:
+    def _facility_figure(self, x, code: str, comp: str, unplaced: str | None = None) -> tuple[int, str] | None:
         """The payer's own figure for a code in the facility setting, for _facility_priced: its facility rate, else, where it
         has none, its own office rate at the fee schedule's facility share of it (a payer that prices by the fee schedule
         pays the facility price there: K6 of the review's coding cluster, Humana's 11102 billed from the surgery center was
         allowed half of $32.75, its $82.33 office rate at the 2025 schedule's facility share, and was measured against the
-        office rate). Never another payer's figure. (cents, basis), or None."""
+        office rate). Never another payer's figure. `unplaced`: the state whose share to try for a line whose office's state
+        nothing tells (_fee_state), and only for such a line; the basis says so. (cents, basis), or None."""
         frate, fbasis, fr = self._yardstick(x, code, "facility", comp, pool=False)
         if fr is not None and frate:
             return frate, fbasis
@@ -7158,11 +7185,16 @@ class Detector:
         from .mpfs import medicare_amount
         grp, year = x.get("payer_group") or "", str(x.get("year") or "")
         state = self._fee_state(x, grp, self._base(x))
+        tried = not state and unplaced
+        state = state or unplaced
         if not state:
             return None                 # (no office state known: no state's fee schedule share is assumed, _fee_state)
         off, fat = medicare_amount(year, state, code), medicare_amount(year, state, code, facility=True)
         if not off or not fat or fat >= off:
             return None
+        if tried:
+            return int(round(orate * fat / off)), (f"{obasis}, at {STATE_NAMES.get(state, state)}'s fee schedule facility share of "
+                                                   f"it ({fat / off:.0%}; the office's state is not known): no facility rate of its own")
         return int(round(orate * fat / off)), (f"{obasis}, at the fee schedule's facility share of it ({fat / off:.0%}): no facility "
                                                "rate of its own")
 

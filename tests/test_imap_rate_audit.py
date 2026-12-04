@@ -272,8 +272,8 @@ def test_a_surgery_centers_repair_is_held_to_the_facility_share_of_its_offices_s
 def test_a_surgery_center_claim_of_no_known_state_has_no_fee_schedule_share(tmp_path, kind):
     """The same repair, its 837 naming no state, on a day the clinician sent Medicare nothing and with no EMA location: its
     office's state is not known. No state is assumed for it: the payer's own figure for the facility setting is not made from
-    any state's fee schedule share, so the line is measured as one of no known facility price (it was held to Kentucky's
-    share before)."""
+    one state's fee schedule share (it was held to Kentucky's share before). A line paid either state's share was priced at
+    the facility and is held to that share (tests/test_imap_r2_office_state.py)."""
     w = World(tmp_path, kind)
     _repairs(w)
     w.remit([visit(800, "13132", "1500.00", "562.21")], "20260425", **ANTHEM)
@@ -305,13 +305,14 @@ def test_a_medicare_or_medicaid_group_that_names_its_state_keeps_it_when_the_off
 @pytest.mark.parametrize("state, size, words", [
     ("IN", 54742, "facility share of it (55%)"),
     ("KY", 56221, "facility share of it (56%)"),
-    (None, 100000, "the office's state is not known"),
+    (None, 54742, "the office's state is not known"),
 ])
 def test_a_denied_surgery_center_repair_is_sized_at_its_offices_states_facility_share(tmp_path, kind, state, size, words):
     """A repair the surgery center billed (the remittance says place of service 24) is denied. The payer has no facility
     rate for it, so its size is the payer's office rate at the fee schedule's facility share, of the state its 837 names for
     the center: Indiana's 54.7 percent ($547.42), Kentucky's 56.2 percent ($562.21). It was Kentucky's for every office. An
-    837 naming no state, with nothing else placing the office, assumes no state: the office figure, and the size says why."""
+    837 naming no state, with nothing else placing the office, assumes no state: the lower of the two states' shares
+    (Indiana's here), never the office figure, and the size says why."""
     w = World(tmp_path, kind)
     _repairs(w)
     w.remit([claim(800, sv("13132", "1500.00", "0.00", None, "1", "CAS*CO*50*1500.00~"), "1500.00", "0.00", pos="24")],
