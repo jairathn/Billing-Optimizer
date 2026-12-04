@@ -191,6 +191,18 @@ no proof, money that does not add up, items that vanished between runs) and hold
 the code marks ERROR (a file that failed and was skipped) also makes the run partial, and the panel counts those lines
 with the errors. To do: the bundle, a copy, a failing test, the fix, the four environments.
 
+**Every page of one site answers HTTP 500 right after a deploy, and the other site is fine** (the answer is the bare
+words "Internal Server Error", even for an address that does not exist). The request never reached RemitWatch's code: a
+library the build installed is broken. requirements.txt names only the lowest versions, so each Vercel build installs
+whatever was published that hour, while the server's image keeps the libraries it installed when requirements.txt last
+changed. On 4 Dec 2026, opentelemetry-api 1.46.0 (FastAPI requires it) made every request fail with a TypeError about
+get_logger() in FastAPI's request telemetry; 1.46.1, out four hours later, fixed it. To confirm: install requirements.txt
+in a fresh virtual environment and ask /api/health through FastAPI's TestClient, which shows the error and the library at
+once. To fix: once the library has a fixed release, rebuild the site (in Vercel, Redeploy the latest production
+deployment without the build cache; a new commit on main does the same for both sites), or leave the broken version out in
+requirements.txt (`opentelemetry-api!=1.46.0`), which also makes the server reinstall every library at its newest
+version. Going back to an earlier release of our code does not help: it fails the same way with the broken library.
+
 **Items changed and nobody knows why.** Every automatic change to an item is in item_decisions with its rule, the rule
 version (the rules hash of detect.py and the files it reads), the evidence keys, and before and after: raised, closed
 with proof, reopened, hidden by a rule, signal changed, folded into another, no longer raised, state, outcome,

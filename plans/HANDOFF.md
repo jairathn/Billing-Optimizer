@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-04, 21:13 UTC (the "Now" block and the third release below it: read both first).
+Last updated: 2026-12-04, 21:46 UTC (the "Now" block and the third release below it: read both first).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,10 +22,17 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (4 Dec 2026, 21:13 UTC, session on `claude/ecstatic-fermi-orfcgo`): the day's third release is live; three small accuracy fixes, then the insurer map
+### Now (4 Dec 2026, 21:46 UTC, session on `claude/ecstatic-fermi-orfcgo`): the day's third release is live; three small accuracy fixes, then the insurer map
 
 The owner's order (4 Dec): first, accuracy of everything Work now lists and no money left on the table; then the insurer
-map (units 2 to 9, the partner's ask); then the scoreboard. The third release of 4 Dec (the block below) is on main.
+map (units 2 to 9, the partner's ask); then the scoreboard. The third release of 4 Dec (the block below) is on main. Vercel answered HTTP 500 on every page
+from that release's deploy (21:15 UTC) until the next commit's deploy: a library's new release broke FastAPI, not our
+code (the release block says what happened; docs/TROUBLESHOOTING.md says how to spot and fix it).
+- Before the next push to main: pin the libraries. requirements.txt names only the lowest versions, so each Vercel build
+  installs whatever was published that hour, while the server's image keeps what it installed when requirements.txt last
+  changed: the two hosts can run versions different from each other and from the test runs, and a broken release
+  reaches Vercel with no change of ours. Recommended: one file of exact versions, the set a full four-environment run
+  passed, installed by both hosts, and each upgrade made on purpose with its own full run.
 - Next, in this order:
   1. First, three small fixes whose tests are written (plans/review_tests/frchk_2026-12-04/; the check's fix for each
      is in that folder's README). C-3 (older): a resend dated the denial's own day or the day before is not counted as
@@ -150,6 +157,14 @@ live site the reader reads them.
 
 Pushed to main as ef1e517 with this handoff on top (`wip/next-b`: the scoreboard, `wip/rv-e4` up to 10df11b; the items of the
 4 Dec list marked "in the release"; G2211; and the fix round after the two independent checks, on top of 731d855).
+
+Vercel answered HTTP 500 on every page, even an address that does not exist, from this release's deploy (21:15 UTC)
+until the next commit's deploy (handoff only); the server was fine. Not the release's code: Vercel's build installed
+opentelemetry-api 1.46.0 (published at 17:20 UTC that day; FastAPI and the Anthropic SDK require it), and FastAPI's request
+telemetry calls its get_logger() with arguments that version does not take, so every request raised a TypeError before
+reaching the app. Checked locally: this release and the one before it (731d855) fail every request with 1.46.0 and
+answer with 1.46.1 (published at 21:25 UTC). The server's image reuses the libraries it installed when requirements.txt
+last changed, so it never had 1.46.0. The next commit's deploy rebuilt Vercel with the fixed release.
 
 What the billers see:
 - The scoreboard (#685, #691): one rule for the day of a loss, read by the scoreboard, Today's "lost this week" and "window
