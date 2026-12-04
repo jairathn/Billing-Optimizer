@@ -7925,9 +7925,14 @@ class Detector:
         patient show it paid or settled (_ema_by_patient), or a payer answered it as primary on another bill
         (_answered_by_name), each for the service's own part (26, TC or the whole: T-C1). A $0 row EMA posted under a check
         answers only with its proof (ema_checks.zero_answer_sql: an allowed amount, or the payer's reason that day): a bare
-        one answers nothing. cds: [{'pcn', 'b', 'items', 'sent', 'after', 'grp', 'ema_payer', 'secondary', 'k'?,
-        'ema_patients'?}]. {claim id: the services left unanswered} ([] when it is answered)."""
-        keys_of = self._ema_step(step + "_patient_keys", self._patient_keys, cds, answers) or {}
+        one answers nothing. The patient is the one the claim's own evidence names (_who: its bill's remittances, the EMA
+        claim a bridge found, EMA's patient, the patient its 837 names); a member id's one remitted name stands in only when
+        none of that names anyone (an 837 read before x12_837.READ_VERSION 2), as in the before-send bridge: a subscriber's
+        id covers the family, and a dependent never remitted takes the subscriber's name there (catch-up review A-4).
+        cds: [{'pcn', 'b', 'items', 'sent', 'after', 'grp', 'ema_payer', 'secondary', 'k'?, 'ema_patients'?}]. {claim id:
+        the services left unanswered} ([] when it is answered)."""
+        who = self._ema_step(step + "_patient_keys", self._who, cds, answers) or {}
+        keys_of = {pcn: set(w.get("names") or w.get("weak") or ()) for pcn, w in who.items()}
         primary = self._ema_step(step + "_primary_posted", self._primary_posted, [
             (cd["pcn"], (answers.get(cd["pcn"]) or {}).get("link"), cd["sent"], sorted({x[1] for x in cd["secondary"]}))
             for cd in cds if cd.get("secondary")]) or set()
