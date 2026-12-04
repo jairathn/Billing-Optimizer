@@ -2404,7 +2404,9 @@ def _unmove_heirs(conn: sqlite3.Connection, run_id: str) -> int:
         for key, doc in conn.execute("SELECT fax_key, doc FROM faxes WHERE direction = 'in' AND doc IS NOT NULL").fetchall():
             try:
                 d = json.loads(doc)
-            except ValueError:
+            except ValueError as exc:
+                from . import runlog
+                runlog.caught(exc, "selfcheck:unmove_heirs", level="warning")      # a record that does not read: left as it is
                 continue
             if not isinstance(d, dict):
                 continue
