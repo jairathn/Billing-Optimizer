@@ -12,6 +12,10 @@ Every patient, claim, check, payer and amount is invented (the builders of tests
 """
 from __future__ import annotations
 
+import sqlite3
+
+import pytest
+
 from remitwatch import results
 from tests.test_results import _env, dash, denial, run  # noqa: F401  (_env: the practice in US Eastern time)
 from tests.test_scoreboard_year import store, weeks_of  # noqa: F401  (store: the file store and the compact image)
@@ -88,3 +92,55 @@ def test_an_item_whose_own_last_day_passed_keeps_that_day(store):
     sb = results.scoreboard(store.conn, TODAY)
     assert weeks_of(sb)["2026-06-01"]["lost_cents"] == 18000
     assert lost_rows_ahead(sb) == {}
+
+
+@pytest.mark.parametrize("mode", ["server", "serverless"])
+@pytest.mark.parametrize("day,listed", [("2026-06-30", True), ("2026-08-05", False)])
+def test_the_work_lists_closed_windows_date_a_closing_as_today_and_the_scoreboard_do(tmp_path, monkeypatch, mode, day, listed):
+    """Seen in Work now on Jun 10, closed by the rules on Jun 17 while its own last day (Jul 20) was still ahead. The Work
+    list's closed windows (deadline=missed, the list Today's "Window closed in the last 30 days" opens) date the closing on
+    Jun 17, the day the scoreboard lost it: listed on Jun 30, as Today counts it, and no longer on Aug 5, seven weeks after
+    it closed, though its own last day is then inside the last 30 days. Through the API on each host: the server's store,
+    and the dashboard's copy a run made from it."""
+    from fastapi.testclient import TestClient
+
+    import remitwatch.api as api
+    from remitwatch import actions, cloud, runtime
+    from remitwatch.state import LocalState
+    from tests.test_states import new_store
+    db = str(tmp_path / "store.sqlite")
+    s = new_store(db)
+    actions.ensure_fax_tables(s.conn)
+    denial(s, 1, flagged="2026-05-04", appeal_deadline="2026-07-20", closes_on="2026-07-20")
+    run(s, today="2026-06-10")
+    s.conn.execute("UPDATE findings SET work_state='expired' WHERE finding_id='F1'")
+    s.conn.commit()
+    run(s, today="2026-06-17")
+    assert weeks_of(results.scoreboard(s.conn, "2026-06-30"))["2026-06-15"]["lost_cents"] == 9000
+    s.close()
+    monkeypatch.setattr(runtime, "practice_today", lambda days=0, *a, **k: results._add(day, days))
+    for k in ("DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN", "REMITWATCH_STATE_DIR", "VERCEL", "CRON_SECRET"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("REMITWATCH_TMP", str(tmp_path / "scratch"))
+    monkeypatch.setattr(api, "PASSWORD", "")
+    monkeypatch.setattr(api, "DB_PATH", db)
+    api.ensure_server_schema(db)
+    if mode == "serverless":
+        st = LocalState(str(tmp_path / "state"))
+        conn = sqlite3.connect(db)
+        try:
+            cloud.save_serving(st, conn)
+        finally:
+            conn.close()
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(tmp_path / "state"))
+        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    else:
+        monkeypatch.setenv("REMITWATCH_MODE", "server")
+    c = TestClient(api.app)
+    b = c.get("/api/brief").json()
+    assert b["today"] == day and (b["missed"]["n"], b["missed"]["cents"]) == ((1, 9000) if listed else (0, 0)), b["missed"]
+    got = c.get("/api/findings", params={"category": "denial,bundling,downcoding,underpayment", "live": 1, "status": "open",
+                                         "deadline": "missed", "limit": 500, "owner_last": 1}).json()
+    assert [f["finding_id"] for f in got["items"]] == (["F1"] if listed else []), got["items"]
+    assert (got["work"]["n"], got["work"]["cents"]) == (b["missed"]["n"], b["missed"]["cents"]), (got["work"], b["missed"])
