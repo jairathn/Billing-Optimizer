@@ -3051,9 +3051,29 @@ class Detector:
         """Share of the usual rate this payer normally allows for a 2nd or later procedure, and whether it was learned from its remits.
         Learned and read in the line's rate base (the insurer map), never its payer group: a family's Medicare Advantage plan
         may cut a second procedure to half while its commercial plans of the same payer group pay it in full. A base with too
-        few later procedures of its own has no share learned and takes the usual half."""
+        few later procedures of its own has no share learned and takes the usual half: the share a paid line is judged by,
+        so no line is called short against another plan's share. A denied or unanswered line is sized by mppr_share."""
         p = self.mppr.get((self._base(l), 2 if l.get("surg_rank", 0) == 2 else 3))
         return (p["pct"], True) if p else (0.5, False)
+
+    def mppr_share(self, l: dict) -> tuple[float, str | None]:
+        """The share that sizes a denied or unanswered 2nd or later procedure, and whose share it is: its rate base's where
+        one is learned (''); else, for a line whose rate base is not its payer group, its payer group's where that one is
+        learned (the group's name), as usual_rate sizes a line of a plan with no rate of its own by its payer's other plans;
+        else the usual half (None). The line's basis says whose (mppr_words)."""
+        pct, learned = self.mppr_pct(l)
+        if learned:
+            return pct, ""
+        grp = l.get("payer_group")
+        if grp and grp != self._base(l):
+            p = self.mppr.get((grp, 2 if l.get("surg_rank", 0) == 2 else 3))
+            if p:
+                return p["pct"], grp
+        return pct, None
+
+    def mppr_words(self, l: dict, whose: str | None) -> str:
+        """What a later procedure's basis adds where its payer group's share sized it (mppr_share)."""
+        return f" (the share {whose} pays: {self._base(l)} has too few later procedures of its own to learn one from)" if whose else ""
 
     def expected_allowed(self, l: dict, code: str) -> tuple[int | None, str]:
         """Rank-aware expectation: the payer's usual full rate, reduced for a second or later surgical procedure."""
@@ -3074,9 +3094,15 @@ class Detector:
                 rank, why = 0, ""
         if rank >= 2 and code not in ADD_ON_CODES and is_surgical(code):
             # (the share its rate base pays: a family's Medicare Advantage plan and its commercial plans under one payer
-            # group may cut a later procedure differently, mppr_pct)
-            pct, learned = self.mppr_pct({"rate_base": self._base(l), "surg_rank": rank})
-            note = " (this payer's usual practice)" if learned else ""
+            # group may cut a later procedure differently, mppr_pct. A line the payer allowed is judged by that share or the
+            # usual half, never called short against another plan's share; a line it allowed nothing for whose base has no
+            # share of its own learned is sized by its payer group's, and says so: mppr_share)
+            if l.get("allowed_cents") or 0:
+                pct, learned = self.mppr_pct({"rate_base": self._base(l), "surg_rank": rank})
+                whose = "" if learned else None
+            else:
+                pct, whose = self.mppr_share({"rate_base": self._base(l), "payer_group": l.get("payer_group"), "surg_rank": rank})
+            note = " (this payer's usual practice)" if whose == "" else self.mppr_words(l, whose)
             return int(round(rate * pct)), f"{basis}; multiple-procedure rank {rank} -> {int(pct*100)}%{note}{why}", r
         if self._same_day_reduced(l, rate):
             pct = MEDICARE_SAME_DAY_EM["pct"]
@@ -3947,7 +3973,7 @@ class Detector:
         denied = sum(a for g, rc, a in adj if g in ("CO", "OA", "PI") and rc not in IGNORE_CARCS)
         if not charge or contractual <= 0 or denied <= 0:
             return False
-        pct, _learned = self.mppr_pct({"rate_base": self._base(l), "surg_rank": rank})
+        pct, _whose = self.mppr_share({"rate_base": self._base(l), "payer_group": l.get("payer_group"), "surg_rank": rank})
         return charge - contractual - cut > rate * pct + 100
 
     def _day_procedures(self, l) -> list:
@@ -9188,17 +9214,14 @@ class Detector:
             priced.append([cpt, dos, charge, rate, u, line, worth, whole, basis, note])
         # a second and later surgical procedure at this payer's usual share, as the payer would price them; a procedure no
         # yardstick prices still takes its place in the order (_unanswered_order). The plan the 837 bills: its own share
-        # where it has one learned (mppr_pct, by rate base), else the payer group's, as before
+        # where it has one learned, else the payer group's, as before (mppr_share)
         surg, how = self._unanswered_order([p for p in priced if is_surgical(p[0]) and not _no_charge(p[2])], grp, year)
         for rank, p in enumerate(surg, 1):
             if rank >= 2:
                 k = 2 if rank == 2 else 3
-                pct, learned = self.mppr_pct({"rate_base": base, "surg_rank": k}) if plan else (0.5, False)
-                whose = f" (the share {base} pays)" if learned else ""
-                if not learned:
-                    pct, by_group = self.mppr_pct({"payer_group": grp, "surg_rank": k})
-                    if plan and by_group:
-                        whose = f" (the share {grp} pays: {base} has too few later procedures of its own to learn one from)"
+                share = {"rate_base": base, "payer_group": grp, "surg_rank": k} if plan else {"payer_group": grp, "surg_rank": k}
+                pct, of = self.mppr_share(share)
+                whose = f" (the share {base} pays)" if plan and of == "" else self.mppr_words(share, of)
                 if p[3]:
                     p[3] = int(round(p[3] * pct))
                 elif p[7]:

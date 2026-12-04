@@ -111,13 +111,14 @@ def test_the_pa_np_rule_a_line_its_837_names_an_np_is_held_to_is_its_rate_bases(
 
 
 # =============================================================================================== c: the multiple-procedure share
-def _two_procedures(i: int, second: str, *, cfi: str, cls: str | None = None, cas: str | None = None) -> str:
-    """One claim: a Mohs (17311) paid $600.00 and a biopsy (11104) paid `second` ("0.00" with `cas`: denied)."""
+def _two_procedures(i: int, second: str, *, cfi: str, cls: str | None = None, cas: str | None = None, rmk: str = "") -> str:
+    """One claim: a Mohs (17311) paid $600.00 and a biopsy (11104) paid `second` ("0.00" with `cas`: denied), with the
+    remark `rmk` on the biopsy when given."""
     mohs = sv("17311", "900.00", "600.00", "600.00", "1", "CAS*CO*45*300.00~")
     if cas:
         bx = sv("11104", "200.00", "0.00", None, "1", cas)
     else:
-        bx = sv("11104", "200.00", second, second, "1", f"CAS*CO*45*{200 - float(second):.2f}~")
+        bx = sv("11104", "200.00", second, second, "1", f"CAS*CO*45*{200 - float(second):.2f}~" + (f"LQ*HE*{rmk}~" if rmk else ""))
     return claim(i, mohs + bx, "1100.00", f"{600 + float(second):.2f}", cfi=cfi, cls=cls)
 
 
@@ -173,6 +174,60 @@ def test_a_second_procedure_billed_from_a_surgery_center_is_held_to_its_rate_bas
     got = w.rows(f"patient_control_number='{pcn(800)}'")
     assert not got, [(r["signal"], r["procedure_code"], r["shortfall_cents"], r["ev"].get("basis")) for r in got]
     assert det.ema_counts.get("mppr_at_facility_rate") == 1, dict(det.ema_counts)
+    w.store.close()
+
+
+def _commercial_shares(w: World) -> None:
+    """Anthem-like: its commercial plans (filed 12) pay a second procedure in full (15 days: the biopsy $150.00 beside a
+    Mohs); its Medicare Advantage plan (filed 16) has paid no second procedure. Each base's biopsy rate is $150.00 on 25
+    lines of its own."""
+    w.remit(many(100, 25, "11104", "200.00", "150.00", cfi="12") + many(130, 25, "11104", "200.00", "150.00", cfi="16")
+            + [_two_procedures(200 + k, "150.00", cfi="12") for k in range(15)], "20260420", **ANTHEM)
+
+
+def test_a_denied_second_procedure_of_a_plan_with_no_share_of_its_own_is_sized_by_its_payer_groups_share_and_says_so(
+        tmp_path, kind):
+    """A Medicare Advantage PPO filed as a commercial PPO (12) denies the biopsy beside a Mohs it paid. Its rate base (the
+    plan's Medicare Advantage lines) has paid no second procedure, so it has no share of its own to learn. The biopsy is
+    sized at its payer group's share (the commercial plans', in full: $150.00), as usual_rate sizes a line of a plan with
+    no rate of its own by its payer's other plans, and the proof says whose share it is and why (it was sized at the usual
+    half, $75.00, with no word of why). A biopsy of the same plan paid half its rate is not called short against that
+    share: no line is held to another plan's figure."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    _commercial_shares(w)
+    w.remit([_two_procedures(800, "0.00", cfi="12", cls=MA_PPO, cas="CAS*CO*236*200.00~"),
+             _two_procedures(801, "75.00", cfi="12", cls=MA_PPO)], "20260425", **ANTHEM)
+    det = w.run(today="2026-06-15")
+    base, _k = codes.payer_group_kind("ANTHEM", "16")
+    grp, _k = codes.payer_group_kind("ANTHEM", "12")
+    assert (base, 2) not in det.mppr and det.mppr[(grp, 2)]["pct"] == 1.0, det.mppr
+    got = w.rows(f"patient_control_number='{pcn(800)}' AND procedure_code='11104'")
+    assert [r["shortfall_cents"] for r in got] == [15000], [(r["signal"], r["shortfall_cents"], r["ev"].get("basis")) for r in got]
+    words = f"rank 2 -> 100% (the share {grp} pays: {base} has too few later procedures of its own to learn one from)"
+    assert words in got[0]["ev"]["basis"], got[0]["ev"]["basis"]
+    paid = w.rows(f"patient_control_number='{pcn(801)}'")
+    assert not paid, [(r["signal"], r["procedure_code"], r["shortfall_cents"], r["ev"].get("basis")) for r in paid]
+    w.store.close()
+
+
+def test_a_paid_second_procedure_of_a_plan_with_no_share_of_its_own_is_never_called_short_against_its_payer_groups_share(
+        tmp_path, kind):
+    """The payer says it changed the biopsy's code (remark N22, no billed code reported) on a claim of the Medicare Advantage
+    PPO filed as a commercial PPO (12), and paid it half its plan's rate beside a Mohs. The plan has paid no second procedure
+    of its own (_commercial_shares), so its share is the usual half, and the biopsy was paid it: nothing short, no item. Its
+    payer group's commercial plans pay a second procedure in full, but that share only sizes a line the payer allowed nothing
+    for; a line it paid is never called short against another plan's share (it was listed $75.00 short, a change of code
+    to appeal). Control: a commercial plan's biopsy paid half beside a Mohs, with the same remark, is $75.00 short of its own
+    plans' share, in full."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    _commercial_shares(w)
+    w.remit([_two_procedures(810, "75.00", cfi="12", cls=MA_PPO, rmk="N22"),
+             _two_procedures(811, "75.00", cfi="12", rmk="N22")], "20260425", **ANTHEM)
+    w.run(today="2026-06-15")
+    got = {r["patient_control_number"]: (r["procedure_code"], r["shortfall_cents"]) for r in w.rows("signal='CODE_CHANGED'")}
+    assert got == {pcn(811): ("11104", 7500)}, got
     w.store.close()
 
 
@@ -393,6 +448,32 @@ def test_a_never_answered_claims_second_procedure_takes_the_share_of_the_plan_it
         assert f"rank 2 -> 50% (the share {base} pays)" in bases[0], bases
     else:
         assert all(b.startswith(f"{grp} usual") and "837" not in b for b in bases), bases
+    w.store.close()
+
+
+def test_a_never_answered_second_procedure_of_a_plan_with_no_share_of_its_own_takes_its_payer_groups_share_and_says_so(
+        tmp_path, kind):
+    """Anthem-like (_commercial_shares): its Medicare Advantage plan has paid no second procedure, its commercial plans pay
+    one in full. A claim no payer answered, its 837 filed 16, holds a Mohs and a biopsy. The biopsy is the plan's (its own
+    $150.00), and with no share of the plan's own to learn, its rank is sized at the payer group's share, in full, as it was
+    sized before; the proof says whose share it is and why. The Mohs, which the plan has no amount of its own for, is sized as
+    the payer group's, and says so."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    _commercial_shares(w)
+    _sent_837(w, [(900, "16")])
+    det = w.run(today="2026-06-15")
+    grp, gkind = codes.payer_group_kind("ANTHEM", "12")
+    base, _k = codes.payer_group_kind("ANTHEM", "16")
+    assert (base, 2) not in det.mppr and det.mppr[(grp, 2)]["pct"] == 1.0, det.mppr
+    bases: list = []
+    got = det.price_unanswered_lines(grp, gkind, "2026", [("17311", "2026-05-01", 90000, 1, None), ("11104", "2026-05-01", 20000, 1, None)],
+                                     bases=bases, where={"patient_control_number": pcn(900)})
+    assert [x[3] for x in got] == [15000, 60000], (got, bases)                 # in code order: the biopsy, then the Mohs
+    assert bases[0].startswith(f"{base} usual") and (
+        f"rank 2 -> 100% (the share {grp} pays: {base} has too few later procedures of its own to learn one from)") in bases[0], bases
+    assert f"the claim's 837 bills {base}, so the line is sized at that plan's own amount" in bases[0], bases
+    assert bases[1].startswith(f"{grp} usual") and f"{base}, which has too few paid lines of its own for 17311" in bases[1], bases
     w.store.close()
 
 
