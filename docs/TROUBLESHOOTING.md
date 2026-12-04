@@ -142,8 +142,10 @@ delivered twice; or a rule that stops raising it on purpose and counts its dolla
 its own" panel every run; `unseen`, a claim no source can show the answer to, when EMA's claim for it was not found
 while it waits or its payer sends no ERA and the store has no EMA report; `unseen_second_send_nothing_left`;
 `open_claim_second_nothing_left` and `open_claim_second_patient_paid`, a claim to the visit's second payer with nothing
-left for it, or a share the patient paid; the unseen claims are counted in meta ema:unanswered_unseen and on the Data
-tab, the others in meta ema:wiring). A claim whose payer's remittances stop before its due day is counted unseen too,
+left for it, or a share the patient paid; `837_paid_under_another_bill`, `export_paid_under_another_bill` and
+`visit_answered_on_newer_bill`, a claim whose visit a payer paid, or answered as primary with nothing left to work, on
+another bill (a bill made again); the unseen claims are counted in meta ema:unanswered_unseen and on the Data tab, the
+others in meta ema:wiring). A claim whose payer's remittances stop before its due day is counted unseen too,
 but it is not retired: a listed one stays on Work now and an expired one is counted by `left_record`, so an outage of a
 payer's remittances never empties the list in silence. Detection hands the check the ids it retired, and the decision
 log names the same counter as the rule of the item's "gone" row (`detect:snb_past_limit`, where it used to say

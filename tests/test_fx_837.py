@@ -1495,6 +1495,38 @@ def test_a_siblings_paid_visit_under_another_bill_does_not_pay_the_other_sibling
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("worked", [False, True])
+def test_an_older_bills_item_leaves_the_list_when_its_visit_was_paid_under_another_bill_of_the_member(tmp_path, kind, worked):
+    """(T-N10 with the self-check's vanished test.) Bill CB0000N21 (one patient's 99214 of September 14, sent September 15)
+    is listed as never answered. Anthem then pays the visit as primary on bill CB0000N22 (October 30), which only its
+    remittance shows. The visit is paid: N21 leaves the list, by a route the self-check knows (the rule that took it off,
+    837_paid_under_another_bill). Before, the vanished check found none and kept N21 listed: a paid visit chased as never
+    answered. An item a person worked stays listed with the work, for a person to close: that route is only for an item
+    nobody worked."""
+    from remitwatch import selfcheck as sc
+    from remitwatch.actions import apply_status
+    s = _store(tmp_path, kind)
+    member = "WNAME00021"
+    send(s, tmp_path, [clm837("CB0000N21C017", V, member=member)], "20260915")
+    _remits(s, tmp_path, _visits(), "20261020")
+    found = _chased(s, "t1")
+    assert "CB0000N21C017" in found
+    if worked:
+        apply_status(s.conn, found["CB0000N21C017"]["finding_id"], "in_progress", "Called Anthem: no record of it", actor="biller")
+        s.conn.commit()
+    _remits(s, tmp_path, [paid_as("CB0000N22C017", member, "SAMPLE", "PAT")], "20261030")
+    _remits(s, tmp_path, _visits(start=40), "20261110")
+    found = _chased(s, "t2")
+    van = next(r for r in sc.meta_get(s.conn, sc.K_LAST)["checks"] if r["id"] == "vanished")
+    if worked:
+        assert found.get("CB0000N21C017", {}).get("status") == "in_progress", (sorted(found), van["info"])
+    else:
+        assert "CB0000N21C017" not in found, (sorted(found), van["status"], van["info"])
+        assert van["status"] == "ok" and van["info"]["routes"] == {"retired:837_paid_under_another_bill": 1}, van
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_an_older_bill_stays_given_way_once_the_newer_bill_of_the_visit_is_answered_with_a_denial(tmp_path, kind):
     """(fx-837-r2-6.) One patient's visit of September 14 (99214): bill CB0000M81 (837 only) went to Anthem September 15
     and got no answer; the practice made the bill again as CB0000M82 and sent it September 25. Run 1 (remittances to

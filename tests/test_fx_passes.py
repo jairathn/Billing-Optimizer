@@ -265,6 +265,40 @@ def test_an_older_exports_bill_is_still_chased_when_the_newer_bill_answered_is_a
     s.close()
 
 
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("how", ["paid", "deductible"])
+def test_an_older_exports_bills_item_leaves_the_list_when_the_newer_bill_settles_the_visit(tmp_path, kind, how):
+    """One patient's visit of September 14 (99214) is on bill CB0000E85, which EMA's weekly exports list (Submitted
+    September 15); Anthem never answered it, and run 1 lists it. The practice made the bill again as CB0000E86 (Submitted
+    September 25), and Anthem answers E86 as primary: it pays $117.60 ('paid'), or applies the whole charge to the
+    patient's deductible ('deductible'). Either way the visit is settled on E86 and nothing of it is left to work, so no
+    item takes E85's place: E85 leaves the list, by a route the self-check knows (the rule that took it off). Before,
+    the vanished check found none and kept E85 listed: a settled visit chased as never answered."""
+    from remitwatch import selfcheck as sc
+    from tests.test_workable import ema
+    s = _store(tmp_path, kind)
+    ema(s.conn, "CB0000E85C017", bill_created="2026-09-15", patient_id="P0000E85")
+    ema(s.conn, "CB0000E85C017", family="claim_status", claim_status="Submitted", claim_submission_date="2026-09-15",
+        patient_id="P0000E85")
+    s.conn.commit()
+    _remits(s, tmp_path, _visits(), "20261020")
+    assert "CB0000E85C017" in _chased(s, "t1")
+    ema(s.conn, "CB0000E86C017", bill_created="2026-09-25", patient_id="P0000E85")
+    ema(s.conn, "CB0000E86C017", family="claim_status", claim_status="Submitted", claim_submission_date="2026-09-25",
+        patient_id="P0000E85")
+    s.conn.commit()
+    got = (answer("CB0000E86C017", status="1", paid="117.60") if how == "paid"
+           else answer("CB0000E86C017", status="1", paid="0.00", cas="CAS*PR*1*223.65~"))
+    _remits(s, tmp_path, [got], "20261030")
+    _remits(s, tmp_path, _visits(start=40), "20261110")
+    found = _chased(s, "t2")
+    van = next(r for r in sc.meta_get(s.conn, sc.K_LAST)["checks"] if r["id"] == "vanished")
+    assert not [k for k in found if k.startswith("CB0000E8")], (sorted(found), van["status"], van["info"])
+    rule = "export_paid_under_another_bill" if how == "paid" else "visit_answered_on_newer_bill"
+    assert van["status"] == "ok" and van["info"]["routes"] == {"retired:" + rule: 1}, van
+    s.close()
+
+
 # ======================================================================================= the 837's own patient
 def _bc_volume(s) -> None:
     """Blue Cross's remittances that reach May 1 (its usual 99214 at $110)."""

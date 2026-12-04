@@ -8458,8 +8458,13 @@ class Detector:
                 items = [(code, dos, chg, units, None, mods) for code, dos, chg, units, mods in l8 if (chg or 0) >= 100]
                 tokens = [(code, dos, chg, units, None, mods) for code, dos, chg, units, mods in l8 if 0 < (chg or 0) < 100]
             patient = k["patients"].most_common(1)[0][0] if k["patients"] else None
-            if patient:                     # a visit a payment still stands on under another bill is paid, for its own part
+            if patient and items:           # a visit a payment still stands on under another bill is paid, for its own part
                 items = [x for x in items if not (x[1] and visit_paid(patient, x, b))]
+                if not items:
+                    # every visit on it paid under another bill (a bill made again): an item an earlier run listed leaves
+                    # on purpose (the self-check's route out for an item nobody worked), counted (meta ema:wiring)
+                    self.ema_counts["export_paid_under_another_bill"] += 1
+                    self._retire(_fid("EMA_OPEN_CLAIM", pcn), "export_paid_under_another_bill")
             if not items:
                 continue                    # voided, or every visit on it paid under another bill
             days = sorted({x[1] for x in items if x[1]} or {d for d in k["days"] if d})
@@ -9583,6 +9588,7 @@ class Detector:
         # went to)] it carries: only a send to the payer that has the visit now is proof of timely filing with it
         # (fx-837-r1-2); a bill first sent to another payer is named in the hint with that payer
         older_of: dict[str, list] = defaultdict(list)
+        whole: set[str] = set()             # the claims every service of which newer bills carry
 
         def payer_of(x: str) -> tuple:
             """The payer a carrier bill went to: its newest 837 send's (id, name), else the payer EMA gives the exports' item."""
@@ -9621,6 +9627,8 @@ class Detector:
             mine = named(r)
             if carrier:
                 kept = [x for x in items if not carrier.get(pcn, {}).get(_visit_line(x))]
+                if items and not kept:
+                    whole.add(pcn)          # every service of it is carried by newer bills: no item of its own
                 if len(kept) < len(items):
                     for x in items:
                         nb = carrier.get(pcn, {}).get(_visit_line(x))
@@ -9765,7 +9773,7 @@ class Detector:
                                                             default=("", "")))
         # an older bill whose visit a newer bill a payer answered as primary carries: that answer's item takes its work
         # (fx-837-r2-6)
-        self._hand_to_answers({e: sorted(set(heirs[e])) for e in set(heirs) & set(done)}, done)
+        self._hand_to_answers({e: sorted(set(heirs[e])) for e in set(heirs) & set(done)}, done, whole=whole)
         self.payers_behind = sorted(behind.values(), key=lambda h: (-h["billed_cents"], h["payer"]))
         self.no_era = sorted(no_era.values(), key=lambda h: (-h["billed_cents"], h["payer"]))
 
@@ -10272,11 +10280,15 @@ class Detector:
             ev["folded"] = folded + add
             f["evidence"] = json.dumps(ev, default=str)
 
-    def _hand_to_answers(self, olds_of: dict[str, list], done: dict, signal: str = OPEN_837_ID) -> None:
+    def _hand_to_answers(self, olds_of: dict[str, list], done: dict, signal: str = OPEN_837_ID, whole: set | None = None) -> None:
         """An older bill whose visit a newer bill a payer answered as primary carries (fx-837-r2-6) hands its work to that
         answer's item (save: heir keys): the newer bill's item on a date and code of the visit (a denial, an underpayment),
-        else the newer bill's claim-level item; none when the answer left nothing to work (paid in full). signal: the older
-        items' id signal (the 837 pass's, or the weekly exports' EMA_OPEN_CLAIM)."""
+        else the newer bill's claim-level item. When the answer left nothing to work (paid in full) no item takes it: an
+        older bill none of whose services is left to list (whole; None: every one in olds_of) leaves the list on purpose,
+        retired as visit_answered_on_newer_bill (meta ema:wiring), the self-check's route out for an item nobody worked
+        (one a person worked stays listed for a person to close; before, every such item was kept as having no reason to
+        leave: a paid visit chased as never answered). signal: the older items' id signal (the 837 pass's, or the weekly
+        exports' EMA_OPEN_CLAIM)."""
         if not olds_of:
             return
         bills = {bill_of(x) for x in olds_of}
@@ -10292,6 +10304,12 @@ class Detector:
             if hit:
                 self.__dict__.setdefault("_heirs", {}).setdefault(hit[0][0], []).extend((signal, o) for o in olds)
                 self._fold_837_into(hit[0][0], olds, signal=signal)
+                continue
+            for o in olds:
+                fid = _fid(signal, o)
+                if (whole is None or o in whole) and fid not in self.findings and fid not in (self.__dict__.get("retired") or {}):
+                    self._retire(fid, "visit_answered_on_newer_bill")
+                    self.ema_counts["visit_answered_on_newer_bill"] += 1
 
     def _837_resends(self, prim: set, ema_ids: set, ema_sub: dict) -> dict[str, tuple]:
         """Bills a payer answered as primary (prim) whose newest submission the 837s show sent again after the bill's first
@@ -10480,6 +10498,9 @@ class Detector:
             items = [x for x in cd["items"] if not paid_elsewhere(m, w, x, b, names, firsts)]
             if not items:
                 self.ema_counts["837_paid_under_another_bill"] += 1
+                # the visit is paid: an item an earlier run listed leaves on purpose (the self-check's route out for an
+                # item nobody worked), never kept as having no reason to leave
+                self._retire(_fid(cd.get("id_signal") or OPEN_837_ID, cd["pcn"]), "837_paid_under_another_bill")
                 continue
             if len(items) < len(cd["items"]):
                 cd = dict(cd, items=items)
