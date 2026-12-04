@@ -1244,7 +1244,10 @@ def _ar_gone(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
 
 
 def _rw(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
-    """RemitWatch's own records of each item: its history (statuses, events) and its faxes."""
+    """RemitWatch's own records of each item: its history (statuses, events) and its faxes. A status change a person undid
+    (actions.UNDONE) and the Undo's own line (actions.UNDO) are left out: the item stands as if the change was never made,
+    so no rule reads either as work, a decision or a step of the item's story (the drawer's history still shows both)."""
+    from .actions import UNDO, UNDONE
     out: dict[str, dict] = {f["finding_id"]: {"events": [], "faxes": []} for f in items}
     fids = sorted(out)
     if _table(conn, "finding_events"):
@@ -1252,7 +1255,8 @@ def _rw(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
             _temp(conn, "st_fe", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
             for fid, at, kind, fr, to, cents, actor, note in conn.execute(
                     """SELECT e.finding_id, e.at, e.kind, e.from_status, e.to_status, e.amount_cents, e.actor, e.note
-                       FROM finding_events e WHERE e.finding_id IN (SELECT fid FROM temp.st_fe) ORDER BY e.at, e.id"""):
+                       FROM finding_events e WHERE e.finding_id IN (SELECT fid FROM temp.st_fe) AND COALESCE(e.kind, '') NOT IN (?, ?)
+                       ORDER BY e.at, e.id""", (UNDONE, UNDO)):
                 out[fid]["events"].append({"at": at, "kind": kind, "from": fr, "to": to, "cents": cents, "actor": actor or "",
                                            "note": note})
         _drop(conn, "st_fe")
@@ -1519,8 +1523,9 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
             ctx["prod_fresh"] = bool(fr.get("production_fresh"))
             ctx["ar_as_of"] = fr.get("ar_as_of") or ctx["ar_as_of"]
             ctx["boxes"] = fr.get("boxes") or []
-        except Exception:      # noqa: BLE001  (a store without the reports' catalog: no EMA freshness)
-            pass
+        except Exception as exc:      # noqa: BLE001  (a store without the reports' catalog: no EMA freshness, read as not fresh)
+            from . import runlog
+            runlog.caught(exc, "states:freshness", level="warning")
     if _table(conn, "ema_link_events"):
         r = conn.execute("SELECT MIN(first_seen) FROM ema_link_events").fetchone()
         if r and r[0] and (not ctx["first_prod"] or r[0] < ctx["first_prod"]):
@@ -2152,6 +2157,30 @@ def last_day_sql(today: str, alias: str = "", has_legal: bool = True, has_closes
         return target
     later = parts[0] if len(parts) == 1 else f"MAX({', '.join(parts)})"
     return f"(CASE WHEN {target} < '{today}' AND {later} > {target} THEN {later} ELSE {target} END)"
+
+
+def todo_sql(conn, today: str, alias: str = "") -> str:
+    """'On Work now's to-do list' as SQL over the findings table, as the lists read it (api._state_sql's 'todo'), for the
+    readers that count work by status: the state the newest run stored is Work now, or Waiting with its follow-up day
+    come; or a person set the item's status after that run started (a To do or Started status is work now until the next
+    run decides again). The caller keeps its own status condition (To do, Started). A store saved before states counts
+    every such item, as the lists do. The weekly email and the deadline alert counted by status alone, so an item the
+    rules had put in Waiting, Done or Expired was counted as due and still appealable (review E-3). `today` is written
+    into the SQL, so it must be a date (else the follow-up part is left out)."""
+    a = f"{alias}." if alias else ""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    if "work_state" not in cols:
+        return "1"
+    parts = [f"COALESCE({a}work_state, 'work_now') = 'work_now'"]
+    if "follow_up_on" in cols and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(today or "")):
+        parts.append(f"(COALESCE({a}work_state, '') = 'waiting' AND COALESCE({a}follow_up_on, '') <> '' AND {a}follow_up_on <= '{today}')")
+    if "status_changed_at" in cols and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'detection_runs'").fetchone():
+        anchor = conn.execute("SELECT MAX(started_at) FROM detection_runs").fetchone()[0]
+        # the run's own timestamp, inlined only when it has a timestamp's shape (api._ANCHOR_RE)
+        if isinstance(anchor, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[0-9T:.+Z -]{0,30}", anchor):
+            parts.append(f"COALESCE({a}status_changed_at, '') > '{anchor}'")
+    return "(" + " OR ".join(parts) + ")"
 
 
 def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx: dict | None = None) -> list[dict]:

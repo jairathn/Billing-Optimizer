@@ -2157,8 +2157,10 @@ def _person_status(ids: list[str], status: str, notes: str | None, rec: int | No
     """A person's status change, checked and applied in one step: on a server inside one transaction on the store, on a
     serverless host against the copy it serves, then journaled. single: one item's change, refused as a whole (Refused)
     when it must not be made; else the items that must not be changed are left as they are and named. done: a person's
-    Done on a patient-group denial (Paid with $0, the owner's decision 2), refused for any other item."""
-    out: dict = {"n": 0, "changed": [], "in_flight": []}
+    Done on a patient-group denial (Paid with $0, the owner's decision 2), refused for any other item. A single change
+    gets an id ('change' in the answer: on a serverless host the journal entry's own), which the panel's Undo names
+    (_undo_status, actions.undo_change)."""
+    out: dict = {"n": 0, "changed": [], "in_flight": [], "change": secrets.token_hex(8) if single else None}
     # a $0 Paid the stored state may not explain (an item a person decided keeps no route block): whether its line is paid
     # on file, worked out once, before the store's write lock is taken (review people-3)
     paid_now: dict = {}
@@ -2234,7 +2236,7 @@ def _person_status(ids: list[str], status: str, notes: str | None, rec: int | No
             # the status each finding had on the copy the person was looking at: logged as what they changed it from
             if single:
                 SERVING_COPY.record({"kind": "status", "finding_id": keep[0], "status": status, "notes": notes, "recovered_cents": rec,
-                                     "actor": actor, "seen": was.get(keep[0])})
+                                     "actor": actor, "seen": was.get(keep[0]), "entry": out["change"], "change": out["change"]})
             else:
                 SERVING_COPY.record({"kind": "bulk_status", "ids": keep, "status": status, "notes": notes, "actor": actor,
                                      "seen": {i: was.get(i) for i in keep}})
@@ -2245,7 +2247,7 @@ def _person_status(ids: list[str], status: str, notes: str | None, rec: int | No
         conn.execute("BEGIN IMMEDIATE")
         try:
             keep = sort(conn)
-            out["n"] = sum(1 for i in keep if apply_status(conn, i, status, notes, rec if single else None, actor))
+            out["n"] = sum(1 for i in keep if apply_status(conn, i, status, notes, rec if single else None, actor, change=out["change"]))
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
@@ -2267,13 +2269,93 @@ def _known(finding_id: str) -> bool:
 LET_GO_REASON = "Letting an item go, or marking it lost, needs a reason: say why (it is kept in the item's history)."
 
 
+# The panel's Undo (review G-1): {"undo_of": the id the change's answer gave}, and nothing else. It puts the item back
+# exactly as it was before that change (actions.undo_change), or is refused (409, by the code the page shows the words of)
+# and changes nothing
+UNDO_ID = re.compile(r"[0-9a-f]{8,32}")
+UNDO_ONLY = "An Undo names the change it undoes, and nothing else. Reload the page."
+UNDO_REFUSED = {
+    "changed": "Not undone: this item changed after that change (another change, or an analysis ran). Look at the item and set "
+               "its status by hand.",
+    "undone_already": "That change is already undone.",
+    "too_late": "Not undone: it is too long since that change. Set the status by hand.",
+    "unknown": "Not undone: that change is not on this item's record. Reload the page and look at the item.",
+    "not_applied": "Nothing to undo: that change was not applied. The item's history says why.",
+}
+
+
+def _undo_refused(verdict: str, finding_id: str, conn: sqlite3.Connection | None = None):
+    if verdict == "missing":
+        _not_found(finding_id, conn)            # 409 with its new number, or 404
+    raise Refused(409, verdict, UNDO_REFUSED.get(verdict, UNDO_REFUSED["unknown"]))
+
+
+def _undo_status(finding_id: str, change: str, actor: str) -> dict:
+    """A person's Undo of one status change, checked and applied in one step: on a server inside one transaction on the
+    store; on a serverless host checked on the copy it serves (made fresh once when the change is not on it yet: another
+    instance recorded it), then journaled and applied to the copy, and folded into the store image by the next run, which
+    checks it again there (actions.apply_status_undo). Refused (Refused 409) when it must not be made, and while a fax
+    for the item is going out, as any status change is (IN_FLIGHT)."""
+    from .actions import undo_change
+    at = _now_iso()
+    if runtime.serverless():
+        from .cloud import SERVING_COPY, StorageUnavailable
+
+        def check() -> tuple[str, str]:
+            conn = db()
+            try:
+                if _sending_now(conn, [finding_id]):
+                    raise Refused(409, "in_flight", IN_FLIGHT)
+                return undo_change(conn, finding_id, change, actor, at, write=False)
+            finally:
+                conn.close()
+        verdict, fid = check()
+        if verdict in ("missing", "unknown"):
+            try:
+                SERVING_COPY.ensure(force=True)
+            except StorageUnavailable as exc:
+                runlog.caught(exc, "undo_status:storage", level="warning")
+                raise HTTPException(status_code=503, detail="The site could not reach its storage in Dropbox just now. Try Undo again in a minute.") from exc
+            verdict, fid = check()
+        if verdict != "undone":
+            _undo_refused(verdict, finding_id)
+        SERVING_COPY.record({"kind": "status_undo", "finding_id": fid, "change": change, "actor": actor, "at": at})
+        return {"ok": True}
+    conn = sqlite3.connect(DB_PATH, timeout=60, isolation_level=None)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if _sending_now(conn, [finding_id]):
+                raise Refused(409, "in_flight", IN_FLIGHT)
+            verdict, _fid = undo_change(conn, finding_id, change, actor, at)
+            if verdict != "undone":
+                conn.execute("ROLLBACK")
+                _undo_refused(verdict, finding_id, conn)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
 @app.post("/api/findings/{finding_id}/status", dependencies=[Depends(require_xhr)])
 async def set_status(finding_id: str, request: Request, user: str = Depends(require_auth)):
     """A person's status for one item. seen_status: the status the item had on their page when it was drawn; an item that
     changed since is left as it is (409 changed), and so is one with a fax going out (409 in_flight). A page from before
     seen_status existed is refused for an item the daily run closed by itself. Paid takes the amount the payer paid. Let go
-    and Lost take a reason (LET_GO_REASON), kept in the item's history."""
+    and Lost take a reason (LET_GO_REASON), kept in the item's history. The answer names the change ('change'), and
+    {"undo_of": that id} alone undoes it (_undo_status)."""
     body = await _body_object(request)
+    if "undo_of" in body:
+        change = body.get("undo_of")
+        if not isinstance(change, str) or not UNDO_ID.fullmatch(change):
+            raise HTTPException(400, "The change to undo could not be read. Reload the page.")
+        if set(body) != {"undo_of"}:
+            raise HTTPException(400, UNDO_ONLY)
+        return await asyncio.to_thread(_undo_status, finding_id, change, acting(request, user))
     status, notes, rec = _status_fields(body)
     done = body.get("done")
     if done is not None and done is not True:
@@ -2295,9 +2377,9 @@ async def set_status(finding_id: str, request: Request, user: str = Depends(requ
             raise HTTPException(400, "A claim the payer never answered, or one rejected before it reached the payer, is let go "
                                      "only with a note. Say why.")
         raise HTTPException(400, LET_GO_REASON)
-    await asyncio.to_thread(_person_status, [finding_id], status, notes, rec, acting(request, user), {finding_id: seen} if seen else {}, True,
-                            done is True)
-    return {"ok": True}
+    out = await asyncio.to_thread(_person_status, [finding_id], status, notes, rec, acting(request, user), {finding_id: seen} if seen else {},
+                                  True, done is True)
+    return {"ok": True, "change": out["change"]}
 
 
 @app.post("/api/findings/bulk-status", dependencies=[Depends(require_xhr)])
@@ -2561,12 +2643,13 @@ def people(days: int = Query(7, ge=1, le=31), _: str = Depends(require_auth)):
     seen: dict[str, str] = {}
     by: dict[str, dict] = {}
     items: dict[tuple, set] = defaultdict(set)
-    from .actions import NOT_APPLIED
+    from .actions import NOT_APPLIED, UNDO, UNDONE
     # a status is always a person's (one kept with no name is counted unnamed); any other line is a person's when it names
     # one (a call, a posting, a bill, a fax tied), the app's own (a hide rule, the run, a fax sent again) is never counted,
-    # and nor is a change that was not applied
+    # and nor is a change that was not applied, nor one the person undid, nor the Undo (the item is as it was)
     for e in rows(f"""SELECT finding_id, at, kind, to_status, amount_cents, actor FROM finding_events
-                      WHERE at >= ? AND kind NOT IN ('hidden', 'unhidden', 'paid_on_later_remit', 'reopened', '{NOT_APPLIED}')
+                      WHERE at >= ? AND kind NOT IN ('hidden', 'unhidden', 'paid_on_later_remit', 'reopened', '{NOT_APPLIED}',
+                                                     '{UNDONE}', '{UNDO}')
                       ORDER BY at""", (since,)):
         name = person_in(e["actor"])
         if not name and e["kind"] != "manual" and _NOTE_IN_BRACKETS.sub("", str(e["actor"] or "")).strip() != USERNAME:
@@ -5334,7 +5417,8 @@ def _preparing(conn: sqlite3.Connection, ids: list[str]) -> set[str]:
         want = {_prep_name(i): i for i in ids}
         try:
             listed = st.list(PREP_DIR)
-        except Exception:
+        except Exception as exc:
+            runlog.caught(exc, "fax:preparing", level="warning")     # read as nothing in flight, as before
             return set()
         return {want[m["name"]] for m in listed if m.get("name") in want and cloud._age_seconds(m.get("modified")) < IN_FLIGHT_S}
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
@@ -5346,8 +5430,8 @@ def _preparing(conn: sqlite3.Connection, ids: list[str]) -> set[str]:
             try:
                 if _young(json.loads(value).get("at")):
                     out.add(key[len(PREP_KEY):])
-            except (TypeError, ValueError, AttributeError):
-                pass
+            except (TypeError, ValueError, AttributeError) as exc:
+                runlog.caught(exc, "fax:preparing_marker", level="warning")     # an unreadable marker is not in flight
     return out
 
 

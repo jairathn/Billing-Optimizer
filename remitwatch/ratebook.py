@@ -11,6 +11,11 @@ filing indicator: PPO, HMO, Medicare Advantage, Medicaid ...), over the lines a 
               underpayment; another reduction the remittance names is shown as named; what no adjustment explains is
               counted as unexplained, line by line, because that is money the payer kept without saying why.
 
+Each figure is a unit's: the units the payment pays as detection reads them (SVC05, else the units billed where the line's
+adjustments account for its charge). This year is the newest year of a date of service no later than its payment. Medicare's
+figure for a code (the 'vs Medicare' yardstick) is its Part B median this year at the physician's rate: the 85 percent it
+pays a PA or NP is left out where both amounts are on file.
+
 Every line of the store is counted once, in the table or in exactly one reason it was left out; the reasons add up to
 the store's lines and its paid dollars to the cent (rule 1), and the build refuses to save tables that do not. A remittance
 the payer sent again (a later version with the same payer, trace and date, Store.mark_superseded) stands for the first: only
@@ -26,10 +31,12 @@ import sqlite3
 import statistics
 from datetime import datetime, timezone
 
-VERSION = "3"                   # bump when the tables or the way they are filled change; they are then rebuilt
+VERSION = "4"                   # bump when the tables or the way they are filled change; they are then rebuilt
 INFO_KEY = "ratebook:info"
 ERROR_KEY = "ratebook:error"
 MIN_LINES = 3                   # fewer lines for a code, payer and plan say too little to call it the payer's rate
+MAX_UNITS = 20                  # units billed past this on an 837 or EMA line are a misread quantity (detect.MAX_UNITS)
+NP_SHARE = 0.85                 # Medicare pays a PA or NP 85 percent of the physician's amount (detect.NP_TIER)
 
 DDL = """
 CREATE TABLE IF NOT EXISTS rate_book (
@@ -41,6 +48,7 @@ CREATE TABLE IF NOT EXISTS rate_book (
     law_gap_cents INTEGER NOT NULL,            -- sequestration and quality-program adjustments, summed
     named_gap_cents INTEGER NOT NULL,          -- other reductions the remittance names, summed
     unexplained_lines INTEGER NOT NULL, unexplained_cents INTEGER NOT NULL,
+    year_full_median_cents INTEGER,            -- this year's median at the full rate: lines at the PA/NP 85 percent left out
     PRIMARY KEY (code, payer, plan)
 );
 CREATE TABLE IF NOT EXISTS rate_book_recon (
@@ -110,24 +118,76 @@ def _avg(xs) -> int:
     return round(sum(xs) / len(xs)) if xs else 0
 
 
+def _full_rate(xs: list[float]) -> list[float]:
+    """These amounts a unit (cents) less those at the PA/NP 85 percent of a higher amount among them, within a cent: the
+    lines at the full rate. Medicare pays a PA or NP 85 percent of the physician's amount, so its median for a code moved
+    with how many of a year's visits a PA or NP saw (review C); a code only a PA or NP billed keeps their amount."""
+    cents = {round(x) for x in xs}
+    low = {a for a in cents if any(b > a and abs(a - NP_SHARE * b) <= 1 for b in cents)}
+    return [x for x in xs if round(x) not in low]
+
+
+def _bill_units(conn: sqlite3.Connection) -> dict[tuple, dict]:
+    """The units billed for a claim id's code on a date where more than one and at most MAX_UNITS, as the 837s and EMA's
+    charge lines give them: (claim id, date of service, code) -> {charge: units}, as detection reads them (bill_units)."""
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    sources = []
+    if "lines_837" in have:
+        sources.append("SELECT patient_control_number, service_date, procedure_code, charge_cents, units FROM lines_837 WHERE units > 1")
+    if "ema_rows" in have:
+        sources.append("""SELECT claim_id, service_date, cpt, charges_cents, units FROM ema_rows
+                          WHERE family='charge_lines' AND activity_type='Charge' AND units > 1""")
+    out: dict[tuple, dict] = {}
+    for q in sources:
+        for pcn, dos, code, chg, units in conn.execute(q):
+            if pcn and dos and code and units and units <= MAX_UNITS:
+                out.setdefault((pcn, dos, code), {}).setdefault(abs(chg or 0), abs(units))
+    return out
+
+
+def _units(svc05, svc07, charge: int, paid: int, adjusted: int, bill: dict | None) -> float:
+    """The units a payment pays, as detection reads them (Detector.paid_units_of, the owner's rule on units): SVC05; else
+    (empty or 0), where the line's payment and adjustments account for its whole charge (the payer answered every unit
+    billed), the units billed: SVC07, else the 837's or EMA's line of its claim id, date and code (by its charge, or the
+    only one); else 1. Review C: a line of three lesions with SVC05 empty read as one unit at three times the rate."""
+    if svc05:
+        return abs(svc05)
+    if charge and abs(charge - paid - adjusted) <= 1:
+        if svc07:
+            return abs(svc07)
+        if bill:
+            got = bill.get(abs(charge)) or (next(iter(bill.values())) if len(bill) == 1 else None)
+            if got:
+                return got
+    return 1
+
+
 def build(conn: sqlite3.Connection, log=print) -> dict:
     """Rebuild the rate book from the store. Raises if the reconciliation does not close (nothing is saved then)."""
     ensure_schema(conn)
-    adj: dict[str, list[int]] = {}      # line_key -> [patient share, law adjustments, other named reductions]
+    adj: dict[str, list[int]] = {}      # line_key -> [patient share, law adjustments, other named reductions, every adjustment]
     cut: set[str] = set()               # lines the payer cut by its own multiple-procedure rule
     for key, group, reason, cents in conn.execute("SELECT line_key, group_code, reason_code, amount_cents FROM adjustments"):
-        a = adj.setdefault(key, [0, 0, 0])
+        a = adj.setdefault(key, [0, 0, 0, 0])
         if reason in REDUCING_CARC:
             cut.add(key)
         cents = cents or 0
+        a[3] += cents
         if group == "PR":
             a[0] += cents
         elif reason in LAW:
             a[1] += cents
         elif reason != CONTRACTUAL:
             a[2] += cents
-    year_row = conn.execute("SELECT MAX(substr(service_date,1,4)) FROM lines WHERE service_date GLOB '[12][0-9][0-9][0-9]*'").fetchone()
+    # this year: the newest year of a date of service no later than its line's payment (review C: one line a payer dated 2099
+    # made 2099 this year, and every row's year median none), or than the day of the build for a line with no payment date
+    year_row = conn.execute("""SELECT MAX(substr(l.service_date, 1, 4)) FROM lines l
+                               LEFT JOIN transactions t ON t.transaction_key = l.transaction_key
+                               WHERE l.service_date GLOB '[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]*'
+                                 AND l.service_date <= COALESCE(NULLIF(l.payment_date, ''), NULLIF(t.payment_date, ''), ?)""",
+                            (datetime.now(timezone.utc).date().isoformat(),)).fetchone()
     year = year_row[0] if year_row else None
+    bill_units = _bill_units(conn)
     groups: dict[tuple[str, str, str], list[tuple]] = {}
     counts = {b: [0, 0] for b in BUCKETS}
     total_lines = total_paid = 0
@@ -135,11 +195,12 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
     # claims are all on the later one; a line whose transaction is not on file is read, never dropped (rule 1)
     q = """SELECT l.line_key, l.procedure_code, UPPER(TRIM(COALESCE(l.payer_name, ''))), COALESCE(k.claim_filing_indicator, ''),
                   COALESCE(l.allowed_cents, 0), COALESCE(l.paid_cents, 0), l.paid_units, l.modifiers, l.claim_status_code,
-                  substr(l.service_date, 1, 4)
+                  substr(l.service_date, 1, 4), l.original_units, COALESCE(l.charge_cents, 0), l.patient_control_number,
+                  l.service_date
            FROM lines l LEFT JOIN claims k ON k.claim_key = l.claim_key
            LEFT JOIN transactions t ON t.transaction_key = l.transaction_key
            WHERE COALESCE(t.superseded, 0) = 0"""
-    for key, code, payer, fi, allowed, paid, units, mods, status, yr in conn.execute(q):
+    for key, code, payer, fi, allowed, paid, units, mods, status, yr, billed, charge, pcn, dos in conn.execute(q):
         total_lines += 1
         total_paid += paid
         if not code:
@@ -153,8 +214,8 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
         elif _mods(mods) & REDUCING or key in cut:
             bucket = BUCKETS[3]
         else:
-            u = units if units and units > 0 else 1
-            pr, law, named = adj.get(key, (0, 0, 0))
+            pr, law, named, adjusted = adj.get(key, (0, 0, 0, 0))
+            u = _units(units, billed, charge, paid, adjusted, None if units else bill_units.get((pcn, dos, code)))
             gap = allowed - paid - pr
             if abs(gap) <= 1:
                 kind = "match"
@@ -187,7 +248,8 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
                      len(this_year), round(statistics.median(this_year)) if this_year else None,
                      sum(x[8] for x in v if x[6] in ("law", "named")),
                      sum(x[7] - x[8] for x in v if x[6] == "named"),
-                     len(un), sum(x[7] for x in un)))
+                     len(un), sum(x[7] for x in un),
+                     round(statistics.median(_full_rate(this_year))) if this_year else None))
     lines_in = sum(c[0] for c in counts.values())
     paid_in = sum(c[1] for c in counts.values())
     # the hidden copies, counted on their own: the standing lines and these together are every line of the store, which the
@@ -200,7 +262,7 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
                          f"{total_lines} standing and {copies[0]} hidden of {store_lines} lines")
     conn.execute("DELETE FROM rate_book")
     conn.execute("DELETE FROM rate_book_recon")
-    conn.executemany("INSERT INTO rate_book VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    conn.executemany("INSERT INTO rate_book VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     conn.executemany("INSERT INTO rate_book_recon VALUES (?,?,?,?)",
                      [(b, i, counts[b][0], counts[b][1]) for i, b in enumerate(BUCKETS)])
     meta = {"version": VERSION, "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "year": year,
@@ -239,17 +301,17 @@ def read(conn: sqlite3.Connection) -> dict:
         rows = [list(r) for r in conn.execute(
             "SELECT code, payer, plan, lines, allowed_avg_cents, allowed_median_cents, collected_avg_cents, paid_avg_cents, "
             "patient_avg_cents, year_lines, year_allowed_median_cents, law_gap_cents, named_gap_cents, unexplained_lines, "
-            "unexplained_cents FROM rate_book ORDER BY code, lines DESC, payer, plan")]
+            "unexplained_cents, year_full_median_cents FROM rate_book ORDER BY code, lines DESC, payer, plan")]
         recon = [list(r) for r in conn.execute("SELECT bucket, lines, paid_cents FROM rate_book_recon ORDER BY ord")]
     except sqlite3.Error:
         err, rows, recon = None, [], []
     medicare: dict[str, list[int]] = {}
-    for r in rows:      # the Part B lines of every Medicare contractor, pooled, latest year
+    for r in rows:      # the busiest Medicare Part B contractor's row of the code, latest year, at the full rate (_full_rate)
         if r[2] == MEDICARE_PLAN and r[10] is not None:
-            medicare.setdefault(r[0], []).append((r[10], r[9]))
+            medicare.setdefault(r[0], []).append((r[15] if r[15] is not None else r[10], r[9]))
     bench = {c: max(v, key=lambda t: t[1])[0] for c, v in medicare.items()}
     return {"ready": meta.get("version") == VERSION, "info": meta, "error": err[0] if err else None,
             "columns": ["code", "payer", "plan", "lines", "allowed_avg_cents", "allowed_median_cents", "collected_avg_cents",
                         "paid_avg_cents", "patient_avg_cents", "year_lines", "year_allowed_median_cents", "law_gap_cents",
-                        "named_gap_cents", "unexplained_lines", "unexplained_cents"],
+                        "named_gap_cents", "unexplained_lines", "unexplained_cents", "year_full_median_cents"],
             "rows": rows, "recon": recon, "medicare": bench}

@@ -1634,8 +1634,9 @@ def _title_in(title: str) -> str:
 
 # ---------------------------------------------------------------------------------------------- the run: before and after
 SNAPSHOT = "sc_before"
-# what a person (or a hide rule a person made) records in an item's history: put back on a held worklist
-PERSON_KINDS = ("manual", "hidden", "unhidden")
+# what a person (or a hide rule a person made) records in an item's history: put back on a held worklist (an Undo of a
+# person's status change, actions.UNDO, puts back what the item had before that change)
+PERSON_KINDS = ("manual", "hidden", "unhidden", "undo")
 ROW_COLS = ("finding_id", "signal", "category", "status", "work_state", "follow_up_on", "line_key", "claim_key",
             "patient_control_number", "service_date", "procedure_code", "shortfall_cents", "payer_group", "auto_note",
             "transaction_key", "payment_date", "stale", "evidence", "hint", "appeal_deadline", "recovered_cents", "ema_link",
@@ -2283,17 +2284,32 @@ def _new_work(conn: sqlite3.Connection, run_id: str, results: list[dict], before
 def _reapply_person_changes(conn: sqlite3.Connection, since_id: int | None) -> int:
     """Put back on the restored worklist every status a person saved while the run ran (remitwatch.actions.apply_status:
     the same columns, from the history entry it wrote), and every item a hide rule a person made let go or brought back:
-    those history entries belong to no run, so the item must say what its history says. Returns the changes put back."""
+    those history entries belong to no run, so the item must say what its history says. A status change the person undid
+    while the run ran is no longer 'manual' (actions.UNDONE), and an Undo puts back what its line keeps (what the item had
+    before the change: actions.undo_change), whenever the change was made. Returns the changes put back."""
     if since_id is None or not _has_table(conn, "finding_events"):
         return 0
+    from .actions import UNDO, UNDO_COLUMN
     from .runtime import practice_date
     cols = set(_cols(conn, "findings"))
+    undo = UNDO_COLUMN if UNDO_COLUMN in _cols(conn, "finding_events") else "NULL"
     n = 0
     marks = ",".join("?" * len(PERSON_KINDS))
-    for fid, at, kind, to, amount, note in conn.execute(
-            f"""SELECT finding_id, at, kind, to_status, amount_cents, note FROM finding_events WHERE id > ? AND kind IN ({marks})
+    for fid, at, kind, to, amount, note, kept in conn.execute(
+            f"""SELECT finding_id, at, kind, to_status, amount_cents, note, {undo} FROM finding_events WHERE id > ? AND kind IN ({marks})
                 ORDER BY id""", (since_id, *PERSON_KINDS)).fetchall():
         sets, args = [], []
+        if kind == UNDO:
+            try:
+                restored = json.loads(kept).get("restored") if kept else None
+            except (ValueError, AttributeError) as exc:
+                _caught(exc, "undo_line")       # a line this build did not write: nothing to put back
+                restored = None
+            back = {c: v for c, v in restored.items() if c in cols} if isinstance(restored, dict) else {}
+            if back:
+                n += conn.execute(f"UPDATE findings SET {', '.join(f'{c} = ?' for c in back)} WHERE finding_id = ?",
+                                  (*back.values(), fid)).rowcount
+            continue
         if kind == "manual" and to:
             sets, args = ["status = ?"], [to]
             for col, expr, vals in (("notes", "notes = COALESCE(?, notes)", [note]),

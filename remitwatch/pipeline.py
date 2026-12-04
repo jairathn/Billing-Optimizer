@@ -618,8 +618,10 @@ def people_changed_since_detection(conn) -> bool:
         seen = int(json.loads(raw_seen[0])) if raw_seen and raw_seen[0] is not None else None
     except (sqlite3.Error, ValueError, TypeError):
         seen = None
-    manual = ("SELECT 1 FROM finding_events WHERE kind='manual' AND id > ? LIMIT 1", (seen,)) if seen is not None else \
-        ("SELECT 1 FROM finding_events WHERE kind='manual' AND at > ? LIMIT 1", (last,))
+    # An Undo of a person's change (actions.UNDO) counts as one: the run may have read the item with the change, and the
+    # item is back to what it was before it (the change's own line, undone, is no longer 'manual')
+    manual = ("SELECT 1 FROM finding_events WHERE kind IN ('manual', 'undo') AND id > ? LIMIT 1", (seen,)) if seen is not None else \
+        ("SELECT 1 FROM finding_events WHERE kind IN ('manual', 'undo') AND at > ? LIMIT 1", (last,))
     for sql, args in (manual, ("SELECT 1 FROM hide_rules WHERE at > ? OR removed_at > ? LIMIT 1", (last, last))):
         try:
             if conn.execute(sql, args).fetchone():

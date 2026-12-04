@@ -22,7 +22,34 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (4 Dec 2026, session on `claude/ecstatic-fermi-orfcgo`): items 1, 2, 3, 4 and 9 released; item 5 next
+### Now (4 Dec 2026, 06:00 UTC, session on `claude/ecstatic-fermi-orfcgo`): the accuracy release is being assembled
+
+The owner's order (4 Dec): first, accuracy of everything Work now lists and no money left on the table; then one
+release with every check; then the insurer map (units 2 to 9, the partner's ask).
+- The release branch is `wip/rv-fix` (also pushed as this session's branch as a checkpoint; main is not touched until
+  the release checks pass). On top of main (8f2c88f) it carries: the owner's #677 decision (a self-pay credit after a
+  "not ours / not covered" answer is settled by the patient: on the world copy 24 credits close, 4 stay listed and wait
+  on the owner), an open item past its shown date names the payer's own last day as the day to act by, the people review's F8 (an MA brand's Medicaid claim is "<family> Medicaid") and F1
+  (a second payer's takeback says bill the patient only when the first payer left it on the patient), review B's money
+  fixes, review A's never-answered and exports fixes, review E-3 (the weekly email, its EMA section and the DEADLINE
+  alert count what Work now lists: open and Started items, the last day from the legal deadline and closes_on), and four
+  reviewer needs kept as regression tests.
+- Still being fixed for this release, each on its own local branch: review C's rate bugs that touch Work now
+  (`wip/rv-c`: next year's rate, surgery-center rate, rate review windows, ratebook), the panel's Undo (G-1, `wip/rv-g1`:
+  Undo puts the item back exactly and neither line counts as work, both hosts), and the scoreboard's lost-ahead
+  follow-ups with E-4 (`wip/rv-e4`, brief in the session's scratchpad; tests are the reviewers' files
+  tests/test_needs_lost_ahead_*.py and tests/test_review_e4_*.py).
+- The insurer map is merged onto the release branch's tip in `wip/imap-integ` (local): unit 1, the 837 at version 5
+  (units 2 and 2b) and units 3 and 3b, with the two branches' clashing tests/test_product_rates.py split (the 837's
+  office-state tests are tests/test_office_state_837.py) and the insurer key's test updated for F8. The map's 131 tests
+  pass there. Before unit 4: code added on main since the map's base still reads some rates by payer group (detect.py,
+  stakes.py, once.py); each must read the line's rate base where it reads a fee schedule (windows and routes stay on the
+  payer group until the owner answers the map's open question 5). Unit 4 is the WIP commit fe8b5e1 on
+  `wip/insurer-map2` (unchecked).
+- Owner questions waiting: the 4 credits #677 leaves listed (CO-45, CO-252, OA-A1, CO-16 answers: close them too?); B-3
+  ($0 item where a second payer paid part of the share), B-6 (a reversal with no line that finds no payment is not
+  counted), B-7 (a positive L6 read as interest given back); the Results questions (E-1, E-6, "older rules" until the next
+  press on Vercel).
 
 This session took over from the handoff of 3 Dec below. Keep this block current; it is the truth about who is doing what.
 - The bundle's 30 branches are restored as local branches of this session's container. They are not pushed (the owner's
