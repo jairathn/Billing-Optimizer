@@ -763,6 +763,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
     pccn = "c.payer_claim_control_number" if "payer_claim_control_number" in ccols else "NULL"
     xover = "c.crossover_carrier_name" if "crossover_carrier_name" in ccols else "NULL"
     corr = "c.corrected_payer_name" if "corrected_payer_name" in ccols else "NULL"
+    corr_id = "c.corrected_payer_id" if "corrected_payer_id" in ccols else "NULL"
     cpat = "c.patient_responsibility_cents" if "patient_responsibility_cents" in ccols else "NULL"
     lcn = "l.line_control_number" if "line_control_number" in lcols else "NULL"
     units = "l.paid_units" if "paid_units" in lcols else "NULL"
@@ -784,7 +785,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                     t.payment_date, {trace}, {method}, {recv}, {freq}, {pccn}, {xover}, c.charge_cents, c.paid_cents, {cpat},
                     l.line_key, COALESCE(l.service_date, c.statement_from), l.procedure_code, l.original_procedure_code, {mods},
                     l.charge_cents, l.paid_cents, {allowed}, {units}, {ounits}, {lcn}, c.transaction_key, c.claim_filing_indicator,
-                    {read}, {corr}
+                    {read}, {corr}, {corr_id}
                 FROM temp.st_b b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
                 JOIN transactions t ON t.transaction_key = c.transaction_key
                 {read_join}
@@ -868,7 +869,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                          "method": r[7], "received": r[8], "freq": r[9], "pccn": r[10], "crossover": r[11], "claim_charge": r[12],
                          "claim_paid": r[13], "claim_pr": r[14], "line_key": r[15], "svc": r[16], "code": r[17], "ocode": r[18],
                          "modifiers": r[19], "charge": r[20], "paid": r[21], "allowed": r[22], "units": r[23], "ounits": r[24],
-                         "lcn": r[25], "tk": r[26], "cfi": r[27], "read": r[28], "corrected": r[29],
+                         "lcn": r[25], "tk": r[26], "cfi": r[27], "read": r[28], "corrected": r[29], "corrected_id": r[30],
                          "taken": (taken_l.get(r[15]) or (0, False))[0] if r[15] else 0,
                          "taken_listed": (taken_l.get(r[15]) or (0, 0))[1] if r[15] else 0,
                          "adj": adj_l.get(r[15], []) if r[15] else [], "rmk": rmk_l.get(r[15], []) if r[15] else [],
@@ -3377,12 +3378,64 @@ def takeback_rows(fx: dict, tb: dict, credit: int) -> list[dict]:
 # 16, 252, A1 and the rest) is never one of them: the patient may then be owed a refund
 NOT_OURS_OR_NOT_COVERED = WRONG_PAYER_CARCS | frozenset({"96", "204", "49"})
 
+# #677's exception (release check of 4 Dec 2026, F7): an answer that names another payer to bill (NM1*PR, the corrected
+# priority payer) while that payer has not answered the claim settles nothing. The plan may still owe the service, and the
+# patient's payment may then be owed back, so the service stays listed as it was before #677. False turns the exception
+# off (the owner's question), and #677 closes such a credit again
+NAMED_PAYER_HOLDS = True
+# payer groups that hold many payers or every name the rules place only roughly: a name in one is matched by its own words
+_LOOSE_GROUPS = frozenset({"Unknown", "Medicare (other)", "Medicaid (other)"})
+
+
+def _own_words(name: Any) -> str:
+    return " ".join(re.findall(r"[A-Z0-9]+", str(name or "").upper()))
+
+
+def _payer_answered(name: str, rows: list[dict]) -> bool:
+    """Whether the payer an 835 named to bill has answered the claim: one of `rows` (the bill's standing answers, every
+    submission, paid or denied) comes from that payer's own name, or from its company or group (settled.same_company,
+    payer groups as codes.payer_group_kind names them) where the payer name rules know both names. A name the rules do not
+    know, or one only a group of many payers holds, is matched by its own words only, as detect._one_payer joins two sends:
+    never by a first word it shares with another payer."""
+    from .codes import normalize_payer
+    from .detect import MANY_PAYER_GROUPS
+    from .settled import same_company
+    own = _own_words(name)
+    grp, kind = normalize_payer(name)
+    known = kind != "other" and grp not in _LOOSE_GROUPS and grp not in MANY_PAYER_GROUPS
+    for y in rows:
+        if own and _own_words(y.get("payer")) == own:
+            return True
+        if not known or not y.get("payer"):
+            continue
+        yg, yk = normalize_payer(y["payer"])
+        if yk != "other" and yg not in _LOOSE_GROUPS and yg not in MANY_PAYER_GROUPS and same_company(grp, row_group(y)[0]):
+            return True
+    return False
+
+
+def _named_payer_waits(fx: dict, mine: list[dict]) -> bool:
+    """#677's exception (NAMED_PAYER_HOLDS): one of the answers to the service names a payer to bill (NM1*PR: its name, or
+    only its id) that has not answered the claim (_payer_answered). An id with no name matches no answer: that payer has
+    not answered. A plan of the answering payer's own company is no other payer: its answer is the plan's."""
+    if not NAMED_PAYER_HOLDS:
+        return False
+    rows = standing_rows(list(fx["r835"]["rows"]) + list(fx["r835"].get("day_rows") or ()))
+    for x in mine:
+        name = str(x.get("corrected") or "").strip()
+        if name and not _payer_answered(name, rows):
+            return True
+        if not name and str(x.get("corrected_id") or "").strip():
+            return True
+    return False
+
 
 def _not_ours_answers(fx: dict, ln: dict, standing: list[dict]) -> tuple[list[dict], set] | None:
     """#677: the standing 835 answers to an EMA line's service (its day and code) and their reasons ((group, code) pairs),
     when there is at least one, every one paid nothing, is no Medicaid plan's, and gives only reasons of
-    NOT_OURS_OR_NOT_COVERED; else None. Never under the owner's switch patient_paid_settles off or for a Medicaid plan's
-    member (_patient_paid_may_settle: what such a member paid is a refund question)."""
+    NOT_OURS_OR_NOT_COVERED, and none names another payer to bill that has not answered the claim (_named_payer_waits);
+    else None. Never under the owner's switch patient_paid_settles off or for a Medicaid plan's member
+    (_patient_paid_may_settle: what such a member paid is a refund question)."""
     if not _patient_paid_may_settle(fx):
         return None
     mine = [x for x in standing if (x["svc"] or "")[:10] == ln["svc"] and ln["cpt"] in (x["code"], x["ocode"])]
@@ -3396,6 +3449,8 @@ def _not_ours_answers(fx: dict, ln: dict, standing: list[dict]) -> tuple[list[di
         if not here or any(c not in NOT_OURS_OR_NOT_COVERED for _g, c in here):
             return None
         said |= here
+    if _named_payer_waits(fx, mine):
+        return None
     return mine, said
 
 
