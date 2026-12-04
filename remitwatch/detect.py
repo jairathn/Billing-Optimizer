@@ -1976,7 +1976,8 @@ class Detector:
         837, else the clinician's Medicare carrier that day, else its EMA location's); else, read last, the state a payer
         group's or rate base's own name carries ('Medicare IN (WPS J8)', 'Medicaid KY'); else None. No state is assumed for a
         line no one places (as _product_keys treats it): a group whose name carries no state is never priced by Kentucky's
-        fee schedule by default (the insurer map's rate audit, item d)."""
+        fee schedule by default (the insurer map's rate audit, item d). The size of a surgery-center line no one places
+        keeps Kentucky's facility share, as before the map (usual_rate)."""
         st = self._office_state(l) if l is not None else None
         if st:
             return st
@@ -3210,23 +3211,25 @@ class Detector:
             if rate is not None:
                 from .mpfs import medicare_amount
                 y = str(l.get("year") or "")
-                # the share of the office's own state's fee schedule (_fee_state); never Kentucky's by default for an office
-                # no one places
+                # the share of the office's own state's fee schedule (_fee_state), else, for an office no one places,
+                # Kentucky's (below)
                 st = self._fee_state(l, l.get("payer_group"), self._base(l))
                 off, fac = (medicare_amount(y, st, code), medicare_amount(y, st, code, facility=True)) if st else (None, None)
                 if off and fac and fac < off:
                     return (int(round(rate * fac / off)), basis + f" at the fee schedule's facility share of it ({fac / off:.0%}); "
                                                                   "no facility-setting baseline", None)
                 shares = self._facility_shares(y, code) if not st else {}
-                if shares:
-                    # no state is assumed, but neither state's fee schedule pays a surgery center the office figure: the lower
-                    # of the two states' shares sizes it, as the lower of the states' rates holds for a PA or NP visit of no
-                    # known state (the office figure overstated a denied repair by three quarters)
-                    f, o = min(shares.values(), key=lambda v: v[0] / v[1])
-                    each = ", ".join(f"{STATE_NAMES[s]} {sf / so:.0%}" for s, (sf, so) in sorted(shares.items()))
-                    return (int(round(rate * f / o)), basis + f" at the lower of the states' fee schedule facility shares of it "
-                                                              f"({f / o:.0%}; {each}): the office's state is not known; no "
-                                                              "facility-setting baseline", None)
+                if "KY" in shares:
+                    # an office no one places: no surgery center is paid the office figure (it overstated a denied repair by
+                    # three quarters), so Kentucky's share sizes it, as before the insurer map read the office's own state:
+                    # no dollar moves where the payer group is its own rate base. The basis gives the other state's share.
+                    # Sizing it at the lower of the two shares, or not at all, is the owner's call (a line paid either
+                    # state's share is never called short: _facility_priced)
+                    f, o = shares["KY"]
+                    other = "".join(f", and {STATE_NAMES[s]}'s share is {sf / so:.0%}" for s, (sf, so) in sorted(shares.items())
+                                    if s != "KY")
+                    return (int(round(rate * f / o)), basis + f" at Kentucky's fee schedule facility share of it ({f / o:.0%}): the "
+                                                              f"office's state is not known{other}; no facility-setting baseline", None)
                 return rate, basis + (" (office-setting figure; no facility-setting baseline" if st else
                                       " (office-setting figure; no facility-setting baseline, and the office's state is not known for "
                                       "the fee schedule's facility share of it") + ")", None

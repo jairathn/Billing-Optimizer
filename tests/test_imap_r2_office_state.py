@@ -2,14 +2,17 @@
 
 The practice's offices are in two states, and either state's fee schedule prices a surgery center's repair at about 55
 percent of the office figure (Indiana 54.7, Kentucky 56.2). Where nothing tells the office's state (no state on the claim's
-837, no Medicare claim by the clinician that day, no EMA location, no state in the payer group's name), no state is assumed
-for the line, but no surgery-center line is ever held to the full office figure either:
-- a paid line the payer allowed one state's facility share of its office rate was priced at the facility, so it is held to
-  that share and is not short (the map listed it $437.79 short of the $1,000.00 office rate);
-- a denied or never-answered line is sized at the lower of the two states' facility shares ($547.42), and its basis says
-  the office's state is not known (the map sized it at $1,000.00, a sum no surgery-center claim can recover).
+837, no Medicare claim by the clinician that day, no EMA location, no state in the payer group's name), no surgery-center
+line is held to the full office figure, which no surgery center is paid:
+- a paid line the payer allowed either state's facility share of its office rate was priced at the facility, so it is held
+  to that share and is not short (the map listed a line paid Kentucky's share $437.79 short of the $1,000.00 office rate,
+  and the release before listed a line paid Indiana's share $452.58 short of it);
+- a denied or never-answered line is sized at Kentucky's facility share ($562.21), as the release before sized it, and its
+  basis says the office's state is not known and gives Indiana's share (the map sized it at $1,000.00, a sum no
+  surgery-center claim can recover). Whether the lower of the two shares, or no size, should hold instead is the owner's
+  to say.
 The payer group here is its own rate base (Anthem-like commercial lines, no contract class), where the map must change no
-item and no dollar against the release before, which held these lines to Kentucky's share.
+item and no dollar against the release before. The one change is the line paid Indiana's share, no longer listed short.
 
 Everything is invented: payer, payer id, claim ids and amounts. Both kinds of store: the server's file and the serverless
 image held in memory."""
@@ -68,23 +71,24 @@ def test_a_surgery_center_repair_paid_the_facility_share_is_not_listed_short_whe
 
 def test_a_denied_surgery_center_repair_is_never_sized_at_the_office_rate(tmp_path, kind):
     """The remittance gives the surgery center (place of service 24), no 837 is on file, and nothing places the office:
-    the denial is sized at the lower of the two states' facility shares of the office rate, and says why."""
+    the denial is sized at Kentucky's facility share of the office rate, as before the map, and says why."""
     w = _world(tmp_path, kind)
     w.remit([claim(811, sv("13132", "1500.00", "0.00", None, "1", "CAS*CO*50*1500.00~"), "1500.00", "0.00", pos="24")],
             "20260425", **PAYER)
     w.run(today="2026-06-15")
     got = w.rows(f"patient_control_number='{pcn(811)}'")
     assert len(got) == 1, [(r["signal"], r["expected_cents"]) for r in got]
-    assert got[0]["expected_cents"] is None or got[0]["expected_cents"] <= KY_SHARE, got[0]["expected_cents"]
-    assert got[0]["expected_cents"] == IN_SHARE, (got[0]["expected_cents"], got[0]["ev"].get("basis"))
-    assert "the office's state is not known" in got[0]["ev"]["basis"], got[0]["ev"]["basis"]
+    assert got[0]["expected_cents"] == KY_SHARE, (got[0]["expected_cents"], got[0]["ev"].get("basis"))
+    basis = got[0]["ev"]["basis"]
+    assert "Kentucky's fee schedule facility share of it (56%)" in basis and "the office's state is not known" in basis, basis
+    assert "Indiana's share is 55%" in basis, basis
     w.store.close()
 
 
 def test_a_never_answered_surgery_center_repair_is_never_sized_at_the_office_rate(tmp_path, kind):
     """The 837 bills a repair from a surgery center (place of service 24) and names no state (read before the reader kept
-    the states), the payer never answered, and nothing else places the office. It is sized at the lower of the two states'
-    facility shares of the office rate (the release before sized it at Kentucky's, $562.21)."""
+    the states), the payer never answered, and nothing else places the office. It is sized at Kentucky's facility share of
+    the office rate ($562.21), as the release before sized it."""
     w = _world(tmp_path, kind)
     c = w.store.conn
     c.executescript(DDL_837)
@@ -100,6 +104,5 @@ def test_a_never_answered_surgery_center_repair_is_never_sized_at_the_office_rat
     w.run(today="2026-06-15")
     got = [(r["signal"], r["expected_cents"]) for r in w.rows(f"patient_control_number='{pcn(900)}'")]
     assert [s for s, _ in got] == ["NO_ANSWER"], got
-    assert got[0][1] is None or got[0][1] <= KY_SHARE, got
-    assert got[0][1] == IN_SHARE, got
+    assert got[0][1] == KY_SHARE, got
     w.store.close()

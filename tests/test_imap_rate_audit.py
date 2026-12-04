@@ -305,14 +305,14 @@ def test_a_medicare_or_medicaid_group_that_names_its_state_keeps_it_when_the_off
 @pytest.mark.parametrize("state, size, words", [
     ("IN", 54742, "facility share of it (55%)"),
     ("KY", 56221, "facility share of it (56%)"),
-    (None, 54742, "the office's state is not known"),
+    (None, 56221, "the office's state is not known"),
 ])
 def test_a_denied_surgery_center_repair_is_sized_at_its_offices_states_facility_share(tmp_path, kind, state, size, words):
     """A repair the surgery center billed (the remittance says place of service 24) is denied. The payer has no facility
     rate for it, so its size is the payer's office rate at the fee schedule's facility share, of the state its 837 names for
     the center: Indiana's 54.7 percent ($547.42), Kentucky's 56.2 percent ($562.21). It was Kentucky's for every office. An
-    837 naming no state, with nothing else placing the office, assumes no state: the lower of the two states' shares
-    (Indiana's here), never the office figure, and the size says why."""
+    837 naming no state, with nothing else placing the office: never the office figure, which no surgery center is paid, but
+    Kentucky's share, as before, and the size says the office's state is not known."""
     w = World(tmp_path, kind)
     _repairs(w)
     w.remit([claim(800, sv("13132", "1500.00", "0.00", None, "1", "CAS*CO*50*1500.00~"), "1500.00", "0.00", pos="24")],
