@@ -1,7 +1,5 @@
-"""The failing tests of fx-837's needs from other fixers (plans/progress/fx-837.md, "Needs from others"). Invented data
-only. Not collected by the suite (this file's name is not test_*.py): each fails on wip/fx-837 until the fixer named in
-its docstring makes the change; then move it into that fixer's tests. Run from the repository root:
-    python3 -m pytest -q plans/progress/fx-837_needs_tests.py
+"""Regression tests from the fx-837 review's needs (claims the 837s and the weekly exports chase, and when they leave
+the list). Invented data only. Each failed until the fix its docstring names, and passes now.
 """
 import json
 import os
@@ -9,7 +7,7 @@ import sys
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from remitwatch.detect import Detector, WAITING_837_META  # noqa
 from tests.test_837_sends import KINDS, _remits, _store, _visits  # noqa
 
