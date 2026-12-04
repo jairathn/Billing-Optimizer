@@ -1833,6 +1833,10 @@ def saved_last_day(st: dict) -> str | None:
     days = [(st.get("last_window") or {}).get("date")]
     if st.get("rule") == "work_answered":
         days.append((st.get("answer_window") or {}).get("date"))
+    if st.get("rule") == "second_role_short":
+        # what the payer still owes as secondary is worked until its own window to dispute that answer (decision 3): the
+        # Due cell, at risk and the deadline alerts must show that day, not an older answer's (catch-up review D)
+        days.append(st.get("deadline"))
     if st.get("work_state") == "expired":
         days.append(st.get("closed_on"))
     days = [str(d)[:10] for d in days if d]
@@ -5798,10 +5802,12 @@ def _billed_patient(res: dict, fx: dict, billed: dict, who: str, today: str, put
 def _second_role_short(res: dict, f: dict, sr: dict, today: str, put) -> dict:
     """What the payer still owes as secondary (detect.py's settled-as-secondary closure or archive rule 3 measured it):
     work now, to ask the payer for the rest, until its window to dispute that answer closes (counted from the answer)."""
-    from .codes import appeal_rule, legal_deadline
+    from .codes import appeal_rule, legal_deadline, rule_facts
     text = str(sr.get("text") or "The payer paid as secondary less than it owes for the service in that role")
     row = {"source": "835", "kind": "proof", "date": sr.get("date"), "text": text}
-    ar_ = appeal_rule(f.get("payer_group"), f.get("payer_kind"))
+    # the plan's own facts (its name, the plan, the reason): a Kentucky Medicaid plan's window is the plan's, not the group's
+    # default (catch-up review D)
+    ar_ = appeal_rule(f.get("payer_group"), f.get("payer_kind"), **rule_facts(f))
     closes = _later(_add(sr.get("date"), ar_["days"]), legal_deadline(sr.get("date"), ar_)) if sr.get("date") else None
     if closes and today > closes:
         res["closed_on"], res["closed_basis"] = closes, ar_["label"]
@@ -6023,7 +6029,9 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
             ag = a.get("group") or (_grp_kind(a["payer"])[0] if a.get("payer") else None) or grp
             ak = a.get("kind") or (_grp_kind(a["payer"])[1] if a.get("payer") else None) or kind
             from .codes import appeal_rule, corrected_rule, corrected_window, legal_deadline, rule_at, rule_facts, window_end
-            facts = rule_facts(f) if _same_payer(ag, grp) else {}
+            # another payer's answer is dated by that payer's own facts: its name gives the plan's state and rules (a Kentucky
+            # Medicaid plan, a Kentucky managed care plan's 120 days), never the item's first payer's (catch-up review D)
+            facts = rule_facts(f) if _same_payer(ag, grp) else ({"payer_name": a["payer"]} if a.get("payer") else {})
             ar_ = appeal_rule(ag, ak, **facts)
             no_appeal = bool(ar_.get("no_appeal"))
             closes = None if no_appeal else _later(window_end(a["date"], ar_), legal_deadline(a["date"], ar_))
