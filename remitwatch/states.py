@@ -21,6 +21,7 @@ Public names:
   state_of(conn, item, *, outcome=None, today=None)      one item -> {'work_state', 'follow_up_on', 'state_basis', 'evidence', ...}
   states_of(conn, items, *, outcomes=None, today=None)   many items at once, gathered in chunks (the detection run's save)
   work_evidence(conn, item)                              the dated work on an item, oldest first
+  work_days_on_file(conn, item)                          the days of work the item's evidence on file gives (a put-back)
   response_days(conn, payer_group, work=None)            the payer's answer time, 90th percentile, from the archive
   save_response_days(conn)                               measure it for every payer group into meta (the detection run)
   classify_note(text, as_of=None)                        what an A/R billing note says was done (for the A/R reader)
@@ -1804,6 +1805,36 @@ def work_days(ev: list[dict]) -> list[str]:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
             out.add(d)
     return sorted(out)
+
+
+def _work_rows(fx: dict) -> list[dict]:
+    """The dated work an item's state is decided on, oldest first: its evidence (_evidence), the payer's second decision of
+    the service at the practice's request and the bill sent to the second payer (remitwatch.settled). The detection run
+    keeps the days of work from these rows (work_days, in _decide), and work_days_on_file reads them the same way."""
+    ev = _evidence(fx)
+    from . import settled as G
+    extra = G.redecision_rows(fx) + G.secondary_sends(fx)
+    if extra:
+        ev = sorted(ev + extra, key=lambda e: (e.get("date") or "", e["source"], e["kind"]))
+    return ev
+
+
+def work_days_on_file(conn: sqlite3.Connection, item: dict, *, today: str | None = None) -> list[str] | None:
+    """The days the item's evidence on file gives as a person's work or decision, by the rule the detection run keeps them
+    by (work_days over _work_rows). "Put it back on the list" reads it (mistakes._take_back) once the report's lines are
+    taken back, inside the request's own transaction, so nothing here may commit: no line outcome is worked out
+    (ema_checks.line_outcomes brings EMA's report tables up to date, and that commits), so the item's EMA rows are found by
+    its EMA claim number and its bill's mapped lines; and where the shared facts would first work out EMA's posting lag
+    and save it (stakes.context: a store with EMA's checks and no lag kept, which no finished run leaves), None: not read."""
+    fid = item.get("finding_id")
+    if not fid:
+        return []
+    from .ema_checks import LAG_KEY
+    lag = _meta(conn, LAG_KEY, None)
+    if _table(conn, "ema_checks") and not (isinstance(lag, dict) and "p95" in lag):
+        return None             # (ema_checks._lags would work it out and commit)
+    fx = facts_of(conn, [item], outcomes={}, today=today).get(fid)
+    return work_days(_work_rows(fx)) if fx else []
 
 
 def crossover_days(ev: list[dict]) -> list[str]:
@@ -5052,11 +5083,8 @@ def _decide(fx: dict, today: str) -> dict:
     ctx = fx["ctx"]
     sig, cat, st = f.get("signal") or "", f.get("category") or "", f.get("status") or "open"
     grp = f.get("payer_group")
-    ev = _evidence(fx)
+    ev = _work_rows(fx)
     from . import settled as G
-    extra = G.redecision_rows(fx) + G.secondary_sends(fx)
-    if extra:
-        ev = sorted(ev + extra, key=lambda e: (e.get("date") or "", e["source"], e["kind"]))
     res: dict = {"work_state": None, "follow_up_on": None, "state_basis": None, "evidence": [], "rule": None, "person": False,
                  "proof": None, "deadline": None, "deadline_basis": None, "work": None, "answered": None, "appeal_block": None,
                  "credit_cents": 0, "closed_on": None, "closed_basis": None, "last_window": None, "late_window": None,

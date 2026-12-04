@@ -700,7 +700,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     if "auto_note" not in have:     # older stores kept the automatic note in the notes column
         conn.execute(f"UPDATE findings SET auto_note = notes, notes = NULL WHERE notes LIKE '{AUTO_NOTE_PREFIX}%'")
     from .actions import ensure_undo_column; ensure_undo_column(conn)      # noqa: E702  (what a person's Undo puts back)
-    from .mistakes import relabel_older_put_backs; relabel_older_put_backs(conn)      # noqa: E702  (an older put-back is no work)
+    from . import mistakes; mistakes.ensure_schema(conn)      # noqa: E702  (people's reports, with each one's record of the work days)
+    mistakes.relabel_older_put_backs(conn)                    # an older put-back is no work
     conn.executescript("""CREATE INDEX IF NOT EXISTS ix_f_month ON findings(month);
                           CREATE INDEX IF NOT EXISTS ix_f_npi ON findings(rendering_provider_npi);""")
     conn.commit()

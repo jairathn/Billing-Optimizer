@@ -26,11 +26,13 @@ state it gives at once, so every list and count shows it before the next run. "P
 gets back the status and the state it had, and the undo is recorded too. It is an Undo, as the panel's Undo of a status is
 (actions.undo_change; release brief of 4 Dec, (b)): the report's own line is kept as undone and the put-back's line is an
 Undo line, so neither is anyone's work on the scoreboard, Today, People or the weekly email, the item's history still
-shows both, and a day of work the report's line gave the item (findings.work_days) goes with it. A person's later status
-(a Started, another report) ends the report in force (actions.end_reports): the later decision wins and both stay on
-record. A report is in force only while the item stands as the report left it (in_force_sql): a status the run sets by
-itself (the Paid it finds on a payment that came after a waiting report) supersedes it, so "Put it back on the list" never
-reopens that Paid, and a held run that puts the item back as it was brings the report back with it.
+shows both, and a day of work the report's line gave the item (findings.work_days) goes with it. Never a day of real work:
+the report records the item's days of work just before it (item_reports.work_days_before), and a day among them, or one
+the item's evidence on file gives without the report's lines, stays (_take_back). A person's later status (a Started,
+another report) ends the report in force (actions.end_reports): the later decision wins and both stay on record. A report
+is in force only while the item stands as the report left it (in_force_sql): a status the run sets by itself (the Paid it
+finds on a payment that came after a waiting report) supersedes it, so "Put it back on the list" never reopens that Paid,
+and a held run that puts the item back as it was brings the report back with it.
 
 Counting (the owner's rules 2 and 5). A report is not a recovery ($0.00 recovered, never a Paid the Results tab counts),
 not a write-off, not money lost and never "given up without a decision" (it is a person's decision). The money accounting
@@ -42,10 +44,12 @@ checks' "disagree" answers with reason already_worked or already_paid on an item
 reports too (SPOT_REASONS): a new answer reports the item through this machinery (api), an older one is counted as it is.
 
 Storage: item_reports (in store.DDL, so every store, the serverless store image and the dashboard's copy have it;
-cloud.SERVING_TABLES carries its rows into the copy). On a server a report is applied to the store at once; on Vercel it is
-a journal entry ('report', 'report_undo') applied at once to the dashboard's copy and folded into the store image by the
-next run (actions.apply), as a status is. A person's free-text note stays in the store (the item's history and this table):
-never in a state basis, a log line, an event detail, a manifest or the diagnostic bundle (bundle_counts leaves it out).
+cloud.SERVING_TABLES carries its rows into the copy; ensure_schema adds a column it gained since, NEWER_COLUMNS, where a
+store, an image or a copy an older release made lacks it). On a server a report is applied to the store at once; on
+Vercel it is a journal entry ('report', 'report_undo') applied at once to the dashboard's copy and folded into the store
+image by the next run (actions.apply), as a status is. A person's free-text note stays in the store (the item's history
+and this table): never in a state basis, a log line, an event detail, a manifest or the diagnostic bundle (bundle_counts
+leaves it out).
 """
 from __future__ import annotations
 
@@ -106,11 +110,23 @@ def _ddl() -> list[str]:
     return [s.strip() for s in DDL.split(";") if "item_reports" in s and s.strip()]
 
 
+# the columns item_reports gained after its first release, which ensure_schema adds where a store, a store image or a
+# dashboard copy an older release made lacks them (store.DDL makes them on a new one)
+NEWER_COLUMNS = {"work_days_before": "TEXT"}     # the item's days of work just before the report (_take_back keeps them)
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    """item_reports where a copy lacks it (a dashboard copy built by an older release): safe inside a transaction."""
+    """item_reports where a copy lacks it (a dashboard copy built by an older release), and the columns it gained since
+    (NEWER_COLUMNS) where a store or copy an older release made lacks them. detect.ensure_schema runs it on every store
+    and copy (a server's start, the start of every run on both hosts), and a report and its put-back run it on the copy at
+    hand. Safe inside a transaction: none of these statements commits."""
     if not _table(conn, "item_reports"):
         for stmt in _ddl():
             conn.execute(stmt)
+    have = _cols(conn, "item_reports")
+    for col, decl in NEWER_COLUMNS.items():
+        if col not in have:
+            conn.execute(f"ALTER TABLE item_reports ADD COLUMN {col} {decl}")
 
 
 def in_force_sql(r: str = "r.", f: str | None = None) -> str:
@@ -305,10 +321,11 @@ def listing_rule(conn: sqlite3.Connection, fid: str, signal: Any, evidence: Any,
 
 def snapshot(conn: sqlite3.Connection, fid: str) -> dict | None:
     """The item when it was reported: its pattern (signal, payer group, procedure code, CARC group), its dollars, the rule
-    and rule version that listed it, and its status and state (what the undo puts back). None when the item is not here."""
+    and rule version that listed it, its status and state (what the undo puts back) and its days of work as they stand
+    (findings.work_days: the put-back never takes one of them away, _take_back). None when the item is not here."""
     fc = _cols(conn, "findings")
     want = ("signal", "payer_group", "procedure_code", "shortfall_cents", "status", "recovered_cents", "run_id", "evidence",
-            "appealed_at") + STATE_COLS
+            "appealed_at", "work_days") + STATE_COLS
     sel = ", ".join(f"f.{c}" if c in fc else f"NULL AS {c}" for c in want)
     cg = carc_group_sql("f.", adjustments=_table(conn, "adjustments"))
     r = conn.execute(f"SELECT {sel}, {cg} FROM findings f WHERE f.finding_id=?", (fid,)).fetchone()
@@ -320,7 +337,20 @@ def snapshot(conn: sqlite3.Connection, fid: str) -> dict | None:
             "carc_group": str(tuple(r)[-1] or ""), "cents": int(d["shortfall_cents"] or 0), "rule": rule, "rule_version": version,
             "status": d["status"], "recovered": d["recovered_cents"],
             # (appealed_at rides with the state: a waiting report's Sent sets it, and its undo puts the one before back)
-            "state": dict({c: d[c] for c in STATE_COLS}, appealed_at=d["appealed_at"])}
+            "state": dict({c: d[c] for c in STATE_COLS}, appealed_at=d["appealed_at"]),
+            "work_days": day_list(d["work_days"])}
+
+
+def day_list(raw: Any) -> list[str]:
+    """Days as findings.work_days keeps them (a JSON list, or a list), each 'YYYY-MM-DD', sorted, once each. A value that
+    does not read as a list gives none, as detect.merge_work_days reads it."""
+    v = raw
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            v = None
+    return sorted({str(d or "")[:10] for d in (v if isinstance(v, list) else ()) if _ISO_DAY.fullmatch(str(d or "")[:10])})
 
 
 def _report_id(fid: str, at: str, actor: str, reason: str) -> str:
@@ -369,11 +399,13 @@ def _insert(conn: sqlite3.Connection, rid: str, fid: str, at: str, who: str, rea
             source: str, spot_day: str | None, snap: dict, state: str | None, basis: str | None, ended: tuple | None = None) -> None:
     conn.execute("""INSERT OR IGNORE INTO item_reports (report_id, finding_id, reported_at, who, reason, note, follow_up_on, undone_at,
                     undone_by, ended_at, ended_how, source, spot_day, status_before, recovered_before, state_before, signal, payer_group,
-                    procedure_code, carc_group, cents, rule, rule_version, state, basis)
-                    VALUES (?,?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    procedure_code, carc_group, cents, rule, rule_version, state, basis, work_days_before)
+                    VALUES (?,?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                  (rid, fid, at, who, reason, note or None, follow, (ended or (None, None))[0], (ended or (None, None))[1], source, spot_day,
                   snap["status"], snap["recovered"], json.dumps(snap["state"], default=str), snap["signal"], snap["payer_group"],
-                  snap["procedure_code"], snap["carc_group"], snap["cents"], snap["rule"], snap["rule_version"], state, basis))
+                  snap["procedure_code"], snap["carc_group"], snap["cents"], snap["rule"], snap["rule_version"], state, basis,
+                  # the item's days of work just before the report: the put-back never takes one of them away (_take_back)
+                  json.dumps(snap.get("work_days") or [], separators=(",", ":"))))
 
 
 def apply_report(conn: sqlite3.Connection, a: dict) -> bool:
@@ -474,9 +506,9 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
         return False
     item = {"status": now_row[0], "auto_note": now_row[1], "status_changed_at": now_row[2]}
     want = str(a.get("report_id") or "")
-    rep = conn.execute("SELECT report_id, reason, status_before, recovered_before, state_before, reported_at, who FROM item_reports WHERE finding_id=? "
-                       "AND ended_at IS NULL" + (" AND report_id=?" if want else "") + " ORDER BY reported_at DESC, rowid DESC LIMIT 1",
-                       (fid, want) if want else (fid,)).fetchone()
+    rep = conn.execute("SELECT report_id, reason, status_before, recovered_before, state_before, reported_at, who, work_days_before "
+                       "FROM item_reports WHERE finding_id=? AND ended_at IS NULL" + (" AND report_id=?" if want else "")
+                       + " ORDER BY reported_at DESC, rowid DESC LIMIT 1", (fid, want) if want else (fid,)).fetchone()
     if rep is None:
         return True
     rid, reason, before, cents = rep[0], rep[1], rep[2], rep[3]
@@ -511,7 +543,7 @@ def apply_undo(conn: sqlite3.Connection, a: dict) -> bool:
         _write_state(conn, fid, dict({c: was.get(c) for c in STATE_COLS}, **({"appealed_at": was.get("appealed_at")} if "appealed_at" in was else {})))
     if keep:
         _take_back(conn, fid, rid, {"reported_at": rep[5], "who": rep[6], "reason": reason, "status_before": rep[2],
-                                    "recovered_before": rep[3], "state_before": rep[4]}, top)
+                                    "recovered_before": rep[3], "state_before": rep[4], "work_days_before": rep[7]}, top)
     _log(conn, fid, at, "report_undone", "person:report_undone", {"status": [status_of(reason), before]},
          [{"source": "person", "reason": reason}])
     return True
@@ -537,10 +569,11 @@ def _stood_on(conn: sqlite3.Connection, fid: str, rep: dict, seen: set) -> dict 
         except ValueError:
             return False
         return (r.get("status_before"), r.get("recovered_before"), a) == (rep.get("status_before"), rep.get("recovered_before"), b)
-    for row in conn.execute("""SELECT report_id, reported_at, who, reason, status_before, recovered_before, state_before FROM item_reports
-                               WHERE finding_id=? AND ended_how='changed' AND ended_at=? ORDER BY reported_at DESC, rowid DESC""",
-                            (fid, rep["reported_at"])).fetchall():
-        r = dict(zip(("report_id", "reported_at", "who", "reason", "status_before", "recovered_before", "state_before"), tuple(row)))
+    for row in conn.execute("""SELECT report_id, reported_at, who, reason, status_before, recovered_before, state_before, work_days_before
+                               FROM item_reports WHERE finding_id=? AND ended_how='changed' AND ended_at=?
+                               ORDER BY reported_at DESC, rowid DESC""", (fid, rep["reported_at"])).fetchall():
+        r = dict(zip(("report_id", "reported_at", "who", "reason", "status_before", "recovered_before", "state_before",
+                      "work_days_before"), tuple(row)))
         if r["report_id"] not in seen and same(r):
             return r
     return None
@@ -551,20 +584,31 @@ def _take_back(conn: sqlite3.Connection, fid: str, rid: str, rep: dict, top: int
     as actions.UNDONE ({"was", "with"} in the undo column), and the put-back's own line (the one apply_status just wrote,
     after `top`) is actions.UNDO with what it put back ("restored": safe mode puts it back as it does an Undo,
     selfcheck._reapply_person_changes). Neither is anybody's work or decision anywhere (states._rw, results.work_of, the
-    scoreboard, Today, api.people, hindsight) and the history still shows both. A waiting report's Sent that a run read
-    as work in between left its day in the item's work days (detect.merge_work_days keeps every day it saw): that day goes
-    too, unless a person's standing status or a fax that went out that day is work of its own. `line`: the put-back's own
-    line where an older release wrote it as a person's status line (relabel_older_put_backs): that line alone, with
-    nothing for safe mode to put back (the item may have changed since), and its day goes as the report's does (a run may
-    have read a put-back to Sent as a Sent)."""
+    scoreboard, Today, api.people, hindsight) and the history still shows both. `line`: the put-back's own line where an
+    older release wrote it as a person's status line (relabel_older_put_backs): that line alone, with nothing for safe
+    mode to put back (the item may have changed since).
+
+    The days of work (findings.work_days, the scoreboard's Worked). A waiting report's Sent (or a put-back an older release
+    wrote to Sent or Started) that a run read as work in between left its day there (detect.merge_work_days keeps every
+    day it saw), and that day goes too. Never a day of real work, which stays when:
+      - a person's standing status (to Sent or Started) or a fax that went out that day is work of its own;
+      - it was among the item's days of work just before the report (item_reports.work_days_before; for reports that
+        stood one on another, two people at once, just before the first of them): a biller's EMA note of that day a run
+        had read, which the A/R may no longer show (it keeps only a line's newest note);
+      - the item's evidence on file gives it once the taken lines are left out (states.work_days_on_file, the rule the
+        detection run keeps the days by): a note of that day a run read after the report.
+    A report an older release wrote has no such record (work_days_before is NULL): its day goes unless a status or a fax
+    keeps it, the rule before this record. Only the work_days list changes here: never a person's status, history line or
+    decision."""
     from . import actions
     from .runtime import practice_date
     from .states import fax_day
-    lines, seen, cur = [], {rid}, dict(rep)
+    lines, seen, cur, first = [], {rid}, dict(rep), dict(rep)
     while cur is not None:
         lid = _report_line(conn, fid, cur, top)
         if lid is not None and lid not in lines:
             lines.append(lid)
+        first = cur             # the first report of the chain, once the walk ends: its record counts
         cur = _stood_on(conn, fid, cur, seen)
         if cur is not None:
             seen.add(cur["report_id"])
@@ -587,6 +631,16 @@ def _take_back(conn: sqlite3.Connection, fid: str, rid: str, rep: dict, top: int
     days = {practice_date(str(at)) for _id, at, to in taken if to in ("appealed", "in_progress") and at}
     if not days or "work_days" not in actions._findings_cols(conn):
         return
+    raw = conn.execute("SELECT work_days FROM findings WHERE finding_id=?", (fid,)).fetchone()
+    try:
+        kept = json.loads(raw[0]) if raw and raw[0] else []
+    except ValueError as exc:
+        from . import runlog
+        runlog.caught(exc, "mistakes:work_days", level="warning")       # nothing read, nothing changed
+        return
+    if not isinstance(kept, list):
+        return
+    days &= {str(d)[:10] for d in kept}         # only a day the item keeps can go
     # a person's standing status (to Sent or Started) or a fax that went out on that day keeps the day
     for at, to in conn.execute("SELECT at, to_status FROM finding_events WHERE finding_id=? AND kind='manual'", (fid,)).fetchall():
         if to in ("appealed", "in_progress") and at:
@@ -595,17 +649,35 @@ def _take_back(conn: sqlite3.Connection, fid: str, rid: str, rep: dict, top: int
         for sent_at, created_at in conn.execute("""SELECT sent_at, created_at FROM faxes WHERE finding_id=? AND direction='out'
                                                    AND status='sent'""", (fid,)).fetchall():
             days.discard(fax_day(sent_at, created_at))
-    raw = conn.execute("SELECT work_days FROM findings WHERE finding_id=?", (fid,)).fetchone()
-    try:
-        kept = json.loads(raw[0]) if raw and raw[0] else []
-    except ValueError as exc:
-        from . import runlog
-        runlog.caught(exc, "mistakes:work_days", level="warning")       # nothing read, nothing changed
-        return
-    if isinstance(kept, list) and days & {str(d)[:10] for d in kept}:
+    if days and first.get("work_days_before") is not None:
+        # a day of work the item had before the report stays (the report took nothing from it), and so does a day its
+        # evidence on file gives without the taken lines (read last: it reads the item's facts)
+        days -= set(day_list(first["work_days_before"]))
+        if days:
+            days -= _evidence_days(conn, fid)
+    if days:
         left = [d for d in kept if str(d)[:10] not in days]
         conn.execute("UPDATE findings SET work_days=? WHERE finding_id=?",
                      (json.dumps(left, separators=(",", ":")) if left else None, fid))
+
+
+def _evidence_days(conn: sqlite3.Connection, fid: str) -> set[str]:
+    """The days the item's evidence on file gives as work (states.work_days_on_file), read once the report's lines are
+    taken back (states._rw leaves them out). Where it cannot be read (a read that fails, logged here; a store whose shared
+    facts would first be worked out and saved, states.work_days_on_file), none: the report's day then goes as before this
+    record, and the next run keeps again every day the evidence still gives (detect.merge_work_days)."""
+    from . import runlog, states
+    cur = conn.execute("SELECT * FROM findings WHERE finding_id=?", (fid,))
+    row = cur.fetchone()
+    if row is None:
+        return set()
+    item = dict(zip([c[0] for c in cur.description], tuple(row)))
+    try:
+        got = states.work_days_on_file(conn, item)
+    except Exception as exc:        # noqa: BLE001  (the put-back stands; its day goes as before this record)
+        runlog.caught(exc, "mistakes:work_evidence", level="warning")
+        return set()
+    return set(got or ())
 
 
 def relabel_older_put_backs(conn: sqlite3.Connection) -> int:
@@ -613,27 +685,31 @@ def relabel_older_put_backs(conn: sqlite3.Connection) -> int:
     as a person's status lines ('manual'): the scoreboard, Results, Who is working and the weekly email read them as work,
     while Today left both out (report_event_sql). Each is taken back as apply_undo takes one back now (_take_back): the
     report's line, and the line of a report it stood on, become actions.UNDONE and the put-back's line actions.UNDO, so
-    every reader agrees and the history still shows both. detect.ensure_schema runs this on every store and copy, at a
-    server's start and at the start of every run on both hosts. Once only: a line taken back is no longer 'manual'.
-    Returns how many put-backs it took back."""
+    every reader agrees and the history still shows both. A day of work the report's or the put-back's line gave the item
+    goes as _take_back says: never one the item had before the report (its record, when this release made the report) or
+    one its evidence on file gives, and for a report an older release made, unless a status or a fax keeps it.
+    detect.ensure_schema runs this on every store and copy, at a server's start and at the start of every run on both
+    hosts. Once only: a line taken back is no longer 'manual'. Returns how many put-backs it took back."""
     if not (_table(conn, "item_reports") and _table(conn, "finding_events")):
         return 0
     from . import actions
     if not actions.ensure_undo_column(conn):
         return 0
+    ensure_schema(conn)         # the reports' record (work_days_before) on a store an older release made
     words = UNDO_NOTE + ":"
     rows = conn.execute(f"""SELECT r.report_id, r.finding_id, r.reported_at, r.who, r.reason, r.status_before, r.recovered_before,
-                                   r.state_before,
+                                   r.state_before, r.work_days_before,
                                    (SELECT MAX(e.id) FROM finding_events e WHERE e.finding_id = r.finding_id AND e.kind = 'manual'
                                       AND e.at = r.undone_at AND COALESCE(e.actor, '') = COALESCE(r.undone_by, '')
                                       AND substr(COALESCE(e.note, ''), 1, {len(words)}) = ?)
                             FROM item_reports r WHERE r.ended_how = 'undone' AND r.undone_at IS NOT NULL""", (words,)).fetchall()
     n = 0
-    for rid, fid, at, who, reason, before, cents, state, own in rows:
+    for rid, fid, at, who, reason, before, cents, state, days_before, own in rows:
         if own is None:
             continue            # taken back already, or written by this release (its lines are 'undone' and 'undo')
         _take_back(conn, fid, rid, {"reported_at": at, "who": who, "reason": reason, "status_before": before,
-                                    "recovered_before": cents, "state_before": state}, int(own) - 1, line=int(own))
+                                    "recovered_before": cents, "state_before": state, "work_days_before": days_before},
+                   int(own) - 1, line=int(own))
         n += 1
     if n:
         from . import runlog
