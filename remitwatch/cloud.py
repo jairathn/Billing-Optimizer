@@ -158,12 +158,16 @@ def _write_json(state, name: str, value: dict) -> None:
 
 # --------------------------------------------------------------------------- compression
 
-def gunzip_chunks(chunks: Iterable[bytes]) -> bytearray:
+def gunzip_chunks(chunks: Iterable[bytes], whole: bool = False) -> bytearray:
+    """The bytes the gzip stream holds. whole: a stream that ends before its own end (a store image cut short by a failed
+    upload or a full disk) raises zlib.error; zlib inflates such a stream as far as it goes without a word."""
     d = zlib.decompressobj(31)
     out = bytearray()
     for c in chunks:
         out += d.decompress(c)
     out += d.flush()
+    if whole and not d.eof:
+        raise zlib.error("the gzip stream ends before its end: cut short")
     return out
 
 
@@ -400,7 +404,14 @@ def load_raw(state, check: bool = True, status: dict | None = None):
         blank.close()
         return Store.from_bytes(image), False
     h, size = hashlib.sha256(), [0]
-    data = gunzip_chunks(_counted(chunks, h, size))
+    try:
+        data = gunzip_chunks(_counted(chunks, h, size), whole=True)
+    except zlib.error as exc:
+        # cut short or damaged: a stop like any image that cannot be taken as the store, never a partial store (the tools
+        # that read a copy, check=False, make their bundle or comparison without it: catch-up review F-bundle)
+        from . import runlog
+        runlog.caught(exc, "load_raw:image", level="warning")
+        raise StoreImageProblem(IMAGE_UNREADABLE) from exc
     want = (_read_json(state, STATUS).get(IMAGE_KEY) or {}) if check else {}
     if isinstance(want, dict) and want.get("sha256") and (want["sha256"] != h.hexdigest() or want.get("size") != size[0]):
         pend = want.get("pending")
@@ -412,9 +423,15 @@ def load_raw(state, check: bool = True, status: dict | None = None):
             # Dropbox committed the last save although its answer was lost: from now on it is the image to load
             status[IMAGE_KEY] = dict(pend, promoted=_now())
             record_image(state, status[IMAGE_KEY])
-    store = Store.from_bytes(data)
-    del data
-    gc.collect()
+    try:
+        store = Store.from_bytes(data)
+    except sqlite3.Error as exc:      # a whole gzip stream that holds no database
+        from . import runlog
+        runlog.caught(exc, "load_raw:store", level="warning")
+        raise StoreImageProblem(IMAGE_UNREADABLE) from exc
+    finally:
+        del data
+        gc.collect()
     return store, True
 
 
@@ -501,7 +518,7 @@ def accept_image(state) -> str:
         raise StoreImageProblem(IMAGE_MISSING)
     h, size = hashlib.sha256(), [0]
     try:
-        data = gunzip_chunks(_counted(chunks, h, size))
+        data = gunzip_chunks(_counted(chunks, h, size), whole=True)      # a cut-short image is never accepted as the store
         store = Store.from_bytes(data)
         del data
         n = store.conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0]
