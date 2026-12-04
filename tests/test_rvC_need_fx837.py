@@ -31,6 +31,25 @@ def test_an_exports_charge_row_with_no_charge_given_is_priced_at_the_payers_rate
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_an_exports_claim_not_due_yet_is_on_the_waiting_view(tmp_path, kind):
+    """F3b need (_note_waiting in run_ema_open_claims): bill CB0000B92, which EMA's weekly exports list as Submitted
+    November 1, is not due before Anthem's answer days run out, so no list chases it yet. The waiting view (meta
+    feed:waiting_837) shows it with its due day, as it shows the 837 pass's own claims."""
+    from tests.test_workable import ema
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, _visits(), "20261110")
+    ema(s.conn, "CB0000B92C017", service_date="2026-10-30", bill_created="2026-11-01")
+    ema(s.conn, "CB0000B92C017", family="claim_status", claim_status="Submitted", claim_submission_date="2026-11-01",
+        service_date="2026-10-30")
+    s.conn.commit()
+    Detector(s, run_id="t1").run()
+    w = json.loads(s.conn.execute("SELECT value FROM meta WHERE key=?", (WAITING_837_META,)).fetchone()[0] or "{}")
+    print(w)
+    assert [c[0] for c in w.get("claims") or []] == ["CB0000B92C017"], w
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_dashboards_copy_shows_every_send_in_an_items_story(tmp_path, kind):
     """F6 need (cloud.SERVING_TABLES carries the findings' bills' 837 sends): bill CB0000T05's C017 went to Anthem September
     1 and its replacement C024 September 15; no payer answered. The story on the dashboard's copy shows both sends, as the
