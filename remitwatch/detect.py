@@ -7800,19 +7800,29 @@ class Detector:
         the newest remittance, the days to the first remittance on or after the send that answered its claim id (any
         processing but a reversal), by that remittance's payer group; the 95th percentile where 20 answers at least are on
         file (else all payers'), never under NO_ANSWER_DAYS. Written to meta at once: the states of this run's save read
-        it (a bill sent again waits that long for its answer)."""
+        it (a bill sent again waits that long for its answer).
+
+        Each answer is measured from the latest send of its claim id on or before it: a send followed by another send of
+        the same claim id before any answer is not measured, since that answer is the later send's. Paired with every
+        earlier send, the answer to a bill sent again counted the whole time from a first send nobody answered, and one
+        payer group's answer time read months longer than its payers take."""
         c = self.conn
         since = _add_days(newest, -730) or ""
-        first: dict[tuple, tuple] = {}
+        answered: dict[tuple, tuple] = {}     # (claim id, answer day) -> (the latest send on or before it, payer, filing code)
         for pcn, sent, paid_on, pname, cfi in c.execute(
                 """SELECT c8.patient_control_number, c8.bht_created, t.payment_date, t.payer_name, cl.claim_filing_indicator
                    FROM claims_837 c8 JOIN claims cl ON cl.patient_control_number = c8.patient_control_number
                    JOIN transactions t ON t.transaction_key = cl.transaction_key
                    WHERE COALESCE(t.superseded,0)=0 AND c8.bht_created >= ? AND t.payment_date >= c8.bht_created
                      AND cl.claim_status_code IN ('1','2','3','4','19','20','21')""", (since,)):
+            k = (pcn, paid_on or "")
+            if k not in answered or sent > answered[k][0]:
+                answered[k] = (sent, pname, cfi)
+        first: dict[tuple, tuple] = {}        # (claim id, send) -> its first answer
+        for (pcn, paid_on), (sent, pname, cfi) in answered.items():
             k = (pcn, sent)
-            if k not in first or (paid_on or "") < first[k][0]:
-                first[k] = (paid_on or "", pname, cfi)
+            if k not in first or paid_on < first[k][0]:
+                first[k] = (paid_on, pname, cfi)
         by: dict[str, list] = defaultdict(list)
         everything: list = []
         groups: dict = {}
