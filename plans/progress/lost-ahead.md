@@ -79,6 +79,13 @@ disagreed about items the rules closed.
 - A loss taken back when its item came back, whose lines another item counted (flag_info 'lost_elsewhere'), leaves that
   other item's loss uncounted. Rare.
 - The owner's own lost work (owner_lost) is not in the frozen snapshots, so a frozen week does not hold it.
+- A lost item with no line of its own (a whole-claim denial) whose id changes (detect.carry_to_heirs) is counted lost
+  twice: the registry keeps its predecessor's loss, and year_figures' second path counts the heir again, since it tells
+  one loss from another by the line key only. A line item's heir is counted once. It was so before this branch
+  (d732590), with or without a frozen week; with one, the Since line counted the dollars twice and the week rows once,
+  and now the week rows count them twice too (the frozen week, and the week of the run that counted the heir). Found
+  with invented data while checking the heir case of rvE4-2. It needs its own test and fix: one loss per heir chain
+  (finding_heirs), or by the claim for an item of a whole claim.
 - Undo: on Vercel the dashboard's copy shows put-backs an older release wrote as work until the next run saves the store
   (the run relabels them; the copy is made from the store). A journal folded out of order across
   instances whose clocks differ can leave a 'billed' line counted. The panel's history words a relabelled 'billed' line as
@@ -103,7 +110,9 @@ disagreed about items the rules closed.
   today's reading beside it: the frozen rule moves no loss out of that reading (rvE4-1 review fix).
 - A loss its frozen week did not count is dated on the day of the run that first counted it after, not on the day of
   the event that made it a loss (the takeback, the Started, the late decision): a run records it, and a page between
-  runs reads the day of the run that stored the figures.
+  runs reads the day of the run that stored the figures. If the next run comes in a later week, it records its own
+  day: the loss moves from the week the pages showed to that run's week, and no frozen week gains or loses it (the
+  week the pages showed had not frozen).
 - Today's "Window closed in the last 30 days" and the Work list's missed deadlines follow the scoreboard's day for such
   a loss too (one day per loss on every reader), though its window closed earlier.
 

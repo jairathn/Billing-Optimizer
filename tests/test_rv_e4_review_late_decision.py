@@ -92,8 +92,8 @@ def test_a_late_sent_on_an_item_no_run_saw_expire_is_lost_in_the_week_of_the_run
 def test_a_page_read_between_runs_after_a_week_froze_keeps_that_week_as_it_froze(store):
     """The run of Jun 1 freezes the week of May 11 with nothing lost in it. On Jun 2 Biller One lets F1 go, after its window
     closed on May 13, and the page is read before any run: the frozen week shows what it froze, and the loss counts in the
-    week of the run whose figures the page reads (the figures carry the weeks that run froze), the week the next run gives
-    it too."""
+    week of the run whose figures the page reads (the figures carry the weeks that run froze). The next run, on Jun 3,
+    records its own day for the loss: the same week here (a run in a later week would date it in that week)."""
     denial(store, 1, flagged="2026-05-04", appeal_deadline="2026-05-13", closes_on="2026-05-13")
     run(store, today="2026-05-06")
     run(store, today="2026-06-01")
@@ -109,6 +109,30 @@ def test_a_page_read_between_runs_after_a_week_froze_keeps_that_week_as_it_froze
         moved = {w["week"]: w["now"]["lost_cents"] for w in sb["weeks"] if w.get("frozen") and "lost_cents" in (w.get("now") or {})}
         assert moved == {}, (day, "a frozen week's loss moved after it froze", moved)
         assert weeks_listing(store, "F1", sb, day) == ["2026-06-01"], (day, weeks_listing(store, "F1", sb, day))
+
+
+def test_a_loss_the_pages_read_between_runs_counts_in_the_week_of_the_next_run_when_it_comes_weeks_later(store):
+    """As above, but no run comes until Jun 23, three weeks later. Until then the pages count the loss in the week of the
+    run of Jun 1, whose figures they read. The run of Jun 23 records its own day for the loss, in the week of Jun 22, and
+    freezes the week of Jun 1 without it: that week had not frozen while the pages showed the loss in it, so no frozen
+    week gains or loses it. The run of Jul 20 freezes the week of Jun 22 with the loss in it and moves nothing."""
+    denial(store, 1, flagged="2026-05-04", appeal_deadline="2026-05-13", closes_on="2026-05-13")
+    run(store, today="2026-05-06")
+    run(store, today="2026-06-01")
+    _set(store, "F1", status="dismissed", work_state="accepted")
+    event(store, "F1", "manual", at="2026-06-02T15:00:00+00:00", frm="open", to="dismissed", actor="Biller One", note="Too late")
+    day = "2026-06-05"
+    sb = results.scoreboard(store.conn, day)
+    assert (sb["since"]["lost_cents"], lost_weeks(sb)) == (9000, {"2026-06-01": 9000}), (sb["since"]["lost_cents"], lost_weeks(sb))
+    assert weeks_listing(store, "F1", sb, day) == ["2026-06-01"], weeks_listing(store, "F1", sb, day)
+    for day, froze in (("2026-06-23", "2026-06-01"), ("2026-07-20", "2026-06-22")):
+        run(store, today=day)
+        assert froze in _frozen(store), (day, sorted(_frozen(store)))
+        sb = results.scoreboard(store.conn, day)
+        assert (sb["since"]["lost_cents"], lost_weeks(sb)) == (9000, {"2026-06-22": 9000}), (day, sb["since"]["lost_cents"], lost_weeks(sb))
+        moved = {w["week"]: w["now"]["lost_cents"] for w in sb["weeks"] if w.get("frozen") and "lost_cents" in (w.get("now") or {})}
+        assert moved == {}, (day, "a frozen week's loss moved after it froze", moved)
+        assert weeks_listing(store, "F1", sb, day) == ["2026-06-22"], (day, weeks_listing(store, "F1", sb, day))
 
 
 def test_a_late_sent_carried_to_the_items_new_id_is_lost_in_the_week_of_the_run_that_registered_it(store):
