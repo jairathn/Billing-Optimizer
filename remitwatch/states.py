@@ -3242,9 +3242,11 @@ def _within_held(fx: dict, checks: list[dict], rows: list[dict]) -> tuple[list[d
     reversal the payer recouped by provider-level takebacks on later checks is posted in EMA as those recoupments. Where
     a company's takebacks are more than that, by more than $1, they are cut to it: first its provider-level takebacks EMA
     never booked, newest first (each still to post under the check that took it), then its reversals, newest first; the
-    last one counted keeps its whole amount ('of_cents'). A company whose 835s on file leave it less than nothing (its
-    answers are not in the archive) keeps its takebacks. Returns (rows, cut): the rows, and for each company cut {'payer',
-    'paid', 'ema', 'took', 'counted'} (the proof rows of _cut_rows)."""
+    last one counted keeps its whole amount ('of_cents'). A company whose 835s leave it less than nothing on the item (its
+    takebacks naming the claim are more than it ever paid on it: interest, another claim's recoupment, or an answer before
+    the archive) counts no more than EMA holds of its money: EMA is never asked to post a payer below nothing on a claim,
+    and the part counted says so ('capped': check the payer's notice for the rest). Returns (rows, cut): the rows, and for
+    each company cut {'payer', 'paid', 'ema', 'took', 'counted'} (the proof rows of _cut_rows)."""
     if not rows:
         return rows, []
     money = _payer_money(fx, checks)
@@ -3259,10 +3261,9 @@ def _within_held(fx: dict, checks: list[dict], rows: list[dict]) -> tuple[list[d
             continue
         done.update(id(r) for r in mine)
         took = sum(r["cents"] for r in mine)
-        room = m["ema"] - m["paid"]
-        if m["paid"] < 0 or took <= max(0, room) + 100:
+        room = max(0, m["ema"] - max(0, m["paid"]))
+        if took <= room + 100:
             continue
-        room = max(0, room)
         own_revs = [d for d in revs if _co_of(d["group"], [m]) is m]
         plbs = [p for p in plb_unbooked(fx) if (p["cents"] or 0) > 0 and p.get("payer") and _co_of(_grp_kind(p["payer"])[0], [m]) is m
                 and not any((p.get("tk") and p["tk"] == d["tk"]) or (p.get("trace") and d.get("trace") and _same_check(p["trace"], d["trace"]))
@@ -3275,7 +3276,7 @@ def _within_held(fx: dict, checks: list[dict], rows: list[dict]) -> tuple[list[d
             if left <= 100:
                 break
             part = min(r["cents"], left)
-            kept.append(r if part == r["cents"] else dict(r, cents=part, of_cents=r["cents"]))
+            kept.append(r if part == r["cents"] else dict(r, cents=part, of_cents=r["cents"], capped=m["paid"] < 0))
             left -= part
         out.append((mine, kept))
         cut.append({"payer": m["payer"], "paid": m["paid"], "ema": m["ema"], "took": took, "counted": sum(r["cents"] for r in kept)})
@@ -3296,8 +3297,10 @@ def _cut_rows(fx: dict, tb: dict) -> list[dict]:
         who = c["payer"] + ("'" if str(c["payer"]).endswith("s") else "'s")
         tail = (f"only {usd(c['counted'])} of its {usd(c['took'])} in takebacks is still to post" if c["counted"] > 0 else
                 f"none of its {usd(c['took'])} in takebacks is still to post")
+        left = (f"{who} 835s take back {usd(-c['paid'])} more than they pay on this {where}, and" if c["paid"] < 0 else
+                f"{who} 835s leave it {usd(c['paid'])} on this {where} and")
         out.append({"source": "835", "kind": "proof", "date": as_of, "cents": c["counted"],
-                    "text": f"{who} 835s leave it {usd(c['paid'])} on this {where} and EMA holds {usd(c['ema'])} of its money: {tail}"})
+                    "text": f"{left} EMA holds {usd(c['ema'])} of its money: {tail}"})
     return out
 
 

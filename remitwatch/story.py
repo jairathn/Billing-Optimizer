@@ -2808,6 +2808,16 @@ def _refund_step(f: dict, fx: dict, st: dict, bal: dict, deadline: str | None, b
     return action, steps, "Billing lead; owner decides", deadline, basis
 
 
+def _part_note(r: dict) -> str:
+    """#675: why only part of a takeback is still to post (states._within_held): it is all EMA holds of the payer's money
+    above what its 835s leave it, or, where its 835s take back more than they pay on the claim ('capped'), all EMA holds of
+    its money, and the rest is for the payer's notice to explain."""
+    if r.get("capped"):
+        return ("that is all EMA holds of this payer's money. Its 835s take back more than they pay on this claim: check the "
+                "payer's notice for the rest (interest, or another claim's recoupment).")
+    return "that is all EMA holds of this payer's money above what its 835s leave it."
+
+
 def _post_step(f: dict, fx: dict, st: dict):
     """A payment or a takeback the 835 carries that EMA never posted."""
     if st.get("rule") == "ready_for_posting":
@@ -2826,14 +2836,14 @@ def _post_step(f: dict, fx: dict, st: dict):
         steps = [f"Post {usd(r['cents'])} from {S._grp_kind(r.get('payer'))[0] if r.get('payer') else grp} as a negative payment on this "
                  f"claim, under the check that took it back ({'ending ' + str(r['check_tail']) + ', ' if r.get('check_tail') else ''}"
                  f"{day(r.get('date'))}): its 835 shows a provider-level adjustment {r.get('reason') or 'WO'} naming this claim, not a "
-                 "reversal." + (f" Only {usd(r['cents'])} of its {usd(r['of_cents'])} is still to post: EMA holds no more of this payer's "
-                                "money than that." if r.get("of_cents") else "") for r in rows if r.get("kind") == "plb"]
+                 "reversal." + (f" Only {usd(r['cents'])} of its {usd(r['of_cents'])} is still to post: {_part_note(r)}"
+                                if r.get("of_cents") else "") for r in rows if r.get("kind") == "plb"]
         # #675: a reversal counted in part (EMA holds less of the payer's money than the reversal took back) is never posted
         # whole: compare first
         steps += [f"Compare EMA's postings of {S._grp_kind(r.get('payer'))[0] if r.get('payer') else grp} on this claim with its 835s: its "
                   f"reversal of {day(r.get('date'))} ({'check ending ' + str(r['check_tail']) + ', ' if r.get('check_tail') else ''}"
-                  f"{usd(r['of_cents'])}) is still to post only in part, {usd(r['cents'])}, as far as EMA holds more of its money than its "
-                  "835s leave it." for r in rows if r.get("kind") != "plb" and r.get("of_cents")]
+                  f"{usd(r['of_cents'])}) is still to post only in part, {usd(r['cents'])}: {_part_note(r)}"
+                  for r in rows if r.get("kind") != "plb" and r.get("of_cents")]
         if not steps or any(r.get("kind") != "plb" and not r.get("of_cents") for r in rows):
             steps += ["Post the reversal as the 835 shows it: the payer's negative payment and the reversed adjustments, under that check.",
                       "Then post the payer's new answer on the same check if it has one, so the line shows what the payer finally paid."]

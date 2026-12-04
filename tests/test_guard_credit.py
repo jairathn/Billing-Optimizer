@@ -749,7 +749,12 @@ def test_o5_a_takeback_ema_booked_under_another_check_of_the_payer_counts_agains
     cut = f"{BCBS}'s 835s leave it $480.00 on this claim and EMA holds $660.00 of its money: only $180.00 of its $480.00 in takebacks is still to post"
     assert cut in proof_texts(st), proof_texts(st)
     from remitwatch import story
-    bal = story.explain(store.conn, r["finding_id"], today="2026-10-01")["story"]["balance"]
+    got = story.explain(store.conn, r["finding_id"], today="2026-10-01")
+    steps = got["next_step"]["steps"]
+    assert any(s.startswith(f"Compare EMA's postings of {BCBS} on this claim with its 835s: its reversal of ")
+               and s.endswith("is still to post only in part, $180.00: that is all EMA holds of this payer's money above what its 835s "
+                              "leave it.") for s in steps), steps
+    bal = got["story"]["balance"]
     assert bal["gap_cents"] == 18000, (bal["gap_cents"], [g["cause"] for g in bal.get("gap_items") or []])
     assert any("EMA posted $300.00 of it under another of its checks, and not the other $180.00" in g["cause"]
                for g in bal["gap_items"]), [g["cause"] for g in bal["gap_items"]]
@@ -783,7 +788,8 @@ def test_o6_a_recoupment_counted_in_part_says_how_much_of_it_is_still_to_post(wo
     got = story.explain(store.conn, r["finding_id"], today=today)
     steps = got["next_step"]["steps"]
     assert any(s.startswith(f"Post $130.00 from {BCBS} as a negative payment on this claim, under the check that took it back")
-               and s.endswith("Only $130.00 of its $180.00 is still to post: EMA holds no more of this payer's money than that.") for s in steps), steps
+               and s.endswith("Only $130.00 of its $180.00 is still to post: that is all EMA holds of this payer's money above what its 835s "
+                              "leave it.") for s in steps), steps
     assert not any(s.startswith("Post the reversal as the 835 shows it") for s in steps), steps
     bal = got["story"]["balance"]
     assert bal["gap_cents"] == 13000, (bal["gap_cents"], [g["cause"] for g in bal.get("gap_items") or []])
@@ -839,6 +845,81 @@ def test_o7_the_balance_line_counts_a_reversal_posted_under_later_recoupment_che
     assert bal["gap_cents"] == 10000 and len(gaps) == 1, (bal["gap_cents"], gaps)
     assert gaps[0].startswith(f"EMA never posted $100.00 of {BCBS}'s takeback of $280.00 (the 835 of ") and gaps[0].endswith(
         "reverses an earlier answer of this line; EMA posted $180.00 of it under the check of a later recoupment)"), gaps
+
+
+def test_o8_a_payer_whose_835s_take_back_more_than_they_pay_counts_no_more_than_ema_holds(world, tmp_path):
+    """#675 (the cut measured on the real archive, 4 Dec 2026): Testcare Health pays the claim (EMA only), and the payer
+    pays it too by mistake ($480.00), reverses that payment on a remittance that carries the negative balance forward
+    (FB), and recoups it later by two provider-level adjustments naming the claim, WO $300.00 and WO $195.00: $15.00 more
+    than it paid (interest). EMA posted its payment and the first recoupment, under that recoupment's check. Its 835s
+    leave it $15.00 below nothing on the claim and EMA holds $180.00 of its money. The first cut skipped a payer below
+    nothing and asked EMA to post the whole $480.00 reversal, $300.00 of which EMA booked under the recoupment's check:
+    the payer would show $300.00 below nothing in EMA. Now its takebacks count no more than EMA holds, $180.00 of the
+    newer recoupment; the cut's proof says the 835s take back more than they pay, the step says to check the payer's
+    notice for the rest, and the drawer's balance line says $180.00. Service on New Year's Day, the run on the last day of
+    the year."""
+    store, lg = world
+    n, svc, today = 63, D(2025, 1, 1), "2025-12-31"
+    ref = f"BX{n}01 {F.claim_id(n)}"
+    bcbs_answer(store, n, svc, 1, 19)
+    bcbs_answer(store, n, svc, 3, 90, icn=f"BX{n}01", status="22", sign=-1, plb=[("FB", ref, -480)])
+    bcbs_answer(store, n, svc, 4, 120, others=True, plb=[("WO", ref, 300)])
+    bcbs_answer(store, n, svc, 5, 150, others=True, plb=[("WO", ref, 195)])
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21), (4, -300, 122)], others=[(OTHER_EMA, 480)])], svc)
+    run(store, today=today)
+    r, ev, st = credit_state(store, F.claim_id(n), today)
+    assert ev["credit_cents"] == 18000 and st["rule"] == "credit_unposted_takeback", (ev["credit_cents"], st["rule"], st["state_basis"])
+    assert [(x["kind"], x["cents"], x.get("of_cents")) for x in st["takeback"]["rows"]] == [("plb", 18000, 19500)], st["takeback"]
+    cut = (f"{BCBS}'s 835s take back $15.00 more than they pay on this claim, and EMA holds $180.00 of its money: only $180.00 of "
+           "its $480.00 in takebacks is still to post")
+    assert cut in proof_texts(st), proof_texts(st)
+    took = [x["text"] for x in st.get("evidence") or [] if x.get("kind") == "takeback"]
+    assert len(took) == 1 and took[0].startswith(f"{BCBS} took back $195.00 on ") and took[0].endswith("; $180.00 of it is still to post in EMA"), took
+    from remitwatch import story
+    got = story.explain(store.conn, r["finding_id"], today=today)
+    steps = got["next_step"]["steps"]
+    assert any(s.startswith(f"Post $180.00 from {BCBS} as a negative payment on this claim, under the check that took it back")
+               and s.endswith("Only $180.00 of its $195.00 is still to post: that is all EMA holds of this payer's money. Its "
+                              "835s take back more than they pay on this claim: check the payer's notice for the rest (interest, or "
+                              "another claim's recoupment).") for s in steps), steps
+    assert not any(s.startswith("Post the reversal as the 835 shows it") for s in steps), steps
+    bal = got["story"]["balance"]
+    assert bal["gap_cents"] == 18000, (bal["gap_cents"], [g["cause"] for g in bal.get("gap_items") or []])
+    assert any("EMA posted $300.00 of it under the check of a later recoupment, and not the other $180.00" in g["cause"]
+               for g in bal["gap_items"]), [g["cause"] for g in bal["gap_items"]]
+
+
+def test_o9_recoupments_naming_the_claim_beyond_all_the_payer_paid_count_no_more_than_ema_holds(world, tmp_path):
+    """#675 (the cut measured on the real archive, 4 Dec 2026): the payer paid the claim twice ($480.00 each), and two
+    provider-level adjustments name the claim: WO $300.00, which EMA booked under its check, and WO $2,000.00, which it
+    never did. No reversal accounts for them, and together they take back $1,340.00 more than the payer ever paid on the
+    claim (a recoupment of other claims naming this one). EMA holds $660.00 of its money. Before, the room grew with the
+    payer's shortfall and nothing was cut: the step asked EMA to post all $2,000.00, $1,340.00 more than the claim ever
+    held of the payer's money. Now its takebacks count no more than EMA holds: $660.00 of the $2,000.00, and the step
+    says to check the payer's notice for the rest. Service on the last day of a year."""
+    store, lg = world
+    n, svc, today = 64, D(2024, 12, 31), "2025-11-30"
+    ref = f"BX{n}02 {F.claim_id(n)}"
+    bcbs_answer(store, n, svc, 1, 19)
+    bcbs_answer(store, n, svc, 2, 33)
+    bcbs_answer(store, n, svc, 4, 120, others=True, plb=[("WO", ref, 300)])
+    bcbs_answer(store, n, svc, 5, 150, others=True, plb=[("WO", ref, 2000)])
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21), (2, 480, 35), (4, -300, 122)])], svc)
+    run(store, today=today)
+    r, ev, st = credit_state(store, F.claim_id(n), today)
+    assert ev["credit_cents"] == 18000 and st["rule"] == "credit_unposted_takeback", (ev["credit_cents"], st["rule"], st["state_basis"])
+    assert [(x["kind"], x["cents"], x.get("of_cents")) for x in st["takeback"]["rows"]] == [("plb", 66000, 200000)], st["takeback"]
+    cut = (f"{BCBS}'s 835s take back $1,340.00 more than they pay on this claim, and EMA holds $660.00 of its money: only $660.00 "
+           "of its $2,000.00 in takebacks is still to post")
+    assert cut in proof_texts(st), proof_texts(st)
+    took = [x["text"] for x in st.get("evidence") or [] if x.get("kind") == "takeback"]
+    assert len(took) == 1 and took[0].startswith(f"{BCBS} took back $2,000.00 on ") and took[0].endswith("; $660.00 of it is still to post in EMA"), took
+    from remitwatch import story
+    steps = story.explain(store.conn, r["finding_id"], today=today)["next_step"]["steps"]
+    assert any(s.startswith(f"Post $660.00 from {BCBS} as a negative payment on this claim, under the check that took it back")
+               and s.endswith("Only $660.00 of its $2,000.00 is still to post: that is all EMA holds of this payer's money. Its "
+                              "835s take back more than they pay on this claim: check the payer's notice for the rest (interest, or "
+                              "another claim's recoupment).") for s in steps), steps
 
 
 def test_o2_a_reversal_ema_never_posted_beside_the_repayment_it_never_posted_explains_none_of_the_credit(world, tmp_path):
