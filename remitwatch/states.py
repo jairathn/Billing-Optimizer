@@ -6663,6 +6663,11 @@ def states_of(conn: sqlite3.Connection, items: Iterable[dict], *, outcomes: dict
             fx["_conn"] = conn
             try:
                 out[f["finding_id"]] = _public(decide(fx, t, conn))
+                if f.get("signal") == "EMA_DENIED" or f.get("category") in ("denial", "bundling"):
+                    # the reasons of the denial's own standing answers: once.listed_once lets a denial wait under a credit the
+                    # patient settled (#677) only when every one of them is NOT_OURS_OR_NOT_COVERED (release check F7b)
+                    out[f["finding_id"]]["own_reasons"] = sorted({str(c) for x in standing_rows(own_rows(fx))
+                                                                  for _g, c, a in x["adj"] if a and c})
                 if fx.get("paid_first_partial"):
                     # what the second payer still owes after a first payer's partial payment, for the size the detection run
                     # stores (detect._set_states; F1's routed need, money-9's second half)

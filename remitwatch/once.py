@@ -33,6 +33,7 @@ detect.py and states.py call these at small, commented hooks.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import defaultdict
 from typing import Any, Iterable
@@ -494,6 +495,29 @@ def _is_denial(f: dict) -> bool:
     return f.get("signal") == "EMA_DENIED" or (f.get("category") in ("denial", "bundling") and f.get("signal") not in ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT"))
 
 
+_LINE_REASON = re.compile(r"^[A-Z]{2}-([A-Z0-9]+)$")      # a line of a denial EMA alone shows: 'CO-16' (ema_checks._reason_text)
+
+
+def _not_ours_only(f: dict, st: dict, ev: dict | None = None) -> bool:
+    """Whether every reason a denial carries is one after which the patient's payment settles the service
+    (states.NOT_OURS_OR_NOT_COVERED, #677): its own reason, its own standing 835 answers' (states_of's 'own_reasons') and,
+    for a denial EMA alone shows, each of its lines'. Any other reason (a CO-16 to correct and send again, on the 835 or
+    only in EMA), or a line with none on file (EMA's 'A/R Denied', nothing paid, taken back), is work of its own (release
+    check F7b)."""
+    from .states import NOT_OURS_OR_NOT_COVERED
+    said = {str(c) for c in (st.get("own_reasons") or ()) if c}
+    if f.get("carc"):
+        said.add(str(f["carc"]))
+    if f.get("signal") == "EMA_DENIED":
+        for x in (ev or {}).get("lines") or ():
+            if isinstance(x, (list, tuple)) and len(x) > 3:
+                m = _LINE_REASON.match(str(x[3] or ""))
+                if not m:
+                    return False
+                said.add(m.group(1))
+    return bool(said) and said <= NOT_OURS_OR_NOT_COVERED
+
+
 UNDER_CHECK_DAYS = 30           # an item waiting under another is decided again by every run; this day only shows it again
                                 # on the Waiting list as due when no run has looked at it for a month (selfcheck: every
                                 # waiting item has its follow-up day)
@@ -506,7 +530,9 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
     named, worth $0 in the totals (selfcheck.expected_value). In this order:
       F    a denial whose state is the credit on its line (credit_refund, patient_paid_co) under the credit balance item of
            that line: the credit item carries the refund or the appeal; when the patient's own payment settled that credit
-           (credit_settled_by_patient, #677), any denial of that line under that verdict: nothing is left on the line;
+           (credit_settled_by_patient, #677), under that verdict an item of that line decided as the credit on its line
+           that is no denial, and a denial of that line whose every reason is one of NOT_OURS_OR_NOT_COVERED
+           (_not_ours_only): nothing is left on the line;
       C10  a TAKEBACK under the credit balance item of its service when EMA's line no longer holds the payment taken back
            (EMA posted the takeback, which made the credit);
       C10  a TAKEBACK under the payer's denial of the same service (its code, or the code it was billed as) answered with the
@@ -606,10 +632,12 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         keep = find(fid, "credit", lambda k: True) if yields else None
         if keep:
             wait(fid, keep)
-        elif yields or _is_denial(rows[fid]):
+        elif (yields and not _is_denial(rows[fid])) or (_is_denial(rows[fid]) and _not_ours_only(rows[fid], got.get(fid) or {}, ev(fid))):
             # the credit on its line was settled by the patient's own payment after the payer said the service is another
             # payer's or not covered (#677, the owner's decision of 4 Dec 2026): nothing is left on the line, and that
-            # payment is this denial's money, so no refund, appeal or bill is listed for it beside "no refund is due"
+            # payment is this denial's money, so no refund, appeal or bill is listed for it beside "no refund is due". Only
+            # a denial whose every reason is one of those: a CO-16 on any of its lines, on the 835 or only in EMA, or a
+            # line with no reason on file, is work of its own (F7b)
             keep = find(fid, "credit", lambda k: (got.get(k["finding_id"]) or {}).get("rule") == SETTLED_CREDIT_RULE, there=decided)
             if keep:
                 wait(fid, keep, SETTLED_CREDIT_WORDS.format(keep=keep))

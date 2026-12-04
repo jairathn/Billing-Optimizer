@@ -1,5 +1,5 @@
-"""Release check of wip/rv-fix (4 Dec 2026), check 4 (F7): #677 (2ca405d, 683befd), a Medicare answer that sends the
-claim on to another payer.
+"""Release check of wip/rv-fix (4 Dec 2026), check 4 (F7 and F7b): #677 (2ca405d, 683befd), a Medicare answer that
+sends the claim on to another payer, and a denial of the practice's own beside a credit the patient settled.
 
 What the code does: states.credit_off_claim closes a self-pay credit as settled by the patient ('no refund is due') when
 every standing 835 answer to the service, from every payer on the bill, paid nothing and gave only reasons of
@@ -12,7 +12,11 @@ has answered when a standing answer of the bill (any submission, paid or denied)
 its company or group where the payer name rules know both names (settled.same_company); so an answer that names a plan of
 the answering payer's own company names no other payer, and the credit closes as before. A name the rules do not know is
 matched by its own words only (as detect._one_payer joins two sends), never by a first word it shares; an id with no
-name matches nothing.
+name matches nothing. Then (683befd, once.listed_once) a denial of a service whose credit the patient settled waits under
+that credit only when every reason it carries is one of NOT_OURS_OR_NOT_COVERED (F7b): its own reason, its own 835
+answers' and, for a denial EMA alone shows, each of its lines'. Any other reason (a CO-16 to correct and send again, on the
+835 or only in EMA), or a line with no reason on file, is work of its own and stays in Work now. An item that is no
+denial, decided as the credit on its line, waits under the settled credit as 683befd had it.
 
 Here traditional Medicare answers a visit CO-109 ("send the claim to the right contractor or plan"), or CO-24 (covered
 under a managed care plan), and its 835 names a Medicare Advantage plan as the payer to bill. That plan never answered.
@@ -30,7 +34,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from remitwatch import states  # noqa: E402
+from remitwatch import once, states  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
 from tests.test_sweep_fix3 import (MCR_835, P, _env, brief, items, kind, ln, load, later, pay, remit, run,  # noqa: E402,F401
                                    world)
@@ -235,3 +239,111 @@ def test_a_payer_that_shares_only_a_first_word_with_the_plan_is_no_answer_of_it(
     run(store, TODAY)
     got = _credit(store, link)
     assert [(r["work_state"], r["state_rule"]) for r in got] == [("work_now", "credit_refund")], _why(got)
+
+
+# ------------------------------------------------------------------------------------------- F7b: the denial's own reasons
+def test_a_denial_for_a_reason_of_the_practices_own_stays_in_work_now(world, tmp_path):
+    """No payer is named. Medicare denied the visit CO-109 and a biopsy (11102) CO-16 (information to correct and send again).
+    The patient paid for the visit; EMA took the biopsy's charge off their balance. The credit closes as #677 has it and the
+    visit's denial waits under it, but the biopsy's CO-16 is the practice's to correct and send again: it stays in Work now."""
+    store, lg = world
+    trace = _answer(store, n=88, lines=_lines(("CO", "109"), [ln("11102", 129.19, 0, [("CO", "16", 129.19)], svc=DAY)]))
+    more = [F.production_row(payer="Patient", link=None, cpt="11102", svc=SVC, posted=after(1), charges=129.19),
+            F.production_row(payer="Patient", link=None, cpt="11102", svc=SVC, posted=after(31), pat_adj=129.19)]
+    link = _ema(store, lg, tmp_path, n=88, trace=trace, codes=("99214", "G2211", "11102"), more=more)
+    run(store, TODAY)
+    _closed_as_677(store, link)
+    bx = _denials(store, "11102")
+    assert [(r["work_state"], r["carc"]) for r in bx] == [("work_now", "16")], (_why(bx), _why(_credit(store, link)))
+    # the reasons of each denial's own standing answers, as states_of hands them to listed_once (a whole claim's denial
+    # lists every code it holds, so a CO-16 on another of its lines is among them); a credit carries none
+    got = states.states_of(store.conn, [*_denials(store), *bx, *_credit(store, link)], today=TODAY)
+    assert [got[r["finding_id"]].get("own_reasons") for r in (*_denials(store), *bx, *_credit(store, link))] == [["109"], ["16"], None], got
+
+
+@pytest.mark.parametrize("own, waits", [(["109"], True), (["109", "16"], False)], ids=["own_co109", "own_co16_too"])
+def test_a_denial_whose_own_answers_give_another_reason_stays_in_work_now(own, waits):
+    """listed_once on its own (no store): a denial of the payer's whose reason with the most money is CO-109, on the visit of
+    a credit the patient settled. The reasons of its own standing answers (states_of's 'own_reasons': for a whole claim's
+    denial, those of every line it holds) decide with it: a CO-16 among them keeps it in Work now."""
+    bill = F.claim_id(93)
+    credit = {"finding_id": "c" * 24, "signal": "CREDIT_BALANCE", "category": "refund", "status": "open", "stale": 0,
+              "patient_control_number": bill, "service_date": DAY, "procedure_code": "99214", "shortfall_cents": 12500,
+              "evidence": json.dumps({"lines": [["99214", DAY, 22365, 0]]})}
+    denial = {"finding_id": "d" * 24, "signal": "CLAIM_DENIED_UNPAID", "category": "denial", "status": "open", "stale": 0,
+              "patient_control_number": bill, "service_date": DAY, "procedure_code": "99214", "line_key": None,
+              "shortfall_cents": 35284, "carc": "109", "evidence": json.dumps({"codes": ["99214", "11102"]})}
+    got = {credit["finding_id"]: {"work_state": "done", "rule": once.SETTLED_CREDIT_RULE},
+           denial["finding_id"]: {"work_state": "work_now", "rule": "open", "own_reasons": own}}
+    n = once.listed_once([credit, denial], got, today=TODAY)
+    st = got[denial["finding_id"]]
+    if waits:
+        assert n == 1 and st["work_state"] == "waiting" and st["listed_under"] == credit["finding_id"], st
+    else:
+        assert n == 0 and st["work_state"] == "work_now" and "listed_under" not in st, st
+
+
+@pytest.mark.parametrize("carc, waits", [("109", True), ("16", False), (None, False)], ids=["co109", "co16", "no_reason"])
+def test_a_denial_only_ema_shows_waits_under_the_settled_credit_only_for_a_not_ours_reason(carc, waits):
+    """listed_once on its own (no store): a denial EMA alone shows on the service of a credit the patient settled. Its own
+    reason decides: CO-109 waits there at $0; CO-16, or no reason on file, stays in Work now."""
+    bill = F.claim_id(89)
+    credit = {"finding_id": "c" * 24, "signal": "CREDIT_BALANCE", "category": "refund", "status": "open", "stale": 0,
+              "patient_control_number": bill, "service_date": DAY, "procedure_code": "99214", "shortfall_cents": 12500,
+              "evidence": json.dumps({"lines": [["99214", DAY, 22365, 0]]})}
+    denial = {"finding_id": "d" * 24, "signal": "EMA_DENIED", "category": "denial", "status": "open", "stale": 0,
+              "patient_control_number": bill, "service_date": DAY, "procedure_code": "99214", "line_key": None,
+              "shortfall_cents": 22365, "carc": carc, "evidence": json.dumps({})}
+    got = {credit["finding_id"]: {"work_state": "done", "rule": once.SETTLED_CREDIT_RULE},
+           denial["finding_id"]: {"work_state": "work_now", "rule": "ema_denied"}}
+    n = once.listed_once([credit, denial], got, today=TODAY)
+    st = got[denial["finding_id"]]
+    if waits:
+        assert n == 1 and st["work_state"] == "waiting" and st["listed_under"] == credit["finding_id"], st
+    else:
+        assert n == 0 and st["work_state"] == "work_now" and "listed_under" not in st, st
+
+
+def test_an_item_that_is_no_denial_decided_as_the_credit_on_its_line_still_waits_under_the_settled_credit():
+    """listed_once on its own (no store): 683befd as it was for an item that is no denial (a short payment) whose state is
+    the credit on its line (credit_refund). It waits under the credit the patient settled whatever its reason: F7b reads
+    the reasons of denials only."""
+    bill = F.claim_id(91)
+    credit = {"finding_id": "a" * 24, "signal": "CREDIT_BALANCE", "category": "refund", "status": "open", "stale": 0,
+              "patient_control_number": bill, "service_date": DAY, "procedure_code": "99214", "shortfall_cents": 12500,
+              "evidence": json.dumps({"lines": [["99214", DAY, 22365, 0]]})}
+    short = {"finding_id": "b" * 24, "signal": "UNDERPAID", "category": "underpayment", "status": "open", "stale": 0,
+             "patient_control_number": bill, "service_date": DAY, "procedure_code": "99214", "line_key": "k" * 24,
+             "shortfall_cents": 4100, "carc": "45", "evidence": json.dumps({})}
+    got = {credit["finding_id"]: {"work_state": "done", "rule": once.SETTLED_CREDIT_RULE},
+           short["finding_id"]: {"work_state": "work_now", "rule": "credit_refund"}}
+    assert once.listed_once([credit, short], got, today=TODAY) == 1
+    st = got[short["finding_id"]]
+    assert st["work_state"] == "waiting" and st["listed_under"] == credit["finding_id"], st
+
+
+@pytest.mark.parametrize("second, waits", [("CO-109", True), ("CO-16", False), ("A/R Denied", False)],
+                         ids=["co109_beside", "co16_beside", "no_reason_beside"])
+def test_every_line_of_a_denial_only_ema_shows_must_give_a_not_ours_reason(second, waits):
+    """listed_once on its own (no store): a denial EMA alone shows on the visit of a credit the patient settled, whose reason
+    with the most money is CO-109, and a second line of the same visit (a biopsy) with a reason of its own. It waits under
+    the settled credit only when that line's reason is one of NOT_OURS_OR_NOT_COVERED too: a CO-16 beside it, or a line with
+    no reason on file (EMA's 'A/R Denied'), keeps the whole denial in Work now."""
+    bill = F.claim_id(90)
+    credit = {"finding_id": "e" * 24, "signal": "CREDIT_BALANCE", "category": "refund", "status": "open", "stale": 0,
+              "patient_control_number": bill, "service_date": DAY, "procedure_code": "99214", "shortfall_cents": 12500,
+              "evidence": json.dumps({"lines": [["99214", DAY, 22365, 0]]})}
+    posted = after(22).isoformat()
+    denial = {"finding_id": "f" * 24, "signal": "EMA_DENIED", "category": "denial", "status": "open", "stale": 0,
+              "patient_control_number": bill, "service_date": DAY, "procedure_code": "99214", "line_key": None,
+              "shortfall_cents": 35284, "carc": "109",
+              "evidence": json.dumps({"lines": [["99214", DAY, 22365, "CO-109", posted, 0],
+                                                ["11102", DAY, 12919, second, posted, 0]]})}
+    got = {credit["finding_id"]: {"work_state": "done", "rule": once.SETTLED_CREDIT_RULE},
+           denial["finding_id"]: {"work_state": "work_now", "rule": "ema_denied"}}
+    n = once.listed_once([credit, denial], got, today=TODAY)
+    st = got[denial["finding_id"]]
+    if waits:
+        assert n == 1 and st["work_state"] == "waiting" and st["listed_under"] == credit["finding_id"], st
+    else:
+        assert n == 0 and st["work_state"] == "work_now" and "listed_under" not in st, st
