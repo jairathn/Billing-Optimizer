@@ -70,9 +70,12 @@ def _visit():
 
 
 def _send(s, tmp_path, day: str) -> None:
-    """The 837s show claim 74 (the same visit) sent to Blue Cross on `day` (CCYYMMDD)."""
+    """The 837s show claim 74 (the same visit) sent to Blue Cross on `day` (CCYYMMDD), naming the patient EMA names on it
+    (_visit's patient 1): a real 837 and EMA name the same person, and since review A-1 a claim's own patient decides
+    whether the lone EMA claim of its content is its own."""
     from tests import ema_fixtures as F
-    send(s, tmp_path, [clm837(F.claim_id(N), [("11102", "86.66", "20260305")], payer=BC, member="MEMBER000074")], day)
+    send(s, tmp_path, [clm837(F.claim_id(N), [("11102", "86.66", "20260305")], payer=BC, member="MEMBER000074",
+                              who=F.x12_name(1))], day)
 
 
 def _run(s, run: str, today: str = TODAY) -> Detector:
@@ -412,7 +415,8 @@ def test_a_bill_sent_again_after_a_decision_on_its_ema_claim_is_a_new_matter(tmp
     old = first[0]
     _work(s, old["finding_id"], status=decision, note="Decided on the first claim")
     sub2 = F.claim_id(N, sub=2)
-    send(s, tmp_path, [clm837(sub2, [("11102", "86.66", "20260305")], payer=BC, member="MEMBER000074")], "20260501")
+    send(s, tmp_path, [clm837(sub2, [("11102", "86.66", "20260305")], payer=BC, member="MEMBER000074", who=F.x12_name(1))],
+         "20260501")
     load(s, lg, tmp_path, [charge(F.link_no(59), cpt="99212", amount=120, patient=2, svc=D(2026, 5, 20), posted=D(2026, 5, 21)),
                            pay(F.link_no(59), "PAPER-59", 60, cpt="99212", patient=2, svc=D(2026, 5, 20), posted=D(2026, 6, 5)),
                            charge(F.link_no(98), cpt="99212", patient=3, svc=D(2026, 6, 1), posted=D(2026, 6, 10),
