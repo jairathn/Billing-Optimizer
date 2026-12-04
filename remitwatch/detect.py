@@ -115,6 +115,7 @@ EMA_CLOSES = os.environ.get("REMITWATCH_EMA_CLOSES", "1") != "0"
 # the files whose rules a run applies: any change re-analyses the archive once (a module not in this release is left out)
 RULE_FILES = ("detect.py", "codes.py", "fees.py", "link.py", "pfs.py", "ema_reports.py", "ema_ledger.py", "ema_checks.py",
               "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py", "once.py", "settled.py", "stakes.py",
+              "insurer_key.py",
               os.path.join("data", "payer_code_rules.json"))
 
 
@@ -124,8 +125,9 @@ def _rules_hash() -> str:
     (link.py), EMA's reports and the checks on them (ema_reports.py, ema_ledger.py, ema_checks.py), the item states
     (states.py), the item story (story.py), the archive-only rules (archive_rules.py), each dollar listed once (once.py:
     the takeback netting, the credit sizing, one item per piece of work), the work and decisions already on file and what
-    is at stake (settled.py, stakes.py: the states' own rules) and the researched rules of codes a payer almost never pays
-    (rarely_paid.py, data/payer_code_rules.json)."""
+    is at stake (settled.py, stakes.py: the states' own rules), the researched rules of codes a payer almost never pays
+    (rarely_paid.py, data/payer_code_rules.json) and the insurer product key that says which product and fee schedule a
+    line belongs to (insurer_key.py)."""
     h = hashlib.sha256()
     here = os.path.dirname(os.path.abspath(__file__))
     for name in RULE_FILES:
@@ -729,8 +731,9 @@ LINE_COLUMNS = ("line_key", "claim_key", "transaction_key", "procedure_code", "m
 # DTM*232/233) in load(); one that covers several days stays undated, and an undated line is never matched to a payment.
 # l.get("statement_from") is not a column here and always comes back empty. group_number is the claim's REF*1L, the
 # employer plan (_plan_schedules): it is read only to tell one plan's rates from another's and is never shown or logged.
+# office_837 is the state of the visit's office its claim's latest 837 names (_fill_office; the insurer map's unit 2b).
 LINE_DERIVED = ("modifiers_list", "year", "payer_group", "payer_kind", "pricing_mod", "pos", "pos_class", "plan", "month",
-                "provider_tier", "surg_rank", "surg_count", "clean")
+                "provider_tier", "surg_rank", "surg_count", "clean", "office_837")
 
 
 class Line:
@@ -1574,6 +1577,7 @@ class Detector:
                 if sum(v.values()) >= 20 and n / sum(v.values()) >= 0.85:
                     self.npi_location[npi] = top
         self._fill_setting(tables)
+        self._fill_office(tables)
         # what was billed, from the 837 claim files and the EMA charge lines: (claim id, date of service) -> {code: source}
         self.billed: dict[tuple, dict[str, str]] = defaultdict(dict)
         if "lines_837" in tables:
@@ -1667,12 +1671,57 @@ class Detector:
                 filled[l["pos_class"]] += 1
         self.ema_counts["setting_from_837_or_location"] = sum(filled.values())
 
+    def _fill_office(self, tables: set[str]) -> None:
+        """(insurer map unit 2b) The state of the office each line's visit was in, from its claim's latest 837 (the rule of
+        _fill_setting: a correction, frequency 7, over the claim first sent, then the newest file): the service facility's
+        state (2310C), else, where that 837 names no service facility, the billing provider's (2010AA: X12 leaves 2310C out
+        when the service was at the billing address). A claim whose latest 837 was read before x12_837.READ_VERSION 5 (its
+        file not found to read again) holds none of these columns, so it gets nothing here, and _office_state keeps the
+        remittances' rule for it. The state is kept on the line (office_837, one shared string per state: about 3 MB on
+        400,000 lines), so the map of claim ids it is read through is freed at once, not held for the whole run."""
+        if "claims_837" not in tables:
+            return
+        c = self.conn
+        if not {"facility_state", "billing_state", "facility_npi", "facility_name", "facility_zip5"} <= \
+                {r[1] for r in c.execute("PRAGMA table_info(claims_837)")}:
+            return
+        # one row per claim id, its latest send; a window function (SQLite 3.25 and later), so no claim is read twice
+        state: dict[str, str] = {}
+        pool: dict[str, str] = {}
+        for pcn, st in c.execute(
+                """SELECT pcn, CASE WHEN fac THEN fs ELSE bs END FROM (
+                       SELECT patient_control_number AS pcn, facility_state AS fs, billing_state AS bs,
+                              (facility_npi IS NOT NULL OR facility_name IS NOT NULL OR facility_state IS NOT NULL
+                               OR facility_zip5 IS NOT NULL) AS fac,
+                              ROW_NUMBER() OVER (PARTITION BY patient_control_number
+                                                 ORDER BY COALESCE(TRIM(frequency_code), '') = '7' DESC, COALESCE(bht_created, '') DESC,
+                                                          claim_837_key DESC) AS rn
+                       FROM claims_837 WHERE patient_control_number IS NOT NULL)
+                   WHERE rn = 1"""):
+            if st:
+                state[pcn] = pool.setdefault(st, st)
+        if not state:
+            return
+        named = 0
+        for l in self.lines:
+            st = state.get(l.get("patient_control_number") or "")
+            if st:
+                l["office_837"] = st
+                named += 1
+        del state
+        self.ema_counts["office_state_from_837"] = named
+
     def _office_state(self, l) -> str | None:
-        """The state of the office a visit was in ('KY', 'IN'): the state of the Medicare carrier the same clinician's claims
-        of that day went to (CGS J15 for Kentucky, WPS J8 for Indiana), else that of the claim's EMA location where the
-        clinician days at it show one state (90 percent of at least 20). None when neither tells. A clinician-day with
-        Medicare claims to both carriers (a morning in each office) is not known from the carrier, whatever order the files
-        were read in (fix7c-r2-5): its claim's location decides, else None (the lower of the states' rates holds)."""
+        """The state of the office a visit was in ('KY', 'IN'): the state its claim's latest 837 names (the service
+        facility's, else the billing provider's where that 837 names no facility: _fill_office); else the state of the
+        Medicare carrier the same clinician's claims of that day went to (CGS J15 for Kentucky, WPS J8 for Indiana), else
+        that of the claim's EMA location where the clinician days at it show one state (90 percent of at least 20). None
+        when none tells. A clinician-day with Medicare claims to both carriers (a morning in each office) is not known from
+        the carrier, whatever order the files were read in (fix7c-r2-5): its claim's location decides, else None (the lower
+        of the states' rates holds)."""
+        st = l.get("office_837")
+        if st:
+            return st
         got = self._day_state
         if got is None:
             seen: dict[tuple, str] = {}

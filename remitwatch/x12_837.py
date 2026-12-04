@@ -31,6 +31,15 @@ Read since READ_VERSION 2 (the fix wave's F3a), per claim:
 The segments of the other payer's loops (2320 to 2330G) never change the claim's own payer, subscriber or rendering
 clinician, as they did before (a second claim of the same subscriber loop took the other payer as its payer); reading a
 file again (reread_837_bytes) rewrites what the reader before took from those loops.
+
+Read since READ_VERSION 5 (the insurer map), per claim: the plan's group number and name of the subscriber loop (2000B
+SBR03 and SBR04: an employer plan; another payer's 2320 SBR never), the office (the billing provider's state and
+five-digit ZIP, 2010AA N4; the service facility's NPI, name, state and five-digit ZIP, 2310C NM1*77 and its N4) and the
+rendering clinician's taxonomy (2310B PRV*PE; the billing provider's PRV*BI of 2000A is not the clinician's). Only those
+two N4 are read: no street line (N3) of anyone, no city, and no N4 of the subscriber (2010BA), the patient (2010CA), the
+payer (2010BB) or another payer's loops (2320 to 2330G), so the store holds no address of a person. At a visit in the
+patient's home (place of service 12), or with a facility named as a person (NM102 1), the facility's name, NPI and ZIP
+can be the patient's: only its state is kept there. A line's own facility or clinician (2420C, 2420A) is not the claim's.
 """
 from __future__ import annotations
 
@@ -42,9 +51,10 @@ from typing import Any
 from .x12_835 import Seg, cents, iso_date, iter_segments, sniff_delims, split_envelopes, to_float
 
 # claims read since the patient loop, SBR01/SBR09 and the other payer's loop were read (2), since the other payer is
-# the one before the claim's own place, with the patient's keyed first name (3), and since what that payer left the
-# patient is read from the lines' AMT*EAF (2430) when its claim loop has none (4)
-READ_VERSION = 4
+# the one before the claim's own place, with the patient's keyed first name (3), since what that payer left the
+# patient is read from the lines' AMT*EAF (2430) when its claim loop has none (4), and since the plan's group, the office
+# and the rendering clinician's taxonomy are read (5: the insurer map)
+READ_VERSION = 5
 
 DDL = """
 CREATE TABLE IF NOT EXISTS claims_837 (
@@ -68,6 +78,11 @@ EXTRA_CLAIM_COLS = {
     "payer_resp": "TEXT", "relationship": "TEXT", "filing_indicator": "TEXT", "patient_key": "INTEGER", "person_key": "INTEGER",
     "other_payer_name": "TEXT", "other_payer_id": "TEXT", "other_payer_resp": "TEXT", "other_paid_cents": "INTEGER",
     "other_left_cents": "INTEGER", "other_pr_cents": "INTEGER", "read_version": "INTEGER", "first_key": "INTEGER",
+    # READ_VERSION 5 (the insurer map). The group's name (SBR04) and the office's state and ZIP are kept by the design's
+    # default; the owner's question 13 (keep employer group names and each office's state and ZIP in the store?) is open,
+    # and a "no" drops sbr_group_name and the two ZIP columns here. The dashboard's copy never carries any of these.
+    "sbr_group_number": "TEXT", "sbr_group_name": "TEXT", "billing_state": "TEXT", "billing_zip5": "TEXT", "facility_npi": "TEXT",
+    "facility_name": "TEXT", "facility_state": "TEXT", "facility_zip5": "TEXT", "rendering_taxonomy": "TEXT",
 }
 # what the reader before READ_VERSION 2 could take from another payer's loop (2330A NM1*IL, 2330B NM1*PR, 2330D NM1*82):
 # reading a file again rewrites them from the fresh read (reread_837_bytes)
@@ -87,6 +102,25 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     for col, typ in EXTRA_CLAIM_COLS.items():
         if col not in have:
             conn.execute(f"ALTER TABLE claims_837 ADD COLUMN {col} {typ}")
+
+
+def _state(v: str | None) -> str | None:
+    """A US state as N402 gives it (two letters), else None."""
+    v = (v or "").strip().upper()
+    return v if len(v) == 2 and v.isalpha() and v.isascii() else None
+
+
+def _zip5(v: str | None) -> str | None:
+    """The five-digit ZIP of an N403 (five or nine digits, a hyphen allowed), else None: the four more digits of a nine-digit
+    ZIP name a block, more than an office needs."""
+    digits = "".join(ch for ch in (v or "") if ch in "0123456789")
+    return digits[:5] if len(digits) >= 5 else None
+
+
+def _taxonomy(v: str | None) -> str | None:
+    """A provider taxonomy code (ten letters and digits, as 363A00000X), else None."""
+    v = (v or "").strip().upper()
+    return v if len(v) == 10 and v.isalnum() and v.isascii() else None
 
 
 def _cas_pr(seg: Seg) -> int:
@@ -164,8 +198,13 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
         line_seq = 0
         rendering_npi = None
         subscriber_id = None
+        billing_state = billing_zip5 = None
+        # what an N4 or PRV just read belongs to: "billing" (2010AA), "facility" (2310C) or "rendering" (2310B), set by the NM1
+        # before it and cleared by any other segment, so the N4 of a person, a payer or another payer's loop is never read
+        owner = None
+        fac_private = False     # the 2310C just read is the patient's home or names a person: its state only is kept
         # the subscriber loop's (2000B/2010BA) and the patient loop's (2000C/2010CA) own fields: never the other payer's
-        sub = {"resp": None, "rel": None, "cfi": None, "last": None, "first": None, "dob": None}
+        sub = {"resp": None, "rel": None, "cfi": None, "last": None, "first": None, "dob": None, "group": None, "group_name": None}
         pat: dict | None = None
         where = ""          # inside a claim: "claim" (2300/2310), "other" (2320/2330), "line" (2400/2420), "line_other" (2430)
         level = ""          # the HL level the segments before a claim belong to: "subscriber" or "patient"
@@ -205,6 +244,8 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
 
         for seg in iter_segments(env, d):
             sid = seg.id
+            if sid not in ("N3", "N4", "PRV"):
+                owner = None
             if sid == "ST":
                 finish_claim()
                 st_control = seg.get(2)
@@ -221,7 +262,8 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     level, where = "subscriber", ""
                     # a new subscriber: none of the previous one's payer, member id or names carries over
                     payer_name = payer_id = subscriber_id = None
-                    sub = {"resp": None, "rel": None, "cfi": None, "last": None, "first": None, "dob": None}
+                    sub = {"resp": None, "rel": None, "cfi": None, "last": None, "first": None, "dob": None, "group": None,
+                           "group_name": None}
                     pat = None
                 elif hl == "23":
                     finish_claim()
@@ -232,6 +274,8 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     # 2000B: this payer's responsibility for the claims below, the relationship (18: the subscriber is the
                     # patient) and the claim filing indicator
                     sub["resp"], sub["rel"], sub["cfi"] = seg.get(1) or None, seg.get(2) or None, seg.get(9) or None
+                    # the plan's group number and name (READ_VERSION 5): an employer plan the insurer map reads apart
+                    sub["group"], sub["group_name"] = (seg.get(3) or "").strip() or None, (seg.get(4) or "").strip() or None
                 else:
                     # 2320: another payer of this claim (its responsibility); its loops follow until the service lines
                     where = "other"
@@ -253,6 +297,17 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     continue
                 if ent == "85":
                     billing_npi = seg.get(9) if seg.get(8) == "XX" else billing_npi
+                    if claim is None:
+                        # 2010AA: its N4 is the billing address, where a claim with no 2310C was seen (READ_VERSION 5)
+                        owner, billing_state, billing_zip5 = "billing", None, None
+                elif ent == "77" and claim is not None and line is None and where == "claim":
+                    # 2310C, the service facility (READ_VERSION 5). Its name and NPI are an office's, except at a visit in
+                    # the patient's home or for a facility named as a person: then only the N4's state is kept
+                    owner = "facility"
+                    fac_private = seg.get(2) == "1" or claim.get("place_of_service") == "12"
+                    if not fac_private:
+                        claim["facility_name"] = (seg.get(3) or "").strip() or None
+                        claim["facility_npi"] = ((seg.get(9) or "").strip() or None) if seg.get(8) == "XX" else None
                 elif ent == "PR" and claim is None:
                     payer_name = seg.get(3)
                     payer_id = seg.get(9) or payer_id
@@ -267,6 +322,7 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                         line["rendering_npi"] = npi
                     elif claim is not None:
                         claim["rendering_npi"] = npi
+                        owner = "rendering"     # 2310B: its PRV*PE is the rendering clinician's taxonomy
                     else:
                         rendering_npi = npi
             elif sid == "CLM":
@@ -286,10 +342,22 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     "line_count": 0, "payer_resp": sub["resp"], "relationship": rel, "filing_indicator": sub["cfi"],
                     "patient_key": pk, "person_key": prk, "other_payer_name": None, "other_payer_id": None, "other_payer_resp": None,
                     "other_paid_cents": None, "other_left_cents": None, "other_pr_cents": None, "read_version": READ_VERSION,
-                    "first_key": fk,
+                    "first_key": fk, "sbr_group_number": sub["group"], "sbr_group_name": sub["group_name"],
+                    "billing_state": billing_state, "billing_zip5": billing_zip5, "facility_npi": None, "facility_name": None,
+                    "facility_state": None, "facility_zip5": None, "rendering_taxonomy": None,
                 }
+            elif sid == "N4":
+                if owner == "billing":
+                    billing_state, billing_zip5 = _state(seg.get(2)), _zip5(seg.get(3))
+                elif owner == "facility" and claim is not None:
+                    claim["facility_state"] = _state(seg.get(2))
+                    if not fac_private:
+                        claim["facility_zip5"] = _zip5(seg.get(3))
             elif claim is None:
                 continue
+            elif sid == "PRV":
+                if owner == "rendering" and seg.get(1) == "PE" and line is None:
+                    claim["rendering_taxonomy"] = _taxonomy(seg.get(3))
             elif sid == "CAS":
                 pr = _cas_pr(seg)
                 if where == "other" and others:
