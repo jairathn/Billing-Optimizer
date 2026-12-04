@@ -464,6 +464,10 @@ KEEPER_WORDS = {"CREDIT_BALANCE": "the credit balance item", "EMA_DENIED": "the 
 STATE_WORDS = {"expired": "expired there", "done": "settled there"}
 CARRIER_DECIDED = tuple(STATE_WORDS)     # the states of a decided carrier a claim nobody answered waits under (C10)
 YIELD_RULES = ("credit_refund", "patient_paid_co")       # a denial whose state is the credit on its line (F)
+SETTLED_CREDIT_RULE = "credit_settled_by_patient"   # a credit the patient's own payment settled (states.credit_off_claim, #677)
+SETTLED_CREDIT_WORDS = ("Listed under the credit balance item ({keep}), settled there: the patient paid for this service after the "
+                        "payer said another payer covers it or it is not covered, so no refund is due. Counted there once. Decided "
+                        "again every run")
 
 
 def _bill(pcn: Any) -> str | None:
@@ -501,7 +505,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
     money on the same service (bill, date and code) waits under it: state waiting, rule 'listed_under', the kept item
     named, worth $0 in the totals (selfcheck.expected_value). In this order:
       F    a denial whose state is the credit on its line (credit_refund, patient_paid_co) under the credit balance item of
-           that line: the credit item carries the refund or the appeal;
+           that line: the credit item carries the refund or the appeal; when the patient's own payment settled that credit
+           (credit_settled_by_patient, #677), any denial of that line under that verdict: nothing is left on the line;
       C10  a TAKEBACK under the credit balance item of its service when EMA's line no longer holds the payment taken back
            (EMA posted the takeback, which made the credit);
       C10  a TAKEBACK under the payer's denial of the same service (its code, or the code it was billed as) answered with the
@@ -564,14 +569,19 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         got[fid] = st
         under[fid] = keep
 
-    def find(fid: str, kind: str, ok) -> str | None:
+    def decided(fid: str) -> bool:
+        f = rows.get(fid)
+        return bool(f) and not f.get("stale") and (got.get(fid) or {}).get("work_state") in CARRIER_DECIDED
+
+    def find(fid: str, kind: str, ok, there=listed) -> str | None:
         """A listed keeper of this kind on one of the item's services that is not itself waiting, the one with the most
-        money (then the lowest id) when there are several."""
+        money (then the lowest id) when there are several. With `there=decided`, a keeper the rules decided instead (done
+        or expired, not stale): the item waits under that verdict."""
         f = rows[fid]
         # a claim-level item (a claim nobody answered, a whole claim's denial) is about every code its evidence lists
         whole_claim = f.get("signal") in ("NO_ANSWER", "CREDIT_BALANCE") or not f.get("line_key")
         cands = {k for key in _svc_keys(f, ev(fid) if whole_claim else None)
-                 for kd, k in keepers.get(key, ()) if kd == kind and k != fid and listed(k) and k not in under and ok(rows[k])}
+                 for kd, k in keepers.get(key, ()) if kd == kind and k != fid and there(k) and k not in under and ok(rows[k])}
         return min(cands, key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k)) if cands else None
 
     from .states import _same_payer
@@ -589,11 +599,20 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
             if fid != newest and may_wait(fid) and _svc_keys(rows[fid], ev(fid)) <= mine:
                 wait(fid, newest)
     for fid in sorted(rows):                                            # F: an item the credit on its line carries
+        if rows[fid].get("signal") == "CREDIT_BALANCE" or not may_wait(fid):
+            continue
         # a denial, or any other item (an underpayment) decided as the credit on its line: the refund is one piece of work
-        if rows[fid].get("signal") != "CREDIT_BALANCE" and (got.get(fid) or {}).get("rule") in YIELD_RULES and may_wait(fid):
-            keep = find(fid, "credit", lambda k: True)
+        yields = (got.get(fid) or {}).get("rule") in YIELD_RULES
+        keep = find(fid, "credit", lambda k: True) if yields else None
+        if keep:
+            wait(fid, keep)
+        elif yields or _is_denial(rows[fid]):
+            # the credit on its line was settled by the patient's own payment after the payer said the service is another
+            # payer's or not covered (#677, the owner's decision of 4 Dec 2026): nothing is left on the line, and that
+            # payment is this denial's money, so no refund, appeal or bill is listed for it beside "no refund is due"
+            keep = find(fid, "credit", lambda k: (got.get(k["finding_id"]) or {}).get("rule") == SETTLED_CREDIT_RULE, there=decided)
             if keep:
-                wait(fid, keep)
+                wait(fid, keep, SETTLED_CREDIT_WORDS.format(keep=keep))
     for fid in sorted(rows):                                            # C10: a takeback EMA posted, the credit it made
         f = rows[fid]
         if f.get("signal") != "TAKEBACK" or not f.get("line_key") or not may_wait(fid):

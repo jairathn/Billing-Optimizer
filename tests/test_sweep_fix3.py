@@ -1175,6 +1175,15 @@ def test_677_a_credit_the_patient_paid_after_a_not_ours_or_not_covered_answer_is
     kinds = [e.get("kind") for e in st["evidence"]]
     said = " ".join(e.get("text", "") for e in st["evidence"])
     assert "answer" in kinds and "off_claim" in kinds and "paid nothing on 99214" in said and "$29.19" in said, st["evidence"]
+    # the payer's denial of the same service is the same money: it never lists a refund, an appeal or a bill beside the
+    # credit's "no refund is due" (on the world copy 4 Medicare CO-109 denials said "appeal it, or refund the patient")
+    cols = ("signal", "status", "work_state", "state_rule", "state_basis")
+    den = [dict(zip(cols, x)) for x in store.conn.execute(
+        f"SELECT {', '.join(cols)} FROM findings WHERE COALESCE(stale,0)=0 AND signal != 'CREDIT_BALANCE' AND procedure_code='99214'")]
+    assert reason == ("PR", "22") or den, "the world lost its denial"
+    for d in den:
+        assert (d["work_state"], d["state_rule"]) == ("waiting", "listed_under"), (d["signal"], d["work_state"], d["state_basis"])
+        assert f"({r['finding_id']}), settled there" in d["state_basis"] and "no refund is due" in d["state_basis"], d["state_basis"]
 
 
 @pytest.mark.parametrize("variant", ["co45", "co16", "mixed", "medicaid", "switch_off", "payer_paid"])
