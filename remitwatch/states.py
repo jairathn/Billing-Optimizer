@@ -3378,6 +3378,37 @@ def credit_off_claim(fx: dict) -> dict | None:
     return {"text": text, "rows": rows}
 
 
+def credit_parts(f: dict, st: dict) -> tuple[int, int]:
+    """#676: (the payer's part, the patient's part) of the credit an item says is owed back (st['credit_cents']); the two
+    always add up to it. The patient's part is what they paid above their share (detection's figures, the 835s' where they
+    size the credit), never more than the credit; the rest is the payer's. A part within the dollar goes with the other
+    one, as detection never names anyone for less: a patient's few cents stay in the payer's refund, so the payer's card
+    asks for what the next step says, and where the payer's part is all but gone (takebacks EMA never posted took it
+    back) the credit is the patient's, so the payer is never asked for the patient's money. Where detection names
+    nobody (who overpaid is not clear), all of it is the payer's to check; where it names the patient alone, all of it is
+    the patient's."""
+    credit = max(0, int(st.get("credit_cents") or 0))
+    e = _ev(f)
+    who = e.get("overpaid_by")
+    if f.get("signal") != "CREDIT_BALANCE" or who in (None, "", "check who overpaid", "nobody"):
+        return credit, 0
+    if who == "the patient":
+        return 0, credit
+    pat = min(credit, max(0, int(e.get("patient_over_cents") or 0)))
+    if pat <= 100:
+        return credit, 0
+    if credit - pat <= 100:
+        return 0, credit
+    return credit - pat, pat
+
+
+def patient_credit(f: dict, st: dict) -> bool:
+    """#676: all of the credit an item says is owed back is the patient's (credit_parts): refunded to the patient (or
+    applied to another balance they owe, with their agreement); no payer is asked or named, and no payer's deadline runs."""
+    theirs, mine = credit_parts(f, st)
+    return f.get("signal") == "CREDIT_BALANCE" and mine > 0 and not theirs
+
+
 def _credit_left(fx: dict, credit: int) -> tuple[int, dict]:
     """The part of a credit EMA shows that is money owed back, and the takebacks EMA never posted: a credit the unposted
     takebacks cover (within $1) is no refund at all, only a posting to fix."""
@@ -5159,7 +5190,16 @@ def _decide(fx: dict, today: str) -> dict:
         payer = e.get("overpaid_by")
         payer = None if payer in (None, "", "check who overpaid") else payer
         part = _takeback_part(tb, left) if tb["cents"] else ""
-        head = (f"EMA shows a credit of {usd(whole)} on this claim: {payer} paid more than it was owed; decide refund or recoupment (owner)."
+        # #676: the patient's money goes back to them, never recouped; only a payer's part is refunded or recouped
+        theirs, mine = credit_parts(f, {"credit_cents": left})
+        head = (f"EMA shows a credit of {usd(whole)} on this claim: the patient paid more than their share; refund it to them (owner)."
+                if mine and not theirs and e.get("patient_share_835_cents") is not None else
+                # no 835 sets the patient's share: EMA's figures name the patient, the payer's answer confirms it
+                f"EMA shows a credit of {usd(whole)} on this claim: the patient paid more than EMA leaves them owing (no 835 sets "
+                "their share); check their share, then refund it to them (owner)." if mine and not theirs else
+                f"EMA shows a credit of {usd(whole)} on this claim: {payer} paid more than they were owed; decide the payer's refund or "
+                "recoupment and refund the patient (owner)." if mine else
+                f"EMA shows a credit of {usd(whole)} on this claim: {payer} paid more than it was owed; decide refund or recoupment (owner)."
                 if payer else f"EMA shows a credit of {usd(whole)} on this claim. Who paid more than they were owed is not clear: check "
                 "who overpaid, then decide refund or recoupment (owner).")
         if tb["cents"] and len(f"{head}{part}{due}") > 300:

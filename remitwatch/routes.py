@@ -312,6 +312,9 @@ def _request(conn: sqlite3.Connection | None, f: dict, st: dict, nx: dict, today
         return {"request": request, "why": why, "also": also, "first": first,
                 "after": (first or {}).get("sent") or (_own_first(f, route, medicare) if first else None)}
     if route == "refund":
+        from . import states as S_
+        if S_.patient_credit(f, st):
+            return none         # #676: the patient's money goes back to the patient; no payer is asked for anything
         return out("overpayment_refund", "Money is owed back to the payer.")
     if route == "call":
         first = _first_level(conn, f, st)
@@ -1210,11 +1213,13 @@ def _claim_by_account(conn: sqlite3.Connection, f: dict) -> dict:
 
 
 def _refund_cents(f: dict, explain: dict) -> int:
-    """The amount the next step says is owed back (story._refund_step, its 'Overpaid by'): the state's credit, else (a
-    payment the payer made twice) the extra payment the archive found, else the open balance below zero."""
+    """The amount the next step says is owed back to the payer (story._refund_step): the state's credit less what the
+    patient paid above their share (#676: refunded to the patient), else (a payment the payer made twice) the extra payment
+    the archive found, else the open balance below zero."""
     st = explain.get("state") or {}
     if int(st.get("credit_cents") or 0) > 0:
-        return int(st["credit_cents"])
+        from . import states
+        return states.credit_parts(f, st)[0]        # #676: the payer's part; the patient's is refunded to the patient
     if st.get("rule") == "possible_overpayment":
         from . import states
         return int((states._archive_hint(f) or {}).get("possible_overpayment_cents") or 0)

@@ -21,6 +21,12 @@ Credit balances: the list's amount and the payer named (sweep 3, the judged list
       amount; a reversal or recoupment of a payment EMA never posted explains none of the credit (O2, O3), the proof says
       why. A refund the practice sent, posted under a number no 835 carries, is no takeback EMA booked (O4): the payer
       may have recovered the same money twice, and the reversal stays all still to post.
+  P1-P6 (#676) A credit the patient alone overpaid goes back to the patient: refund them (or, if they agree, apply it to
+      another balance they owe), beside what they paid against their share (the share every PR line of the 835s sets);
+      no payer is asked, called or recouping, and no payer's deadline or card. A credit both overpaid splits into each
+      part, refunded to whoever paid it (the payer's card asks only its part). A part within the dollar goes with the
+      other one; a payer's part a takeback EMA never posted took back leaves the credit the patient's; a credit nobody
+      is named for keeps its whole amount on the payer's card.
 
 Controls: Medicare's money in EMA above its own 835s keeps today's naming and clock; two other insurers holding money,
 neither named alone; a supplement holding no more than the share is never named; no takeback left unposted keeps EMA's
@@ -970,3 +976,258 @@ def test_o3_a_recoupment_of_a_payment_ema_never_posted_explains_none_of_the_cred
     from remitwatch import story
     nxt = story.explain(store.conn, r["finding_id"], today="2024-09-03")["next_step"]
     assert not any("as a negative payment" in s for s in nxt["steps"]), nxt["steps"]
+
+
+
+def test_p1_a_credit_the_patient_overpaid_is_refunded_to_the_patient_never_recouped_by_a_payer(world, tmp_path):
+    """#676: (a) the payer paid its $480.00 once and its 835 and EMA agree; the patient paid $200.00 against the $120.00
+    share the 835 set: EMA's $80.00 credit is the patient's. The next step listed the payer's payments as who paid, said to
+    call the payer about a recoupment and to let the payer recoup it, gave a payer's refund deadline, and the route card
+    asked the payer for a refund: the payer holds none of it. It says to refund the patient (or apply the money to another
+    balance they owe, if they agree), with what the patient paid against the share, and names no payer, no payer's
+    deadline and no payer's card. (b) The payer paid the claim twice ($480.00 under each of two checks, nothing taken back)
+    and the patient paid $200.00: the payer's $480.00 is refunded or recouped as before (its card asks for $480.00, not the
+    $560.00 credit) and the patient's $80.00 gets its own refund step. (c) No 835 answered the claim: EMA's figures name
+    the patient, and the step says to check the share on the payer's answer before refunding. (d) The payer's 835 set the
+    share; EMA holds $478.00 of the payer's $480.00 and $2.00 from another insurer no 835 carries, so the 835s do not size
+    the credit and EMA's figures do: the 835's share is the one named beside them."""
+    store, lg = world
+    svc, today = D(2025, 12, 31), "2026-07-01"
+    bcbs_answer(store, 61, svc, 1, 19)
+    bcbs_answer(store, 62, svc, 1, 19)
+    bcbs_answer(store, 62, svc, 2, 33, icn="BX6202")
+    bcbs_answer(store, 66, svc, 1, 19)
+    load_claims(store, lg, tmp_path, [bcbs_ema(61, svc, [(1, 480, 21)], patient=200),
+                                      bcbs_ema(62, svc, [(1, 480, 21), (2, 480, 35)], patient=200),
+                                      bcbs_ema(65, svc, [(1, 480, 21)], patient=200),
+                                      bcbs_ema(66, svc, [(1, 478, 21)], patient=200, others=((OTHER_EMA, 2),))], svc)
+    run(store, today=today)
+    from remitwatch import routes, story
+
+    def look(n):
+        r, ev, st = credit_state(store, F.claim_id(n), today)
+        ex = story.explain(store.conn, r["finding_id"], today=today)
+        nxt = ex["next_step"]
+        return ev, st, nxt, " ".join([nxt["action"]] + nxt["steps"]), routes.card(store.conn, r["finding_id"], explain=ex, today=today)
+
+    # (a) the 835 sets the share and every insurer dollar EMA holds is on it
+    ev, st, nxt, text, card = look(61)
+    assert (ev["credit_cents"], ev["overpaid_by"], st["rule"]) == (8000, "the patient", "credit_refund"), (ev["overpaid_by"], st["rule"])
+    assert st["state_basis"] == ("EMA shows a credit of $80.00 on this claim: the patient paid $80.00 more than their share; refund it "
+                                 "to them (owner)."), st["state_basis"]
+    assert nxt["action"] == ("The patient paid more than their share: refund them $80.00, or, if they agree, apply it to another "
+                             "balance they owe. Do not appeal or ask the payer for anything on this line."), nxt["action"]
+    assert nxt["steps"][0] == "What the patient paid: $200.00 in EMA, against a share of $120.00 on the payer's 835.", nxt["steps"]
+    assert nxt["steps"][-1].startswith("Refund the patient (by check, or back to the card they paid with)"), nxt["steps"]
+    for word in ("recoup", "Call the payer", F.PAYERS["bcbs"], BCBS, "Who paid"):
+        assert word not in text, (word, text)
+    assert nxt["deadline"] is None and nxt["basis"].startswith("No payer deadline: the money is the patient's"), nxt["basis"]
+    assert card is None, card
+    # (b) the payer paid twice and the patient paid above the share: each part goes back to whoever paid it
+    ev, st, nxt, text, card = look(62)
+    assert (ev["credit_cents"], st["rule"]) == (56000, "credit_refund") and ev["overpaid_by"] == f"{BCBS} ($480.00) and the patient ($80.00)", ev["overpaid_by"]
+    assert st["state_basis"].endswith("; decide the payer's refund or recoupment and refund the patient (owner)."), st["state_basis"]
+    assert nxt["action"] == (f"Overpaid by $560.00: decide whether to refund $480.00 or let {F.PAYERS['bcbs']} recoup it, and refund the "
+                             "patient the $80.00 they paid above their share. Do not appeal or ask for more on this line."), nxt["action"]
+    assert nxt["steps"][2].startswith("Refund the patient the $80.00 they paid above their share"), nxt["steps"]
+    assert nxt["steps"][1].startswith("Call the payer") and nxt["basis"].startswith("Commercial plans usually ask"), (nxt["steps"], nxt["basis"])
+    assert card and card["request"] == "overpayment_refund", card
+    import json
+    assert "Refund amount: $480.00" in card["copy_all"] and "$560.00" not in json.dumps(card), card["copy_all"]
+    # (c) no 835 answered the claim: EMA's figures name the patient; the payer's answer confirms the share before a refund
+    ev, st, nxt, text, card = look(65)
+    assert (ev["overpaid_by"], bool(ev.get("by_835")), st["rule"]) == ("the patient", False, "credit_refund"), (ev["overpaid_by"], st["rule"])
+    assert st["state_basis"] == ("EMA shows a credit of $80.00 on this claim: the patient paid more than EMA leaves them owing (no 835 "
+                                 "sets their share); check their share, then refund it to them (owner)."), st["state_basis"]
+    assert nxt["action"].startswith("The patient paid more than EMA leaves them owing: check their share on the payer's answer, "
+                                    "then refund them $80.00, or"), nxt["action"]
+    assert nxt["steps"][0] == ("What the patient paid: $200.00 in EMA; EMA's charge less its write-downs and the payers' payments leaves "
+                               "them $120.00 to pay. No 835 sets their share on this claim: check it on the payer's answer before "
+                               "refunding. If the payer paid more than it owed, the money is the payer's, not the patient's."), nxt["steps"]
+    assert nxt["deadline"] is None and "30 days" not in nxt["basis"] and card is None, (nxt["basis"], card)
+    # (d) the 835 set the share, but EMA holds insurer money no 835 carries: the 835's share is named
+    ev, st, nxt, text, card = look(66)
+    assert (ev["overpaid_by"], bool(ev.get("by_835")), ev.get("patient_share_835_cents")) == ("the patient", False, 12000), ev
+    assert st["state_basis"] == ("EMA shows a credit of $80.00 on this claim: the patient paid more than their share; refund it to them "
+                                 "(owner)."), st["state_basis"]
+    assert nxt["action"].startswith("The patient paid more than their share: refund them $80.00, or"), nxt["action"]
+    assert nxt["steps"][0] == "What the patient paid: $200.00 in EMA, against a share of $120.00 on the payer's 835.", nxt["steps"]
+    assert "recoup" not in text and card is None, (text, card)
+
+
+def test_p2_a_patient_part_within_a_dollar_stays_in_the_payers_refund(world, tmp_path):
+    """#676: EMA posted the payer's $480.00 under two checks (one 835 on file, so EMA's figures size the credit, not the
+    835s) and the patient paid 50 cents above the $120.00 share. Within the dollar the app treats as noise the patient is
+    never named (detection names the payer alone), so the next step says to refund or let the payer recoup the whole
+    $480.50: the payer's card asks for the same $480.50, never $480.00 (the card took the patient's 50 cents out while the
+    step kept them in)."""
+    store, lg = world
+    svc, today = D(2025, 12, 31), "2026-07-01"
+    bcbs_answer(store, 67, svc, 1, 19)
+    load_claims(store, lg, tmp_path, [bcbs_ema(67, svc, [(1, 480, 21), (2, 480, 35)], patient=120.5)], svc)
+    run(store, today=today)
+    from remitwatch import routes, story
+    r, ev, st = credit_state(store, F.claim_id(67), today)
+    assert (ev["credit_cents"], ev["overpaid_by"], ev["patient_over_cents"], st["rule"], st["credit_cents"]) == \
+        (48050, BCBS, 50, "credit_refund", 48050) and not ev.get("by_835"), (ev["overpaid_by"], ev.get("by_835"), st["rule"])
+    ex = story.explain(store.conn, r["finding_id"], today=today)
+    nxt = ex["next_step"]
+    assert nxt["action"] == (f"Overpaid by $480.50: decide whether to refund it or let {F.PAYERS['bcbs']} recoup it. Do not appeal or ask "
+                             "for more on this line."), nxt["action"]
+    assert not any(s.startswith("Refund the patient") for s in nxt["steps"]), nxt["steps"]
+    card = routes.card(store.conn, r["finding_id"], explain=ex, today=today)
+    assert card and card["request"] == "overpayment_refund", card
+    assert "Refund amount: $480.50" in card["copy_all"], card["copy_all"]
+
+
+def test_p3_a_credit_nobody_is_named_for_keeps_its_whole_amount_on_the_payers_card(world, tmp_path):
+    """#676: the payer paid its $480.00 once and EMA holds that; two other insurers EMA holds money from ($60.00 and $50.00,
+    none of their answers on file) and the patient's $300.00 against the 835's $120.00 share make a $290.00 credit. The
+    payer is cleared and neither other insurer alone holds the $110.00 above what was owed, so detection names nobody
+    ('check who overpaid'), though its figures put $180.00 on the patient. The next step never splits off a patient's
+    refund detection did not name: it and the payer's card both carry the whole $290.00."""
+    store, lg = world
+    svc, today = D(2025, 12, 31), "2026-07-01"
+    bcbs_answer(store, 68, svc, 1, 19)
+    load_claims(store, lg, tmp_path, [bcbs_ema(68, svc, [(1, 480, 21)], patient=300, others=((OTHER_EMA, 60), (LIFE_EMA, 50)))], svc)
+    run(store, today=today)
+    from remitwatch import routes, story
+    r, ev, st = credit_state(store, F.claim_id(68), today)
+    assert (ev["credit_cents"], ev["overpaid_by"], ev["patient_over_cents"], st["rule"], st["credit_cents"]) == \
+        (29000, "check who overpaid", 18000, "credit_refund", 29000) and not ev.get("by_835"), (ev["overpaid_by"], ev.get("patient_over_cents"), st["rule"])
+    ex = story.explain(store.conn, r["finding_id"], today=today)
+    nxt = ex["next_step"]
+    assert nxt["action"].startswith("Overpaid by $290.00: decide whether to refund it or let "), nxt["action"]
+    assert not any(s.startswith("Refund the patient") for s in nxt["steps"]) and "$180.00" not in " ".join(nxt["steps"]), nxt["steps"]
+    card = routes.card(store.conn, r["finding_id"], explain=ex, today=today)
+    assert card and card["request"] == "overpayment_refund" and "Refund amount: $290.00" in card["copy_all"], card
+
+
+def test_p4_the_patients_share_beside_their_refund_is_every_pr_line_the_835_sets(world, tmp_path):
+    """#676: the payer's 835 pays $480.00 and sets the patient's share at $120.00 in two parts, coinsurance (PR-2 $100.00)
+    and a charge the plan does not cover (PR-96 $20.00); the patient paid $300.00. The 835s size the $180.00 credit, all
+    the patient's. The step names the share the 835s size it by, $120.00, never the $100.00 of the deductible,
+    coinsurance and copay alone (a refund of $180.00 beside a $100.00 share would not add up)."""
+    store, lg = world
+    n, svc, today = 69, D(2025, 12, 31), "2026-07-01"
+    remit(store, trace=f"88900{n}01", paid_on=_day(svc, 19).isoformat(),
+          claims=[{"pcn": F.claim_id(n), "icn": f"BX{n}01", "lines": [ln("17311", 1000, 480, [("CO", "45", 400), ("PR", "2", 100), ("PR", "96", 20)],
+                                                                         svc=svc.isoformat())]}])
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21)], patient=300)], svc)
+    run(store, today=today)
+    from remitwatch import routes, story
+    r, ev, st = credit_state(store, F.claim_id(n), today)
+    assert (ev["credit_cents"], ev["overpaid_by"], (ev.get("by_835") or {}).get("patient_share_cents"), ev.get("patient_share_835_cents"),
+            st["rule"], st["credit_cents"]) == (18000, "the patient", 12000, 10000, "credit_refund", 18000), (ev["overpaid_by"], ev.get("by_835"), st["rule"])
+    ex = story.explain(store.conn, r["finding_id"], today=today)
+    nxt = ex["next_step"]
+    assert nxt["action"].startswith("The patient paid more than their share: refund them $180.00, or"), nxt["action"]
+    assert nxt["steps"][0] == "What the patient paid: $300.00 in EMA, against a share of $120.00 on the payer's 835.", nxt["steps"]
+    assert routes.card(store.conn, r["finding_id"], explain=ex, today=today) is None
+
+
+def test_p5_a_payers_part_a_takeback_ema_never_posted_took_back_leaves_the_patients_refund_alone(world, tmp_path):
+    """#676: the payer paid the claim twice ($480.00 under each of two claim numbers) and reversed the second payment
+    (FB, the balance carried forward); EMA posted both payments and never the reversal, and the patient paid $300.00
+    against the $120.00 share. EMA's $660.00 credit is the payer's $480.00 and the patient's $180.00; the payer's part is
+    the reversal EMA never posted, so the $180.00 owed back is the patient's alone. The next step said to refund $0.00 or
+    let the payer recoup it, and the payer's card asked for $180.00, the patient's money: it is the patient's refund, after
+    the reversal is posted, with no payer card and no payer's deadline."""
+    store, lg = world
+    n, svc, today = 70, D(2025, 12, 31), "2026-07-01"
+    bcbs_answer(store, n, svc, 1, 19)
+    bcbs_answer(store, n, svc, 2, 33)
+    bcbs_answer(store, n, svc, 3, 90, icn=f"BX{n}02", status="22", sign=-1, plb=[("FB", f"BX{n}02 {F.claim_id(n)}", -480)])
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21), (2, 480, 35)], patient=300)], svc)
+    run(store, today=today)
+    from remitwatch import routes, story
+    r, ev, st = credit_state(store, F.claim_id(n), today)
+    assert (ev["credit_cents"], ev["overpaid_by"], st["rule"], st["credit_cents"], st["takeback"]["cents"], r["shortfall_cents"]) == \
+        (66000, f"{BCBS} ($480.00) and the patient ($180.00)", "credit_refund", 18000, 48000, 18000), (ev["overpaid_by"], st["rule"], st["state_basis"])
+    assert st["state_basis"].startswith("EMA shows a credit of $660.00 on this claim: the patient paid more than their share; refund it to "
+                                        "them (owner). Of it, ") and st["state_basis"].endswith("; the other $180.00 was overpaid."), st["state_basis"]
+    assert "recoup" not in st["state_basis"], st["state_basis"]
+    ex = story.explain(store.conn, r["finding_id"], today=today)
+    nxt = ex["next_step"]
+    text = " ".join([nxt["action"]] + nxt["steps"])
+    assert nxt["action"] == ("The patient paid more than their share: refund them $180.00, or, if they agree, apply it to another "
+                             "balance they owe. Do not appeal or ask the payer for anything on this line."), nxt["action"]
+    assert nxt["steps"][0].startswith("First post ") and "takeback of $480.00" in nxt["steps"][0], nxt["steps"]
+    assert nxt["steps"][1] == "What the patient paid: $300.00 in EMA, against a share of $120.00 on the payer's 835.", nxt["steps"]
+    for word in ("recoup", "Call the payer", "refund $0", "Who paid"):
+        assert word not in text, (word, text)
+    assert nxt["deadline"] is None and nxt["basis"].startswith("No payer deadline: the money is the patient's"), nxt["basis"]
+    assert routes.card(store.conn, r["finding_id"], explain=ex, today=today) is None
+
+
+def test_p6_a_credit_both_overpaid_by_emas_figures_says_so_and_splits_the_refunds(world, tmp_path):
+    """#676: EMA posted the payer's $480.00 under two checks (one 835 on file, so EMA's figures size the credit) and the
+    patient paid $300.00 against the $120.00 share: detection names both, the payer for $480.00 and the patient for
+    $180.00. The item's words said the two 'paid more than it was owed; decide refund or recoupment', with no word of
+    the patient's refund: they say the payer's refund or recoupment and the patient's refund are both to decide, the
+    step splits the two, and the payer's card asks for the payer's $480.00 alone."""
+    store, lg = world
+    n, svc, today = 71, D(2025, 12, 31), "2026-07-01"
+    bcbs_answer(store, n, svc, 1, 19)
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21), (2, 480, 35)], patient=300)], svc)
+    run(store, today=today)
+    from remitwatch import routes, story
+    r, ev, st = credit_state(store, F.claim_id(n), today)
+    assert (ev["credit_cents"], ev["overpaid_by"], ev["patient_over_cents"], st["rule"], st["credit_cents"]) == \
+        (66000, f"{BCBS} ($480.00) and the patient ($180.00)", 18000, "credit_refund", 66000) and not ev.get("by_835"), (ev["overpaid_by"], st["rule"])
+    assert st["state_basis"] == (f"EMA shows a credit of $660.00 on this claim: {BCBS} ($480.00) and the patient ($180.00) paid more than "
+                                 "they were owed; decide the payer's refund or recoupment and refund the patient (owner)."), st["state_basis"]
+    ex = story.explain(store.conn, r["finding_id"], today=today)
+    nxt = ex["next_step"]
+    assert nxt["action"] == (f"Overpaid by $660.00: decide whether to refund $480.00 or let {F.PAYERS['bcbs']} recoup it, and refund the "
+                             "patient the $180.00 they paid above their share. Do not appeal or ask for more on this line."), nxt["action"]
+    assert nxt["steps"][2].startswith("Refund the patient the $180.00 they paid above their share"), nxt["steps"]
+    card = routes.card(store.conn, r["finding_id"], explain=ex, today=today)
+    assert card and card["request"] == "overpayment_refund", card
+    assert "Refund amount: $480.00" in card["copy_all"] and "$660.00" not in json.dumps(card), card["copy_all"]
+
+
+def test_p7_the_split_of_a_credit_always_adds_up_to_it_whatever_the_evidence_holds():
+    """#676: states.credit_parts, the one rule the reason line, the next step and the payer's card read: the payer's
+    part and the patient's always add up to the credit, never below zero. A credit detection names the patient's alone is
+    all theirs, even where its figure for the patient is missing or short; a part within the dollar goes with the other
+    one ($1.00 of the payer's beside the patient's goes to the patient, $1.01 does not); a figure above the credit is cut
+    to it; a credit nobody is named for, or named to nobody, is all the payer's to check; a zero, negative or missing
+    credit splits into nothing; another signal, or evidence that cannot be read, is all the payer's."""
+    from remitwatch import states as S
+    both = f"{BCBS} ($480.00) and the patient ($180.00)"
+
+    def f(who=None, pat=None, signal="CREDIT_BALANCE", raw=None):
+        ev = {k: v for k, v in (("overpaid_by", who), ("patient_over_cents", pat)) if v is not None}
+        return {"signal": signal, "evidence": raw if raw is not None else json.dumps(ev)}
+
+    cases = [
+        (f("the patient"), 8000, (0, 8000)),
+        (f("the patient", 2000), 8000, (0, 8000)),
+        (f("the patient", 8000), 8000, (0, 8000)),
+        (f(both, 18000), 66000, (48000, 18000)),
+        (f(both, 18000), 18000, (0, 18000)),
+        (f(both, 18000), 18100, (0, 18100)),
+        (f(both, 18000), 18101, (101, 18000)),
+        (f(both, 100), 48100, (48100, 0)),
+        (f(both, 101), 48101, (48000, 101)),
+        (f(both, 99999), 18000, (0, 18000)),
+        (f(both, -500), 48000, (48000, 0)),
+        (f("check who overpaid", 18000), 29000, (29000, 0)),
+        (f("nobody", 18000), 29000, (29000, 0)),
+        (f(None, 18000), 29000, (29000, 0)),
+        (f("", 18000), 29000, (29000, 0)),
+        (f("the patient", 8000), 0, (0, 0)),
+        (f("the patient", 8000), -500, (0, 0)),
+        (f("the patient", 8000), None, (0, 0)),
+        (f(both, 18000), -66000, (0, 0)),
+        (f("the patient", 8000, signal="UNDERPAID"), 8000, (8000, 0)),
+        (f(raw="{not json"), 8000, (8000, 0)),
+        (f(raw="[1, 2]"), 8000, (8000, 0)),
+        ({"signal": "CREDIT_BALANCE", "evidence": {"overpaid_by": "the patient"}}, 2_000_000_000_00, (0, 2_000_000_000_00)),
+    ]
+    for item, credit, want in cases:
+        got = S.credit_parts(item, {"credit_cents": credit})
+        assert got == want, (item, credit, got, want)
+        assert sum(got) == max(0, int(credit or 0)) and min(got) >= 0, (item, credit, got)
+        assert S.patient_credit(item, {"credit_cents": credit}) == (item["signal"] == "CREDIT_BALANCE" and got[1] > 0 and not got[0]), (item, credit, got)

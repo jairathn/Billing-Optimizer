@@ -2789,16 +2789,30 @@ def _refund_step(f: dict, fx: dict, st: dict, bal: dict, deadline: str | None, b
                  "Post the refund or the recoupment in EMA so the line shows what the payer finally paid."]
     else:
         credit = st.get("credit_cents") or (-bal.get("open_cents", 0) if bal.get("open_cents", 0) < 0 else 0)
+        theirs, mine = S.credit_parts(f, dict(st, credit_cents=credit))
+        tb = st.get("takeback")
+        posted = (f"First post {S._takeback_words(tb)} in EMA: EMA never posted {'them' if S._takeback_many(tb) else 'it'}, so that "
+                  "part of EMA's credit is not money owed back.") if tb and tb.get("cents") else None
+        if mine and not theirs:
+            # #676: all of it is the patient's (they alone paid above their share, or the payer's part was taken back): it
+            # goes back to them; no payer is asked, named or recouping, and no payer's deadline runs
+            action, steps = _patient_refund_step(S._ev(f), mine)
+            return (action, ([posted] if posted else []) + steps, "Billing lead; owner decides", None,
+                    "No payer deadline: the money is the patient's. Refund it (or apply it, with their agreement) without delay")
         # the insurer the 835s show paid too much (remitwatch.once.credit_overpayer, M2), never every payer that paid
         named = (S._ev(f).get("overpayer") or {}).get("payer") if f.get("signal") == "CREDIT_BALANCE" else None
-        action = (f"Overpaid by {usd(credit)}: decide whether to refund it or let {named or ', '.join(payers) or grp} recoup it. Do not appeal "
-                  "or ask for more on this line.")
+        # #676: the part the patient paid above their share is refunded to them, never recouped by a payer
+        action = (f"Overpaid by {usd(credit)}: decide whether to refund "
+                  + (f"{usd(theirs)} or let {named or ', '.join(payers) or grp} recoup it, and refund the patient the {usd(mine)} they "
+                     "paid above their share." if mine else f"it or let {named or ', '.join(payers) or grp} recoup it.")
+                  + " Do not appeal or ask for more on this line.")
         steps = [who_paid, "Call the payer (or use its portal) to confirm which plan is primary and whether it will recoup or wants a refund check.",
                  "Sign the refund (or record the recoupment) and post it in EMA so the credit clears."]
-        tb = st.get("takeback")
-        if tb and tb.get("cents"):
-            steps.insert(0, f"First post {S._takeback_words(tb)} in EMA: EMA never posted {'them' if S._takeback_many(tb) else 'it'}, so that "
-                            "part of EMA's credit is not money owed back.")
+        if mine:
+            steps.insert(2, f"Refund the patient the {usd(mine)} they paid above their share (by check, or back to the card they paid "
+                            "with), or, if they agree, apply it to another balance they owe.")
+        if posted:
+            steps.insert(0, posted)
     if f.get("signal") == "CREDIT_BALANCE" and f.get("appeal_deadline"):
         # only the refund date detection set (Medicare's 60 days from finding it), never an appeal window
         deadline, basis = f["appeal_deadline"], f.get("deadline_basis") or basis
@@ -2806,6 +2820,30 @@ def _refund_step(f: dict, fx: dict, st: dict, bal: dict, deadline: str | None, b
         deadline = None
         basis = "Commercial plans usually ask for an identified overpayment back within 30 days; Medicare within 60 days of finding it"
     return action, steps, "Billing lead; owner decides", deadline, basis
+
+
+def _patient_refund_step(ev: dict, cents: int) -> tuple[str, list[str]]:
+    """#676: (action, steps) for a credit the patient alone overpaid: what they paid against their share (the payer's 835,
+    else EMA's figures, which the payer's answer must confirm before anything is refunded), then the refund or, with their
+    agreement, the money applied to another balance they owe."""
+    by = ev.get("by_835") if isinstance(ev.get("by_835"), dict) else {}
+    share = by.get("patient_share_cents") if by else ev.get("patient_share_835_cents")
+    paid = ev.get("patient_paid_cents")
+    said = f"{usd(paid)} in EMA" if paid is not None else "see the patient's payments on this claim in EMA"
+    if share is not None:
+        action = (f"The patient paid more than their share: refund them {usd(cents)}, or, if they agree, apply it to another balance "
+                  "they owe. Do not appeal or ask the payer for anything on this line.")
+        first = f"What the patient paid: {said}, against a share of {usd(share)} on the payer's 835."
+    else:
+        owes = max(0, int(ev.get("owed_after_write_downs_cents") or 0) - int(ev.get("insurance_paid_cents") or 0))
+        action = (f"The patient paid more than EMA leaves them owing: check their share on the payer's answer, then refund them "
+                  f"{usd(cents)}, or, if they agree, apply it to another balance they owe. Do not appeal or ask for more on this line.")
+        first = (f"What the patient paid: {said}; EMA's charge less its write-downs and the payers' payments leaves them "
+                 f"{usd(owes)} to pay. No 835 sets their share on this claim: check it on the payer's answer before refunding. If "
+                 "the payer paid more than it owed, the money is the payer's, not the patient's.")
+    return action, [first,
+                    "If the patient owes on another visit, ask whether they want the credit applied there instead, and note their answer.",
+                    "Refund the patient (by check, or back to the card they paid with) and post the refund in EMA so the credit clears."]
 
 
 def _part_note(r: dict) -> str:

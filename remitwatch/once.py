@@ -1218,7 +1218,11 @@ def credit_decided(ev: dict, whole: int, res: dict, put, due: str = "") -> dict 
                    f"paid no more than their share: EMA's postings differ from the 835s by {_usd(gap)}. Fix the posting; nobody is owed")
     parts = ([f"{b.get('payer') or 'a payer'} paid {_usd(payer_over)} more than it owed (its 835s)"] if payer_over > TOLERANCE_CENTS else []) \
         + ([f"the patient paid {_usd(pat_over)} more than their share"] if pat_over > TOLERANCE_CENTS else [])
-    text = f"EMA shows a credit of {_usd(whole)} on this claim: {' and '.join(parts)}; decide refund or recoupment (owner)."
+    # #676: the patient's money is refunded to them, never recouped; only a payer's is refunded or recouped
+    end = ("refund it to them (owner)." if payer_over <= TOLERANCE_CENTS else
+           "decide the payer's refund or recoupment and refund the patient (owner)." if pat_over > TOLERANCE_CENTS else
+           "decide refund or recoupment (owner).")
+    text = f"EMA shows a credit of {_usd(whole)} on this claim: {' and '.join(parts)}; {end}"
     if gap > TOLERANCE_CENTS:
         text += f" The other {_usd(gap)} is EMA's own posting: fix it; nobody is owed it."
     res["credit_cents"] = payer_over + pat_over
