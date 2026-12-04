@@ -8075,6 +8075,10 @@ class Detector:
         # secondary (CLP02 2 or 3, a crossover) or otherwise, still waits for its primary's remittance (trace finding T-C2):
         # it counts as answered only when that payer is the one EMA billed, which is known once EMA's rows are read (below).
         answered: set[str] = set()
+        # the claims of those a payer answered as primary on a remittance on file: only these carry a visit for the one-visit
+        # rule below, as only the 835 pass works an answer (an answer only EMA's ERA lines show has no item to take the
+        # older bill's work, so that bill stays chased: the 837 pass's rule, prim_bills, reads the remittances alone too)
+        remitted: set[str] = set()
         bill_last: dict[str, str] = {}          # each bill's newest answer of any kind (a submission sent again went out after it)
         bill_answered: dict[str, str] = {}      # each bill's newest answer that counts
         # a bill whose only answers are one payer's denial as primary because another payer covers it first and then its
@@ -8088,6 +8092,7 @@ class Detector:
             bill_last[b] = max(bill_last.get(b, ""), paid_on or "")
             if primary and b not in cob:
                 answered.add(pcn)
+                remitted.add(pcn)
                 bill_answered[b] = max(bill_answered.get(b, ""), paid_on or "")
         second: dict[str, list[tuple]] = defaultdict(list)     # claim id -> the other payers' answers: (date, payer group, paid, CLP02)
         for pcn, st, paid_on, name, cfi, paid in c.execute(
@@ -8166,8 +8171,8 @@ class Detector:
             got = paid_visits.get(hash((patient, x[1], x[0])))
             return bool(got) and part_fits(item_part(x), {p for p, bills in got.items() if bills - {b}})
         claims: dict[str, dict] = {}
-        # the claims a payer answered (on a remittance as its primary, or EMA's posting of its answer): each one's EMA patient,
-        # the day it went out and its charged services, for the one-visit rule (a newer bill answered carries the visit)
+        # the claims a payer answered as its primary on a remittance on file (remitted): each one's EMA patient, the day it
+        # went out and its charged services, for the one-visit rule (a newer bill answered carries the visit)
         ans_visits: dict[str, list] = {}        # claim id -> [Counter(patients), sent, bill made, {(code, date, modifiers)}, voids]
         for (cid, fam, act, item_id, cpt, mods, units, charges, ins_paid, paid, payer, payer_id, patient, provider, dos, created,
              status, _state, sent, denied_on, sha, row, method) in c.execute(
@@ -8184,6 +8189,8 @@ class Detector:
                     voted.add(cid)
                 if act == "charge" and cpt and patient and dos and hash((cid, cpt, dos)) in paid_lines:
                     paid_visits.setdefault(hash((patient, dos, cpt)), {}).setdefault(component_of(mods), set()).add(bill_of(cid))
+                if cid not in remitted:
+                    continue
                 av = ans_visits.get(cid)
                 if av is None:
                     av = ans_visits[cid] = [Counter(), "", "", set(), set()]
@@ -8553,11 +8560,12 @@ class Detector:
                     mark = (cd["sent"], cd["pcn"])
                     if h not in newest_for or mark > newest_for[h][0]:
                         newest_for[h] = (mark, cd["b"])
-        # a newer bill of the visit that a payer answered (as primary on a remittance, or EMA's posting of its answer)
-        # carries it too: the visit's answer is on the newest bill, so the bill the practice replaced keeps giving way once
-        # the newer one is answered (with a denial, say) and is not chased beside that answer; the older item's work goes to
-        # the answer's item (the exports' side of fx-837-r2-6, as _837_answered_carriers does for the 837 pass). The same EMA
-        # patient's visit, date, code and part, by the day each bill went out
+        # a newer bill of the visit that a payer answered as primary on a remittance on file carries it too: the visit's
+        # answer is on the newest bill, so the bill the practice replaced keeps giving way once the newer one is answered
+        # (with a denial, say) and is not chased beside that answer; the older item's work goes to the answer's item (the
+        # exports' side of fx-837-r2-6, as _837_answered_carriers does for the 837 pass). An answer only EMA's ERA lines show
+        # carries nothing: no rule works it from there, so the older bill stays chased. The same EMA patient's visit, date,
+        # code and part, by the day each bill went out
         answered_carrier: dict[str, list] = {}
         for cid, (pats, sent_a, made_a, lines_a, voids_a) in ans_visits.items():
             day = sent_a or made_a
