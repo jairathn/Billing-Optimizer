@@ -2844,8 +2844,9 @@ class Detector:
         A PLB entry is skipped where a reversal of the claim the same day already took back as much (not a J1: it withholds
         the new payment beside the reversal), and where that payer's reversal of the claim (any date) already took the claim
         back and carried its balance forward under a reference naming no claim: the entry recovers that balance, not the
-        claim's payment again. What the PLB entries took from each payment is kept (self.plb_took), for the services a
-        takeback left unpaid (_taken_back_items)."""
+        claim's payment again. What the PLB entries took from each payment is kept (self.plb_took), and what each reversal
+        took, sent with its service lines or without them (self.rev_took, review B-6), for the services a takeback left
+        unpaid (_taken_back_items)."""
         when = lambda l: l.get("payment_date") or l.get("txn_payment_date") or ""          # noqa: E731
         payer = lambda l: l.get("payer_id") or l.get("payer_name")                         # noqa: E731
         payer_word = lambda name: re.sub(r"[^A-Z0-9]", "", (name or "").upper())         # noqa: E731
@@ -2876,8 +2877,9 @@ class Detector:
         # what the PLB entries took from each payment: (the payment's line, the day, cents, the entry: its reference, reasons,
         # payer name), for the services a takeback left unpaid (_taken_back_items)
         self.plb_took: list[tuple] = []
-        # what each line reversal took (payment line, day, cents, entry): judged by _taken_back_items as the recoupments are,
-        # so a reversal no new answer, payment or denial followed is on an item (m1-fx-ledger-1)
+        # what each reversal took (payment line, day, cents, entry), a line reversal or one sent without service lines: judged
+        # by _taken_back_items as the recoupments are, so a reversal no new answer, payment or denial followed is on an item
+        # (m1-fx-ledger-1, review B-6)
         self.rev_took: list[tuple] = []
         # the payments whose takeback is on an item of its own (a TAKEBACK item of the line, or the recoupment's own listing),
         # and those whose takeback the payer's own denial of the service carries (_taken_back_items), marked in ledger_taken
@@ -3075,11 +3077,19 @@ class Detector:
         # none: its recoupments take back nothing of their own (fx-ledger-r2-1)
         self.plb_claimed: dict[tuple, int] = {}
         self.plb_entries = dict(entries_of)
-        takebacks += [(tuple(x for x in (pcn, cn) if x), -paid, day, ("key", who), "reversal") for pcn, cn, paid, day, who in self.conn.execute(
-            """SELECT c.patient_control_number, c.payer_claim_control_number, c.paid_cents, COALESCE(c.payment_date, t.payment_date), COALESCE(t.payer_id, t.payer_name)
-               FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
-               WHERE t.superseded = 0 AND c.claim_status_code = '22' AND c.paid_cents < 0
-                 AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.claim_key = c.claim_key)""")]
+        # the reversals sent without service lines, and the payer name each was sent under (the smallest, whatever order the
+        # remittances were read in): what they take is judged as a line reversal's is (rev_took, review B-6)
+        lineless: dict[tuple, str] = {}
+        for pcn, cn, paid, day, who, pname in self.conn.execute(
+                """SELECT c.patient_control_number, c.payer_claim_control_number, c.paid_cents, COALESCE(c.payment_date, t.payment_date),
+                          COALESCE(t.payer_id, t.payer_name), t.payer_name
+                   FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
+                   WHERE t.superseded = 0 AND c.claim_status_code = '22' AND c.paid_cents < 0
+                     AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.claim_key = c.claim_key)"""):
+            k = (tuple(x for x in (pcn, cn) if x), day, ("key", who))
+            takebacks.append((k[0], -paid, day, k[2], "reversal"))
+            if pname and (not lineless.get(k) or pname < lineless[k]):
+                lineless[k] = pname
         by_id: dict[str, set] = defaultdict(set)        # claim id -> claims
         by_number: dict[str, set] = defaultdict(set)    # payer claim number -> claims
         if takebacks:
@@ -3140,6 +3150,13 @@ class Detector:
                 for l in sorted(paid, key=lambda l: (left[l["line_key"]] != amount, -left[l["line_key"]], l["line_key"])):
                     take = min(left[l["line_key"]], amount)
                     take_from(l, take, day, entry)
+                    if kind == "reversal" and take > 0:
+                        # a reversal sent without service lines took this payment back as a line reversal would: judged
+                        # with them, so a payment it took that no new answer followed is on an item (review B-6: it was on
+                        # none, and in no Data-tab count)
+                        self.rev_took.append((l, day or "", take, {
+                            "claim": refs_[0], "reasons": ["reversal"], "payer": lineless.get((refs_, day, by)) or l.get("payer_name"),
+                            "cents": take, "day": day or "", "reference": None, "reversal": True}))
                     amount -= take
                     if amount <= 0:
                         break
