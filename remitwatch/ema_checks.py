@@ -52,6 +52,7 @@ from typing import Any, Callable, Iterable, Iterator, Sequence
 from . import ema_ledger as el
 from . import ema_reports as er
 from . import rarely_paid
+from . import runlog
 from . import stakes            # guard JLM: EMA's items read against the 835s (C14, C17)
 from .codes import (ADD_ON_CODES, EM_CODES, MPPR_CODES, UNKNOWN_PART, appeal_rule, component_of, corrected_rule, filing_rule,
                     part_fits, rule_at, window_end)
@@ -4179,6 +4180,19 @@ def _worth_more_paid(ln: dict, day: Iterable[tuple], per_unit: float, grp: str |
     return best[1] if best else None
 
 
+def _once_a_pass():
+    """True the first time each name is asked for, then False: a callback of detection's that raises inside ema_denials is
+    logged once a pass, not once for each of thousands of lines (CLAUDE.md: never caught without logging)."""
+    seen: set[str] = set()
+
+    def once(name: str) -> bool:
+        if name in seen:
+            return False
+        seen.add(name)
+        return True
+    return once
+
+
 def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Callable | None = None,
                 ratio: Callable | None = None, has_835_finding: Callable | None = None,
                 paid_share: Callable | None = None, share: Callable | None = None) -> list[dict]:
@@ -4293,6 +4307,8 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
     decisions = _meta(conn, POLICY_KEY, {}) or {}
     ema_share: dict[tuple, list] = {}
 
+    once = _once_a_pass()
+
     def measure(grp: str, cpt: str) -> tuple | None:
         """(paid, answered): the services of this payer and code since 2025 it answered and paid (rule 4.2's measure),
         when at least 20 are on file, else None."""
@@ -4300,7 +4316,9 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
         if paid_share is not None:
             try:
                 got = paid_share(grp, cpt)
-            except Exception:       # noqa: BLE001  (a rule that cannot tell decides nothing)
+            except Exception as exc:       # noqa: BLE001  (a rule that cannot tell decides nothing; logged once a pass)
+                if once("paid_share"):
+                    runlog.caught(exc, "ema_checks:paid_share", level="warning")
                 got = None
         if not got:
             if not ema_share:
@@ -4345,8 +4363,9 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                 try:
                     if has_835_finding(ln["bill"], ln["svc"], ln["cpt"]):
                         continue
-                except Exception:       # noqa: BLE001
-                    pass
+                except Exception as exc:       # noqa: BLE001  (the line is read as having no 835 item; logged once a pass)
+                    if once("has_835_finding"):
+                        runlog.caught(exc, "ema_checks:has_835_finding", level="warning")
         elif ln["link"] in link_835:
             continue
         if unpaid:
@@ -4411,7 +4430,9 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             if ratio is not None:
                 try:
                     q = ratio(dgrp, ln["cpt"])
-                except Exception:       # noqa: BLE001
+                except Exception as exc:       # noqa: BLE001  (sized at the fallback share; logged once a pass)
+                    if once("ratio"):
+                        runlog.caught(exc, "ema_checks:ratio", level="warning")
                     q = None
             if q:
                 expected, basis = int(round(charge * q)), f"the charge x what {dgrp} paid of the charge for {ln['cpt']} over 12 months"

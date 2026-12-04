@@ -250,8 +250,9 @@ def _decision_counts(conn: sqlite3.Connection, since: str) -> dict:
         runs = [{"run_id": rid, "n": n} for rid, n in cur.execute(
             "SELECT run_id, COUNT(*) FROM item_decisions WHERE at >= ? GROUP BY 1 ORDER BY 1 DESC LIMIT 60", (since,))]
         return {"by_kind_and_rule": by, "by_run": runs}
-    except sqlite3.Error:
-        return {"note": "no decision log in this store yet"}
+    except sqlite3.Error as exc:
+        runlog.caught(exc, "diagnose:decisions", level="warning")
+        return {"note": "no decision log in this store yet", "error": type(exc).__name__}
 
 
 SELFCHECK_SKIP = ("selfcheck_held",)       # the held worklist itself: item rows, not history

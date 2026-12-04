@@ -987,6 +987,16 @@ def second_rate_reason(ratio: float, key_tier: str, tiers: Counter, states: Coun
     return ". ".join(parts) + ".", True
 
 
+def _left_out_note(note: str, n: int, k: int) -> str:
+    """A new routine-rate review's note when it leaves claims out (Detector._listed_or_due): its reason counts all `n` lines
+    the payer paid at the amount, and `k` of them, past their due dates before any review listed them, are not on it. The
+    note says so, so its counts and the claims it lists add up for a person checking it by hand."""
+    said = (f"{k} of them were past their due dates before any review listed them, so they are not listed here" if k > 1
+            else "1 of them was past its due date before any review listed it, so it is not listed here")
+    head = note.strip().rstrip(".")
+    return (head + ". " if head else "") + f"The payer paid this amount on {n} lines in all. {said}."
+
+
 # Items that stand for many claims, each with its own filing deadline (evidence 'deadlines'): a routine-rate review and a
 # repricing request. Their amount is every claim's; the deadline views count each claim by its own date (pattern_windows).
 PATTERN_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE")
@@ -1032,22 +1042,65 @@ def owner_open_sql(alias: str = "") -> str:
     return f"({owner_work_sql(alias)} AND COALESCE({alias}stale, 0) = 0 AND {alias}work_state IN ({states}))"
 
 
-def pattern_windows(conn: sqlite3.Connection, statuses: tuple = ("open",)) -> list[tuple]:
+def pattern_windows(conn: sqlite3.Connection, statuses: tuple = ("open",), today: str | None = None,
+                    target: bool = False) -> list[tuple]:
     """Every claim filing deadline of the findings that stand for many claims (PATTERN_SIGNALS: a routine-rate review, a
     repricing request) with these statuses, as (finding_id, payer_group, procedure_code, deadline, lines, cents of
     shortfall). Such a finding stands for many claims with their own deadlines, so the deadline views (summary, the due
     filter, Progress, the deadline alert, the weekly report) count its claims rather than the single date on its row. A
-    deadline of None is a line whose window is unknown."""
+    deadline of None is a line whose window is unknown.
+    Each claim is dated as a one-off item of it is (release check F1): a row of 'deadlines' is [due, claims, cents], with
+    the payer's own last day after it where that is later ([due, claims, cents, last day]), and the deadline given is the
+    one every deadline view counts a one-off item by on `today` (the practice's day unless given): our target until it
+    passes, then the payer's own last day (states.last_day). `target`: our target date itself, as the Worklist's "valid"
+    filter dates a one-off item (api._filters)."""
+    from .states import last_day
+    if not target and not today:
+        from .runtime import practice_today
+        today = practice_today()
     q = ",".join("?" * len(statuses))
     out = []
     for fid, grp, code, ev in conn.execute(f"""SELECT finding_id, payer_group, procedure_code, evidence FROM findings
                                               WHERE signal IN {PATTERN_SQL} AND COALESCE(stale,0)=0 AND status IN ({q})""", tuple(statuses)):
         try:
             dl = (json.loads(ev) if ev else {}).get("deadlines") or []
-        except ValueError:
-            dl = []
-        out += [(fid, grp, code, x[0], x[1] or 0, x[2] or 0) for x in dl if isinstance(x, list) and len(x) == 3]
+        except ValueError as exc:
+            from . import runlog
+            runlog.caught(exc, "detect.pattern_windows", level="warning")
+            dl = []                         # an item's damaged evidence counts no claim's date
+        out += [(fid, grp, code, x[0] if target or not x[0] else last_day(x[0], x[3] if len(x) == 4 else None, today),
+                 x[1] or 0, x[2] or 0) for x in dl if isinstance(x, list) and len(x) in (3, 4)]
     return out
+
+
+def _last_of(days: tuple | None) -> str | None:
+    """The last day one claim of an item that stands for many claims can still be raised, from its dates (due, the payer's
+    own last day or None: Detector._claim_last_day), as a one-off item of it stays in Work now (states._decide: inside our
+    target date or, past it, inside the payer's own last day). None when it has no date (no payment date on its remittance)."""
+    return (days[1] or days[0]) if days else None
+
+
+def _row_days(days: tuple | None) -> list:
+    """One claim's dates on its item's rows: its due date, then the payer's own last day where that is later, as a one-off
+    item keeps its legal_deadline (pattern_windows and the pages read both shapes); [None] when it has no date."""
+    return [days[0]] + ([days[1]] if days[1] else []) if days else [None]
+
+
+def _deadline_rows(by_due: dict) -> list[list]:
+    """An item's 'deadlines' rows from its claims grouped by their dates (Detector._claim_last_day's, None for no date):
+    [due, claims, cents], with the payer's own last day after them where that is later; unknown dates last."""
+    rows = []
+    for days, (n, cents) in sorted(by_due.items(), key=lambda x: (x[0] is None, [d or "" for d in x[0] or ()])):
+        due, *last = _row_days(days)
+        rows.append([due, n, cents] + last)
+    return rows
+
+
+def _later_legal(last: dict, due: str | None) -> str | None:
+    """An item that stands for many claims: the last of its claims' last days (`last`, by line: _last_of), where that is
+    later than the item's due date (the last of its claims' due dates), as a one-off item keeps its legal_deadline."""
+    end = max((d for d in last.values() if d), default=None)
+    return end if end and due and end > due else None
 
 
 _EMA_CLAIM_ID = re.compile(r"([A-Z]{2}\d{2}[A-Z0-9]{5,6})C\d{0,3}")
@@ -1365,6 +1418,11 @@ class Detector:
         self.worked_gaps: set[str] = {r[0] for r in store.conn.execute(
             """SELECT finding_id FROM findings WHERE signal='PROVIDER_RATE_GAP'
                AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL)""")}
+        # a code change (N22) or level cut someone worked keeps its item, whatever year's rate it was measured against, as a
+        # worked one-off underpayment does (_later_year_short)
+        self.worked_downcodes: set[str] = {r[0] for r in store.conn.execute(
+            """SELECT finding_id FROM findings WHERE signal IN ('CODE_CHANGED', 'DOWNCODE_LEVEL_REDUCED')
+               AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL)""")}
         # a repricing request someone worked keeps the claims it was sent with, as a worked routine-rate review does: its lines
         # are kept with it whatever the rules now say, and services found since go to a request of their own (emit_old_schedules)
         self.old_known: set[str] = set()                # every repricing request on file (one all repriced since closes)
@@ -1390,6 +1448,8 @@ class Detector:
         self.line_to_pattern: dict[str, str] = {}
         self.claim_to_pattern: dict[tuple, str] = {}    # (claim id, code, date, allowed): a remittance delivered again has new line keys
         self.pattern_lines: dict[str, list] = defaultdict(list)
+        # the claims every routine-rate review on file lists (line keys, claim rows), read when first needed (_listed_in_a_review)
+        self._review_claims: tuple[set, set] | None = None
         for fid, code, ev in store.conn.execute("""SELECT finding_id, procedure_code, evidence FROM findings WHERE signal='SECOND_RATE'
                                                    AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL)"""):
             e = json.loads(ev) if ev else {}
@@ -1644,19 +1704,7 @@ class Detector:
                         latest[pcn] = (rank, pos)
             fac837 = {pcn: v[1] for pcn, v in latest.items()}
             del latest, want
-        loc_pos: dict[str, str] = {}
-        if self.claim_location:
-            per_loc: dict[str, Counter] = defaultdict(Counter)
-            seen: set[str] = set()
-            for l in self.lines:
-                loc = self.claim_location.get(l.get("patient_control_number") or "")
-                if loc and l.get("pos") and l["claim_key"] not in seen:
-                    seen.add(l["claim_key"])
-                    per_loc[loc][l["pos"]] += 1
-            for loc, v in per_loc.items():
-                top, n = top_of(v)
-                if sum(v.values()) >= 20 and n >= 0.9 * sum(v.values()):
-                    loc_pos[loc] = top
+        loc_pos = self._location_settings()
         if not fac837 and not loc_pos:
             return
         filled = Counter()
@@ -1668,6 +1716,49 @@ class Detector:
                 l["pos_class"] = pos_class(pos)
                 filled[l["pos_class"]] += 1
         self.ema_counts["setting_from_837_or_location"] = sum(filled.values())
+
+    def _location_settings(self) -> dict[str, str]:
+        """Each EMA location's place of service where the remittances that name one show the location is one setting (90
+        percent of at least 20 claims: a surgery center), read once a run from the lines' own places of service (those the
+        remittance gives; _fill_setting runs it before it fills the others)."""
+        got = self.__dict__.get("_loc_settings")
+        if got is None:
+            got = self._loc_settings = {}
+            if self.claim_location:
+                per_loc: dict[str, Counter] = defaultdict(Counter)
+                seen: set[str] = set()
+                for l in self.lines:
+                    loc = self.claim_location.get(l.get("patient_control_number") or "")
+                    if loc and l.get("pos") and l["claim_key"] not in seen:
+                        seen.add(l["claim_key"])
+                        per_loc[loc][l["pos"]] += 1
+                for loc, v in per_loc.items():
+                    top, n = top_of(v)
+                    if sum(v.values()) >= 20 and n >= 0.9 * sum(v.values()):
+                        got[loc] = top
+        return got
+
+    def _setting_of_claim(self, pcn: str | None) -> str | None:
+        """The place of service a claim no payer answered was billed from, read as _fill_setting reads it for a line whose
+        remittance names none: the claim's latest 837 (a correction, frequency 7, over the claim first sent, then the newest
+        file), else that of its EMA location where the remittances show the location is one setting. None when neither
+        tells: the claim is priced as an office claim, as before (review C: a surgery center's claim no payer answered was
+        priced at the payer's office rate, more than twice its facility rate)."""
+        if not pcn:
+            return None
+        if self.__dict__.get("_has_837") is None:
+            self._has_837 = bool(self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claims_837'").fetchone())
+        best = None
+        if self._has_837:
+            for pos, freq, made, key in self.conn.execute(
+                    """SELECT TRIM(place_of_service), TRIM(frequency_code), bht_created, claim_837_key FROM claims_837
+                       WHERE patient_control_number=? AND COALESCE(TRIM(place_of_service), '') <> ''""", (pcn,)):
+                rank = (freq == "7", made or "", key or "")
+                if best is None or rank > best[0]:
+                    best = (rank, pos)
+        if best:
+            return best[1]
+        return self._location_settings().get(self.claim_location.get(pcn) or "") or None
 
     def _office_state(self, l) -> str | None:
         """The state of the office a visit was in ('KY', 'IN'): the state of the Medicare carrier the same clinician's claims
@@ -2615,10 +2706,19 @@ class Detector:
                      "schedule of its own and shows no rate of its own for the code, so the line is sized by it but not called short")
         else:
             basis = f"{grp} usual {y} rate for {part} ({tier}{where}, n={r['n']}{split})"
+        # the payer's rate of a later year than the service's (none of its own for the service's year or the year before:
+        # _own_yard): it sizes the line, but no service is called short against it, as no line is against another plan's
+        # rate (review C: a 2025 visit paid the payer's own 2025 amount was listed short of its 2026 raise; fix7c had read
+        # a plan's own rates for their own year only)
+        later = y.isdigit() and year.isdigit() and int(y) > int(year)
+        if later and not plan_unknown:
+            basis += f"; none of its own for {year}, so the line is sized by its {y} rate but not called short against it"
         suffix = label[4:]
         out = {"mode": full, "n": r["n"], "share": r["share"], "key": (grp, y, part, label, pos), "payer_key": pk, "tier": "full"}
         if plan_unknown:
             out["plan_unknown"] = True
+        if later:
+            out["later_year"] = True
         npi = l.get("rendering_provider_npi")
         rule = self._np_state_of(pk[0], grp, y) if tier == "nonphysician" and professional_service(code) and not split else None
         if rule:
@@ -4358,8 +4458,69 @@ class Detector:
                 continues = _fid("SECOND_RATE", *kp)
                 n += 1
                 kp = ("SECOND_RATE", grp, year, code, ylabel, pos, amount, "continuation", n)
+            # the reason above reads every line (the payer's routine); the review lists the claims a one-off item would list
+            # (_listed_or_due): a claim already past its due date is its own one-off item, which save makes only when it is
+            # on file, unless a review on file already lists it
+            lines, late, days_of = self._listed_or_due(group, grp)
+            for one_off in late:
+                self._emit(*one_off)
+            if not lines:
+                continue
+            if late:
+                tiers = Counter(l.get("provider_tier") or "unknown" for l in lines)
+                states = Counter(state_of(l) for l in lines)
+                plans = Counter((l.get("contract_class") or "").strip() or "(none)" for l in lines)
+                note = _left_out_note(note, len(group), len(late))       # the reason counts them: the note says they are left out
             self._emit_pattern(kp, lines, rate, note, continues, by_tier=tiers, by_state=states, by_plan=plans,
-                               at_amount=self.yard_obs.get(r.get("payer_key"), {}).get(amount, 0), for_code=r["n"], left=left)
+                               at_amount=self.yard_obs.get(r.get("payer_key"), {}).get(amount, 0), for_code=r["n"], left=left,
+                               days_of=days_of)
+
+    def _listed_or_due(self, group: list, grp: str) -> tuple[list, list, dict]:
+        """detect.save's T-N4 rule, claim by claim, for a routine-rate review: (the lines the review lists, the one-off items
+        of the others, each listed line's dates as _claim_last_day gives them). save makes no new rate item already past its
+        due date. A one-off item is due on its claim's own due date, and a review on the last of its claims' due dates, so a
+        new review with claims on both sides of their due dates was made with every claim (release check of rv-fix: ten
+        claims and $176.00 listed where one-off items of the same claims listed five and $88.00). Now a claim past its own
+        due date (our target date, as a one-off item of it is due) stays with the review only when a review on file already
+        lists it (_listed_in_a_review), as save never drops an item on file. Any other such claim is the one-off item it
+        would be, which save makes only when that item is on file. A claim with no date (no payment date on its remittance)
+        stays, as a one-off item with no due date is made. `group`: the review's (line, one-off item) pairs."""
+        keep, late, days_of = [], [], {}
+        for l, one_off in group:
+            got = self._claim_last_day(l, grp, "SECOND_RATE")
+            days = got[0]
+            if days and days[0] < self.today and not self._listed_in_a_review(l):
+                late.append(one_off)
+                continue
+            keep.append(l)
+            days_of[l["line_key"]] = got
+        return keep, late, days_of
+
+    def _listed_in_a_review(self, l: dict) -> bool:
+        """Whether a routine-rate review on file lists this claim: by its line, or by its claim row (claim id, code, date of
+        service, allowed: a remittance delivered again has new line keys). Any review on file counts, under its own id or
+        another (a review whose payer group or rate label moved since keeps its claims listed in the review that holds them
+        now). The reviews on file are read once a run, when first asked; one whose evidence cannot be read lists nothing
+        (counted, never raised)."""
+        if self._review_claims is None:
+            keys: set = set()
+            rows: set = set()
+            for code, raw in self.conn.execute("SELECT procedure_code, evidence FROM findings WHERE signal='SECOND_RATE'"):
+                try:
+                    ev = json.loads(raw) if raw else {}
+                except ValueError as exc:
+                    from .runlog import caught
+                    caught(exc, "detect.listed_in_a_review", level="warning")
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                keys.update(k for k in ev.get("line_keys") or [] if isinstance(k, str))
+                rows.update((c[0], code, c[1], c[2]) for c in ev.get("claims") or []
+                            if isinstance(c, list) and len(c) >= 3 and all(x is None or isinstance(x, (str, int)) for x in c[:3]))
+            self._review_claims = (keys, rows)
+        keys, rows = self._review_claims
+        return l["line_key"] in keys or \
+            (l.get("patient_control_number"), l.get("procedure_code"), l.get("service_date"), l.get("allowed_cents")) in rows
 
     def _still_short(self, lines: list) -> tuple[list, list]:
         """The lines of a routine-rate review the payer has not answered again since: (still short, left). A line leaves
@@ -4573,6 +4734,114 @@ class Detector:
                                     own_start={ck[1]: d for ck, d in own_start.items()})
         self.old_schedule.clear()
 
+    def _claim_last_day(self, l: dict, grp: str | None, signal: str) -> tuple[tuple[str, str | None] | None, str]:
+        """When one claim of an item that stands for many claims (a routine-rate review, a repricing request, a clinician's
+        rate review) is due and the payer's own last day for it, with the words of the rule that dates them: ((due, last
+        day), label), the last day None unless it is later. They are dated exactly as _emit dates a one-off item of the
+        same line, by the one block both use (_dated): the rule of the line's own plan facts (rule_facts: its plan, the
+        payer's name and id, the filing indicator, its reason), a payer that takes no appeal by its corrected-claim window
+        with the routes _emit adds to it, and our target date as the due date with the payer's own last day kept apart, as
+        a one-off item keeps its legal_deadline (the claim is counted open until that day: _last_of). Release check F1:
+        the later of the two was each claim's due date, so a pattern showed a later date than a one-off item of any of its
+        claims, and detect.save's T-N4 rule let in a new pattern whose claims were all past their due dates. `signal`, the
+        item's, dates a rate claim as the one-off underpayment of the line is dated (no rule reads a rate signal apart).
+        Review C: these passes dated each claim by appeal_rule(group, kind, plan) alone, so a WellCare of
+        Kentucky claim, whose payer's name gives the state, took Medicaid's 90-day default and no last day, and was shown
+        closed weeks before the payer's own 125 days ran out. (None, label) when the remittance has no payment date."""
+        kind = l.get("payer_kind")
+        pay = l.get("payment_date") or l.get("txn_payment_date")
+        plan = l.get("plan") or (l.get("contract_class") or "").strip() or None
+        _adj, top, _pr, _carcs = self._line_carcs(l)
+        facts = rule_facts(l, carc=top, plan=plan)
+        rule = appeal_rule(grp, kind, **facts)
+        # the line's own remarks, as the underpayment loop hands them to a one-off item of the line
+        rems = ",".join(self.rem.get(l["line_key"]) or [])
+        due, legal, label = self._dated(l, rule, facts, kind, grp, pay, signal, "underpayment", "appeal", top, rems or None, None)
+        return ((due, legal if legal and legal > due else None) if due else None), label or ""
+
+    def _dated(self, base: dict, rule: dict, facts: dict, kind: str | None, grp: str | None, pay_date: str | None, signal: str,
+               category: str | None, actionable: str | None, carc: str | None, rarc: str | None,
+               fid: str | None) -> tuple[str | None, str | None, str | None]:
+        """When an item of this line (or claim) is due, the payer's own last day for it, and the words of the rule that dates
+        them: (due, last day, words), by the rule of its plan facts (`rule`, `facts`), its payer kind and group and the
+        remittance's payment date as the caller worked them out. One block for a one-off item (_emit) and for each claim of
+        an item that stands for many claims (_claim_last_day), so a claim is dated the same whichever way it is listed
+        (release check F1: a pattern took the later of the two as its claims' due date while a one-off of the same claim
+        showed the earlier, so T-N4 let in a new pattern whose claims were all past their due dates). The item keeps the
+        last day apart, where it is later (legal_deadline). fid: the item's id, for the authorization check (None for a
+        claim of a pattern)."""
+        deadline, deadline_basis, legal = None, None, None
+        fix = None
+        # a payer that takes no appeal of an ordinary claim denial (Kentucky Medicaid, 907 KAR 1:671) is worked by a corrected
+        # or new claim inside its filing limit, so the item is dated as one; a takeback is a determination it does hear
+        no_appeal = bool(rule.get("no_appeal")) and signal != "TAKEBACK" and actionable in ("appeal", "review", "correct_and_resubmit")
+        if actionable == "correct_and_resubmit" or no_appeal:
+            # MA130 and other remarks can sit on the claim (MOA) as well as on the line
+            rems = ",".join(x for x in [rarc or ""] + list(self.claim_rem.get(base.get("claim_key"), [])) if x)
+            fix = corrected_rule(grp, kind, rems, signal, carc, **facts)
+        if fix:
+            # a corrected claim (a reopening for Medicare Part B) runs on its own clock, from the remittance or the date of service
+            # (codes.corrected_window: the earlier of two where the remittance does not say which applies)
+            deadline, legal = corrected_window(fix, self._first_service_day(base), pay_date)
+            deadline_basis = fix["label"] + ("" if fix["verified"] else " (not confirmed against the payer's current manual)")
+            if no_appeal:
+                deadline_basis += ". It takes no appeal of an ordinary claim denial (907 KAR 1:671 Sections 8 and 9)"
+            cross = fix.get("crossover")
+            if cross and pay_date:
+                # a claim billed to Medicare first may also go within 6 months of Medicare's adjudication where that is later
+                # (907 KAR 3:005): dated from Medicare's remittance for the same bill and day where it is on file (review r1-5)
+                xday = self._first_answer_of(base, cross["kinds"], grp)
+                xend = _codes.add_months(date.fromisoformat(xday[:10]), int(cross["months"])).isoformat() if xday else None
+                if xend and deadline and xend > (legal or deadline):
+                    legal = xend
+                    deadline_basis += (f". Medicare answered it first on {xday}: a claim billed to Medicare may also go 'Within six (6) "
+                                       f"months of the Medicare adjudication date' (907 KAR 3:005), until {xend}")
+            elif kind != "medicare" and pay_date:
+                # the payer's own dispute of the determination stays open beside the corrected claim (Humana's 18 months from
+                # the determination outlast its corrected-claim year): the later of the two routes is the payer's limit. Medicare
+                # Part B is left out: an unprocessable claim (MA130) has no appeal rights, and its other windows are its own.
+                disp = legal_deadline(pay_date, rule) or window_end(pay_date, rule)
+                if disp and deadline and disp > (legal or deadline):
+                    legal = disp
+                    deadline_basis += f". After that, a dispute of the payer's answer stays open until {disp}: {rule_at(pay_date, rule)['label']}"
+        elif actionable in ("appeal", "correct_and_resubmit") or signal == "TAKEBACK" or (category in END_DATED_CATEGORIES and pay_date):
+            # a takeback is disputed inside the payer's appeal window from the remittance that took the money back; any other
+            # money item from a remittance (a non-covered or timely-filing denial to review, a claim sent on to another
+            # carrier) ends with the payer's window to dispute that answer, so that it can expire
+            deadline = window_end(pay_date, rule)
+            legal = legal_deadline(pay_date, rule)
+            # the rule the date was counted by: before an effective date, the window before it (deadlines review r2-5)
+            used = rule_at(pay_date, rule)
+            deadline_basis = used["label"] + ("" if used["verified"] else " (not confirmed against the payer's current manual)")
+            if signal == "TAKEBACK":
+                deadline_basis += (". Counted from the remittance that took the money back; the payer's overpayment letter, which the "
+                                   "remittance does not carry, may start the clock earlier")
+            if actionable == "correct_and_resubmit":
+                deadline_basis += AGREEMENT_FILING_NOTE
+            if signal == "FORWARDED_TO_CARRIER":
+                deadline_basis += (". Counted from the remittance that sent the claim on: past it, the payer that forwarded it takes no "
+                                   "dispute, and the other carrier's own filing limit applies")
+            elif actionable == "review":
+                deadline_basis += ". Counted from the remittance with this answer: past it, the payer takes no dispute of it"
+            if actionable in ("appeal", "review") and kind != "medicare" and signal in CORRECTABLE_APPEAL_SIGNALS and pay_date:
+                # what a corrected claim can fix (the authorization number, the clinician's enrollment, a modifier) can also go as a
+                # corrected claim inside the payer's corrected-claim limit, where its manual sets one (Anthem and Humana Medicare
+                # Advantage: a year from the date of service): the later date is the payer's limit
+                rems = ",".join(x for x in [rarc or ""] + list(self.claim_rem.get(base.get("claim_key"), [])) if x)
+                alt = corrected_rule(grp, kind, rems, signal, carc, **facts)
+                if alt and self._auth_on_every_send(signal, carc, base, fid, rems):
+                    # sweep fix 2, P6: every claim sent for the bill carried an authorization number and nobody worked the
+                    # item: a corrected claim has nothing new to add, so its window is no route (states.windows agrees)
+                    alt = None
+                if alt:
+                    c_safe, c_legal = corrected_window(alt, self._first_service_day(base), pay_date)
+                    cdate = c_legal or c_safe
+                    if cdate and deadline and cdate > (legal or deadline):
+                        legal = cdate
+                        deadline_basis += (f". A corrected claim with what was missing (such as the authorization number) can still go "
+                                           f"until {cdate}: {alt['label']}")
+        return deadline, legal, deadline_basis
+
     def _emit_old_schedule(self, kp: tuple, year: str, group: list, start: str | None, gone: list, continues: str | None,
                            worked: bool = False, own_start: dict | None = None) -> None:
         """One OLD_FEE_SCHEDULE item: a payer's services of `year` paid on its previous year's schedule (`group`: (line,
@@ -4612,14 +4881,14 @@ class Detector:
         first = lines_all[0]
         deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
         by_code: dict[str, dict] = {}
+        dated: dict[str, tuple] = {}        # each claim's (due date, the payer's own last day where later); due: its last day
         for l, new in rows:
-            rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-            d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
-            if d:
-                deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
-                due[l["line_key"]] = d
-            by_due[d][0] += 1
-            by_due[d][1] += new - (l.get("allowed_cents") or 0)
+            days, why = self._claim_last_day(l, grp, "OLD_FEE_SCHEDULE")
+            if days:
+                deadlines.append((days[0], why))
+                due[l["line_key"]], dated[l["line_key"]] = _last_of(days), days
+            by_due[days][0] += 1
+            by_due[days][1] += new - (l.get("allowed_cents") or 0)
             c = by_code.setdefault(l["procedure_code"], {"lines": 0, "paid_at": {}, "owed_cents": 0})
             c["lines"] += 1
             c["paid_at"][str(l.get("allowed_cents"))] = new
@@ -4648,9 +4917,10 @@ class Detector:
         evidence = {"year": year, "previous_year": prev_y, "effective": start, "lines": len(rows), "lines_open": len(live),
                     "codes": {c: by_code[c] for c in sorted(by_code)}, "gap_all_cents": gap_all, "gap_live_cents": gap_live,
                     "note": note,
-                    "claims": [[l.get("patient_control_number"), l.get("service_date"), l["procedure_code"], l.get("allowed_cents"), new,
-                                due.get(l["line_key"])] for l, new in rows],
-                    "deadlines": [[d, v[0], v[1]] for d, v in sorted(by_due.items(), key=lambda x: (x[0] is None, x[0] or ""))],
+                    # [claim, date, code, allowed, owed, due] and the payer's own last day where that is later
+                    "claims": [[l.get("patient_control_number"), l.get("service_date"), l["procedure_code"], l.get("allowed_cents"), new]
+                               + _row_days(dated.get(l["line_key"])) for l, new in rows],
+                    "deadlines": _deadline_rows(by_due),
                     # what keeps the request's claims with it once someone works it (Detector.__init__)
                     "key_parts": list(kp), "line_keys": [l["line_key"] for l, _n in rows],
                     "rates": {l["line_key"]: new for l, new in rows}}
@@ -4697,7 +4967,9 @@ class Detector:
             return
         if deadlines:
             lo, hi = min(deadlines), max(deadlines)
-            f["appeal_deadline"] = hi[0]
+            # due on the last of its claims' due dates, the last of their own last days kept apart, as a one-off item is
+            # dated (release check F1: T-N4 makes no new request whose claims are all past their due dates)
+            f["appeal_deadline"], f["legal_deadline"] = hi[0], _later_legal(due, hi[0])
             f["deadline_basis"] = (f"the last of its {len(rows)} claims to close; the first closes on {lo[0]}. Each claim has its own window. {hi[1]}"
                                    if lo[0] != hi[0] else f"all {len(rows)} claims. {hi[1]}")
             f["hint"] = f"Filing windows close {lo[0]} to {hi[0]}" if lo[0] != hi[0] else None
@@ -4715,10 +4987,8 @@ class Detector:
                 """What one claim adds to the review's dollars, as counted below: its gap while inside its window (or always,
                 once a person worked the review)."""
                 l = x[0]
-                if not worked:
-                    rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-                    if (window_end(l.get("payment_date") or l.get("txn_payment_date"), rule) or "9999-12-31") < self.today:
-                        return 0
+                if not worked and (_last_of(self._claim_last_day(l, grp, "PROVIDER_RATE_GAP")[0]) or "9999-12-31") < self.today:
+                    return 0
                 return x[1][6] - (l.get("allowed_cents") or 0)
             # the owner's rule for a code from every payer: its claims leave the review (its per-code table, claims and
             # dollars), which stays for the other codes; evidence 'not_pursued' says what was left out, at what each claim
@@ -4735,14 +5005,14 @@ class Detector:
                 c = by_code.setdefault(l["procedure_code"], {"usual_cents": usual, "amount_cents": l.get("allowed_cents"), "lines": 0})
                 c["lines"] += 1
             deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
+            dated: dict[str, tuple] = {}    # each claim's (due date, the payer's own last day where later); due: its last day
             for l, _u, g in gaps:
-                rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-                d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
-                if d:
-                    deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
-                    due[l["line_key"]] = d
-                by_due[d][0] += 1
-                by_due[d][1] += g
+                days, why = self._claim_last_day(l, grp, "PROVIDER_RATE_GAP")
+                if days:
+                    deadlines.append((days[0], why))
+                    due[l["line_key"]], dated[l["line_key"]] = _last_of(days), days
+                by_due[days][0] += 1
+                by_due[days][1] += g
             ordered = sorted(gaps, key=lambda x: (x[0].get("service_date") or "", x[0].get("patient_control_number") or ""))
             name = self.provider_name.get(npi) or first.get("rp_name") or npi
             usual_all = {u for _l, u, _g in gaps}
@@ -4756,9 +5026,10 @@ class Detector:
                                  "own that no rule explains (not the rate for a PA or NP, not the multiple-procedure rule). Check the "
                                  "clinician's credentialing and the contract with the payer; if the payer is wrong, one request can fix "
                                  "every claim listed that is still inside its filing window"),
-                        "claims": [[l.get("patient_control_number"), l.get("service_date"), l.get("allowed_cents"), due.get(l["line_key"])]
-                                   for l, _u, _g in ordered],
-                        "deadlines": [[d, v[0], v[1]] for d, v in sorted(by_due.items(), key=lambda x: (x[0] is None, x[0] or ""))],
+                        # [claim, date, allowed, due] and the payer's own last day where that is later
+                        "claims": [[l.get("patient_control_number"), l.get("service_date"), l.get("allowed_cents")]
+                                   + _row_days(dated.get(l["line_key"])) for l, _u, _g in ordered],
+                        "deadlines": _deadline_rows(by_due),
                         "line_keys": [l["line_key"] for l, _u, _g in ordered]}
             base = {"payer_group": grp, "payer_kind": first.get("payer_kind"), "payer_name": Counter(l.get("payer_name") for l in lines).most_common(1)[0][0] or grp,
                     "rendering_provider_npi": npi, "rendering_provider_name": name, "provider_tier": first.get("provider_tier"),
@@ -4779,16 +5050,17 @@ class Detector:
             f = self.findings.get(_fid("PROVIDER_RATE_GAP", grp, npi))
             if f is not None and deadlines:
                 lo, hi = min(deadlines), max(deadlines)
-                f["appeal_deadline"] = hi[0]
+                f["appeal_deadline"], f["legal_deadline"] = hi[0], _later_legal(due, hi[0])     # as a one-off is dated (F1)
                 f["deadline_basis"] = (f"the last of its {len(lines)} claims to close; the first closes on {lo[0]}. Each claim has its own window. {hi[1]}"
                                        if lo[0] != hi[0] else f"all {len(lines)} claims. {hi[1]}")
                 f["hint"] = f"Filing windows close {lo[0]} to {hi[0]}" if lo[0] != hi[0] else None
 
     def _emit_pattern(self, kp: tuple, lines: list, rate: int | None, note: str, continues: str | None, by_tier: Counter | None = None,
                       by_state: Counter | None = None, by_plan: Counter | None = None, at_amount: int | None = None, for_code: int | None = None,
-                      left: list | None = None) -> None:
+                      left: list | None = None, days_of: dict | None = None) -> None:
         """One SECOND_RATE finding for these lines, with each claim's filing deadline; `left`, the claims that left it since
-        (_still_short), named in its evidence."""
+        (_still_short), named in its evidence. `days_of`: each line's dates where the caller worked them out already
+        (_listed_or_due), by line key."""
         _sig, grp, year, code, tier, pos, amount = kp[:7]
         rate = rate or max((l.get("allowed_cents") or 0) for l in lines)
         n = len(lines)
@@ -4798,14 +5070,14 @@ class Detector:
         quarters = Counter(f"{d[:4]}-Q{(int(d[5:7]) + 2) // 3}" for d in dos if len(d) >= 7)
         names = Counter(l.get("payer_name") for l in lines)
         deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
+        dated: dict[str, tuple] = {}        # each claim's (due date, the payer's own last day where later); due: its last day
         for l in lines:
-            rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-            d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
-            if d:
-                deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
-                due[l["line_key"]] = d
-            by_due[d][0] += 1           # d is None when the remittance has no payment date: the window is unknown
-            by_due[d][1] += max(rate - (l.get("allowed_cents") or 0), 0)
+            days, why = (days_of or {}).get(l["line_key"]) or self._claim_last_day(l, grp, "SECOND_RATE")
+            if days:
+                deadlines.append((days[0], why))
+                due[l["line_key"]], dated[l["line_key"]] = _last_of(days), days
+            by_due[days][0] += 1        # days is None when the remittance has no payment date: the window is unknown
+            by_due[days][1] += max(rate - (l.get("allowed_cents") or 0), 0)
         if tier not in ("physician", "nonphysician", "unknown"):     # a yardstick's label ('full', 'pa_np'): the lines' own type
             tier = Counter(l.get("provider_tier") or "unknown" for l in lines).most_common(1)[0][0]
         # the claims still inside their windows today (a window unknown counts); the item holds every claim, and the deadline
@@ -4821,8 +5093,10 @@ class Detector:
                     "by_office_state": dict(by_state or {}), "by_plan": dict((by_plan or Counter()).most_common(6)),
                     "by_quarter": dict(sorted(quarters.items())), "first_visit": dos[0] or None, "last_visit": dos[-1] or None, "note": note,
                     # each claim keeps its own filing deadline: the page counts the ones still open on the day it is read
-                    "claims": [[l.get("patient_control_number"), l.get("service_date"), l.get("allowed_cents"), due.get(l["line_key"])] for l in ordered],
-                    "deadlines": [[d, v[0], v[1]] for d, v in sorted(by_due.items(), key=lambda x: (x[0] is None, x[0] or ""))],
+                    # ([claim, date, allowed, due] and the payer's own last day where that is later, as a one-off keeps it)
+                    "claims": [[l.get("patient_control_number"), l.get("service_date"), l.get("allowed_cents")]
+                               + _row_days(dated.get(l["line_key"])) for l in ordered],
+                    "deadlines": _deadline_rows(by_due),
                     # what keeps this finding's lines with it once someone works it (Detector.__init__)
                     "key_parts": list(kp), "line_keys": [l["line_key"] for l in ordered],
                     "lines_open": len(live)}
@@ -4842,7 +5116,7 @@ class Detector:
             # The last deadline, so the pattern stays in the open work while any of its claims can still be raised; the
             # first is on the row, and the finding counts how many claims are still inside their windows.
             first, last = min(deadlines), max(deadlines)
-            f["appeal_deadline"] = last[0]
+            f["appeal_deadline"], f["legal_deadline"] = last[0], _later_legal(due, last[0])     # as a one-off is dated (F1)
             f["deadline_basis"] = (f"the last of its {n} claims to close; the first closes on {first[0]}. Each claim has its own window. {last[1]}"
                                    if first[0] != last[0] else f"all {n} claims. {last[1]}")
             f["hint"] = f"Filing windows close {first[0]} to {last[0]}" if first[0] != last[0] else None
@@ -5300,76 +5574,7 @@ class Detector:
         plan = base.get("plan") or (base.get("contract_class") or "").strip() or None
         facts = rule_facts(base, carc=carc, plan=plan)   # which plan of the group: the plan's or payer's name, the reason, paid or not
         rule = appeal_rule(grp, kind, **facts)
-        deadline, deadline_basis, legal = None, None, None
-        fix = None
-        # a payer that takes no appeal of an ordinary claim denial (Kentucky Medicaid, 907 KAR 1:671) is worked by a corrected
-        # or new claim inside its filing limit, so the item is dated as one; a takeback is a determination it does hear
-        no_appeal = bool(rule.get("no_appeal")) and signal != "TAKEBACK" and actionable in ("appeal", "review", "correct_and_resubmit")
-        if actionable == "correct_and_resubmit" or no_appeal:
-            # MA130 and other remarks can sit on the claim (MOA) as well as on the line
-            rems = ",".join(x for x in [rarc or ""] + list(self.claim_rem.get(base.get("claim_key"), [])) if x)
-            fix = corrected_rule(grp, kind, rems, signal, carc, **facts)
-        if fix:
-            # a corrected claim (a reopening for Medicare Part B) runs on its own clock, from the remittance or the date of service
-            # (codes.corrected_window: the earlier of two where the remittance does not say which applies)
-            deadline, legal = corrected_window(fix, self._first_service_day(base), pay_date)
-            deadline_basis = fix["label"] + ("" if fix["verified"] else " (not confirmed against the payer's current manual)")
-            if no_appeal:
-                deadline_basis += ". It takes no appeal of an ordinary claim denial (907 KAR 1:671 Sections 8 and 9)"
-            cross = fix.get("crossover")
-            if cross and pay_date:
-                # a claim billed to Medicare first may also go within 6 months of Medicare's adjudication where that is later
-                # (907 KAR 3:005): dated from Medicare's remittance for the same bill and day where it is on file (review r1-5)
-                xday = self._first_answer_of(base, cross["kinds"], grp)
-                xend = _codes.add_months(date.fromisoformat(xday[:10]), int(cross["months"])).isoformat() if xday else None
-                if xend and deadline and xend > (legal or deadline):
-                    legal = xend
-                    deadline_basis += (f". Medicare answered it first on {xday}: a claim billed to Medicare may also go 'Within six (6) "
-                                       f"months of the Medicare adjudication date' (907 KAR 3:005), until {xend}")
-            elif kind != "medicare" and pay_date:
-                # the payer's own dispute of the determination stays open beside the corrected claim (Humana's 18 months from
-                # the determination outlast its corrected-claim year): the later of the two routes is the payer's limit. Medicare
-                # Part B is left out: an unprocessable claim (MA130) has no appeal rights, and its other windows are its own.
-                disp = legal_deadline(pay_date, rule) or window_end(pay_date, rule)
-                if disp and deadline and disp > (legal or deadline):
-                    legal = disp
-                    deadline_basis += f". After that, a dispute of the payer's answer stays open until {disp}: {rule_at(pay_date, rule)['label']}"
-        elif actionable in ("appeal", "correct_and_resubmit") or signal == "TAKEBACK" or (category in END_DATED_CATEGORIES and pay_date):
-            # a takeback is disputed inside the payer's appeal window from the remittance that took the money back; any other
-            # money item from a remittance (a non-covered or timely-filing denial to review, a claim sent on to another
-            # carrier) ends with the payer's window to dispute that answer, so that it can expire
-            deadline = window_end(pay_date, rule)
-            legal = legal_deadline(pay_date, rule)
-            # the rule the date was counted by: before an effective date, the window before it (deadlines review r2-5)
-            used = rule_at(pay_date, rule)
-            deadline_basis = used["label"] + ("" if used["verified"] else " (not confirmed against the payer's current manual)")
-            if signal == "TAKEBACK":
-                deadline_basis += (". Counted from the remittance that took the money back; the payer's overpayment letter, which the "
-                                   "remittance does not carry, may start the clock earlier")
-            if actionable == "correct_and_resubmit":
-                deadline_basis += AGREEMENT_FILING_NOTE
-            if signal == "FORWARDED_TO_CARRIER":
-                deadline_basis += (". Counted from the remittance that sent the claim on: past it, the payer that forwarded it takes no "
-                                   "dispute, and the other carrier's own filing limit applies")
-            elif actionable == "review":
-                deadline_basis += ". Counted from the remittance with this answer: past it, the payer takes no dispute of it"
-            if actionable in ("appeal", "review") and kind != "medicare" and signal in CORRECTABLE_APPEAL_SIGNALS and pay_date:
-                # what a corrected claim can fix (the authorization number, the clinician's enrollment, a modifier) can also go as a
-                # corrected claim inside the payer's corrected-claim limit, where its manual sets one (Anthem and Humana Medicare
-                # Advantage: a year from the date of service): the later date is the payer's limit
-                rems = ",".join(x for x in [rarc or ""] + list(self.claim_rem.get(base.get("claim_key"), [])) if x)
-                alt = corrected_rule(grp, kind, rems, signal, carc, **facts)
-                if alt and self._auth_on_every_send(signal, carc, base, fid, rems):
-                    # sweep fix 2, P6: every claim sent for the bill carried an authorization number and nobody worked the
-                    # item: a corrected claim has nothing new to add, so its window is no route (states.windows agrees)
-                    alt = None
-                if alt:
-                    c_safe, c_legal = corrected_window(alt, self._first_service_day(base), pay_date)
-                    cdate = c_legal or c_safe
-                    if cdate and deadline and cdate > (legal or deadline):
-                        legal = cdate
-                        deadline_basis += (f". A corrected claim with what was missing (such as the authorization number) can still go "
-                                           f"until {cdate}: {alt['label']}")
+        deadline, legal, deadline_basis = self._dated(base, rule, facts, kind, grp, pay_date, signal, category, actionable, carc, rarc, fid)
         code = base.get("procedure_code")
         billed = evidence.get("billed_code") or base.get("original_procedure_code") or evidence.get("charge_implies") or code
         fam_b, fam_p = family_of(billed), family_of(code)
@@ -5569,16 +5774,27 @@ class Detector:
                     continue
                 # payment cut for the level with the billed code left in place (Anthem's CARC 186 pattern)
                 if level_flag and code in EM_CODES and allowed > 0:
-                    usual, basis, _r = self.usual_rate(l, code)
+                    usual, basis, usual_r = self.usual_rate(l, code)
                     codes186 = "/".join(sorted(carcs & LEVEL_CARCS)) or (rarc or "")
-                    exp = usual
+                    own = f"the payer's own level-of-care adjustment ({codes186} ${level_amt/100:.2f})"
+                    # the payer's own level adjustment says the visit was cut, whatever its size; the usual rate only caps
+                    # what the item is worth (the release check of rv-fix: a cut at least the gap to a later year's rate
+                    # was read as short only of that rate, and the visit left Work now)
+                    exp, own_adjustment = usual, level_amt > 0
                     if level_amt > 0 and (not usual or allowed + level_amt < usual):
                         # the payer's own adjustment amount, unless it exceeds its usual rate for this provider type (it is
                         # computed from the physician fee even when the visit is paid at the non-physician rate)
-                        exp, basis = allowed + level_amt, f"allowed amount plus the payer's own level-of-care adjustment ({codes186} ${level_amt/100:.2f})"
+                        exp, basis = allowed + level_amt, f"allowed amount plus {own}"
+                    elif own_adjustment:
+                        basis = f"{own}, capped at {basis}"
                     short = (exp - allowed) if exp else None
                     if short and short > 0:
                         like = self.paid_like(l, code, allowed)
+                        if not own_adjustment and not like and self._later_year_short(l, usual_r, "DOWNCODE_LEVEL_REDUCED"):
+                            # short only of the payer's rate of a later year: never called short against it. Cut by the
+                            # payer's own level adjustment (whatever its size), or paid exactly a lower level's own amount
+                            # (a downcode on the payer's own year, as DOWNCODE_RATE's), the visit stays listed
+                            continue
                         self._emit("DOWNCODE_LEVEL_REDUCED", "downcoding", "high", "appeal",
                                    f"{code} paid at a reduced level with the code unchanged ({codes186}{', paid like ' + like if like else ''}, {l['payer_group']})",
                                    l, exp, short, next(iter(sorted(carcs & LEVEL_CARCS)), top), rarc,
@@ -5586,12 +5802,16 @@ class Detector:
                                    resolved_by=self.later_payment(l, expected=exp, min_paid=paid + short // 2))
                         continue
                 if code in EM_CODES and allowed > 0 and paid > 0 and l.get("paid_units") in (None, 1, 1.0) and not l["pricing_mod"]:
-                    own, _b, own_r = self.usual_rate(l, code)
+                    own, own_basis, own_r = self.usual_rate(l, code)
                     if own and own_r and allowed < own:
                         lower = self.paid_like(l, code, allowed)
                         if lower:
+                            # paid exactly a lower level's own amount: a downcode on the payer's own year, sized by the billed
+                            # level's rate, whose year (a later one where the payer has none of its own) the basis says, in the
+                            # underpayment items' keys and words
                             self._emit("DOWNCODE_RATE", "downcoding", "medium", "appeal",
-                                       f"{code} allowed at the {lower} rate ({l['payer_group']})", l, own, own - allowed, top, rarc, {"paid_like": lower},
+                                       f"{code} allowed at the {lower} rate ({l['payer_group']})", l, own, own - allowed, top, rarc,
+                                       {"basis": own_basis, "usual_share": round(own_r["share"], 3), "usual_n": own_r["n"], "paid_like": lower},
                                        resolved_by=self.later_payment(l, expected=own, min_paid=paid + (own - allowed) // 2))
                             continue
                 # remark N22 says the payer added or changed the code but no original code was reported
@@ -5600,6 +5820,8 @@ class Detector:
                     exp, basis = self.expected_allowed(l, code)         # rank-aware: a correctly reduced second procedure is not short
                     short_n22 = (exp - allowed) if (exp and r and exp > allowed) else 0
                     if stakes.n22_listed(self, l, short_n22):           # guard JLM (K3): nothing short, or a B13 answer: no item
+                        if self._later_year_short(l, r, "CODE_CHANGED"):
+                            continue        # short only of the payer's rate of a later year: never called short against it
                         self._emit("CODE_CHANGED", "downcoding", "medium", "review",
                                    f"Payer says it added or changed {code} (remark N22) without reporting the billed code ({l['payer_group']})",
                                    l, exp, short_n22, top, rarc, {"basis": basis, "claim_status": status})
@@ -5814,6 +6036,9 @@ class Detector:
                     continue
                 if self._own_plan_amount(l, code, allowed):
                     continue        # paid exactly a plan's own schedule under a group number not read apart (fix7c-r2-13)
+                # held to the payer's rate of a later year (_yardstick's later_year): never called short against it. An
+                # item an earlier release listed so leaves by the route the self-check knows; a person's own item stays
+                later = bool(r.get("later_year")) and l["line_key"] not in self.worked_underpaid
                 rank = l.get("surg_rank", 0)
                 top_cut = rank >= 2 and is_surgical(code) and code not in ADD_ON_CODES and not self._outranked(l, rate)
                 if rank >= 2 and is_surgical(code) and code not in ADD_ON_CODES and not top_cut:
@@ -5837,6 +6062,10 @@ class Detector:
                         self.ema_counts["mppr_own_product_rate"] += 1
                         self.ema_counts["mppr_own_product_rate_cents"] += max(0, int(round(rate * policy)) - allowed)
                         self._retire(_fid("MPPR_EXCESS", l["line_key"]), "mppr_own_product_rate")
+                        continue
+                    if pct_paid < policy - 0.07 and later:
+                        self.ema_counts["later_year_rate"] += 1
+                        self._retire(_fid("MPPR_EXCESS", l["line_key"]), "later_year_rate")
                         continue
                     if pct_paid < policy - 0.07:
                         exp = int(round(rate * policy))
@@ -5865,6 +6094,12 @@ class Detector:
                     self._emit(*den_k17[:5], l, rate, rate - allowed, den_k17[5], rarc, {"basis": basis, "allowed_cents": allowed},
                                id_signal="UNDERPAID_VS_OWN_RATE",
                                resolved_by=self.later_payment(l, expected=rate, min_paid=paid + (rate - allowed) // 2))
+                    continue
+                if allowed < rate and (rate - allowed) >= 200 and (rate - allowed) / rate >= 0.05 and later:
+                    # no one-off, routine-rate line, day of procedures or clinician's rate gap against a later year's rate
+                    self.ema_counts["later_year_rate"] += 1
+                    for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
+                        self._retire(_fid(sig, l["line_key"]), "later_year_rate")
                     continue
                 if allowed < rate and (rate - allowed) >= 200 and (rate - allowed) / rate >= 0.05:
                     one_off = ("UNDERPAID_VS_OWN_RATE", "underpayment", "medium", "appeal",
@@ -8729,13 +8964,16 @@ class Detector:
         (_unanswered_rate). `bases`: filled with each line's yardstick and why, in the order returned (the item's proof).
         `where`: the claim's clinician (rendering_provider_npi) and claim id (patient_control_number), with each line's date
         the office's state of the visit (_office_state), for a payer that pays PAs and NPs by it (b23ad740: an NP's Kentucky
-        visit was priced at the lower, Indiana, rate)."""
+        visit was priced at the lower, Indiana, rate). The claim id also gives the setting the claim was billed from
+        (_setting_of_claim: its latest 837, else its EMA location), so a surgery center's claim is priced at the payer's
+        facility rate, as an answered line of that setting is held to it."""
         priced = []
+        pos = self._setting_of_claim((where or {}).get("patient_control_number"))
         for cpt, dos, charge, units, mods in sorted(lines, key=lambda x: (x[1] or "", x[0] or "")):
             if isinstance(mods, str):
                 mods = re.findall(r"[A-Za-z0-9]{2}", mods)      # EMA's JSON list or a comma list: modifiers are two characters
-            line = {"payer_group": grp, "payer_kind": kind, "year": year, "provider_tier": tier or "unknown", "pos_class": "office",
-                    "modifiers_list": list(mods or []), "service_date": dos,
+            line = {"payer_group": grp, "payer_kind": kind, "year": year, "provider_tier": tier or "unknown", "pos_class": pos_class(pos),
+                    **({"pos": pos} if pos else {}), "modifiers_list": list(mods or []), "service_date": dos,
                     **{k: v for k, v in (where or {}).items() if k in ("rendering_provider_npi", "patient_control_number") and v}}
             rate, basis = self._unanswered_rate(line, cpt, ema)
             u = max(1, int(abs(units))) if units else 1
@@ -8963,8 +9201,10 @@ class Detector:
             # worth what this claim's pricing gives it (the record of what was left out); a claim wholly on the code (its other
             # lines, if any, billed at nothing) lists the code's lines alone, and the rule lets it go after the save
             in_order = sorted(items, key=lambda x: (x[1] or "", x[0] or ""))
+            # (the claim id: a line is worth the payer's rate of the setting the claim was billed from, as the claim's own
+            # pricing below holds it, 4bbca3f; a surgery center's line left out was worth the office rate)
             priced = self.price_unanswered_lines(grp, kind, days[0][:4], [(x[0], x[1], x[2], x[3], x[5] if len(x) > 5 else None)
-                                                                          for x in in_order])
+                                                                          for x in in_order], where={"patient_control_number": pcn})
             worth = {id(x): p[3] for x, p in zip(in_order, priced)}
             items, left = self._owner_split(items, lambda x: x[0], lambda x: (x[0], x[1], worth.get(id(x)) or 0),
                                             money=lambda x, _v: not _no_charge(x[2]))
@@ -12279,8 +12519,11 @@ class Detector:
                        [part_of[(lk, ln[1], ln[0])]] if part_of.get((lk, ln[1], ln[0])) else [])
                       for ln in left if int(ln[2] or 0) >= 100]
             bases: list = []
+            # (the claim id: a surgery center's claim at the payer's facility rate, as the 837 pass prices it, 4bbca3f)
             priced = (self.price_unanswered_lines(claim.get("payer_group"), claim.get("payer_kind"), year, billed,
-                                                  ema=self._ema_keys_of(lk), bases=bases) if billed else [])
+                                                  ema=self._ema_keys_of(lk), bases=bases,
+                                                  where={"patient_control_number": claim.get("patient_control_number")})
+                      if billed else [])
             cents = {(x[0], x[1]): x[3] for x in priced}
             why = {(x[0], x[1]): b for x, b in zip(priced, bases)}
             # a line no yardstick prices keeps no amount (None, never $0.00, which reads as nothing owed: the checker's finding
@@ -12924,6 +13167,21 @@ class Detector:
         retired = self.__dict__.get("retired")
         if isinstance(retired, dict):
             retired.setdefault(fid, counter)
+
+    def _later_year_short(self, l: dict, r: dict | None, signal: str) -> bool:
+        """True when this line would be called short only against the payer's rate of a later year than its service's (`r`,
+        the rate record usual_rate gave; _yardstick marks it later_year): such a rate sizes a line, but no line is called
+        short against it (584f8b6). The underpayment loop's rule, for the other rules that compare a line with that rate (a
+        code change under remark N22, a visit's level cut): no item, and the item `signal` an earlier release listed for the
+        line leaves by the route the self-check knows, with the counter that holds it. An item a person worked stays."""
+        if not (r and r.get("later_year")):
+            return False
+        fid = _fid(signal, l["line_key"])
+        if fid in self.worked_downcodes:
+            return False
+        self.ema_counts["later_year_rate"] += 1
+        self._retire(fid, "later_year_rate")
+        return True
 
     def _second_remainder_once(self) -> int:
         """A claim to the visit's second payer (gapfix G6) is worth what the first payer left on the visit's lines. When the
@@ -14573,6 +14831,8 @@ class Detector:
                     or l.get("claim_status_code") not in ("1", "19") or (l.get("paid_cents") or 0) <= 0:
                 continue
             rate, _b, r = self.usual_rate(l, l["procedure_code"])
+            if r and r.get("later_year"):
+                continue        # the payer's rate of a later year than the service's: no procedure is called short against it
             if rate and r and (l.get("allowed_cents") or 0) < 0.5 * rate:
                 short.append((l, int(0.5 * rate) - (l.get("allowed_cents") or 0)))
         short, left = self._owner_split(short, lambda x: x[0].get("procedure_code"),

@@ -2674,7 +2674,9 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
 def _claim_windows_words(f: dict, st: dict, today: str) -> str:
     """Where the claims of a routine-rate review or a clinician's rate gap stand against their filing windows (each claim
     has its own; the item is dated by the last, states.WINDOWED_CONTRACT): how many can still be raised and until when, or
-    that every window has closed and none can be raised any more (replay-fix-2a A1)."""
+    that every window has closed and none can be raised any more (replay-fix-2a A1). A claim row is [claim, date, allowed,
+    due] with the payer's own last day after it where that is later (detect._claim_last_day): a claim can be raised until
+    the later of the two, as a one-off item of it stays in Work now until then (release check F1)."""
     ev = S._ev(f)
     grp = f.get("payer_group") or "the payer"
     last = (st.get("last_window") or {}).get("date") or S._later(f.get("appeal_deadline"), f.get("legal_deadline"))
@@ -2684,7 +2686,7 @@ def _claim_windows_words(f: dict, st: dict, today: str) -> str:
     claims = [c for c in ev.get("claims") or [] if isinstance(c, list) and len(c) >= 4]
     if not claims:
         return f"Each claim has its own filing window; the last closes on {day(last)}." if last else "Each claim has its own filing window."
-    still = sum(1 for c in claims if not c[3] or str(c[3])[:10] >= today)
+    still = sum(1 for c in claims if not c[3] or max(str(c[3])[:10], str(c[4] or "")[:10] if len(c) > 4 else "") >= today)
     return (f"{still} of its {len(claims)} claims {'are' if still != 1 else 'is'} still inside {'their' if still != 1 else 'its'} "
             f"filing window" + (f"; the last closes on {day(last)}: raise them with {grp} before then." if last else "."))
 

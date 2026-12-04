@@ -226,16 +226,19 @@ def utc_today() -> str:
     return runtime.practice_today()
 
 
-def claim_windows(conn: sqlite3.Connection, statuses: tuple) -> dict[str, list[tuple]]:
+def claim_windows(conn: sqlite3.Connection, statuses: tuple, today: str | None = None) -> dict[str, list[tuple]]:
     """Each routine-rate finding's claims as (deadline, cents): such a finding stands for many claims with their own
-    filing dates, and every count here takes its claims by their own dates (detect.pattern_windows)."""
+    filing dates, and every count here takes its claims by their own dates (detect.pattern_windows), each dated on `today`
+    (the day the count is for; the practice's day unless given) as a one-off item of it is: our target until it passes,
+    then the payer's own last day (release check F1)."""
     from .detect import pattern_windows
     out: dict[str, list[tuple]] = defaultdict(list)
     try:
-        for fid, _g, _c, d, n, cents in pattern_windows(conn, statuses):
+        for fid, _g, _c, d, n, cents in pattern_windows(conn, statuses, today=today):
             out[fid].append((d, cents or 0, n or 0))
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "insights.claim_windows", level="warning")
     return out
 
 
@@ -363,7 +366,7 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
     claims would count them by their own dates: in window while one claim is, with the cents of those claims."""
     soon7 = (date.fromisoformat(today) + timedelta(days=7)).isoformat()
     soon30 = (date.fromisoformat(today) + timedelta(days=30)).isoformat()
-    wins = claim_windows(conn, TODO)
+    wins = claim_windows(conn, TODO, today)
     out = {t["key"]: dict(t, n=0, cents=0, due7_n=0, due7_cents=0, due30_n=0, due30_cents=0, working_n=0) for t in WORK_TYPES}
     expired_n = expired_cents = small_n = small_cents = 0
     from .states import last_day
@@ -1172,7 +1175,7 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
     that stands for many claims would count its claims in window, by their own dates."""
     d7 = (date.fromisoformat(today) + timedelta(days=7)).isoformat()
     d14 = (date.fromisoformat(today) + timedelta(days=14)).isoformat()
-    wins = claim_windows(conn, OPEN)
+    wins = claim_windows(conn, OPEN, today)
     out: dict[tuple, dict] = {}
     for fid, sig, act, carc, status, dl, cents, payer, claim, code in conn.execute(
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, COALESCE(shortfall_cents,0), COALESCE(payer_group,'Unknown'),
@@ -1238,7 +1241,7 @@ def missed(conn: sqlite3.Connection, today: str, days: int = 30) -> dict:
     from .results import closed_days
     from .states import last_day
     since = (date.fromisoformat(today) - timedelta(days=days)).isoformat()
-    wins = claim_windows(conn, ("open",))
+    wins = claim_windows(conn, ("open",), today)
     closed = closed_days(conn)
     n = cents = 0
     legal = _last_day_cols(conn)

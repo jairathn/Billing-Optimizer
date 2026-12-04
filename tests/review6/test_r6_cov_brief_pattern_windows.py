@@ -39,6 +39,9 @@ def test_a_routine_rate_finding_counts_its_claims_by_their_own_deadlines(tmp_pat
     add_file(tmp_path, db, [visit(i, "400.00", "20260510") for i in range(40, 43)], "20260520", payer="AETNA", payer_id="AETNA")   # closes 2026-11-16
     add_file(tmp_path, db, [visit(i, "400.00", "20261014") for i in range(50, 53)], "20261024", payer="AETNA", payer_id="AETNA")   # closes 2027-04-22
     st = Store(db)
+    # the finding is made on 30 Oct, while every claim was inside its window: a finding on file keeps the claims it lists
+    # past their windows, and a new one lists only the claims inside theirs (release check of rv-fix, F1)
+    Detector(st, run_id="r6-made", today="2026-10-30").run()
     Detector(st, run_id="r6").run()
     rows = st.conn.execute("SELECT finding_id, appeal_deadline, shortfall_cents, status FROM findings WHERE signal='SECOND_RATE'").fetchall()
     assert len(rows) == 1 and rows[0][1] == "2027-04-22" and rows[0][2] == 9 * 30000 and rows[0][3] == "open", rows

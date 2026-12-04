@@ -763,6 +763,10 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
     pccn = "c.payer_claim_control_number" if "payer_claim_control_number" in ccols else "NULL"
     xover = "c.crossover_carrier_name" if "crossover_carrier_name" in ccols else "NULL"
     corr = "c.corrected_payer_name" if "corrected_payer_name" in ccols else "NULL"
+    corr_id = "c.corrected_payer_id" if "corrected_payer_id" in ccols else "NULL"
+    # the answering payer's own id (N1*PR, REF*2U): an 835 may name the payer to bill by its id alone (_payer_answered)
+    pid = ("COALESCE(c.payer_id, t.payer_id)" if "payer_id" in ccols and "payer_id" in tcols else
+           "c.payer_id" if "payer_id" in ccols else "t.payer_id" if "payer_id" in tcols else "NULL")
     cpat = "c.patient_responsibility_cents" if "patient_responsibility_cents" in ccols else "NULL"
     lcn = "l.line_control_number" if "line_control_number" in lcols else "NULL"
     units = "l.paid_units" if "paid_units" in lcols else "NULL"
@@ -784,7 +788,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                     t.payment_date, {trace}, {method}, {recv}, {freq}, {pccn}, {xover}, c.charge_cents, c.paid_cents, {cpat},
                     l.line_key, COALESCE(l.service_date, c.statement_from), l.procedure_code, l.original_procedure_code, {mods},
                     l.charge_cents, l.paid_cents, {allowed}, {units}, {ounits}, {lcn}, c.transaction_key, c.claim_filing_indicator,
-                    {read}, {corr}
+                    {read}, {corr}, {corr_id}, {pid}
                 FROM temp.st_b b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
                 JOIN transactions t ON t.transaction_key = c.transaction_key
                 {read_join}
@@ -868,7 +872,8 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                          "method": r[7], "received": r[8], "freq": r[9], "pccn": r[10], "crossover": r[11], "claim_charge": r[12],
                          "claim_paid": r[13], "claim_pr": r[14], "line_key": r[15], "svc": r[16], "code": r[17], "ocode": r[18],
                          "modifiers": r[19], "charge": r[20], "paid": r[21], "allowed": r[22], "units": r[23], "ounits": r[24],
-                         "lcn": r[25], "tk": r[26], "cfi": r[27], "read": r[28], "corrected": r[29],
+                         "lcn": r[25], "tk": r[26], "cfi": r[27], "read": r[28], "corrected": r[29], "corrected_id": r[30],
+                         "payer_id": r[31],
                          "taken": (taken_l.get(r[15]) or (0, False))[0] if r[15] else 0,
                          "taken_listed": (taken_l.get(r[15]) or (0, 0))[1] if r[15] else 0,
                          "adj": adj_l.get(r[15], []) if r[15] else [], "rmk": rmk_l.get(r[15], []) if r[15] else [],
@@ -1523,8 +1528,9 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
             ctx["prod_fresh"] = bool(fr.get("production_fresh"))
             ctx["ar_as_of"] = fr.get("ar_as_of") or ctx["ar_as_of"]
             ctx["boxes"] = fr.get("boxes") or []
-        except Exception:      # noqa: BLE001  (a store without the reports' catalog: no EMA freshness)
-            pass
+        except Exception as exc:      # noqa: BLE001  (a store without the reports' catalog: no EMA freshness, read as not fresh)
+            from . import runlog
+            runlog.caught(exc, "states:freshness", level="warning")
     if _table(conn, "ema_link_events"):
         r = conn.execute("SELECT MIN(first_seen) FROM ema_link_events").fetchone()
         if r and r[0] and (not ctx["first_prod"] or r[0] < ctx["first_prod"]):
@@ -3376,12 +3382,74 @@ def takeback_rows(fx: dict, tb: dict, credit: int) -> list[dict]:
 # 16, 252, A1 and the rest) is never one of them: the patient may then be owed a refund
 NOT_OURS_OR_NOT_COVERED = WRONG_PAYER_CARCS | frozenset({"96", "204", "49"})
 
+# #677's exception (release check of 4 Dec 2026, F7): an answer that names another payer to bill (NM1*PR, the corrected
+# priority payer) while that payer has not answered the claim. Built and switched off: the owner decided on 4 Dec 2026 that
+# #677 closes such a credit too, as a denial the patient paid in full is closed, rather than list the patient's payment as
+# a refund while the named payer has not answered. True turns the hold on: the service is then listed as it was before
+# #677 until the named payer answers. A named Medicaid plan keeps the credit listed either way (_names_medicaid)
+NAMED_PAYER_HOLDS = False
+# payer groups that hold many payers or every name the rules place only roughly: a name in one is matched by its own words
+_LOOSE_GROUPS = frozenset({"Unknown", "Medicare (other)", "Medicaid (other)"})
+
+
+def _own_words(name: Any) -> str:
+    return " ".join(re.findall(r"[A-Z0-9]+", str(name or "").upper()))
+
+
+def _payer_answered(name: str, pid: str, rows: list[dict]) -> bool:
+    """Whether the payer an 835 named to bill (`name`, `pid`: its name and its id, either may be missing) has answered the
+    claim: one of `rows` (the bill's standing answers, every submission, paid or denied) comes from that payer's own id or
+    its own name, or from its company and kind of plan (settled.same_company, and the kind codes.payer_group_kind gives:
+    commercial, Medicare Advantage, Medicaid...) where the payer name rules know both names. A company's other plan is
+    another payer: its commercial plan's answer is no answer of its Medicaid or Medicare Advantage plan (the release check
+    of rv-fix). A name the rules do not know, or one only a group of many payers holds, is matched by its own words only,
+    as detect._one_payer joins two sends: never by a first word it shares with another payer."""
+    from .codes import normalize_payer
+    from .detect import MANY_PAYER_GROUPS
+    from .settled import same_company
+    own, ident = _own_words(name), _own_words(pid)
+    grp, kind = normalize_payer(name) if own else ("Unknown", "other")
+    known = kind != "other" and grp not in _LOOSE_GROUPS and grp not in MANY_PAYER_GROUPS
+    for y in rows:
+        if ident and _own_words(y.get("payer_id")) == ident:
+            return True
+        if own and _own_words(y.get("payer")) == own:
+            return True
+        if not known or not y.get("payer"):
+            continue
+        yg, yk = normalize_payer(y["payer"])
+        rg, rk = row_group(y)
+        if yk != "other" and yg not in _LOOSE_GROUPS and yg not in MANY_PAYER_GROUPS and rk == kind and same_company(grp, rg):
+            return True
+    return False
+
+
+def _named_payer_waits(fx: dict, mine: list[dict]) -> bool:
+    """#677's exception (NAMED_PAYER_HOLDS): one of the answers to the service names a payer to bill (NM1*PR: its name, its
+    id, or both) that has not answered the claim (_payer_answered: by its id, its name, or its company and kind of plan)."""
+    if not NAMED_PAYER_HOLDS:
+        return False
+    rows = standing_rows(list(fx["r835"]["rows"]) + list(fx["r835"].get("day_rows") or ()))
+    for x in mine:
+        name, pid = str(x.get("corrected") or "").strip(), str(x.get("corrected_id") or "").strip()
+        if (name or pid) and not _payer_answered(name, pid, rows):
+            return True
+    return False
+
+
+def _names_medicaid(mine: list[dict]) -> bool:
+    """One of the answers names a Medicaid plan to bill (NM1*PR, by a name the payer name rules place): the 835 says the
+    patient is that plan's member, and what a Medicaid plan's member paid is a refund question (_patient_paid_may_settle)."""
+    from .codes import normalize_payer
+    return any(normalize_payer(str(x["corrected"]).strip())[1] == "medicaid" for x in mine if str(x.get("corrected") or "").strip())
+
 
 def _not_ours_answers(fx: dict, ln: dict, standing: list[dict]) -> tuple[list[dict], set] | None:
     """#677: the standing 835 answers to an EMA line's service (its day and code) and their reasons ((group, code) pairs),
     when there is at least one, every one paid nothing, is no Medicaid plan's, and gives only reasons of
-    NOT_OURS_OR_NOT_COVERED; else None. Never under the owner's switch patient_paid_settles off or for a Medicaid plan's
-    member (_patient_paid_may_settle: what such a member paid is a refund question)."""
+    NOT_OURS_OR_NOT_COVERED, none names a Medicaid plan to bill (_names_medicaid), and none names another payer to bill
+    that has not answered the claim (_named_payer_waits); else None. Never under the owner's switch patient_paid_settles
+    off or for a Medicaid plan's member (_patient_paid_may_settle: what such a member paid is a refund question)."""
     if not _patient_paid_may_settle(fx):
         return None
     mine = [x for x in standing if (x["svc"] or "")[:10] == ln["svc"] and ln["cpt"] in (x["code"], x["ocode"])]
@@ -3395,6 +3463,8 @@ def _not_ours_answers(fx: dict, ln: dict, standing: list[dict]) -> tuple[list[di
         if not here or any(c not in NOT_OURS_OR_NOT_COVERED for _g, c in here):
             return None
         said |= here
+    if _names_medicaid(mine) or _named_payer_waits(fx, mine):
+        return None
     return mine, said
 
 
@@ -5142,19 +5212,26 @@ def _decide(fx: dict, today: str) -> dict:
         if pol:
             return put("accepted", "policy", f"The owner's write-off policy accepts {words}" + (
                 f" (set by {pol.get('by')} on {day(pol.get('at'))})" if pol.get("by") else ""))
+    # an item that stands for many claims is dated as a one-off item of its claims is (release check F1): past the date it
+    # shows (the last of its claims' due dates) and inside the payer's own last day, its words name that day to act by,
+    # as a one-off's do (9e4ea8e)
+    act_by = (res["legal_deadline"] if deadline and today > str(deadline)[:10] and res["legal_deadline"]
+              and res["legal_deadline"] >= today else None)
     if sig in CONTRACT:
         if sig in WINDOWED_CONTRACT and past_all:
             # every claim it stands for is past its window, and nobody worked it (a person's Started or Sent is decided
             # above): no claim of it can be raised any more
             return expired("Every claim it lists is past its filing window")
         res["appeal_block"] = "owner"
-        return put("work_now", "owner_decision", "A contract or billing-policy question for the owner, not a claim to appeal")
+        return put("work_now", "owner_decision", "A contract or billing-policy question for the owner, not a claim to appeal"
+                   + (f"; {_act_by_words(deadline, act_by)}" if act_by and sig in WINDOWED_CONTRACT else ""))
     if sig in BATCH:
         if past_all:
             return expired()
         res["appeal_block"] = "batch"
         return put("work_now", "repricing", f"{grp or 'The payer'} priced the services listed on its earlier fee schedule after its new "
-                   "rates took effect: one repricing request covers every claim still inside its window")
+                   "rates took effect: one repricing request covers every claim still inside its window"
+                   + (f"; {_act_by_words(deadline, act_by)}" if act_by else ""))
     if sig in FEES:
         if sig == "TAKEBACK":
             # each dollar once (remitwatch.once): a takeback that is part of a correction (K10), or a second payer's share
@@ -6584,8 +6661,15 @@ def _open_basis(fx: dict, late: bool = False, act_by: str | None = None) -> str:
         # the 835 archive's reading of the item (a likely 'done' is never done without a person: check it first)
         tail_ = "; " + _hint_text(hint) + ("; check it before working the item" if hint["state_hint"] == "done" else "") + tail_
     if act_by and not late:
-        return head + tail_ + f"; act by {day(act_by)}, the payer's own last day (the earlier date, {day(deadline)}, has passed)"
+        return head + tail_ + f"; {_act_by_words(deadline, act_by)}"
     return head + tail_ + (f"; act by {day(deadline)}" if deadline and not late else "")
+
+
+def _act_by_words(deadline: str | None, act_by: str) -> str:
+    """The day to act by of an open item past the date it shows and inside the payer's own last day (9e4ea8e): that day,
+    and that the earlier date has passed. One sentence for a one-off item (_open_basis) and for an item that stands for
+    many claims (release check F1)."""
+    return f"act by {day(act_by)}, the payer's own last day (the earlier date, {day(deadline)}, has passed)"
 
 
 # --------------------------------------------------------------------------------------------------------- public API
@@ -6607,6 +6691,11 @@ def states_of(conn: sqlite3.Connection, items: Iterable[dict], *, outcomes: dict
             fx["_conn"] = conn
             try:
                 out[f["finding_id"]] = _public(decide(fx, t, conn))
+                if f.get("signal") == "EMA_DENIED" or f.get("category") in ("denial", "bundling"):
+                    # the reasons of the denial's own standing answers: once.listed_once lets a denial wait under a credit the
+                    # patient settled (#677) only when every one of them is NOT_OURS_OR_NOT_COVERED (release check F7b)
+                    out[f["finding_id"]]["own_reasons"] = sorted({str(c) for x in standing_rows(own_rows(fx))
+                                                                  for _g, c, a in x["adj"] if a and c})
                 if fx.get("paid_first_partial"):
                     # what the second payer still owes after a first payer's partial payment, for the size the detection run
                     # stores (detect._set_states; F1's routed need, money-9's second half)

@@ -620,7 +620,11 @@ def test_R2c_a_lone_biopsy_resubmitted_after_a_denial_is_called_the_multiple_pro
 
 # ======================================================================= checks that hold (kept as evidence for the verdict)
 def test_V1_two_deadline_rules_in_one_pattern_keep_each_claims_own_date(tmp_path):
-    """Anthem commercial (two years) and a Federal Employee Program plan (180 days) in one pattern, paid in two years."""
+    """Anthem commercial (two years) and a Federal Employee Program plan (180 days as a safe date, two years its last day) in
+    one pattern, paid in two years. Each claim is dated exactly as a one-off item of it is (release check F1): the FEP's
+    claims paid 15 December 2026 are due on the 180th day (13 June 2027), with the payer's own last day (15 December 2028)
+    kept beside that date, so they are counted lost only after it, as a one-off item is (review C), while the date shown
+    is the one a one-off item of the same claim shows."""
     med = [claim(i, "99214", "223.65", "127.80", cfi="MB", dos="20260105") for i in range(1, 26)]
     store = build_store(tmp_path, med, payer="KY MEDICARE", pay_date="20260120")
     store.close()
@@ -634,10 +638,15 @@ def test_V1_two_deadline_rules_in_one_pattern_keep_each_claims_own_date(tmp_path
     ev = p["evidence"]
     print(p["appeal_deadline"], "|", p["hint"], "|", ev["deadlines"], "|", p["deadline_basis"][:140])
     # Anthem's two years are two calendar years from 2027-01-10 (730 days fell a day short across February 29, 2028)
-    assert [d for d, _n, _c in ev["deadlines"]] == ["2027-06-13", "2029-01-10"]
+    assert [d[0] for d in ev["deadlines"]] == ["2027-06-13", "2029-01-10"]
+    # the FEP claims' own last day rides beside their due date; Anthem's two years have no later day of their own
+    assert [d[3:] for d in ev["deadlines"]] == [["2028-12-15"], []], ev["deadlines"]
     assert p["appeal_deadline"] == "2029-01-10" and p["hint"] == "Filing windows close 2027-06-13 to 2029-01-10"
-    assert sum(n for _d, n, _c in ev["deadlines"]) == 6 and sum(c for _d, _n, c in ev["deadlines"]) == p["shortfall_cents"] == 6 * 1760
-    assert sorted(c[3] for c in ev["claims"]) == ["2027-06-13"] * 3 + ["2029-01-10"] * 3
+    # the item is due when its last claim is; no claim's own last day is later than that, so none is kept apart
+    assert p["legal_deadline"] is None, p["legal_deadline"]
+    assert sum(d[1] for d in ev["deadlines"]) == 6 and sum(d[2] for d in ev["deadlines"]) == p["shortfall_cents"] == 6 * 1760
+    assert sorted((c[3], c[4] if len(c) > 4 else None) for c in ev["claims"]) == (
+        [("2027-06-13", "2028-12-15")] * 3 + [("2029-01-10", None)] * 3), ev["claims"]
     store.close()
 
 

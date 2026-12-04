@@ -769,7 +769,8 @@ def _pattern_cents(w: str, params: list, deadline: str | None) -> tuple[int, dic
         return 0, {}
     lo, hi = _range(deadline) if deadline in DEADLINE_RANGES else (_day(0), None)
     wins: dict[str, list] = defaultdict(list)
-    for fid, _g, _c, d, n, cents in _windows(STATUSES):
+    # each claim dated as a one-off item of it is: "valid" by our target date, every other range by its last day (_filters)
+    for fid, _g, _c, d, n, cents in _windows(STATUSES, target=deadline == "valid"):
         wins[fid].append((d, cents or 0, n or 0))
     delta, each = 0, {}
     for r in found:
@@ -796,17 +797,21 @@ def _closed_days() -> dict[str, str]:
         conn.close()
 
 
-def _windows(statuses: tuple = ("open",)) -> list[tuple]:
+def _windows(statuses: tuple = ("open",), target: bool = False) -> list[tuple]:
+    """The claims of the findings that stand for many claims (detect.pattern_windows), each dated as a one-off item of it
+    is: by the last day its money can be asked for on the practice's day (_last_day), or by our target date (`target`:
+    the "valid" filter, as _filters dates a one-off item)."""
     memo = _WINDOWS_MEMO.get()
-    if memo is not None and statuses in memo:
-        return memo[statuses]
+    key = (statuses, target)
+    if memo is not None and key in memo:
+        return memo[key]
     conn = db()
     try:
-        out = list(pattern_windows(conn, statuses))
+        out = list(pattern_windows(conn, statuses, today=_day(0), target=target))
     finally:
         conn.close()
     if memo is not None:
-        memo[statuses] = out
+        memo[key] = out
     return out
 
 
@@ -1287,7 +1292,8 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
     elif deadline in DEADLINE_RANGES:
         # a routine-rate finding is in range when one of its claims is, by that claim's own date
         lo, hi = _range(deadline)
-        ids = sorted({fid for fid, _g, _c, d, _n, _x in _windows(STATUSES) if d and d >= lo and (hi is None or d < hi)})
+        ids = sorted({fid for fid, _g, _c, d, _n, _x in _windows(STATUSES, target=deadline == "valid")
+                      if d and d >= lo and (hi is None or d < hi)})
         # the same day range as the claims above: from lo up to (not including) hi, the practice's days
         # "valid" (the window still open) stays on our target date: Today's count of EMA's write-offs still appealable
         # and bulk appeal go by it, and an item inside the payer's own limit alone is appealed one at a time (orchestrator
@@ -1584,9 +1590,14 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
         if any(r.get("signal") in ("SECOND_RATE", "OLD_FEE_SCHEDULE") for r in data) else {}
     for r in data:
         ev = json.loads(pattern[r["finding_id"]]) if pattern.get(r.get("finding_id")) else {}
-        # each claim's filing date is its row's last field (a review's [claim, date, allowed, due], a repricing request's
-        # [claim, date, code, allowed, owed, due])
-        r["claims"] = "; ".join(f"{c[0]} ({c[1]}, file by {c[-1] if len(c) > 3 and c[-1] else 'unknown'})" for c in (ev.get("claims") or [])) or None
+        # each claim's due date by its place in the row (a review's [claim, date, allowed, due], a repricing request's
+        # [claim, date, code, allowed, owed, due]), with the payer's own last day after it where that is later, as a one-off
+        # item of the claim keeps them (detect._claim_last_day, release check F1)
+        at = 5 if r.get("signal") == "OLD_FEE_SCHEDULE" else 3
+        r["claims"] = "; ".join(
+            f"{c[0]} ({c[1]}, file by {c[at] if len(c) > at and c[at] else 'unknown'}"
+            + (f", the payer's own last day {c[at + 1]}" if len(c) > at + 1 and c[at + 1] else "") + ")"
+            for c in (ev.get("claims") or []) if isinstance(c, list) and len(c) > 1) or None
     if SHOW_PHI:
         _with_patient(data)     # with names hidden the file carries the claim ID only: initials beside a date and a clinician would point at a person
 
@@ -2945,8 +2956,11 @@ def _bill_extras(pcns: list[str], payer_numbers: set, line_keys: set) -> tuple[l
                 cents = sum(max((c[4] or 0) - (c[3] or 0), 0) for c in own if len(c) > 5)
             else:
                 cents = max((ev.get("usual_cents") or 0) - (ev.get("amount_cents") or 0), 0) * len(mine)
+            # the claim's due date by its place in the row (a repricing request's sixth field, a review's fourth): the payer's
+            # own last day can follow it (release check F1), as a one-off item shows its due date here
+            at = 5 if f["signal"] == "OLD_FEE_SCHEDULE" else 3
             patterns.append(dict(f, via="pattern", line_keys=sorted(mine), claim_cents=cents,
-                                 claim_deadline=(own[0][-1] if own and len(own[0]) > 3 else None)))
+                                 claim_deadline=(own[0][at] if own and len(own[0]) > at else None)))
     return plb, takebacks, patterns
 
 
@@ -5441,7 +5455,8 @@ def _preparing(conn: sqlite3.Connection, ids: list[str]) -> set[str]:
         want = {_prep_name(i): i for i in ids}
         try:
             listed = st.list(PREP_DIR)
-        except Exception:
+        except Exception as exc:
+            runlog.caught(exc, "fax:preparing", level="warning")     # read as nothing in flight, as before
             return set()
         return {want[m["name"]] for m in listed if m.get("name") in want and cloud._age_seconds(m.get("modified")) < IN_FLIGHT_S}
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
@@ -5453,8 +5468,8 @@ def _preparing(conn: sqlite3.Connection, ids: list[str]) -> set[str]:
             try:
                 if _young(json.loads(value).get("at")):
                     out.add(key[len(PREP_KEY):])
-            except (TypeError, ValueError, AttributeError):
-                pass
+            except (TypeError, ValueError, AttributeError) as exc:
+                runlog.caught(exc, "fax:preparing_marker", level="warning")     # an unreadable marker is not in flight
     return out
 
 

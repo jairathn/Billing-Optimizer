@@ -336,24 +336,36 @@ def test_each_lines_dollars_are_counted_lost_once_beside_the_one_off_items_of_it
     w.store.close()
 
 
-def test_a_reviews_claims_already_past_their_window_when_it_was_found_are_not_counted_lost(tmp_path, kind):
-    """A review found when some of its claims were already past their windows (T-N4 refuses a review only when every claim
-    is) was never listed as work for those claims: the scoreboard counts the claims whose window closed while it was
-    listed. Aetna answers a payment review within 180 days of its payment."""
+@pytest.mark.parametrize("earlier", [False, True], ids=["found-now", "on-file-from-an-earlier-release"])
+def test_a_reviews_claims_already_past_their_window_when_it_was_found_are_not_counted_lost(tmp_path, kind, earlier, monkeypatch):
+    """A review found when some of its claims were already past their windows lists only the claims inside them, as
+    one-off items of the same claims would be made (T-N4 claim by claim: release check of rv-fix, F1), so its dollars and
+    its loss are theirs. A review on file from an earlier release, which listed every claim (T-N4 then refused a review
+    only when every claim was past its window), keeps the claims it lists and was never listed as work for the dead ones:
+    the scoreboard counts only the claims whose window closed while it was listed. Aetna answers a payment review within
+    180 days of its payment."""
     w = World(tmp_path, kind)
     aetna = {"payer": "AETNA", "payer_id": "AETN1"}
     w.remit(medicare_em(1, 25, DOC, "127.80", "1*DOCTOR*ONE"), "20260110", payer="KY MEDICARE", payer_id="15102")
     w.remit(clean(100, 25, "99214", "223.65", "117.60", dos="20260105"), "20260110", **aetna)
     w.remit(clean(200, 3, "99214", "223.65", "100.00", dos="20260105"), "20260110", **aetna)    # their windows close Jul 9
     w.remit(clean(300, 3, "99214", "223.65", "100.00", dos="20260720"), "20260801", **aetna)    # theirs close Jan 28, 2027
-    w.run("2026-09-01")
+    with monkeypatch.context() as m:
+        if earlier:                     # the earlier release's rule: a new review listed every claim of the payer's routine
+            m.setattr(Detector, "_listed_or_due", lambda self, group, grp: ([l for l, _one_off in group], [], {}))
+        w.run("2026-09-01")
     item = w.one("SECOND_RATE")
+    n = 6 if earlier else 3
     dues = sorted({c[3] for c in item["ev"]["claims"]})
-    assert dues == ["2026-07-09", "2027-01-28"] and item["appeal_deadline"] == "2027-01-28", dues
+    assert dues == (["2026-07-09", "2027-01-28"] if earlier else ["2027-01-28"]) and item["appeal_deadline"] == "2027-01-28", dues
+    assert item["shortfall_cents"] == n * (11760 - 10000), item["shortfall_cents"]
+    # no one-off item of a dead claim either: T-N4 makes no new rate item past its due date
+    assert not w.store.conn.execute("SELECT COUNT(*) FROM findings WHERE signal='UNDERPAID_VS_OWN_RATE'").fetchone()[0]
     w.run("2027-01-29")
-    assert w.one("SECOND_RATE")["work_state"] == "expired"
+    after = w.one("SECOND_RATE")
+    assert after["work_state"] == "expired" and len(after["ev"]["claims"]) == n, (after["work_state"], len(after["ev"]["claims"]))
     lost = w.store.conn.execute("SELECT lost_cents FROM results_items WHERE finding_id=?", (item["finding_id"],)).fetchone()[0]
-    assert lost == 3 * (11760 - 10000) and item["shortfall_cents"] == 6 * (11760 - 10000), (lost, item["shortfall_cents"])
+    assert lost == 3 * (11760 - 10000), (lost, item["shortfall_cents"])
     w.store.close()
 
 
