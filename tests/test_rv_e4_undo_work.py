@@ -137,6 +137,22 @@ def test_an_undo_takes_back_only_the_billed_line_of_its_own_press(store):
     assert {f for f in (fid, f2, f3) if results.work_of(c, [f])[f]} == {fid, f2, f3}
 
 
+def test_of_two_billed_lines_before_one_sent_the_undo_takes_back_the_nearer(store):
+    """Biller One's Mark billed for the patient wrote its 'billed' line but its Sent never landed (another person had just
+    changed the item); pressed again for the second payer, both lines landed. The Undo of that Sent takes back the second
+    press's line, the one nearest it, never the first's: the history says which billing was undone, and the first press
+    stays one piece of work."""
+    fid, _ = denial(store, 1)
+    c = store.conn
+    first = "Billed: the patient, invented"
+    assert actions.apply_event(c, {"finding_id": fid, "event": "billed", "note": first, "actor": ONE, "at": _at(0)})
+    _mark_billed(c, fid, 30, change="b2")
+    assert actions.undo_change(c, fid, "b2", ONE, _at(35)) == ("undone", fid)
+    c.commit()
+    assert _history(c, fid) == [("billed", ONE, first), ("undone", ONE, BILLED), ("undone", ONE, BILLED), ("undo", ONE, None)]
+    assert [w["kind"] for w in results.work_of(c, [fid])[fid]] == ["billed"] and _worked(c) == {fid}
+
+
 def _entries_billed(fid: str) -> list[tuple[str, dict]]:
     """Mark billed and its Undo as the serverless journal keeps them."""
     return [("actions/20260629T150000000000-aaaaaa.json",
@@ -395,4 +411,32 @@ def test_a_put_back_waiting_report_leaves_no_sent_and_no_day_of_work(tmp_path, k
     assert results.work_of(c, [fid])[fid] == []
     sb = results.scoreboard(c, "2026-08-22")
     assert next(w for w in sb["weeks"] if w["week"] == "2026-08-17")["worked_n"] == 0
+    s.close()
+
+
+@pytest.mark.parametrize("own", ["sent", "fax"])
+def test_a_put_back_keeps_the_day_of_work_a_person_did_that_day(tmp_path, kind, monkeypatch, own):
+    """Both kinds of store. A waiting report put back on the list takes its day out of the item's work days, unless a
+    person's own work that day is work of its own: Biller One's Sent before the report, or a fax that went out that day.
+    That day stays among the item's work days."""
+    from tests.test_results import fax
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    s, fid = _analysed(tmp_path, kind)
+    c = s.conn
+    seen = "open"
+    if own == "sent":
+        assert actions.apply_status(c, fid, "appealed", None, None, ONE, "2026-08-20T14:00:00+00:00", "open")
+        seen = "appealed"
+    else:
+        actions.ensure_fax_tables(c)
+        fax(s, fid, "2026-08-20")
+    assert mistakes.apply_report(c, {"finding_id": fid, "reason": "worked_waiting", "actor": TWO, "at": T0, "seen": seen})
+    c.commit()
+    Detector(s, run_id="r2", today="2026-08-21").run()
+    days = c.execute("SELECT work_days FROM findings WHERE finding_id=?", (fid,)).fetchone()[0]
+    assert "2026-08-20" in json.loads(days or "[]"), days
+    assert mistakes.apply_undo(c, {"finding_id": fid, "actor": TWO, "at": "2026-08-21T16:00:00+00:00"})
+    c.commit()
+    days = c.execute("SELECT work_days FROM findings WHERE finding_id=?", (fid,)).fetchone()[0]
+    assert "2026-08-20" in json.loads(days or "[]"), days
     s.close()

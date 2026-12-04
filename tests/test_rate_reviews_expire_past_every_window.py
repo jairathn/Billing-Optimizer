@@ -425,3 +425,23 @@ def test_while_listed_again_the_claims_already_counted_lost_are_not_at_risk_agai
     billers_lost = {f for f, _c in results.list_entries(w.store.conn, "lost:since", wk)}
     assert owner_lost.get(fid) == 6 * 1760 and fid not in billers_lost, (owner_lost, billers_lost)   # once, on the owner's line
     w.store.close()
+
+
+def test_a_review_listed_again_counts_its_new_claims_in_the_runs_week_when_their_week_froze_first(tmp_path, kind):
+    """As above, but no analysis runs from the week the new claims' windows close until three weeks later, while the
+    Results step does (a server runs it every cycle): it froze that week with nothing lost in it. A frozen week never
+    changes, so the new claims' 3 x $17.60 are lost in the week of the run that first saw the review expire again, never
+    in the frozen week, and the first loss keeps its own day."""
+    w, fid, again, last = _listed_again(tmp_path, kind)
+    conn = w.store.conn
+    results.refresh(conn, today=_day_after(last, 5), force=True)        # the first figures: weeks freeze from here on
+    due = again["appeal_deadline"]
+    results.refresh(conn, today=_day_after(due, 21), force=True)        # the week of `due` settles and freezes
+    assert results.week_of(due) in {s["week"] for s in results.snapshots(conn) if s.get("final")}
+    day = _day_after(due, 22)
+    w.run(day)
+    reg = results.load_registry(w.store.conn)[fid]
+    parts = reg["flag_info"]["lost_parts"]
+    assert reg["lost_cents"] == 9 * 1760 and [p[1] for p in parts] == [6 * 1760, 3 * 1760], (reg["lost_cents"], parts)
+    assert parts[1][0] == day and parts[0][0] < due, (parts, due)
+    w.store.close()
