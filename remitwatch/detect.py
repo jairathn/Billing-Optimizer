@@ -13221,8 +13221,10 @@ class Detector:
           - the payer paid less, or answered without paying: kept listed at what is left, its answer in the evidence
             (second_answer), for a person to work (states._billed_second: 'work its answer').
         What the payer owes is the share billed to it, or, where its own 835 answer gives its allowed amount, what it owes
-        for the service as second payer (archive_rules.owed_in_second_role, decision 3), never more than the share. Returns
-        False when nobody answered and the patient paid nothing since: the rule's own path decides the line."""
+        for the service as second payer (archive_rules.owed_in_second_role, decision 3), never more than the share. What it
+        paid on its 835 lines is what its claims paid of them (_claim_paid: a line that pays as if first while its claim
+        takes the first payer's payment back paid only the difference). Returns False when nobody answered and the patient
+        paid nothing since: the rule's own path decides the line."""
         from .archive_rules import owed_in_second_role
         at = lambda o: (o.get("payment_date") or o.get("txn_payment_date") or "")[:10]      # noqa: E731
         paid_on = at(l)
@@ -13235,8 +13237,11 @@ class Detector:
         answers = [x for x in seconds if (self.standing.get(x["line_key"]) or 0) > 0
                    or x.get("claim_status_code") in ("2", "3", "20", "21", "22")
                    or (x.get("payer_group") != l.get("payer_group") and at(x) >= paid_on)]
-        paying = [x for x in answers if (self.standing.get(x["line_key"]) or 0) > 0]
-        paid_835 = sum(self.standing.get(x["line_key"]) or 0 for x in paying)
+        # what the second payer paid is what its claims paid of the money standing on its lines (_claim_paid): a line that
+        # pays as if first while its claim takes the first payer's payment back at the claim level paid only the difference,
+        # and nothing where the claim paid nothing (review B-3: such an answer closed the item as Paid)
+        paying = [x for x in answers if self._claim_paid(x["line_key"]) > 0]
+        paid_835 = sum(self._claim_paid(x["line_key"]) for x in paying)
         if e is None and row.get("ema_link") is not None:
             e = self._snb_ema_line_of(row["ema_link"], key)
         posts = self._snb_second_postings(e, key) if e else []
@@ -13252,8 +13257,8 @@ class Detector:
             if all((x.get("allowed_cents") or 0) > 0 for x in paying):
                 pr = sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE)
                 due = owed_in_second_role([{"allowed": x.get("allowed_cents"), "charge": x.get("charge_cents"),
-                                            "paid": self.standing.get(x["line_key"]) or 0, "adj": self.adj.get(x["line_key"], [])}
-                                           for x in paying], self.standing.get(l["line_key"]) or 0, None, pr)
+                                            "paid": self._claim_paid(x["line_key"]), "adj": self.adj.get(x["line_key"], [])}
+                                           for x in paying], self._claim_paid(l["line_key"]), None, pr)
                 if due is not None and due["owed_cents"] < billed:
                     owed = due["owed_cents"]
                     owed_words = (f"the {_usd(owed)} it owes as second payer by its own allowed amount "
