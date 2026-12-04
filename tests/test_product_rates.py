@@ -441,6 +441,23 @@ def test_an_hmo_product_too_new_to_judge_is_sized_by_its_base_and_never_called_s
     w.store.close()
 
 
+def test_a_fee_below_a_payer_groups_rate_keeps_the_groups_kind_when_its_lines_are_read_in_another_base(tmp_path, kind):
+    """Every claim of the payer group is the company's Medicare Advantage plan filed as POS: its fees are read in the plan's
+    base, so the run knows no kind for the payer group itself. The fee item is keyed by the payer group and says its kind,
+    as the lines do (it said none)."""
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    plan = dict(cfi="13", cls="TEST MEDICARE ADVANTAGE POS")
+    w.remit(many(100, 6, "99213", "156.66", "76.15", **plan) + many(200, 8, "99213", "60.00", "60.00", **plan), "20260601",
+            payer="HUMANA", payer_id="HUMTEST")
+    det = w.run(today="2026-06-15")
+    hum = {l.rate_base for l in det.lines if l.payer_group == "Humana"}
+    assert hum == {"Humana Medicare Advantage"} and "Humana" not in det.kinds, (hum, det.kinds)
+    item = w.one("signal='CHARGE_BELOW_RATE'")
+    assert (item["payer_group"], item["payer_kind"], item["shortfall_cents"]) == ("Humana", "commercial", 8 * 1615), item
+    w.store.close()
+
+
 def test_a_procedure_only_the_837_shows_is_priced_in_the_days_own_plan(tmp_path, kind):
     """A day's procedure only an 837 shows (_billed_lines) is priced as the day's own claim is: in the schedule read apart
     that holds the claim's plan (the HMO type, which pays 30 percent less), and in its rate base (a Medicare Advantage

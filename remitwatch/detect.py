@@ -15508,7 +15508,9 @@ class Detector:
                     continue
             charges = Counter(l["charge_cents"] for l in short)
             charge = charges.most_common(1)[0][0]
-            base = {"payer_group": grp, "payer_kind": self.kinds.get(grp), "payer_name": grp, "year": year, "procedure_code": code,
+            # the payer group's own kind, as its lines carry it (self.kinds is by rate base: a group whose lines are all read
+            # in another base has none there)
+            base = {"payer_group": grp, "payer_kind": short[0].get("payer_kind"), "payer_name": grp, "year": year, "procedure_code": code,
                     "provider_tier": tier, "pos_class": pos}
             self._emit("CHARGE_BELOW_RATE", "contract", "high" if gap >= 200000 else "medium", "raise_fee",
                        f"{grp} allows ${rate/100:,.2f} for {code} but paid your charge of ${charge/100:,.2f} on {len(short)} lines ({year})",
