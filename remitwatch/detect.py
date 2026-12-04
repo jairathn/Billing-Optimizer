@@ -5701,19 +5701,24 @@ class Detector:
                 if level_flag and code in EM_CODES and allowed > 0:
                     usual, basis, usual_r = self.usual_rate(l, code)
                     codes186 = "/".join(sorted(carcs & LEVEL_CARCS)) or (rarc or "")
-                    exp, own_adjustment = usual, False
+                    own = f"the payer's own level-of-care adjustment ({codes186} ${level_amt/100:.2f})"
+                    # the payer's own level adjustment says the visit was cut, whatever its size; the usual rate only caps
+                    # what the item is worth (the release check of rv-fix: a cut at least the gap to a later year's rate
+                    # was read as short only of that rate, and the visit left Work now)
+                    exp, own_adjustment = usual, level_amt > 0
                     if level_amt > 0 and (not usual or allowed + level_amt < usual):
                         # the payer's own adjustment amount, unless it exceeds its usual rate for this provider type (it is
                         # computed from the physician fee even when the visit is paid at the non-physician rate)
-                        exp, basis = allowed + level_amt, f"allowed amount plus the payer's own level-of-care adjustment ({codes186} ${level_amt/100:.2f})"
-                        own_adjustment = True
+                        exp, basis = allowed + level_amt, f"allowed amount plus {own}"
+                    elif own_adjustment:
+                        basis = f"{own}, capped at {basis}"
                     short = (exp - allowed) if exp else None
                     if short and short > 0:
                         like = self.paid_like(l, code, allowed)
                         if not own_adjustment and not like and self._later_year_short(l, usual_r, "DOWNCODE_LEVEL_REDUCED"):
-                            # short only of the payer's rate of a later year: never called short against it. Sized by the
-                            # payer's own level adjustment, or paid exactly a lower level's own amount (a downcode on the
-                            # payer's own year, as DOWNCODE_RATE's), the visit stays listed
+                            # short only of the payer's rate of a later year: never called short against it. Cut by the
+                            # payer's own level adjustment (whatever its size), or paid exactly a lower level's own amount
+                            # (a downcode on the payer's own year, as DOWNCODE_RATE's), the visit stays listed
                             continue
                         self._emit("DOWNCODE_LEVEL_REDUCED", "downcoding", "high", "appeal",
                                    f"{code} paid at a reduced level with the code unchanged ({codes186}{', paid like ' + like if like else ''}, {l['payer_group']})",
