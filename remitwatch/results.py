@@ -696,13 +696,24 @@ def _windowed_lines(f: dict) -> list[tuple] | None:
     return out
 
 
-def _counted_lost(conn: sqlite3.Connection) -> dict[str, str]:
+def _heirs(conn: sqlite3.Connection) -> dict[str, str]:
+    """{old id: its newest heir}: the ids detection gave an item's money when new information changed its signal
+    (detect.carry_to_heirs). An item and the ids it had before are one item's money, so its loss counts once on the chain:
+    a whole-claim item has no line to tell it by. Both hosts read it (the dashboard's copy holds finding_heirs)."""
+    if not _table(conn, "finding_heirs"):
+        return {}
+    return {str(o): str(n) for o, n in conn.execute("SELECT old_id, new_id FROM finding_heirs WHERE old_id <> new_id")}
+
+
+def _counted_lost(conn: sqlite3.Connection, chains: bool = False) -> dict[str, str]:
     """The lines whose dollars the registry already counts as lost to a deadline, {line key: the item that counted them}:
     a line item's own line, and the claims an expired routine-rate review or clinician's rate gap counted (its flag_info
-    'lost_lines')."""
+    'lost_lines'). With `chains`, also 'heir:<newest id>' for every other item that holds a loss, keyed by the newest id of
+    its chain (_heirs): the heir's loss is that same loss (_lost_of), the item's own when it has no line key."""
     out: dict[str, str] = {}
-    for fid, item, info, cents in conn.execute("""SELECT finding_id, item, flag_info, lost_cents FROM results_items
-                                                 WHERE expired_on IS NOT NULL"""):
+    heirs = _heirs(conn) if chains else {}
+    for fid, item, info, cents, sig in conn.execute("""SELECT finding_id, item, flag_info, lost_cents, signal FROM results_items
+                                                      WHERE expired_on IS NOT NULL"""):
         fi = _json(info)
         if fi.get("lost_elsewhere"):
             continue
@@ -711,6 +722,8 @@ def _counted_lost(conn: sqlite3.Connection) -> dict[str, str]:
         lk = _json(item).get("line_key")
         if lk and int(cents or 0) > 0:
             out.setdefault(str(lk), fid)
+        if chains and int(cents or 0) > 0 and sig not in WINDOWED_SIGNALS:
+            out.setdefault("heir:" + heirs.get(fid, fid), fid)
     return out
 
 
@@ -721,7 +734,7 @@ def _lost_of(f: dict, first: str, counted: dict[str, str]) -> tuple[int, list[st
     rate review or a clinician's rate gap stands for claims, each with its own window: it counts the claims whose window
     closed on or after its first flag (`first`), the ones it was listed for while they could still be raised (a claim
     already past its window when it was found was never listed as work), less those counted. Any other item counts its
-    dollars short, unless its line was counted."""
+    dollars short, unless its line was counted or an id it had before holds its loss (the chain's key)."""
     lk = f.get("line_key")
     if f.get("signal") in WINDOWED_SIGNALS:
         got = _windowed_lines(f)
@@ -734,6 +747,9 @@ def _lost_of(f: dict, first: str, counted: dict[str, str]) -> tuple[int, list[st
         return sum(c for _k, c in mine), sorted({k for k, _c in mine if k}), None
     if lk and lk in counted:
         return 0, [], counted[lk]
+    chain = counted.get(f"heir:{f.get('finding_id')}")
+    if chain and chain != f.get("finding_id"):
+        return 0, [], chain             # an id this item had before holds its loss (_counted_lost's chains)
     return int(f.get("shortfall_cents") or 0), [lk] if lk else [], None
 
 
@@ -772,7 +788,7 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
     # a routine-rate review's registered item: the claims it listed before (_pattern_ever)
     pats = ",".join(f"'{s}'" for s in PATTERN_SIGNALS)
     for r in conn.execute(f"""SELECT finding_id, first_flagged, last_state, expired_on, lost_on, lost_cents, ever_open, flagged_cents,
-                                     gone_on, flag_info, CASE WHEN signal IN ({pats}) THEN item END FROM results_items"""):
+                                     gone_on, flag_info, CASE WHEN signal IN ({pats}) THEN item END, signal FROM results_items"""):
         have[r[0]] = r
     if not _fx(conn):
         return {"listed": 0, "new": 0, "gone": 0, "lost": 0}
@@ -784,6 +800,7 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
     cats = ",".join("?" * len(REGISTER_CATEGORIES))
     sigs = ",".join("?" * len(REGISTER_SIGNALS))
     rows, seen = [], set()
+    now: dict[str, tuple] = {}                     # each listed item's state, for the ids it had before (_chain_losses)
     n_new = n_lost = 0
     counted: dict[str, str] | None = None          # the lines already counted lost (_counted_lost), read at the first loss
     for r in conn.execute(f"SELECT {', '.join(sel)} FROM findings WHERE category IN ({cats}) OR signal IN ({sigs})",
@@ -797,6 +814,7 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
         first = practice_date(str(f.get("first_seen") or "")) or t
         ws = f.get("work_state")
         windowed = f.get("signal") in WINDOWED_SIGNALS
+        now[fid] = (ws, f.get("status"), windowed)
         prev = have.get(fid)
         if prev is None:
             n_new += 1
@@ -829,7 +847,7 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
                     fi["lost_moved"] = day
             if prev[2] == "work_now" and ws == "expired" and not expired_on:
                 if counted is None:
-                    counted = _counted_lost(conn)
+                    counted = _counted_lost(conn, chains=True)
                 lost_cents, mine, elsewhere = _lost_of(f, first, counted)
                 # the day the run first saw it closed: the one it was given before when a frozen week kept it while the
                 # item was back in Work now (flag_info 'closed_on'), else this run's reading (_closing_day)
@@ -849,7 +867,7 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
                 # silently), each line once (the lines it counted before are in `counted`), and in the week their own
                 # window closed: the earlier loss keeps its week (a frozen week is never counted again) (review r1 of A1)
                 if counted is None:
-                    counted = _counted_lost(conn)
+                    counted = _counted_lost(conn, chains=True)
                 more, mine, _elsewhere = _lost_of(f, first, counted)
                 if more > 0:
                     day = _closing_day(f, t, None, frozen)
@@ -899,9 +917,43 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
                         payer_group, payer_kind, procedure_code, carc, service_date, flagged_cents, shortfall_cents, last_state,
                         last_status, expired_on, lost_on, lost_cents, flag_info, item) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                      rows)
+    _chain_losses(conn, have, seen, now, held, t)
     gone = [fid for fid, r in have.items() if fid not in seen and not r[8]]
     conn.executemany("UPDATE results_items SET gone_on=? WHERE finding_id=?", [(t, fid) for fid in gone])
     return {"listed": len(seen), "new": n_new, "gone": len(gone), "lost": n_lost}
+
+
+def _chain_losses(conn: sqlite3.Connection, have: dict, seen: set, now: dict, held: dict, t: str) -> None:
+    """The loss an id holds that the item no longer has (detect.carry_to_heirs gave its money a new id) follows the heir,
+    as the item's own loss would (update_registry, review E-4): the heir back in Work now (or open again with nobody's
+    decision, for a loss no run saw leave Work now) takes it back, unless a frozen week holds it (flag_info 'reopened': left
+    out until the heir closes again); the heir closed again makes it count again (the heir's own loss is that one:
+    _lost_of, the chain's key). A routine-rate review or a rate gap is lost claim by claim: never here."""
+    fix = []
+    for old, new in _heirs(conn).items():
+        prev, st = have.get(old), now.get(new)
+        if prev is None or st is None or old in seen or st[2] or prev[11] in WINDOWED_SIGNALS:
+            continue
+        ws, status = st[0], st[1]
+        expired_on, lost_on, lost_cents = prev[3], prev[4], prev[5]
+        fi = _json(prev[9])
+        if not (expired_on or fi.get("closed_on") or fi.get("lost_moved")):
+            continue
+        back = ws == "work_now" or (ws == "waiting" and not expired_on and status in ("open", "in_progress"))
+        if back and (held.get(old) or held.get(new)):     # a week frozen with the loss under either id
+            if fi.get("reopened"):
+                continue
+            fi["reopened"] = t
+        elif back:
+            expired_on = lost_on = lost_cents = None
+            for k in ("closed_on", "lost_lines", "lost_parts", "lost_elsewhere", "done_rule", "lost_moved", "reopened"):
+                fi.pop(k, None)
+        elif ws == "expired" and fi.get("reopened"):
+            fi.pop("reopened")          # closed again: the loss its frozen week kept counts again, on its day
+        else:
+            continue
+        fix.append((expired_on, lost_on, lost_cents, json.dumps(fi, separators=(",", ":")), old))
+    conn.executemany("UPDATE results_items SET expired_on=?, lost_on=?, lost_cents=?, flag_info=? WHERE finding_id=?", fix)
 
 
 def load_registry(conn: sqlite3.Connection) -> dict[str, dict]:
@@ -2629,7 +2681,7 @@ def _settled_after_loss(r: dict) -> bool:
     return r.get("last_state") == "done" and bool(rule) and rule not in DONE_NO_MONEY + ("unknown",)
 
 
-def _lost(reg: dict) -> tuple[dict, dict]:
+def _lost(reg: dict, heirs: dict | None = None) -> tuple[dict, dict]:
     """Items that expired while they were Work now (lost to the deadline), recorded by the registry when the state changed.
     An item whose every line another item already counted lost (flag_info 'lost_elsewhere', update_registry) is that
     item's loss, never a second one. An item done since by money (its last state done by a rule that proves a payment or a
@@ -2637,10 +2689,20 @@ def _lost(reg: dict) -> tuple[dict, dict]:
     nothing: the registry keeps its expiry, the figure leaves it out. One a person let go or marked Done (nothing
     recovered), or that left the list, after it expired stays lost: the loss came at the deadline. One back in Work now
     while the week of its loss is frozen (flag_info 'reopened', update_registry) is left out until it closes again: the
-    frozen week keeps it, and it is never lost and at risk at once. Each loss is read on its one day (_registry_lost_on)."""
+    frozen week keeps it, and it is never lost and at risk at once. Each loss is read on its one day (_registry_lost_on).
+    An item and the ids it had before (heirs: _heirs) are one item's money: where a build before this one recorded a loss on
+    two ids of one chain, the first one counts, once (a review or a rate gap is lost claim by claim, its lines once each)."""
     rows = sorted(((fid, r) for fid, r in reg.items() if r.get("expired_on") and not (r.get("flag_info") or {}).get("lost_elsewhere")
                    and not (r.get("flag_info") or {}).get("reopened") and not _settled_after_loss(r)),
                   key=lambda x: (-(x[1].get("lost_cents") or 0), x[0]))
+    if heirs:
+        first: dict[str, tuple] = {}
+        for fid, r in rows:
+            if r.get("signal") not in WINDOWED_SIGNALS:
+                k, at = heirs.get(fid, fid), (str(_registry_lost_on(r) or ""), fid)
+                if k not in first or at < first[k]:
+                    first[k] = at
+        rows = [(fid, r) for fid, r in rows if r.get("signal") in WINDOWED_SIGNALS or first[heirs.get(fid, fid)][1] == fid]
     weeks: dict = defaultdict(lambda: [0, 0])
     by_week: dict = defaultdict(list)
     for fid, r in rows:
@@ -3355,17 +3417,24 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
                 if flag and s > flag.isoformat() and not auto:
                     continue
             weeks[day_of.week(s)]["back"][fid] = weeks[day_of.week(s)]["back"].get(fid, 0) + int(cents)
+    # an item and the ids it had before (detect.carry_to_heirs: new information gave its money a new id) are one item's
+    # money: its loss counts once on the chain, on its newest id, and what came back or was written off on any of its ids
+    # is weighed against it (_heirs)
+    heirs = _heirs(conn)
+
+    def canon(fid: Any) -> str:
+        return heirs.get(str(fid), str(fid))
     # -------------------------------------------------------------------------------------------------- given up
     gu_of: dict[str, int] = defaultdict(int)
     for fid, on, cents in _given_up_items(conn, t):
         s = day_of(on)
         if s and cents:
             weeks[day_of.week(s)]["given_up"][fid] = weeks[day_of.week(s)]["given_up"].get(fid, 0) + cents
-            gu_of[fid] += cents
+            gu_of[canon(fid)] += cents
     back_of: dict[str, int] = defaultdict(int)
     for wk in list(weeks.values()):
         for fid, cents in wk["back"].items():
-            back_of[fid] += cents
+            back_of[canon(fid)] += cents
     # ------------------------------------------------------------------------------------------------------ lost
     losses: dict[str, list] = defaultdict(list)          # finding id -> [[day (the registry's: its week), cents], ...]
     counted = set((parts or {}).get("lost_items") or [])
@@ -3373,6 +3442,8 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         # a run from before the scoreboard kept its items: the items its losses name are still never counted twice
         counted = {str(x[0]) for x in ((_meta(conn, LISTS_KEY, {}) or {}).get("lists") or {}).get("lost") or []
                    if isinstance(x, (list, tuple)) and x}
+    chain = {canon(c) for c in counted}                 # the newest id of every item counted, never counted again
+    origin: dict[str, str] = {}                         # the registry's id of a loss counted on its newest id
     gross: dict[str, int] = defaultdict(int)
     # what the owner's rule for a code from every payer let go is an owner-approved policy, never lost to a deadline, even
     # where its window closed before the owner made the rule: the owner says that money was never the practice's to chase
@@ -3388,8 +3459,9 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         at = ran_week if ran_week and w > ran_week else w
         for fid, cents in rows:
             if int(cents or 0) > 0:
-                if fid not in ruled:
-                    losses[fid].append([at, int(cents)])
+                if fid not in ruled and canon(fid) not in ruled:
+                    losses[canon(fid)].append([at, int(cents)])
+                    origin.setdefault(canon(fid), fid)
                 gross[w] += int(cents)
     for w, r in d_weeks.items():
         rest = int(r.get("lost_cents") or 0) - gross.get(w, 0)
@@ -3404,7 +3476,7 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         taken = set((parts or {}).get("lost_lines") or [])
         if counted and "line_key" in fc:
             taken |= {r[0] for r in _in_rows(conn, "SELECT line_key FROM findings WHERE line_key IS NOT NULL AND finding_id IN ({ids})",
-                                             sorted(counted))}
+                                             sorted(counted | chain))}
         # the day the last window closed: the latest of the item's own date, the payer's own limit and its last window, the
         # day states.last_day gives an item past all of them (every page dates it so)
         dates = [f"COALESCE(f.{c}, '')" for c in ("appeal_deadline", "legal_deadline", "closes_on") if c in fc]
@@ -3469,8 +3541,8 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
                 keep.append((r, decided[fid], day))
         for r, before, day in sorted(keep, key=lambda x: (x[2], x[0][0])):
             fid, sig, short, _own, lk, evid = r[:6]
-            if fid in counted:
-                continue
+            if fid in counted or fid in chain:
+                continue                # its loss is counted, under this id or one it had before
             if sig in WINDOWED_SIGNALS:
                 got = _windowed_lines({"signal": sig, "evidence": evid})
                 if got is not None:
@@ -3507,8 +3579,8 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
             size_of[fid] = max(int(short or 0), int(pre) if isinstance(pre, (int, float)) else 0)
             wo_of[fid] = max(int(wo or 0), 0)
         for fid, flagged in ((parts or {}).get("lost_sizes") or {}).items():
-            if fid in losses and isinstance(flagged, (int, float)):
-                size_of[fid] = max(size_of.get(fid, 0), int(flagged))
+            if canon(fid) in losses and isinstance(flagged, (int, float)):
+                size_of[canon(fid)] = max(size_of.get(canon(fid), 0), int(flagged))
     for fid, rows in losses.items():
         total = sum(c for _day, c in rows)
         size = max(size_of.get(fid, 0), total)      # never less than its own losses (a review's claims, each lost once)
@@ -3532,7 +3604,15 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         frozen, held = set(parts["frozen"]), parts.get("held") if isinstance(parts.get("held"), dict) else {}
     else:
         _all, held, frozen = _frozen(conn, t)         # figures a build before this one stored: the store's own snapshots
+    if heirs and held:
+        # a week frozen with the loss under an id the item had then holds it under its newest id (the first such week)
+        on: dict[str, str] = {}
+        for fid, w in held.items():
+            on[canon(fid)] = min(on.get(canon(fid), w), w)
+        held = on
     moved = _frozen_rule(weeks, frozen, held, ran, t)
+    # the day a loss was given is recorded on the registry's row that holds it (refresh, _record_moved)
+    moved = {origin.get(fid, fid): day for fid, day in moved.items()}
     return {"weeks": dict(weeks), "flag_known": flag_known, "moved": moved}
 
 
@@ -3642,7 +3722,7 @@ def compute(conn: sqlite3.Connection, today: Any = None, *, errors: list | None 
     lists.update(ol)
     hours, hl = _hours_counts(conn, att, t)
     lists.update(hl)
-    lost, ll = _lost(reg)
+    lost, ll = _lost(reg, _heirs(conn))
     lists.update(ll)
     try:
         denials, dl = _denials(conn, t, errors)
