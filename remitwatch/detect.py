@@ -14380,13 +14380,30 @@ class Detector:
             ev["netted"] = netted
         if p.get("claim_status_code") in ("2", "3"):
             ev["second_payer"] = True
-            title = (f"{code}: {grp} paid its share as second payer, then took it back on {day}: bill the patient, or dispute the "
-                     "takeback")
+            title = self._second_payer_takeback_title(p, day, cents, grp, code)
         else:
             title = f"{code} paid, then taken back by {grp} on {day}: find out why, then dispute or bill the right payer"
         self._emit("TAKEBACK", "fees", "high" if cents >= 500000 else "medium", "review", title,
                    None, cents, cents, None, None, ev, key_parts=(p["line_key"],), claim=base, resolved_by=resolved_by)
         self.taken_listed.add(p["line_key"])
+
+    def _second_payer_takeback_title(self, p, day: str, cents: int, grp: str, code) -> str:
+        """The title of a second payer's share taken back in full. It says bill the patient only as far as the first payer's
+        standing answer left the amount on the patient (states.first_payer_answer, the rule the item's state follows): a first
+        payer that denied the service as the practice's (CO-50), or whose answer is not on file, leaves the takeback's own
+        work, and a Medicaid plan's member is never billed for it (review fx-people, F1's title)."""
+        lead = f"{code}: {grp} paid its share as second payer, then took it back on {day}"
+        if p.get("payer_kind") == "medicaid":
+            return lead + ": a Medicaid member is not billed for it; find out why, then dispute the takeback"
+        from . import states as S
+        # the item as the state reads it: its bill, its line and its service (the 835 rows are read for its services)
+        item = {"finding_id": "_", "signal": "TAKEBACK", "patient_control_number": p.get("patient_control_number"),
+                "line_key": p.get("line_key"), "service_date": p.get("service_date"), "procedure_code": p.get("procedure_code"),
+                "original_procedure_code": p.get("original_procedure_code")}
+        first = S.first_payer_answer({"item": item, "r835": S._r835(self.conn, [item])["_"]})
+        if first is not None and first["pr"] >= cents > 0:
+            return lead + ": bill the patient, or dispute the takeback"
+        return lead + ": find out why, then dispute or bill the right payer"
 
     def _mppr_policy_gap(self, grp: str) -> tuple[int, list, int, dict | None]:
         """What a payer's routine share below 50 percent for third and later same-day procedures cost (MPPR_POLICY): each

@@ -1529,7 +1529,10 @@ def payer_group_kind(name: str | None, cfi: str | None) -> tuple[str, str]:
     if kind == "medicare_advantage" and "Medicare Advantage" not in grp:
         grp = f"{grp} Medicare Advantage"
     elif kind == "medicaid" and "Medicaid" not in grp:
-        grp = f"{grp} Medicaid"
+        # a Medicare Advantage brand's claim filed as Medicaid (MC) is that company's Medicaid plan: "Humana Medicaid",
+        # never "Humana Medicare Advantage Medicaid", whose name would bring in the Medicare Advantage plan's rules
+        base = grp[: -len(" Medicare Advantage")] if grp.endswith(" Medicare Advantage") else grp
+        grp = f"{base} Medicaid"
     return grp, kind
 
 
