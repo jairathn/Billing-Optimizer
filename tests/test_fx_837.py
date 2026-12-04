@@ -1075,6 +1075,70 @@ def test_an_exports_bill_carrying_a_visit_first_billed_on_time_keeps_its_timely_
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("status", ["Submitted", "Rejected"])
+def test_an_exports_bill_carrying_a_visit_first_billed_on_time_keeps_its_timely_filing_when_it_yields_another_service(
+        tmp_path, kind, status):
+    """(fx-837-r1-2 with the exports' carrier, after the carrier yields a service.) The visit of March 2 went to Anthem on
+    bill CB0000K11 on March 5 (a 99214; only the 837s know it) and was never answered. The practice made the bill again as
+    CB0000K12 (the 99214 and a 17110), which EMA's weekly exports list, submitted September 25 (its 837 too), and billed
+    the 17110 once more on CB0000K13 (837 only, October 1). No answer to any. K12 carries K11's 99214 and yields its 17110
+    to K13, so it is sized again for the 99214 alone: it still says K11 was the visit's first bill, and it keeps K11's
+    March send as proof of timely filing (dated past the limit). Before, the item made again lost both: dated by the
+    limit from its own late send (May 31, past), with no word of K11."""
+    s = _store(tmp_path, kind)
+    m = "WTIME00011"
+    send(s, tmp_path, [clm837("CB0000K11C017", V_MARCH, member=m)], "20260305")
+    from tests.test_workable import ema
+    for code, chg in (("99214", 22365), ("17110", 15000)):
+        ema(s.conn, "CB0000K12C017", cpt=code, charges_cents=chg, service_date="2026-03-02", bill_created="2026-09-25")
+    ema(s.conn, "CB0000K12C017", family="claim_status", claim_status=status, claim_submission_date="2026-09-25",
+        service_date="2026-03-02")
+    s.conn.commit()
+    send(s, tmp_path, [clm837("CB0000K12C017", V_MARCH + [("17110", "150.00", "20260302")], member=m)], "20260925")
+    send(s, tmp_path, [clm837("CB0000K13C017", [("17110", "150.00", "20260302")], member=m)], "20261001")
+    _remits(s, tmp_path, _visits(), "20261110")
+    found = _chased(s, "t1")
+    _show(found)
+    assert set(k for k in found if k.startswith("CB0000K1")) == {"CB0000K12C017", "CB0000K13C017"}
+    f = found["CB0000K12C017"]
+    assert [ln[0] for ln in json.loads(f["evidence"])["lines"]] == ["99214"], f["evidence"]
+    assert f["appeal_deadline"] > "2026-11-10" and "CB0000K11C017" in f["deadline_basis"], (f["appeal_deadline"], f["deadline_basis"])
+    assert "CB0000K11C017" in (f["hint"] or ""), f["hint"]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_exports_item_left_with_nothing_to_list_after_it_yields_a_service_is_not_listed_beside_the_newer_bill(tmp_path, kind):
+    """One patient's visit of September 14 is on bill CB0000T31, which EMA's weekly exports list (a 99214 and a 17110,
+    submitted September 16, its 837 too). EMA shows the claim Closed and the patient paid $230.00 on it. The practice
+    billed the 17110 again on CB0000T32 (837 only, September 25). No payer answered either. T31 yields its 17110 to T32,
+    and what is left, the 99214, the patient paid in full on a claim EMA closed: nothing of T31 is listed, and the 17110
+    is chased once, on T32, which names T31 as the item it took over. Before, T31's item made before stayed as it was,
+    the 17110 included: the 17110 chased on two items."""
+    from remitwatch.detect import _fid
+    from tests.test_workable import ema
+    who = dict(member="WGAVE0001", subscriber=("SAMPLE", "PAT", "19600101"))
+    s = _store(tmp_path, kind)
+    for code, chg in (("99214", 22365), ("17110", 15000)):
+        ema(s.conn, "CB0000T31C017", cpt=code, charges_cents=chg, service_date="2026-09-14", bill_created="2026-09-15")
+    ema(s.conn, "CB0000T31C017", activity_type="Patient Payment", cpt=None, charges_cents=None, payments_cents=23000,
+        service_date="2026-09-14", bill_created=None)
+    ema(s.conn, "CB0000T31C017", family="claim_status", claim_status="Closed", claim_submission_date="2026-09-16",
+        service_date="2026-09-14")
+    s.conn.commit()
+    send(s, tmp_path, [clm837("CB0000T31C017", [("99214", "223.65", "20260914"), ("17110", "150.00", "20260914")], **who)],
+         "20260916")
+    send(s, tmp_path, [clm837("CB0000T32C017", [("17110", "150.00", "20260914")], **who)], "20260925")
+    _remits(s, tmp_path, _visits(), "20261110")
+    found = _chased(s, "t1")
+    _show(found)
+    assert set(k for k in found if k.startswith("CB0000T3")) == {"CB0000T32C017"}, sorted(found)
+    folded = json.loads(found["CB0000T32C017"]["evidence"]).get("folded") or []
+    assert _fid("EMA_OPEN_CLAIM", "CB0000T31C017") in {x.get("finding_id") for x in folded}, folded
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_a_claim_first_sent_to_another_payer_has_no_timely_filing_with_the_payer_it_reached_late(tmp_path, kind):
     """(fx-837-r1-2, the payer of the first send.) One patient's 99214 of March 2, 2026 went to Humana as claim CB0000K31C017
     on March 5; Humana never answered. The practice sent the same claim id to Anthem September 25, past Anthem's 90-day

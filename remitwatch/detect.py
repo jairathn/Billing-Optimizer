@@ -9761,12 +9761,8 @@ class Detector:
             olds = sorted(set(heirs[e]))
             self.__dict__.setdefault("_heirs", {}).setdefault(ext[e]["fid"], []).extend((OPEN_837_ID, old) for old in olds)
             self._fold_837_into(ext[e]["fid"], olds)
-            f = self.findings.get(ext[e]["fid"])
-            if f is not None:
-                note = (f"This visit was billed before on claim {', '.join(olds)}, which no payer answered either: the practice made "
-                        "the bill again, so only this newer bill is chased")
-                f["hint"] = f"{f['hint']}. {note}" if f.get("hint") else note
-                self._redate_carrier(f, min(((x, p) for _d, p, x, _g in older_of.get(e) or () if x), default=("", "")))
+            self._carry_older_bills(ext[e]["fid"], olds, min(((x, p) for _d, p, x, _g in older_of.get(e) or () if x),
+                                                            default=("", "")))
         # an older bill whose visit a newer bill a payer answered as primary carries: that answer's item takes its work
         # (fx-837-r2-6)
         self._hand_to_answers({e: sorted(set(heirs[e])) for e in set(heirs) & set(done)}, done)
@@ -10189,6 +10185,45 @@ class Detector:
             out[x] = {"date": top[0], "group": top[1], "status": top[3],
                       "lines": [ln for p in sorted({a[5] for a in rows if a[5]}) for ln in by_claim.get(p, [])]}
         return out
+
+    def _carry_older_bills(self, fid: str, olds: list[str], first: tuple) -> None:
+        """An exports' item that carries the visit of older bills only the 837s know (the one-visit rule): its hint names
+        them, and it is dated from the oldest one's send where that keeps the visit's timely filing (_redate_carrier). Kept
+        by item (_carried_older), so that an item emitted again later in the run (_exports_yield_to_newer_bills, which sizes
+        it again for its other services) says the same and keeps the same date."""
+        self.__dict__.setdefault("_carried_older", {})[fid] = (list(olds), first)
+        f = self.findings.get(fid)
+        if f is None:
+            return
+        note = (f"This visit was billed before on claim {', '.join(olds)}, which no payer answered either: the practice made "
+                "the bill again, so only this newer bill is chased")
+        f["hint"] = f"{f['hint']}. {note}" if f.get("hint") else note
+        self._redate_carrier(f, first)
+
+    def _keep_folded(self, fid: str, old: dict | None) -> None:
+        """The items an item stood for before this run emitted it again ('folded' on `old`, the same id as made earlier in
+        the run: the one-visit rule's older bills, the passes' folds) stay named on the new one: the self-check reads the
+        list as the route each of them left the list by (selfcheck.check_vanished), and save has already been told to hand
+        their work to this id (heir keys), so without them an older bill's item is kept listed beside its carrier."""
+        f = self.findings.get(fid)
+        if f is None or not old or f is old:
+            return
+        try:
+            was = json.loads(old.get("evidence") or "{}")
+            ev = json.loads(f.get("evidence") or "{}")
+        except ValueError as exc:
+            from . import runlog
+            runlog.caught(exc, "detect.keep_folded")
+            return
+        was = (was.get("folded") or []) if isinstance(was, dict) else []
+        if not isinstance(ev, dict) or not was:
+            return
+        folded = list(ev.get("folded") or [])
+        have = {x.get("finding_id") if isinstance(x, dict) else x for x in folded}
+        add = [x for x in was if (x.get("finding_id") if isinstance(x, dict) else x) not in have | {fid}]
+        if add:
+            ev["folded"] = folded + add
+            f["evidence"] = json.dumps(ev, default=str)
 
     def _redate_carrier(self, f: dict, first: tuple) -> None:
         """An exports' item that carries a visit first sent to its payer on an older bill only the 837s know (the one-visit
@@ -12339,11 +12374,19 @@ class Detector:
                 f["hint"] = f"{f['hint']}. {back}" if f.get("hint") else back
                 continue
             self.ema_counts["export_yields_to_newer_bill"] += 1
-            if left:
-                self._emit_open_claim(cd, left, newest)     # its other services stay chased, sized again
+            old = self.findings.get(fid)
+            if left and self._emit_open_claim(cd, left, newest):     # its other services stay chased, sized again
                 if cd.get("bill_resent_837"):
                     self._note_resent_bill(cd)
+                # what this run recorded on the item it replaces stays: the items it stands for, and the older bills only
+                # the 837s know whose visit it carries (their note, and the date their send keeps)
+                self._keep_folded(fid, old)
+                got = (self.__dict__.get("_carried_older") or {}).get(fid)
+                if got:
+                    self._carry_older_bills(fid, *got)
             else:
+                # (nothing left to chase, or nothing worth listing among what is left: the item made before, every service
+                # on it, is not listed beside the newer bill's)
                 gone_item = self.findings.pop(fid, None)
                 heirs.setdefault(to_fid, []).append((cd.get("id_signal") or "EMA_OPEN_CLAIM", e))
                 self._fold_into(to_fid, fid, "exports_yield_to_newer_bill",

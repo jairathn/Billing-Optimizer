@@ -263,6 +263,44 @@ def test_an_837_claim_whose_denial_only_ema_shows_is_listed_once(tmp_path, kind,
 
 # ============================================================ an exports' item re-emitted by the cross-pass yield
 @pytest.mark.parametrize("kind", KINDS)
+def test_an_older_837_bill_folded_into_an_exports_item_stays_folded_when_that_item_yields_another_service(tmp_path, kind):
+    """One patient (the 837s name SAMPLE PAT, born 1960-01-01, member WQ0000001) had a 99214 and a 17110 on August 20.
+    Run 1: only bill CB0000Q01 is known, an 837 of the 99214 sent August 25 that no payer answered: listed.
+    Run 2: two newer bills arrive. CB0000Q02 (EMA's weekly exports list it, Submitted September 5; its 837 is on file too)
+    bills the 99214 and the 17110; CB0000Q03 (837 only, September 20) bills the 17110 again. No payer answered any.
+    The 837 pass lets Q01 give way to the exports' Q02 for the 99214 (one visit, the newest bill carries it) and names Q01 in
+    Q02's 'folded' list, the self-check's route out. Then _exports_yield_to_newer_bills makes Q02 yield its 17110 to Q03 and
+    emits Q02's item again with the 99214 alone: _emit replaces the item, and the fold of Q01 (with the hint naming Q01) is
+    gone. The vanished self-check finds no route for Q01's departure and keeps it listed beside Q02: the 99214 chased twice.
+    Expected: Q01 is no longer listed; Q02 (99214) and Q03 (17110) are."""
+    who = dict(member="WQ0000001", subscriber=("SAMPLE", "PAT", "19600101"))
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000Q01C017", [("99214", "223.65", "20260820")], **who)], "20260825")
+    _remits(s, tmp_path, _visits(), "20261010")
+    first = _chased(s, "t1")
+    assert "CB0000Q01C017" in first, sorted(first)
+    from tests.test_workable import ema
+    for code, chg in (("99214", 22365), ("17110", 15000)):
+        ema(s.conn, "CB0000Q02C017", cpt=code, charges_cents=chg, service_date="2026-08-20", bill_created="2026-09-05",
+            patient_id="PQ0000001")
+    ema(s.conn, "CB0000Q02C017", family="claim_status", claim_status="Submitted", claim_submission_date="2026-09-05",
+        service_date="2026-08-20", patient_id="PQ0000001")
+    s.conn.commit()
+    send(s, tmp_path, [clm837("CB0000Q02C017", [("99214", "223.65", "20260820"), ("17110", "150.00", "20260820")], **who)],
+         "20260905")
+    send(s, tmp_path, [clm837("CB0000Q03C017", [("17110", "150.00", "20260820")], **who)], "20260920")
+    _remits(s, tmp_path, _visits(start=40), "20261110")
+    second = _chased(s, "t2")
+    from remitwatch import selfcheck as sc
+    van = next((r for r in (sc.meta_get(s.conn, sc.K_LAST) or {}).get("checks") or [] if r["id"] == "vanished"), {})
+    print("run 2 listed:", sorted(second), "| vanished:", van.get("status"), van.get("info"))
+    assert "CB0000Q02C017" in second and "CB0000Q03C017" in second, sorted(second)
+    assert "CB0000Q01C017" not in second, (f"Q01 (its 99214 carried by Q02) is still listed beside Q02: {sorted(second)}; "
+                                           f"vanished check {van.get('status')} {van.get('info')}")
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_control_an_older_837_bill_folded_into_an_exports_item_leaves_the_list(tmp_path, kind):
     """Control for the test above, without bill Q03: Q02 is not emitted again, keeps Q01 in its 'folded' list, and Q01
     leaves the list."""
