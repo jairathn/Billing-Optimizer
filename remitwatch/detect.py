@@ -2353,12 +2353,38 @@ class Detector:
                 for i, l in enumerate(lines):
                     if per_of[i] and not held[i] and want[l.iprod] in apart:
                         spelt[want[l.iprod]][l.get("plan") or ""] += 1
+            elif apart:
+                # a schedule read apart by its type, or by a group number no remittance names (the 837's SBR03), whose clean
+                # lines are exactly one named product's clean lines in its base: fix7c read those same lines apart by their
+                # contract class. It keeps fix7c's label, spelt as above, so its review keeps its id (the same doubled
+                # review). A schedule holding other lines too, or a group a remittance names, keeps its own label
+                one: dict[tuple, Counter] = defaultdict(Counter)    # split -> (contract class label, spelling) of its lines
+                mixed: set[tuple] = set()
+                of_class: Counter = Counter()                        # (base, contract class label) -> its clean lines left
+                for i, l in enumerate(lines):
+                    if not per_of[i] or held[i]:
+                        continue
+                    cc = prods[l.iprod].cc_label
+                    if cc:
+                        of_class[(l.rate_base, cc)] += 1
+                    u = want[l.iprod]
+                    if u in apart:
+                        if cc and l.rate_base == home[u] and not (dim == "g" and l.group_number):
+                            one[u][(cc, l.get("plan") or "")] += 1
+                        else:
+                            mixed.add(u)
+                for u, cnt in one.items():
+                    ccs = {cc for cc, _s in cnt}
+                    if u not in mixed and len(ccs) == 1 and sum(cnt.values()) == of_class[(home[u], next(iter(ccs)))]:
+                        for (_cc, s), n in cnt.items():
+                            spelt[u][s] += n
+                del one, mixed, of_class
             for u in sorted(apart):
-                # the label: the type's digest, the group's own (fix7c's form), or the contract class's as spelt (above)
-                if dim == "t":
-                    label = ik.split_label("t", u[2])
-                elif spelt.get(u):
+                # the label: the contract class's as spelt (above), else the type's digest or the group's own (fix7c's form)
+                if spelt.get(u):
                     label = ik.split_label("c", min(spelt[u].items(), key=lambda kv: (-kv[1], kv[0]))[0])
+                elif dim == "t":
+                    label = ik.split_label("t", u[2])
                 else:
                     label = u[-1]
                 p = next(prods[pi] for pi, ks in enumerate(keys_of) if u in ks)
