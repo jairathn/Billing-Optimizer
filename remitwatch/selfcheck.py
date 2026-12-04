@@ -1946,7 +1946,10 @@ def _owner_accepted(r: dict, accepted: set[str], policy: dict | None = None) -> 
 
 
 def _answered_since(conn: sqlite3.Connection, items: list[dict]) -> set[str]:
-    """Items about a whole claim whose bill has an 835 answer (not superseded) paid on or after the day they were raised."""
+    """Items about a whole claim whose bill has an 835 answer (not superseded) paid on or after the day they were raised: the
+    practice's day of first_seen (runtime.practice_date), as _sent_again's, since an evening run's UTC stamp is the next day
+    there (catch-up review F-answered)."""
+    from .runtime import practice_date
     out: set[str] = set()
     if not items or not (_has_table(conn, "claims") and _has_table(conn, "transactions")):
         return out
@@ -1954,7 +1957,7 @@ def _answered_since(conn: sqlite3.Connection, items: list[dict]) -> set[str]:
         b = bill_of(r.get("patient_control_number"))
         if not b:
             continue
-        since = str(r.get("first_seen") or "")[:10]
+        since = practice_date(str(r.get("first_seen") or ""))
         for pcn, paid_on in conn.execute("""SELECT c.patient_control_number, c.payment_date FROM claims c
                                             JOIN transactions t ON t.transaction_key = c.transaction_key
                                             WHERE c.patient_control_number >= ? AND c.patient_control_number < ?
