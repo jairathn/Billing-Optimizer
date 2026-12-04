@@ -885,6 +885,9 @@ def cmd_import_cloud(args: argparse.Namespace) -> int:
     store.close()
     full = Store(tmp)                    # the server's schema: the indexes the serverless copy leaves out
     conn = full.conn
+    # the check of Vercel's dashboard copy (cloud.fold_serving_check) is about a copy the server does not have: left behind,
+    # or every server run would repeat Vercel's last result as its own (review F-1)
+    conn.execute("DELETE FROM meta WHERE key='selfcheck:serving'")
     cur = st.get(cloud.CURSOR)
     if cur:
         try:

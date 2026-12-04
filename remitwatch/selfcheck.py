@@ -2099,7 +2099,9 @@ def _add_facts(conn: sqlite3.Connection, items: list[dict]) -> int:
 def _stored_results(conn: sqlite3.Connection) -> list[dict]:
     """The checks other steps ran and kept in meta: the money checks (check_ledger, while the store's EMA summaries are of
     the ledger revision they were measured on), posted money (check_posted: the ledger's own history, current whenever it
-    ran) and the dashboard copy's check (check_serving, from the last save)."""
+    ran) and the dashboard copy's check (check_serving, of the last copy built: the serverless run keeps it in the copy's
+    mark and folds it into meta before its checks, cloud.fold_serving_check; a server has no copy, and the move from
+    Vercel leaves it behind, cli.cmd_import_cloud). A check that could not run is said as one ('error')."""
     out = []
     money = meta_get(conn, K_MONEY, {}) or {}
     current = money.get("ledger_seq") is None or str(money.get("ledger_seq")) == str(meta_get(conn, "ema:ledger_seq"))
@@ -2115,8 +2117,18 @@ def _stored_results(conn: sqlite3.Connection) -> list[dict]:
         out.append(dict(posted, keys=[tuple(k) for k in posted.get("keys") or []]))
     sv = meta_get(conn, "selfcheck:serving")
     if isinstance(sv, dict) and sv.get("status") in ("ok", "fail"):
-        out.append(_result("serving_copy", [(f"copy:{i}", 0, None) for i in range(int(sv.get("n") or 0))],
-                           status=sv["status"], text=sv.get("text"), examples=[]))
+        n = int(sv.get("n") or 0)
+        r = _result("serving_copy", [(f"copy:{i}", 0, None) for i in range(n)], status=sv["status"], text=sv.get("text"),
+                    examples=[], info={"at": sv.get("at"), "data_rev": sv.get("data_rev")})
+        r["cents"] = int(sv.get("cents") or 0)          # the dollars the copy and the store differ by, as the check measured
+        out.append(r)
+    elif isinstance(sv, dict) and sv.get("status") == "error":
+        # the copy's check raised: a guard that is off, said every run until a copy is checked again (CHECK_FAILED)
+        err = str(sv.get("error") or "an error")[:60]
+        r = _result("serving_copy", [("error", 0, None)], info={"error": err, "at": sv.get("at")},
+                    text=f"{CHECKS['serving_copy'][3]}: the check could not run ({err})", examples=[])
+        r["status"] = "error"
+        out.append(r)
     return out
 
 

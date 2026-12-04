@@ -1725,26 +1725,52 @@ def build_serving(conn: sqlite3.Connection, path: str) -> int:
     return os.path.getsize(path)
 
 
+SERVING_CHECK_KEYS = ("status", "n", "cents", "text", "at", "data_rev", "error")
+
+
 def save_serving(state, conn: sqlite3.Connection) -> dict:
+    """Build the dashboard's copy, check it against the store and upload it. The result carries the check ('check':
+    status, n, cents, text, at; 'error' with the exception's type when the check could not run): the run writes it into
+    the copy's mark (serving.json), because the store image was saved before the copy was built (review F-1)."""
     path = os.path.join(runtime.tmp_dir(), "build-serving.sqlite")
     size = build_serving(conn, path)
     from . import selfcheck
-    try:        # (G) the copy against the store: what the pages show is what the store holds (meta selfcheck:serving)
+    try:        # (G) the copy against the store: what the pages show is what the store holds
         copy = sqlite3.connect(path)
         try:
-            selfcheck.check_serving(conn, copy)
+            got = selfcheck.check_serving(conn, copy)
+            check = {k: got.get(k) for k in ("status", "n", "cents", "text")}
         finally:
             copy.close()
-    except Exception as exc:                   # noqa: BLE001  (the copy goes out; the next run checks again)
+    except Exception as exc:                   # noqa: BLE001  (the copy goes out; its check is said as one that could not run)
         from . import runlog
         runlog.caught(exc, "selfcheck:serving")
+        check = {"status": "error", "error": type(exc).__name__}
+    check["at"] = _now()
     with open(path, "rb") as fh:
         data = fh.read()
     os.remove(path)
     blob = b"".join(gzip_chunks(data, level=6))
     del data
     meta = state.put(SERVING, blob)
-    return {"bytes": size, "gz_bytes": len(blob), "rev": (meta or {}).get("rev")}
+    return {"bytes": size, "gz_bytes": len(blob), "rev": (meta or {}).get("rev"), "check": check}
+
+
+def fold_serving_check(conn: sqlite3.Connection, mark: dict | None) -> bool:
+    """The last copy's check, from its mark (serving.json: save_serving's result, written beside the copy after the store
+    image was saved), put into the store's meta selfcheck:serving: the next analysis's checks read it there
+    (selfcheck._stored_results, so the panel, the history and the CHECK_FAILED alert say it), and whatever this run saves
+    keeps it. Nothing is saved for it: a run that saves nothing folds it again next time. A mark with no check (made by
+    a build before it) changes nothing. Returns whether the meta changed."""
+    from . import selfcheck
+    chk = (mark or {}).get("check") if isinstance(mark, dict) else None
+    if not isinstance(chk, dict) or chk.get("status") not in ("ok", "fail", "error"):
+        return False
+    keep = {k: chk[k] for k in SERVING_CHECK_KEYS if k in chk}
+    if selfcheck.meta_get(conn, "selfcheck:serving") == keep:
+        return False
+    selfcheck.meta_set(conn, "selfcheck:serving", keep)
+    return True
 
 
 class StorageUnavailable(RuntimeError):
@@ -2417,6 +2443,11 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
         data_rev = (conn.execute("SELECT value FROM meta WHERE key='cloud:data_rev'").fetchone() or [None])[0]
         mark = _read_json(state, SERVING_MARK)
         serving_stale = bool(data_rev) and (mark.get("data_rev") != data_rev or mark.get("build") != SERVING_BUILD)
+        # (G) the last copy's check, kept in its mark: into the store's meta, where this run's checks read it (review F-1)
+        try:
+            fold_serving_check(conn, mark)
+        except Exception as exc:       # noqa: BLE001  (the mark keeps it: the next run folds it again)
+            runlog.caught(exc, "selfcheck:serving_fold", level="warning")
 
         journal = read_actions(state)
         # (E) a reopening asked in the app is the archive's (it brings the bill back before detection)
@@ -2782,7 +2813,12 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
         if shown_changed or serving_stale:
             with rl.step("save_serving"):
                 out["serving"] = save_serving(state, conn)
-            state.put(SERVING_MARK, json.dumps({"data_rev": data_rev, "build": SERVING_BUILD, "at": _now()}).encode())
+            # the copy's check goes beside the copy, in its small mark: the store image was saved before the copy was
+            # built, and a second save of the image would cost the run its largest upload again. The next run folds it
+            # into the store's meta (fold_serving_check) before its checks read it (review F-1)
+            check = dict(out["serving"].get("check") or {}, data_rev=data_rev)
+            state.put(SERVING_MARK, json.dumps({"data_rev": data_rev, "build": SERVING_BUILD, "at": _now(),
+                                                "check": check}, default=str).encode())
         # after the store, so the position never runs ahead of what was saved; and only beside a store image (saved now, or
         # there when the run started): a cursor proves an earlier save (_saved_before), so a first run that found an empty
         # data folder and saved nothing must leave none, or every run after it would stop as if the image were missing
