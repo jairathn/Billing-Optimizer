@@ -17,6 +17,7 @@ EMA never posted, a credit) with the owner's work and a few more claims written 
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -79,6 +80,17 @@ def _env(monkeypatch):
               "DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN", "CRON_SECRET"):
         monkeypatch.delenv(k, raising=False)
     ec._LAST_POST.clear()
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _practice_day():
+    """The world's dates count from P2.T, the practice's day when the suite was collected; the pages count from the
+    practice's day when they run. A run that crosses the practice's midnight between the two (05:00 UTC in winter) put a
+    denial due in 15 days inside the 14 days at risk. Every test here reads the world's own day."""
+    midday = dt.datetime(P2.T.year, P2.T.month, P2.T.day, 17, 0, tzinfo=dt.timezone.utc)   # the same day in every US zone
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(runtime, "_utc_now", lambda: midday)
+        yield
 
 
 @pytest.fixture(scope="module")
