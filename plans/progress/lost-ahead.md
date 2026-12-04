@@ -174,6 +174,35 @@ The reviews (wf_f20ce2c6-e35, lenses money and readers) showed, each with a fail
   the original reason (a week still to come) and some pass (they guard against 9ab2ebc's regressions): both kinds must
   pass after the real fix.
 
+## One loss per item across its ids (#691, 4 Dec 2026, 10df11b)
+
+When new information changes a line's signal, detection gives the line's money a new id, and the new id inherits the old
+one's status (detect.carry_to_heirs keeps the pair in finding_heirs). The scoreboard counted a whole-claim item lost twice:
+once on the registry's row of the old id, and once on the heir, still expired, on year_figures' second path. A whole-claim
+item has no line key, so the line-key check that stopped this for line items did not apply.
+
+The rule now (results.py: _heirs, _counted_lost, _lost_of, _chain_losses, _lost, and year_figures reading each id as the
+first id of its chain):
+- An item and the ids it had before are one item's money. Its loss counts once on the chain, in the week it was first
+  counted.
+- Money back on the heir takes the loss back.
+- An heir back in Work now takes its loss back as the item itself would (E-4), unless a frozen week holds it. The loss
+  counts again once the heir closes again unworked.
+- Two losses an older build recorded on one chain count once, the first.
+- Rate patterns are left out: a pattern's id is not one line's money.
+
+Tests: tests/test_rv_e4_heir_loss.py, 16 cases on both store kinds, invented data. On the private world copy of 4 Dec a
+forced analysis with this build lists exactly what the live build lists: 3,004 items, $1,227,521.69 short, no column
+different on any item.
+
+Two gaps stay, both older than this change and the same for an item that keeps one id:
+- A frozen week keeps the loss of an item that came back to Work now, so the week rows add up to more than Since by that
+  amount while the item or its heir is listed. That is E-4's rule (a frozen week never changes) and is on the owner's list
+  of questions in plans/HANDOFF.md.
+- A loss taken back because the item came back to Work now is not counted again if a person then lets the item or its
+  heir go: year_figures' second path counts only a closing nobody decided. Whether a person's let go after a counted loss
+  keeps the loss is rv-money-5's question above; one rule should decide both.
+
 ## A question for the owner (not a code bug)
 
 C60 counts a claim as closed when it was rebilled to another payer as the payer that pays first, that payer answered and
