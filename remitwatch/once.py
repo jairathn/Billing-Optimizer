@@ -1274,3 +1274,68 @@ def credit_decided(ev: dict, whole: int, res: dict, put, due: str = "") -> dict 
         text += f" The other {_usd(gap)} is EMA's own posting: fix it; nobody is owed it."
     res["credit_cents"] = payer_over + pat_over
     return put("work_now", "credit_refund", (text + due).rstrip())
+
+
+# #700 (4 Dec 2026): an answer's reasons that never take money off what a claim is owed. Reason 23 is the earlier payer's own
+# payment and adjustments, which a later payer's 835 only reports; 18 and B13 answer a copy of a claim, or a service the payer
+# paid before. EMA posting any of them as an adjustment makes a credit nobody is owed.
+POSTED_NOT_OWED = {"23": "the earlier payer's own payment and adjustments", "18": "a copy of a claim the payer already answered",
+                   "B13": "a service the payer paid before"}
+
+
+def credit_posted_off(det, link: Any, credit: int, money_in: int, charge: int, pat: int = 0, share: int | None = None) -> dict | None:
+    """#700: a credit (cents above zero) the payers' 835s could not size that EMA's own postings explain. The adjustments EMA
+    posted on the claim with a reason of POSTED_NOT_OWED (each code netted across the claim's lines, so a posting moved or
+    taken back on another line nets out) hold the whole credit; insurance and the patient paid no more than the charge
+    between them; and the patient no more than the share the 835s set, where they set it on every line. None otherwise."""
+    if credit <= TOLERANCE_CENTS or money_in > charge + TOLERANCE_CENTS:
+        return None
+    if share is not None and pat > share + TOLERANCE_CENTS:
+        return None
+    try:
+        rows = det.conn.execute("""SELECT svc, cpt, grp, code, payer, SUM(COALESCE(contractual,0) + COALESCE(noncontractual,0)),
+                                          MIN(first_posted) FROM ema_line_reasons WHERE link = ? GROUP BY svc, cpt, grp, code, payer""",
+                                (link,)).fetchall()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "once.credit_posted_off", level="warning")
+        return None
+    net: dict = defaultdict(int)
+    for _s, _c, _g, code, _p, cents, _f in rows:
+        net[str(code or "")] += int(cents or 0)
+    held = sum(max(0, net[c]) for c in POSTED_NOT_OWED)
+    if not held or credit > held + TOLERANCE_CENTS:
+        return None
+    out = [{"svc": s, "cpt": c, "grp": g, "code": str(code), "payer": p, "cents": int(cents or 0), "first": f}
+           for s, c, g, code, p, cents, f in rows if str(code or "") in POSTED_NOT_OWED and int(cents or 0) > 0]
+    out.sort(key=lambda r: (-r["cents"], str(r["first"] or ""), str(r["cpt"] or "")))
+    return {"cents": held, "rows": out[:8], "money_in_cents": money_in, "charge_cents": charge}
+
+
+def credit_posted_decided(ev: dict, whole: int, res: dict, put) -> dict | None:
+    """states._decide's hook for a CREDIT_BALANCE item whose credit EMA's own postings explain (credit_posted_off on its
+    evidence): a posting to fix in EMA (credit_posting_gap), nothing owed back, so no clock and no last day."""
+    p = ev.get("posted_off")
+    if not isinstance(p, dict) or not p.get("rows"):
+        return None
+    top = p["rows"][0]
+    more = len(p["rows"]) - 1
+
+    def what(r: dict) -> str:
+        return "-".join(x for x in (str(r.get("grp") or ""), r["code"]) if x)
+
+    res["credit_cents"] = 0
+    res["deadline"] = res["deadline_basis"] = res["last_window"] = res["late_window"] = res["legal_deadline"] = None
+    also = f" (and {more} more such adjustment{'s' if more > 1 else ''}, {_usd(p['cents'])} in all)" if more else ""
+    text = (f"EMA shows a credit of {_usd(whole)} on this claim only because it posted {top.get('payer') or 'a payer'}'s {what(top)} of "
+            f"{_usd(top['cents'])} as an adjustment{also}: that reason reports {POSTED_NOT_OWED[top['code']]}, never money off the "
+            "claim. Reverse it in EMA; nobody is owed the credit")
+    rows = [{"source": "production", "kind": "adjustment", "date": r.get("first"), "cents": r["cents"],
+             "text": f"EMA posted {r.get('payer') or 'a payer'}'s {what(r)} of {_usd(r['cents'])} as an adjustment"
+                     + (f" on {r['cpt']}" if r.get("cpt") else "")} for r in p["rows"]]
+    rows.append({"source": "production", "kind": "money_in", "date": None, "cents": int(p.get("money_in_cents") or 0),
+                 "text": f"Insurance and the patient paid {_usd(p.get('money_in_cents'))} in all, no more than the charge of "
+                         f"{_usd(p.get('charge_cents'))}"})
+    rows.append({"source": "production", "kind": "credit", "date": ev.get("ema_as_of"), "cents": whole,
+                 "text": f"EMA shows a credit of {_usd(whole)}"})
+    return put("work_now", POSTING_GAP_RULE, text, rows)

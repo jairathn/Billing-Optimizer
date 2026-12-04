@@ -415,6 +415,31 @@ def _owner_pursues(fx: dict, late: list[dict]) -> bool:
     return any((pol.get(p) or {}).get("decision") == "pursue" for p in pats if p)
 
 
+def _early_answer(fx: dict, answers: list, keys: set) -> dict | None:
+    """C-3's reading for a write-off (the fix round check of 4 Dec 2026): an ERA reaches the practice a day or three before
+    the payment date it carries (SEND_LEAD_DAYS), so a person can write a line off on the payer's last answer before that
+    date (one reviewed item: a bundled visit written off three days before the bundling answer's date). Such a write-off
+    is made on that answer when it is of the kind of reason the answer gave the line (bundling for bundling; a contractual
+    write-down is the payer's price, never its reason) and every payment EMA posted on the line from those days on is EMA's
+    posting of an 835 on file, dated that day or later: no other answer came between."""
+    if not answers:
+        return None
+    from .ema_ledger import reason_class
+    ans = max(answers)
+    lead = S._add(ans, -SEND_LEAD_DAYS)
+    if not lead:
+        return None
+    kinds = {reason_class(g, c) for x in fx["r835"]["rows"] if str(x.get("date") or "")[:10] == ans and _of_service(x, keys)
+             for g, c, a in list(x.get("adj") or []) + list(x.get("cadj") or []) if (a or 0) > 0 and g in ("CO", "OA", "PI")}
+    kinds.discard("routine")
+    if not kinds:
+        return None
+    for p in fx["ema"]["pays"]:
+        if p.get("posted") and (p.get("cents") or p.get("check")) and p["posted"] >= lead and (p["posted"] < ans or not p.get("in_835")):
+            return None
+    return {"from": lead, "answer": ans, "kinds": kinds}
+
+
 def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None = None) -> dict | None:
     """K1, L1, M, C19, K2: a write-off a person posted in EMA after the payer's last answer, on a day no remittance was
     posted on the line, that closed the line: that person's decision. The item leaves the billers' Work now (accepted)
@@ -439,8 +464,10 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
         return None             # no payer answer on file: nothing to have decided after
     last = max(answers + sorted(remit))
     batch = (fx.get("ctx") or {}).get("batch_days") or set()
+    early = _early_answer(fx, answers, keys)
     late = [z for z in ema["reasons"] if z.get("grp") not in ("", "PR", None) and (z.get("contr") or 0) + (z.get("nonc") or 0) > 0
-            and z.get("first") and z["first"] not in remit and z["first"] > last and (z["first"], z["grp"], z["code"]) not in batch]
+            and z.get("first") and z["first"] not in remit and (z["first"], z["grp"], z["code"]) not in batch
+            and (z["first"] > last or (early and early["from"] <= z["first"] < early["answer"] and z.get("cls") in early["kinds"]))]
     cents = sum((z.get("contr") or 0) + (z.get("nonc") or 0) for z in late)
     # the write-off is what closed the line: at least half of what the line carried after the insurance and patient money
     # (the item's own size when smaller), never a clean-up of cents beside an automatic write-off
@@ -459,8 +486,13 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
     if any(e["date"] > when for e in work) or _manual_since(fx, when) or _owner_pursues(fx, late):
         return None
     codes = ", ".join(sorted({f"{z['grp']}-{z['code']}" for z in late}))
+    before = early if early and when < last else None
     rows = [{"source": "production", "kind": "write_off", "date": when,
              "text": f"Written off in EMA on {_day(when)}: {_usd(cents)} ({codes}), on a day no remittance was posted on this line"},
+            {"source": "835", "kind": "answer", "date": before["answer"],
+             "text": f"The payer's last answer on file, dated {_day(before['answer'])}, gave this line the same kind of reason "
+                     f"({', '.join(sorted(before['kinds']))}); an ERA reaches the practice up to {SEND_LEAD_DAYS} days before the "
+                     f"payment date it carries, and EMA posted this one on {_day(last)}"} if before else
             {"source": "835" if last in answers else "production", "kind": "answer", "date": last,
              "text": f"The payer's last answer on file: {_day(last)}"}]
     # a person's clean-up of many patients' unpaid lines that day (bulk_days): the day's count is part of the proof
@@ -484,7 +516,9 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
                    f"of {n['patients']} patients' lines the same day, after the payer's answer of {_day(last)}: that person's decision, "
                    f"on the owner's list of staff write-offs{still}", rows)
     # the story's own words for a write-off a person made later (a person reads the same sentence in the drawer and here)
-    after = ("while the payer had paid nothing" if tot["ins_paid"] <= 0 else f"after the payer's answer of {_day(last)}") + (
+    after = (f"in the days before the payment date of the payer's answer of {_day(before['answer'])}, which gave the same kind of "
+             "reason" if before else
+             "while the payer had paid nothing" if tot["ins_paid"] <= 0 else f"after the payer's answer of {_day(last)}") + (
         " and after the work on file was answered" if newest else "")
     return put("accepted", "staff_writeoff", f"A person wrote this off in EMA on {_day(when)} ({codes}, {_usd(cents)}), on a day with "
                f"no remittance posted, {after}: that person's decision, on the owner's list of staff write-offs{still}", rows)

@@ -14349,7 +14349,8 @@ class Detector:
         for lk, svc, bal, chg, ins, pat, grp, kind, payer, cid, bill, as_of, _mn, last, contr, nonc, shared in rows:
             credit = -bal
             shares = [want.get(k, -1) for k in line_keys.get(lk, [])]
-            share = sum(shares) if shares and all(x >= 0 for x in shares) else 0       # known only where an 835 set every line's
+            known = bool(shares) and all(x >= 0 for x in shares)
+            share = sum(shares) if known else 0       # known only where an 835 set every line's
             lines = [list(r) for r in self.conn.execute("""SELECT cpt, svc, COALESCE(balance,0), COALESCE(ins_paid,0) FROM ema_lines
                                                             WHERE link=? AND COALESCE(balance,0) < 0 ORDER BY svc, cpt""", (lk,))]
             pays = self.conn.execute("""SELECT payer_group, payer, SUM(COALESCE(ins_paid,0)), MAX(posted), COUNT(DISTINCT check_no)
@@ -14367,6 +14368,12 @@ class Detector:
             by835 = once.credit_by_835(self, lk, line_keys.get(lk, []), credit, pat, shared)
             if by835:
                 ins_over, pat_over = by835["payer_over_cents"], by835["patient_over_cents"]
+            # #700 (remitwatch.once): a credit the 835s could not size that EMA's own posting of an answer's reason 23, 18 or
+            # B13 as an adjustment explains is nobody's money: a posting to fix, never a refund
+            posted_off = None if by835 else once.credit_posted_off(self, lk, credit, (ins or 0) + (pat or 0), chg or 0, pat or 0,
+                                                                   share if known else None)
+            if posted_off:
+                ins_over, pat_over = 0, 0
             insurance = ins_over > 100
             # M2 (remitwatch.once, sweep 3): EMA's first payer whose own 835s and EMA's postings agree overpaid nothing: it is
             # never the one named, nor its clock run; the one other insurer holding money above the share it left is
@@ -14401,7 +14408,7 @@ class Detector:
                 who = payer_name
             elif insurance:
                 who = f"{payer_name} ({_usd(ins_over)}) and the patient ({_usd(pat_over)})"
-            elif by835 and pat_over <= 100:
+            elif (by835 or posted_off) and pat_over <= 100:
                 who = "nobody"                      # EMA's own postings made the credit
             elif shared or not pat:
                 who = "check who overpaid"          # the patient's money is shared by several claims, or nothing shows who
@@ -14412,6 +14419,8 @@ class Detector:
             # where nobody is named because the payer holding the most is cleared (#674: never by the plan EMA registers)
             medicare = insurance and label[2] == "medicare" and not (over and not over["payer"])
             title = ((f"Credit of {_usd(credit)}: check who overpaid this claim" if who == "check who overpaid" else
+                      f"Credit of {_usd(credit)}: EMA posted a payer's reason {posted_off['rows'][0]['code']} as an adjustment; "
+                      "nothing is owed back" if posted_off else
                       f"Credit of {_usd(credit)}: EMA's postings differ from the payers' 835s; nothing is owed back"
                       if who == "nobody" else f"Credit of {_usd(credit)}: {who} paid more than this claim was owed")
                      + (f" ({age} days since the last posting)" if age is not None else ""))
@@ -14432,6 +14441,10 @@ class Detector:
                 ev["overpayer"] = over               # the proof: the payer cleared, by its 835s and EMA, and who holds what
             if kept:
                 ev["medicare_kept"] = {"payer": kept["payer"], "ema_cents": kept["ema_cents"]}     # why Medicare's 60 days stand
+            if posted_off:
+                ev["posted_off"] = posted_off        # the proof: EMA's adjustments of reasons that never take money off a claim
+                ev["next_step"] = ("Fix EMA's posting: reverse the adjustment it posted for the payer's reason "
+                                   f"{posted_off['rows'][0]['code']}; nobody is owed the credit.")
             size = credit
             if by835:
                 # the money owed back as the 835s size it; a credit nobody is owed keeps EMA's amount, the posting to fix

@@ -1124,7 +1124,7 @@ def test_a_credit_made_by_a_takeback_ema_never_posted_is_posted_never_refunded(s
     out = story.explain(store.conn, "F1", ledger=ledger, today="2026-05-03")
     n = out["next_step"]
     assert out["state"]["rule"] == "credit_unposted_takeback" and n["route"] == "post", n["action"]
-    assert n["action"].startswith("Post ") and n["action"].endswith("Nothing is owed back: do not refund it."), n["action"]
+    assert n["action"].startswith("Posting problem in EMA: post ") and n["action"].endswith("Nothing is owed back: do not refund it."), n["action"]
     assert "EMA shows a credit of $60.00 only because it was never posted" in n["action"] and not n["appeal_ok"]
     assert out["state"]["appeal_block"] == "credit"          # kept out of every bulk appeal
 

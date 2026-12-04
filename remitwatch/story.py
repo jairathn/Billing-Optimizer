@@ -1573,7 +1573,13 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
                     "if it came, or work the denial if it did not.", ns, "inferred", "a billing note read as saying the payer paid")
     if rule in ("credit_unposted_takeback", "credit_posting_gap"):
         ns = _mark(rows, "reversal", "takeback", "pay_835", "pay_no835", limit=4)
-        return done(f"Not money owed back: {_lower(st.get('state_basis') or '')} {_refs(ns)}.", ns, "proven" if fx["r835"]["rows"] else "one_source")
+        if isinstance(S._ev(f).get("posted_off"), dict):
+            from .once import POSTED_NOT_OWED
+            ns += _decide_rows(rows, [r["n"] for r in rows if r["source"] == "production" and r["kind"] == "adjustment"
+                                      and any(str(c.get("code") or "").split("-")[-1] in POSTED_NOT_OWED for c in r.get("codes") or [])])
+        # the owner (4 Dec 2026): a credit nobody is owed is named as what it is, a posting problem in EMA
+        return done(f"Posting problem in EMA, not money owed back: {_lower(st.get('state_basis') or '')} {_refs(ns)}.", ns,
+                    "proven" if fx["r835"]["rows"] else "one_source")
     if rule in ("person_billed_paid",):
         ns = _mark(rows, "rw:manual", limit=1) + _mark(rows, "pay_no835", "pay_835", limit=2)
         return done(f"{st.get('state_basis')} {_refs(ns)}.", ns)
@@ -2873,7 +2879,7 @@ def _post_step(f: dict, fx: dict, st: dict):
     if st.get("rule") == "credit_unposted_takeback":
         tb = st.get("takeback") or S.unposted_takebacks(fx)
         credit = -min(0, S._ema_line_totals(fx)["balance"]) or int(S._ev(f).get("credit_cents") or 0)
-        action = (f"Post {S._takeback_words(tb)} in EMA on this claim: EMA shows a credit of {usd(credit)} only because "
+        action = (f"Posting problem in EMA: post {S._takeback_words(tb)} on this claim. EMA shows a credit of {usd(credit)} only because "
                   f"{'they were' if S._takeback_many(tb) else 'it was'} never posted. "
                   "Nothing is owed back: do not refund it.")
         rows = tb.get("rows") or []
@@ -2899,8 +2905,22 @@ def _post_step(f: dict, fx: dict, st: dict):
         # C03 (remitwatch.once): the payers' 835s and the patient's payments leave nothing owed back; EMA's postings made it
         b = S._ev(f).get("by_835") or {}
         credit = int(S._ev(f).get("credit_cents") or 0)
-        action = (f"Fix EMA's posting on this claim: EMA shows a credit of {usd(credit)}, but the payers' 835s show no payer paid more "
-                  "than it owed and the patient paid no more than their share. Nobody is owed it: do not refund it.")
+        p = S._ev(f).get("posted_off")
+        if isinstance(p, dict) and p.get("rows"):
+            # #700: EMA posted an answer's reason 23, 18 or B13 as an adjustment; that posting is the whole credit
+            from .once import POSTED_NOT_OWED
+            top, many = p["rows"][0], len(p["rows"]) > 1
+            what = "-".join(x for x in (str(top.get("grp") or ""), str(top.get("code") or "")) if x)
+            action = (f"Posting problem in EMA: reverse {top.get('payer') or 'the payer'}'s {what} adjustment of {usd(top.get('cents'))}, "
+                      f"posted {day(top.get('first'))} on this claim. That reason reports {POSTED_NOT_OWED.get(str(top.get('code')), 'no money off the claim')}"
+                      f", never money off the claim, so EMA's credit of {usd(credit)} is nobody's money: do not refund it.")
+            steps = [f"Find the adjustment{'s' if many else ''} in EMA (the rows below) and reverse {'them' if many else 'it'}.",
+                     "If the first payer's own contractual adjustment on this claim was never posted, post it as its 835 shows it.",
+                     "Check the claim's balance against the 835s: it should no longer show a credit.",
+                     "Then mark it posted."]
+            return action, steps, "Payment poster", None, "Fix it when convenient: nothing is owed back, the credit misstates the A/R"
+        action = (f"Posting problem in EMA: fix the posting on this claim. EMA shows a credit of {usd(credit)}, but the payers' 835s show no "
+                  "payer paid more than it owed and the patient paid no more than their share. Nobody is owed it: do not refund it.")
         steps = ["Compare EMA's postings of each line with the 835s (the rows below): a payment, an adjustment or a write-off posted "
                  "twice, or an old contractual left in place after the payer reprocessed the claim.",
                  f"Correct the posting so the claim's balance matches the 835s (the patient's share they left: {usd(b.get('patient_share_cents'))}).",

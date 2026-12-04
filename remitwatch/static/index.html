@@ -555,7 +555,7 @@ async function openDetail(id, opts){
   if(seq !== state.detailSeq) return;
   const adjBy = {}; (r.adjustments||[]).forEach(a=>{(adjBy[a.line_key||'claim']=adjBy[a.line_key||'claim']||[]).push(a);});
   const remBy = {}; (r.remarks||[]).forEach(a=>{(remBy[a.line_key||'claim']=remBy[a.line_key||'claim']||[]).push(a);});
-  const ex = drawerExtras(f, r), plain = state.brief && state.brief.labels ? labelOf(state.brief, f.signal).label : f.title;
+  const ex = drawerExtras(f, r), plain = state.brief && state.brief.labels ? rowLabelOf(state.brief, f).label : f.title;
   const letter = f.claim_key || ['TAKEBACK','FEE_SKIM'].includes(f.signal) ? `<button id="btnAppeal">${f.actionable==='correct_and_resubmit'?'Correction instructions':'Appeal letter'}</button>` : '';
   // the head (features.js panelHeadHtml), then the next step, the panel's other ways to act, and the evidence in folds
   d.innerHTML = panelHeadHtml(f, r, null) + `<div class="dr-body">

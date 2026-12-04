@@ -22,6 +22,11 @@ async function brief(force){
 }
 function kindOf(b, k){ return (b.work_types||[]).find(t=>t.key===k) || {key:k, label:k, how:'', needs:''}; }
 function labelOf(b, sig){ return (b.labels||{})[sig] || {label: sig, next: '', work: null}; }
+// a credit nobody is owed (the rules' posting rules: a takeback EMA never posted, EMA's own posting) is named on the Work list
+// as what it is, a posting problem in EMA, never as money to refund (the owner, 4 Dec 2026)
+const POSTING_CREDIT = new Set(['credit_unposted_takeback', 'credit_posting_gap']);
+const POSTING_LABEL = {label: 'Posting problem in EMA: nothing is owed back', short: 'Posting problem in EMA'};
+function rowLabelOf(b, r){ return r.signal === 'CREDIT_BALANCE' && POSTING_CREDIT.has(r.state_rule) ? POSTING_LABEL : labelOf(b, r.signal); }
 // today as the site counts it: the brief's date, the practice's day (a window stays open until midnight where the practice
 // is), so the page agrees with the lists on which windows are still open. Before the brief is read: the reader's own day.
 function localDay(){ const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`; }
@@ -488,7 +493,7 @@ const MONEY_CATS = 'denial,bundling,downcoding,underpayment,owner';
 // the "What to do" box at the top of an item, and stepping through the list
 function whatToDoHtml(f, letter){
   const b = state.brief; if(!b || !b.labels) return '';
-  const lb = labelOf(b, f.signal), kk = kindFor(b, f), k = kindOf(b, kk), est = /not confirmed/.test(f.deadline_basis||'');
+  const lb = rowLabelOf(b, f), kk = kindFor(b, f), k = kindOf(b, kk), est = /not confirmed/.test(f.deadline_basis||'');
   const ev = (f.evidence && typeof f.evidence === 'object') ? f.evidence : {}, today = siteDay();
   // an item, and each claim of one that stands for many, is dated by its last day (states.last_day, release check F1): our
   // target until it passes, then the payer's own last day where that is later ('deadlines' rows [due, claims, cents, last

@@ -549,7 +549,7 @@ function dueOf(b, r){
 }
 function rowHtml(b, r, o){
   o = o || {};
-  const lb = labelOf(b, r.signal), ws = r.work_state, due = dueOf(b, r), live = !r.status || r.status === 'open' || r.status === 'in_progress';
+  const lb = rowLabelOf(b, r), ws = r.work_state, due = dueOf(b, r), live = !r.status || r.status === 'open' || r.status === 'in_progress';
   const named = typeof showPhi === 'function' && showPhi();      // index.html's names switch (a page test may load desk.js alone)
   // never a blank patient cell: the name; with names on and none on file, says so beside the member ID
   const who = r.patient ? esc(r.patient) : named ? 'Name not on file' : (r.patient_control_number ? 'Claim ' + esc(r.patient_control_number) : 'Patient not shown');
@@ -588,7 +588,7 @@ function rowHtml(b, r, o){
     <td class="day" title="${esc(due.title)}"><span class="l1 ${due.cls}">${esc(due.l1)}</span><span class="l2">${esc(due.l2)}</span></td>
     <td class="who"><span class="l1">${who}${o.onePayer ? blind : ''}</span><span class="l2">${[claim, dos, member, o.onePayer ? last : ''].filter(Boolean).join(' · ')}${o.onePayer ? '' : `<span class="who-payer"> · ${esc(r.payer_group || '')}</span>`}</span></td>
     ${o.onePayer ? '' /* one payer: its can't-be-checked mark and "by <name>" ride in the who cell (review e-3) */ : `<td class="payer"><span class="l1">${esc(r.payer_group)}${blind}</span><span class="l2">${last}</span></td>`}
-    <td class="what" title="${esc(lb.label + (r.hint ? '. ' + r.hint : ''))}"><div class="wk-what"><span class="l1">${o.oneSignal ? esc(lb.label) : `${o.oneKind ? '' : (owner ? '<span class="kind k-owner">For the owner</span>' : kindBadge(b, kindFor(b, r)))+' '}${esc(shortOf(b, r.signal))}`}</span><span class="l2">${what2}</span>${reportable(r) ? `<button type="button" class="wk-rep" data-report="${esc(r.finding_id)}" title="Say it was already worked or paid: it leaves everyone's list at once">Already worked or paid?</button>` : ''}</div></td>
+    <td class="what" title="${esc(lb.label + (r.hint ? '. ' + r.hint : ''))}"><div class="wk-what"><span class="l1">${o.oneSignal ? esc(lb.label) : `${o.oneKind ? '' : (owner ? '<span class="kind k-owner">For the owner</span>' : kindBadge(b, kindFor(b, r)))+' '}${esc(lb.short || lb.label)}`}</span><span class="l2">${what2}</span>${reportable(r) ? `<button type="button" class="wk-rep" data-report="${esc(r.finding_id)}" title="Say it was already worked or paid: it leaves everyone's list at once">Already worked or paid?</button>` : ''}</div></td>
     <td class="num" title="${esc(amountBasis(r))}"><span class="l1">${skinPh}${amt}</span><span class="l2">${under}</span></td></tr>`;
 }
 // a click on a claim number copies it; "Copy the list for the call" copies one payer's claims shown (claim number, date of

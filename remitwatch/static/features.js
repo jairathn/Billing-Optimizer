@@ -1284,7 +1284,7 @@ function skinTagHtml(r, short){
 function panelHeadHtml(f, r, x){
   r = r || {}; x = xpEffective(f, x || {}) || {};
   const ex = x.explain || {}, ws = (ex.verdict || {}).state || (ex.state || {}).work_state || f.work_state, cl = r.claim || {};
-  const plain = state.brief && state.brief.labels ? labelOf(state.brief, f.signal).label : (f.title || 'Item');
+  const plain = state.brief && state.brief.labels ? rowLabelOf(state.brief, f).label : (f.title || 'Item');
   const phi = typeof showPhi === 'function' && showPhi();
   const claimNo = f.patient_control_number || cl.payer_claim_control_number || '';
   const meta = [phi && cl.patient ? `<span class="who">${esc(cl.patient)}</span>` : '',

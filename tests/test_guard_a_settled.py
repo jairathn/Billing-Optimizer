@@ -1107,3 +1107,35 @@ def test_the_bill_after_a_first_payers_answer_says_why_it_is_smaller(store, ledg
     words = " ".join([nxt["action"]] + list(nxt["steps"]))
     assert "Bill the patient $63.89" in nxt["action"], nxt["action"]
     assert "Anthem / BCBS processed the claim first and left $63.89 on the patient (99214 $63.89 (PR-1), G2211 $0)" in words, words
+
+
+@pytest.mark.parametrize("wo_day,reason,between,decided", [
+    (D(2026, 9, 1), "CO-236", False, True),     # three days before the answer's date, bundling as the answer said
+    (D(2026, 9, 3), "CO-97", False, True),      # the day before, the answer's own reason
+    (D(2026, 8, 31), "CO-236", False, False),   # four days before: made before the answer reached the practice
+    (D(2026, 9, 1), "CO-16", False, False),     # another kind of reason than the answer gave
+    (D(2026, 9, 1), "CO-236", True, False),     # EMA posted another payment between the write-off and the answer
+])
+def test_k1_a_write_off_posted_as_the_answer_came_with_its_kind_of_reason_is_that_persons_decision(
+        store, ledger, tmp_path, wo_day, reason, between, decided):
+    """The judges of 4 Dec 2026: the payer answered again with the visit bundled (CO-97, dated Sep 4) and a person wrote the
+    visit off as bundled in EMA on Sep 1; EMA posted the answer on Sep 8. An ERA reaches the practice a day or three before
+    the payment date it carries, so the write-off was made on that answer: that person's decision, with the answer as
+    proof. A write-off four days before, one of another kind of reason, or one with another payment EMA posted between it
+    and the answer stays on the billers' list."""
+    denial(store)
+    remit(store, trace=F.check_no(2), paid_on="2026-09-04", claims=[{"pcn": F.claim_id(1), "received": "2026-08-20",
+                                                                    "lines": [ln("99213", 150, 0, [("CO", "97", 150)], lcn="1")]}])
+    rows = [charge(F.link_no(1), amount=150), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 31)),
+            adj(F.link_no(1), reason, 150, posted=wo_day, status="Resolved/Other"),
+            pay(F.link_no(1), F.check_no(2), 0, posted=D(2026, 9, 8)), later(posted=D(2026, 10, 1))]
+    if between:
+        rows.append(pay(F.link_no(1), F.check_no(3), 0, posted=D(2026, 9, 2)))
+    load(store, ledger, tmp_path, rows)
+    x = st(store, "2026-10-05")
+    assert (x["rule"] == "staff_writeoff") is decided, x["state_basis"]
+    if decided:
+        assert x["work_state"] == "accepted"
+        ans = next(r for r in x["evidence"] if r["kind"] == "answer")
+        assert ans["date"] == "2026-09-04" and ans["source"] == "835" and "bundling" in ans["text"], ans
+        assert "before the payment date of the payer's answer of" in x["state_basis"]

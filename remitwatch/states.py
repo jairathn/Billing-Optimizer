@@ -1469,6 +1469,18 @@ def _resends_837(fx: dict) -> list[dict]:
     # the payer's first answer of the service with the same reason: a bill to another payer after it answers that denial
     # though the payer repeated it since (its answer to a resend of its own, K7)
     since = first_same_denial(fx) or after
+    # C-3 (the fix round check of 4 Dec 2026): an ERA reaches the practice a day or three before the payment date it carries
+    # (settled.SEND_LEAD_DAYS), so a corrected claim can go to the payer on that date or just before it. A send to the
+    # denying payer from then on is the denial's work when the payer had not received it when it answered: dated after the
+    # received date of the claim the answer answered (its 835's), or, with no received date on file, a replacement claim or
+    # the service under a newer claim id (a claim of the same id sent as an original may be the one the payer answered)
+    from .settled import SEND_LEAD_DAYS
+    ans = str(after)[:10]
+    recv = min((str(x["received"])[:10] for x in own_rows(fx) if str(x.get("date") or "")[:10] == ans and x["status"] != "22"
+                and x.get("received")), default=None)
+    recv = min(recv, ans) if recv else None
+    lead = _add(ans, -SEND_LEAD_DAYS) or ans
+    pcn = f.get("patient_control_number")
     out = []
     for s in sends:
         if s["freq"] == "8":
@@ -1479,7 +1491,10 @@ def _resends_837(fx: dict) -> list[dict]:
         same = (s.get("payer_id") in answered) or (bool(company) and company == mine)
         if not same and not elsewhere:
             continue
-        if s["date"] <= (after if same else min(after, since)):
+        if same and lead <= s["date"] <= ans:
+            if (s["date"] <= recv) if recv else not (s["freq"] == "7" or submission_no(s["claim_id"]) > submission_no(pcn)):
+                continue
+        elif s["date"] <= (after if same else min(after, since)):
             continue
         who = f.get("payer_group") if same else (grp or "another payer")
         row = {"date": s["date"], "kind": "resubmitted", "source": "837", "dated_by": "event", "confirmed": True,
@@ -5369,6 +5384,9 @@ def _decide(fx: dict, today: str) -> dict:
         # C03 (remitwatch.once): a credit the payers' 835s sized: nothing owed back is a posting to fix; else each part named
         from . import once as O
         got = O.credit_decided(e, whole, res, put, due)
+        if got is None:
+            # #700: a credit EMA's own posting of an answer's reason 23, 18 or B13 explains: a posting to fix, no clock
+            got = O.credit_posted_decided(e, whole, res, put)
         if got:
             # #675: why the payer's takebacks explain none (or only part) of the credit stays in the proof
             got["evidence"] = list(got.get("evidence") or []) + _cut_rows(fx, tb)
@@ -6158,6 +6176,15 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
         answers = _payer_answers_after(fx, anchor, grps, only=True)
     else:
         answers = _payer_answers_after(fx, anchor, [ev_row["payer_group"]] if ev_row and ev_row.get("payer_group") else []) if anchor else []
+    if anchor and ev_row and ev_row.get("before_answer") and ev_row.get("source") == "837" and not ev_row.get("other_payer"):
+        # C-3: a send to the payer dated before the item's own answer (the ERA came before its payment date). That answer,
+        # and any answer of a claim the payer had received by the send, answers the earlier claim, never the send: an
+        # answer of the send is one of a claim the payer received on or after it (its 835's received date), or, with no
+        # received date, one dated after the item's own answer
+        own_day = str(f.get("payment_date") or "")[:10]
+        recv_of = {x.get("claim_key"): str(x.get("received") or "")[:10] for x in fx["r835"]["rows"] if x.get("claim_key")}
+        answers = [a for a in answers if (recv_of[a["claim_key"]] >= str(anchor)[:10] if a.get("source") == "835" and recv_of.get(a.get("claim_key"))
+                                          else str(a.get("date") or "")[:10] > own_day)]
     # K4: a duplicate-claim rejection (CO-18, OA-18) of a resend is no answer on the merits: the claim's own answer is
     # still to come
     answers = [x for x in answers if not (x.get("codes") and all(str(c).split("-")[-1] in DUP_CARCS for c in x["codes"])

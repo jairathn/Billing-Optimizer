@@ -171,7 +171,9 @@ remitwatch/
                   payer's share taken back correctly, the -59 twin, a visit paid on another claim, a wound's complication inside a
                   global period, one item for one piece of work (the other waits under it, named, worth $0), the items of one EMA
                   line never claiming more than it can still be owed, and a credit balance sized from the payers' 835s (a credit
-                  only EMA's postings made is a posting to fix: nobody is owed)
+                  only EMA's postings made is a posting to fix: nobody is owed; so is a credit with no 835 to size it that an
+                  adjustment EMA posted for a payer's reason 23, 18 or B13 holds whole, since those reasons report earlier
+                  processing or a copy of a claim, never money off it)
   stakes.py       what is really at stake on an item and whose question it is: nothing at stake (a line charged $0, the post-op
                   visit 99024, or under a floor the owner sets; none by default), a timely-filing denial sent late, a part of a service already paid
                   whole, a post-op visit, can't check without the notes, the authorization or the EOB, EMA's Ready for Posting,
