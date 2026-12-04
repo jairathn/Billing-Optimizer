@@ -22,8 +22,9 @@ THE MONEY AFTER THE FLAG (the lists "returned", by week, month, payer and reason
         by the kind of work). When the work is on another item of the same service, the proof names that item;
     (b) missed by the practice's own systems, not worked in RemitWatch in time: money the practice's own systems missed,
         on the payment's own record (money from a payer other than the one that answered, on a service where no second
-        payer had been billed; an 835 payment EMA never posted, then posted; a claim that never left EMA, then sent and
-        paid), with no work in RemitWatch inside the payer's answer time;
+        payer had been billed; an 835 payment EMA never posted, then posted, always here whatever work came before it:
+        the payer paid it before the flag and posting it is bookkeeping, review E-7; a claim that never left EMA, then
+        sent and paid), with no work in RemitWatch inside the payer's answer time;
     (c) flagged, not worked in time: paid with no work recorded in RemitWatch inside the payer's answer time (none at
         all, or the payer paid after its answer time had passed). Shown on the page as money that came back with no work
         in RemitWatch inside the payer's answer time, never as RemitWatch's.
@@ -1411,8 +1412,12 @@ def _bucket(conn: sqlite3.Connection, ev: dict, cover: list[str], reg: dict, wor
     lift reads it too (real_work). Work after RemitWatch read the payment's remittance never brought it, whatever date the
     payment carries: an 835 often comes days before its payment date, and a call made after the answer was on file did not
     bring the answer (review rv3-money-3). Else (b) when the money is money the practice's own systems missed (_found_why);
-    else (c). Returns (bucket, the work credited with the item that holds it ('item'), the answer time, why it was found,
-    the newest work left out only because it came after the remittance was on file (for the proof), or None)."""
+    else (c). EMA's posting of an 835 payment it had not posted is always (b): the payer paid before the flag, and posting
+    it is bookkeeping, never money a person's work brought (review E-7). Returns (bucket, the work credited with the item
+    that holds it ('item'), the answer time, why it was found, the newest work left out only because it came after the
+    remittance was on file (for the proof), or None)."""
+    if ev.get("kind") == "posting":
+        return "b", None, None, "unposted", None
     from .runtime import practice_date
     from .states import _moment
     read = _moment(ev.get("read"))
@@ -1445,6 +1450,10 @@ def _rule_text(bucket: str, ev: dict, credit: dict | None, win: int | None, F: s
                 f"{credit['date']} by {credit['who']}{where}, inside the payer's {win}-day answer time")
     after = (f" before its remittance was on file on {late['read_day']} (the {WORK_PHRASES.get(late['kind'], 'work')} of "
              f"{late['date']} came after it)" if late and late.get("read_day") else "")
+    if bucket == "b" and why == "unposted":
+        # the rule that decided it (_bucket): work logged before EMA's posting is there and must not read as absent (E-7)
+        return (f"{ev['text']}: money on {FOUND_WHY['unposted']}, flagged by RemitWatch on {F}; the payer had paid it before "
+                f"RemitWatch found it unposted, and posting it in EMA is bookkeeping, never money work in RemitWatch brings")
     if bucket == "b":
         return (f"{ev['text']}: money on {FOUND_WHY.get(why or '', 'something your own systems missed')}, flagged by RemitWatch on {F}, "
                 f"with no work in RemitWatch inside the payer's answer time{after}")
