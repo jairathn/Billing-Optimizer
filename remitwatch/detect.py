@@ -1643,19 +1643,7 @@ class Detector:
                         latest[pcn] = (rank, pos)
             fac837 = {pcn: v[1] for pcn, v in latest.items()}
             del latest, want
-        loc_pos: dict[str, str] = {}
-        if self.claim_location:
-            per_loc: dict[str, Counter] = defaultdict(Counter)
-            seen: set[str] = set()
-            for l in self.lines:
-                loc = self.claim_location.get(l.get("patient_control_number") or "")
-                if loc and l.get("pos") and l["claim_key"] not in seen:
-                    seen.add(l["claim_key"])
-                    per_loc[loc][l["pos"]] += 1
-            for loc, v in per_loc.items():
-                top, n = top_of(v)
-                if sum(v.values()) >= 20 and n >= 0.9 * sum(v.values()):
-                    loc_pos[loc] = top
+        loc_pos = self._location_settings()
         if not fac837 and not loc_pos:
             return
         filled = Counter()
@@ -1667,6 +1655,49 @@ class Detector:
                 l["pos_class"] = pos_class(pos)
                 filled[l["pos_class"]] += 1
         self.ema_counts["setting_from_837_or_location"] = sum(filled.values())
+
+    def _location_settings(self) -> dict[str, str]:
+        """Each EMA location's place of service where the remittances that name one show the location is one setting (90
+        percent of at least 20 claims: a surgery center), read once a run from the lines' own places of service (those the
+        remittance gives; _fill_setting runs it before it fills the others)."""
+        got = self.__dict__.get("_loc_settings")
+        if got is None:
+            got = self._loc_settings = {}
+            if self.claim_location:
+                per_loc: dict[str, Counter] = defaultdict(Counter)
+                seen: set[str] = set()
+                for l in self.lines:
+                    loc = self.claim_location.get(l.get("patient_control_number") or "")
+                    if loc and l.get("pos") and l["claim_key"] not in seen:
+                        seen.add(l["claim_key"])
+                        per_loc[loc][l["pos"]] += 1
+                for loc, v in per_loc.items():
+                    top, n = top_of(v)
+                    if sum(v.values()) >= 20 and n >= 0.9 * sum(v.values()):
+                        got[loc] = top
+        return got
+
+    def _setting_of_claim(self, pcn: str | None) -> str | None:
+        """The place of service a claim no payer answered was billed from, read as _fill_setting reads it for a line whose
+        remittance names none: the claim's latest 837 (a correction, frequency 7, over the claim first sent, then the newest
+        file), else that of its EMA location where the remittances show the location is one setting. None when neither
+        tells: the claim is priced as an office claim, as before (review C: a surgery center's claim no payer answered was
+        priced at the payer's office rate, more than twice its facility rate)."""
+        if not pcn:
+            return None
+        if self.__dict__.get("_has_837") is None:
+            self._has_837 = bool(self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claims_837'").fetchone())
+        best = None
+        if self._has_837:
+            for pos, freq, made, key in self.conn.execute(
+                    """SELECT TRIM(place_of_service), TRIM(frequency_code), bht_created, claim_837_key FROM claims_837
+                       WHERE patient_control_number=? AND COALESCE(TRIM(place_of_service), '') <> ''""", (pcn,)):
+                rank = (freq == "7", made or "", key or "")
+                if best is None or rank > best[0]:
+                    best = (rank, pos)
+        if best:
+            return best[1]
+        return self._location_settings().get(self.claim_location.get(pcn) or "") or None
 
     def _office_state(self, l) -> str | None:
         """The state of the office a visit was in ('KY', 'IN'): the state of the Medicare carrier the same clinician's claims
@@ -2614,10 +2645,19 @@ class Detector:
                      "schedule of its own and shows no rate of its own for the code, so the line is sized by it but not called short")
         else:
             basis = f"{grp} usual {y} rate for {part} ({tier}{where}, n={r['n']}{split})"
+        # the payer's rate of a later year than the service's (none of its own for the service's year or the year before:
+        # _own_yard): it sizes the line, but no service is called short against it, as no line is against another plan's
+        # rate (review C: a 2025 visit paid the payer's own 2025 amount was listed short of its 2026 raise; fix7c had read
+        # a plan's own rates for their own year only)
+        later = y.isdigit() and year.isdigit() and int(y) > int(year)
+        if later and not plan_unknown:
+            basis += f"; none of its own for {year}, so the line is sized by its {y} rate but not called short against it"
         suffix = label[4:]
         out = {"mode": full, "n": r["n"], "share": r["share"], "key": (grp, y, part, label, pos), "payer_key": pk, "tier": "full"}
         if plan_unknown:
             out["plan_unknown"] = True
+        if later:
+            out["later_year"] = True
         npi = l.get("rendering_provider_npi")
         rule = self._np_state_of(pk[0], grp, y) if tier == "nonphysician" and professional_service(code) and not split else None
         if rule:
@@ -4572,6 +4612,43 @@ class Detector:
                                     own_start={ck[1]: d for ck, d in own_start.items()})
         self.old_schedule.clear()
 
+    def _claim_last_day(self, l: dict, grp: str | None, signal: str) -> tuple[str | None, str]:
+        """The last day one claim of an item that stands for many claims (a routine-rate review, a repricing request, a
+        clinician's rate review) can still be raised, and the words of the rule that dates it, as _emit dates a one-off item
+        of the same line: the rule of the line's own plan facts (rule_facts: its plan, the payer's name and id, the filing
+        indicator, its reason), a payer that takes no appeal by its corrected-claim window (with the routes _emit adds to
+        it), and the later of our target date and the payer's own last day (states.last_day: an item is never counted lost
+        before that day). Review C: these passes dated each claim by appeal_rule(group, kind, plan) alone, so a WellCare of
+        Kentucky claim, whose payer's name gives the state, took Medicaid's 90-day default and no last day, and was shown
+        closed weeks before the payer's own 125 days ran out. (None, label) when the remittance has no payment date."""
+        kind = l.get("payer_kind")
+        pay = l.get("payment_date") or l.get("txn_payment_date")
+        plan = l.get("plan") or (l.get("contract_class") or "").strip() or None
+        _adj, top, _pr, _carcs = self._line_carcs(l)
+        facts = rule_facts(l, carc=top, plan=plan)
+        rule = appeal_rule(grp, kind, **facts)
+        unconfirmed = " (not confirmed against the payer's current manual)"
+        if rule.get("no_appeal"):
+            # Kentucky Medicaid takes no appeal (907 KAR 1:671): a corrected claim inside its limit, as _emit dates it
+            rems = ",".join(x for x in list(self.rem.get(l["line_key"], [])) + list(self.claim_rem.get(l.get("claim_key"), [])) if x)
+            fix = corrected_rule(grp, kind, rems, signal, top, **facts)
+            if fix:
+                safe, legal = corrected_window(fix, self._first_service_day(l), pay)
+                cross = fix.get("crossover")
+                if cross and pay:
+                    xday = self._first_answer_of(l, cross["kinds"], grp)
+                    xend = _codes.add_months(date.fromisoformat(xday[:10]), int(cross["months"])).isoformat() if xday else None
+                    if xend and safe and xend > (legal or safe):
+                        legal = xend
+                elif kind != "medicare" and pay:
+                    disp = legal_deadline(pay, rule) or window_end(pay, rule)
+                    if disp and safe and disp > (legal or safe):
+                        legal = disp
+                return max((d for d in (safe, legal) if d), default=None), fix["label"] + ("" if fix["verified"] else unconfirmed)
+        used = rule_at(pay, rule)
+        last = max((d for d in (window_end(pay, rule), legal_deadline(pay, rule)) if d), default=None)
+        return last, used["label"] + ("" if used["verified"] else unconfirmed)
+
     def _emit_old_schedule(self, kp: tuple, year: str, group: list, start: str | None, gone: list, continues: str | None,
                            worked: bool = False, own_start: dict | None = None) -> None:
         """One OLD_FEE_SCHEDULE item: a payer's services of `year` paid on its previous year's schedule (`group`: (line,
@@ -4612,10 +4689,9 @@ class Detector:
         deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
         by_code: dict[str, dict] = {}
         for l, new in rows:
-            rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-            d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
+            d, why = self._claim_last_day(l, grp, "OLD_FEE_SCHEDULE")
             if d:
-                deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
+                deadlines.append((d, why))
                 due[l["line_key"]] = d
             by_due[d][0] += 1
             by_due[d][1] += new - (l.get("allowed_cents") or 0)
@@ -4714,10 +4790,8 @@ class Detector:
                 """What one claim adds to the review's dollars, as counted below: its gap while inside its window (or always,
                 once a person worked the review)."""
                 l = x[0]
-                if not worked:
-                    rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-                    if (window_end(l.get("payment_date") or l.get("txn_payment_date"), rule) or "9999-12-31") < self.today:
-                        return 0
+                if not worked and (self._claim_last_day(l, grp, "PROVIDER_RATE_GAP")[0] or "9999-12-31") < self.today:
+                    return 0
                 return x[1][6] - (l.get("allowed_cents") or 0)
             # the owner's rule for a code from every payer: its claims leave the review (its per-code table, claims and
             # dollars), which stays for the other codes; evidence 'not_pursued' says what was left out, at what each claim
@@ -4735,10 +4809,9 @@ class Detector:
                 c["lines"] += 1
             deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
             for l, _u, g in gaps:
-                rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-                d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
+                d, why = self._claim_last_day(l, grp, "PROVIDER_RATE_GAP")
                 if d:
-                    deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
+                    deadlines.append((d, why))
                     due[l["line_key"]] = d
                 by_due[d][0] += 1
                 by_due[d][1] += g
@@ -4798,10 +4871,9 @@ class Detector:
         names = Counter(l.get("payer_name") for l in lines)
         deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
         for l in lines:
-            rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-            d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
+            d, why = self._claim_last_day(l, grp, "SECOND_RATE")
             if d:
-                deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
+                deadlines.append((d, why))
                 due[l["line_key"]] = d
             by_due[d][0] += 1           # d is None when the remittance has no payment date: the window is unknown
             by_due[d][1] += max(rate - (l.get("allowed_cents") or 0), 0)
@@ -5813,6 +5885,9 @@ class Detector:
                     continue
                 if self._own_plan_amount(l, code, allowed):
                     continue        # paid exactly a plan's own schedule under a group number not read apart (fix7c-r2-13)
+                # held to the payer's rate of a later year (_yardstick's later_year): never called short against it. An
+                # item an earlier release listed so leaves by the route the self-check knows; a person's own item stays
+                later = bool(r.get("later_year")) and l["line_key"] not in self.worked_underpaid
                 rank = l.get("surg_rank", 0)
                 top_cut = rank >= 2 and is_surgical(code) and code not in ADD_ON_CODES and not self._outranked(l, rate)
                 if rank >= 2 and is_surgical(code) and code not in ADD_ON_CODES and not top_cut:
@@ -5836,6 +5911,10 @@ class Detector:
                         self.ema_counts["mppr_own_product_rate"] += 1
                         self.ema_counts["mppr_own_product_rate_cents"] += max(0, int(round(rate * policy)) - allowed)
                         self._retire(_fid("MPPR_EXCESS", l["line_key"]), "mppr_own_product_rate")
+                        continue
+                    if pct_paid < policy - 0.07 and later:
+                        self.ema_counts["later_year_rate"] += 1
+                        self._retire(_fid("MPPR_EXCESS", l["line_key"]), "later_year_rate")
                         continue
                     if pct_paid < policy - 0.07:
                         exp = int(round(rate * policy))
@@ -5864,6 +5943,12 @@ class Detector:
                     self._emit(*den_k17[:5], l, rate, rate - allowed, den_k17[5], rarc, {"basis": basis, "allowed_cents": allowed},
                                id_signal="UNDERPAID_VS_OWN_RATE",
                                resolved_by=self.later_payment(l, expected=rate, min_paid=paid + (rate - allowed) // 2))
+                    continue
+                if allowed < rate and (rate - allowed) >= 200 and (rate - allowed) / rate >= 0.05 and later:
+                    # no one-off, routine-rate line, day of procedures or clinician's rate gap against a later year's rate
+                    self.ema_counts["later_year_rate"] += 1
+                    for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
+                        self._retire(_fid(sig, l["line_key"]), "later_year_rate")
                     continue
                 if allowed < rate and (rate - allowed) >= 200 and (rate - allowed) / rate >= 0.05:
                     one_off = ("UNDERPAID_VS_OWN_RATE", "underpayment", "medium", "appeal",
@@ -8728,13 +8813,16 @@ class Detector:
         (_unanswered_rate). `bases`: filled with each line's yardstick and why, in the order returned (the item's proof).
         `where`: the claim's clinician (rendering_provider_npi) and claim id (patient_control_number), with each line's date
         the office's state of the visit (_office_state), for a payer that pays PAs and NPs by it (b23ad740: an NP's Kentucky
-        visit was priced at the lower, Indiana, rate)."""
+        visit was priced at the lower, Indiana, rate). The claim id also gives the setting the claim was billed from
+        (_setting_of_claim: its latest 837, else its EMA location), so a surgery center's claim is priced at the payer's
+        facility rate, as an answered line of that setting is held to it."""
         priced = []
+        pos = self._setting_of_claim((where or {}).get("patient_control_number"))
         for cpt, dos, charge, units, mods in sorted(lines, key=lambda x: (x[1] or "", x[0] or "")):
             if isinstance(mods, str):
                 mods = re.findall(r"[A-Za-z0-9]{2}", mods)      # EMA's JSON list or a comma list: modifiers are two characters
-            line = {"payer_group": grp, "payer_kind": kind, "year": year, "provider_tier": tier or "unknown", "pos_class": "office",
-                    "modifiers_list": list(mods or []), "service_date": dos,
+            line = {"payer_group": grp, "payer_kind": kind, "year": year, "provider_tier": tier or "unknown", "pos_class": pos_class(pos),
+                    **({"pos": pos} if pos else {}), "modifiers_list": list(mods or []), "service_date": dos,
                     **{k: v for k, v in (where or {}).items() if k in ("rendering_provider_npi", "patient_control_number") and v}}
             rate, basis = self._unanswered_rate(line, cpt, ema)
             u = max(1, int(abs(units))) if units else 1

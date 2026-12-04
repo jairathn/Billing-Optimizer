@@ -79,7 +79,7 @@ function rbDraw(){
     <div class="panel small" id="rbHelpText" ${rb.help ? '' : 'hidden'}>
       <p><b>Collected (allowed).</b> The first figure is what you actually got for one unit: the insurer's payment plus what it put on the patient (deductible, coinsurance, copay). The figure in brackets is the payer's allowed amount, the price it says it pays. When the payer keeps its word the two are equal to the cent.</p>
       <p><b>Gap.</b> When collected is less than allowed, the remittance should say why. Medicare's 2% sequestration (CARC 253) and its quality-program adjustment (CARC 144, which can also add) are the law. Other reductions the remittance names are shown as named. A line that comes up short with no reason given is money the payer kept without saying why, and is shown in red.</p>
-      <p><b>This year's median allowed and vs Medicare.</b> The middle allowed amount this year, and that as a share of what Medicare Part B allowed for the same code this year. Commercial contracts are usually written as a percent of Medicare. Red is under 90%, green over 110%.</p>
+      <p><b>This year's median allowed and vs Medicare.</b> The middle allowed amount this year, and that as a share of what Medicare Part B allowed a physician for the same code this year (the 85% Medicare pays a PA or NP is left out). Commercial contracts are usually written as a percent of Medicare. Red is under 90%, green over 110%.</p>
       <p><b>What this cannot show.</b> Whether the allowed amount matches your contract. The remittance only carries the payer's own figure. Compare this year's median with the fee schedule in the contract.</p>
     </div>
     ${answer}
