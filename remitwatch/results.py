@@ -88,7 +88,9 @@ VERSION = "5"                               # the attribution rules: every figur
                                             # the run first saw the item closed (_closing_day), and withdrawn when the item
                                             # comes back to Work now, review E-4 and the lost-ahead follow-ups; an Undo's
                                             # lines are no work: Mark billed's line goes with its Sent, and a report put
-                                            # back on the list is no work, release brief of 4 Dec, (a) and (b))
+                                            # back on the list is no work, release brief of 4 Dec, (a) and (b); a loss
+                                            # whose week froze without it counts on the day of the run that first counted
+                                            # it after (_frozen_rule), review rvE4-1 and rvE4-2)
 DASH_KEY = "results:dashboard"              # meta: the figures the run worked out
 MONTHS_SHOWN = 24                           # the return on cost's months on the page (every month counts in its totals)
 LISTS_KEY = "results:lists"                 # meta: the items behind each figure (counts equal lists)
@@ -140,10 +142,13 @@ YEAR_BASIS = {
              "once, on the day RemitWatch first saw the item closed: its last window's day when that had passed, else the day "
              "of that run, or the day RemitWatch first flagged it if it was already closed then (the rules can close an item "
              "before its own last day: the claim went to another payer, whose window to dispute its answer closed). That day "
-             "never changes, and it is never in a week still to come or in a week whose figures were already frozen. An item "
-             "that comes back to Work now is no longer lost, unless the week of its loss was frozen with it: then it is left "
-             "out until it closes again, and the frozen week keeps it. The owner's work (a contract question, a "
-             "payment vendor's fees) is not counted here: what its windows took is on the owner's own line."),
+             "never changes, and it is never in a week still to come. A week's figures never change once frozen: a loss its "
+             "week did not count when it froze (the item was paid then and the payment was taken back, it was sent in time "
+             "and marked Started later, or a person let it go after its window closed) counts instead on the day of the run "
+             "that first counted it after, and keeps that day. An item that comes back to Work now is no longer lost, "
+             "unless a frozen week counts its loss: then it is left out until it closes again, and the frozen week keeps "
+             "it. The owner's work (a contract question, a payment vendor's fees) is not counted here: what its windows "
+             "took is on the owner's own line."),
     "given_up": ("What EMA wrote off that week at posting on items no person decided and no owner-approved policy covers "
                  "(service from 2025 on)."),
 }
@@ -544,34 +549,48 @@ def _registry_lost_on(r: dict) -> Any:
     return lo or ex
 
 
-def _closing_day(f: dict, today: str, first: str | None, frozen: set, held: str | None = None) -> str:
-    """The day a run first saw an item closed, recorded once as its loss's day (YEAR_BASIS['lost']): its last window's day
-    when that had passed (_lost_day), else the run's day, or, for an item already closed when RemitWatch first flagged it,
-    that first flag (`first`; never a day before SCOREBOARD_FROM, which would drop a loss of this year from every week).
-    A loss is never added to a week whose figures were already frozen without it (`frozen`): it is the run's day then. An
-    item a frozen week already counts lost (`held`: that week, as a build before this one froze it) keeps a day in it."""
+def _closed_day(f: dict, today: str, first: str | None) -> str:
+    """The day a run first saw an item closed (YEAR_BASIS['lost']): its last window's day when that had passed (_lost_day),
+    else the run's day, or, for an item already closed when RemitWatch first flagged it, that first flag (`first`; never a
+    day before SCOREBOARD_FROM, which would drop a loss of this year from every week). Recorded once (flag_info 'closed_on'
+    for an item no run saw leave Work now): the day a person's decision is weighed against (one made after it takes no loss
+    back), whatever week the loss is counted in (_frozen_rule)."""
     own = _deadline_of(f)
-    if held:
-        return own if own and week_of(own) == held else held
     day = _lost_day(f, today)
     if day == today and (not own or own > today) and first and SCOREBOARD_FROM <= first <= today:
         day = first
+    return day
+
+
+def _closing_day(f: dict, today: str, first: str | None, frozen: set, held: str | None = None) -> str:
+    """The day of a loss the registry counts as the run sees the item close (_closed_day), recorded once as its lost_on.
+    A loss is never added to a week whose figures were already frozen without it (`frozen`): it is the run's day then. An
+    item a frozen week already counts lost (`held`: that week, as a build before this one froze it) keeps a day in it.
+    year_figures reads every loss by the same rule (_frozen_rule)."""
+    own = _deadline_of(f)
+    if held:
+        return own if own and week_of(own) == held else held
+    day = _closed_day(f, today, first)
     return today if week_of(day) in frozen else day
 
 
-def _frozen(conn: sqlite3.Connection, today: str) -> tuple[set, dict[str, str]]:
+def _frozen(conn: sqlite3.Connection, today: str) -> tuple[set, dict[str, str], set]:
     """The weeks whose figures are frozen (results_snapshots, from the week of RemitWatch's first run on: a week before it
-    is worked out from the files each time it is read) and the items a frozen week counts lost, {finding id: the first
-    such week}: a loss is never added to a frozen week, nor moved out of one."""
+    is worked out from the files each time it is read), the items a frozen week counts lost, {finding id: the first such
+    week}, and the frozen weeks that hold the scoreboard's own columns (a week frozen before the scoreboard kept them holds
+    the registry's losses alone): a loss is never added to a frozen week, nor moved out of one."""
     if not _table(conn, "results_snapshots"):
-        return set(), {}
+        return set(), {}, set()
     weeks: set = set()
+    year_weeks: set = set()
     held: dict[str, str] = {}
     for w, year_lost, lost in conn.execute(
             """SELECT week, CASE WHEN json_valid(data) THEN json_extract(data, '$.lists.year.lost') END,
                       CASE WHEN json_valid(data) THEN json_extract(data, '$.lists.lost') END
                FROM results_snapshots WHERE final=1 AND week >= ? ORDER BY week""", (week_of(first_run_day(conn, today)),)):
         weeks.add(w)
+        if year_lost is not None:
+            year_weeks.add(w)
         try:
             rows = json.loads(year_lost if year_lost is not None else (lost or "[]"))
         except (TypeError, ValueError):
@@ -579,7 +598,7 @@ def _frozen(conn: sqlite3.Connection, today: str) -> tuple[set, dict[str, str]]:
         for x in rows if isinstance(rows, list) else ():
             if isinstance(x, list) and x and int(x[1] if len(x) > 1 and isinstance(x[1], (int, float)) else 0) > 0:
                 held.setdefault(str(x[0]), w)
-    return weeks, held
+    return weeks, held, year_weeks
 
 
 def _pattern_refs(signal: Any, code: Any, ev: dict, left: bool = True) -> list[list]:
@@ -733,9 +752,11 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
     seen; one no longer listed is marked gone (it stays, so money that comes on it later still counts); an item that went
     from Work now to Expired is recorded as lost to its deadline, with its dollars, each line's dollars once (_lost_of).
     Every loss gets its day once, on the run that first sees the item closed (_closing_day; an item no run saw leave Work
-    now keeps it as flag_info 'closed_on' for year_figures), and that day never moves. An item that comes back to Work now
-    is no longer lost: its loss is taken back, unless the week of its loss is frozen (that week keeps it; the item is left
-    out, flag_info 'reopened', until it closes again). Returns the counts."""
+    now keeps it as flag_info 'closed_on' for year_figures), and that day never moves, unless the week of that day froze
+    without the loss (the item was not lost then): the loss then counts on the day of the run that first counted it after
+    (flag_info 'lost_moved', _frozen_rule, recorded by refresh). An item that comes back to Work now is no longer lost: its
+    loss is taken back, unless a frozen week holds it (that week keeps it; the item is left out, flag_info 'reopened', until
+    it closes again). Returns the counts."""
     from .runtime import practice_date
     ensure_schema(conn)
     t = _today(today)
@@ -749,7 +770,7 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
         return {"listed": 0, "new": 0, "gone": 0, "lost": 0}
     # the weeks already frozen and the losses they hold, read before this run's figures: a loss is never added to a frozen
     # week or moved out of one
-    frozen, held = _frozen(conn, t)
+    frozen, held, _year_weeks = _frozen(conn, t)
     fc = _cols(conn, "findings")
     sel = [c for c in FINDING_FIELDS if c in fc]
     cats = ",".join("?" * len(REGISTER_CATEGORIES))
@@ -776,9 +797,10 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
             flagged = f.get("shortfall_cents")
             fi = _json(_flag_info(f))
             if ws == "expired" and not windowed and _deadline_of(f):
-                # already closed when RemitWatch first flagged it: its loss's day, recorded once (a review or a rate gap
-                # is lost claim by claim, each on its own window's day)
-                fi["closed_on"] = _closing_day(f, t, first, frozen, held.get(fid))
+                # already closed when RemitWatch first flagged it: the day its window closed, recorded once (a review or a
+                # rate gap is lost claim by claim, each on its own window's day). The week its loss counts in is
+                # year_figures' (_frozen_rule): never one frozen without it
+                fi["closed_on"] = _closed_day(f, t, first)
         else:
             first = min(prev[1] or first, first)
             ever_open = prev[6] or (t if ws in BOOK_STATES else None)
@@ -835,19 +857,18 @@ def update_registry(conn: sqlite3.Connection, today: Any = None) -> dict:
                     n_lost += 1
             elif ws == "expired" and not expired_on and not windowed and not fi.get("closed_on") and _deadline_of(f):
                 # closed with no run having seen it leave Work now (it was Waiting, or already closed when an older build
-                # registered it): its loss's day, recorded once (year_figures' second path reads it)
-                fi["closed_on"] = _closing_day(f, t, first if not prev[6] and prev[2] == "expired" else None, frozen,
-                                               held.get(fid))
+                # registered it): the day its window closed, recorded once (year_figures' second path weighs a decision
+                # against it; the week its loss counts in is _frozen_rule's)
+                fi["closed_on"] = _closed_day(f, t, first if not prev[6] and prev[2] == "expired" else None)
             if ws == "expired":
                 fi.pop("reopened", None)        # closed again: the loss its frozen week kept counts again, on its day
             back = ws == "work_now" or (ws == "waiting" and not expired_on and f.get("status") in ("open", "in_progress"))
-            if back and not windowed and (expired_on or fi.get("closed_on")):
+            if back and not windowed and (expired_on or fi.get("closed_on") or fi.get("lost_moved")):
                 # back in Work now (review E-4: the rules found a window still open), or, for a loss no run saw leave Work
-                # now, open again with nobody's decision: no longer lost, never lost and at risk at once. A loss whose week
-                # is frozen stays in that week; the item is left out of the losses until it closes again
-                day = _registry_lost_on({"lost_on": lost_on, "expired_on": expired_on, "flag_info": fi}) if expired_on \
-                    else fi.get("closed_on")
-                if day and week_of(day) in frozen:
+                # now, open again with nobody's decision: no longer lost, never lost and at risk at once. A loss a frozen
+                # week holds stays in that week; the item is left out of the losses until it closes again. A frozen week
+                # that never counted it (it was not lost when the week froze) keeps nothing: the loss is taken back
+                if held.get(fid):
                     fi.setdefault("reopened", t)
                 else:
                     expired_on = lost_on = lost_cents = None
@@ -3060,7 +3081,7 @@ def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict, att: dict |
         for m in set(members or []) | {fid}:
             days[m] |= {x for x in got if x}
     lines = sorted(_counted_lost(conn)) if _table(conn, "results_items") else []
-    closed, reopened = _closing_days(conn)
+    closed, windows, reopened = _closing_days(conn)
     # an item back in Work now while the week of its loss is frozen is no loss as read today, on either path (the frozen
     # week keeps it): never counted again on year_figures' second path
     lost_items = sorted({f for f, _c in lists.get("lost") or []} | reopened)
@@ -3068,31 +3089,42 @@ def _year_parts(conn: sqlite3.Connection, lists: dict, detail: dict, att: dict |
     # was left once a part payment came, nor counted beside a write-off for more than the item was ever short
     sizes = {fid: int(c) for fid, c in _in_rows(conn, "SELECT finding_id, flagged_cents FROM results_items WHERE finding_id IN ({ids})",
                                                 lost_items) if c is not None} if lost_items and _table(conn, "results_items") else {}
-    return dict(parts, lost_items=lost_items, lost_lines=lines, lost_sizes=sizes, closed_days=closed,
+    return dict(parts, lost_items=lost_items, lost_lines=lines, lost_sizes=sizes, closed_days=closed, window_days=windows,
                 paid_days={k: sorted(v) for k, v in _line_mates(conn, days).items() if v})
 
 
-def _closing_days(conn: sqlite3.Connection) -> tuple[dict[str, str], set[str]]:
-    """The day each loss was recorded on (update_registry: the registry's loss day, or flag_info 'closed_on' for an item no
-    run saw leave Work now) where it is not the item's own last day as the findings hold it now ({finding id: day}: the
-    rules closed it early, or a frozen week decided its day), and the items back in Work now while the week of their loss
-    is frozen. The figures carry both (year_parts), so every reader on either host dates a loss on the one day the
-    scoreboard does: year_figures, Today's "Window closed in the last 30 days" and the Work list's missed deadlines
-    (closed_days below). A review or a rate gap is lost claim by claim on each claim's own day: never here."""
+def _closing_days(conn: sqlite3.Connection) -> tuple[dict[str, str], dict[str, str], set[str]]:
+    """The day each loss is dated on (update_registry: the registry's loss day, or flag_info 'closed_on' for an item no
+    run saw leave Work now; flag_info 'lost_moved' where the week of that day froze without the loss, _frozen_rule) where
+    it is not the item's own last day as the findings hold it now ({finding id: day}: the rules closed it early, or a
+    frozen week decided its day); for an item no run saw leave Work now whose loss is dated away from the day its window
+    closed, that day ({finding id: day}: a person's decision is weighed against it, never against the day its loss counts
+    on); and the items back in Work now while a frozen week holds their loss. The figures carry them (year_parts), so every
+    reader on either host dates a loss on the one day the scoreboard does: year_figures, Today's "Window closed in the last
+    30 days" and the Work list's missed deadlines (closed_days below). A review or a rate gap is lost claim by claim on
+    each claim's own day: never here."""
     if not _table(conn, "results_items"):
-        return {}, set()
+        return {}, {}, set()
     days: dict[str, str] = {}
+    shut: dict[str, str | None] = {}
     reopened: set[str] = set()
     for fid, sig, ex, lo, info in conn.execute(
             """SELECT finding_id, signal, expired_on, lost_on, flag_info FROM results_items WHERE gone_on IS NULL
-               AND (expired_on IS NOT NULL OR flag_info LIKE '%"closed_on"%' OR flag_info LIKE '%"reopened"%')"""):
+               AND (expired_on IS NOT NULL OR flag_info LIKE '%"closed_on"%' OR flag_info LIKE '%"lost_moved"%'
+                    OR flag_info LIKE '%"reopened"%')"""):
         fi = _json(info)
         if fi.get("reopened"):
             reopened.add(fid)
         elif sig not in WINDOWED_SIGNALS:
-            day = _registry_lost_on({"lost_on": lo, "expired_on": ex, "flag_info": fi}) if ex else fi.get("closed_on")
+            if ex:
+                day = _registry_lost_on({"lost_on": lo, "expired_on": ex, "flag_info": fi})
+            else:
+                day = fi.get("lost_moved") or fi.get("closed_on")
+                if fi.get("lost_moved"):
+                    shut[fid] = str(fi.get("closed_on") or "")[:10] or None     # None: its own last day
             if day:
                 days[fid] = str(day)[:10]
+    windows: dict[str, str] = {}
     if days and _fx(conn):
         fc = _cols(conn, "findings")
         dcols = [c for c in ("appeal_deadline", "legal_deadline", "closes_on") if c in fc]
@@ -3101,7 +3133,8 @@ def _closing_days(conn: sqlite3.Connection) -> tuple[dict[str, str], set[str]]:
             for row in _in_rows(conn, f"SELECT finding_id, {', '.join(dcols)} FROM findings WHERE finding_id IN ({{ids}})", sorted(days)):
                 own[row[0]] = _deadline_of(dict(zip(dcols, row[1:])))
         days = {fid: d for fid, d in days.items() if fid in own and d != own[fid]}
-    return dict(sorted(days.items())), reopened
+        windows = {fid: w for fid, w in ((f, shut[f] or own[f]) for f in shut if f in days) if w and w != days[fid]}
+    return dict(sorted(days.items())), dict(sorted(windows.items())), reopened
 
 
 def closed_days(conn: sqlite3.Connection, d: dict | None = None) -> dict[str, str]:
@@ -3397,24 +3430,28 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         # the day each loss was recorded on where it is not the item's own last day (update_registry: the day a run first
         # saw the item closed, once; year_parts carries it to both hosts). An item no run recorded (figures a build before
         # this one stored) is dated by its own last day once that has passed; one still expired with its own day ahead, by
-        # the day of the run that stored the figures: never in a week still to come, never moving from read to read
+        # the day of the run that stored the figures: never in a week still to come, never moving from read to read. A
+        # loss dated away from the day its window closed (the week of that day froze without it, _frozen_rule) is weighed
+        # against the day its window closed (window_days): a decision made after it takes no loss back
         closed = (parts or {}).get("closed_days") or {}
+        shut = (parts or {}).get("window_days") or {}
         keep: list[tuple] = []
         for r in rows:
             fid, sig, own, ws, st = r[0], r[1], str(r[3] or "")[:10], r[6], r[7]
             if fid in ruled:
                 continue                # the owner's rule for a code let it go: a policy, never lost (above)
             undecided = ws == "expired" and st in ("open", "in_progress")
-            day = str(closed.get(fid) or "")[:10] or (
-                own if not own or own < t or not undecided else min(x for x in (own, ran, t) if x))
+            read = own if not own or own < t or not undecided else min(x for x in (own, ran, t) if x)
+            day = str(closed.get(fid) or "")[:10] or read
+            window = str(shut.get(fid) or "")[:10] or day
             if undecided:
                 keep.append((r, None, day))
             elif ws == "accepted" and st not in ("dismissed", "lost"):
                 continue                # an owner-approved policy accepts it (a person's let go is accepted too, and decided)
             elif fid in decided and sig in WINDOWED_SIGNALS:
                 keep.append((r, decided[fid], own))     # its claims whose windows had closed before the decision
-            elif fid in decided and day and day < t and decided[fid] > day:
-                # decided after the day its last window closed (the one day its loss is dated on): the loss came then
+            elif fid in decided and window and window < t and decided[fid] > window:
+                # decided after the day its last window closed: the loss came then, on the one day it is dated on
                 keep.append((r, decided[fid], day))
         for r, before, day in sorted(keep, key=lambda x: (x[2], x[0][0])):
             fid, sig, short, _own, lk, evid = r[:6]
@@ -3476,7 +3513,39 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
     for wk in weeks.values():
         for fid in [f for f in wk["lost"] if f in owner]:
             wk["owner_lost"][fid] = wk["lost"].pop(fid)
-    return {"weeks": dict(weeks), "flag_known": flag_known}
+    # a frozen week never changes: no loss is added to it after it froze, none is moved out of it
+    if isinstance(parts, dict) and isinstance(parts.get("frozen"), list):
+        frozen, held = set(parts["frozen"]), parts.get("held") if isinstance(parts.get("held"), dict) else {}
+    else:
+        _all, held, frozen = _frozen(conn, t)         # figures a build before this one stored: the store's own snapshots
+    moved = _frozen_rule(weeks, frozen, held, ran, t)
+    return {"weeks": dict(weeks), "flag_known": flag_known, "moved": moved}
+
+
+def _frozen_rule(weeks: dict, frozen: set, held: dict, ran: str | None, t: str) -> dict[str, str]:
+    """A frozen week never changes (YEAR_BASIS['lost']). A loss a frozen week holds (`held`: the first week frozen with it)
+    counts in that week, whatever day it reads on now. A loss whose day falls in a week frozen without it (`frozen`: the
+    weeks frozen with the scoreboard's columns; it was not lost then: paid since and taken back, sent in time and marked
+    Started after, let go after its window closed with no run in between) counts on the day of the run that first counted
+    it after that week froze: the day a run recorded for it (flag_info 'lost_moved', read as its closing day), else the day
+    of the run that stored the figures (a run never freezes its own week), or today. The billers' losses only: the owner's
+    work is on a line of its own, frozen in no week. Returns {finding id: day} for each loss given the run's day, for the
+    run to record (refresh), so a later run never moves it again."""
+    if not frozen and not held:
+        return {}
+    day = next((x for x in (ran, t) if x and week_of(x) not in frozen), t)
+    to = week_of(day)
+    moved: dict[str, str] = {}
+    for w in sorted(weeks):
+        lost = weeks[w]["lost"]
+        for fid in sorted(lost):
+            h = held.get(fid)
+            dest = h if h else (to if w in frozen else None)
+            if dest and dest != w:
+                weeks[dest]["lost"][fid] = weeks[dest]["lost"].get(fid, 0) + lost.pop(fid)
+                if not h:
+                    moved[fid] = day
+    return moved
 
 
 def year_summary(wk: dict | None) -> dict:
@@ -3589,7 +3658,16 @@ def compute(conn: sqlite3.Connection, today: Any = None, *, errors: list | None 
     # what the scoreboard's weeks from Jan 1, 2026 read of this run (the money after the flag and the registry's losses, item
     # by item): kept in the figures, so a serverless host's copy reads them without the lists (year_figures)
     payload["year_parts"] = _year_parts(conn, lists, detail, att, gone)
+    _frozen_parts(conn, payload, t)
     return payload, {"lists": lists, "detail": detail, "gone": gone}
+
+
+def _frozen_parts(conn: sqlite3.Connection, payload: dict, today: str) -> None:
+    """The frozen weeks that hold the scoreboard's columns and the losses frozen weeks hold, {finding id: week}, in the
+    figures (year_parts 'frozen' and 'held'): the dashboard's copy holds no snapshots table, and both hosts read every
+    loss by the same frozen rule (_frozen_rule)."""
+    _all, held, year_weeks = _frozen(conn, today)
+    payload.setdefault("year_parts", {}).update(frozen=sorted(year_weeks), held=dict(sorted(held.items())))
 
 
 def _after_flag(week_row: dict) -> Any:
@@ -3608,12 +3686,12 @@ def _weeks_payload(payload: dict) -> None:
 
 
 def snapshot(conn: sqlite3.Connection, payload: dict, live: dict, today: Any = None, settings: dict | None = None,
-             lists: dict | None = None) -> dict:
+             lists: dict | None = None, yr: dict | None = None) -> dict:
     """Weekly snapshots (results_snapshots). The current week's row keeps what holds at a moment (items by state, money at
     risk) as of the newest run in the week; a week is frozen once it ended SETTLE_DAYS ago: its money figures are written
     with the settings in force, the lists behind them (finding ids and cents, so the frozen figure opens the items it
     counted, whatever happens to them later) and the hours saved that week at the minutes then in force. A frozen week is
-    never written again. Returns what it did."""
+    never written again. yr: year_figures of this payload, when the caller already read them. Returns what it did."""
     ensure_schema(conn)
     t = _today(today)
     wk = week_of(t)
@@ -3633,7 +3711,7 @@ def snapshot(conn: sqlite3.Connection, payload: dict, live: dict, today: Any = N
     lost_week = {r["week"]: r for r in payload["lost"].get("weeks") or []}
     # the scoreboard's columns from Jan 1, 2026 (year_figures), frozen with a week from the week of RemitWatch's first run
     # on: a week that ended before it is worked out from the files each time, as it says on the page
-    yr = year_figures(conn, t, d=payload)
+    yr = yr if yr is not None else year_figures(conn, t, d=payload)
     run_week = week_of(first_run_day(conn, t))
     year_weeks = {w for w, v in yr["weeks"].items() if w >= run_week and any(v[c] for c in YEAR_COLUMNS)}
     # a settled week with money or losses that has no row yet (before the first run, or a week no run fell in) is frozen
@@ -3726,7 +3804,15 @@ def refresh(conn: sqlite3.Connection, *, today: Any = None, run_id: Any = None, 
     payload, lists = compute(conn, t, errors=errors, save=True)
     live = live_figures(conn, t)
     _weeks_payload(payload)
-    out["snapshot"] = snapshot(conn, payload, live, t, read_settings(conn), lists=lists["lists"])
+    yr = year_figures(conn, t, d=payload)
+    out["snapshot"] = snapshot(conn, payload, live, t, read_settings(conn), lists=lists["lists"], yr=yr)
+    # a loss the frozen rule dated on this run's day (the week of its own day froze without it) keeps that day for good:
+    # recorded on the registry (flag_info 'lost_moved'), and the figures carry it, with the weeks this run froze
+    if yr.get("moved") and _record_moved(conn, yr["moved"]):
+        closed, windows, _reopened = _closing_days(conn)
+        payload["year_parts"].update(closed_days=closed, window_days=windows)
+    _frozen_parts(conn, payload, t)
+    out["moved"] = len(yr.get("moved") or {})
     # the frozen weeks travel with the figures (a serverless host's dashboard copy carries meta, not the snapshots table),
     # their lists with the lists, so a frozen figure opens what it counted on either host
     snaps = snapshots(conn, lists=True)
@@ -3746,6 +3832,22 @@ def refresh(conn: sqlite3.Connection, *, today: Any = None, run_id: Any = None, 
         log(f"results: {payload['money']['items']} items with money returned, {payload['candidates']} looked at, "
             f"{out['seconds']} s" + (f", {len(errors)} errors" if errors else ""))
     return out
+
+
+def _record_moved(conn: sqlite3.Connection, moved: dict[str, str]) -> int:
+    """Record on the registry the day the run gave each loss the frozen rule dated away from a week frozen without it
+    (flag_info 'lost_moved'): every later run and page reads it on that day. Returns how many rows changed."""
+    if not moved or not _table(conn, "results_items"):
+        return 0
+    rows = list(_in_rows(conn, "SELECT finding_id, flag_info FROM results_items WHERE finding_id IN ({ids})", sorted(moved)))
+    n = 0
+    for fid, info in rows:
+        fi = _json(info)
+        if fi.get("lost_moved") != moved[fid]:
+            fi["lost_moved"] = moved[fid]
+            conn.execute("UPDATE results_items SET flag_info=? WHERE finding_id=?", (json.dumps(fi, separators=(",", ":")), fid))
+            n += 1
+    return n
 
 
 def merge_state(conn: sqlite3.Connection, state: Any) -> dict:

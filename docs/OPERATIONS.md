@@ -476,11 +476,14 @@ report. What each column counts, and where it comes from:
   A loss gets its day once, from the run that first saw the item closed: its last window's day when that had passed,
   else the day of that run, or the day RemitWatch first flagged it if it was already closed then. The rules can close an
   item before its own last day: the claim was rebilled to another payer, which answered, and that payer's window to
-  dispute the answer closed. That day never changes. It is never in a week still to come, and never in a week that had
-  already frozen without the loss (the day of the run then). Today's "Window closed in the last 30 days" and the Work
-  list's missed deadlines use the same day. An item that comes back to Work now (a later analysis found a window still
-  open) is no longer lost: it counts at risk instead, never both. If the week of its loss had already frozen, that week
-  keeps it, and the item is left out of the losses until it closes again.
+  dispute the answer closed. That day never changes, and it is never in a week still to come. A frozen week never
+  changes either. A loss its week did not count when it froze counts instead on the day of the run that first counted
+  it after, and keeps that day: the item was paid then and the payer took the payment back later, it was sent in time
+  and marked Started later, or a person let it go or marked it Lost after its window closed with no analysis in
+  between. Today's "Window closed in the last 30 days" and the Work list's missed deadlines use the same day. An item
+  that comes back to Work now (a later analysis found a window still open) is no longer lost: it counts at risk
+  instead, never both. If a frozen week counted its loss, that week keeps it, and the item is left out of the losses
+  until it closes again.
 - **At risk** (dollars). Work now items a biller works whose last day falls in the next 14 days. It is a reading at a
   moment, so each past week shows what was at risk when it was measured, and a week nobody measured shows a dash.
 - **Given up without a decision** (dollars, items). What EMA wrote off at posting in that week on items no person decided
