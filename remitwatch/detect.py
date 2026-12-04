@@ -2332,10 +2332,23 @@ class Detector:
                     for kk, cnt in codes.items():
                         removed[(b,) + kk].update(cnt)
             del total, part, own, removed
+            spelt: dict[tuple, Counter] = defaultdict(Counter)
+            if dim == "c":
+                # fix7c labelled a product by its contract class as the remittances spell it. The map reads a class in one
+                # form, so two spellings are one product; its label stays fix7c's, of the spelling most of the split's lines
+                # carry (ties: the one that sorts first). A plan fix7c read apart keeps its rate group and its review its id:
+                # under a new id, the upgrade listed the review again beside the old one, and Work now counted it twice
+                for i, l in enumerate(lines):
+                    if per_of[i] and not held[i] and want[l.iprod] in apart:
+                        spelt[want[l.iprod]][l.get("plan") or ""] += 1
             for u in sorted(apart):
-                # the label: the type's digest, or the group's or contract class's own (fix7c's form, so a plan fix7c read
-                # apart keeps its rate group and its items their ids)
-                label = ik.split_label("t", u[2]) if dim == "t" else u[-1]
+                # the label: the type's digest, the group's own (fix7c's form), or the contract class's as spelt (above)
+                if dim == "t":
+                    label = ik.split_label("t", u[2])
+                elif spelt.get(u):
+                    label = ik.split_label("c", min(spelt[u].items(), key=lambda kv: (-kv[1], kv[0]))[0])
+                else:
+                    label = u[-1]
                 p = next(prods[pi] for pi, ks in enumerate(keys_of) if u in ks)
                 self.splits[u] = ik.Split(ik.rate_group(home[u], label), dim, ik.split_display(home[u], dim, p))
             for i, l in enumerate(lines):

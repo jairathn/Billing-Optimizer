@@ -554,3 +554,34 @@ def test_a_split_never_changes_an_items_id_where_the_split_equals_the_base(tmp_p
     assert len(review) == 1 and set(review[0][-1]) == {pcn(520 + k) for k in range(6)}, review
     short = {v[-1] for v in on.values() if v[0] == "UNDERPAID_VS_OWN_RATE"}
     assert {(pcn(630),), (pcn(730),), (pcn(900),)} <= short, short
+
+
+@pytest.mark.parametrize("spellings", [("TEST PPO HRA",), ("test ppo-hra",), ("Test  PPO/HRA",),
+                                       ("test ppo-hra", "TEST PPO HRA"), ("TEST PPO HRA", "test ppo-hra")])
+def test_a_plan_read_apart_by_its_contract_class_keeps_the_label_the_release_before_gave_it(tmp_path, kind, spellings):
+    """A product read apart by its contract class (38 clean lines paid 80 percent of the network fees) has a routine lower
+    amount on 99213 (6 lines at $42.64): one review, whose id carries the label of the schedule it was read in. The
+    insurer map reads a contract class in one form (upper case, each run of spaces and punctuation one space), so two
+    spellings of a class are one product; with a second spelling, 4 more lines carry it. The schedule keeps the label
+    fix7c made from the class as the remittances spell it (the spelling most of its lines carry), so the review keeps the
+    id the release before gave it. With a new label, the upgrade listed the review again under a new id, beside the old
+    one the self-check keeps on the list, and Work now counted its dollars twice."""
+    from remitwatch import insurer_key as ik
+    w = World(tmp_path, kind)
+    types(w, (DOC, "127.80", DR, 1))
+    main = spellings[0]
+    claims = network(100) + at_share(600, (4, 30, 4), 0.8, cls=main) + many(660, 6, "99213", "156.66", "42.64", cls=main)
+    if len(spellings) > 1:
+        claims += at_share(700, (2, 1, 1), 0.8, cls=spellings[1])
+    w.remit(claims, "20260601", payer="ANTHEM", payer_id="ANTTEST")
+    det = w.run(today="2026-06-15")
+    label = ik.split_label("c", main)                  # fix7c's: the label of the class as the remittances spell it
+    before = ik.rate_group("Anthem / BCBS", label)
+    assert [(k[0], s.rate_group) for k, s in det.splits.items()] == [("c", before)], splits(det)
+    assert {det._rate_group(l) for l in det.lines if (l.plan or "") in spellings} == {before}
+    review = [r for r in w.rows() if r["signal"] == "SECOND_RATE"]
+    assert len(review) == 1, [(r["signal"], r["title"]) for r in w.rows()]
+    kp = review[0]["ev"]["key_parts"]
+    assert kp[4] == f"full plan {label}" and review[0]["finding_id"] == detect._fid("SECOND_RATE", *kp), kp
+    assert claims_of(review[0]) == tuple(sorted(pcn(660 + k) for k in range(6))), claims_of(review[0])
+    w.store.close()
