@@ -205,3 +205,55 @@ def test_a_never_answered_claims_setting_comes_from_its_ema_location_where_no_83
                                           where={"patient_control_number": pcn})[0][3]
     assert [worth(p) for p in ("CB0000901C017", "CB0000902C017", "CB0000903C017", None)] == [28000, 60000, 60000, 60000]
     s.close()
+
+
+def _wellcare_last_day(paid: str, paid_cents: int) -> str:
+    """The last day WellCare of Kentucky takes a claim paid on `paid` (as the routine-rate test above computes it)."""
+    from remitwatch import codes
+    grp, knd = codes.payer_group_kind("WELLCARE OF KENTUCKY", "MC")
+    rule = codes.appeal_rule(grp, knd, **codes.rule_facts({"payer_name": "WELLCARE OF KENTUCKY", "claim_filing_indicator": "MC",
+                                                           "paid_cents": paid_cents}))
+    return max(d for d in (codes.window_end(paid, rule), codes.legal_deadline(paid, rule)) if d)
+
+
+WCKY = {"payer": "WELLCARE OF KENTUCKY", "payer_id": "WCKY1"}
+
+
+def test_a_repricing_requests_claims_keep_their_payers_own_windows(tmp_path, kind):
+    """The same for a repricing request (OLD_FEE_SCHEDULE): WellCare of Kentucky paid 99213 $60.00 in 2025 and $66.00 on
+    visits from 5 January 2026; six January visits paid on 1 June 2026 at $60.00 are one request, and each claim is dated
+    by the payer's own rule and last day (4 October 2026), not by Medicaid's 90-day default."""
+    w = World(tmp_path, kind)
+    w.remit(clean(100, 25, "99213", "156.66", "60.00", cfi="MC", dos="20250610"), "20250701", **WCKY)
+    w.remit(clean(200, 25, "99213", "156.66", "66.00", cfi="MC", dos="20260105"), "20260310", **WCKY)
+    w.remit(clean(300, 6, "99213", "156.66", "60.00", cfi="MC", dos="20260112"), "20260601", **WCKY)
+    w.run(today="2026-06-15")
+    item = w.one("signal='OLD_FEE_SCHEDULE'")
+    last = _wellcare_last_day("2026-06-01", 6000)
+    assert last == "2026-10-04"
+    assert sorted({c[5] for c in item["ev"]["claims"]}) == [last], item["ev"]["claims"]
+    assert item["ev"]["deadlines"] == [[last, 6, 6 * 600]], item["ev"]["deadlines"]
+    assert item["appeal_deadline"] == last
+    w.store.close()
+
+
+def test_a_clinicians_rate_reviews_claims_keep_their_payers_own_windows(tmp_path, kind):
+    """The same for a clinician's rate review (PROVIDER_RATE_GAP): WellCare of Kentucky pays a biopsy $112.74 to one
+    physician (25 claims) and $90.99 to another on all 12 of his, paid 1 June 2026. Each claim is dated by the payer's own
+    rule and last day (4 October 2026); on 1 September 2026, past Medicaid's 90-day default (30 August), every claim is
+    still inside the payer's window, so the review still holds every claim's dollars."""
+    from tests.test_sizes_and_rates import DOC, DOC2, medicare_em
+    w = World(tmp_path, kind)
+    w.remit(medicare_em(1, 25, DOC, "127.80", "1*DOCTOR*ONE") + medicare_em(40, 25, DOC2, "127.80", "1*DOCTOR*TWO"),
+            "20260301", payer="KY MEDICARE", payer_id="15102")
+    w.remit(clean(100, 25, "11102", "150.00", "112.74", cfi="MC") + clean(200, 12, "11102", "150.00", "90.99", npi=DOC2,
+                                                                          prov="1*DOCTOR*TWO", cfi="MC"), "20260601", **WCKY)
+    last = _wellcare_last_day("2026-06-01", 9099)
+    assert last == "2026-10-04"
+    for today in ("2026-06-15", "2026-09-01"):
+        w.run(today=today)
+        gap = w.one("signal='PROVIDER_RATE_GAP'")
+        assert sorted({c[3] for c in gap["ev"]["claims"]}) == [last], (today, gap["ev"]["claims"])
+        assert gap["ev"]["lines_open"] == 12 and gap["shortfall_cents"] == 12 * (11274 - 9099), (today, gap["ev"]["lines_open"],
+                                                                                                gap["shortfall_cents"])
+    w.store.close()

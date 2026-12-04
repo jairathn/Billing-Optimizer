@@ -4580,6 +4580,43 @@ class Detector:
                                     own_start={ck[1]: d for ck, d in own_start.items()})
         self.old_schedule.clear()
 
+    def _claim_last_day(self, l: dict, grp: str | None, signal: str) -> tuple[str | None, str]:
+        """The last day one claim of an item that stands for many claims (a routine-rate review, a repricing request, a
+        clinician's rate review) can still be raised, and the words of the rule that dates it, as _emit dates a one-off item
+        of the same line: the rule of the line's own plan facts (rule_facts: its plan, the payer's name and id, the filing
+        indicator, its reason), a payer that takes no appeal by its corrected-claim window (with the routes _emit adds to
+        it), and the later of our target date and the payer's own last day (states.last_day: an item is never counted lost
+        before that day). Review C: these passes dated each claim by appeal_rule(group, kind, plan) alone, so a WellCare of
+        Kentucky claim, whose payer's name gives the state, took Medicaid's 90-day default and no last day, and was shown
+        closed weeks before the payer's own 125 days ran out. (None, label) when the remittance has no payment date."""
+        kind = l.get("payer_kind")
+        pay = l.get("payment_date") or l.get("txn_payment_date")
+        plan = l.get("plan") or (l.get("contract_class") or "").strip() or None
+        _adj, top, _pr, _carcs = self._line_carcs(l)
+        facts = rule_facts(l, carc=top, plan=plan)
+        rule = appeal_rule(grp, kind, **facts)
+        unconfirmed = " (not confirmed against the payer's current manual)"
+        if rule.get("no_appeal"):
+            # Kentucky Medicaid takes no appeal (907 KAR 1:671): a corrected claim inside its limit, as _emit dates it
+            rems = ",".join(x for x in list(self.rem.get(l["line_key"], [])) + list(self.claim_rem.get(l.get("claim_key"), [])) if x)
+            fix = corrected_rule(grp, kind, rems, signal, top, **facts)
+            if fix:
+                safe, legal = corrected_window(fix, self._first_service_day(l), pay)
+                cross = fix.get("crossover")
+                if cross and pay:
+                    xday = self._first_answer_of(l, cross["kinds"], grp)
+                    xend = _codes.add_months(date.fromisoformat(xday[:10]), int(cross["months"])).isoformat() if xday else None
+                    if xend and safe and xend > (legal or safe):
+                        legal = xend
+                elif kind != "medicare" and pay:
+                    disp = legal_deadline(pay, rule) or window_end(pay, rule)
+                    if disp and safe and disp > (legal or safe):
+                        legal = disp
+                return max((d for d in (safe, legal) if d), default=None), fix["label"] + ("" if fix["verified"] else unconfirmed)
+        used = rule_at(pay, rule)
+        last = max((d for d in (window_end(pay, rule), legal_deadline(pay, rule)) if d), default=None)
+        return last, used["label"] + ("" if used["verified"] else unconfirmed)
+
     def _emit_old_schedule(self, kp: tuple, year: str, group: list, start: str | None, gone: list, continues: str | None,
                            worked: bool = False, own_start: dict | None = None) -> None:
         """One OLD_FEE_SCHEDULE item: a payer's services of `year` paid on its previous year's schedule (`group`: (line,
@@ -4620,10 +4657,9 @@ class Detector:
         deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
         by_code: dict[str, dict] = {}
         for l, new in rows:
-            rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-            d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
+            d, why = self._claim_last_day(l, grp, "OLD_FEE_SCHEDULE")
             if d:
-                deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
+                deadlines.append((d, why))
                 due[l["line_key"]] = d
             by_due[d][0] += 1
             by_due[d][1] += new - (l.get("allowed_cents") or 0)
@@ -4722,10 +4758,8 @@ class Detector:
                 """What one claim adds to the review's dollars, as counted below: its gap while inside its window (or always,
                 once a person worked the review)."""
                 l = x[0]
-                if not worked:
-                    rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-                    if (window_end(l.get("payment_date") or l.get("txn_payment_date"), rule) or "9999-12-31") < self.today:
-                        return 0
+                if not worked and (self._claim_last_day(l, grp, "PROVIDER_RATE_GAP")[0] or "9999-12-31") < self.today:
+                    return 0
                 return x[1][6] - (l.get("allowed_cents") or 0)
             # the owner's rule for a code from every payer: its claims leave the review (its per-code table, claims and
             # dollars), which stays for the other codes; evidence 'not_pursued' says what was left out, at what each claim
@@ -4743,10 +4777,9 @@ class Detector:
                 c["lines"] += 1
             deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
             for l, _u, g in gaps:
-                rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-                d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
+                d, why = self._claim_last_day(l, grp, "PROVIDER_RATE_GAP")
                 if d:
-                    deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
+                    deadlines.append((d, why))
                     due[l["line_key"]] = d
                 by_due[d][0] += 1
                 by_due[d][1] += g
@@ -4806,10 +4839,9 @@ class Detector:
         names = Counter(l.get("payer_name") for l in lines)
         deadlines, due, by_due = [], {}, defaultdict(lambda: [0, 0])
         for l in lines:
-            rule = appeal_rule(grp, l.get("payer_kind"), (l.get("contract_class") or "").strip() or None)
-            d = window_end(l.get("payment_date") or l.get("txn_payment_date"), rule)
+            d, why = self._claim_last_day(l, grp, "SECOND_RATE")
             if d:
-                deadlines.append((d, rule["label"] + ("" if rule["verified"] else " (not confirmed against the payer's current manual)")))
+                deadlines.append((d, why))
                 due[l["line_key"]] = d
             by_due[d][0] += 1           # d is None when the remittance has no payment date: the window is unknown
             by_due[d][1] += max(rate - (l.get("allowed_cents") or 0), 0)
