@@ -45,11 +45,16 @@ session starts from it. The owner's rules below serve them.
   instead of guessing.
 
 How the goals are held (Claude's reading, which the owner asked to have here; change it only with the owner):
-- The product measures 95 and 95 itself, by category, every week, on the Results tab: a random sample of each category
-  checked (by judge reads in development, by people's marks once deployed), and an independent pass that accounts for
-  every dollar of every remittance and shows the money no item covers. One overall 95% can hide a category at 60%.
-  About 150 checked items in a category measure 95% to within about 3.5 points. The two figures are not built yet
-  (plans/HANDOFF.md has the plan).
+- The product measures 95 and 95 itself, by category, on the Results tab. What runs today: the weekly self-audit
+  (selfcheck.self_audit), with rules of its own, gives one overall figure for each: the share of Work now items with no
+  sign of being settled, and the share of lines with money still recoverable that have an item or a person's decision.
+  Results also draws five random spot checks a day, by state. Not built yet (plans/HANDOFF.md has the plan): both
+  figures by category and in dollars, the list's checked against a random sample of each category (judge reads in
+  development, people's spot checks once deployed; what billers record on the items they chose to work is a
+  cross-check, not a sample), and a pass that accounts for every dollar of every remittance and shows the money no item
+  covers. One overall 95% can hide a category at 60%. Showing at least 95% for one category takes 59 random checks with
+  none wrong, or 93 with one wrong, so the sample builds up over weeks, and the page shows how many checks each figure
+  rests on and says "not shown yet" until there are enough.
 - A judge read costs tens of thousands of tokens an item, so reads never trace every remittance: the rules make the
   full pass, and reads cover where the rules and the money check disagree, the samples above and each new pattern.
   Never start one without the owner's yes.

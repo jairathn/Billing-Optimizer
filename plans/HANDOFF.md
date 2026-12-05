@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-05, night UTC (the "Now" block first, then the fifth release block below it: read both).
+Last updated: 2026-12-05, afternoon UTC (the "Now" block first, then the two earlier 5 Dec blocks below it).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,7 +22,259 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (5 Dec 2026, night UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's AI-light rule; the money that closed unworked, read in part; what to build next
+### Now (5 Dec 2026, afternoon UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's goals are in CLAUDE.md; the plan that serves them; the service split being built
+
+On 5 Dec the owner set out what the software is for, and asked for Claude's reading of it to be written into CLAUDE.md
+("What the software is for", near the top). Read that first: this block is the plan that serves it. The owner's newest
+line, word for word: "I want you to just be able to look at the dashboard and give me the answer, and I want your
+answer and the dashboard's answer to match." So every money answer Claude gives is read off the dashboard and checked
+against Claude's own count, and a question the dashboard cannot answer is a gap to build.
+
+**Start here.**
+1. `git log --oneline origin/main | head`. If a commit there names the service split, it shipped: check /api/health on
+   both sites shows it, then go to the plan (2 below). If not, the build below was lost with its container: rebuild it
+   from the spec in 1.
+2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes.
+3. The owner holds a git bundle of every branch this session never pushed, `remitwatch-unfinished-2026-12-05.bundle`
+   (34 branches). One of them is the insurer map's `wip/imap-integ` (43dea2f, 42 commits that are on no remote). If this
+   container is gone, ask the owner for the file, then: `git bundle verify <file>` (it needs only commits that are on
+   origin), `git fetch <file> 'refs/heads/*:refs/remotes/bundle/*'`, and `git switch -c wip/imap-integ
+   bundle/wip/imap-integ` for each branch you need. The 3 Dec bundle (the 3 Dec block below) is older: use this one.
+4. Each site's /api/health shows the commit it runs (plain `curl` works from the container; the addresses come from the
+   owner and never go in the repository).
+
+**The owner's question of 5 Dec and the answer.** "Excluding radiation and skin subs, how much money is open to be
+worked on our current list." On the private copy of the 24 Nov data, release code 157b551, the dashboard counted as of
+5 Dec (plans/tools/dashboard/figures.py reads these with the app's own code):
+- Work now (Today's tile and the Worklist's default list, the billers' items): 2,208 items, $230,042.21. Without skin
+  substitutes and radiation: 1,875 items, $182,200.53. Radiation: 330 items, $33,843.19. Skin substitutes: 3 items,
+  $13,998.49.
+- The owner's line: 537 items, $949,690.12. Without radiation: 517 items, $881,755.81. Radiation: 20 items,
+  $67,934.31. No skin substitutes.
+- Checked two ways, and they agree on every billers' item: the app's own code readers (states._skin_label_codes,
+  codes.skin_substitute_kind, codes.code_category) and each item's bill lines. 71 billers' items have no code of their
+  own (whole-claim denials) and take their bill's codes: 69 other services ($12,927.31), 2 radiation ($400.04); no bill
+  mixes the two. The skin substitute policy holds back no item on this copy. The radiation rule counts any code that
+  starts with 77; every such code on this copy is 77261 or above (radiation oncology). At a practice that bills 77001 to
+  77092 (imaging guidance, mammography, bone density) the rule would count those as radiation: narrow it before then.
+- A correction. Claude first told the owner that the older 2,498 items, $278,313.47 (the fifth release block's
+  "billers' list") came from a run before the fifth release. That was wrong, and Claude corrected it with the owner on
+  5 Dec. Both figures come from the same rules on the same copy. The 2,498 counts every item in the work-now state
+  outside the owner's line. Work now counts the claim categories only (api_ema.MONEY_CATS: denial, bundling,
+  downcoding, underpayment, owner), so it leaves out 334 items, $54,159.58: credit balances to refund (267,
+  $34,503.43; Today's "credits to refund"), payments EMA never posted (39, $18,331.56) and takebacks (28, $1,324.59),
+  the last two on the Fees page. 2,498 less 334 is 2,164 on 24 Nov; 44 waiting items came due by 5 Dec ($5,888.32):
+  2,208. The block below gives Work now's expected money back (about $50,900 at the app's rates, about $126,900 if
+  every item is chased) on the 2,498, credits included: work them out again on Work now's own items before they feed
+  the pricing basis.
+- The live site has analysed newer data than the copy, so it shows its own figures.
+
+**1. In flight: the service split (task 718), so that the dashboard answers that question itself.** The spec:
+- remitwatch/codes.py: `is_radiation_code(code)`: the code's base (read the way `_SKIN_CODE` reads one, an `HC:` prefix
+  and modifiers dropped) is in `RADIATION_CODES` or starts with 77, today's `code_category(...) == "radiation"` rule in
+  one place. `service_family_of_code(code)`: "skin_substitute" when `skin_substitute_kind` names it, else "radiation",
+  else "other"; None for no code. `SERVICE_FAMILIES`. `code_category`, activity.py and story.py use it; story.py's own
+  shorter radiation list goes, so its bundled-radiation appeal wording covers every radiation code.
+- remitwatch/states.py: `service_family(item)`: "skin_substitute" when `skin_kind(item)` is set (so the two labels never
+  disagree), else "radiation" when any code `_skin_label_codes(item)` returns is radiation, else "other".
+- remitwatch/detect.py: a findings column `service_family`, set wherever skin_kind is set, on every save path on both
+  hosts (with no EMA reports too). A label only: no state, outcome, closure, ranking or decision reads it, and the
+  decision log does not track it. NULL means "not labeled yet": a part of its own until the next analysis, never
+  guessed or dropped. cloud.SERVING_BUILD becomes "18". The rules version changes, so the server analyses again once at
+  its next cycle, and Vercel at the next "Run the analysis now" press.
+- The API: `family` (a comma list of skin_substitute, radiation, other, unlabeled; an unknown name is a 400) on every
+  Worklist endpoint and on api_ema._where, so a count, its list, its CSV and any bulk action are the same items;
+  "Appeal everything appealable" takes the filter or is not offered under it. A split helper gives a figure's parts by
+  COALESCE(service_family, 'unlabeled'), each with its pattern delta and its own filter, and the parts add up exactly.
+  /api/ema/today's Work now and the owner's line carry their parts. The CSV gets a Service column.
+- The pages: under Work now on Today, one line such as "Without skin substitutes and radiation $182,201 (1,875) ·
+  Radiation $33,843 (330) · Skin substitutes $13,998 (3)", each part a link to its list, whole dollars rounded so the
+  parts add up to the whole shown, exact cents on hover, and a "Not labeled yet" part when there is one. The owner's
+  line shows its parts that are not zero. The Worklist gets a Service select.
+- Tests (invented data, both store kinds): edge codes ('77401 GC', 'HC:77401:GC', 'g6001', '0394T', '77336', 'Q4101',
+  'a2005', '15271', 'C5271', 'C9363' which is not a skin substitute, '99213', empty, None, junk), item shapes and the
+  invariant with skin_kind, every finding labeled after detection, the parts add up and a count equals its list on
+  both hosts, the 400, a store without the column, story's radiation wording for 77336.
+- State at this block's commit: not built. A build started in this session was stopped on the owner's word (to save
+  usage) before it wrote any code. Build it from this spec.
+- Before it ships: the new code's run on a private copy (plans/tools/world/cycle_run.py, TODAY 2026-11-24) changes
+  nothing but the label (no item's state, amounts, id or Work now place moves, and every finding is labeled), and the
+  dashboard's own parts as of 5 Dec (plans/tools/dashboard/figures.py) equal the figures above to the cent. Then the
+  four environments, the node checks, the private-words docs check, push to main, /api/health on both sites. Tell the
+  owner the server shows the split after its next cycle and Vercel after the next press, which a person makes.
+
+**2. The plan, in order.** The owner set the order of the first three on 4 Dec: what Work now lists is right and no
+money is left behind; then the insurer map; then the scoreboard. The 5 Dec goals add the rest; where they sit is
+Claude's proposal, not the owner's decision. Every step ships on its own the usual way: a failing test first with
+invented data on both store kinds, a before-and-after run on a private copy, the four environments, a release, both
+sites' health. Nothing waits for a big release.
+
+1. **Ship the service split** (1 above). Done when both sites run it and figures.py's parts equal the dashboard's.
+2. **What Work now lists is right (the first 95).** In this order:
+   a. People clear the 109 in the app (the fifth release block below says how; about an hour of a person's time). Ask
+      the owner who does it.
+   b. The two causes that repeat, as rules (#706; the fifth release block's step 2), each test first with a control.
+   c. Build 1 against rt_chk703 (seven high and six medium problems), then switch it on, measure on a private copy,
+      and have its items read again (a small read, but a read: the owner's yes first).
+   d. C-1 and C-2 (#702), tests already written (plans/review_tests/frchk_2026-12-04/).
+   e. **The list's own figure, by category, in the product** (CLAUDE.md, "How the goals are held"). Today Results has
+      five random spot checks a day (results.py:165-172 and 4553-4832, api_results.py:316-378, results.js:443-470),
+      drawn by state, not category, and only from RETURN_CATEGORIES (results.py:105): credits, takebacks, fees and the
+      owner's line are never checked. Agreement by signal is worked out (results.py:4816-4832) but never drawn, and a
+      wrong amount or deadline counts the same as already worked. The self-audit's looks-settled share
+      (selfcheck.py:5260-5306) is a rules cross-check, never the figure, and its denominator counts Started and Sent
+      items its numerator never checks (selfcheck.py:4754-4755 against 1366). Build:
+      - One category table both 95s share, beside selfcheck.CATEGORY_ORDER (selfcheck.py:4812): denials
+        (denial_in_window, auto_written_off_appealable; denial and bundling items), short payments
+        (short_vs_payer_rate; underpayment, downcoding, contract), never answered (unanswered_in_filing_limit;
+        NO_ANSWER, REJECTED_PRE_PAYER), second payer, payment not posted, open balance in EMA, credits, takebacks and
+        fees (the list figure only, until 3c gives them a money rule), the owner's line (OWNER_WORK_SIGNALS,
+        detect.py:1058, split by service family), and Other, shown and never dropped (a test fails when a signal has
+        no row).
+      - Each spot pick keeps its row (a column in spot_checks, results.py:250-252, and the same field in Vercel's
+        state-file picks, results.py:4748-4791). The same five a day, re-split: three listed picks rotating by row, one
+        closure pick, one gap pick (3b). Fixed meanings: not real work (already worked, already paid, paid right, the
+        patient's to pay, not owed: mistakes.REASONS, mistakes.py:64-72); needs work but the amount or step is wrong
+        (counted apart); a closure pick's answer counts against closures, not the list. Unanswered picks are shown,
+        never dropped (results.py:4818). A repeat pick is stopped by the item's heir chain, not its id (results.py:168).
+      - Per row, over 13 rolling weeks: checked, wrong, the share and the exact one-sided 95% lower bound (a binomial
+        sum in plain Python). "95% shown" only when the bound reaches it: 59 checks with none wrong, 93 with one, 124
+        with two, 153 with three. Otherwise the page says how many more checks would show it.
+      - Judge reads in development go into the same table, marked as judge reads, and only measure. Today a "disagree:
+        already worked or paid" takes the item off the lists (api_results.py:359-369); that must not run for them, and
+        no deployed figure rests on them.
+      - Tell the owner what it costs before building it. Five picks a day is about two checks per row a week: enough
+        to find a row near 80% within a quarter, never to show 95%. Showing 95% for about eight rows each quarter takes
+        9 to 14 picks a working day (45 to 135 minutes a week). Weight the picks toward the rows with the most money and
+        the rows headed for work all, and pool the small rows. At the 95.6% the judges measured, no practical sample
+        shows 95%: the page will show the range and "not shown yet" for months. Rules that raise the rate (a to d) fix
+        that; more checks do not.
+3. **No money left on the table (the second 95).** Today the weekly self-audit walks every 2025+ line its own rules
+   call recoverable, in seven categories (selfcheck.py:4699-4809, 4812-4813), and counts each as listed, held by a
+   person's decision, or a gap. The gaps open on the Data tab (static/ops.js:89-92, api_ops.py:201-205) and a new gap
+   raises an alert. The share is by count, with no dollars per category. It has no rule for credits, takebacks or fees;
+   with no usual payment it guesses 40% of the charge (selfcheck.py:5013); it misses partial postings (around 5100);
+   it leaves out four denial codes (EXCLUDED_DENIAL_CARCS, 4851); and it shares codes.py's windows with detection. So
+   money both miss is invisible, and a zero gap proves nothing. The claim auditor (plans/tools/claim_audit_a17.py) is
+   the independent pass, and it stays a development tool: it needs the Production ledger, which Vercel does not read;
+   it covers 2026+ services only; its outputs hold patient data; and its own error is large (#690: most of its $71,349
+   with no item was its own mistake). Build, in order:
+   a. Dollars by category from the rows self_audit already builds: listed, held and gap dollars per row of the table in
+      2e; the share is listed over listed plus gap, in dollars, with the count share beside it. One entry per ISO week
+      (a by-hand audit replaces the week's entry instead of adding one, 4741), 26 weeks in meta selfcheck:audit. The
+      matrix's listed cents become line cents only (4761). Each row shows its blind dollars (selfcheck.blindness, 3803)
+      and whether safe mode was on, and a week with no audit says "not measured this week". The server runs the audit
+      weekly (pipeline.py:933); on Vercel it runs in the tidy run after a press (cloud.py:2727), so someone presses at
+      least once a week. No new pass over the store and no ledger: Vercel's analysis already peaks at 1,933 MB and its
+      tidy run at 1,757 MB of the 2 GB function (plans/progress/hook.md:107-112).
+   b. Gap picks: one a day from the latest audit's gap rows (kept for three audits, 4799), chance in proportion to
+      dollars, answered "owed, and no item works it", "not owed", "already settled" or "other". Each needs a claim link
+      a person can open from the gap's key (gap rows carry no finding id, 5399-5409). The confirmed share corrects the
+      figure, and each "owed" is a rule to write. 59 picks with none owed shows that under 5% of the gap dollars are
+      real.
+   c. Money rules for credits, takebacks and fees in the self-audit, and the four holes above, each test first.
+   d. The auditor teaches. Run it on a private copy at each release; where its no-item money and the self-audit's gaps
+      disagree, a judge reads a sample (the owner's yes first); each pass it proves becomes a `_cov_*` rule with a test
+      first, as tests/test_left_on_table.py did for groups D1, D2, E1, E2 and N1. #690 and #711 (the closed money the
+      rules missed) belong here. The scopes differ (the self-audit 2025+, the auditor 2026+, the judges one day's list):
+      never read them as one figure.
+   e. One Results panel, "Is the list right?": a row per category with listed now (count, dollars), the list figure
+      (checked, wrong, range, bound), the rules' looks-settled share, the money figure (dollars, count, gap dollars),
+      gap checks and blind dollars, a 13-week strip, and each number opening its list and CSV (results.list_entries
+      4115, list_rows 4174, list_csv 4244). The rules' figures are worked out in the run and kept in meta, which the
+      dashboard's copy carries to Vercel; the people's part is worked out at page time from the spot rows
+      (api_results.py:174). The panel is not leave to send in batches (7).
+4. **The insurer map** (#683, #688, #694; the owner's second). wip/imap-integ (43dea2f) exists only in the bundle the
+   owner holds (Start here, 2): its fix round needs its own independent check, then the merge of every release since,
+   then units 6 to 9, which wait for the owner. Fold in #694. plans/progress/insurer-map.md on that branch has the
+   state; windows and routes stay on the payer group until the owner answers the map's open question 5.
+5. **The scoreboard** (the owner's third). Rule fixes 1, 7 and 8 first (the earlier 5 Dec block's list; they move the
+   lost count most), then 2 to 6, then the figures in 3 below in the order given there.
+6. **Pattern alerts.** POLICY_STALE first (the one gap that loses money with nobody seeing it), then COVERAGE_OPENED and
+   RATE_RISE (designs in the earlier 5 Dec block). Each a rule in alerts.py that saves alerts rows, so both hosts show
+   it.
+7. **Work all, one category at a time.** What exists: bulk appeal on the Worklist ("Appeal everything appealable",
+   desk.js appealEverything, behind REMITWATCH_BULK_APPEAL; the signals never sent in bulk are api.BULK_EXCLUDED_SIGNALS),
+   the fax line (fax.py), payer routes by payer and request type (#563) and appeal packets (appeals.py). Not mapped in
+   detail (the reader was stopped). The bar (CLAUDE.md): a category is switched on only once it measures 98 to 99% on the
+   panel in 3e and its packet has been checked, and a person still presses the button. Calls, portals that need a login
+   and payers that want their own form for each claim stay one by one, ranked by money.
+8. **The provider dashboard.** What exists: the provider tables (activity.py), the owner-only Providers tab, the
+   practice calculator (calculator.py) and the strategy lab. Not mapped against the owner's 5 Dec ask (the reader was
+   stopped). Next: list what each provider's page lacks against "insanely detailed data on the production and details of
+   every single provider, so we know their opportunities for growth" (the owner), each as a hardcoded figure from the
+   835s and EMA's Production report that updates every cycle, then build in that order. Only the server reads Production
+   today.
+9. **The rest.** Pin the libraries (the owner's decision; recommended before the next code release, the fourth 4 Dec
+   block says why); the charge record (#680); the pricing basis (#712), with Work now's expected money back worked out
+   again on Work now's own items; the ModMed sandbox test of visit notes (#621).
+
+Parked until the owner says yes: the judge read of the owner's line (534 items) and of the rest of the closed money.
+
+**3. Money figures Claude gave the owner that the dashboard cannot show yet.** Each one is a gap to build (rules, tests,
+both hosts), in the plan where it fits. Until it is built, give the owner the figure and say plainly that the dashboard
+cannot show it yet. Read on 5 Dec against a5dfd99 (file:line as of that commit).
+- How a figure reaches both hosts: work it out in results.refresh (results.py:3879, which every cycle runs on both hosts)
+  and save it in meta `results:dashboard` or `results:lists` (results.py:94-96), or count it live from findings. A new
+  findings column goes in detect.EXTRA_FINDING_COLS (detect.py:281) and reaches Vercel's copy through
+  detect.ensure_schema (cloud.py:1668). results_items and results_snapshots are not in Vercel's copy.
+- Work now and the owner's line, split into skin substitutes, radiation and the rest. Not shown. The service split (1).
+- Work now's expected money back (the earlier 5 Dec block: about $50,900 at the app's rates, about $126,900 if every
+  item is chased). Partly: each item has expected_value_cents and Work shows "Worth about $X"; the only total is the
+  at-risk one (results.py:3002-3010). Build: that sum for Work now (billers' items) in results.live_figures, with how
+  much of it rests on a pattern rate (items with no history keep their full dollars), and Work now's dollars times the
+  chased rate (next).
+- The recovery rate when a person chases (62.9% of dollars). Partly: results.lift (results.py:2188) is a share of items
+  and counts only work done in RemitWatch; selfcheck.recovery_rates (selfcheck.py:4159) mixes worked and unworked items.
+  Build: a chased table in results.compute: items with work days between the payer's answer and the last day
+  (plans/tools/year_loss/rr.py:30-35), dollars back over dollars at stake, by payer group, code and reason, falling back
+  to group and reason below RATE_MIN_CASES, mature items only (RATE_MATURE_DAYS).
+- Lost this year by kind, by service year, worked or not. Partly: lost by the week it was lost (results.year_figures,
+  results.py:3438; Results' Week by week), with no kind, year or worked mark. Build: tag each lost row with its service
+  family, service year and worked-in-window, a lost_by table in meta, drawn under Week by week; after rule fixes 1, 7, 8.
+- Given up this year and what would have come back. Partly: by write-off week from 2026 (results.year_figures) and by
+  service from 2025 by payer, reason and month (selfcheck.given_up, selfcheck.py:3685): two definitions on two pages.
+  Build, after rule fix 8: the sum of the items' expected_value_cents and their dollars times the chased rate; name
+  both definitions on the page or pick one.
+- Never answered by payer group, and whether EMA still shows a balance. Partly: each item carries ema_balance_cents;
+  nothing sums it. Build: rule fix 7, then a never_answered table by payer group (open and lost, on EMA's A/R, EMA's
+  balance), on Results and the never-answered page.
+- The size bands (items, share worked, back when worked, back with no work) and closed unworked under $150, $200, $300
+  and $400. Not shown. Build: a size_bands table in results.compute with the bands of plans/tools/year_loss/bands.py,
+  billers' items by family, services from 2025, with running totals at the four cutoffs and the still-open count.
+- The monthly leak (lost unworked by month). Partly: lost by week, 2026 only. Build: a monthly total for services from
+  2025, by the month lost and by the month of the payer's answer, with the part under $150.
+- Patterns that never pay (prevention, such as no-authorization denials of one code). Partly: "Stop the leaks" by
+  signal (insights.denial_causes), the policy page for EMA write-offs and codes a payer rarely pays. Build: a never_pays
+  table from recovery_rates' payer group, code and reason levels (at least RATE_MIN_CASES cases, 5% or less paid), each
+  with dollars a month, months seen and a fixed prevention step per reason family (authorization, eligibility, coding).
+- The owner's line by kind (contract gaps, Medicare Advantage below Medicare). Partly: the Overview's Signals table
+  counts status open and mixes in the billers' signals. Build: by_signal from results.owner_work_figure and
+  api._owner_work_figure with the owner's own live filter, opened from the owner's line.
+- 95 and 95 by category. Not built: plan steps 2 and 3.
+- Payments the payer made that EMA never posted (C4, REMIT_NOT_POSTED, ema_checks.unposted_remits): caught for payments
+  of the last 365 days once EMA's Production report covers 21 days after the payment (UNPOSTED_SERVICE_LAG,
+  UNPOSTED_POSTED), when over $1 is missing or $25 or more was posted short. They are on the Fees page, not in Work
+  now's dollars (39 items, $18,331.56 on the 24 Nov copy), and only the server reads Production, so the Vercel site
+  cannot run the check. Build: show them beside Work now on Today, as credits to refund are, so a money answer that
+  counts them reads them off the dashboard.
+- Shown and right, the controls: the scoreboard (Results' Week by week, Today's strip; lost and given up run high until
+  rule fixes 1, 7 and 8) and rate cuts and rising denials (alerts.py).
+- Worked out but never drawn: results._denials by family (results.py:2802), win_by_pattern (results.py:2579), the
+  self-check's rates (meta selfcheck:rates). Results' lists show no EMA balance, family or worked mark.
+- Order inside this list: the service family first (the split, lost by kind and the size bands use it); the chased rate
+  next (expected back and given up use it); rule fixes 1, 7 and 8 before anyone trusts lost, given up, the leak or the
+  scoreboard.
+
+**4. How to answer a money question (the owner's rule of 5 Dec).**
+1. Read the figure with the dashboard's own code on a private copy (plans/tools/dashboard/figures.py, or the API call
+   the page makes, read-only: `api._ARCHIVED_DB.set("file:<store>?mode=ro")`, `runtime.practice_today` pinned with
+   `lambda offset=0: ...`, never the app's lifespan or scheduler).
+2. Count it a second way from the raw rows, without the app's code.
+3. The two agree to the cent, or one of them is wrong: find which, and fix it with a test.
+4. Say which copy and which day the figure is from: the live site has newer data.
+
+### Earlier on 5 Dec (06:50 UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's AI-light rule; the money that closed unworked, read in part; what to build next
 
 No code changed after the fifth release (157b551, live on both sites). This block adds the owner's rule of 5 Dec, the
 analysis of the money that closed this year without being worked, what reading that money found wrong in the rules, the
@@ -58,7 +310,9 @@ undercounted.
   would have come back; at the rate when a person chases, about $53,600.
 - When a person chased an item, 62.9% of its dollars came back (all done items).
 - The billers' Work now (2,498 items, $278,313): about $50,900 back at the app's rates, about $126,900 if every item is
-  chased. This is a one-time backlog, not a monthly figure.
+  chased. This is a one-time backlog, not a monthly figure. (Corrected in the afternoon block: the 2,498 is the work-now
+  state outside the owner's line, credits, unposted payments and takebacks included; Today's Work now tile held 2,164 of
+  them.)
 
 **The owner's hunch about small claims: half right.** Services from 2025, all kinds but skin substitutes and radiation,
 billers' items, by the item's dollars:
