@@ -138,6 +138,71 @@ def test_p1_a_the_claims_only_837_dated_the_day_after_the_payer_received_it_is_n
     assert x["state_basis"].startswith("No corrected claim reached the payer"), x["state_basis"]
 
 
+def p1_sends(s, ledger, tmp_path, *, received: int, sends: tuple, start: int | None = None) -> None:  # noqa: F811
+    """p1_world with the receipt and the bill's sends (day, frequency, payer id, payer name) as given, and, when `start` is
+    given, another bill's claim on that day, so the 837 feed on file starts before the answer. Medicare answers 88331-59
+    CO-16 MA130 on day 29, an original by its 835 (CLP09 1); EMA's corrected-claim action is first on the report of day
+    415; the feed runs to day 430; every window has closed by day 420."""
+    if start is not None:
+        send(s, day=b(start), payer=MEDICARE, payer_id="MCR15", n=8, svc=S1)
+    for day_, freq, pid, pname in sends:
+        send(s, day=b(day_), payer=pname, payer_id=pid, code="88331", svc=S1, freq=freq)
+    tk = remit(s, trace=F.check_no(1), paid_on=b(29), payer=MEDICARE, claims=[
+        {"pcn": F.claim_id(1), "cfi": "MB", "received": b(received), "freq": "1",
+         "lines": [ln("88331", 90.44, 0, [("CO", "16", 90.44)], rmk=("MA130",), lcn="1", mods="59", svc=S1)]}])
+    item(s, signal="DENIED_MISSING_INFO", carc="16", rarc="MA130", procedure_code="88331", billed_code="88331", modifiers="59",
+         service_date=S1, charge_cents=9044, expected_cents=9044, shortfall_cents=9044, payer_name=MEDICARE, payer_group=MCARE,
+         payer_kind="medicare", payment_date=b(29), appeal_deadline=b(149), deadline_basis=MBASIS, actionable="correct_and_resubmit",
+         line_key=line_key(s, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    send(s, day=b(430), payer=MEDICARE, payer_id="MCR15", n=9, svc=S1)
+    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt="88331", amount=90.44, action=CORRECTED, status="Denied", svc=B1, payer=P["medicare"],
+                                      primary=P["medicare"]),
+                               pay(F.link_no(1), F.check_no(1), 0, cpt="88331", svc=B1, posted=dd(31, B1), payer=P["medicare"],
+                                   primary=P["medicare"]),
+                               later(posted=dd(415, B1))])
+
+
+@pytest.mark.parametrize("received, sent, start", [(27, 28, None), (29, 30, 1)],
+                         ids=["day_after_receipt_before_the_answer", "day_after_a_same_day_answer"])
+def test_p1_a_replacement_sent_the_day_after_the_receipt_is_a_corrected_claim_still_at_the_payer(store, ledger, tmp_path,  # noqa: F811
+                                                                                                received, sent, start):
+    """The independent check of 5 Dec 2026. The original went on paper. Medicare received it on day `received` and answered
+    it (an original, CLP09 1) on day 29. The bill's only 837 to Medicare is a replacement (frequency 7) dated the day after
+    the receipt, which Medicare has not answered: a replacement is not the original Medicare answered, so a corrected claim
+    did reach the payer and may still be there. A follow-up, never 'No corrected claim reached the payer'."""
+    p1_sends(store, ledger, tmp_path, received=received, sends=((sent, "7", "MCR15", MEDICARE),), start=start)
+    x = st(store, b(420))
+    assert x["work_state"] != "expired" and not x["state_basis"].startswith("No corrected claim reached the payer"), (
+        x["work_state"], x["rule"], x["state_basis"])
+
+
+def test_p1_a_bill_to_another_payer_the_day_after_the_receipt_is_not_the_bills_own_claim(store, ledger, tmp_path):  # noqa: F811
+    """The independent check of 5 Dec 2026. Medicare's own claim is not among the 837s (paper). The only 837 of the claim id
+    went to another payer (Testcare) on day 25, the day after Medicare's receipt. That bill is not the claim Medicare
+    received, so it never stands for it: P1 needs the bill's own claim to the payer among the 837s before it can say none
+    went, and the item is never expired on another payer's bill."""
+    p1_sends(store, ledger, tmp_path, received=24, sends=((25, "1", "TC001", TESTCARE),))
+    x = st(store, b(420))
+    assert x["work_state"] != "expired", (x["rule"], x["state_basis"], [r["text"] for r in rows_of(x, "837")])
+
+
+def test_p1_a_same_day_answer_names_the_file_dated_the_day_after_as_the_claim_it_answered(store, ledger, tmp_path):  # noqa: F811
+    """The independent check of 5 Dec 2026. Medicare received the claim on day 29 (Feb 4, 2025) and answered it that same
+    day; the claim's only 837 is an original dated day 30, the day after: the claim Medicare answered, so no corrected claim
+    reached the payer and the item is lost to the deadline. Its proof never says no 837 went after the answer while it
+    lists one dated after it: it names the day-after file as the claim the payer answered."""
+    p1_sends(store, ledger, tmp_path, received=29, sends=((30, "1", "MCR15", MEDICARE),), start=1)
+    x = st(store, b(420))
+    assert (x["work_state"], x["rule"]) == ("expired", "work_unanswered_expired"), (x["rule"], x["state_basis"])
+    assert x["state_basis"].startswith(f"No corrected claim reached the payer: EMA's claim action says one was sent, but no 837 of "
+                                       f"the bill went to {MCARE} after the claim the payer answered on Feb 4, 2025 (its file is "
+                                       f"dated Feb 5, 2025, the day after the payer received it)"), x["state_basis"]
+    text = [r["text"] for r in rows_of(x, "837") if r.get("kind") == "sends"]
+    assert text and text[0].startswith(f"837 claim files of this bill to {MCARE}: sent on Feb 5, 2025; none after the one dated "
+                                       "Feb 5, 2025, the claim the payer answered on Feb 4, 2025"), text
+    assert not any("none after the answer" in t for t in text) and "after its answer of" not in x["state_basis"], (text, x["state_basis"])
+
+
 def test_p1_b_a_corrected_claim_under_another_code_that_the_payer_answered_is_lost_too(store, ledger, tmp_path):
     """The corrected claim (837, frequency 7, day 200) billed the service as 88332, and Medicare answered it CO-16 on day
     230: the corrected claim reached the payer and was answered, and every window closed. Lost to the deadline, the send
