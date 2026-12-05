@@ -1016,6 +1016,18 @@ def _restates_code(x: Ans, a: Ans, pays: Sequence[Ans]) -> bool:
     return _restates(x, [p for p in pays if (p.code or "") == (a.billed_code or "")]) is not None
 
 
+def _share_words(a: Ans) -> str:
+    """'deductible', 'copay', 'deductible and coinsurance': the cost shares an answer put on the patient."""
+    kinds = [k for r, k in (("1", "deductible"), ("2", "coinsurance"), ("3", "copay")) if a.pr_cents(frozenset({r}))]
+    return " and ".join(kinds) or "share"
+
+
+def _on_patient(a: Ans) -> bool:
+    """The payer allowed the line and put every cent of the allowed amount on the patient's deductible, coinsurance or
+    copay, paying $0 (detect.Detector._on_patient: such a line below the payer's rate is listed at the gap)."""
+    return not (a.paid or 0) and (a.allowed or 0) > 0 and a.pr_cents(COST_SHARE_CARCS) == a.allowed
+
+
 def _owed_once(allowed: int, expected: int, share: int) -> int:
     """What a payer owes for one service: its own allowed amount (else the expected one), less the patient's share. A
     payer that paid more than that has overpaid by its own reckoning, which is what it will take back."""
@@ -1611,6 +1623,9 @@ def short_pay_topped_up(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
     835, any check, the code the practice billed), in the same role (primary or secondary), while the item's payment
     still stands. A payment the payer reversed and answered again is rule 5's, and a shift of the patient's share is no
     top-up: a short payment is about the rate, so a later answer counts by the allowed amount it adds.
+    A line the payer allowed below its rate and put wholly on the patient (paid $0, _on_patient) is measured the same way:
+    a later answer that pays, or that again puts its whole allowed amount on the patient, counts by its allowed amount. At
+    the expected amount with nothing paid, the payer has reprocessed it and the rest is the patient's ('done').
     - A supplemental payment (a line for part of the charge) adds its allowed amount to the item's; a whole new answer of
       the line raises the allowed amount to its own.
     - At TOP_UP_SHARE of the expected amount or more: closed with the later payment as proof.
@@ -1624,16 +1639,19 @@ def short_pay_topped_up(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
     arch = archive or load_archive(conn, items, standing=standing)
     cancelled = arch.cancelled()
     out = []
-    for f, a in _line_items(items, arch, zero_paid=False, categories=("underpayment", "downcoding")):
+    for f, a in _line_items(items, arch, zero_paid=None, categories=("underpayment", "downcoding")):
         short = f.get("shortfall_cents") or 0
+        on_pt = not (f.get("paid_cents") or 0)
+        if on_pt and not _on_patient(a):
+            continue        # an unpaid line is this rule's only when the payer put all it allowed on the patient
         # a payment taken back is rule 5's; a restatement (its claim paid less than its lines) repeats a payment that stands
         # elsewhere, so its own share of the claim's money may be $0
-        if short <= 0 or a.line_key in cancelled or ((a.standing or 0) <= 0 and not a.restated):
+        if short <= 0 or a.line_key in cancelled or ((a.standing or 0) <= 0 and not a.restated and not on_pt):
             continue
         role = PRIMARY_STATUSES if a.status in PRIMARY_STATUSES else SECONDARY_STATUSES
         gm = _groups(a)
         later = [x for x in arch.answers_of(a) if x.line_key != a.line_key and _same_payer(x, a) and x.status in role
-                 and x.standing > 0 and _after(x, a) and _attribute(a, x, gm) == "own"]
+                 and (x.standing > 0 or (on_pt and _on_patient(x))) and _after(x, a) and _attribute(a, x, gm) == "own"]
         if not later:
             continue
         full = [x for x in later if (x.charge or 0) >= (a.charge or 0) - 100]
@@ -1655,9 +1673,17 @@ def short_pay_topped_up(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
                     "is primary, then a refund or an offset); do not ask for more.")
             out.append(_reclass(R_TOPPED_UP, f, "overpaid", "Paid more than the payer owes", hint, 0, "work_now", proof,
                                 possible_overpayment_cents=over))
+        elif expected and new_allowed >= TOP_UP_SHARE * expected and on_pt and not more:
+            hint = (f"{who} answered it again on {first.paid_on} and now allows {_usd(new_allowed)}, the expected "
+                    f"amount, all of it on the patient's {_share_words(max(later, key=lambda x: x.allowed or 0))}. The rest is the patient's to pay once EMA "
+                    "posts that answer; nothing more to ask of the payer.")
+            out.append(_reclass(R_TOPPED_UP, f, "reprocessed_on_patient", "Reprocessed at the rate, on the patient", hint, 0,
+                                "done", proof))
         elif expected and new_allowed >= TOP_UP_SHARE * expected:
             note = (f"Topped up: {who} paid {_usd(more)} more on {first.paid_on} and now allows {_usd(new_allowed)}, "
-                    f"the expected amount; the short payment is paid in full.")
+                    f"the expected amount; the short payment is paid in full.") if not on_pt else (
+                    f"Reprocessed: {who} paid {_usd(more)} on {first.paid_on} and now allows {_usd(new_allowed)}, the expected "
+                    "amount; any rest is the patient's share.")
             out.append(_close(R_TOPPED_UP, f, first, more, note, "the same payer paid more later", proof, recovery=True))
         elif new_allowed > allowed + 100:
             left = max(expected - new_allowed, 0) if expected else short

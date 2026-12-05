@@ -1464,6 +1464,24 @@ def _same_day_lines(conn: sqlite3.Connection, f: dict) -> list[dict]:
     return S.same_day_lines(conn, f)
 
 
+def _on_patient(f: dict) -> dict | None:
+    """{'deductible': cents, ...}: a line below the payer's rate whose whole allowed amount the payer put on the patient's
+    cost share, paying $0 (detect.Detector._on_patient); None for any other item."""
+    share = S._ev(f).get("to_patient")
+    return share if isinstance(share, dict) and share else None
+
+
+def _share_kinds(share: dict) -> str:
+    return " and ".join(k for k in ("deductible", "coinsurance", "copay") if share.get(k)) or "share"
+
+
+def _on_patient_words(f: dict, grp: str) -> str:
+    """The step that says where the gap of a line on the patient goes once the payer reprocesses it."""
+    return (f"It allowed {usd(f.get('allowed_cents'))} and put all of it on the patient's {_share_kinds(_on_patient(f) or {})}, paying $0. "
+            f"Reprocessed at the rate, the {usd(f.get('shortfall_cents'))} difference is owed by the patient or by {grp}, as the new "
+            "answer says; EMA bills the patient's part once that answer is posted.")
+
+
 def _short_check(conn: sqlite3.Connection, fx: dict) -> dict | None:
     """Why a short payment may be right, or why it is not (states.short_check)."""
     return S.short_check(conn, fx)
@@ -2562,6 +2580,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         chk = _short_check(conn, fx)
         action = (f"Ask {grp} to reprocess {f.get('procedure_code')} at its usual rate ({usd(f.get('expected_cents'))}); one request can list "
                   "every claim for the code.")
+        if _on_patient(f):
+            steps.append(_on_patient_words(f, grp))
         if chk and chk["kind"] == "top_cut":
             steps.append(f"The argument: {chk['text']}.")
         else:
@@ -3399,7 +3419,9 @@ def _work_fallback(conn: sqlite3.Connection, f: dict, fx: dict, st: dict) -> str
         needs, argument = _appeal_needs(conn, f, fx)
         return f"appeal: {argument} It needs {', '.join(needs)}."
     if route == "rate":
-        return f"ask {f.get('payer_group') or 'the payer'} to reprocess {f.get('procedure_code')} at its usual rate ({usd(f.get('expected_cents'))})."
+        on = _on_patient(f)
+        return (f"ask {f.get('payer_group') or 'the payer'} to reprocess {f.get('procedure_code')} at its usual rate ({usd(f.get('expected_cents'))})."
+                + (f" It allowed {usd(f.get('allowed_cents'))}, all of it on the patient's {_share_kinds(on)}." if on else ""))
     return None
 
 
@@ -3571,8 +3593,11 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
         if chk and chk["kind"] == "reduced":
             return (f"Check first: {chk['text']}. If that explains the amount, let it go with that reason; if not, ask {grp} to reprocess "
                     f"{f.get('procedure_code')} at its usual rate ({usd(f.get('expected_cents'))}).",
-                    ["Compare the payer's allowed amounts for the day's procedures on the remittance: the highest-valued one is paid in full, "
-                     "the others at the reduced rate.", "A surgery-center day: compare with what the payer allows for this code at the facility."],
+                    # a line on the patient says where its gap goes once reprocessed, as the rate route's steps do
+                    ([_on_patient_words(f, grp)] if _on_patient(f) else [])
+                    + ["Compare the payer's allowed amounts for the day's procedures on the remittance: the highest-valued one is paid in "
+                       "full, the others at the reduced rate.",
+                       "A surgery-center day: compare with what the payer allows for this code at the facility."],
                     "Biller", std)
     if sig == "DENIED_MISSING_PRIMARY":
         prim = [x for x in fx["r835"]["rows"] if x["claim_key"] == f.get("claim_key") and (x["paid"] or 0) > 0 and x["code"] != f.get("procedure_code")]

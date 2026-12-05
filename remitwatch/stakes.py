@@ -463,6 +463,7 @@ EM25_TOLERANCE = 0.01               # within 1 percent of it
 EM25_MIN_LINES = 3
 EM25_MIN_SHARE = 0.4                # of the payer's visits with 25 beside a minor procedure that year
 EM25_SIGNAL = "EM25_REDUCTION_POLICY"
+EM25_THIN_MIN_LINES = 3             # a usual rate fewer than 20 lines back joins the payer's routine cut on this many at least
 
 
 def _minor_procedure_beside(det: Any, l: dict) -> bool:
@@ -472,9 +473,23 @@ def _minor_procedure_beside(det: Any, l: dict) -> bool:
                for o in det.lines_by_claim.get(l["claim_key"], []))
 
 
-def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tuple) -> bool:
+def em25_thin(det: Any, l: dict, r: dict) -> bool:
+    """Whether a line whose usual rate fewer than 20 lines back (detect's _backed: such a rate calls no line short, T-N4) may
+    still join its payer's routine cut of visits with 25 (the owner, 5 Dec 2026: the owner's question takes every E/M code
+    the payer halves with 25 beside a minor procedure, priced at the clinician tier's own rate): an E/M with 25 beside a
+    same-claim 0- or 10-day procedure, a rate of the service's own year or the year before on EM25_THIN_MIN_LINES lines or
+    more, and no one-off a person works. Whether it was halved is read on the rate the line is held to (detect)."""
+    from .codes import EM_CODES
+    return (l.get("procedure_code") in EM_CODES and "25" in (l.get("modifiers_list") or [])
+            and (r.get("n") or 0) >= EM25_THIN_MIN_LINES and not r.get("later_year")
+            and l["line_key"] not in det.worked_underpaid and _minor_procedure_beside(det, l))
+
+
+def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tuple, thin: bool = False) -> bool:
     """K14: an E/M with 25 beside a same-claim 0- or 10-day procedure allowed at half the payer's own rate: held until the
-    payer's whole year is seen (settle_em25 decides between one owner's question and one-offs)."""
+    payer's whole year is seen (settle_em25 decides between one owner's question and one-offs). A line on a rate fewer than
+    20 lines back (`thin`, em25_thin) is held apart: it joins the owner's question the payer's backed codes raise, and is
+    never a one-off."""
     from .codes import EM_CODES
     code = l.get("procedure_code")
     if code not in EM_CODES or "25" not in (l.get("modifiers_list") or []) or not rate:
@@ -485,7 +500,7 @@ def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tupl
         return False
     if abs(allowed / rate - EM25_SHARE) > EM25_TOLERANCE or not _minor_procedure_beside(det, l):
         return False
-    det.__dict__.setdefault("_jlm_em25", []).append((l, allowed, rate, r, one_off))
+    det.__dict__.setdefault("_jlm_em25_thin" if thin else "_jlm_em25", []).append((l, allowed, rate, r, one_off))
     return True
 
 
@@ -496,9 +511,17 @@ def settle_em25(det: Any) -> None:
     dollars; never a one-off underpayment a biller appeals line by line. Weighed code by code: the payer's usual rate for
     one code can be read wrong (a plan's own schedule), and its lines must not hide another code's routine cut. A code the
     payer halved now and then: each line stays a one-off, as before. A one-off a person already worked was never held: it
-    keeps its own item and dollars, and counts here only as one of the payer's halved visits (lines_worked_apart)."""
+    keeps its own item and dollars, and counts here only as one of the payer's halved visits (lines_worked_apart).
+    A line on a rate fewer than 20 lines back (em25_thin: a new-patient visit, a PA's or NP's) joins the owner's question
+    its payer's backed codes raise that year, at its own gap (the owner, 5 Dec 2026), whatever its code; with no such
+    question it stays unlisted, as a thin rate calls no line short, and is counted (em25_thin_unlisted)."""
     held = det.__dict__.pop("_jlm_em25", None) or []
+    thin = det.__dict__.pop("_jlm_em25_thin", None) or []
+    thin_by: dict[tuple, list] = defaultdict(list)
+    for t in thin:
+        thin_by[(t[0].get("payer_group"), t[0].get("year"))].append(t)
     if not held:
+        _thin_unlisted(det, thin)
         return
     from .codes import EM_CODES
     groups = {(h[0].get("payer_group"), h[0].get("year")) for h in held}
@@ -538,8 +561,18 @@ def settle_em25(det: Any) -> None:
             n += nc
             den += dc
             per[code] = [nc, dc]
+        tl = thin_by.pop((grp, year), [])
         if not hs:
+            _thin_unlisted(det, tl)
             continue
+        for code in sorted({t[0]["procedure_code"] for t in tl}):
+            # the thin rate's lines join, code by code: with a backed code's own count where they share it
+            tm = [t for t in tl if t[0]["procedure_code"] == code]
+            nc0, dc0 = per.get(code, (0, 0))
+            nc = max(nc0, sum(1 for h in hs if h[0]["procedure_code"] == code) + len(tm))
+            dc = max(dc0, seen.get((grp, year, code), 0), nc)
+            n, den, per[code] = n + nc - nc0, den + dc - dc0, [nc, dc]
+            hs += tm
         from .detect import _fid
         for l, allowed, rate, _r, _o in hs:
             # the line's one-off leaves by rule: its dollars are on the owner's question (key below)
@@ -559,6 +592,16 @@ def settle_em25(det: Any) -> None:
         det._emit(EM25_SIGNAL, "contract", "medium", "renegotiate",
                   f"{grp} {year}: a visit with modifier 25 beside a minor procedure allowed at half the payer's own rate on {n} "
                   f"of {den} such visits", None, None, gap, None, None, ev, key_parts=(EM25_SIGNAL, grp, year), claim=base)
+    for tl in thin_by.values():
+        _thin_unlisted(det, tl)
+
+
+def _thin_unlisted(det: Any, thin: list) -> None:
+    """Halved visits with 25 on a rate fewer than 20 lines back that no owner's question took: unlisted (a thin rate calls
+    no line short), counted with their dollars so the run's log shows what is left."""
+    for _l, allowed, rate, _r, _o in thin:
+        det.ema_counts["em25_thin_unlisted"] += 1
+        det.ema_counts["em25_thin_unlisted_cents"] += rate - allowed
 
 
 # --------------------------------------------------------------------------------------------- K17, K19, K20: read right

@@ -478,6 +478,14 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "Please reconcile the allowed amount to the fee schedule in effect on the date of service and pay the difference, or provide the fee schedule amount and the basis for the reduction.",
         ])
         ask = f"Requested action: pay the difference of {money(f.get('shortfall_cents'))}."
+        if isinstance(ev.get("to_patient"), dict) and ev["to_patient"]:
+            # the whole allowed amount went to the member's cost share: the plan pays nothing more until it reprocesses, and
+            # what the member owes changes with it (the owner, 5 Dec 2026)
+            kinds = " and ".join(k for k in ("deductible", "coinsurance", "copay") if ev["to_patient"].get(k)) or "cost share"
+            body += (f"\n\nThe whole allowed amount was applied to the member's {kinds}. Please recalculate the member's cost share and "
+                     "the plan's payment on the corrected allowed amount.")
+            ask = (f"Requested action: reprocess at the expected allowed amount of {money(f.get('expected_cents'))}, with the member's "
+                   "cost share and the plan's payment recalculated on it.")
         attachments += ["Contract fee schedule excerpt for this code, if available"]
     elif sig == "TAKEBACK":
         subject = f"Dispute of overpayment recoupment of {money(f.get('shortfall_cents'))} (remittance reference {ev0.get('reference') or '[reference]'})"
