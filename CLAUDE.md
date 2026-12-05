@@ -8,8 +8,60 @@ must not cost anyone time. It runs itself every day on two hosts from the same c
 disk) and a serverless site (Vercel, store image in a private Dropbox folder). The billers and the practice manager use
 it in a browser; the software is meant to become the source of truth, so a silent mistake is the worst kind.
 
-Read this file first, then docs/TROUBLESHOOTING.md when something is wrong. README.md and ARCHITECTURE.md describe the
-product and the design in full; docs/OPERATIONS.md, docs/SERVER_RUNBOOK.md and docs/VERCEL_SETUP.md run the hosts.
+Read this file first, then plans/HANDOFF.md (its newest block says where the work stands and the plan), and
+docs/TROUBLESHOOTING.md when something is wrong. README.md and ARCHITECTURE.md describe the product and the design in
+full; docs/OPERATIONS.md, docs/SERVER_RUNBOOK.md and docs/VERCEL_SETUP.md run the hosts.
+
+## What the software is for (the owner's goals, 5 Dec 2026)
+
+The owner set these goals on 5 Dec 2026 and asked for Claude's reading of them to be written here, so that every
+session starts from it. The owner's rules below serve them.
+
+- **Catch the money that slips through the cracks, for almost no staff time.** Denials nobody appealed, underpayments,
+  claims never answered, second payers never billed, takebacks and credits. Working an item should take a few clicks,
+  so that "recouping even $1 is worth it" (the owner). Where many items need the same work, one "work all" press has
+  the software prepare and send the faxes, appeals or corrected claims, and a person approves the batch.
+- **95 and 95.** At least 95% of what the lists show truly needs work: not already worked, not settled, the right
+  amount and the right next step. At least 95% of the money that can still be recovered is on the lists. The edge cases
+  left are named on the page, never silent.
+- **Rules, not a model.** RemitWatch will run at independent practices, so it has to be cheap and fast without a large
+  model: the analysis "will have to be hardcoded and run locally without heavy AI" (the owner). Every figure a practice
+  sees comes from rules in the cycle, on its own host, from the store. The only model calls are the ones the owner's
+  rules below allow.
+- **The judge teaches the rules.** In development Claude reads items against their raw rows as the gold standard (a
+  judge read). Every read ends as rules with tests, so that the rules give the answer the judge would; wherever the two
+  disagree is the next fix. A deployed practice gets the same answers from the rules alone.
+- **The dashboard is the answer.** "I want you to just be able to look at the dashboard and give me the answer, and I
+  want your answer and the dashboard's answer to match" (the owner). Claude's own calculation checks the dashboard; it
+  never replaces it. A money question the dashboard cannot answer is a gap to build (rules, tests, both hosts). When the
+  two figures differ, one of them is wrong: find which, and fix it with a test. For example, the owner counts skin
+  substitutes and radiation as money that will not come back, for their own analysis only; the app keeps listing and
+  working them, so the dashboard has to show them as parts of their own.
+- **Everything the remittances can tell.** The insurer map: each insurer's products, plans and networks and what each
+  pays, down to one clinician at one office, so the practice knows where it is underpaid and where it stands in a
+  negotiation. The provider dashboard: each provider's production in full detail and where each one can grow. Pattern
+  alerts: risks and opportunities as payers change how they pay. All of it hardcoded, updating itself as data arrives.
+- **It stands on its own.** It will run with no Claude watching. It has to be right, and when it is not sure it says so
+  instead of guessing.
+
+How the goals are held (Claude's reading, which the owner asked to have here; change it only with the owner):
+- The product measures 95 and 95 itself, by category, every week, on the Results tab: a random sample of each category
+  checked (by judge reads in development, by people's marks once deployed), and an independent pass that accounts for
+  every dollar of every remittance and shows the money no item covers. One overall 95% can hide a category at 60%.
+  About 150 checked items in a category measure 95% to within about 3.5 points. The two figures are not built yet
+  (plans/HANDOFF.md has the plan).
+- A judge read costs tens of thousands of tokens an item, so reads never trace every remittance: the rules make the
+  full pass, and reads cover where the rules and the money check disagree, the samples above and each new pattern.
+  Never start one without the owner's yes.
+- "Work all" has a higher bar than a list. A wrong item on a list wastes a minute; a wrong appeal in a batch of 200
+  costs goodwill with the payer and can become a compliance problem. Batch sending is switched on one category at a
+  time, only once that category measures 98 to 99% and its packet has been checked, and a person still presses the
+  button. Calls, portals that need a login and payers that want their own form for each claim cannot be batched; there,
+  ranking by money still matters.
+- The rules see only what is recorded. A call with no A/R note, or a fix made in a payer's portal, is invisible to the
+  rules and to a judge, so "not already worked" depends on billers recording their work in an A/R note or in the app.
+- The rules have been tuned and checked at this practice only (its EMA exports, its 835s, its payers, its dermatology
+  codes). Measure a sample of a new practice's own data before promising 95 and 95 there.
 
 ## The owner's rules (non-negotiable)
 
