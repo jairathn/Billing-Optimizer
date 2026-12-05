@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-05, 02:50 UTC (the "Now" block and the fourth release below it: read both first).
+Last updated: 2026-12-05, night UTC (the "Now" block first, then the fifth release block below it: read both).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,7 +22,134 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (5 Dec 2026, 05:30 UTC, session on `claude/ecstatic-fermi-orfcgo`): the fifth release is live; what stands between the owner's question and a yes
+### Now (5 Dec 2026, night UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's AI-light rule; the money that closed unworked, read in part; what to build next
+
+No code changed after the fifth release (157b551, live on both sites). This block adds the owner's rule of 5 Dec, the
+analysis of the money that closed this year without being worked, what reading that money found wrong in the rules, the
+pattern flags the owner asked about, and the order of work. The analysis ran in the session's scratchpad, which does not
+survive the container: every figure is copied here, and its scripts are in plans/tools/year_loss/ (README there). The
+private packs and verdicts were not kept.
+
+**The owner's rule (5 Dec): RemitWatch is AI-light.** It will be deployed to independent practices, so it has to run
+cheaply and quickly without a large model. In the owner's words, analysis like this "will have to be hardcoded and run
+locally without heavy AI. Haiku to read notes or something sure". Nobody can spend 10 million tokens on a practice. For
+the code this means:
+1. Every number a practice sees (Work now, the scoreboard, Results, the weekly email, pattern alerts) comes from rules
+   inside the cycle, on its host, from the store. No figure depends on a model reading items.
+2. A model is called only where CLAUDE.md already allows it: Haiku reads each A/R note once into fixed facts; a visit
+   note is reviewed for an appeal, an incoming fax is read and a template is drafted, each on a person's request.
+3. Judge reads (the billers' list, the closed money below) are a development tool. Each thing a read finds becomes a
+   rule with a test, so the next practice gets it without a read. For scale: the pilot of the closed-money read took
+   about 1.8 million tokens for 32 items in 47 minutes; all 547 items would have taken about 30 million.
+4. Quality at a new practice comes from people and rules: people's marks in the app, the weekly self-audit and the track
+   record (selfcheck), and a one-time sample a person checks in the app (under two minutes an item).
+
+**What closed unworked this year** (private copy of the 24 Nov data). "Closed" means past its last day: it can no longer
+be worked. For this analysis only, the owner treats skin substitutes and radiation as unrecoverable; the app keeps
+listing them. EMA's postings and notes start with services of January 2025, so for older services "worked" is
+undercounted.
+- The rules' lost list for the year: 1,179 items, $353,914. Skin substitutes 25 items $187,842; radiation 324 items
+  $46,200; the rest 830 items $119,872 (services from 2025: 175 items $18,560; older services: 655 items $101,312, of
+  which 213 items $39,703 were never answered).
+- Never answered, all kinds: 247 items, $45,345, and one Medicare Advantage payer group holds 188 of them ($38,283). EMA
+  shows an open balance on none of the 247, so most were probably settled outside the 835s and should not count as lost
+  (rule fix 7).
+- Given up this year (written off with no person's decision): $73,455. At the app's recovery rates about $13,400 of it
+  would have come back; at the rate when a person chases, about $53,600.
+- When a person chased an item, 62.9% of its dollars came back (all done items).
+- The billers' Work now (2,498 items, $278,313): about $50,900 back at the app's rates, about $126,900 if every item is
+  chased. This is a one-time backlog, not a monthly figure.
+
+**The owner's hunch about small claims: half right.** Services from 2025, all kinds but skin substitutes and radiation,
+billers' items, by the item's dollars:
+
+| | $0-25 | $25-50 | $50-100 | $100-150 | $150-200 | $200-300 | $300-400 | $400+ |
+|---|---|---|---|---|---|---|---|---|
+| Items | 766 | 812 | 2,898 | 857 | 203 | 211 | 229 | 281 |
+| Worked | 35% | 37% | 47% | 42% | 56% | 57% | 71% | 63% |
+| Back when worked | 69% | 67% | 69% | 76% | 68% | 78% | 79% | 60% |
+| Back with no work | 14% | 31% | 27% | 31% | 22% | 46% | 56% | 58% |
+
+- Small items are worked less. When worked they come back as often as big ones (people may pick the easy ones, so read
+  this as an upper bound). On their own they rarely come back. That is why they die: of what closed unworked, 87% of the
+  items and 54% of the dollars were under $150.
+- Closed unworked, 2025 services (386 items, $34,458): under $150, 334 items $18,535 (54%); under $200, 361 items
+  $23,234 (67%); under $300, 369 items $25,336 (74%); under $400, 376 items $27,709 (80%). 1,986 items of the same
+  period are still open.
+- No cutoff above about $25 is worth setting. A $50 item at 68% is worth about $34, about $135 for an hour of a biller's
+  time at 15 minutes an item.
+- Answers from February to September 2025: $13,719 lost unworked (153 items), about $1,700 a month by the rules; $6,930
+  of it (130 items) under $150. Older services: $281,769 (1,684 items) by the rules, not checked.
+
+**The read of the closed money (stopped at the owner's word, 5 Dec).** Judges read each item's raw rows (packs from
+plans/tools/world3/packs.py). The read set was 547 items, $78,244: the 2025 year list (175), the 2025 items given up and
+closed (71), the 2025 items closed earlier or written off (160), older items of $500 or more (41), and a random 100 of
+the other 614 older items. When it stopped, 184 had verdicts; 16 were checked by a second judge and none was overturned.
+- The 2025 year list: 158 of 175 read ($18,052 of $18,560). 40% of the decided dollars are really lost; $2,681 could not
+  be decided. Applied to all 175, about $7,400 of the $18,560 is lost. The year list overcounts lost about 2.5 times.
+- The 2025 items given up and closed: 15 of 71 read ($579), 99% lost. The given-up count looks right.
+- The 2025 items closed earlier or written off: none read.
+- Older items of $500 or more: 11 of 41 read, 34% lost. The random older sample: 6 read, too few to use.
+- Confirmed lost by size, 2025 services (157 decided items, $15,950 counted): under $150, 65 items $4,111; under $200,
+  70 items $4,932; under $300, 73 items $5,777; under $400, 75 items $6,497; all, 76 items $6,686.
+- So the leak of about $1,700 a month is about $700 a month once the year list's 40% is applied, before the rule fixes
+  below. Treat both as rough.
+
+**What the read found wrong in the rules** (none built; each needs a failing test first, on both store kinds, and a
+measure on a private copy).
+1. B13 restatement (#713): a reprocessed line where B13 plus CO-253 (2%) plus the patient's share equals the allowed
+   amount was paid, not lost. Older services: 42 lines, $18,030 read as paid before; $2,485 read as paid by another
+   payer. The scoreboard must not count as lost an item the rules themselves read as likely paid.
+2. A crossover (claim status 19, 20 or 21, or MA18 or N89) means the second payer was billed. Its window runs from that
+   answer.
+3. An 837 sent to the secondary or supplement inside the window is that item's work.
+4. CO-109 with N105: the work is a new claim to the right payer inside that payer's own filing limit.
+5. An A/R note's facts carry no date of their own: the note existed by its A/R row's as-of date.
+6. When another open item holds the same dollars, count them once.
+7. A never-answered item with no balance in EMA is not lost.
+8. Given up should leave out write-offs on items another payer paid later (about $4,500; about $6,300 among done items).
+
+The read also confirmed real losses the rules count right: G6001-59 denied CO-197 (no authorization; none of 314 such
+lines was ever paid, so the value is in getting the authorization first), E/M with modifier 25 denied CO-97 M144, CO-29
+timely filing, and CO-97 N525 after two corrected claims.
+
+**Patterns (the owner asked, 5 Dec, whether the app will flag opportunities and risks over time).** Already flagged by
+rules: ramps in downcoding, code changes, bundling, denials and underpayments, rising denials, one clinician targeted,
+swings, new reason codes, deadlines and stale feeds (alerts.py); rate cuts (rate_cut_rule: payer group, code, tier and
+place, 60 days against 180); denial patterns (selfcheck.pattern_watch, 30 days against 90), a batch the payer
+reprocessed (BATCH_REPROCESSED), clinicians below their group, credentialing, given up rising, wasted work, the track
+record and recovery rates by pattern (selfcheck). Missing (designs only, not built):
+- POLICY_STALE (build first): check each accepted write-off policy and each "rarely paid" code against what the payer
+  pays now. It is the cheapest, and it is the one gap that loses money with nobody seeing it.
+- COVERAGE_OPENED: a payer and code mostly denied in the base window and mostly paid now. Bill it again, reopen denials
+  still inside their window, and flag any policy that writes it off.
+- RATE_RISE: the mirror of rate_cut_rule. Shows which contracts got better.
+- Detail: detect where there is volume (payer group and code), then break the finding down by plan, network, clinician
+  and office once the insurer map gives those labels. Plan-level detail across practices needs de-identified pooling,
+  which client contracts have to allow.
+
+**Reports to hardcode** (not built; rules in the cycle, shown on Results): closed unworked by size band; lost unworked
+by month; recovery when worked by pattern (selfcheck already computes rates by pattern, at least 10 cases); patterns
+that never pay (repeat denials never paid later, such as the no-authorization ones), shown as prevention.
+
+**Pricing (#712, not done).** Inputs so far: the leak (about $1,700 a month by the rules, about $700 after the read);
+the one-time backlog ($50,900 to $126,900); prevention (the no-authorization pattern); the owner's line (534 items,
+$949,622.68: contract gaps 57 items $679,283.08, Medicare Advantage below Medicare 134 items $247,723.64), which is
+mostly contract terms to negotiate, not claims to work; biller hours saved. Price from the app's own scoreboard once
+rule fixes 1, 7 and 8 are in.
+
+Next, in this order (the owner's priorities of 4 Dec: what Work now lists is right and no money is left behind; then
+the insurer map; then the scoreboard):
+1. Work now: people clear the 109 in the app; the #706 rules; build 1 against rt_chk703; C-1 and C-2 (#702). Do not
+   start another judge read (the owner's 534 or the rest of the closed money) without the owner's yes: each costs tens
+   of millions of tokens.
+2. The insurer map (#683, #688, #694): `wip/imap-integ` (local) and plans/progress/insurer-map.md on it.
+3. The scoreboard: rule fixes 1, 7 and 8 first (they move the lost count most), then 2 to 6; then the hardcoded
+   reports.
+4. POLICY_STALE, then COVERAGE_OPENED and RATE_RISE.
+5. Pin the libraries; the charge record (#680); the pricing basis (#712).
+
+### Earlier on 5 Dec (05:30 UTC, session on `claude/ecstatic-fermi-orfcgo`): the fifth release is live; what stands between the owner's question and a yes
 
 The owner asked (5 Dec): has every item listed to be worked been traced, does each one need work, and is no money left
 on the table. On the private copy of the 24 Nov data the answer at this release is: traced, yes, for the billers' list;
