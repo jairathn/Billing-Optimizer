@@ -22,7 +22,59 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (5 Dec 2026, 02:50 UTC, session on `claude/ecstatic-fermi-orfcgo`): the day's fourth release is live; next the older C-3 and P1 findings (fixed, in their check), the already-worked rule, the owner's two money questions, C-1 and C-2, then the insurer map
+### Now (5 Dec 2026, 05:30 UTC, session on `claude/ecstatic-fermi-orfcgo`): the fifth release is live; what stands between the owner's question and a yes
+
+The owner asked (5 Dec): has every item listed to be worked been traced, does each one need work, and is no money left
+on the table. On the private copy of the 24 Nov data the answer at this release is: traced, yes, for the billers' list;
+needs work, yes for all but 109 items that people now have to clear; money on the table, not proven zero. The figures:
+
+- Released (d2fb618 and this block's commit on top of it; `wip/acc10` local): the older C-3 and P1 findings [4] to [7] (`wip/acc7`; the block below
+  says how each works), the owner's build 2 (the E/M-25 owner item takes every E/M code the payer halves with modifier
+  25, priced at the clinician tier's rate) and build 1, held (below). Against the fourth release on the private copy, Work
+  now is identical: 3,032 items, $1,227,936.15. Five items gain or lose one Worked day and two items' state basis reads
+  differently (C-3 [4]). Build 2 moves nothing on the 24 Nov data: the E/M-25 item that existed keeps its amount, and the
+  wider coverage pays off on future visits.
+- Build 1 (the owner's rule of 5 Dec: a line allowed below the payer's own rate, with all of it on the patient's
+  deductible, coinsurance or copay, is listed at the gap) is built and held: `detect.ON_PATIENT_RATE = False`. The judges
+  read the 55 items it added on the copy: 47 were the patient's own plan's amount, not short. The plan rule now in the code
+  (`detect._plan_amount_repeats`, tests/test_rate_to_patient_plan.py) removes those 47 and keeps 6 of the 8 confirmed,
+  about $259. The independent check then found 7 high and 6 medium problems with the rule on
+  (plans/review_tests/chk703_2026-12-05/README.md; rt_chk703.py holds the tests). Turn it on only when all of them pass,
+  then measure on a private copy and have the items read again.
+- C-3's known limits: plans/review_tests/c3chk_2026-12-05/README.md, last paragraph (three shapes the fix leaves; a
+  candidate fix moved no Work now item on the copy and was not shipped).
+- The billers' list (Work now less the owner's line, `OWNER_WORK_SIGNALS`): 2,498 items, $278,313.47. Every item was read
+  by the judges against its raw rows. 2,389 items ($265,324.25) need the work shown. 32 ($4,130.76) need work at another
+  amount. 20 ($4,156.98) could not be settled from the data. 57
+  ($4,701.48) show the wrong thing: by cause, already worked or waiting on the payer (19, $1,428.33), paid later or
+  elsewhere (8, $876.73), the patient paid (5, $732.33), past the payer's last day (8, $595.84), nothing owed (8,
+  $569.76), duplicates (3, $118.54), written off on purpose (2, $56.40), other (4, $323.55). An earlier count split the
+  57 into 32 that should leave the list and 25 that need work but show the wrong step.
+- The 109 (57 + 32 + 20) are in a private review list in the session's scratchpad (finding ids, signal, payer group,
+  amount, what the judges found, what to do, the judges' note; no names or claim ids; never in git). A person opens each
+  with `#item=<finding id>` in the app and marks it. The file does not survive the container: rebuild it from
+  verdicts_all.json and the copy's findings (score57.py's join) if it is gone.
+- The owner's line (534 items, $949,622.68: contract rate gaps 57 items $679,283.08, Medicare Advantage below Medicare
+  134 items $247,723.64, fees taken out of payments 217 items $14,201.44, enrollment denials, second rates and the
+  rest) was not read item by item. Most of its dollars are contract terms to negotiate, not claims to work.
+- Money on the table is not proven zero: build 1's $259 is held, and the sample of services the auditor found with no
+  item (#690) put about $1,000 more within reach on the 24 Nov data.
+- The libraries: this release's newest-libraries run used a fresh install of that hour's releases (FastAPI 0.165.1,
+  anthropic 2.17.0, cryptography 51.0.1, reportlab 5.1.3). They are still not pinned.
+
+Next, in this order (the shortest way to a yes):
+1. People clear the 109 in the app (about an hour). Then every billers' item on the copy needs the work it shows.
+2. Two causes repeat and get rules, each test first with a control (#706): a denial for the wrong payer (CO-109) or for
+   coordination of benefits answered by a new claim id to the right primary, which EMA's A/R shows as Payment Pending,
+   counts as that denial's work (about 4 items, $426.10); an A/R note of a call to the payer after a takeback counts as
+   the takeback's work (2 items, $42.88). The rest are one-offs.
+3. Read the owner's 534 items as the billers' were read (packs from the release code on the private copy, judges that
+   only read, two runs).
+4. Pin the libraries (the next block down says why).
+5. Build 1 against rt_chk703; then C-1 and C-2, the insurer map (#683, #688, #694), the charge record (#680), the
+   scoreboard.
+
+### Earlier on 5 Dec (02:50 UTC, session on `claude/ecstatic-fermi-orfcgo`): the day's fourth release is live; next the older C-3 and P1 findings (fixed, in their check), the already-worked rule, the owner's two money questions, C-1 and C-2, then the insurer map
 
 The owner's order (4 Dec): first, accuracy of everything Work now lists and no money left on the table ("as close to 100%
 as possible with the data you have up to Nov 24"); then the insurer map (units 2 to 9, the partner's ask); then the
