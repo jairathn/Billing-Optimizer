@@ -837,6 +837,11 @@ STATE_NAMES = {"KY": "Kentucky", "IN": "Indiana"}
 # that amount 100 percent of the payer's rate (the same rate) or 85 percent of it for a PA or NP. Any other level is a
 # discount no rule explains, listed once per payer and clinician (PROVIDER_RATE_GAP), never taken as the clinician's rate.
 FULL_SHARE = 0.6
+# The owner's rule of 5 Dec 2026 for lines on the patient (_on_patient: allowed below the payer's rate, all of it on the
+# deductible, coinsurance or copay, paid $0) is built but held: the independent check of 5 Dec found it would count a later
+# payment at the same amount as a recovery, read a second payer's answer or a capitated visit as an underpayment, and
+# list one gap twice (plans/review_tests/chk703_2026-12-05). Its tests turn it on; it is turned on here once those pass.
+ON_PATIENT_RATE = False
 HALF_BAND = (0.47, 0.53)
 NP_BAND = (0.83, 0.87)
 SAME_BAND = 0.01
@@ -852,6 +857,7 @@ MAX_UNITS = 20                  # a count past this is a misread quantity: count
 # of its payer's on PLAN_DIFFER_MIN codes or more, each by PLAN_GAP and $2 at least (what an underpayment needs: a plan a
 # few percent off its payer's rate is never called short by it). PLAN_SEP joins the payer group and the plan's label.
 PLAN_UNIT_MIN, PLAN_MIN, PLAN_DIFFER_MIN, PLAN_GAP = 10, 3, 2, 0.05
+PLAN_BILLS_CAP = 200        # _plan_amounts: bills kept per amount (more says the same: the amount is the plan's)
 PLAN_SEP = "#plan:"
 # A code raised later in the year than the payer's new schedule shows it by this many old-amount visits after the payer's
 # new rates took effect and this many paid at its own raised rate (emit_old_schedules)
@@ -1617,6 +1623,7 @@ class Detector:
         share_at = [i for i, n in enumerate(names) if n in shared]
         pool: dict[str, str] = {}
         self.lines = []
+        self.plan_amounts = None        # _plan_amounts, built once per load of the lines
         while True:
             chunk = cur.fetchmany(20000)
             if not chunk:
@@ -2330,6 +2337,82 @@ class Detector:
                 amounts.add(int(round(rec["mode"] * q)))
             if any(abs(per - a) <= 1 for a in amounts):
                 return True
+        return False
+
+    @staticmethod
+    def _plan_keys(l) -> list[tuple]:
+        """The plans a line is read in for _plan_amount_repeats: its payer group with the claim's contract class (REF*CE),
+        and with its group number (REF*1L). A line with neither has none."""
+        grp = l.get("payer_group") or ""
+        keys = []
+        cls = (l.get("plan") or "").strip()
+        if cls:
+            keys.append((grp, "c", cls))
+        num = (l.get("group_number") or "").strip()
+        if num:
+            keys.append((grp, "g", num))
+        return keys
+
+    def _plan_amounts(self) -> dict:
+        """For each plan and code of a line on the patient (paid $0, an allowed amount), the amounts its plan's answers
+        allowed, each with the bills that hold it (PLAN_BILLS_CAP at most). Primary answers only (claim status 1 or 19),
+        one unit, a payment that still stands; built once per load of the lines, and only for the plans and codes that a
+        line on the patient names, so it stays small on a full archive."""
+        idx = self.__dict__.get("plan_amounts")
+        if idx is not None:
+            return idx
+        want = set()
+        for l in self.lines:
+            code = l.get("procedure_code")
+            if code and not (l.get("paid_cents") or 0) and (l.get("allowed_cents") or 0) > 0:
+                want.update(k + (code,) for k in self._plan_keys(l))
+        idx = {}
+        for l in self.lines if want else ():
+            code, allowed = l.get("procedure_code"), l.get("allowed_cents") or 0
+            if not code or allowed <= 0 or l.get("claim_status_code") not in ("1", "19"):
+                continue
+            keys = [k + (code,) for k in self._plan_keys(l) if k + (code,) in want]
+            if not keys or self.paid_units_of(l) != 1 or self._gone(l):
+                continue
+            bill = l.get("patient_control_number")
+            for k in keys:
+                bills = idx.setdefault(k, {}).setdefault(allowed, set())
+                if len(bills) < PLAN_BILLS_CAP:
+                    bills.add(bill)
+        self.plan_amounts = idx
+        return idx
+
+    def _plan_amount_repeats(self, l, code: str, allowed: int, rate: int) -> bool:
+        """True when another bill of the line's plan (_plan_keys) was allowed this amount for the code, within a cent, or,
+        for a later surgical procedure of the day, double it within two cents (the plan's full amount, halved for the
+        second procedure), and that amount is more common in the plan than the payer's rate (`rate`): the plan's own
+        amount, no underpayment. Two one-off amounts in a plan that mostly pays the payer's rate stay listed. The rule for
+        lines on the patient (the review of the deductible lines, 5 Dec 2026: most of the first such items were at the
+        amount of the patient's own plan, a narrow network or marketplace plan of the payer with a schedule of its own).
+        Bills are counted once, the line's own bill only as this line; a line with no contract class and no group number
+        has no plan to read and is held to the payer's rate as before."""
+        keys = self._plan_keys(l)
+        if not keys:
+            return False
+        idx = self._plan_amounts()
+        bill = l.get("patient_control_number")
+        later = l.get("surg_rank", 0) >= 2 and is_surgical(code) and code not in ADD_ON_CODES
+        wants = [(allowed, 1)] + ([(2 * allowed, 2)] if later else [])
+
+        def others(amounts: dict, want: int, tol: int) -> int:
+            near = set().union(*(amounts.get(a, ()) for a in range(want - tol, want + tol + 1)))
+            near.discard(bill)
+            return len(near)
+
+        for k in keys:
+            amounts = idx.get(k + (code,))
+            if not amounts:
+                continue
+            at_rate = others(amounts, rate, 1)
+            for want, tol in wants:
+                n = others(amounts, want, tol)
+                if n and n + 1 > at_rate:
+                    return True
         return False
 
     def _own_product_amount(self, l, code: str, allowed: int, rate: int) -> bool:
@@ -3049,8 +3132,9 @@ class Detector:
     @staticmethod
     def _on_patient(adj, paid: int, allowed: int) -> dict | None:
         """{'deductible': cents, 'coinsurance': cents, 'copay': cents} of a line the payer allowed and paid $0 on with every
-        cent of the allowed amount on the patient's cost share (PR-1, 2 and 3); None for any other line."""
-        if paid != 0 or allowed <= 0:
+        cent of the allowed amount on the patient's cost share (PR-1, 2 and 3); None for any other line, and for every line
+        while the rule is held (ON_PATIENT_RATE)."""
+        if not ON_PATIENT_RATE or paid != 0 or allowed <= 0:
             return None
         share: dict[str, int] = {}
         for g, rc, a in adj or ():
@@ -6228,6 +6312,14 @@ class Detector:
                     continue
                 if self._own_plan_amount(l, code, allowed):
                     continue        # paid exactly a plan's own schedule under a group number not read apart (fix7c-r2-13)
+                if to_pt and l["line_key"] not in self.worked_underpaid and self._plan_amount_repeats(l, code, allowed, rate):
+                    # on the patient at an amount another bill of its plan was allowed (the review of the deductible lines,
+                    # 5 Dec 2026): the plan's own amount. An item an earlier build listed leaves by the route the self-check
+                    # knows; a person's own item stays
+                    self.ema_counts["on_patient_plan_amount"] += 1
+                    for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
+                        self._retire(_fid(sig, l["line_key"]), "on_patient_plan_amount")
+                    continue
                 # held to the payer's rate of a later year (_yardstick's later_year): never called short against it. An
                 # item an earlier release listed so leaves by the route the self-check knows; a person's own item stays
                 later = bool(r.get("later_year")) and l["line_key"] not in self.worked_underpaid

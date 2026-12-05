@@ -12,12 +12,18 @@ from __future__ import annotations
 
 import pytest
 
-from remitwatch import states, story
+from remitwatch import detect, states, story
 from tests.test_837_sends import _remits
 from tests.test_features import NPI, svc
 from tests.test_guard_jlm import KINDS, _store, _visits, by_signal, ev, run
 
 TODAY = "2026-06-01"
+
+
+@pytest.fixture(autouse=True)
+def _rule_on(monkeypatch):
+    """The rule is held in the release (detect.ON_PATIENT_RATE); these tests check it switched on."""
+    monkeypatch.setattr(detect, "ON_PATIENT_RATE", True)
 
 
 def bill(i: int, lines: str, status: str = "1", charge: str = "156.00", paid: str = "0.00", pr: str = "0.00",
@@ -59,6 +65,20 @@ def test_a_line_allowed_below_the_rate_and_put_on_the_deductible_is_listed_at_th
     assert n["route"] == "rate" and "reprocess 99213 at its usual rate ($94.00)" in n["action"], n["action"]
     words = " ".join([n["action"]] + list(n.get("steps") or []))
     assert "deductible" in words and "$76.00" in words, words
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_while_the_rule_is_held_a_line_on_the_deductible_is_not_listed(tmp_path, kind, monkeypatch):
+    """The release holds the rule (plans/review_tests/chk703_2026-12-05): the line of the first test makes no item, as
+    before 5 Dec, and nothing else on the bill changes."""
+    monkeypatch.setattr(detect, "ON_PATIENT_RATE", False)
+    s = _store(tmp_path, kind)
+    base(s, tmp_path)
+    _remits(s, tmp_path, [bill(400, svc("99213", "156.00", "0.00", "76.00", "CAS*PR*1*76.00~CAS*CO*45*80.00~"), pr="76.00")],
+            "20260515")
+    rows = run(s, today=TODAY)
+    assert not one(rows, 400) and not one(rows, 400, "MPPR_EXCESS"), [(r["signal"], r["patient_control_number"]) for r in rows.values()]
     s.close()
 
 

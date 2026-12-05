@@ -54,3 +54,15 @@ item's state:
 - [7] (the check said high): with two answers of one claim id on one day, `answered_received` used only the earliest
   received date. Now each answer of the day is read by itself (states.answer_receipts, the payer's other answers of the
   claim id that day included) and the latest claim they answered is the one returned.
+
+Left as released after a second independent check of these fixes (5 Dec 2026). Finding 5: a bill of the same claim id to
+the patient's other plan, under a name the rules do not place, dated before the payer received its own claim, still
+lends that plan's id to the payer; a later bill to the other plan can then read as sent again to the payer that denied
+(C-3), and on the P1 side the same layout can read a corrected claim to the payer as not reaching it. With it, the three
+cases the fixes document: (a) with no received date, or the payer's own claim not on file by then, a bill to the other
+plan between the receipt and the answer still gives its id; (b) when the name rules place every send by the received
+date elsewhere and two went to different payer ids, the latest is taken as the claim received; (c) a send after the
+received date under a name the rules do not place no longer gives its id (the release counted it). A candidate fix for
+finding 5 and (a) to (c) was built and measured on the private copy of 24 Nov: it moved no Work now item and no state, so
+it was not shipped. Each item's proof names the send it relied on and where that send went, so a person checking an item
+sees it.
