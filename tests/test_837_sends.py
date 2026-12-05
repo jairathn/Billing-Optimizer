@@ -994,9 +994,11 @@ def test_a_send_after_the_date_the_payer_received_the_claim_is_work_and_one_befo
                                                                                              sent_on, state):
     """The denial carries the date Anthem received the claim it answers (DTM*050, September 13). A claim sent after that
     date and before the payment date is the denial's work, whatever its frequency or claim id: Anthem had not received it
-    when it answered. One sent on or before the received date is the claim Anthem answered (or a copy of it): no work."""
+    when it answered. One sent on or before the received date is the claim Anthem answered (or a copy of it): no work.
+    Anthem's own claim went on Sep 8, within a week of the receipt (states.RECEIPT_LAG_DAYS): with only a send older than
+    that on file, the file dated the day after the receipt is the claim Anthem received (tests/test_837_sends_older.py)."""
     s = _store(tmp_path, kind)
-    send(s, tmp_path, [clm837("CB0000D01C017", V814)], "20260820")
+    send(s, tmp_path, [clm837("CB0000D01C017", V814)], "20260908")
     _remits(s, tmp_path, [_denied("CB0000D01C017", received="20260913")], "20260915")
     send(s, tmp_path, [clm837(claim_id, V814, freq=freq)], sent_on)
     _remits(s, tmp_path, _visits(), "20260918")

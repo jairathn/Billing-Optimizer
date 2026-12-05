@@ -1446,6 +1446,59 @@ def _837_payer(s: dict) -> tuple[str, str]:
     return g, payer_company(g)
 
 
+_PLACED: dict = {}
+
+
+def _placed(name: Any) -> bool:
+    """Whether the payer name rules place a payer's name (codes.PAYER_RULES), rather than reading the name as its own group."""
+    u = str(name or "").upper()
+    if not u:
+        return False
+    if u not in _PLACED:
+        if len(_PLACED) > 5000:
+            _PLACED.clear()
+        from .codes import PAYER_RULES
+        _PLACED[u] = any(re.search(p, u) for p, _g, _k in PAYER_RULES)
+    return _PLACED[u]
+
+
+def _837_elsewhere(s: dict, mine: str) -> bool:
+    """An 837 send whose payer the 837 names as a company other than `mine` (the answering payer's): its payer id is the
+    VA's network's, or the name rules place its payer's name at another company (the patient's other plan, maybe). A name
+    the rules do not place may be the answering payer's own name for itself. The name alone proves nothing: the rules
+    place some payers' 837 names at another company than their 835s (a commercial company's Medicaid plan named as a state
+    Medicaid on the claim, measured on the private copy of 24 Nov), so only _known_ids decides with it."""
+    if not mine:
+        return False
+    company = _837_payer(s)[1]
+    if not company or company == mine:
+        return False
+    return company == "va" or _placed(s.get("payer"))
+
+
+def _known_ids(fx: dict, raw: str | None, recv: str | None, mine: str, *, voids: bool) -> set | None:
+    """The payer ids the answering payer is known by, read from the claim it received ([4] of the second check of 5 Dec
+    2026): the sends of the item's claim id on or before the 835's received date (`raw`), or dated the day after it to the
+    payer's company when answered_received reads that file as the claim received (`recv`). One of them is the claim the
+    payer received: the latest whose payer the name rules do not place at another company, or the latest of all when they
+    place every one elsewhere (the payer's received date is the proof, whatever its 837 name says). Its payer id is the
+    payer's; another send's id is too unless the name rules place that send at another company (a bill to the patient's
+    other plan before the payer received the claim). A send after the received date is no claim this payer received, so
+    a bill to the other plan between the receipt and the answer gives no id. voids: whether a void (8) counts.
+    None when the 835 gives no received date, or no send is on file by then: the caller keeps every send up to the answer."""
+    if not (raw and recv):
+        return None
+    pcn = fx["item"].get("patient_control_number")
+    upto = [s for s in (fx.get("s837") or []) if s.get("claim_id") == pcn and s.get("payer_id")
+            and (voids or s.get("freq") != "8")
+            and (s["date"] <= raw or (s["date"] <= recv and bool(mine) and _837_payer(s)[1] == mine))]
+    if not upto:
+        return None
+    home = [s for s in upto if not _837_elsewhere(s, mine)]
+    pick = max(home or upto, key=lambda s: s["date"])["payer_id"]
+    return {s["payer_id"] for s in upto if s["payer_id"] == pick or not _837_elsewhere(s, mine)}
+
+
 def _resends_837(fx: dict) -> list[dict]:
     """The bill sent again electronically after this item's remittance (the 837s; the catch-up trace's T-I4: 45 items on
     Work now were resends EMA's exports do not show), as work on the item: to the denying payer (the payer id of the
@@ -1459,7 +1512,6 @@ def _resends_837(fx: dict) -> list[dict]:
     from .detect import payer_company
     keys = set(_service_keys(f))
     mine = payer_company(f.get("payer_group"))
-    answered = {s["payer_id"] for s in sends if s["claim_id"] == f.get("patient_control_number") and s["date"] <= after and s.get("payer_id")}
     carcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("carc") or "").upper()) if c}
     rarcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("rarc") or "").upper()) if c}
     # a reason or remark that says the claim is another payer's, or that another payer's answer is missing (N479, MA04:
@@ -1488,9 +1540,15 @@ def _resends_837(fx: dict) -> list[dict]:
     # the 835's own received date; past it, only the send answered_received reads as the claim the payer received (dated
     # the day after, to the payer that answered) names a payer id it is known by (the independent check of 5 Dec 2026)
     raw = answer_receipt(fx, ans)[0]
-    before = {x.get("payer_id") for x in sends if x["claim_id"] == pcn and x["freq"] != "8" and x.get("payer_id")
-              and ((x["date"] <= raw or (x["date"] <= recv and bool(mine) and _837_payer(x)[1] == mine)) if recv and raw
-                   else x["date"] < lead)}
+    # the payer ids the answering payer is known by ([4] of the second check of 5 Dec 2026): read from the claim it
+    # received (_known_ids), so a bill of the claim to the patient's other plan gives none; with no received date on file,
+    # those of the sends of the claim id up to the answer
+    known = _known_ids(fx, raw, recv, mine, voids=True)
+    answered = known if known is not None else {s["payer_id"] for s in sends if s["claim_id"] == pcn and s["date"] <= after
+                                                and s.get("payer_id")}
+    before = ((_known_ids(fx, raw, recv, mine, voids=False) or set()) if recv and raw else
+              {x.get("payer_id") for x in sends if x["claim_id"] == pcn and x["freq"] != "8" and x.get("payer_id")
+               and x["date"] < lead})
     answered |= before          # the claim the payer received, though its 837 is dated the day after an answer that day
     last = max((str(x.get("date") or "")[:10] for x in fx["r835"]["rows"] if x.get("pcn") == pcn and x.get("status") != "22"
                 and str(x.get("date") or "")[:10] < ans), default="")
@@ -1906,54 +1964,109 @@ def own_rows(fx: dict) -> list[dict]:
     return []
 
 
+def answer_receipts(fx: dict, answer: str) -> list[tuple[str, set[str]]]:
+    """Each received date the 835s give for the item's answers of `answer` (never after the answer), earliest first, with
+    the frequencies (CLP09) of the claims answered with it ('' where the 835 gives none). The payer's other answers of the
+    claim id that day count too: one payer can answer two submissions of the claim id on one day (the original and its
+    replacement, each with its own received date, each an item of its own), and every claim it had received by the later
+    date was answered then ([7] of the independent check of 5 Dec 2026)."""
+    from .settled import same_company
+    f = fx["item"]
+    pcn, grp = f.get("patient_control_number"), f.get("payer_group")
+    own = own_rows(fx)
+    seen = {id(x) for x in own}
+    rows = own + [x for x in fx["r835"]["rows"] if id(x) not in seen and pcn and x.get("pcn") == pcn
+                  and str(x.get("date") or "")[:10] == answer and same_company(row_group(x)[0], grp)]
+    by: dict[str, set[str]] = {}
+    for x in rows:
+        if str(x.get("date") or "")[:10] == answer and x["status"] != "22" and x.get("received"):
+            by.setdefault(min(str(x["received"])[:10], answer), set()).add(str(x.get("freq") or "").strip())
+    return sorted(by.items())
+
+
 def answer_receipt(fx: dict, answer: str) -> tuple[str | None, set[str]]:
-    """The received date the 835 gives for the item's answer of `answer` (the earliest of that day's answer lines, never
-    after the answer), or None when it gives none; and the frequencies (CLP09) of the claims answered with that received
-    date, '' where the 835 gives none."""
-    rows = [x for x in own_rows(fx) if str(x.get("date") or "")[:10] == answer and x["status"] != "22" and x.get("received")]
-    if not rows:
-        return None, set()
-    first = min(str(x["received"])[:10] for x in rows)
-    return min(first, answer), {str(x.get("freq") or "").strip() for x in rows if str(x["received"])[:10] == first}
+    """The latest received date the 835s give for the item's answers of `answer` (answer_receipts), or None when they give
+    none, and the frequencies of the claims answered with it: every claim the payer had received by then was answered that
+    day, so none of them is a send after the answer (the independent check of 5 Dec 2026, [7])."""
+    got = answer_receipts(fx, answer)
+    return got[-1] if got else (None, set())
 
 
 def answered_received(fx: dict, answer: str) -> str | None:
     """The day the payer received the claim the item's answer of `answer` answered, as the 837s date that claim: the
-    received date on its 835 (answer_receipt), or None when the 835 carries none. An 837 is dated by the day its file was
+    received date on its 835 (answer_receipts), or None when the 835 carries none. An 837 is dated by the day its file was
     made (BHT04), and in about one claim in forty on file (measured 4 Dec 2026) that day is the day after the payer's
-    received date. So when the claim went to the payer that answered in a file dated the day after, and to that payer in
-    no file dated on or before the received date, that file is the claim the payer received, not one sent after it, and
-    its date stands for the received date: the day after the answer itself when the payer answered on the day it received
-    the claim. The independent check of 5 Dec 2026: only a send to the payer that answered counts (the same company; a bill
-    of the same claim to the patient's other plan is not the claim this payer received), and only one whose frequency
-    fits the claim the 835 says it answered (CLP09; with none given, any): a replacement (7) is not the original (1) the
-    payer answered, unless the claim id is a newer submission than another of the bill's on file (a payer may take a
-    replacement under a new claim id for an original), and an original is not the replacement it answered. Dates two or
-    more days apart are not read this way."""
-    recv, freqs = answer_receipt(fx, answer)
-    if not recv:
+    received date. So when the claim went to the payer that answered in a file dated the day after, that file is the claim
+    the payer received, not one sent after it, and its date stands for the received date (the day after the answer itself
+    when the payer answered on the day it received the claim), unless another file of the answered frequency to that payer
+    may be the claim received: one dated on or before the received date and within a week of it (RECEIPT_LAG_DAYS), or an
+    older one when the payer answered the day-after file on its own ([6] of the second check of 5 Dec 2026). Each answer
+    of the day is read by itself (the original and its replacement answered on one day, each with its own received date:
+    [7]), and the latest claim they answered is the one returned. The independent check of 5 Dec 2026: only a send to the
+    payer that answered counts (the same company; a bill of the same claim to the patient's other plan is not the claim
+    this payer received), and only one whose frequency fits the claim the 835 says it answered (CLP09; with none given,
+    any): a replacement (7) is not the original (1) the payer answered, unless the claim id is a newer submission than
+    another of the bill's on file (a payer may take a replacement under a new claim id for an original), and an original
+    is not the replacement it answered. Dates two or more days apart are not read this way."""
+    got = answer_receipts(fx, answer)
+    if not got:
         return None
     f = fx["item"]
     from .detect import payer_company
     mine = payer_company(f.get("payer_group"))
     if not mine:
-        return recv
+        return got[-1][0]
     pcn = f.get("patient_control_number")
     sends = fx.get("s837") or []
     to_payer = [s for s in sends if s.get("claim_id") == pcn and s.get("freq") != "8" and _837_payer(s)[1] == mine]
-    if any(str(s.get("date") or "")[:10] <= recv for s in to_payer):
-        return recv
-    told = freqs - {""}
     newer = any(s.get("claim_id") != pcn and submission_no(s.get("claim_id")) < submission_no(pcn) for s in sends)
 
-    def fits(s: dict) -> bool:
+    def fits(s: dict, told: set[str]) -> bool:
         if not told:
             return True
         if s.get("freq") == "7":
             return "7" in told or newer
         return bool(told - {"7"})
-    nxt = _add(recv, 1)
-    return nxt if any(str(s.get("date") or "")[:10] == nxt and fits(s) for s in to_payer) else recv
+    # each answer of the day by itself (the independent check of 5 Dec 2026, [7]: the original and its replacement answered
+    # on one day, each with its own received date): the claim it answered is a send of its frequency on or before its
+    # received date, else one dated the day after; the latest of them is the newest claim the payer had answered
+    days = []
+    for recv, freqs in got:
+        told = freqs - {""}
+        fit = [str(s.get("date") or "")[:10] for s in to_payer if fits(s, told)]
+        sent = [str(s.get("date") or "")[:10] for s in to_payer]
+        nxt = _add(recv, 1)
+        prior = [d for d in fit if d <= recv]
+        if nxt in fit and (not prior or (max(prior) < (_add(recv, -RECEIPT_LAG_DAYS) or recv)
+                                         and not _answered_alone(fx, nxt, [d for d in sent if d > nxt]))):
+            days.append(nxt)
+        else:
+            days.append(recv)
+    return max(days)
+
+
+# [6] of the independent check of 5 Dec 2026: on the archive (measured 5 Dec 2026), 95% of the answers whose claim's file
+# is dated on or before the payer's received date were received within a week of the latest such file. An older send of
+# the claim id is rarely the claim received that day; a send within a week may well be.
+RECEIPT_LAG_DAYS = 7
+
+
+def _answered_alone(fx: dict, day_: str, later: list[str]) -> bool:
+    """Whether the payer (the item's company) answered a claim of the item's claim id that it received on or after `day_`
+    and before the next send of the id to it (the first of `later`): the file dated `day_` was then a claim of its own,
+    received after the answer being read, not the claim that answer answered."""
+    f = fx["item"]
+    pcn, grp = f.get("patient_control_number"), f.get("payer_group")
+    if not pcn:
+        return False
+    from .settled import same_company
+    hi = min(later) if later else None
+    for x in fx["r835"]["rows"]:
+        r = str(x.get("received") or "")[:10]
+        if (x.get("pcn") == pcn and x.get("status") != "22" and r and r >= day_ and (hi is None or r < hi)
+                and same_company(row_group(x)[0], grp)):
+            return True
+    return False
 
 
 def saved_last_day(st: dict) -> str | None:
@@ -4606,15 +4719,19 @@ def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis: 
     from .detect import payer_company
     mine = payer_company(f.get("payer_group"))
     sends = fx.get("s837") or []
-    answered = {s["payer_id"] for s in sends if s["claim_id"] == f.get("patient_control_number") and s["date"] <= answer and s.get("payer_id")}
+    # the claim the item's answer answered: the one the payer had received by the answer's received date
+    recv = answered_received(fx, answer)
+    # the payer ids the payer is known by, from the claim it received (_known_ids: never a bill to the patient's other
+    # plan, [4] of 5 Dec 2026); with no received date on file, those of the sends of the claim id up to the answer
+    known = _known_ids(fx, answer_receipt(fx, answer)[0], recv, mine, voids=True)
+    answered = known if known is not None else {s["payer_id"] for s in sends if s["claim_id"] == f.get("patient_control_number")
+                                                and s["date"] <= answer and s.get("payer_id")}
     # every send of the bill to the payer, whatever services it carried (a corrected claim may bill the service under
     # another code): a void is no claim
     ours = sorted((s for s in sends if s.get("freq") != "8" and ((s.get("payer_id") in answered)
                                                                   or (bool(mine) and _837_payer(s)[1] == mine))), key=lambda s: s["date"])
     grp = f.get("payer_group") or "the payer"
     from .settled import SEND_LEAD_DAYS, same_company
-    # the claim the item's answer answered: the one the payer had received by the answer's received date
-    recv = answered_received(fx, answer)
     floor = _add(answer, -SEND_LEAD_DAYS) or answer
     later = [s for s in ours if (s["date"] > recv if recv else s["date"] >= floor)]
     if not later and not ours:
@@ -4623,15 +4740,33 @@ def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis: 
     if later:
         newest = later[-1]
         recv_of = {x.get("claim_key"): str(x.get("received") or "")[:10] for x in fx["r835"]["rows"] if x.get("claim_key")}
+        freq_of = {x.get("claim_key"): str(x.get("freq") or "").strip() for x in fx["r835"]["rows"] if x.get("claim_key")}
+        # [5] of the independent check of 5 Dec 2026: the day-after quirk on the answer side (answered_received). The payer
+        # may give the day before the file's date as the day it received the corrected claim: read so only when that day is
+        # after the claim the item's answer answered (after the answer itself, with no received date on file), no other send
+        # to the payer since that claim is dated on or before it, and the answer's frequency (CLP09) fits the newest send's
+        eve = _add(newest["date"], -1)
+        eve_ok = bool(eve) and (eve > recv if recv else eve > answer) and not any(s["date"] <= eve for s in later)
 
-        def answers_it(day_: Any, received: Any) -> bool:
+        def fits_newest(freq: str) -> bool:
+            if not freq:
+                return True
+            if newest.get("freq") == "7":
+                return freq == "7" or submission_no(newest.get("claim_id")) > submission_no(f.get("patient_control_number"))
+            return freq != "7"
+
+        def answers_it(day_: Any, received: Any, freq: Any = "") -> bool:
             # an answer of that claim: of a claim the payer received on or after the send (its 835's received date), whenever
-            # it came (a duplicate rejection may come before the item's own answer); with no received date, only one dated
-            # after the item's own answer too (that answer, and any before it, may be the earlier claim's)
+            # it came (a duplicate rejection may come before the item's own answer), or the day before it ([5]); with no
+            # received date, only one dated after the item's own answer too (that answer, and any before it, may be the
+            # earlier claim's)
             r = str(received or "")[:10]
-            return r >= newest["date"] if r else str(day_ or "")[:10] > answer
+            if not r:
+                return str(day_ or "")[:10] > answer
+            return r >= newest["date"] or (eve_ok and r == eve and fits_newest(str(freq or "").strip()))
         got = [a for a in _payer_answers_after(fx, newest["date"])
-               if answers_it(a.get("date"), recv_of.get(a.get("claim_key")) if a.get("source") == "835" else None)]
+               if (answers_it(a.get("date"), recv_of.get(a.get("claim_key")), freq_of.get(a.get("claim_key")))
+                   if a.get("source") == "835" else answers_it(a.get("date"), None))]
         if not got:
             # the corrected claim may bill the service under another code: the payer's answer of the bill's other lines
             # of the same date after it answers that claim
@@ -4639,7 +4774,7 @@ def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis: 
                     "codes": [f"{g}-{c}" for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE]}
                    for x in sorted(fx["r835"].get("day_rows") or [], key=lambda x: (x.get("date") or "", x.get("line_key") or ""))
                    if (x.get("date") or "") > newest["date"] and same_company(row_group(x)[0], f.get("payer_group"))
-                   and answers_it(x.get("date"), x.get("received"))]
+                   and answers_it(x.get("date"), x.get("received"), x.get("freq"))]
         if not got:
             return None         # a corrected claim the payer has not answered may still be at the payer
         a = got[0]
