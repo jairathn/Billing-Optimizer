@@ -1,9 +1,12 @@
 """The older C-3 and P1 findings of the independent check of 5 Dec 2026 (invented data only): states._resends_837,
 states.correction_lost and states.answered_received.
 
-[4] A send of the claim id to another company (the patient's other plan) never gives the payer ids the answering payer
-is known by: a later bill to that plan is no resend to the payer that denied, and P1 never takes it for a corrected claim
-to the payer. [7] One payer can answer two submissions of a claim id on one day (the original and its replacement, each
+[4] The payer ids the answering payer is known by come from the claim it received, by its 835's received date: a send of
+the claim id to another company after that date (the patient's other plan) gives none, so a later bill to that plan is
+no resend to the payer that denied, and P1 never takes it for a corrected claim to the payer. The claim the payer
+received gives its id whatever its 837 name says: the practice names some payers on its claims by a name the rules
+place at another company (a commercial company's Medicaid plan named as a state Medicaid, Medicare named as Medicare
+alone), measured on the private copy of 24 Nov. [7] One payer can answer two submissions of a claim id on one day (the original and its replacement, each
 with its own received date): each answer is read by itself, and every claim the payer had received by the later date
 was answered then.
 
@@ -15,7 +18,7 @@ from __future__ import annotations
 import pytest
 
 from tests import ema_fixtures as F
-from tests.test_837_sends import HUMANA, KINDS, _remits, _store, _visits, clm837, send
+from tests.test_837_sends import ANTHEM, HUMANA, KINDS, _remits, _store, _visits, clm837, send
 from tests.test_837_sends_check import _answered, _states
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
 from tests.test_states import ledger, ln, remit  # noqa: F401
@@ -70,6 +73,95 @@ def test_p1_a_bill_to_the_other_plan_is_never_the_corrected_claim_to_the_payer(s
         text = [r["text"] for r in rows_of(x, "837") if r.get("kind") == "sends"]
         assert text and text[0].startswith(f"837 claim files of this bill to {MCARE}: sent on Jan 28, 2025; none after the answer "
                                            "of Feb 4, 2025"), text
+
+
+@pytest.mark.parametrize("later_to, state", [(HUMANA, "work_now"), (ANTHEM, "waiting")],
+                         ids=["later_bill_to_the_other_plan", "later_bill_to_the_payer_that_denied"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_bill_to_the_other_plan_before_the_payer_received_the_claim_gives_no_id(tmp_path, kind, later_to, state):
+    """Anthem's claim went on Sep 1 and the same claim id went to Humana, the patient's other plan, on Sep 3; Anthem received
+    its claim on Sep 5 and denied it CO-16 (payment date Sep 15). The claim Anthem received is its own (the latest send by
+    the received date whose name the rules do not place at another company), so Humana's payer id is no id Anthem is known
+    by, though Humana's bill came before the receipt: a Sep 19 bill to Humana is no resend, and nobody worked the denial
+    (Work now). Control: a Sep 19 bill to Anthem is the resend."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000D01C017", V814)], "20260901")
+    send(s, tmp_path, [clm837("CB0000D01C017", V814, payer=HUMANA)], "20260903")
+    _remits(s, tmp_path, [_answered("CB0000D01C017", "20260905")], "20260915")
+    send(s, tmp_path, [clm837("CB0000D01C017", V814, payer=later_to)], "20260919")
+    _remits(s, tmp_path, _visits(), "20260918")
+    rows = _states(s)
+    assert rows and all(r["work_state"] == state for r in rows), rows
+    if state == "waiting":
+        assert all("Sent again electronically to Anthem / BCBS on Sep 19, 2026" in r["state_basis"] for r in rows), rows
+    else:
+        assert all("Sent again" not in (r["state_basis"] or "") for r in rows), rows
+    s.close()
+
+
+@pytest.mark.parametrize("third, state, rule", [
+    ((200, "1", "61101", "HUMANA"), "expired", "work_unanswered_expired"),
+    ((200, "7", "MCR15", MEDICARE), "work_now", "follow_up_due"),
+], ids=["bill_to_the_other_plan_after_the_answer", "corrected_claim_to_medicare_after_the_answer"])
+def test_p1_a_bill_to_the_other_plan_before_the_receipt_gives_no_id(store, ledger, tmp_path, third, state, rule):  # noqa: F811
+    """P1: Medicare's own claim went on day 20 and the same claim id went to Humana on day 22, both before Medicare received
+    its claim on day 24 (denied CO-16 on day 29); the claim went to Humana again on day 200. Humana's payer id is no id
+    Medicare is known by, so the day-200 bill is no corrected claim at Medicare: lost to the deadline. Control: a corrected
+    claim to Medicare on day 200 that Medicare never answered is a follow-up."""
+    p1_sends(store, ledger, tmp_path, received=24, sends=((20, "1", "MCR15", MEDICARE), (22, "1", "61101", "HUMANA"), third))
+    x = st(store, b(520))
+    assert (x["work_state"], x["rule"]) == (state, rule), (x["rule"], x["state_basis"])
+
+
+SMED = ("STATE MEDICAID PLAN", "MCD77")      # a state Medicaid's 837 name: the name rules place it at Medicaid (other)
+
+
+def _humana_medicaid(claim_id: str, received: str | None, carc: str = "16") -> str:
+    """Humana's $0 answer of D01's visit as a Medicaid plan (CLP06 MC: the group Humana Medicaid) with reason CO-`carc`, on
+    the claim it received on `received` (DTM*050; None: the 835 gives no received date)."""
+    a = _answered(claim_id, received or "20260101", carc=carc).replace("*0.00*12*P", "*0.00*MC*P")
+    return a if received else a.replace("DTM*050*20260101~", "")
+
+
+@pytest.mark.parametrize("carc, later, state", [("16", SMED, "waiting"), ("29", SMED, "waiting"), ("16", ANTHEM, "work_now")],
+                         ids=["resend_under_the_same_name_and_id", "timely_filing_resend", "bill_to_the_other_plan"])
+@pytest.mark.parametrize("received", ["20260821", None], ids=["received_date_on_the_835", "no_received_date"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_payer_the_claim_file_names_as_another_company_keeps_its_resends(tmp_path, kind, received, carc, later, state):
+    """[4] as measured on the private copy of 24 Nov: Humana answers as a Medicaid plan (CLP06 MC: Humana Medicaid) while
+    the practice's 837s name it as a state Medicaid, a name the rules place at another company. The claim went on Aug 20
+    (payer id MCD77), Humana Medicaid received it on Aug 21 and denied it CO-`carc` (payment date Sep 15), and the practice
+    sent it again on Sep 19 under the same name and payer id. The received date proves MCD77 is the id Humana Medicaid got
+    the claim under, so the Sep 19 send is the resend and the denial waits for its answer (timely filing too). With no
+    received date on the 835, every send up to the answer gives its id, as before [4]. Control: a Sep 19 bill to Anthem,
+    the patient's other plan, is no resend (Work now)."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000D01C017", V814, payer=SMED)], "20260820")
+    _remits(s, tmp_path, [_humana_medicaid("CB0000D01C017", received, carc)], "20260915", payer="HUMANA", payer_id="61101")
+    send(s, tmp_path, [clm837("CB0000D01C017", V814, payer=later)], "20260919")
+    _remits(s, tmp_path, _visits(), "20260918")
+    rows = _states(s)
+    assert rows and all(r["work_state"] == state for r in rows), rows
+    if state == "waiting":
+        assert all("Sent again electronically to Humana Medicaid on Sep 19, 2026" in r["state_basis"] for r in rows), rows
+    else:
+        assert all("Sent again" not in (r["state_basis"] or "") for r in rows), rows
+    s.close()
+
+
+@pytest.mark.parametrize("second, state, rule", [
+    ((200, "7", "MCR15", "MEDICARE PART B"), "work_now", "follow_up_due"),
+    ((200, "7", "MCD77", "STATE MEDICAID PLAN"), "expired", "work_unanswered_expired"),
+], ids=["corrected_claim_under_the_same_name_and_id", "bill_to_another_plan_under_another_id"])
+def test_p1_the_claim_the_payer_received_gives_its_id_whatever_its_837_name(store, ledger, tmp_path, second, state, rule):  # noqa: F811
+    """P1 where the practice's 837s name Medicare by a name the rules place at another company (MEDICARE PART B: Medicare
+    (other)) under the payer id Medicare KY answers it by (MCR15). The claim went on day 22, Medicare received it on day 24
+    and denied it CO-16 on day 29, and a corrected claim went on day 200 under the same name and id that Medicare never
+    answered: it may still be at the payer, a follow-up, not a loss. Control: the day-200 bill went to another plan under
+    another payer id, so no corrected claim reached Medicare and every window has closed: lost to the deadline."""
+    p1_sends(store, ledger, tmp_path, received=24, sends=((22, "1", "MCR15", "MEDICARE PART B"), second))
+    x = st(store, b(520))
+    assert (x["work_state"], x["rule"]) == (state, rule), (x["rule"], x["state_basis"])
 
 
 @pytest.mark.parametrize("second_clp09, state", [("7", "work_now"), ("1", "waiting")],

@@ -1463,16 +1463,40 @@ def _placed(name: Any) -> bool:
 
 
 def _837_elsewhere(s: dict, mine: str) -> bool:
-    """An 837 send that went to a company other than `mine` (the answering payer's): its payer id is the VA's network's, or
-    the name rules place its payer's name at another company (the patient's other plan). Its payer id is never one the
-    answering payer is known by (the independent check of 5 Dec 2026, [4]). A name the rules do not place may be the
-    answering payer's own name for itself, so such a send's id still may be."""
+    """An 837 send whose payer the 837 names as a company other than `mine` (the answering payer's): its payer id is the
+    VA's network's, or the name rules place its payer's name at another company (the patient's other plan, maybe). A name
+    the rules do not place may be the answering payer's own name for itself. The name alone proves nothing: the rules
+    place some payers' 837 names at another company than their 835s (a commercial company's Medicaid plan named as a state
+    Medicaid on the claim, measured on the private copy of 24 Nov), so only _known_ids decides with it."""
     if not mine:
         return False
     company = _837_payer(s)[1]
     if not company or company == mine:
         return False
     return company == "va" or _placed(s.get("payer"))
+
+
+def _known_ids(fx: dict, raw: str | None, recv: str | None, mine: str, *, voids: bool) -> set | None:
+    """The payer ids the answering payer is known by, read from the claim it received ([4] of the second check of 5 Dec
+    2026): the sends of the item's claim id on or before the 835's received date (`raw`), or dated the day after it to the
+    payer's company when answered_received reads that file as the claim received (`recv`). One of them is the claim the
+    payer received: the latest whose payer the name rules do not place at another company, or the latest of all when they
+    place every one elsewhere (the payer's received date is the proof, whatever its 837 name says). Its payer id is the
+    payer's; another send's id is too unless the name rules place that send at another company (a bill to the patient's
+    other plan before the payer received the claim). A send after the received date is no claim this payer received, so
+    a bill to the other plan between the receipt and the answer gives no id. voids: whether a void (8) counts.
+    None when the 835 gives no received date, or no send is on file by then: the caller keeps every send up to the answer."""
+    if not (raw and recv):
+        return None
+    pcn = fx["item"].get("patient_control_number")
+    upto = [s for s in (fx.get("s837") or []) if s.get("claim_id") == pcn and s.get("payer_id")
+            and (voids or s.get("freq") != "8")
+            and (s["date"] <= raw or (s["date"] <= recv and bool(mine) and _837_payer(s)[1] == mine))]
+    if not upto:
+        return None
+    home = [s for s in upto if not _837_elsewhere(s, mine)]
+    pick = max(home or upto, key=lambda s: s["date"])["payer_id"]
+    return {s["payer_id"] for s in upto if s["payer_id"] == pick or not _837_elsewhere(s, mine)}
 
 
 def _resends_837(fx: dict) -> list[dict]:
@@ -1488,10 +1512,6 @@ def _resends_837(fx: dict) -> list[dict]:
     from .detect import payer_company
     keys = set(_service_keys(f))
     mine = payer_company(f.get("payer_group"))
-    # the payer ids the answering payer is known by: those of the sends of the claim id up to the answer, but never one of
-    # a send the 837 says went to another company (a bill to the patient's other plan; [4] of 5 Dec 2026)
-    answered = {s["payer_id"] for s in sends if s["claim_id"] == f.get("patient_control_number") and s["date"] <= after and s.get("payer_id")
-                and not _837_elsewhere(s, mine)}
     carcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("carc") or "").upper()) if c}
     rarcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("rarc") or "").upper()) if c}
     # a reason or remark that says the claim is another payer's, or that another payer's answer is missing (N479, MA04:
@@ -1520,10 +1540,15 @@ def _resends_837(fx: dict) -> list[dict]:
     # the 835's own received date; past it, only the send answered_received reads as the claim the payer received (dated
     # the day after, to the payer that answered) names a payer id it is known by (the independent check of 5 Dec 2026)
     raw = answer_receipt(fx, ans)[0]
-    before = {x.get("payer_id") for x in sends if x["claim_id"] == pcn and x["freq"] != "8" and x.get("payer_id")
-              and not _837_elsewhere(x, mine)
-              and ((x["date"] <= raw or (x["date"] <= recv and bool(mine) and _837_payer(x)[1] == mine)) if recv and raw
-                   else x["date"] < lead)}
+    # the payer ids the answering payer is known by ([4] of the second check of 5 Dec 2026): read from the claim it
+    # received (_known_ids), so a bill of the claim to the patient's other plan gives none; with no received date on file,
+    # those of the sends of the claim id up to the answer
+    known = _known_ids(fx, raw, recv, mine, voids=True)
+    answered = known if known is not None else {s["payer_id"] for s in sends if s["claim_id"] == pcn and s["date"] <= after
+                                                and s.get("payer_id")}
+    before = ((_known_ids(fx, raw, recv, mine, voids=False) or set()) if recv and raw else
+              {x.get("payer_id") for x in sends if x["claim_id"] == pcn and x["freq"] != "8" and x.get("payer_id")
+               and x["date"] < lead})
     answered |= before          # the claim the payer received, though its 837 is dated the day after an answer that day
     last = max((str(x.get("date") or "")[:10] for x in fx["r835"]["rows"] if x.get("pcn") == pcn and x.get("status") != "22"
                 and str(x.get("date") or "")[:10] < ans), default="")
@@ -4694,16 +4719,19 @@ def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis: 
     from .detect import payer_company
     mine = payer_company(f.get("payer_group"))
     sends = fx.get("s837") or []
-    answered = {s["payer_id"] for s in sends if s["claim_id"] == f.get("patient_control_number") and s["date"] <= answer and s.get("payer_id")
-                and not _837_elsewhere(s, mine)}      # never a send to another company ([4] of 5 Dec 2026)
+    # the claim the item's answer answered: the one the payer had received by the answer's received date
+    recv = answered_received(fx, answer)
+    # the payer ids the payer is known by, from the claim it received (_known_ids: never a bill to the patient's other
+    # plan, [4] of 5 Dec 2026); with no received date on file, those of the sends of the claim id up to the answer
+    known = _known_ids(fx, answer_receipt(fx, answer)[0], recv, mine, voids=True)
+    answered = known if known is not None else {s["payer_id"] for s in sends if s["claim_id"] == f.get("patient_control_number")
+                                                and s["date"] <= answer and s.get("payer_id")}
     # every send of the bill to the payer, whatever services it carried (a corrected claim may bill the service under
     # another code): a void is no claim
     ours = sorted((s for s in sends if s.get("freq") != "8" and ((s.get("payer_id") in answered)
                                                                   or (bool(mine) and _837_payer(s)[1] == mine))), key=lambda s: s["date"])
     grp = f.get("payer_group") or "the payer"
     from .settled import SEND_LEAD_DAYS, same_company
-    # the claim the item's answer answered: the one the payer had received by the answer's received date
-    recv = answered_received(fx, answer)
     floor = _add(answer, -SEND_LEAD_DAYS) or answer
     later = [s for s in ours if (s["date"] > recv if recv else s["date"] >= floor)]
     if not later and not ours:
