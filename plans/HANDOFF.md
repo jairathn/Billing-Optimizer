@@ -22,7 +22,7 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (5 Dec 2026, afternoon UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's goals are in CLAUDE.md; the plan that serves them; the service split being built
+### Now (5 Dec 2026, afternoon UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's goals are in CLAUDE.md; the plan that serves them; the service split specified, not built; the libraries pinned
 
 On 5 Dec the owner set out what the software is for, and asked for Claude's reading of it to be written into CLAUDE.md
 ("What the software is for", near the top). Read that first: this block is the plan that serves it. The owner's newest
@@ -31,9 +31,8 @@ answer and the dashboard's answer to match." So every money answer Claude gives 
 against Claude's own count, and a question the dashboard cannot answer is a gap to build.
 
 **Start here.**
-1. `git log --oneline origin/main | head`. If a commit there names the service split, it shipped: check /api/health on
-   both sites shows it, then go to the plan (2 below). If not, the build below was lost with its container: rebuild it
-   from the spec in 1.
+1. `git log --oneline origin/main | head`. This block, CLAUDE.md's goals and the pinned libraries are on main. The
+   service split (1 below) was not built: it is the first thing to build.
 2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes.
 3. The owner holds a git bundle of every branch this session never pushed, `remitwatch-unfinished-2026-12-05.bundle`
    (34 branches). One of them is the insurer map's `wip/imap-integ` (43dea2f, 42 commits that are on no remote). If this
@@ -69,7 +68,18 @@ worked on our current list." On the private copy of the 24 Nov data, release cod
   the pricing basis.
 - The live site has analysed newer data than the copy, so it shows its own figures.
 
-**1. In flight: the service split (task 718), so that the dashboard answers that question itself.** The spec:
+**The owner's other answers of 5 Dec (afternoon).**
+- "If a payment isn't posted within a certain amount of time, is that something we catch?" Yes, on the server only:
+  C4 (section 3 below has the rule, the 24 Nov copy's count and the gap to build).
+- Pin the libraries: yes, done. requirements.txt names all 42 runtime libraries at the exact versions the four
+  environments passed with (FastAPI 0.165.2, Starlette 1.10.0, anthropic 2.17.0, cryptography 51.0.1, pydantic
+  2.14.4), and requirements-dev.txt pins pytest, httpx and cfn-lint. Move a version only on purpose: the new version in
+  requirements.txt on a branch, a fresh virtual environment, the four environments, then main (CLAUDE.md, "Tests").
+  The commit that pinned them made the server rebuild its image once.
+- "Finish ASAP. You're burning too much usage." The owner stopped this session's agents to save usage. Use as few
+  agents as the work allows, and say what a large run will cost before starting it.
+
+**1. Next to build: the service split (task 718), so that the dashboard answers that question itself.** The spec:
 - remitwatch/codes.py: `is_radiation_code(code)`: the code's base (read the way `_SKIN_CODE` reads one, an `HC:` prefix
   and modifiers dropped) is in `RADIATION_CODES` or starts with 77, today's `code_category(...) == "radiation"` rule in
   one place. `service_family_of_code(code)`: "skin_substitute" when `skin_substitute_kind` names it, else "radiation",
@@ -205,8 +215,7 @@ sites' health. Nothing waits for a big release.
    every single provider, so we know their opportunities for growth" (the owner), each as a hardcoded figure from the
    835s and EMA's Production report that updates every cycle, then build in that order. Only the server reads Production
    today.
-9. **The rest.** Pin the libraries (the owner's decision; recommended before the next code release, the fourth 4 Dec
-   block says why); the charge record (#680); the pricing basis (#712), with Work now's expected money back worked out
+9. **The rest.** The charge record (#680); the pricing basis (#712), with Work now's expected money back worked out
    again on Work now's own items; the ModMed sandbox test of visit notes (#621).
 
 Parked until the owner says yes: the judge read of the owner's line (534 items) and of the rest of the closed money.
@@ -1609,7 +1618,7 @@ own, never through `plans/tools/shard.sh` or `four_envs.sh` (they unset every RE
 there): `REMITWATCH_PRIVATE_WORDS=<the list> python3 -m pytest -q tests/test_docs.py tests/test_style.py`.
 
 The four environments: `plans/tools/four_envs.sh <tree> <tag>` with `PY_NEWEST`, `PY312` and `PY311` naming the three
-interpreters. Build them with `uv venv -p <python> <dir>` and `uv pip install -p <dir>/bin/python --upgrade -r
+interpreters. Build them with `uv venv -p <python> <dir>` and `uv pip install -p <dir>/bin/python -r
 requirements-dev.txt` (Python 3.12 with SQLite 3.45: `/usr/bin/python3.12`; Python 3.11.1 with SQLite 3.40.0: `uv python
 install 3.11.1`). A full python3 run takes about 15 minutes in three shards and about 3 GB of temporary space.
 
@@ -2333,8 +2342,8 @@ shares the volume). Also the chaos round 0 backlog in `wip/plans:plans/wire/chao
 
 ## 5. How to work here
 
-- **Test environments**: `python3` (newest Python, SQLite 3.5x); a fresh venv with `pip install --upgrade -r
-  requirements-dev.txt` (newest libraries); Python 3.12 with SQLite 3.45 (Ubuntu's `python3.12`); Python 3.11.1 with SQLite
+- **Test environments**: `python3` (newest Python, SQLite 3.5x); a fresh venv with `pip install -r
+  requirements-dev.txt` (the pinned libraries both sites run); Python 3.12 with SQLite 3.45 (Ubuntu's `python3.12`); Python 3.11.1 with SQLite
   3.40.0 (`uv python install 3.11.1`, then a venv). Unset `ANTHROPIC_BASE_URL` and every `SRFAX_`, `DROPBOX_`, `TRIZETTO_`,
   `SMTP_`, `MODMED_` variable before running tests. `plans/tools/shard.sh` runs the suite in three parallel shards (about
   5 minutes per environment on 4 CPUs).

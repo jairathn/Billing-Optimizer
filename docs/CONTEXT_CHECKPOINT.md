@@ -693,7 +693,8 @@ Owner decisions still open:
 - The default dashboard user name is the practice's initials. Changing it changes the login of every site that does not
   set `REMITWATCH_USER`, so each live site's settings come first.
 - Protecting main with a required review also makes the changes a Claude session pushes wait for an approval.
-- Package versions are not pinned: the two sites can run the same commit on different library versions.
+- Package versions are pinned (requirements.txt names every library at one exact version, since 5 Dec 2026): both
+  sites run the same libraries, and a version moves only when that file changes.
 
 ## Release of the review fixes, and what the EMA wiring still needs (November 22, 2026, evening)
 

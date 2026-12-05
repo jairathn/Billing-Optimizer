@@ -183,8 +183,10 @@ its check is rebuilt once, a lock left by a dead run is removed). It never edits
 ## Tests: four environments, all must pass
 
 - `python3 -m pytest -q`: the newest Python with a recent SQLite (3.5x).
-- The same with the newest libraries (a fresh virtual environment with `pip install --upgrade -r requirements-dev.txt`):
-  FastAPI and Starlette change behaviour between versions.
+- The same in a fresh virtual environment with `pip install -r requirements-dev.txt`: the exact libraries both sites
+  install (requirements.txt pins every one, the owner's decision of 5 Dec 2026; install the same file in the two
+  environments below). To move a version, change it in requirements.txt on a branch and run all four with it: FastAPI
+  and Starlette change behaviour between versions.
 - Python 3.12 with SQLite 3.45: what the AWS image (python:3.12-slim) and CI run. SQL must not name an outer table
   inside a subquery's ORDER BY.
 - Python 3.11 with SQLite 3.40.0: Vercel's SQLite (`uv python install 3.11.1`; that build carries SQLite 3.40.0). No SQL
