@@ -491,6 +491,43 @@ def _svc_keys(f: dict, ev: dict | None = None) -> set[tuple]:
     return {(b, d, str(c)) for c in (f.get("procedure_code"), f.get("original_procedure_code")) if c} if d else set()
 
 
+_LISTS_LINES = ("EMA_DENIED", "NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT")   # items whose evidence 'lines' are [code, date, ...]
+
+
+def _services(f: dict, ev: dict | None = None) -> list[set[tuple]]:
+    """The services an item's money is on (C-1, the fix round check of 4 Dec 2026), each as the keys (bill, date, code) it is
+    known by: one line's item, its one service under its code and the code it was billed as; a whole claim's denial, each
+    service it lists unpaid, on its own date; an item about a claim's lines (a denial EMA alone shows, a claim nobody
+    answered), each line its evidence lists; else each code _svc_keys gives it. Among several, a line the rules never pursue
+    on its own is left out (a post-op visit, G2211, a line billed under $1). A credit holds all of the item's money when each
+    of these is one of the credit's lines."""
+    whole_claim = f.get("signal") in ("NO_ANSWER", "CREDIT_BALANCE") or not f.get("line_key")
+    keys = _svc_keys(f, ev if whole_claim else None)
+    if not whole_claim or not keys:
+        return [keys] if keys else []
+    b, d, ev = _bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10], ev or {}
+
+    def pairs_of(name: str) -> list:                # [code, date, ...] entries; anything else is skipped
+        got = ev.get(name)
+        return [x for x in got if isinstance(x, (list, tuple)) and len(x) >= 2 and x[0]] if isinstance(got, (list, tuple)) else []
+    pairs = pairs_of("unpaid") or (pairs_of("lines") if f.get("signal") in _LISTS_LINES else [])
+    if pairs:
+        # (a line's third entry, where it has one, is its charge or its open balance in cents: 'lines' of a claim nobody
+        # answered, of a denial EMA alone shows and of a claim never sent; a whole claim's 'unpaid' names code and date only)
+        out = [((b, str(x[1] or d)[:10], str(x[0])), x[2] if len(x) > 2 else None) for x in pairs]
+    elif f.get("signal") == "NO_ANSWER" or ev.get("codes"):
+        out = [(k, None) for k in sorted(keys)]         # every code it lists is a service of its own
+    else:
+        return [keys]
+    # a line the rules never pursue on its own holds none of the item's money, so no credit needs to hold it: a post-op visit
+    # or G2211 (archive_rules.NO_CODE, as detect.py: nothing to appeal) and a line whose known charge or balance is under $1
+    # (detect._no_charge: nothing is owed on it). A charge that is not known is money
+    from .archive_rules import NO_CODE
+    from .detect import _no_charge
+    return [{k} for k, amount in out
+            if k[2] not in NO_CODE and not (type(amount) in (int, float) and _no_charge(amount))]
+
+
 def _is_denial(f: dict) -> bool:
     return f.get("signal") == "EMA_DENIED" or (f.get("category") in ("denial", "bundling") and f.get("signal") not in ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT"))
 
@@ -529,7 +566,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
     money on the same service (bill, date and code) waits under it: state waiting, rule 'listed_under', the kept item
     named, worth $0 in the totals (selfcheck.expected_value). In this order:
       F    a denial whose state is the credit on its line (credit_refund, patient_paid_co) under the credit balance item of
-           that line: the credit item carries the refund or the appeal; when the patient's own payment settled that credit
+           that line: the credit item carries the refund or the appeal, when it holds all of the item's money (each service
+           _services gives the item is one of its lines: C-1); when the patient's own payment settled that credit
            (credit_settled_by_patient, #677), under that verdict an item of that line decided as the credit on its line
            that is no denial, and a denial of that line whose every reason is one of NOT_OURS_OR_NOT_COVERED
            (_not_ours_only): nothing is left on the line;
@@ -627,9 +665,13 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
     for fid in sorted(rows):                                            # F: an item the credit on its line carries
         if rows[fid].get("signal") == "CREDIT_BALANCE" or not may_wait(fid):
             continue
-        # a denial, or any other item (an underpayment) decided as the credit on its line: the refund is one piece of work
+        # a denial, or any other item (an underpayment) decided as the credit on its line: the refund is one piece of work,
+        # when the credit holds all of the item's money: each of its services is one of the credit's lines (C-1, the fix
+        # round check of 4 Dec 2026). A whole claim's denial of the visit the patient paid for and of a biopsy to correct
+        # and send again holds the biopsy's money too, which the visit's credit never carries: it stays listed on its own
         yields = (got.get(fid) or {}).get("rule") in YIELD_RULES
-        keep = find(fid, "credit", lambda k: True) if yields else None
+        need = _services(rows[fid], ev(fid)) if yields else []
+        keep = find(fid, "credit", lambda k: all(s & _svc_keys(k, ev(k["finding_id"])) for s in need)) if yields else None
         if keep:
             wait(fid, keep)
         elif (yields and not _is_denial(rows[fid])) or (_is_denial(rows[fid]) and _not_ours_only(rows[fid], got.get(fid) or {}, ev(fid))):
