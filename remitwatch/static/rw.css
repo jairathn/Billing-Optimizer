@@ -780,6 +780,10 @@ td.day sup.muted { display: none; } /* the unexplained asterisk: the estimate is
 .td-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }
 .td-strip a.td-due { display: inline-block; margin-top: var(--sp-2); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); color: var(--danger); }
 .td-strip a.td-due:hover { text-decoration: underline; }
+/* the line under Work now: its parts by service (skin substitutes and radiation apart), each a link to its own list */
+.td-strip .td-split { margin-top: var(--sp-2); }
+.td-strip .td-split a { display: inline; color: var(--text-2); }
+.td-strip .td-split a:hover, .td-strip .td-split a:focus-visible { color: var(--text); text-decoration: underline; }
 #tdMoreSlot .oneline { margin: 0 0 var(--sp-2); }
 /* What changed and Bigger wins side by side; each change row is its own link */
 .td-pair { margin-top: var(--sp-6); }

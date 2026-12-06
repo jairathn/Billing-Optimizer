@@ -91,7 +91,7 @@ const KIND_SHORT = {fix:'Correct it in EMA and resend it the way the item says.'
   note:'Send the appeal letter with the visit note from EMA.', rule:'Send the appeal letter; it cites the coding rule.',
   rate:'Ask the payer to reprocess at its usual rate.', check:'Decide: other payer, the patient, appeal, or let go.'};
 const ROWS = 20;
-const DESK_DEFAULTS = {kind:'', payer:'', status:'all', deadline:'', state:'todo', ema:'', q:'', sort:'value', signal:'', paid:'', min:'', year:'', handling:'', owner:'', pattern:''};
+const DESK_DEFAULTS = {kind:'', payer:'', status:'all', deadline:'', state:'todo', ema:'', q:'', sort:'value', signal:'', paid:'', min:'', year:'', handling:'', owner:'', pattern:'', family:''};
 const ALERT_FLOOR = 50000;          // a payer change worth less than $500 takes no line on a category page
 const CHANGE_WORDS = {RAMP:'ramping up', RISING:'climbing', RESUMED:'back again'};
 const BULK_WORDS = {in_progress:'Mark started', appealed:'Mark sent', dismissed:'Let go', open:'Back to To do'};
@@ -170,13 +170,14 @@ async function deskTab(v, key){
   const typed = String(f.q||'').slice(0,200);
   let sent = ''; try { sent = encodeURIComponent(typed); } catch(e){ sent = encodeURIComponent(typed.replace(/[\uD800-\uDFFF]/g,'')); }
   const find = Object.assign({cache:'no-store'}, sent ? {headers:{'X-Search':sent}} : {});
-  const scope = {category:D.cat, live:1, payer:f.payer, status:f.status, deadline:f.deadline, signal:f.signal, paid:f.paid, min:f.min, year:f.year, handling:f.handling, state:f.state, ema:f.ema, pattern:f.pattern};
+  // the services (the Service select, or a part's link on Today): on the list, its counts, the tiles, the export and bulk appeal
+  const scope = {category:D.cat, live:1, payer:f.payer, status:f.status, deadline:f.deadline, signal:f.signal, paid:f.paid, min:f.min, year:f.year, handling:f.handling, state:f.state, ema:f.ema, pattern:f.pattern, family:f.family};
   // every list lists the owner's work after the billers' items, counted apart and findable (CRITIQUE_biller change 19, widened
   // to every contract question and the payment vendors' fees on 1 Dec 2026); the owner's segment lists only theirs
   const listUrl = n => '/api/findings?'+qs(Object.assign({}, scope, {kind:f.kind, sort:f.sort, limit:n, offset:0, owner_last:1, owner:f.owner}));
   // the tiles count under the chosen kind of work and reason; the kinds of work under the chosen tile, payment window and search
   const [b, dk, res, why, payers] = await Promise.all([briefNow,
-    api('/api/desk?'+qs({category:D.cat, payer:f.payer, min:f.min, status:f.status, deadline:f.deadline, paid:f.paid, kind:f.kind, reason:f.signal, year:f.year, handling:f.handling, state:f.state, ema:f.ema, pattern:f.pattern, tileset:'state', owner:f.owner}), find),
+    api('/api/desk?'+qs({category:D.cat, payer:f.payer, min:f.min, status:f.status, deadline:f.deadline, paid:f.paid, kind:f.kind, reason:f.signal, year:f.year, handling:f.handling, state:f.state, ema:f.ema, pattern:f.pattern, family:f.family, tileset:'state', owner:f.owner}), find),
     api(listUrl(lim), find),
     f.kind ? api('/api/worklist/counts?'+qs(Object.assign({}, scope, {signal:'', kind:f.kind, owner:f.owner})), find) : Promise.resolve(null),
     payerList()]);
@@ -240,6 +241,7 @@ async function deskTab(v, key){
   if(f.handling === 'written_off') chips.push(chip('handling', 'Written off in EMA, still workable'));
   if(f.ema) chips.push(chip('ema', esc((WL_EMA.find(x=>x[0]===f.ema)||['',f.ema])[1])));
   if(f.min) chips.push(chip('min', `Over $${esc(f.min)}`));
+  if(f.family) chips.push(chip('family', `Service: ${esc(serviceWords(f.family))}`));
   if(f.q) chips.push(chip('q', `“${esc(f.q)}”`));
   // a reason this payer is known not to pay: one click takes it off the lists (and keeps new ones off)
   if(f.signal && f.payer && !closed && !waiting && !NEVER_HIDDEN.has(f.signal)) chips.push(`<button class="ghost small" id="hideRule" title="Its open items go to Let go with your note, and new ones will too. Undo it under Hidden.">Hide “${esc(shortOf(b, f.signal))}” for ${esc(f.payer)}</button>`);
@@ -302,7 +304,7 @@ async function deskTab(v, key){
       <span class="lh-tools">${sel('kind','Kind of work',kopts,f.kind||'')}${sel('payer','Payer',[['','Any payer'],...plist.map(p=>[p,p])],f.payer)}${sel('sort','Order',orders,f.sort)}
       <input data-f="q" maxlength="200" aria-label="Search this list" placeholder="Search  /" title="${showPhi()?'Patient, claim number or code':'Claim number or code'}" value="${esc(f.q)}"><button class="ghost" id="moreF" aria-expanded="${moreOpen}">Filters</button><button class="ghost" id="wlCsv">Export</button></span>
       ${startLbl ? `<button class="primary wk-go" id="startFirst" title="Open the first item of this list; j and k move through it">${startLbl}</button>` : ''}</div>
-    <div class="more-f" ${moreOpen?'':'hidden'}><span class="ph-only">${sel('kind','Kind of work',kopts,f.kind||'')}${sel('sort','Order',orders,f.sort)}<input data-f="q" maxlength="200" aria-label="Search this list" placeholder="Claim number or code" value="${esc(f.q)}"></span>${sel('min','Amount',[['','Any amount'],['20','Hide under $20'],['100','Hide under $100'],['500','Hide under $500']],f.min)}${sel('state','State',wlStatesFor(sk.n, f),f.state||'')}${sel('year','Service year',[['','Any service year'],...years.map(y=>[y,'Services of '+y])],f.year||'')}${sel('ema','What EMA shows',WL_EMA,f.ema||'')}${sel('deadline','Filing date',WL_DEADLINES,f.deadline||'')}${sel('status','Status',WL_STATUSES.concat(WL_STATUSES.some(x=>x[0]===f.status)?[]:[[f.status,f.status]]),f.status)}<button class="ghost" id="wlClear">Reset all filters</button><button class="ghost dock-only" id="wlCsvDock">Export</button></div>
+    <div class="more-f" ${moreOpen?'':'hidden'}><span class="ph-only">${sel('kind','Kind of work',kopts,f.kind||'')}${sel('sort','Order',orders,f.sort)}<input data-f="q" maxlength="200" aria-label="Search this list" placeholder="Claim number or code" value="${esc(f.q)}"></span>${sel('min','Amount',[['','Any amount'],['20','Hide under $20'],['100','Hide under $100'],['500','Hide under $500']],f.min)}${sel('state','State',wlStatesFor(sk.n, f),f.state||'')}${sel('family','Service',wlServices(f.family||''),f.family||'')}${sel('year','Service year',[['','Any service year'],...years.map(y=>[y,'Services of '+y])],f.year||'')}${sel('ema','What EMA shows',WL_EMA,f.ema||'')}${sel('deadline','Filing date',WL_DEADLINES,f.deadline||'')}${sel('status','Status',WL_STATUSES.concat(WL_STATUSES.some(x=>x[0]===f.status)?[]:[[f.status,f.status]]),f.status)}<button class="ghost" id="wlClear">Reset all filters</button><button class="ghost dock-only" id="wlCsvDock">Export</button></div>
     ${chips.length || f.kind ? `<div class="wk-chips">${chips.join('')}${f.kind ? `<span class="wk-how"><b>What to do:</b> ${esc(doText(f.kind))}</span>` : ''}</div>` : ''}
     ${f.kind ? reasonChips : ''}
     ${emaOn ? '<div id="emaBatchMsg" class="small muted wk-ema-msg" role="status"></div>' : ''}
@@ -369,7 +371,7 @@ async function deskTab(v, key){
   v.querySelectorAll('.seeA').forEach(a=>a.onclick=e=>{ e.preventDefault(); const x = (state.alertsNew||[]).find(y=>y.alert_id===a.dataset.id); if(x && typeof seeAlert==='function') seeAlert(x); });
   const st = v.querySelector('#startFirst'); if(st) st.onclick = () => { if(res.items.length) openDetail(res.items[0].finding_id); };
   const eb = v.querySelector('#emaBatch'); if(eb) eb.onclick = () => emaBatch(eb, v.querySelector('#emaBatchMsg'));
-  const fe = v.querySelector('#fxEverything'); if(fe) fe.onclick = () => appealEverything({payer: f.payer || '', after: render});
+  const fe = v.querySelector('#fxEverything'); if(fe) fe.onclick = () => appealEverything({payer: f.payer || '', family: f.family || '', after: render});
   const hr = v.querySelector('#hideRule'); if(hr) hr.onclick = () => hideReason(f.payer, f.signal, shortOf(b, f.signal), () => set({signal: ''}, '#listHead'));
   hiddenLine(v.querySelector('#hiddenLine'));
   const mr = v.querySelector('#moreRows'); if(mr) mr.onclick = () => { const y = window.scrollY; state.lim[key] = lim + ROWS; render().then(()=>window.scrollTo(0, y)); };
@@ -646,7 +648,7 @@ function fixOnce(key, b){
 async function deskDetails(key, el, b, dk, set, f, find){
   const D = DESKS[key];
   // counted under the page's own payer, amount, payment window and search, so each number opens a list of that size
-  const base = {category:D.cat, live:1, status:'open,in_progress', payer:f.payer, min:f.min, paid:f.paid};
+  const base = {category:D.cat, live:1, status:'open,in_progress', payer:f.payer, min:f.min, paid:f.paid, family:f.family};
   const [all, inw] = await Promise.all([api('/api/worklist/counts?'+qs(base), find), api('/api/worklist/counts?'+qs(Object.assign({}, base, {deadline:'valid'})), find)]);
   const inMap = Object.fromEntries((inw.signals||[]).map(s=>[s.signal, s]));
   const sigs = (all.signals||[]).filter(s=>s.signal);

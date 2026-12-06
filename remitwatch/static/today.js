@@ -145,7 +145,7 @@ async function todayTab(v){
   tdBindStrip(v.querySelector('#tdCountsSlot'), null);
   bindBatches(v, b);
   const sk = v.querySelector('[data-skin-go]'); if(sk) sk.onclick = e => { if(e) e.preventDefault(); goWork({state:'skin_policy', status:'all', deadline:'', sort:'shortfall'}); };
-  const og = v.querySelector('[data-owner-go]'); if(og) og.onclick = e => { if(e) e.preventDefault(); goWork(Object.assign({}, (b.owner_work || {}).go || {})); };
+  tdBindOwner(v, b);
   const all = v.querySelector('#allBatches'); if(all) all.onclick = () => { v.querySelector('#batchList').innerHTML = batchRows(b, b.batches); bindBatches(v, b); all.remove(); };
   v.querySelectorAll('.seeA').forEach(x=>x.onclick=e=>{ if(e) e.preventDefault(); const a = alerts.find(y=>y.alert_id===x.dataset.id); if(a && typeof seeAlert==='function') seeAlert(a); });
   const gw = v.querySelector('#goWins'); if(gw) gw.onclick = e => { if(e) e.preventDefault(); state.tab='wins'; location.hash='wins'; render(); };
@@ -173,7 +173,52 @@ async function todayTab(v){
 function tdOwnerHtml(b){
   const o = b && b.owner_work;
   if(!o || !o.n) return '';
-  return `<div class="oneline"><a href="#" data-owner-go="1" title="A payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees: the owner settles each once with the payer or the vendor, so no biller appeals them.">${esc(o.label || 'Contract questions for the owner')}: ${Number(o.n).toLocaleString()}, ${money(o.cents)}</a>. Not in Work now or the plan: the owner settles each once with the payer or the vendor.</div>`;
+  // its parts by service that are not zero, each opening its own list (nothing when one part is the whole line)
+  const parts = tdPartLinks(o.parts, o, 'owner-part');
+  return `<div class="oneline"><a href="#" data-owner-go="1" title="A payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees: the owner settles each once with the payer or the vendor, so no biller appeals them.">${esc(o.label || 'Contract questions for the owner')}: ${Number(o.n).toLocaleString()}, ${money(o.cents)}</a>. Not in Work now or the plan: the owner settles each once with the payer or the vendor.${parts ? ` By service: ${parts}.` : ''}</div>`;
+}
+// the owner's line opens its list, and each of its parts its own
+function tdBindOwner(el, b){
+  const o = (b && b.owner_work) || {};
+  const og = el.querySelector('[data-owner-go]'); if(og) og.onclick = e => { if(e) e.preventDefault(); goWork(Object.assign({}, o.go || {})); };
+  el.querySelectorAll('[data-owner-part]').forEach(x => { const p = (o.parts || []).find(q => q.family === x.dataset.ownerPart); if(!p || !p.go) return;
+    x.onclick = e => { if(e) e.preventDefault(); goWork(Object.assign({}, p.go)); }; });
+}
+// The service split (the owner's goal of 5 Dec 2026: skin substitutes and radiation apart, money the owner counts as not
+// coming back, for the owner's own analysis only; the lists keep working them). A figure's parts come from the server
+// (api.family_parts: each with its count, its exact cents and its own filter). Words: api.FAMILY_WORDS
+const SERVICE_WORDS = {other: 'Without skin substitutes and radiation', radiation: 'Radiation', skin_substitute: 'Skin substitutes', unlabeled: 'Not labeled yet'};
+const SERVICE_PICK = ['other', 'radiation', 'skin_substitute'];     // the Worklist's Service select ("Not labeled yet" while chosen)
+const UNLABELED_TIP = 'Saved before the service label: the next analysis labels these items.';
+function serviceWords(fam){ return String(fam || '').split(',').filter(Boolean).map(k => SERVICE_WORDS[k] || k).join(', '); }
+// whole dollars for parts that add up to the whole as money() shows it: each part's cents rounded down to dollars, then
+// the dollars still missing go one each to the parts with the most cents left over (ties in the parts' order). null
+// when that cannot be done (parts that do not add up to the whole)
+function splitDollars(cents, whole){
+  const W = Number(whole) || 0, target = (W < 0 ? -1 : 1) * Math.round(Math.abs(W) / 100);
+  const base = cents.map(c => Math.floor((Number(c) || 0) / 100)), rest = cents.map((c, i) => (Number(c) || 0) - 100 * base[i]);
+  let left = target - base.reduce((s, x) => s + x, 0);
+  if(left < 0 || left > cents.length) return null;
+  rest.map((r, i) => i).sort((a, c) => rest[c] - rest[a] || a - c).slice(0, left).forEach(i => { base[i] += 1; });
+  return base;
+}
+// a figure's parts as links (data-<attr> is the family), in whole dollars that add up to the whole shown, the exact cents
+// on hover. Nothing when there is one part and it is labeled (it would say the figure again), or when the parts are not
+// the whole to the item and the cent
+function tdPartLinks(parts, whole, attr){
+  const ps = (parts || []).filter(p => p && p.n);
+  if(!whole || !ps.length || (ps.length < 2 && ps[0].family !== 'unlabeled')) return '';
+  if(ps.reduce((s, p) => s + (p.n || 0), 0) !== whole.n || ps.reduce((s, p) => s + (p.cents || 0), 0) !== whole.cents) return '';
+  const d = splitDollars(ps.map(p => p.cents || 0), whole.cents);
+  if(!d) return '';
+  const exact = c => (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const shown = x => (x < 0 ? '-' : '') + '$' + Math.abs(x).toLocaleString();
+  return ps.map((p, i) => `<a href="#" data-${attr}="${esc(p.family)}" title="${esc(exact(p.cents || 0) + (p.family === 'unlabeled' ? '. ' + UNLABELED_TIP : ''))}">${esc(SERVICE_WORDS[p.family] || p.label || p.family)} ${shown(d[i])} (${Number(p.n).toLocaleString()})</a>`).join(' · ');
+}
+// Today's line under Work now: its parts by service
+function tdSplitHtml(whole){
+  const links = whole ? tdPartLinks(whole.parts, whole, 'td-part') : '';
+  return links ? `<div class="td-sub td-split">${links}</div>` : '';
 }
 // the owner's skin substitute policy (28 Nov 2026): what it sets aside, in one quiet line (results.skin_policy_figure, the one
 // figure Results and the weekly summary show); never in Work now or the plan
@@ -219,6 +264,7 @@ function tdStripHtml(td, b){
         <a href="#" data-td="followup_due" title="${esc(TD_STATES[1][3])}"><i class="fu"></i>Follow-ups due ${money(fu.cents||0)} (${Number(fu.n||0).toLocaleString()})</a></div>
       ${due && due.n ? `<a href="#" class="td-due" data-td="todo_week" title="Inside Work now: not sent yet, and the filing window closes within 7 days (step 1 of the plan)">Of which closes in 7 days: ${money(due.cents)} (${Number(due.n).toLocaleString()})</a>`
         : (due ? '<span class="td-sub">Nothing in it closes within 7 days.</span>' : '')}
+      ${tdSplitHtml(whole)}
     </div>`;
   } else left = `<div class="td-whole"><span class="lbl">Work now</span><span class="fig">–</span><span class="td-sub">${td === undefined ? 'Counting…' : ''}</span></div>`;
   const back = sw && sw.after_flag_cents ? ` · ${money(sw.after_flag_cents)} came back after flagging` : '';
@@ -453,6 +499,10 @@ function tdBindCounts(el, td){
       if(TD_DATA[key]){ tdGoData(TD_DATA[key]); return; }
       goWork(Object.assign({}, go)); };
     x.onclick = open; x.onkeydown = e => { if(e.key === 'Enter' || e.key === ' ') open(e); }; });
+  // Work now's parts by service (the line under it): each opens its own list
+  const parts = (st.todo || {}).parts || [];
+  el.querySelectorAll('[data-td-part]').forEach(x => { const p = parts.find(q => q.family === x.dataset.tdPart); if(!p || !p.go) return;
+    x.onclick = e => { if(e) e.preventDefault(); goWork(Object.assign({}, p.go)); }; });
   tdBindLinks(el);
 }
 function tdBindScore(el, sb){
@@ -487,6 +537,11 @@ function winsTeaser(b){
 // ---------------------------------------------------------------- Worklist
 const WL_DEADLINES = [['valid','Window still open'],['week','Closes within 7 days'],['month','Closes within 30 days'],['decide','To decide (no filing date, paid in the last 120 days)'],['older','No filing date, paid before that'],
   ['followup','Sent over 30 days ago, not paid'],['missed','Window closed in the last 30 days'],['none','No filing date'],['expired','Window closed'],['','Any date']];
+// the Worklist's Service select (the service split): any service, the three families, and "Not labeled yet" while chosen
+function wlServices(cur){
+  const opts = [['', 'Any service']].concat(SERVICE_PICK.map(k => [k, SERVICE_WORDS[k]]));
+  return cur && !opts.some(o => o[0] === cur) ? opts.concat([[cur, serviceWords(cur)]]) : opts;
+}
 const WL_STATUSES = [['open,in_progress','To do and started'],['open','To do'],['in_progress','Started'],['appealed','Sent'],['in_progress,appealed','Started and sent'],['resolved','Paid'],['lost','Lost'],['dismissed','Let go'],['all','Everything']];
 // the Worklist's scope (api.WORKLIST_CATEGORIES): the four claim pages, and the owner's work of any category ('owner'),
 // listed after them under "For the owner"
