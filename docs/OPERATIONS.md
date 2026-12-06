@@ -371,6 +371,27 @@ policy, even after it is turned off: the owner let it go, so it never counts as 
 anyway while the policy is on, press Started on it: a person's decision always wins, and Today's plan counts it at once,
 as Work now does.
 
+### Skin substitutes and radiation apart (the service split)
+
+The owner counts skin substitutes and radiation as money that will not come back, for the owner's own analysis only (the
+owner's goal of Dec 5, 2026). The lists keep showing and working them; the dashboard shows them as parts of their own:
+
+- Today: under Work now, one line splits it by service, for example "Without skin substitutes and radiation $12,400
+  (130) · Radiation $2,150 (21) · Skin substitutes $900 (2)" (invented figures). Each part is a link to its own list. The dollars are
+  whole dollars that add up to the Work now figure shown; hover over a part for its exact cents. The line is not shown
+  when one service is all of Work now. The owner's line ("Contract questions for the owner") shows its parts the same way.
+- The Worklist: Filters has a Service select (any service, without skin substitutes and radiation, radiation, skin
+  substitutes), with a chip that clears it. The list, its count line, the counts at the top, the export and Appeal
+  everything appealable all follow it.
+- Both exports have a Service column: Skin substitute, Radiation, Other, or Not labeled yet.
+
+An item's service comes from its codes, by rules: skin substitutes exactly as the Skin substitute label decides them (the
+two never disagree), radiation for a CPT code that starts with 77 or HCPCS G6001 to G6017, 0394T or 0395T (a modifier or
+an HC: prefix does not change it), and everything else is without skin substitutes and radiation. A whole-claim item or a
+rate pattern is radiation when any code it stands for is. The service is a label only: it changes no state, amount, order
+or decision. An item saved before the label shows as "Not labeled yet", a part of its own, until the next analysis (on
+Vercel, press "Run the analysis now" on the Data tab; a server analyses again at its next cycle, since the rules changed).
+
 A row past its own deadline and the payer's own limit but still open under a later window (a Medicare reopening, a corrected
 claim) shows that window's last day in the Due column ("Reopen by Dec 18", marked late). Every count dates it by the last
 day any of its windows stays open: "Closes in 7 days", "Due soonest", at risk in the next 14 days, and never among the
