@@ -5174,6 +5174,19 @@ def _skin_label_codes(item: dict) -> list[str]:
     return sorted({c for c in _pattern_codes(item) | {str(c) for _s, c in _service_keys(item) if c} if re.search(r"[A-Za-z0-9]", c)})
 
 
+def service_family(item: dict) -> str:
+    """The item's service family (the owner's goal of 5 Dec 2026: the dashboard shows skin substitutes and radiation as parts
+    of their own), the one rule every host uses: 'skin_substitute' whenever the Skin substitute label is set (skin_kind), so
+    the two never disagree; else 'radiation' when any code the label reads (_skin_label_codes) is a radiation code
+    (codes.is_radiation_code); else 'other', for an item with no code too. A label only, as skin_kind is: no state, outcome,
+    closure, ranking or decision reads it. detect stores it as findings.service_family; a row saved before that column has
+    NULL there, which the pages show as "Not labeled yet" until the next analysis (never guessed)."""
+    from .codes import is_radiation_code
+    if skin_kind(item):
+        return "skin_substitute"
+    return "radiation" if any(is_radiation_code(c) for c in _skin_label_codes(item)) else "other"
+
+
 def skin_code(item: dict) -> str | None:
     """The skin substitute code a labeled item's words name: its own billed code, or for an item with no line the first code
     it stands for of the kind its label shows (a whole-claim item may list a visit first)."""

@@ -44,7 +44,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
-from .codes import DRUG_RE, RADIATION_CODES, SKIN_SUBSTITUTE_RE, payer_group_kind
+from .codes import DRUG_RE, SKIN_SUBSTITUTE_RE, is_radiation_base, payer_group_kind
 from .pfs import PFS_INDICATORS
 
 ACTIVITY_VERSION = "6"      # bump when the tables or the way they are filled change; they are then rebuilt
@@ -191,7 +191,7 @@ def service_family(code: str | None) -> str:
         return "excision"
     if len(c) == 5 and c.isdigit() and c[:2] in ("12", "13", "14", "15"):
         return "repair"
-    if c in RADIATION_CODES or c.startswith("77"):
+    if is_radiation_base(c):
         return "radiation"
     if len(c) == 5 and c.isdigit() and c[0] == "8":
         return "pathology"

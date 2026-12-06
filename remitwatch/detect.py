@@ -324,6 +324,11 @@ EXTRA_FINDING_COLS = {
     # A/R pull that holds only a line's newest note never erases the day an earlier note was seen: the scoreboard's Worked
     # column counts the items worked week by week from them (results.year_figures)
     "work_days": "TEXT",
+    # the item's service family (the owner's goal of 5 Dec 2026, states.service_family): 'skin_substitute' (whenever
+    # skin_kind is set), 'radiation' or 'other', so the dashboard can show each figure's parts. NULL: a row saved before
+    # this column, a part of its own ("Not labeled yet") until the next analysis, never guessed. A label only: no state,
+    # outcome, closure, ranking or decision reads it, and the decision log does not track it (runlog.TRACKED)
+    "service_family": "TEXT",
 }
 WORK_DAYS_KEEP = 400            # the newest days kept on one item (a year of daily work and more)
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
@@ -14799,8 +14804,10 @@ class Detector:
         self.ema_counts["listed_under"] += self._ema_step("listed_once", once.listed_once, items, got, today=self.today,
                                                          conn=self.conn) or 0
         for r in items:
-            # every item's Skin substitute label, whatever its category and state (a label only: nothing below reads it)
+            # every item's Skin substitute label and service family, whatever its category and state (labels only: nothing
+            # below reads them)
             r["skin_kind"] = states.skin_kind(r) or ""
+            r["service_family"] = states.service_family(r)
             st = got.get(r["finding_id"])
             if not st:
                 continue

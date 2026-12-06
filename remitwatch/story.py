@@ -46,6 +46,7 @@ from typing import Any, Sequence
 from . import note_reader
 from . import states as S
 from .actions import OWNER_RULE_BACK
+from .codes import is_radiation_code
 from .states import day, tail, usd
 
 SOURCES = ("837", "835", "production", "ar", "weekly", "claim_status", "remitwatch")
@@ -1157,7 +1158,6 @@ WRITE_OFFS = ("auto_written_off", "written_off_while_pending", "written_off_at_p
 COB_CARCS = frozenset({"22"})
 AUTH_CARCS = frozenset({"197", "198", "243", "288", "15", "62", "39"})
 BENIGN_CODES = re.compile(r"^(113\d\d|114[0-4]\d|1711[01]|1700[034])$")
-RADIATION_CODES = frozenset({"77600", "77436", "77437", "77401", "G6001", "77280", "77290", "77300", "77334", "77417", "77427"})
 
 
 def _mark(rows: list[dict], *tags: str, kinds: Sequence[str] = (), limit: int | None = None) -> list[int]:
@@ -2167,7 +2167,7 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
             return (["the operative note showing the procedure was unrelated to the earlier surgery"],
                     f"CO-97 with N525 puts {code} inside another surgery's global period: when it was unrelated, the right modifier is 79 "
                     "(not 59 or XS); send a corrected claim with 79 or appeal with the note.")
-        if code in RADIATION_CODES:
+        if is_radiation_code(code):      # every radiation code (codes.is_radiation_code), the label's own rule
             return (["the treatment record of the course (each fraction and what was delivered)", "the physician's order for the course"],
                     f"{code} is a service separate from the radiation delivery it was bundled into, documented on its own in the treatment "
                     f"record.{paid_like}")

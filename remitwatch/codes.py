@@ -131,6 +131,15 @@ RADIATION_CODES = {"77401", "77402", "77407", "77412", "77427", "77431", "77432"
                    "77610", "77615", "77620", "G6001", "G6002", "G6003", "G6004", "G6005", "G6006", "G6007", "G6008",
                    "G6009", "G6010", "G6011", "G6012", "G6013", "G6014", "G6015", "G6016", "G6017", "0394T", "0395T"}
 
+
+
+def is_radiation_base(code: str) -> bool:
+    """The radiation rule on a code as it is given: in RADIATION_CODES, or any code that starts with 77 (CPT's radiation
+    oncology chapter). code_category and the provider tables' families (activity.service_family) read a code this way;
+    is_radiation_code reads a code's base first and then asks the same rule."""
+    return code in RADIATION_CODES or code.startswith("77")
+
+
 SKIN_SUBSTITUTE_RE = re.compile(r"^Q4[0-9]{3}$|^A2[0-9]{3}$|^C9[0-9]{3}$")
 DRUG_RE = re.compile(r"^J[0-9]{4}$")
 
@@ -173,6 +182,33 @@ def skin_substitute_kind(code: str | None) -> str | None:
     if is_skin_substitute_product(m.group(1)):
         return "product"
     return "application" if is_skin_substitute_application(m.group(1)) or m.group(1) in SKIN_FACILITY_APPLICATION_CODES else None
+
+
+# The owner's goal of 5 Dec 2026: the dashboard shows skin substitutes and radiation as parts of their own (the owner counts
+# them as money that will not come back, for the owner's own analysis only; the app keeps listing and working them). An
+# item's family is a label only (states.service_family decides it per item, findings.service_family keeps it): no state,
+# outcome, closure, ranking or decision reads it
+SERVICE_FAMILIES = ("skin_substitute", "radiation", "other")
+
+
+def is_radiation_code(code: str | None) -> bool:
+    """A radiation code, read as the Skin substitute label reads a code (any case, spaces around it, an HC: prefix and
+    modifiers after it dropped: "hc:77401:gc", "G6001 GC"), by the one radiation rule (is_radiation_base)."""
+    s = str(code or "").strip().upper()
+    if not s:
+        return False
+    m = _SKIN_CODE.match(s)
+    return is_radiation_base(m.group(1) if m else s)
+
+
+def service_family_of_code(code: str | None) -> str | None:
+    """One code's family: 'skin_substitute' when the Skin substitute label names it (skin_substitute_kind), else
+    'radiation' (is_radiation_code), else 'other'; None for no code at all."""
+    if not str(code or "").strip():
+        return None
+    if skin_substitute_kind(code):
+        return "skin_substitute"
+    return "radiation" if is_radiation_code(code) else "other"
 
 # Unlisted procedure codes (CPT) and not-otherwise-classified codes (HCPCS): each claim is priced on its own (an
 # unclassified drug, J3490, can be any drug), so the amounts a payer allowed for the code are no rate for another claim
@@ -300,7 +336,7 @@ def code_category(code: str | None) -> str:
         return "other"
     if code in EM_CODES:
         return "em"
-    if code in RADIATION_CODES or code.startswith("77"):
+    if is_radiation_base(code):
         return "radiation"
     if SKIN_SUBSTITUTE_RE.match(code):
         return "skin_substitute"
