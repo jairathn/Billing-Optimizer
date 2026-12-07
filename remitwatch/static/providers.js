@@ -232,6 +232,7 @@ function pvDraw(){
     {h: 'Pathology read', num: 1, f: r => r.path_only ? plural(r.path_only, 'bill', 'bills') : '–'},
     {h: 'Radiation', num: 1, f: r => r.radiation ? plural(r.radiation, 'treatment', 'treatments') : '–'},
     {h: 'Allowed, everything', num: 1, f: r => money(r.allowed_cents)},
+    {h: 'Paid by insurers', num: 1, f: r => money(r.paid_cents), tip: 'what the payers paid on these services, from their remittances (Ask calls it collections from insurers); patient payments are not in it'},
     {h: 'Allowed as share of charges', num: 1, f: r => pctv(r.allowed_share_of_charge)},
   ], {pick: true, picked: pv.pick});
   const recall = ov.recall || {};
