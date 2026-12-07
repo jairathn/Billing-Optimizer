@@ -933,7 +933,7 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
         if sc.audit_due(store.conn, today) and "audit" not in plan["skip"]:
             audit = _ema_step(out, "selfcheck_audit", sc.self_audit, store.conn, today=today)
             if audit and not audit.get("skipped"):
-                out["self_audit"] = {k: audit.get(k) for k in ("gaps_n", "gaps_cents", "wasted_n", "alert")}
+                out["self_audit"] = sc.audit_figures(audit)
                 ran.append("audit")
         out["housekeeping"] = _ema_step(out, "housekeeping_error", sc.housekeeping, mode="server", db_path=db_path,
                                         conn=store.conn, archive_result=out.get("archive_compact"), uploads=False)

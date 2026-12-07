@@ -3909,6 +3909,23 @@ def _owner_rule_figure() -> dict | None:
         conn.close()
 
 
+def _money_table_line() -> dict | None:
+    """Money on the table, as Results' panel says it (selfcheck.money_table, from meta, the same on both hosts): Today's
+    one line, opening that panel. None when it cannot be read (Today then says nothing of it)."""
+    from . import selfcheck
+    conn = db()
+    try:
+        t = selfcheck.money_table(conn, _day(0))
+    except Exception as exc:
+        runlog.caught(exc, "brief:money_table", level="warning")
+        return None
+    finally:
+        conn.close()
+    tot = (t.get("latest") or {}).get("totals") or {}
+    return {"text": t["words"]["today"], "on_table_cents": tot.get("on_table_cents"), "share_cents": tot.get("share_cents"),
+            "gap_cents": tot.get("gap_cents"), "this_week": t["this_week"]}
+
+
 @app.get("/api/brief")
 def brief(_: str = Depends(require_auth)):
     """Everything the home screen shows in one call: the open work still inside its filing window by the kind of work it
@@ -3927,6 +3944,7 @@ def brief(_: str = Depends(require_auth)):
         out["score_week"] = _score_week()
         out["skin_policy"] = _skin_policy_figure()
         out["owner_rule"] = _owner_rule_figure()
+        out["money_table"] = _money_table_line()
         fu = out.get("follow_ups") or {}
         behind = _data_behind_days()
         if fu.get("n") and behind is not None and behind > STALE_APPEAL_DAYS:

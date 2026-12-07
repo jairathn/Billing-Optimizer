@@ -756,7 +756,8 @@ def test_the_api_and_the_pages_use_one_set_of_words():
 
 def test_the_dashboards_copy_is_built_again_for_the_label():
     from remitwatch import cloud
-    assert cloud.SERVING_BUILD == "18"
+    # 18 made the copy again for the label; every later build (19: the self-audit's unsized lines) keeps it
+    assert int(cloud.SERVING_BUILD) >= 18
     assert detect.EXTRA_FINDING_COLS["service_family"] == "TEXT"
 
 

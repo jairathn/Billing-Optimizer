@@ -1574,7 +1574,8 @@ const out = {};
   out.save_disabled = /<button class="rs-send" disabled>/.test(spot);
   out.titles = ['state:work_now', 'state:cant_check', 'lift:worked:paid', 'lift:unworked:paid', 'work:let_go', 'work:person:Biller Two',
                 'cant:Separate payee', 'hours:investigate', 'denial_fix:0', 'returned:week:2026-10-26', 'returned:month:2026-10',
-                'closed:let_go', 'book:open:work_now', 'mark_taken_back', 'returned:action:fax', 'work:fax'].map(k => ctx.rsTitle(k));
+                'closed:let_go', 'book:open:work_now', 'mark_taken_back', 'returned:action:fax', 'work:fax',
+                'audit:gap:denials', 'audit:listed:not_posted', 'audit:held:other'].map(k => ctx.rsTitle(k));
   out.dash_tile = ctx.rsTile('Recovered', '–', 'after the first run', 'returned');
   out.full_tile = ctx.rsTile('Recovered', '$90.00', '1 item', 'returned', '', '', 9000);
   out.cents = [ctx.rsM(40), ctx.rsM(149), ctx.rsM(-250), ctx.rsBig(4000), ctx.rsBig(1234567)];

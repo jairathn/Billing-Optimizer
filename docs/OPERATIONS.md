@@ -579,6 +579,112 @@ Both hosts show the same figures from the same rules: the serverless site reads 
 that came after RemitWatch flagged an item needs the Results figures an analysis works out; a copy without them counts
 every closing payment as money back and says the part is worked out by the first run.
 
+### Money on the table (the weekly self-audit, by kind)
+
+Once a week the self-audit walks every line of a service from January 1, 2025 that its own rules (never the detection
+code) find with money still to recover inside a window, and counts each as held by the lists (an item in Work now or
+Waiting holds it), decided by a person (let go, accepted by the owner's policy, or marked paid by a person) or with no
+item (a gap). Results' panel "Money on the table" shows it by kind of money (`selfcheck.CATEGORY_ROWS`, one table the
+two 95s share): denials (a denial in its window and EMA's automatic write-offs still appealable), short payments (under
+the payer's own consistent rate), claims never answered, a second payer never billed, an open balance in EMA nobody
+answered, payments EMA never posted (whole checks, and the part of a check EMA posted short), takebacks, credits to
+refund or fix, payment fees withheld and the owner's line. A kind the rows do not name lands in Other, shown and never
+dropped.
+
+- **What the figure adds up.** Money on the table is the money to collect and the money to post (paid by the payer,
+  never posted in EMA), each a part of its own: what the lists hold plus what no item works. What a person decided is
+  shown beside it and never in the share. Credits (money owed back) and payment fees (money withheld) are named beside
+  it and never added (the owner's default). The share on the lists is in
+  dollars with the share of the lines beside it, rounded down (99.6% never shows as 100%). Dollars are whole on the page
+  and in the email, the exact cents on hover.
+- **The dollars of a line** are the audit's own: a denial's, an automatic write-off's or a claim never answered's usual
+  payment for the code less what came in (up to EMA's own amount, said beside it: the owner's choice 2, so these figures
+  dropped when 3c shipped), a short payment below the payer's rate, a second payer's or an open balance's EMA balance, a
+  payment EMA never posted, what a payer took back and never paid again. A line with no usual payment on file (fewer than
+  three paid one-unit lines of the code from the payer group) is never sized by a guess: it is counted in the lines with
+  its charge, never in the dollars ("U lines have no usual payment on file to size them ($C charged)"), and a denial of
+  such a code that was part paid is counted apart, never judged.
+- **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again: what
+  was taken, up to what the payments left short of the largest one; nothing when the payments left reach half of it (paid
+  again, or a duplicate payment returned). Dated by the window of the payer that took it back, from the day it did.
+  Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are counted in the payments' account below, not judged
+  claim by claim, and the row says so.
+- **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
+  owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
+  owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
+  back 60 days after the report that shows it (42 CFR 401.305); another payer's has no deadline (the owner's choice 7).
+  A credit item on the claim in Work now or Waiting lists it.
+- **Payment fees and the payments' account.** Every dollar of the 835s' payment adjustments (PLB) of 2025 or later is in
+  one named bucket: fees (AH, or CS, 72 or J1 whose reference names a fee), recouped (WO, FB, J1 above $0), returned (WO
+  or FB below $0), interest (L6), claim adjustments (CS, 72), and every other reason by its code with its dollars, said on
+  the takebacks and fees rows so no dollar is silent (text a file holds where a code belongs is counted as a reason that
+  could not be read, never shown). The fees make one line per payer and month: withheld, never money
+  on the table (recoverable $0: what to do about future payments is the owner's decision, choice 6); the owner's payment
+  fee item for that payer and month (on the owner's line) lists it.
+- **A check EMA posted only in part.** For a bill paid on a check EMA matched, the bill's net 835 money (every remittance,
+  from Production's first posting, a payment inside three weeks of EMA's newest posting counted only when it takes money
+  back, the whole checks EMA never posted left out) against EMA's insurance money on the bill's lines: what is missing, up
+  to what the matched checks paid, is spread over the bill's services, largest first ("posted short"). A service one payer
+  paid twice while EMA holds one payment is counted apart (a possible refund); a bill EMA has no lines for is counted
+  apart too, not checked line by line.
+- **The four denial codes it left out.** 246 (a code reported for information) stays out. 209 (the patient cannot be
+  billed; it may go to a next payer) is counted as a second payer never billed when a second payer that is not Medicaid
+  is on file and nobody else answered, even when EMA wrote the balance off. 24 (capitation) is a denial like any other,
+  held when the owner accepts its pattern on the Write-off policy page (the owner's choice 4: which payers, if any, pay
+  this practice by capitation). 29 (timely filing) is judged by proof: the bill's first 837 to the same payer group, sent
+  inside that payer's first-filing limit, in a store whose 837s reach back to the service, keeps the line (its reason
+  names the send's day); otherwise it is counted apart as filed late, lost and never on the table (the owner's choice 5).
+  The same for an automatic write-off whose only reason is timely filing. A pattern the owner's write-off policy accepts
+  holds any denial or automatic write-off of it.
+- **Past its window.** A line whose window closed by RemitWatch's own window rules (codes.py, the same detection uses) is
+  counted, never dropped: by row and in all ("Past its window by RemitWatch's window rules: $X on N lines ($R closed in
+  the last 90 days)"), never on the table. The Data tab lists the ones of the last 90 days: a window that is too short
+  drops money from detection and the audit together, and this is where it shows. tests/test_window_table.py holds
+  codes.py against the researched table of payers' windows (plans/tools/a17/payer_windows.json): a shorter window fails
+  the build unless it is listed with its reason; sorting out the listed ones is a person's work.
+- **The owner's line.** A line the lists hold only through the owner's own items (a contract question) is counted in the
+  lists' figure and named apart ("Of what the lists hold, $X is on the owner's line"). The owner's line has no money rule
+  of the audit's: its list is counted on Today.
+- **What RemitWatch cannot check.** Each kind shows the dollars its feeds cannot show (`selfcheck.blindness`, read when
+  the audit runs): the claims with no answer since the newest remittance when the kind rests on the 835s, plus the
+  largest stale EMA report's when it rests on Production. The total is blindness's own figure, once. The figure leaves
+  them out; the words give the day of the reading. Payments EMA never posted also counts, apart, the 835 payments it cannot check against EMA's postings: too
+  recent (inside three weeks of EMA's newest posting) or outside the span the Production report covers.
+- **Safe mode.** When safe mode held the lists as the audit ran, the panel says so: the lists were the ones kept from
+  before the last run.
+- **Week by week.** One entry per ISO week, 26 weeks, the newest audit of each week (a run by hand that week replaces the
+  week's figure; every audit stays in the history). A week the audit did not run is a hole that says "not measured",
+  never filled. New gaps are counted against the newest audit of an earlier week, so a run by hand in the same week keeps
+  the week's new gaps and their alert (AUDIT_GAPS, keyed by the week).
+- **When it runs.** A server audits once a week by itself in its cycle. On Vercel the audit runs in the run that follows
+  a press of Run the analysis now (the chain's tidy run), so someone has to press at least once a week; the weekly email
+  waits for that run when the audit is due, so it carries this week's figure. A week nobody pressed, or a week the
+  self-regulation shed the audit under memory pressure, says "Not measured this week" with the last figure and its date.
+- **Each figure opens its lines.** On the lists and decided by a person open the items that hold them; no item opens the
+  lines with the month of service, the code, the payer group, the dollars and how RemitWatch holds the line (no item, or
+  the item RemitWatch closed or expired by itself, which opens); a line no usual payment sizes says so with its charge,
+  never "$0". The bill shows only with names on, in the CSV too (a credit's EMA claim number likewise; a month's payment
+  fees has none). The Data tab's lists name a payer's reason by its code and a timely send in words, never a line's own
+  dates. The Data tab's lists take the same kinds (`/api/ops/selfcheck/audit/{gap,wasted,listed,held,past_window}?row=`).
+- **The first audit with new rules.** Every new gap of any kind raises the alert AUDIT_GAPS (the owner's decision 9),
+  naming each kind with its dollars. The first audit made by newer money rules than the audit it counts against names
+  those rules in its alert: much of what it finds was there before and is counted for the first time (the owner's
+  choice 8: the alert stays).
+- **Where it shows.** Results' panel; Today's one line under Work now (it opens the panel); the Data tab beside the
+  audit's gaps and in Data health; the weekly email's section "Money on the table". Every one says the same words
+  (`selfcheck.money_table`), with the audit's date.
+- **Two figures of write-offs.** Denials here include what EMA wrote off by itself on the payer's first answer that
+  can still be appealed, by the self-audit's own rule, at the usual payment. The scoreboard's Given up without a
+  decision counts every write-off nobody decided, inside a window or not (`selfcheck.given_up`). They are two
+  different figures; the panel says so under its table.
+- **The matrix.** From this build the self-audit's "listed" cell counts listed lines in line dollars only, with the Work
+  now items beside it in their own dollars; a "before" frozen earlier (the Results baseline, no `units`) mixed the two
+  and is not comparable.
+
+No setting: it reads what the weekly self-audit already builds, with no ledger. Its rules read each table once (the
+compact store keeps few indexes); the short-payment rule reads its lines twice, streamed, so the serverless tidy run
+never holds them all at once.
+
 ### The owner's work (contract questions and payment fees)
 
 Some items are questions only the owner (and the partner who negotiates the contracts) can settle, once, with the payer

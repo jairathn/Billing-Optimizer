@@ -153,6 +153,21 @@ def _spot_due(rows: list[dict]) -> dict:
     return {"picked": len(rows), "answered": answered, "due": len(rows) - answered}
 
 
+TABLE_UNREAD = "The money on the table could not be read just now."
+
+
+def _money_table(conn, day: str) -> dict:
+    """Money on the table for the panel (selfcheck.money_table: the weekly self-audit's figures, from meta on both hosts,
+    never worked out on the page). A failure is logged and the panel says it could not be read; the rest of the page stands."""
+    from . import selfcheck
+    try:
+        return selfcheck.money_table(conn, day)
+    except Exception as exc:       # noqa: BLE001
+        from . import runlog
+        runlog.caught(exc, "results:money_table")
+        return {"error": TABLE_UNREAD}
+
+
 @router.get("/api/results")
 def results_page(request: Request, day: Optional[str] = Query(None, max_length=10), _: str = Depends(_user)):
     api = _api()
@@ -190,6 +205,7 @@ def results_page(request: Request, day: Optional[str] = Query(None, max_length=1
                        "closures": results.CLOSURE_LABELS, "signals": results._labels(), "minutes": results.MINUTE_SHORT},
             "owner_open": api.owner_state(request) == "open", "owner_locked": bool(api.OWNER_PASSWORD), "show_phi": bool(api.SHOW_PHI),
             "errors": d.get("errors") or [],
+            "table": _money_table(conn, t),
         }
         if runtime.serverless() and not d:
             out["note"] = ("These figures are worked out by each analysis on the whole store (on this site, when someone "
