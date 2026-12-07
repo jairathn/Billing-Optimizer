@@ -646,8 +646,10 @@ def test_names_hidden_means_initials_on_screen_and_nothing_else(tmp_path, monkey
     assert sorted(i["patient"] for i in items) == ["A=", "BE", "IY", "KO", "LO", "OY"]
     export = c.get(CSV_URL).text
     # "claims" lists a routine-rate finding's EMA claim IDs (empty on these rows): claim IDs only, as patient_control_number;
-    # the Skin substitute label is a column in words (product, application or blank: the owner's decision of 29 Nov 2026)
-    assert set(export.splitlines()[0].split(",")) == (cols - {"skin_kind"}) | {"claims", "Skin substitute"} and len(export.splitlines()) == 7
+    # the Skin substitute label is a column in words (product, application or blank: the owner's decision of 29 Nov 2026),
+    # and so is the item's service (api.SERVICE_CSV_COLUMN, in place of the raw service_family: the service split, task 718)
+    assert set(export.splitlines()[0].split(",")) == (cols - {"skin_kind", "service_family"}) | {"claims", "Skin substitute", "Service"} \
+        and len(export.splitlines()) == 7
     for page in (c.get(URL).text, export):
         for secret in PATIENT_SECRETS:
             assert secret not in page, secret
