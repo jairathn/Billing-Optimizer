@@ -151,6 +151,10 @@ PENDING_ACTIONS = ("appeal", "corrected", "records", "reprocess")
 # before an unpaid patient balance comes back to Work now (every waiting item has a follow-up day, selfcheck followup_date)
 PATIENT_DENIAL_SIGNALS = ("DENIED_REFERRAL", "DENIED_COVERAGE_DATES", "DENIED_PLAN_EXCLUSION")
 PATIENT_DENIAL_CODES = frozenset({"288", "27", "26", "200", "49", "204"})
+# the patient had no coverage on the date of service: before it began (26), after it ended (27), a lapse (200). The owner's
+# decision of 7 Dec 2026: nothing can be recovered from a payer, and EMA bills the patient as any patient balance, so it is
+# never Work now (unless EMA holds another plan as the claim's primary payer: that plan gets the claim)
+COVERAGE_LAPSE_CODES = frozenset({"26", "27", "200"})
 BILLED_PATIENT = "Billed the patient"
 DONE_NOTE = "Done"
 PATIENT_WAIT_DAYS = 60
@@ -159,6 +163,7 @@ PATIENT_WAIT_DAYS = 60
 # other work on it (a corrected claim or a resubmission sent to the payer, its follow-up) is with the payer and is worth
 # what the payer pays for the service (review r1-4)
 PATIENT_SIDE_RULES = frozenset({"bill_patient_denial", "patient_unpaid", "billed_patient", "cant_check_patient", "patient_paid",
+                                "patient_no_coverage",
                                 "moved_to_patient", "person_done"})
 # the rules a person's own decision-2 action leads to (Billed the patient, then the patient's payment or its absence; Done):
 # when that action is newer than the run that stored the item's state, the state it gives is the item's (story._state_of)
@@ -6006,6 +6011,19 @@ def _decide(fx: dict, today: str) -> dict:
                 if past_all:
                     return expired(lead)
                 return put("work_now", "bill_patient_denial", lead + "; get a retroactive referral and send a corrected claim")
+            lapse = [c for _g, c, _a in share["pr"]]
+            if lapse and all(c in COVERAGE_LAPSE_CODES for c in lapse) and not G.covering_payer(fx):
+                # the owner's decision of 7 Dec 2026: no coverage on the date is the patient's, and nothing can be recovered
+                # from a payer; EMA bills the patient as any patient balance. Never Work now and never "can't check" (no
+                # payer is asked anything). A plan EMA holds as the claim's primary payer still gets the claim (below)
+                text = (f"{f.get('payer_group') or 'The payer'} said the patient had no coverage on the date of service ({words}, "
+                        f"{usd(share['cents'])}): the patient owes it, and EMA bills it as any patient balance; nothing to recover "
+                        "from a payer")
+                res["proof"] = {"rule": "patient_no_coverage", "cents": 0, "date": f.get("payment_date"),
+                                "payer": f.get("payer_group"), "source": "835", "text": text}
+                res["appeal_block"] = "patient_no_coverage"
+                return put("done", "patient_no_coverage", text,
+                           [{"source": "835", "kind": "proof", "date": f.get("payment_date"), "text": text}] + first_payer_proof(share))
             if not _ema_line_totals(fx)["n"] and not _covered(ctx, f.get("service_date")):
                 # RemitWatch sees the patient's side of a service only on EMA's line for it. With no line and no Production
                 # report covering the date of service it cannot tell whether the patient paid, was billed or had the share

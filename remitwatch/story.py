@@ -1317,6 +1317,12 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
             ns = _decide_rows(rows, [r["n"] for r in rows if r["source"] == "835" and proof.get("date") and r["date"] == proof.get("date")])
             sent = proof.get("text", "Settled by another payer") + f" {_refs(ns)}."
             strength = "proven" if ns else "one_source"
+        elif rule == "patient_no_coverage":
+            # the owner's decision of 7 Dec 2026: the payer's own answer that the patient had no coverage that day (PR-26,
+            # PR-27, PR-200) is the proof, named by its remittance row
+            ns = _decide_rows(rows, [r["n"] for r in rows if r["source"] == "835" and proof.get("date") and r["date"] == proof.get("date")])
+            sent = proof.get("text", st.get("state_basis") or "No coverage on the date of service") + f" {_refs(ns)}."
+            strength = "proven" if ns else "one_source"
         else:
             sent = (st.get("state_basis") or "Done") + "."
     elif state == "waiting":

@@ -327,8 +327,9 @@ def test_s2_control_an_open_patient_share_is_billed(store, ledger, tmp_path):
 
 def test_j_a_coverage_denial_while_emas_primary_is_another_payer_is_rebilled_never_billed_to_the_patient(store, ledger, tmp_path):
     """a07b09c3, 4c769e87 (judged right, its step changed): a plan said coverage had ended (PR-27) but EMA holds another
-    company's plan as the claim's primary: send the claim to that plan; never 'bill the patient'. Control: no other payer
-    on file keeps rule 8's 'bill the patient' (1a6034d8)."""
+    company's plan as the claim's primary: send the claim to that plan; never 'bill the patient'. Control: with no other
+    payer on file it was rule 8's 'bill the patient' (1a6034d8); since the owner's decision of 7 Dec 2026 no coverage on
+    the date is the patient's and leaves Work now (patient_no_coverage)."""
     denial(store, code="99214", reason=("PR", "27"), amount=180, signal="DENIED_COVERAGE_DATES", cat="denial",
            carc_group="PR", evidence={"carc_group": "PR"})
     load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99214", amount=180, primary=P["medicare"], payer=P["medicare"]), later()])
@@ -343,7 +344,7 @@ def test_j_a_coverage_denial_while_emas_primary_is_another_payer_is_rebilled_nev
         assert (x["work_state"], x["rule"], x["route"]) == ("work_now", "rebill_covering_payer", "cob"), x["state_basis"]
     store.conn.execute("UPDATE ema_lines SET payer_group='Anthem / BCBS'")
     store.conn.commit()
-    assert st(store, "2026-06-01")["rule"] == "bill_patient_denial"
+    assert st(store, "2026-06-01")["rule"] == "patient_no_coverage"
 
 
 # ==================================================================================================== P and K10

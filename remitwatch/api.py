@@ -5903,7 +5903,7 @@ def _left_out_reason(r: dict) -> str:
     block = r.get("appeal_block")
     if block in ("paid", "credit", "reprocessed", "waiting", "likely_paid", "never_payable"):
         return block
-    if block in ("settled_in_ema", "patient_paid"):
+    if block in ("settled_in_ema", "patient_paid", "patient_no_coverage"):
         return "settled"
     ws = r.get("work_state")
     if ws == "done":
