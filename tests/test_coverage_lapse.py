@@ -86,3 +86,24 @@ def test_it_is_sized_at_what_the_payer_put_on_the_patient(sstore):
     st = _state(sstore)
     assert (st["work_state"], st["rule"]) == ("done", "patient_no_coverage"), st["state_basis"]
     assert (st.get("size_cents"), st.get("size_by")) == (12000, "patient_share"), {k: st.get(k) for k in ("size_cents", "size_by")}
+
+
+@pytest.mark.parametrize("kind", ["file", "compact"])
+@pytest.mark.parametrize("reason", ["27", "200"])
+def test_a_full_run_saves_the_item_at_what_the_payer_put_on_the_patient(tmp_path, kind, reason):
+    """A full run on invented remittances: the payer's usual rate for 99214 is $117.60 (25 visits paid), and it denies a
+    whole claim with no coverage that day, its $223.65 charge on the patient (PR-<reason>). A whole-claim denial is sized
+    by the payer's usual rate ($117.60); this one is Done by patient_no_coverage and saved at $223.65, what the payer put
+    on the patient, as its proof says (the measure of 7 Dec: the state's size was not saved for a done item, so an item of
+    $2,349.09 on the patient read $1,015.14)."""
+    from remitwatch.detect import Detector
+    from tests.test_settled_elsewhere import ANTHEM, _add, _clp, _line, _store, _usual
+    s = _store(tmp_path, kind)
+    lapse = _clp("CB0000L01C017", "4", _line("0.00", f"CAS*PR*{reason}*223.65~"))
+    _add(s, tmp_path, _usual("12", "117.60") + [lapse], "20261001", **ANTHEM)
+    Detector(s, run_id="t1").run()
+    rows = [dict(r) for r in s.query("SELECT signal, work_state, state_rule, shortfall_cents, expected_cents FROM findings "
+                                     "WHERE patient_control_number='CB0000L01C017' AND COALESCE(stale,0)=0")]
+    assert rows and all((r["work_state"], r["state_rule"]) == ("done", "patient_no_coverage") for r in rows), rows
+    assert sum(r["shortfall_cents"] for r in rows) == 22365 and sum(r["expected_cents"] for r in rows) == 22365, rows
+    s.close()

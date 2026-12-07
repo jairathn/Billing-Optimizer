@@ -155,6 +155,9 @@ PATIENT_DENIAL_CODES = frozenset({"288", "27", "26", "200", "49", "204"})
 # decision of 7 Dec 2026: nothing can be recovered from a payer, and EMA bills the patient as any patient balance, so it is
 # never Work now (unless EMA holds another plan as the claim's primary payer: that plan gets the claim)
 COVERAGE_LAPSE_CODES = frozenset({"26", "27", "200"})
+# done states whose own size (_size) is the money the item is about, so the save stores it as a Work now item's is
+# (detect._set_states): a no-coverage answer is worth what the payer put on the patient, as its proof says
+SIZED_DONE_RULES = frozenset({"patient_no_coverage"})
 BILLED_PATIENT = "Billed the patient"
 DONE_NOTE = "Done"
 PATIENT_WAIT_DAYS = 60

@@ -15089,7 +15089,8 @@ class Detector:
                                                                     "answer": t.get("answer")}]
             self._payer_work_size(r, st, states)
             size = st.get("size_cents")
-            if size is not None and st.get("work_state") in ("work_now", "waiting") and r.get("shortfall_cents") != int(size):
+            if size is not None and (st.get("work_state") in ("work_now", "waiting") or st.get("rule") in states.SIZED_DONE_RULES) \
+                    and r.get("shortfall_cents") != int(size):
                 # sweep fix 3: a denial the payer's own reversed answer put on the patient's deductible is worth the share to
                 # bill the patient (P5); a second payer's denial, the share the first payer left (B): never the payer's rate,
                 # also while work already on file holds it (states sets the size whatever rule then decides the state)
