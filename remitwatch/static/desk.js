@@ -551,7 +551,7 @@ function dueOf(b, r){
 }
 // what a row about no one claim is about (rowHtml's who cell), or null for a row about one claim
 const PAYMENT_ROWS = new Set(['FEE_SKIM', 'REMIT_NOT_POSTED', 'TAKEBACK']);
-const NO_NAME_TITLE = "No remittance in RemitWatch names this patient yet (EMA's reports and the claims sent are kept with the name in coded form only). Look the claim up in EMA by its number or date of service.";
+const NO_NAME_TITLE = "Nothing RemitWatch has read names this patient yet: no remittance, no claim sent (837) and no EMA A/R report. Look the claim up in EMA by its number or date of service.";
 function whoAbout(r){
   if(r.claim_key || r.patient_control_number) return null;
   if(PAYMENT_ROWS.has(r.signal)) return {text: r.payment_date ? `Payment of ${shortDay(r.payment_date)}` : 'One payment',

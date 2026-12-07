@@ -335,6 +335,27 @@ def test_a_name_with_one_part_missing_is_still_learned():
     only.close()
 
 
+def test_a_name_only_an_837_or_emas_ar_holds_is_learned_and_masked():
+    """The owner's decision of 7 Dec 2026 keeps the patient's name from the 837s (claims_837) and EMA's A/R report
+    (ema_ar.patient_name): a patient no remittance names is learned from them, both "Last, First" and "First Last", and
+    masked wherever a log line would carry it."""
+    from remitwatch import ema_reports, x12_837
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE claims (patient_last TEXT, patient_first TEXT)")
+    x12_837.ensure_schema(conn)
+    ema_reports.ensure_schema(conn)
+    conn.execute("INSERT INTO claims_837 (claim_837_key, patient_last, patient_first) VALUES ('k1', 'GRIMSWALDE', 'OTTRAVINE')")
+    conn.execute("INSERT INTO ema_ar (file_id, row_no, patient_name) VALUES ('f1', 1, 'Pellandrou, Quistabel')")
+    conn.execute("INSERT INTO ema_ar (file_id, row_no, patient_name) VALUES ('f1', 2, 'Varnicka Thrandolune')")
+    runlog.SCRUB.names.clear()
+    runlog.SCRUB.learn(conn)
+    assert {"grimswalde", "ottravine", "pellandrou", "quistabel", "varnicka", "thrandolune"} <= runlog.SCRUB.names
+    out = runlog.scrub_text("no remittance for Ottravine Grimswalde; Pellandrou, Quistabel and Varnicka Thrandolune held")
+    for planted in ("Ottravine", "Grimswalde", "Pellandrou", "Quistabel", "Varnicka", "Thrandolune"):
+        assert planted not in out, out
+    conn.close()
+
+
 def test_a_structured_value_under_a_word_key_loses_names_dates_and_ids():
     """A key that says what its value is (status, result, source, how, action, rule...) does not make free text safe:
     a value is kept as it is only where the scrubber would keep it anyway, or where its key has a strict shape (a

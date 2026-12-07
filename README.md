@@ -152,7 +152,7 @@ remitwatch/
   x12_835.py      835 parser (all loops, balancing, content fingerprint for duplicate detection)
   x12_837.py      837P reader (what was submitted)
   ema_exports.py  ModMed EMA export loaders, Excel or CSV (charge lines, ERA lines, claim status)
-  ema_reports.py  EMA's A/R and Production (collections) reports: recognition by their exact columns, streaming readers, keyed hashes in place of names, A/R snapshots, the report catalog, held files
+  ema_reports.py  EMA's A/R and Production (collections) reports: recognition by their exact columns, streaming readers, keyed hashes for matching (the A/R's patient names kept beside them, to be shown), A/R snapshots, the report catalog, held files
   note_reader.py  the A/R's billing notes, each read once by Claude Haiku into fixed facts (what was done, its date, a wait, paid or denied); the rules decide, the keywords stand in without a key
   ema_ledger.py   the posting ledger of the Production report (a SQLite file of its own, apart from the store) and the summaries the store keeps from it
   uploads.py      files brought in by hand on the Upload page: exports and remittances queued for the cycle and visit notes matched to their visits (a server), and reports and large files sent in pieces, checked and handed to the intake folder (both hosts)

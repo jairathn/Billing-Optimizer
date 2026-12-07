@@ -375,6 +375,53 @@ def test_an_item_ema_made_shows_the_patient_its_claims_own_remittance_names(chas
     assert "claim" not in c.get(f"/api/findings/{chase.other}").json()
 
 
+def test_every_row_shows_its_patient_from_the_837_sent_or_emas_ar_when_no_remittance_names_one(chase, monkeypatch):
+    """The owner's decision of 7 Dec 2026: "We should not be scrambling any names, we should be showing ALL of them". A
+    claim no payer answered takes the name its 837 gave (x12_837 READ_VERSION 5) and the member ID it was billed under;
+    an item EMA made with only EMA's claim link takes the A/R report's name. Names off: initials. The search finds both.
+    Two 837s of one claim naming two different people name nobody: never a guess."""
+    from remitwatch import ema_reports, x12_837
+    c, db, api = chase.c, chase.db, chase.api
+    conn = sqlite3.connect(db)
+    x12_837.ensure_schema(conn)
+    ema_reports.ensure_schema(conn)
+    conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, patient_last, patient_first, "
+                 "patient_middle, subscriber_id) VALUES ('t1', ?, '2026-09-15', 'SENTNAME', 'ECHO', 'Q', 'WMEM000901')", (NA,))
+    conn.execute("UPDATE findings SET claim_key=NULL, line_key=NULL, patient_control_number=NULL, signal='EMA_DENIED', "
+                 "ema_link=7001 WHERE finding_id=?", (chase.other,))
+    conn.execute("INSERT INTO ema_ar (file_id, row_no, as_of, link, patient_name, initials) VALUES ('f1', 1, '2026-11-20', 7001, "
+                 "'Arname, Foxtrot', 'FA')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(api, "SHOW_PHI", True)
+    items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
+    assert items[chase.na]["patient"] == "SENTNAME, ECHO Q" and items[chase.na]["member_id"] == "WMEM000901"
+    assert items[chase.other]["patient"] == "Arname, Foxtrot"
+    d = c.get(f"/api/findings/{chase.na}").json()
+    assert d["claim"] == {"patient": "SENTNAME, ECHO Q", "member_id": "WMEM000901", "from_sent": True}
+    assert c.get(f"/api/findings/{chase.other}").json()["claim"]["patient"] == "Arname, Foxtrot"
+    found = [i["finding_id"] for i in c.get("/api/findings?status=all&limit=200&q=echo sentname").json()["items"]]
+    assert chase.na in found
+    found = [i["finding_id"] for i in c.get("/api/findings?status=all&limit=200&q=foxtrot").json()["items"]]
+    assert chase.other in found
+    found = [i["finding_id"] for i in c.get("/api/findings?status=all&limit=200&q=000901").json()["items"]]
+    assert chase.na in found                                      # the member ID the claim was billed under
+    # names off: initials, and the search does not look at names
+    monkeypatch.setattr(api, "SHOW_PHI", False)
+    items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
+    assert items[chase.na]["patient"] == "ES" and items[chase.other]["patient"] == "FA"
+    assert chase.na not in [i["finding_id"] for i in c.get("/api/findings?status=all&limit=200&q=sentname").json()["items"]]
+    # a second 837 of the same claim naming another person: the row names nobody (and keeps the EMA member ID, if any)
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, patient_last, patient_first) "
+                 "VALUES ('t2', ?, '2026-10-01', 'OTHERSENT', 'GOLF')", (NA,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(api, "SHOW_PHI", True)
+    items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
+    assert items[chase.na]["patient"] == ""
+
+
 def test_with_names_on_the_search_finds_an_unanswered_claim_by_what_its_row_shows(chase, monkeypatch):
     """A claim no payer answered has no remittance, so its row's name and member ID come from EMA's rows. The search box
     finds it by them too, as it finds any other item by the name and member number its row shows. With names off it does

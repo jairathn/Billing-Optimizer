@@ -1604,11 +1604,13 @@ def _bills_837() -> str:
 
 
 BILLS_837 = _bills_837()
-# what the pages read of a send (story's 837 rows, states' resends): no keyed hash of a patient (patient_key, person_key,
-# first_key), no file it came from, no member id or claim reference the pages do not show
+# what the pages read of a send (story's 837 rows, states' resends, and who a claim no payer answered is about: the
+# patient's name and the member id it was billed under, shown where the site shows names): no keyed hash of a patient
+# (patient_key, person_key, first_key), no file it came from, no claim reference the pages do not show
 CLAIMS_837_COLUMNS = ("claim_837_key,bht_created,patient_control_number,total_charge_cents,frequency_code,place_of_service,"
                       "payer_name,payer_id,service_date,line_count,payer_resp,filing_indicator,other_payer_name,other_payer_id,"
-                      "other_payer_resp,other_paid_cents,other_left_cents,other_pr_cents,read_version")
+                      "other_payer_resp,other_paid_cents,other_left_cents,other_pr_cents,read_version,patient_last,patient_first,"
+                      "patient_middle,subscriber_id")
 LINES_837_COLUMNS = ("line_837_key,claim_837_key,patient_control_number,line_seq,procedure_code,modifiers,charge_cents,units,"
                      "service_date")
 SERVING_TABLES: list[tuple[str, str | None, str | None]] = [

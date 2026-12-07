@@ -1446,6 +1446,11 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
             # gives (_remit_people): the search finds it by that name and member number too
             clause += f" OR (claim_key IS NULL AND patient_control_number IN (SELECT c.patient_control_number FROM claims c WHERE {who}))"
             params += who_params
+            # ... or the name the 837s sent for it give (_sent_people), or EMA's A/R report (_ar_people), by claim ID or link
+            loose = _loose_search(words, number if has_digit else "")
+            if loose:
+                clause += f" OR (claim_key IS NULL AND ({loose[0]}))"
+                params += loose[1]
             if has_table("ema_rows"):
                 # a claim no payer has answered has no remittance (no claim_key). Its row shows the member ID EMA holds for
                 # it and the name from a remittance for another claim of the same EMA patient (_ema_people): the search finds
@@ -1490,18 +1495,19 @@ def _with_patient(items: list[dict]) -> list[dict]:
         for c in rows("SELECT claim_key, patient_last, patient_first, patient_middle, patient_id, patient_id_qual, insured_id, insured_id_qual "
                       f"FROM claims WHERE claim_key IN ({','.join('?' * len(part))})", tuple(part)):
             who[c["claim_key"]] = c
-    # an item EMA made (a credit balance, a remittance EMA has not posted, a denial EMA shows) names a claim ID and no
-    # remittance: a remittance of that same claim ID says who it is about (_remit_people)
-    loose = [r.get("patient_control_number") for r in items if not r.get("claim_key")]
-    remit = _remit_people(loose)
-    # a claim no payer has answered (Chase, Fix and resubmit) has no remittance: EMA's rows say who it is about
-    ema = _ema_people([x for x in loose if x not in remit])
+    # an item with no remittance of its own (a claim no payer has answered: Chase, Fix and resubmit; an item EMA made: a
+    # credit balance, a remittance EMA has not posted, a denial EMA shows) takes who it is about from the next source that
+    # names the patient (_loose_people)
+    loose_items = [r for r in items if not r.get("claim_key")]
+    loose = _loose_people([(r.get("patient_control_number"), r.get("ema_link")) for r in loose_items])
+    found = {id(r): e for r, e in zip(loose_items, loose)}
     for r in items:
         c = who.get(r.get("claim_key"))
-        if c is None and not r.get("claim_key"):
-            c = remit.get(r.get("patient_control_number"))
-        if c is None and r.get("patient_control_number") in ema:
-            r.update(_who_ema(ema[r["patient_control_number"]]))
+        e = found.get(id(r))
+        if c is None and e is not None and e.get("from") == "remit":
+            c = e
+        if c is None and e is not None:
+            r.update(_who_ema(e))
         elif SHOW_PHI:
             r["patient"] = _name(c["patient_last"], c["patient_first"], c["patient_middle"]) if c else ""
             r["member_id"] = _member(c) if c else ""
@@ -1527,6 +1533,132 @@ def _remit_people(claim_ids: list) -> dict[str, dict]:
             people.setdefault(c["pcn"], set()).add(name_tokens(f"{c['patient_last']}, {c['patient_first'] or ''}"))
             out[c["pcn"]] = c               # the newest remittance's spelling wins
     return {k: v for k, v in out.items() if len(people.get(k) or ()) == 1}
+
+
+def _sent_people(claim_ids: list) -> dict[str, dict]:
+    """Who each claim ID is about from the 837s the practice sent for it (x12_837 keeps the patient's name since its
+    READ_VERSION 5, the owner's decision of 7 Dec 2026), for a claim no remittance names: the newest send's spelling and
+    the member ID it was billed under. Sends of one claim ID that name two different people name nobody: never a guess.
+    A store or dashboard copy made before the name was kept has none. {claim ID: {patient_last, patient_first,
+    patient_middle, member_id}}"""
+    from .ema_reports import name_tokens
+    ids = sorted({str(x) for x in claim_ids if x})
+    if not ids or not has_table("claims_837") or "patient_last" not in {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
+        return {}
+    out: dict[str, dict] = {}
+    people: dict[str, set] = {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for c in rows(f"""SELECT patient_control_number pcn, patient_last, patient_first, patient_middle, subscriber_id FROM claims_837
+                          WHERE patient_control_number IN ({','.join('?' * len(part))}) AND COALESCE(patient_last, '') != ''
+                          ORDER BY bht_created, claim_837_key""", tuple(part)):
+            people.setdefault(c["pcn"], set()).add(name_tokens(f"{c['patient_last']}, {c['patient_first'] or ''}"))
+            out[c["pcn"]] = {"patient_last": c["patient_last"], "patient_first": c["patient_first"],
+                             "patient_middle": c["patient_middle"], "member_id": (c["subscriber_id"] or "").strip()}
+    return {k: v for k, v in out.items() if len(people.get(k) or ()) == 1}
+
+
+def _loose_search(words: list[str], number: str) -> tuple[str, list] | None:
+    """The search's clause for items with no remittance of their own, by the names the 837s and EMA's A/R report give
+    (every word typed in the name, any letter case a word may be stored in) and, from the 837s, the member ID it was
+    billed under. None on a copy that keeps neither name."""
+    parts: list[str] = []
+    params: list = []
+
+    def every(expr: str) -> tuple[str, list]:
+        conds, ps = [], []
+        for w in words:
+            forms = list(dict.fromkeys([w, w.upper()]))
+            conds.append("(" + " OR ".join(f"{expr} LIKE ?" for _ in forms) + ")")
+            ps += [f"%{x}%" for x in forms]
+        return " AND ".join(conds), ps
+    if words and has_table("claims_837") and "patient_last" in {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
+        cond, ps = every("(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))")
+        if number:
+            # or part of the member ID the claim was billed under, with or without the plan's prefix (_member_search_forms)
+            forms = _member_search_forms(number)
+            cond = f"({cond})" + "".join(" OR REPLACE(REPLACE(s.subscriber_id,'-',''),' ','') LIKE ?" for _ in forms)
+            ps = ps + [f"%{n}%" for n in forms]
+        parts.append(f"patient_control_number IN (SELECT s.patient_control_number FROM claims_837 s WHERE {cond})")
+        params += ps
+    if words and has_table("ema_ar") and "patient_name" in {r["name"] for r in rows("PRAGMA table_info(ema_ar)")}:
+        cond, ps = every("COALESCE(a.patient_name,'')")
+        parts.append(f"patient_control_number IN (SELECT a.claim_id FROM ema_ar a WHERE {cond})")
+        params += ps
+        if "ema_link" in _columns():
+            parts.append(f"ema_link IN (SELECT a.link FROM ema_ar a WHERE a.link IS NOT NULL AND {cond})")
+            params += ps
+    return (" OR ".join(parts), params) if parts else None
+
+
+def _split_name(name: str | None) -> tuple[str | None, str | None, str | None]:
+    """A name as EMA writes it ("Last, First M" or "First Last") as (last, first, middle)."""
+    t = " ".join(str(name or "").split())
+    if not t:
+        return None, None, None
+    if "," in t:
+        last, rest = t.split(",", 1)
+        words = rest.split()
+        return last.strip() or None, (words[0] if words else None), (" ".join(words[1:]) or None)
+    words = t.split()
+    return (words[-1], words[0], " ".join(words[1:-1]) or None) if len(words) > 1 else (words[0], None, None)
+
+
+def _ar_people(claim_ids: list, links: list) -> tuple[dict, dict]:
+    """Who each claim ID or EMA claim link is about from EMA's A/R report (ema_ar.patient_name, kept since 7 Dec 2026),
+    for a claim no remittance or 837 names (one EMA says never went out, a denial EMA shows): the newest snapshot's
+    spelling. One claim ID or link whose rows name two different people names nobody. ({claim ID: who}, {link: who})"""
+    from .ema_reports import name_tokens
+    if not has_table("ema_ar") or "patient_name" not in {r["name"] for r in rows("PRAGMA table_info(ema_ar)")}:
+        return {}, {}
+    out: tuple[dict, dict] = ({}, {})
+    people: tuple[dict, dict] = ({}, {})
+    for k, (col, vals) in enumerate((("claim_id", sorted({str(x) for x in claim_ids if x})),
+                                     ("link", sorted({int(x) for x in links if x is not None and str(x).lstrip("-").isdigit()})))):
+        for i in range(0, len(vals), 500):
+            part = vals[i:i + 500]
+            for a in rows(f"""SELECT {col} v, patient_name FROM ema_ar WHERE {col} IN ({','.join('?' * len(part))})
+                              AND COALESCE(patient_name, '') != '' ORDER BY as_of, file_id, row_no""", tuple(part)):
+                people[k].setdefault(a["v"], set()).add(name_tokens(a["patient_name"]))
+                last, first, middle = _split_name(a["patient_name"])
+                out[k][a["v"]] = {"patient_last": last, "patient_first": first, "patient_middle": middle, "member_id": ""}
+    return tuple({v: e for v, e in out[k].items() if len(people[k].get(v) or ()) == 1} for k in (0, 1))
+
+
+def _loose_people(pairs: list[tuple]) -> list[dict | None]:
+    """Who each item with no remittance of its own is about, for its (claim ID, EMA claim link), in the order the sources
+    know the patient: a remittance of the same claim ID (_remit_people; from 'remit', the claims row), the 837s sent for
+    that claim ID (_sent_people; 'sent'), a remittance of another claim of the same EMA patient (_ema_people; 'ema'),
+    EMA's A/R report by the claim ID, then by the link (_ar_people; 'ar'). A source that names nobody passes to the next;
+    the member ID EMA holds for the claim stands in where the source that names the patient has none, and is all an
+    item shows when nothing names the patient. None where nothing says who."""
+    ids = [p for p, _l in pairs if p]
+    remit = _remit_people(ids)
+    rest = [p for p in ids if p not in remit]
+    sent = _sent_people(rest)
+    ema = _ema_people(rest)
+    ar_id, ar_link = _ar_people([p for p in rest if p not in sent], [l for p, l in pairs if p not in remit and p not in sent])
+    out: list[dict | None] = []
+    for pcn, link in pairs:
+        if pcn and pcn in remit:
+            out.append(dict(remit[pcn], **{"from": "remit"}))
+            continue
+        e_ema = ema.get(pcn) if pcn else None
+        named = next(((src, e) for src, e in (("sent", sent.get(pcn) if pcn else None),
+                                               ("ema", e_ema if e_ema and e_ema.get("patient_last") else None),
+                                               ("ar", ar_id.get(pcn) if pcn else None),
+                                               ("ar", ar_link.get(link) if link is not None else None)) if e), None)
+        if named:
+            src, e = named
+            e = dict(e, **{"from": src})
+            if not e.get("member_id") and e_ema and e_ema.get("member_id"):
+                e["member_id"] = e_ema["member_id"]
+            out.append(e)
+        elif e_ema is not None:
+            out.append(dict(e_ema, **{"from": "ema"}))
+        else:
+            out.append(None)
+    return out
 
 
 def _ema_people(claim_ids: list) -> dict[str, dict]:
@@ -1897,15 +2029,14 @@ def finding_detail(finding_id: str, _: str = "ok"):
         if pcn:
             out["history"] = rows(f"SELECT c.claim_key, c.claim_status_code, c.charge_cents, c.paid_cents, c.payment_date, c.payer_name, c.trace_number FROM claims c JOIN transactions t ON t.transaction_key=c.transaction_key WHERE c.patient_control_number=? AND t.superseded=0 ORDER BY {PAYER_ORDER}", (pcn,))
             out["ema"] = rows("SELECT family, source_name, service_date, cpt, modifiers, units, charges_cents, payments_cents, adjustments_cents, allowed_cents, claim_status, activity_type, carc, rarc, adjustment_status, adjustment_subtype, provider, payer, denial_category, previously_denied FROM ema_rows WHERE claim_id=? ORDER BY family, service_date, row_index", (pcn,))
-    elif f.get("patient_control_number"):
-        # an item EMA made names a claim ID and no remittance: a remittance of that claim ID says who it is about; a claim no
-        # payer has answered has none, and EMA's rows say who (no payer claim number yet)
-        rc = _remit_people([f["patient_control_number"]]).get(f["patient_control_number"])
-        e = {} if rc else (_ema_people([f["patient_control_number"]]).get(f["patient_control_number"]) or {})
-        if rc:
-            out["claim"] = dict(_who(rc), from_remit=True)
+    elif f.get("patient_control_number") or f.get("ema_link") is not None:
+        # an item with no remittance of its own: the first source that names the patient says who it is about
+        # (_loose_people: a remittance of the same claim ID, the 837s sent for it, EMA's rows, EMA's A/R report)
+        e = _loose_people([(f.get("patient_control_number"), f.get("ema_link"))])[0] or {}
+        if e.get("from") == "remit":
+            out["claim"] = dict(_who(e), from_remit=True)
         elif e.get("patient_last") or (SHOW_PHI and e.get("member_id")):
-            out["claim"] = dict(_who_ema(e), from_ema=True)
+            out["claim"] = dict(_who_ema(e), **{f"from_{e['from']}": True})
     from .detect import bill_of
     bill = bill_of(f["patient_control_number"]) if f.get("patient_control_number") else (_bill_of_reference((f["evidence"] or {}).get("reference")) if f.get("signal") == "TAKEBACK" else None)
     if bill and _bill_ok(bill):

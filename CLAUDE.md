@@ -118,8 +118,8 @@ Feeds and readers
 - dropbox_sync.py: the Dropbox client and the router that sends each new file to its reader. trizetto.py: 835s straight
   from TriZetto's SFTP. uploads.py, api_uploads.py, intake.py: files people upload in the app (chunked, resumable) and
   the hand-off to the cycle. x12_835.py, x12_837.py: the X12 parsers. ema_exports.py: EMA's weekly exports.
-  ema_reports.py: EMA's A/R and Production reports (recognition, streaming readers, keyed hashes for names, the report
-  catalog). note_reader.py: the A/R's billing notes read once each into fixed facts (Claude Haiku; the rules decide).
+  ema_reports.py: EMA's A/R and Production reports (recognition, streaming readers, keyed hashes for matching, the A/R's
+  patient names, the report catalog). note_reader.py: the A/R's billing notes read once each into fixed facts (Claude Haiku; the rules decide).
   ema_ledger.py: the Production postings ledger and the summaries the store keeps. link.py: 835 lines to EMA rows.
 The store
 - store.py: the SQLite store (a file on a server; a compact in-memory image on Vercel). state.py: the serverless state

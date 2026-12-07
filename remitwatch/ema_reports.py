@@ -12,9 +12,11 @@ The practice pulls two reports from ModMed EMA beside the three weekly exports (
                      never into the store and never held in memory.
 
 Each report is told apart by its exact column names (recognize), before the weekly exports' family test runs, so no
-caller can read one as an export again. Names, dates of birth, record numbers and billing notes never leave the reader:
-they become keyed hashes (name_key, person_key, mrn_key, note_hash) made with a random salt kept in the store's meta table
-(ema:key_salt), which is never copied to the dashboard. The claim link's address is dropped at once: only EMA's claim
+caller can read one as an export again. Dates of birth, record numbers and billing notes never leave the reader: they
+become keyed hashes (name_key, person_key, mrn_key, note_hash) made with a random salt kept in the store's meta table
+(ema:key_salt), which is never copied to the dashboard. The A/R report's patient name is kept as well (ema_ar.patient_name,
+beside its key), so a claim EMA knows and no payer answered shows who it is about (the owner's decision of 7 Dec 2026:
+"we should be showing ALL of them"); the Production report's names stay keyed. The claim link's address is dropped at once: only EMA's claim
 number is kept, plus one validated address prefix, so "Open in EMA" can link to a claim.
 
 The A/R export is a window, not the whole A/R: it lists the lines with activity in the last 30 days, the denied lines of
@@ -1437,7 +1439,8 @@ CREATE TABLE IF NOT EXISTS ema_ar (file_id TEXT, row_no INTEGER, as_of TEXT, svc
   cpt TEXT, product INTEGER, denial_category TEXT, has_note INTEGER, note_chars INTEGER, note_hash INTEGER,
   primary_payer TEXT, secondary_payer TEXT, payer_group TEXT, payer_kind TEXT, svc TEXT, initials TEXT,
   name_key INTEGER, mrn_key INTEGER, exposure_cents INTEGER, facility INTEGER, bucket TEXT,
-  note_kind TEXT, note_date TEXT, note_wait INTEGER, note_said TEXT, note_by TEXT, PRIMARY KEY (file_id, row_no));
+  note_kind TEXT, note_date TEXT, note_wait INTEGER, note_said TEXT, note_by TEXT, patient_name TEXT,
+  PRIMARY KEY (file_id, row_no));
 CREATE INDEX IF NOT EXISTS ix_ar_claim ON ema_ar(claim_id);
 CREATE INDEX IF NOT EXISTS ix_ar_link ON ema_ar(link);
 CREATE INDEX IF NOT EXISTS ix_ar_year ON ema_ar(svc_year);
@@ -1951,7 +1954,7 @@ AR_ROW_COLUMNS = ("row_no", "svc_year", "item_key", "coverage", "party", "claim_
                   "balance_cents", "denial_cents", "aging_date", "follow_up", "claim_action", "claim_status", "status_class",
                   "cpt", "product", "denial_category", "has_note", "note_chars", "note_hash", "primary_payer",
                   "secondary_payer", "payer_group", "payer_kind", "svc", "initials", "name_key", "mrn_key", "exposure_cents",
-                  "facility", "note_kind", "note_date", "note_wait")
+                  "facility", "note_kind", "note_date", "note_wait", "patient_name")
 _NOTE_DATED = re.compile(r"\d[/-]\d")      # a billing note that may state a date (states.classify_note reads it)
 
 
@@ -2189,7 +2192,7 @@ def iter_ar(src: str | bytes | BinaryIO, rec: Recognized, *, salt: bytes, accoun
                     "primary_payer": _cap(_text(row[i_primary]), 120), "secondary_payer": _cap(_text(opt(row, i_secondary)), 120),
                     "payer_group": None, "payer_kind": None, "svc": svc, "initials": _initials(name), "name_key": nk,
                     "mrn_key": mk, "exposure_cents": exposure, "facility": 1 if is_facility_claim(claim_id) else 0,
-                    "note_kind": n_kind, "note_date": n_date, "note_wait": n_wait,
+                    "note_kind": n_kind, "note_date": n_date, "note_wait": n_wait, "patient_name": _cap(name, 120),
                 }
         except (ReportRefused, ReadTimeout):
             raise
@@ -2803,9 +2806,11 @@ def _ar_cols() -> list[str]:
     return _AR_COLS
 
 
-# not the export's own rows (or worked out from them: what a billing note says, already in its note_hash): left out of the
-# snapshot's content id, so the same export read by another build is still 'already'
-AR_CONTENT_SKIP = ("file_id", "as_of", "payer_group", "payer_kind", "note_kind", "note_date", "note_wait", "note_said", "note_by")
+# not the export's own rows (or worked out from them: what a billing note says, already in its note_hash), or kept only
+# since a later build (the patient's name, beside its name_key since 7 Dec 2026): left out of the snapshot's content id,
+# so the same export read by another build is still 'already'
+AR_CONTENT_SKIP = ("file_id", "as_of", "payer_group", "payer_kind", "note_kind", "note_date", "note_wait", "note_said", "note_by",
+                   "patient_name")
 
 
 def _stage_ar_rows(conn: sqlite3.Connection, rows: Iterable[dict], file_id: str) -> tuple[int, str]:

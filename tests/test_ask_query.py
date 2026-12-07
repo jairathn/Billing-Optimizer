@@ -196,3 +196,27 @@ def test_a_query_is_never_logged(site):
     r = site.c.post("/api/chat", json={"messages": [{"role": "user", "text": "Claims for ORCHARD?"}]}, headers=H)
     assert r.status_code == 200
     assert logged and all("ORCHARD" not in json.dumps(x, default=str) for x in logged)
+
+
+def test_the_names_the_837s_and_the_ar_keep_are_read_only_where_the_site_shows_names(site):
+    # the owner's decision of 7 Dec 2026 keeps the patient's name from the 837s and EMA's A/R report: Ask reads them
+    # exactly as it reads the remittance's names, only with REMITWATCH_SHOW_PHI on
+    from remitwatch import ema_reports, x12_837
+    c = sqlite3.connect(site.db)
+    x12_837.ensure_schema(c)
+    ema_reports.ensure_schema(c)
+    c.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, patient_last, patient_first, subscriber_id) "
+              "VALUES ('k1', 'CB0000901C017', 'SENTNAME', 'ECHO', 'WMEM000901')")
+    c.execute("INSERT INTO ema_ar (file_id, row_no, claim_id, patient_name, initials) VALUES ('f1', 1, 'CB0000902C017', 'Arname, Foxtrot', 'FA')")
+    c.commit()
+    c.close()
+    for sql in ("SELECT patient_last FROM claims_837", "SELECT subscriber_id FROM claims_837", "SELECT patient_name FROM ema_ar"):
+        out, err = run(site, sql)
+        assert err is True and "names" in out["error"], (sql, out)
+    out, err = run(site, "SELECT COUNT(*) FROM claims_837")
+    assert not err
+    site.monkeypatch.setattr(site.api, "SHOW_PHI", True)
+    out, err = run(site, "SELECT patient_last FROM claims_837")
+    assert not err and ["SENTNAME"] in out["rows"]
+    out, err = run(site, "SELECT patient_name FROM ema_ar")
+    assert not err and ["Arname, Foxtrot"] in out["rows"]

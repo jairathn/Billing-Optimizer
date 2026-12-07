@@ -257,7 +257,8 @@ class Scrubber:
         return self.learn_people(conn)
 
     def _learn_patients(self, conn: sqlite3.Connection, limit: int = 400_000) -> int:
-        """Add the patient and subscriber names the store holds (the 835's names): words of three letters or more that
+        """Add the patient and subscriber names the store holds (the 835's names, and the 837's and EMA's A/R report's,
+        kept since 7 Dec 2026): words of three letters or more that
         are not RemitWatch's own words, and words of two letters (Le, Ng, Wu) but the few in _TWO_LETTER_KEEP. A name
         none of whose words that leaves (PRICE, WILL ROSE: words the code uses too) is kept as its pairs of words side
         by side ("will rose", "rose price"; a pair holds a space, a word never does). Returns how many it knows."""
@@ -269,23 +270,39 @@ class Scrubber:
         # one pass over each pair of columns gives both the words and the pairs (a second pass over the claims would
         # cost a second each run on the real store)
         both = [(a if a in have else "NULL", b if b in have else "NULL") for a, b in zip(cols[0::2], cols[1::2]) if a in have or b in have]
-        if not both:
-            return len(self.names)
         stop = self.code_words() | _NAME_STOP
         cur = conn.cursor()
         cur.row_factory = None
         whole: list[tuple[list[str], list[str]]] = []
+
+        def take(last: Any, first: Any) -> None:
+            lw = [w.lower().strip("'-") for w in _NAME_WORD.findall(str(last))] if last is not None else []
+            fw = [w.lower().strip("'-") for w in _NAME_WORD.findall(str(first))] if first is not None else []
+            for w in lw + fw:
+                if (len(w) >= 3 and w not in stop) or (len(w) == 2 and w.isalpha() and w not in _TWO_LETTER_KEEP):
+                    self.names.add(w)
+            if lw and fw:
+                whole.append((lw, fw))
         try:
             for last_col, first_col in both:
                 for last, first in cur.execute(f"SELECT DISTINCT {last_col}, {first_col} FROM claims WHERE {last_col} IS NOT NULL "
                                                f"OR {first_col} IS NOT NULL LIMIT {int(limit)}"):
-                    lw = [w.lower().strip("'-") for w in _NAME_WORD.findall(str(last))] if last is not None else []
-                    fw = [w.lower().strip("'-") for w in _NAME_WORD.findall(str(first))] if first is not None else []
-                    for w in lw + fw:
-                        if (len(w) >= 3 and w not in stop) or (len(w) == 2 and w.isalpha() and w not in _TWO_LETTER_KEEP):
-                            self.names.add(w)
-                    if lw and fw:
-                        whole.append((lw, fw))
+                    take(last, first)
+            # the names the 837s and EMA's A/R report keep since 7 Dec 2026 (the owner's decision: names are shown), learned
+            # as the 835's are, so a claim no payer answered is masked in a log line as well as one a remittance names
+            if "patient_last" in {r[1] for r in cur.execute("PRAGMA table_info(claims_837)")}:
+                for last, first in cur.execute("SELECT DISTINCT patient_last, patient_first FROM claims_837 WHERE patient_last IS NOT NULL "
+                                               f"OR patient_first IS NOT NULL LIMIT {int(limit)}"):
+                    take(last, first)
+            if "patient_name" in {r[1] for r in cur.execute("PRAGMA table_info(ema_ar)")}:
+                for (name,) in cur.execute(f"SELECT DISTINCT patient_name FROM ema_ar WHERE COALESCE(patient_name, '') != '' LIMIT {int(limit)}"):
+                    text = str(name)
+                    if "," in text:                 # "Last, First M"
+                        last, first = text.split(",", 1)
+                    else:                           # "First Last"
+                        words = text.split()
+                        last, first = (words[-1], " ".join(words[:-1])) if len(words) > 1 else (text, None)
+                    take(last, first)
         except sqlite3.Error as exc:
             _note_internal("learn", exc)
         for lw, fw in whole:

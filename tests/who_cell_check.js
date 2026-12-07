@@ -32,7 +32,7 @@ for (const n of [true, false]) {
 const ok = /Many claims/.test(out.on_pattern) && /Many claims/.test(out.off_pattern)
   && /Payment of /.test(out.on_fee) && /Payment of /.test(out.off_fee) && /Payment of /.test(out.on_unposted)
   && !/Name not on file/.test(out.on_pattern + out.on_fee + out.on_unposted)
-  && /Name not on file/.test(out.on_one_claim) && /title="No remittance in RemitWatch names this patient yet/.test(out.on_one_claim)
+  && /Name not on file/.test(out.on_one_claim) && /title="Nothing RemitWatch has read names this patient yet/.test(out.on_one_claim)
   && /Name not on file/.test(out.on_ema_only) && /Claim CB0000777C017/.test(out.off_one_claim) && /Patient not shown/.test(out.off_ema_only)
   && /TESTMAN, ALPHA/.test(out.on_named);
 console.log(JSON.stringify(out));

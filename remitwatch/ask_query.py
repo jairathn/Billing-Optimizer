@@ -115,6 +115,10 @@ PHI_COLUMNS = {
     "claims": {"patient_last", "patient_first", "patient_middle", "patient_id", "insured_last", "insured_first",
                "insured_id", "corrected_patient_last", "corrected_patient_first", "member_id_ref"},
     "ema_rows": {"patient_id"},
+    # the patient's name the 837s and EMA's A/R report keep since 7 Dec 2026, the member ID a claim was billed under,
+    # and the A/R's initials
+    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id"},
+    "ema_ar": {"patient_name", "initials"},
     "findings": {"notes"},
     "finding_events": {"note"},
     "item_reports": {"note"},
