@@ -445,8 +445,11 @@ server; on Vercel also when the run's time for reading files is up, so that the 
 
 An Ask button sits at the bottom right of every screen, the Upload page too. Type a question in plain English ("How
 much is in Work now for radiation?", "Which payers have the most denied dollars?", "What are the five largest items due
-this week?") and press Enter. The answer takes a few seconds and comes from the dashboard's own counts and lists (the
-same ones Today and the Worklist show), so its figures match the pages; when the data cannot answer a question, Ask says
+this week?", "How are each clinician's collections this year?", "What has RemitWatch brought back this month, and who
+worked it?") and press Enter. The answer takes a few seconds and comes from the dashboard's own figures (the Worklist and
+Today, the Providers tab, the Results tab), so its figures match the pages. A clinician's collections are what insurers
+paid on their services, by month of service, from the remittances (patient payments are not in them), and they open
+with the owner's password where the site has one, as the Providers tab does: type it on that tab first, then ask; when the data cannot answer a question, Ask says
 so and names the page to look on. It knows the screen you are on, so "this screen" and "this item" work with an item
 open. Ask for a document ("Make a Word document of the ten largest items due this week", "an Excel sheet of Work now by
 payer", a CSV or a PDF) and a download link appears under the answer; the file is made from the same figures and kept
@@ -454,8 +457,8 @@ nowhere. The panel follows you from screen to screen: the conversation and wheth
 browser tab is closed ("New" starts over). It decides and changes nothing: it marks no item, sends nothing and closes
 nothing.
 
-What it sends the model: counts, dollars, codes, finding types, payer groups, services, states and days left to act.
-Never a patient's name, a record number, a member id, a claim id, a check number, note text or a date of one claim. The
+What it sends the model: counts, dollars, codes, finding types, payer groups, services, states, days left to act,
+the clinicians' names and figures, and the staff names the Results tab shows. Never a patient's name, a record number, a member id, a claim id, a check number, note text or a date of one claim. The
 question and the answer are not logged anywhere: the event log keeps only how many lookups a question took, how long,
 and its token counts (input, output, cached), which give the cost. The conversation lives in that browser tab only.
 

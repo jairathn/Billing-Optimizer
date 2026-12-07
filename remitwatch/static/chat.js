@@ -17,7 +17,10 @@
     return {tab: (h.split(/[?&=]/)[0] || 'today').slice(0, 40)};
   }
   async function post(path, body){
-    const r = await fetch(path, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'remitwatch'}, body: JSON.stringify(body)});
+    const headers = {'Content-Type': 'application/json', 'X-Requested-With': 'remitwatch'};
+    // the clinicians' figures open as the Providers tab opens them: the owner's password typed there rides along
+    try { if(typeof state !== 'undefined' && state && state.ownerKey) headers['X-Owner-Password'] = state.ownerKey; } catch(e){ /* not the dashboard */ }
+    const r = await fetch(path, {method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify(body)});
     let b = null; try { b = await r.json(); } catch(e){ b = null; }
     if(!r.ok) throw new Error((b && typeof b.detail === 'string' && b.detail) || ('Ask did not answer as expected (' + r.status + ').'));
     return b;
@@ -39,7 +42,7 @@
     const close = el('button', 'rw-ask-close', '×'); close.type = 'button'; close.title = 'Close';
     tools.appendChild(clear); tools.appendChild(close); head.appendChild(tools);
     const log = el('div', 'rw-ask-log'); log.setAttribute('aria-live', 'polite');
-    const hint = 'For example: How much is in Work now for radiation? Which payers have the most denied dollars? Make a Word document of the ten largest items due this week.';
+    const hint = 'For example: How are each clinician\'s collections this year? How much is in Work now for radiation? What has RemitWatch brought back this month? Make a Word document of the ten largest items due this week.';
     const form = el('form', 'rw-ask-form');
     const input = el('textarea'); input.rows = 2; input.maxLength = 2000; input.placeholder = 'Type a question, then press Enter';
     const send = el('button', null, 'Send'); send.type = 'submit';

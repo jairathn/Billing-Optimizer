@@ -2,15 +2,17 @@
 
 A signed-in person types a question in the Ask panel, which stays at the bottom right on every screen; a Claude model
 (REMITWATCH_CHAT_MODEL, default claude-sonnet-5-5, at REMITWATCH_CHAT_EFFORT, default medium: the owner's choice) answers it
-by calling the read-only tools below. Each figure tool runs the dashboard's own count or list (api_ema.count, api_ema.split,
-api.findings, under api_ema._where's filters), so every figure it gives is the one the Worklist and Today show (CLAUDE.md,
-"The dashboard is the answer"). On request it makes a document of those figures (Word, Excel, CSV or PDF), which goes
+by calling the read-only tools below. Each figure tool runs the dashboard's own code: the Worklist's counts and lists
+(api_ema.count, api_ema.split, api.findings, under api_ema._where's filters), the Providers tab's clinician figures
+(activity.overview, activity.detail, behind the owner's password where the site has one, as on that tab) and the Results
+tab's figures (what RemitWatch's work brought back, by payer, finding type, action and person; the scoreboard). So every
+figure it gives is the one the pages show (CLAUDE.md, "The dashboard is the answer"). On request it makes a document of those figures (Word, Excel, CSV or PDF), which goes
 back to the browser to save and is kept nowhere. It knows which screen the person is on. It decides nothing: no state,
 outcome, closure or record changes, and it reads nothing a signed-in person could not read on the pages.
 
-What reaches the model is counts, dollars, codes, finding types, payer groups, services, states, rules and days left:
-never a name, a record number, a member id, a claim id, a check number, note text or a date of one claim (the A/R note
-reader's rule). It runs only where ANTHROPIC_API_KEY is set; REMITWATCH_CHAT=0 turns it off. The question and the answer
+What reaches the model is counts, dollars, codes, finding types, payer groups, services, states, rules, days left, the
+clinicians' names and figures and the staff names the Results tab shows: never a patient's name, a record number, a member
+id, a claim id, a check number, note text or a date of one claim (the A/R note reader's rule). It runs only where ANTHROPIC_API_KEY is set; REMITWATCH_CHAT=0 turns it off. The question and the answer
 are never logged: the event log keeps how many lookups a question took, how long, and its token counts (for the cost)."""
 from __future__ import annotations
 
@@ -37,7 +39,7 @@ EFFORTS = ("low", "medium", "high")
 # call instead of failing ("default" routes by the decline's category); Haiku has none
 FALLBACK_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1")
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-MAX_ROUNDS = 8               # model calls for one question that may use tools; then it answers with what it has
+MAX_ROUNDS = 10              # model calls for one question that may use tools; then it answers with what it has
 MAX_TURNS = 20               # earlier questions and answers sent with a new question
 MAX_CHARS = 2000             # one question or answer, as sent back
 MAX_LIST = 25                # items one list call returns
@@ -129,6 +131,24 @@ TOOLS = [
                                     "person is on names it): its finding type, category, payer group, code, reason codes, "
                                     "dollars, state, the rule that set the state, and days left to act. No patient details.",
      "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}},
+    {"name": "providers", "description": "Every clinician (provider) for a span of months of service, as the Providers tab "
+                                         "shows them: clinic days, visits, new visits, patients seen, charges, what payers "
+                                         "allowed, what insurers paid (from the payers' remittances; patient payments are not "
+                                         "in it), paid as a share of allowed, downcoding, and the payer mix. Use it for any "
+                                         "question about a clinician's production or collections. Months are YYYY-MM; the "
+                                         "default is this year to date. Recent months are incomplete until the payers answer.",
+     "input_schema": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}},
+                      "additionalProperties": False}},
+    {"name": "provider", "description": "One clinician in detail for a span of months (YYYY-MM; default this year to date): "
+                                        "their codes, payers, offices, weekdays and clinic days. Give the clinician's name "
+                                        "(or part of it) or the id the providers tool gives.",
+     "input_schema": {"type": "object", "properties": {"who": {"type": "string"}, "from": {"type": "string"},
+                                                       "to": {"type": "string"}}, "required": ["who"], "additionalProperties": False}},
+    {"name": "results", "description": "The Results tab: the money RemitWatch's work has brought back (in total and by payer, "
+                                       "finding type, action and the person who worked it), what was lost, the outcomes of "
+                                       "the worked items, and the scoreboard (recovered, lost to deadlines, at risk in the "
+                                       "next 14 days, given up, week by week).",
+     "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "make_document", "description": "Make a file the person can download from the chat: a Word document (docx), an "
                                              "Excel workbook (xlsx), a CSV, or a PDF. Use only figures the other tools "
                                              "returned. Give a title, then blocks in order; each block has one of: heading, "
@@ -199,7 +219,7 @@ def _dollars(cents: Any) -> float:
     return round((cents or 0) / 100, 2)
 
 
-def tool_count(args: dict, _files: list) -> dict:
+def tool_count(args: dict, ctx: dict) -> dict:
     ema = _ema()
     go = _go(args)
     whole = ema.count(dict(go))
@@ -208,7 +228,7 @@ def tool_count(args: dict, _files: list) -> dict:
             "by_service": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]}
 
 
-def tool_group(args: dict, _files: list) -> dict:
+def tool_group(args: dict, ctx: dict) -> dict:
     ema = _ema()
     by = args.get("by")
     top = max(1, min(int(args.get("top") or 10), MAX_LIST))
@@ -258,7 +278,7 @@ def _row(it: dict) -> dict:
             "state": it.get("work_state"), "service": it.get("service_family"), "days_left": _days_left(it.get("appeal_deadline"))}
 
 
-def tool_list(args: dict, _files: list) -> dict:
+def tool_list(args: dict, ctx: dict) -> dict:
     a = _api()
     go = _go(args)
     limit = max(1, min(int(args.get("limit") or 10), MAX_LIST))
@@ -281,7 +301,7 @@ def _owner_signals() -> tuple:
     return tuple(detect.OWNER_WORK_SIGNALS)
 
 
-def tool_item(args: dict, _files: list) -> dict:
+def tool_item(args: dict, ctx: dict) -> dict:
     fid = str(args.get("id") or "").strip().lower()
     if not FID.fullmatch(fid):
         raise ToolError("An item id is 24 letters and digits, as list_items gives it.")
@@ -296,6 +316,135 @@ def tool_item(args: dict, _files: list) -> dict:
     out.update({"reason_codes": it.get("carc"), "rule": it.get("state_rule"), "status": it.get("status"),
                 "owner_line": bool(it.get("signal") in _owner_signals())})
     return out
+
+
+# ----------------------------------------------------------------------------- the clinicians and the Results tab
+OWNER_WORDS = ("The clinicians' figures open with the owner's password on this site: open the Providers tab, type it there, "
+               "then ask again.")
+MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+DROP = ("lists", "spot", "settings", "labels", "minute_labels", "cost_labels", "errors", "snapshots", "baseline")
+
+
+def _trim(o: Any, depth: int = 0, many: int = 20) -> Any:
+    """A page's figures made small for the model: dollars from cents, lists cut to their first rows, the lists of item ids
+    and the page's own settings and labels left out."""
+    if depth > 5:
+        return None
+    if isinstance(o, dict):
+        out = {}
+        for k, v in o.items():
+            k = str(k)
+            if k in DROP:
+                continue
+            if k.endswith("_cents") and isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[k[:-6] + "_dollars"] = _dollars(v)
+                continue
+            t = _trim(v, depth + 1, many)
+            if t is not None and t != {} and t != []:
+                out[k] = t
+        return out
+    if isinstance(o, (list, tuple)):
+        return [_trim(x, depth + 1, many) for x in list(o)[:many]]
+    if isinstance(o, str):
+        return o[:300]
+    if o is None or isinstance(o, (int, float, bool)):
+        return o
+    return str(o)[:100]
+
+
+def _months(args: dict) -> tuple[str, str]:
+    from . import runtime
+    today = runtime.practice_today()
+    a = str(args.get("from") or f"{today[:4]}-01").strip()
+    b = str(args.get("to") or today[:7]).strip()
+    if not MONTH.fullmatch(a) or not MONTH.fullmatch(b):
+        raise ToolError("Months are YYYY-MM, e.g. 2026-01.")
+    return (a, b) if a <= b else (b, a)
+
+
+def _owner(ctx: dict) -> None:
+    if not ctx.get("owner"):
+        raise ToolError(OWNER_WORDS)
+
+
+def _activity(fn, *args) -> dict:
+    out = _api()._activity(fn, *args)
+    if not out.get("ready"):
+        raise ToolError(out.get("message") or "The provider figures are not built yet on this site.")
+    return out
+
+
+def tool_providers(args: dict, ctx: dict) -> dict:
+    _owner(ctx)
+    from . import activity
+    a, b = _months(args)
+    out = _activity(activity.overview, a, b)
+    rows = []
+    for p in out.get("providers") or []:
+        allowed, paid = p.get("allowed_cents") or 0, p.get("paid_cents") or 0
+        down = p.get("downcoded") or {}
+        rows.append({"id": p.get("provider_id"), "name": p.get("name"), "role": p.get("role"), "tier": p.get("tier"),
+                     "kind": p.get("kind"), "clinic_days": p.get("clinic_days"), "visits": p.get("visits"),
+                     "new_visits": p.get("new_visits"), "patients": p.get("patients"),
+                     "charges": _dollars(p.get("charge_cents")), "allowed": _dollars(allowed), "insurer_paid": _dollars(paid),
+                     "paid_share_of_allowed": round(paid / allowed, 3) if allowed else None,
+                     "allowed_share_of_charge": p.get("allowed_share_of_charge"),
+                     "allowed_per_clinic_day": _dollars(p.get("allowed_per_clinic_day")),
+                     "downcoded": {"items": down.get("n", 0), "dollars": _dollars(down.get("cents"))},
+                     "payers": {k: {"encounters": v.get("encounters"), "allowed": _dollars(v.get("allowed_cents"))}
+                                for k, v in (p.get("payers") or {}).items()}})
+    return {"from": out.get("from"), "to": out.get("to"), "providers": rows,
+            "incomplete_months": [m.get("month") for m in out.get("incomplete_months") or []],
+            "basis": "By month of service, from the payers' remittances (835s): insurer_paid is what payers paid on each "
+                     "clinician's services; patient payments are not in it. A month is incomplete until its claims are answered."}
+
+
+def _who(who: Any) -> str:
+    """A clinician's id from a name, part of a name, or an id."""
+    from . import activity
+    text = _text(who, 80).lower()
+    if not text:
+        raise ToolError("Name the clinician.")
+    conn = _api().db()
+    try:
+        roster = activity._roster(conn)
+    finally:
+        conn.close()
+    if text in {k.lower() for k in roster}:
+        return next(k for k in roster if k.lower() == text)
+    words = [w for w in re.split(r"[\s,.]+", text) if w]
+    hits = [k for k, v in roster.items() if all(w in str(v.get("name") or "").lower() for w in words)]
+    if len(hits) == 1:
+        return hits[0]
+    if not hits:
+        raise ToolError("No clinician by that name on this site; the providers tool lists them.")
+    raise ToolError("More than one clinician matches: " + "; ".join(str(roster[k].get("name")) for k in hits[:8]) + ".")
+
+
+def tool_provider(args: dict, ctx: dict) -> dict:
+    _owner(ctx)
+    from . import activity
+    pid = _who(args.get("who"))
+    a, b = _months(args)
+    out = _activity(activity.detail, pid, a, b)
+    out.pop("ready", None)
+    return _trim(out)
+
+
+def tool_results(args: dict, ctx: dict) -> dict:
+    from . import api_results, results
+    a = _api()
+    conn = a.db()
+    try:
+        d, _updating = api_results._ensure(conn)
+        board = results.scoreboard(conn, api_results._today())
+    finally:
+        conn.close()
+    if not d:
+        return {"ready": False, "message": "The Results figures are worked out by the next analysis run.",
+                "scoreboard": _trim(board)}
+    return {"ready": True, "as_of": d.get("at"), "money_brought_back": _trim(d.get("money")), "lost": _trim(d.get("lost")),
+            "outcomes": _trim(d.get("outcomes")), "work": _trim(d.get("work")), "scoreboard": _trim(board)}
 
 
 # -------------------------------------------------------------------------------------------------------- documents
@@ -447,7 +596,8 @@ def _pdf(title: str, blocks: list[dict]) -> bytes:
 MAKERS = {"docx": _docx, "xlsx": _xlsx, "csv": _csv, "pdf": _pdf}
 
 
-def tool_document(args: dict, files: list) -> dict:
+def tool_document(args: dict, ctx: dict) -> dict:
+    files = ctx["files"]
     fmt = args.get("format")
     if fmt not in MAKERS:
         raise ToolError("Make a docx, xlsx, csv or pdf.")
@@ -462,15 +612,16 @@ def tool_document(args: dict, files: list) -> dict:
     return {"made": name, "format": fmt, "bytes": len(data)}
 
 
-RUN = {"count": tool_count, "group": tool_group, "list_items": tool_list, "item": tool_item, "make_document": tool_document}
+RUN = {"count": tool_count, "group": tool_group, "list_items": tool_list, "item": tool_item, "providers": tool_providers,
+       "provider": tool_provider, "results": tool_results, "make_document": tool_document}
 
 
-def run_tool(name: str, args: Any, files: Optional[list] = None) -> tuple[dict, bool]:
+def run_tool(name: str, args: Any, ctx: Optional[dict] = None) -> tuple[dict, bool]:
     """One tool call: (result, is_error). A filter the Worklist cannot take is told to the model in words."""
     if name not in RUN or not isinstance(args, dict):
         return {"error": "No such tool."}, True
     try:
-        return RUN[name](args, files if files is not None else []), False
+        return RUN[name](args, ctx if ctx is not None else {"files": [], "owner": False}), False
     except ToolError as exc:
         return {"error": str(exc)}, True
     except HTTPException:
@@ -491,14 +642,21 @@ def system_prompt() -> str:
             "Use the tools for every figure. Give only figures the tools returned; never estimate. If a question needs data "
             "the tools do not have, say so in one sentence and name the page that may show it (Today, Worklist, Results, "
             "Fees, Data).\n"
+            "What the tools hold: the claims with money to recover (count, group, list_items, item: the Worklist and "
+            "Today); every clinician's production and collections by month of service (providers, provider: clinic days, "
+            "visits, patients, charges, allowed, what insurers paid, payer mix, codes; the Providers tab); and what "
+            "RemitWatch's work has brought back, by payer, type, action and the staff member who worked it (results; the "
+            "Results tab). A person's name in a question is usually a clinician (use providers) or a staff member (use "
+            "results); look before saying you cannot answer.\n"
             "Words: Work now is the billers' list of claims to work now. The owner's line is contract questions the owner "
             "settles with payers; it is not in Work now. Waiting items were worked and wait on the payer. A service is "
-            "skin substitutes, radiation, or the rest.\n"
+            "skin substitutes, radiation, or the rest. Collections for a clinician are what insurers paid on their "
+            "services (insurer_paid); say that patient payments are not in it.\n"
             "A question may start with the screen the person is on, in brackets; 'this screen' or 'this item' means it.\n"
             "When the person asks for a document, a report, a spreadsheet or a file, gather the figures with the tools, "
             "then call make_document once with them, and say in one sentence what is in it.\n"
             "Answer in plain English, in a few short sentences or a short list. Dollars like $1,234.56, counts like 1,234. "
-            "The data holds no patient details: never ask for them.")
+            "The data holds no patient details (it does hold the clinicians and the staff by name): never ask for them.")
 
 
 def _screen(raw: Any) -> str:
@@ -544,13 +702,14 @@ def _create(client, messages: list) -> Any:
 USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
-def answer(raw_messages: Any, client=None, screen: Any = None) -> dict:
+def answer(raw_messages: Any, client=None, screen: Any = None, owner: bool = False) -> dict:
     """Answer the last question in the conversation: the model calls the tools until it can answer, at most MAX_ROUNDS."""
     from . import runlog
     messages = _history(raw_messages, _screen(screen))
     client = client or _client()
     used: list[str] = []
     files: list[dict] = []
+    ctx = {"files": files, "owner": bool(owner)}
     tokens = dict.fromkeys(USAGE, 0)
     started = time.monotonic()
     text, stop, rnd = "", "", 0
@@ -565,7 +724,7 @@ def answer(raw_messages: Any, client=None, screen: Any = None) -> dict:
             messages.append({"role": "assistant", "content": resp.content})
             results = []
             for b in calls:
-                out, err = run_tool(b.name, b.input, files)
+                out, err = run_tool(b.name, b.input, ctx)
                 used.append(b.name)
                 results.append({"type": "tool_result", "tool_use_id": b.id, "content": json.dumps(out, default=str),
                                 "is_error": err})
@@ -597,7 +756,9 @@ def chat(request: Request, body: dict = Body(...), _: str = Depends(_user)):
     if not isinstance(body, dict):
         raise HTTPException(400, "Send the question as messages: [{role, text}].")
     try:
-        return answer(body.get("messages"), screen=body.get("screen"))
+        # the clinicians' figures open as the Providers tab opens them: with no owner's password set, or with it sent
+        owner = _api().owner_state(request) == "open"
+        return answer(body.get("messages"), screen=body.get("screen"), owner=owner)
     except HTTPException:
         raise
     except Exception as exc:     # the model or the network: said in words, never with a value from the data

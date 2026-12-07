@@ -309,3 +309,98 @@ def test_a_model_error_is_said_in_words(site):
     site.monkeypatch.setattr(site.chat, "_client", lambda: Boom())
     r = site.c.post(ASK, json={"messages": [{"role": "user", "text": "How much?"}]}, headers=H)
     assert r.status_code == 502 and "ORCHARD" not in r.text
+
+
+# ------------------------------------------------------------------------- the clinicians and the Results tab
+OWNER_PW = "owner-invented-password-for-tests-42"
+
+
+@pytest.fixture
+def clinic(tmp_path, monkeypatch):
+    """The Providers tab's invented clinicians (tests/test_activity.py): two, with their remittances, analysed."""
+    import remitwatch.api as api_mod
+    from remitwatch import api_chat
+    from remitwatch.detect import run_detection
+    from remitwatch.store import Store
+    from tests.test_activity import write_files
+    db = str(tmp_path / "s.sqlite")
+    store = Store(db)
+    store.ingest_835_paths(write_files(tmp_path))
+    store.close()
+    run_detection(db)
+    monkeypatch.setattr(api_mod, "DB_PATH", db)
+    monkeypatch.setattr(api_mod, "PASSWORD", "")
+    monkeypatch.setattr(api_mod, "OWNER_PASSWORD", "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    for name in ("REMITWATCH_CHAT", "REMITWATCH_CHAT_MODEL", "REMITWATCH_CHAT_EFFORT", "REMITWATCH_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    return types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, monkeypatch=monkeypatch)
+
+
+def ask_with(site, replies, headers=None, question="How are the clinicians' collections this year?"):
+    fake = FakeClient(replies)
+    site.monkeypatch.setattr(site.chat, "_client", lambda: fake)
+    r = site.c.post(ASK, json={"messages": [{"role": "user", "text": question}]}, headers=dict(H, **(headers or {})))
+    return r, fake
+
+
+def test_a_clinicians_collections_are_the_providers_tabs_own_figures(clinic):
+    from tests.test_activity import ANN, BOB
+    r, fake = ask_with(clinic, [([tool_use("providers", {"from": "2026-03", "to": "2026-04"})], "tool_use"),
+                                ([text("Here they are.")], "end_turn")])
+    assert r.status_code == 200, r.text
+    (err, got), = tool_results(fake.sent)
+    assert not err, got
+    page = clinic.c.get("/api/activity/overview?from=2026-03&to=2026-04").json()
+    want = {p["provider_id"]: p for p in page["providers"]}
+    assert [p["id"] for p in got["providers"]] == [ANN, BOB]
+    for p in got["providers"]:
+        w = want[p["id"]]
+        assert p["name"] == w["name"] and p["visits"] == w["visits"]
+        assert (p["charges"], p["allowed"], p["insurer_paid"]) == tuple(round((w[k] or 0) / 100, 2) for k in ("charge_cents", "allowed_cents", "paid_cents"))
+    assert "patient payments are not in it" in got["basis"]
+    # the instructions say what the data holds, so a person's name is looked up before anything is refused
+    assert "every clinician's production and collections" in fake.sent[0]["system"]
+    seen = json.dumps(fake.sent).upper()
+    assert "PATIENT0" not in seen and "TWICE" not in seen          # the invented patients of that store
+
+
+def test_the_clinicians_figures_open_with_the_owners_password_as_the_providers_tab_does(clinic):
+    clinic.monkeypatch.setattr(clinic.api, "OWNER_PASSWORD", OWNER_PW)
+    call = [([tool_use("providers", {"from": "2026-03", "to": "2026-04"})], "tool_use"), ([text("x")], "end_turn")]
+    r, fake = ask_with(clinic, call)
+    (err, got), = tool_results(fake.sent)
+    assert r.status_code == 200 and err is True and "owner's password" in got["error"]
+    r, fake = ask_with(clinic, call, headers={"X-Owner-Password": OWNER_PW})
+    (err, got), = tool_results(fake.sent)
+    assert r.status_code == 200 and not err and len(got["providers"]) == 2
+    # the Results tab is everyone's, as on the page
+    r, fake = ask_with(clinic, [([tool_use("results", {})], "tool_use"), ([text("x")], "end_turn")])
+    (err, got), = tool_results(fake.sent)
+    assert r.status_code == 200 and not err and "scoreboard" in got
+
+
+def test_one_clinician_by_name(clinic):
+    from tests.test_activity import ANN
+    r, fake = ask_with(clinic, [([tool_use("provider", {"who": "ann", "from": "2026-03", "to": "2026-04"})], "tool_use"),
+                                ([text("x")], "end_turn")])
+    (err, got), = tool_results(fake.sent)
+    assert r.status_code == 200 and not err, got
+    page = clinic.c.get(f"/api/activity/provider/{ANN}?from=2026-03&to=2026-04").json()
+    assert got["provider"]["name"] == page["provider"]["name"]
+    assert "PATIENT0" not in json.dumps(got).upper()
+
+
+@pytest.mark.parametrize("args", [{"who": "nobody here"}, {"who": ""}, {"who": "a", "from": "March"}, {"who": "ann", "to": "2026-13"}])
+def test_a_clinician_the_site_does_not_have_is_told_to_the_model(clinic, args):
+    r, fake = ask_with(clinic, [([tool_use("provider", args)], "tool_use"), ([text("x")], "end_turn")])
+    (err, got), = tool_results(fake.sent)
+    assert r.status_code == 200 and err is True and got["error"]
+
+
+def test_the_results_figures_leave_out_the_lists_of_items(clinic):
+    r, fake = ask_with(clinic, [([tool_use("results", {})], "tool_use"), ([text("x")], "end_turn")])
+    (err, got), = tool_results(fake.sent)
+    assert r.status_code == 200 and not err
+    flat = json.dumps(got)
+    assert '"lists"' not in flat and '"spot"' not in flat and '"settings"' not in flat
