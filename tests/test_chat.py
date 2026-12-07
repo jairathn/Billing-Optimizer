@@ -17,7 +17,7 @@ from tests.test_features import PATIENT_SECRETS, patient_store
 
 H = {"X-Requested-With": "remitwatch"}
 ASK = "/api/chat"
-ROW_KEYS = {"id", "type", "category", "payer", "code", "dollars", "state", "service", "days_left"}
+ROW_KEYS = {"id", "type", "category", "payer", "code", "dollars", "state", "service", "days_left", "last_day_days"}
 
 
 def tool_use(name, args, i="tu1"):
@@ -404,3 +404,74 @@ def test_the_results_figures_leave_out_the_lists_of_items(clinic):
     assert r.status_code == 200 and not err
     flat = json.dumps(got)
     assert '"lists"' not in flat and '"spot"' not in flat and '"settings"' not in flat
+
+
+
+# ------------------------------------------------------------------------- what is typed, and the figures' units
+def test_a_patients_name_or_an_id_typed_into_the_question_never_reaches_the_model(site):
+    site.monkeypatch.setattr(site.chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
+    typed = ("What about ORCHARD, Lee and Birch's claim CB00000300C017, member W55500300, DOB 3/4/1960, "
+             "phone 502-555-1234? Code 17311, 99213-25, CO-197, N386, G2211 in 2026-11 for $1,234.56")
+    r, fake = ask(site, [([text("Masked.")], "end_turn")], question=typed)
+    assert r.status_code == 200, r.text
+    seen = fake.sent[0]["messages"][-1]["content"]
+    for secret in ("ORCHARD", "Lee", "Birch", "CB00000300C017", "W55500300", "3/4/1960", "502-555-1234"):
+        assert secret not in seen, (secret, seen)
+    for kept in ("17311", "99213-25", "CO-197", "N386", "G2211", "2026-11", "$1,234.56"):
+        assert kept in seen, (kept, seen)
+    assert "[Masked before you saw it" in seen
+
+
+def test_a_clinicians_and_a_staff_members_name_are_not_masked(site):
+    import sqlite3
+    c = sqlite3.connect(site.api.DB_PATH)
+    try:
+        # an invented clinician whose surname a patient shares
+        c.execute("UPDATE claims SET rendering_provider_last = 'ORCHARD', rendering_provider_first = 'JUNE'")
+        c.commit()
+    finally:
+        c.close()
+    site.monkeypatch.setattr(site.chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
+    r, fake = ask(site, [([text("x")], "end_turn")], question="How are June Orchard's collections this year? And Birch?")
+    seen = fake.sent[0]["messages"][-1]["content"]
+    assert "June Orchard's" in seen and "Birch" not in seen, seen
+
+
+def test_a_money_row_of_the_results_tab_goes_out_in_dollars_and_the_newest_weeks_first():
+    from remitwatch import api_chat
+    money = {"returned_cents": 123456, "by_payer": [{"key": "Testcare Health", "n": 2, "cents": 50000, "a": 30000, "b": 0, "c": 20000}],
+             "by_week": [{"key": f"2026-W{w:02d}", "n": 1, "cents": 100 * w} for w in range(1, 31)],
+             "anyway": {"cents": 9900, "rate": 0.5, "n": 4}}
+    got = api_chat._trim(money)
+    assert got["returned_dollars"] == 1234.56
+    assert got["by_payer"][0] == {"key": "Testcare Health", "n": 2, "dollars": 500.0, "after_work_in_remitwatch_dollars": 300.0,
+                                  "missed_not_worked_in_time_dollars": 0.0, "flagged_not_worked_in_time_dollars": 200.0}
+    assert [w["key"] for w in got["by_week"][:2]] == ["2026-W30", "2026-W29"] and len(got["by_week"]) == 20
+    assert got["anyway"]["dollars"] == 99.0 and got["anyway"]["rate"] == 0.5
+
+
+def test_work_now_carries_todays_own_closing_within_7_days(site):
+    from remitwatch import api_ema
+    r, fake = ask(site, [([tool_use("count", {"list": "work_now"})], "tool_use"), ([text("x")], "end_turn")])
+    (err, got), = tool_results(fake.sent)
+    due7 = api_ema.count({"state": "todo", "status": api_ema.TODO, "deadline": "week", "sort": "deadline"})
+    assert not err and got["closing_within_7_days"]["items"] == due7["n"]
+    assert got["closing_within_7_days"]["dollars"] == round(due7["cents"] / 100, 2)
+
+
+def test_a_document_of_a_whole_list_is_filled_by_the_server_and_the_rows_never_reach_the_model(site):
+    import openpyxl
+    from remitwatch import api_ema
+    want = api_ema.count({"state": "work_now,waiting", "status": "all", "deadline": ""})
+    r, fake = ask(site, [([tool_use("make_document", {"format": "xlsx", "title": "All listed",
+                                                       "blocks": [{"heading": "Everything listed"}, {"list": {"list": "all_listed"}}]})], "tool_use"),
+                         ([text("Ready.")], "end_turn")])
+    assert r.status_code == 200, r.text
+    (err, made), = tool_results(fake.sent)
+    assert not err and made["listed"]["items"] == want["n"] and made["listed"]["capped_at"] is None
+    (f,) = r.json()["files"]
+    wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(f["b64"])))
+    rows = list(wb[wb.sheetnames[0]].iter_rows(values_only=True))
+    assert rows[0][:4] == ("Finding type", "Category", "Payer", "Code") and len(rows) - 1 == want["n"]
+    seen = json.dumps(fake.sent)
+    assert "CB0000" not in seen                     # the claim ids are in the file, never in what the model saw

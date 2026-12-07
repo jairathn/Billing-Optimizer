@@ -152,8 +152,11 @@ TOOLS = [
     {"name": "make_document", "description": "Make a file the person can download from the chat: a Word document (docx), an "
                                              "Excel workbook (xlsx), a CSV, or a PDF. Use only figures the other tools "
                                              "returned. Give a title, then blocks in order; each block has one of: heading, "
-                                             "paragraph, bullets (a list of lines), or table (columns and rows). A workbook "
-                                             "and a CSV take the tables only. Say in the answer that the file is ready.",
+                                             "paragraph, bullets (a list of lines), table (columns and rows), or list (the "
+                                             "Worklist's filters, as list_items takes them: the server writes every item that "
+                                             "matches, up to 2,000, as a table; use it whenever the person wants the items "
+                                             "themselves). A workbook and a CSV take the tables and lists only. Say in the "
+                                             "answer that the file is ready and how many rows it has.",
      "input_schema": {"type": "object", "properties": {
          "format": {"type": "string", "enum": ["docx", "xlsx", "csv", "pdf"]},
          "title": {"type": "string"},
@@ -162,7 +165,9 @@ TOOLS = [
              "bullets": {"type": "array", "items": {"type": "string"}},
              "table": {"type": "object", "properties": {"columns": {"type": "array", "items": {"type": "string"}},
                                                         "rows": {"type": "array", "items": {"type": "array", "items": _CELL}}},
-                       "required": ["columns", "rows"]}}}}},
+                       "required": ["columns", "rows"]},
+             "list": {"type": "object", "properties": dict(_FILTERS, sort={"type": "string", "enum": ["value", "dollars"]}),
+                      "required": ["list"]}}}}},
          "required": ["format", "title", "blocks"], "additionalProperties": False}},
 ]
 
@@ -224,8 +229,14 @@ def tool_count(args: dict, ctx: dict) -> dict:
     go = _go(args)
     whole = ema.count(dict(go))
     parts = ema.split(dict(go)) if whole.get("n") else []
-    return {"list": LIST_WORDS[args.get("list") or "work_now"], "items": whole["n"], "dollars": _dollars(whole["cents"]),
-            "by_service": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]}
+    out = {"list": LIST_WORDS[args.get("list") or "work_now"], "items": whole["n"], "dollars": _dollars(whole["cents"]),
+           "by_service": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]}
+    if (args.get("list") or "work_now") == "work_now" and not args.get("deadline"):
+        # Today's "closes in 7 days": To do and Started only (api_ema.today's due7), the figure Today and the red count show
+        soon = ema.count(dict(go, status=ema.TODO, deadline="week"))
+        out["closing_within_7_days"] = {"items": soon["n"], "dollars": _dollars(soon["cents"]),
+                                        "words": "To do and Started items whose filing window closes within 7 days, as Today counts them"}
+    return out
 
 
 def tool_group(args: dict, ctx: dict) -> dict:
@@ -272,10 +283,12 @@ def _days_left(deadline: Any) -> Optional[int]:
 
 
 def _row(it: dict) -> dict:
-    """An item as the model may see it: structured fields only, no free text, no dates."""
+    """An item as the model may see it: structured fields only, no free text, no dates. days_left counts to the day to act
+    by (the target); last_day_days to the payer's own last day, which can still be ahead when the target has passed."""
     return {"id": it.get("finding_id"), "type": it.get("signal"), "category": it.get("category"),
             "payer": it.get("payer_group"), "code": it.get("procedure_code"), "dollars": _dollars(it.get("shortfall_cents")),
-            "state": it.get("work_state"), "service": it.get("service_family"), "days_left": _days_left(it.get("appeal_deadline"))}
+            "state": it.get("work_state"), "service": it.get("service_family"), "days_left": _days_left(it.get("appeal_deadline")),
+            "last_day_days": _days_left(it.get("legal_deadline"))}
 
 
 def tool_list(args: dict, ctx: dict) -> dict:
@@ -323,28 +336,39 @@ OWNER_WORDS = ("The clinicians' figures open with the owner's password on this s
                "then ask again.")
 MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 DROP = ("lists", "spot", "settings", "labels", "minute_labels", "cost_labels", "errors", "snapshots", "baseline")
+# a money row's bare amounts (results._sum_rows, _by_event: {key, n, cents, a, b, c}) are cents too
+ROW_MONEY = {"cents": "dollars", "a": "after_work_in_remitwatch_dollars", "b": "missed_not_worked_in_time_dollars",
+             "c": "flagged_not_worked_in_time_dollars", "returned": "returned_dollars", "taken_back": "taken_back_dollars"}
+TIME_LISTS = ("by_week", "by_month", "weeks", "months")       # kept oldest first by the pages: given newest first
 
 
-def _trim(o: Any, depth: int = 0, many: int = 20) -> Any:
-    """A page's figures made small for the model: dollars from cents, lists cut to their first rows, the lists of item ids
-    and the page's own settings and labels left out."""
+def _trim(o: Any, depth: int = 0, many: int = 20, key: str = "") -> Any:
+    """A page's figures made small for the model: dollars from cents (a *_cents field, and a money row's bare amounts),
+    lists cut to their first rows (a list in time order cut to its newest rows, newest first), the lists of item ids and
+    the page's own settings and labels left out."""
     if depth > 5:
         return None
     if isinstance(o, dict):
         out = {}
+        money = "cents" in o
         for k, v in o.items():
             k = str(k)
             if k in DROP:
                 continue
-            if k.endswith("_cents") and isinstance(v, (int, float)) and not isinstance(v, bool):
-                out[k[:-6] + "_dollars"] = _dollars(v)
-                continue
-            t = _trim(v, depth + 1, many)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                if k.endswith("_cents"):
+                    out[k[:-6] + "_dollars"] = _dollars(v)
+                    continue
+                if money and k in ROW_MONEY:
+                    out[ROW_MONEY[k]] = _dollars(v)
+                    continue
+            t = _trim(v, depth + 1, many, k)
             if t is not None and t != {} and t != []:
                 out[k] = t
         return out
     if isinstance(o, (list, tuple)):
-        return [_trim(x, depth + 1, many) for x in list(o)[:many]]
+        rows = list(o)[::-1] if key in TIME_LISTS else list(o)
+        return [_trim(x, depth + 1, many) for x in rows[:many]]
     if isinstance(o, str):
         return o[:300]
     if o is None or isinstance(o, (int, float, bool)):
@@ -596,6 +620,35 @@ def _pdf(title: str, blocks: list[dict]) -> bytes:
 MAKERS = {"docx": _docx, "xlsx": _xlsx, "csv": _csv, "pdf": _pdf}
 
 
+LIST_COLUMNS = ["Finding type", "Category", "Payer", "Code", "Service", "Amount", "State", "Act by", "Last day",
+                "Date of service", "Claim ID"]
+
+
+def _full_list(flt: Any) -> tuple[list[str], list[list], int, int]:
+    """Every item a Worklist filter holds, up to MAX_ROWS, as the Worklist's export gives them (its claim id and date of
+    service, never a patient's name): (columns, rows, items, cents). The rows go into the file only; the model is told
+    how many and their dollars, never the rows."""
+    if not isinstance(flt, dict):
+        raise ToolError("A list block takes the Worklist's filters, as list_items does.")
+    a = _api()
+    go = _go(flt)
+    sort = SORTS.get(flt.get("sort") or "value")
+    if not sort:
+        raise ToolError("Sort by value or dollars.")
+    res = a.findings(signal=go.get("signal"), category=go.get("category") or _ema().MONEY_CATS, payer=go.get("payer"),
+                     year=None, status=go.get("status") or "all", severity=None, actionable=None, q=None, provider=None,
+                     code=go.get("code"), deadline=go.get("deadline") or None, handling=None, patient_of=None, sort=sort,
+                     limit=MAX_ROWS, offset=0, kind=None, live=1, paid=0, min=0, ema=None, state=go.get("state"),
+                     work_state=None, ema_outcome=None, source=None, owner_last=0, owner=go.get("owner") or "out",
+                     pattern=None, family=go.get("family"), request=_Req(), _="ask")
+    items = res.get("items", []) if isinstance(res, dict) else []
+    rows = [[it.get("signal"), it.get("category"), it.get("payer_group"), it.get("procedure_code"), it.get("service_family"),
+             _dollars(it.get("shortfall_cents")), it.get("work_state"), (it.get("appeal_deadline") or "")[:10],
+             (it.get("legal_deadline") or "")[:10], (it.get("service_date") or "")[:10], it.get("patient_control_number")]
+            for it in items[:MAX_ROWS]]
+    return LIST_COLUMNS, rows, len(rows), sum(int(it.get("shortfall_cents") or 0) for it in items[:MAX_ROWS])
+
+
 def tool_document(args: dict, ctx: dict) -> dict:
     files = ctx["files"]
     fmt = args.get("format")
@@ -603,17 +656,43 @@ def tool_document(args: dict, ctx: dict) -> dict:
         raise ToolError("Make a docx, xlsx, csv or pdf.")
     if len(files) >= MAX_FILES:
         raise ToolError(f"At most {MAX_FILES} files a question.")
-    title, blocks = _blocks(args)
+    blocks, listed, cents = [], 0, 0
+    for b in args.get("blocks") or []:
+        if isinstance(b, dict) and b.get("list") is not None:
+            cols, rows, n, c = _full_list(b["list"])
+            listed, cents = listed + n, cents + c
+            blocks.append({"table": {"columns": cols, "rows": rows}})
+        else:
+            blocks.append(b)
+    title, blocks = _blocks(dict(args, blocks=blocks))
     data = MAKERS[fmt](title, blocks)
     if len(data) > MAX_FILE_BYTES:
         raise ToolError("That document is too large; make a shorter one.")
     name = (re.sub(r"[^A-Za-z0-9 _-]+", "", title).strip().replace(" ", "_")[:60] or "RemitWatch") + "." + fmt
     files.append({"name": name, "mime": MIMES[fmt], "b64": base64.b64encode(data).decode("ascii")})
-    return {"made": name, "format": fmt, "bytes": len(data)}
+    out = {"made": name, "format": fmt, "bytes": len(data)}
+    if listed:
+        out["listed"] = {"items": listed, "dollars": _dollars(cents), "capped_at": MAX_ROWS if listed >= MAX_ROWS else None}
+    return out
 
 
 RUN = {"count": tool_count, "group": tool_group, "list_items": tool_list, "item": tool_item, "providers": tool_providers,
        "provider": tool_provider, "results": tool_results, "make_document": tool_document}
+
+
+# the tools of the other pages, each in a module of its own (ask_*.py): TOOLS (definitions) and RUN ({name: fn(args,
+# ctx)}), using this module's helpers; a module's tool replaces one of the same name here
+TOOL_MODULES: tuple = ()
+
+
+def _plug() -> None:
+    import importlib
+    for name in TOOL_MODULES:
+        mod = importlib.import_module(f".{name}", __package__)
+        for t in mod.TOOLS:
+            TOOLS[:] = [x for x in TOOLS if x["name"] != t["name"]]
+            TOOLS.append(t)
+        RUN.update(mod.RUN)
 
 
 def run_tool(name: str, args: Any, ctx: Optional[dict] = None) -> tuple[dict, bool]:
@@ -670,6 +749,92 @@ def _screen(raw: Any) -> str:
     return f"[On screen: the {SCREENS[tab]} page]" if tab in SCREENS else ""
 
 
+# ------------------------------------------------------------------------------------------------ what is typed
+# A question is masked before the model sees it: a patient's name the store holds, anything shaped like an id (a claim or
+# member id, a record number), a run of six digits or more, and a birth date (note_reader's shapes). Kept: procedure and
+# HCPCS codes (17311, G2211, Q4186, 99213-25), reason codes (CO-197, N386, MA130), dollars, years, months (2026-11) and
+# dates, and the names of the clinicians and the staff, which the pages show and Ask may name.
+_CODE_SHAPE = re.compile(r"(?i)^(?:(?:CO|PR|OA|PI|CR)-?\d{1,3}[A-Z]?|[A-Z]{1,2}\d{1,4}|[A-Z]?\d{4,5}[A-Z]?(?:-[A-Z0-9]{2})*|"
+                         r"\d{4}-(?:0[1-9]|1[0-2])(?:-\d{2})?)$")
+_ID_SHAPE = re.compile(r"\b(?=(?:[A-Za-z-]*\d){3})(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]{4,}[A-Za-z0-9]\b")
+_DIGIT_RUN = re.compile(r"(?<![\w.$,])\d(?:[- ]?\d){5,}(?![\w,])")
+_TYPED_WORD = re.compile(r"[^\W\d_][^\W\d_'\-]*(?:['\-][^\W\d_]+)*")
+_MASKER: dict = {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()}
+MASK_TTL = 900
+
+
+def _mask_names() -> tuple[frozenset, frozenset]:
+    """(the patients' name words the store holds, the clinicians' and the staff's words, which stay), learned once in
+    MASK_TTL seconds: the scrubber's own reading of the 835's names (runlog.Scrubber._learn_patients) and of the staff."""
+    from . import runlog
+    a = _api()
+    db = getattr(a, "DB_PATH", None)
+    now = time.monotonic()
+    if _MASKER["db"] == db and now - _MASKER["at"] < MASK_TTL:
+        return _MASKER["names"], _MASKER["keep"]
+    names, keep = set(), set()
+    try:
+        conn = a.db()
+    except Exception as exc:     # no store yet: nothing learned, the shapes still mask
+        runlog.caught(exc, "chat.mask", level="warning")
+        return frozenset(), frozenset()
+    try:
+        sc = runlog.Scrubber()
+        sc._learn_patients(conn)
+        names = {w for w in sc.names if " " not in w}
+        staff = runlog.Scrubber()
+        staff.learn_people(conn)
+        keep |= {w for v in staff.names for w in v.split()}
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(claims)")}
+        for c in ("rendering_provider_last", "rendering_provider_first"):
+            if c in cols:
+                for (v,) in conn.execute(f"SELECT DISTINCT {c} FROM claims WHERE {c} IS NOT NULL LIMIT 5000"):
+                    keep |= {w.lower() for w in _TYPED_WORD.findall(str(v))}
+        try:
+            from . import activity
+            for v in activity._roster(conn).values():
+                keep |= {w.lower() for w in _TYPED_WORD.findall(str(v.get("name") or ""))}
+        except Exception as exc:  # no provider tables yet: the 835's rendering names stand
+            runlog.caught(exc, "chat.mask_roster", level="warning")
+    except Exception as exc:
+        runlog.caught(exc, "chat.mask", level="warning")
+    finally:
+        conn.close()
+    _MASKER.update(at=now, db=db, names=frozenset(names - keep), keep=frozenset(keep))
+    return _MASKER["names"], _MASKER["keep"]
+
+
+def mask_question(text: str) -> tuple[str, int]:
+    """The question as the model may see it, and how many things were masked."""
+    from .note_reader import _DOB
+    n = 0
+
+    def hide(word: str):
+        def sub(m: re.Match) -> str:
+            nonlocal n
+            if _CODE_SHAPE.match(m.group(0)):
+                return m.group(0)
+            n += 1
+            return word
+        return sub
+    t = _DOB.sub(hide("[a birth date]"), text)
+    t = _ID_SHAPE.sub(hide("[an id]"), t)
+    t = _DIGIT_RUN.sub(hide("[a number]"), t)
+    names, _keep = _mask_names()
+    if names:
+        def name(m: re.Match) -> str:
+            nonlocal n
+            w = m.group(0)
+            lw = re.sub(r"['\u2019]s$", "", w.lower()).strip("'-")      # a possessive ("Le's") is the name
+            # a two-letter word only with its capital (Le, Ng): "to", "do", "an" stay
+            if lw in names and (len(lw) >= 3 or w[:1].isupper()):
+                n += 1
+                return "[a name]"
+            return w
+        t = _TYPED_WORD.sub(name, t)
+    return t, n
+
+
 def _history(raw: Any, screen: str = "") -> list[dict]:
     if not isinstance(raw, list) or not raw:
         raise HTTPException(400, "Send the question as messages: [{role, text}].")
@@ -677,7 +842,10 @@ def _history(raw: Any, screen: str = "") -> list[dict]:
     for m in raw[-MAX_TURNS:]:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or not isinstance(m.get("text"), str):
             raise HTTPException(400, "Each message is {role: user or assistant, text}.")
-        text = m["text"].strip()[:MAX_CHARS]
+        text, hidden = mask_question(m["text"].strip()[:MAX_CHARS])
+        if hidden and m["role"] == "user":
+            text += ("\n[Masked before you saw it: a patient's name or an id. Ask never sees patient details; to ask about "
+                     "one claim, the person opens it and asks with it open.]")
         if text:
             turns.append({"role": m["role"], "content": text})
     while turns and turns[0]["role"] != "user":
@@ -765,3 +933,6 @@ def chat(request: Request, body: dict = Body(...), _: str = Depends(_user)):
         from . import runlog
         runlog.caught(exc, "chat.ask", level="warning")
         raise HTTPException(502, "Ask could not answer just now. Try again in a minute.") from None
+
+
+_plug()

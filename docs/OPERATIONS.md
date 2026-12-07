@@ -458,7 +458,9 @@ browser tab is closed ("New" starts over). It decides and changes nothing: it ma
 nothing.
 
 What it sends the model: counts, dollars, codes, finding types, payer groups, services, states, days left to act,
-the clinicians' names and figures, and the staff names the Results tab shows. Never a patient's name, a record number, a member id, a claim id, a check number, note text or a date of one claim. The
+the clinicians' names and figures, and the staff names the Results tab shows. What a person types is masked before the
+model sees it: a patient's name the store holds, anything shaped like a claim or member id, a long number and a birth date
+(codes, reason codes, dollars, months and the clinicians' and staff's names stay). So never a patient's name, a record number, a member id, a claim id, a check number, note text or a date of one claim. The
 question and the answer are not logged anywhere: the event log keeps only how many lookups a question took, how long,
 and its token counts (input, output, cached), which give the cost. The conversation lives in that browser tab only.
 
