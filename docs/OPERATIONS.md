@@ -378,8 +378,10 @@ owner's goal of Dec 5, 2026). The lists keep showing and working them; the dashb
 
 - Today: under Work now, one line splits it by service, for example "Without skin substitutes and radiation $12,400
   (130) · Radiation $2,150 (21) · Skin substitutes $900 (2)" (invented figures). Each part is a link to its own list. The dollars are
-  whole dollars that add up to the Work now figure shown; hover over a part for its exact cents. The line is not shown
-  when one service is all of Work now. The owner's line ("Contract questions for the owner") shows its parts the same way.
+  whole dollars that add up to the Work now figure shown; hover over a part for its exact cents. When one service is all
+  of Work now, the line names it (Radiation, Skin substitutes or Not labeled yet), and it is not shown when Work now has
+  no skin substitutes and no radiation at all. The owner's line ("Contract questions for the owner") shows its parts the
+  same way.
 - The Worklist: Filters has a Service select (any service, without skin substitutes and radiation, radiation, skin
   substitutes), with a chip that clears it. The list, its count line, the counts at the top, the export and Appeal
   everything appealable all follow it.

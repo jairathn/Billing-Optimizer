@@ -830,6 +830,8 @@ strip('halves', [part('other', 1, 150), part('radiation', 1, 150), part('skin_su
 strip('negative', [part('other', 1, -150), part('radiation', 1, 50)]);
 strip('not labeled yet alone', [part('unlabeled', 5, 12345)]);
 strip('one part', [part('other', 5, 12345)]);
+strip('radiation alone', [part('radiation', 4, 12345)]);
+strip('skin alone', [part('skin_substitute', 1, 50049)]);
 strip('does not add up', [part('other', 2, 200), part('radiation', 1, 100)], { n: 4, cents: 300 });
 strip('escaped', [part('radiation', 1, 100, '<img src=x>'), part('<b>x</b>', 1, 100, '<i>y</i>')]);
 // a click on a part opens its own list (goWork with the part's filter)
@@ -897,10 +899,13 @@ def test_todays_line_under_work_now_adds_up_to_the_whole_shown(page):
     assert sum(_dollars(p["text"]) for p in neg["parts"]) == -1 and neg["whole"] == "-$1", neg
 
 
-def test_todays_line_shows_not_labeled_yet_and_nothing_for_one_part_or_parts_that_do_not_add_up(page):
+def test_todays_line_shows_a_part_alone_that_names_a_service_and_nothing_for_the_rest_alone_or_parts_that_do_not_add_up(page):
     alone = page["not labeled yet alone"]["parts"]
     assert [(p["family"], p["text"]) for p in alone] == [("unlabeled", "Not labeled yet $123 (5)")]
     assert "next analysis" in alone[0]["title"]
+    # a Work now made of one service says which one (the review's finding of 7 Dec 2026); the rest alone is the figure again
+    assert [(p["family"], p["text"]) for p in page["radiation alone"]["parts"]] == [("radiation", "Radiation $123 (4)")]
+    assert [(p["family"], p["text"]) for p in page["skin alone"]["parts"]] == [("skin_substitute", "Skin substitutes $500 (1)")]
     assert page["one part"]["parts"] == [] and "td-split" not in page["one part"]["raw"]
     assert page["does not add up"]["parts"] == [] and "td-split" not in page["does not add up"]["raw"]
 
