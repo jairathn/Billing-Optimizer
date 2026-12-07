@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-05, afternoon UTC (the "Now" block first, then the two earlier 5 Dec blocks below it).
+Last updated: 2026-12-07 (the "Now" block first, then the 5 Dec blocks below it).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,7 +22,79 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (5 Dec 2026, afternoon UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's goals are in CLAUDE.md; the plan that serves them; the service split specified, not built; the libraries pinned
+### Now (7 Dec 2026, session on `claude/epic-davinci-imb6tj`): the service split is released; C-1, C-2 and #706 are built and measured, and their independent check sent all three back for a mend
+
+**Start here.**
+1. `git log --oneline origin/main | head`. The service split (task 718, section 1 of the 5 Dec block below) is on main
+   with this block. Each site's /api/health shows the commit it runs.
+2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes.
+3. The plan is section 2 of the 5 Dec block, in its order. Step 1 (the split) is done. Step 2: (a) still waits on the
+   owner's answer of who clears the 109 in the app; (b) #706 and (d) C-1 and C-2 are built and measured (below), and
+   their independent check found problems in each: a mend round is under way, and none ships before its mend passes its
+   own check; (c), build 1 against rt_chk703, is not started; (e) waits until the owner has heard its cost.
+4. C-1, C-2 and #706 are on local branches only (the owner's rule: push only this session's branch and main). Each is
+   one commit on main 0acc5ab: `wip/fix-c1` 5ba9387, `wip/fix-c2` daed81b, `wip/fix-706` 82aab6d.
+
+**The service split, as released.**
+- Built to the 5 Dec spec. The independent check (two lenses, every finding put to a second reader who tried to refute
+  it) found two things, both confirmed and fixed, each with a test that fails without its fix:
+  - The items the self-check keeps (selfcheck._keep_vanished) and the worklist a held run puts back (selfcheck._hold)
+    come back from the run's before-copy. On a store saved before the label they had none, and no later analysis would
+    give them one: Today would have shown a "Not labeled yet" part for good. One helper (selfcheck._label_put_back) now
+    labels both from the item's own codes. A label only; the hold test checks every other column is as it was.
+  - Today hid a figure's only part, even when it was radiation. Now only a lone "the rest" part is hidden, since it
+    repeats the figure.
+- Measured on the private copy (the 24 Nov data, two server cycles, counted as of 5 Dec with the app's own code): all
+  16,372 items are as before apart from the label (other 12,570, radiation 3,629, skin substitutes 173, none unlabeled);
+  the order of Work now and of the owner's line is unchanged; Today's parts equal the Worklist's filtered counts to the
+  cent. Work now: 2,216 items, $230,192.70: the rest 1,883, $182,351.02; radiation 330, $33,843.19; skin substitutes 3,
+  $13,998.49. The owner's line: 537 items, $949,690.12: the rest 517, $881,755.81; radiation 20, $67,934.31.
+- Why "the rest" is 8 items ($150.49) above the 5 Dec answer: not the split. The 5 Dec figures came from a chain of
+  release runs on one copy; a fresh copy run twice by the same code lists 9 work-now items ($196.89) differently: 8 in
+  Work now's rest and 1 takeback. No rule reads the machine's clock and no note was read on either copy, so it is the
+  path the copy took. Which version of those 9 is right is not settled. Measure a change against its own baseline on
+  the same copy, never against figures from a chain.
+- After the release the server shows the split after its next cycle (the rules version changed, so it analyses again);
+  Vercel after the next "Run the analysis now", which a person presses. Until then Today shows a "Not labeled yet" part.
+
+**C-1, C-2 and #706, measured on the private copy** (the same fresh two-cycle copy, each against that baseline):
+- C-1 (once.listed_once's F pass waits under a listed credit only when the credit holds every service the item is
+  about; tests/test_c1_credit_holds_all.py, 47 tests): moves nothing.
+- C-2 (detect._answer_days_837 reads each claim id's answers from the latest back, so a same-day answer is its own
+  send's unless that send has a later answer; tests/test_answer_wait_real_time.py, 14 cases): moves nothing.
+- #706 (a denial answered by a new claim to the payer it points to, shown as Payment Pending in EMA's A/R, waits on that
+  payer; a takeback a call note is working waits on the call; tests/test_706_worked_rules.py, 76 tests): one item moves
+  from Work now to waiting (a whole-claim denial, $112.80), one the judges had marked as wrongly listed. Nothing else
+  moves. Its takeback half cannot show on this copy, which has no A/R note readings.
+- The independent check (a reader per fix, a second reader per finding who tried to refute it; the readers' tests, on
+  invented data, are in the session's scratch folder, not in the repository) confirmed:
+  - #706, high: both new waits could run past the item's deadline, so an item went from Waiting straight to Expired,
+    never on Work now and never counted as at risk. Every other piece of work nobody can confirm falls due
+    FOLLOW_UP_MARGIN days before the deadline (states._follow); these two waits must too. Low: a whole-claim item waited
+    when only some of its services went to the new claim; a new claim that was never pending counts as a day of work
+    while the item's words still say nobody worked it; a Medicare takeback never matched, as EMA's Medicare name falls
+    in another payer group than the 835's contractor.
+  - C-1: a $0 line on the claim (a quality code) kept the item listed beside the credit, the same work twice (new with
+    the fix); an item kept beside the credit was sized with the visit's dollars, which the credit carries; a G2211 the
+    rules do pursue was exempted (older than the fix). Refuted: that the kept item's words alone mislead the bulk list.
+  - C-2: a resend on the denial's day that never gets an answer of its own makes the denial read 0 days for good (new
+    with the fix, and early rather than late); a reprocessing or a crossover answer still pairs with the wrong send
+    (older); one branch had no test. Where the payer sends the date it received the claim, that date decides.
+
+**The owner's question of 7 Dec: how much is left before the insurer map?** The answer given: by the owner's order of
+4 Dec, step 2 (the first 95) and step 3 (the second 95) of section 2 come first. 2a to 2d are close; 2e and step 3 are
+the bulk (several builds). The map does not need 2e or step 3 to start, so moving it up is the owner's call. Its branch
+`wip/imap-integ` (43dea2f, units 1 to 5 built) is in this clone under refs/bundle/ (from the owner's 5 Dec bundle). Its
+own path: the independent check of its fix round 3; a merge of main since 4 Dec (detect.py and cloud.py change on both
+sides); #694; the four environments and a run on a private copy. Units 6 to 9 wait for the owner (open questions 5 and
+11 in plans/progress/insurer-map.md on that branch). The map changes the rates short payments are measured against, so a
+category figure measured before it ships moves after.
+
+**Running the suite on a small disk.** The four environments once filled the container's disk: pytest kept every test's
+temporary folder, about 1.3 GB a shard. plans/tools/shard.sh now passes `-o tmp_path_retention_policy=failed`, so only a
+failed test keeps its folder. A private copy takes about 1.4 GB; delete a measured copy once its result is written down.
+
+### Earlier on 5 Dec (afternoon UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's goals are in CLAUDE.md; the plan that serves them; the service split specified (released on 7 Dec, the block above); the libraries pinned
 
 On 5 Dec the owner set out what the software is for, and asked for Claude's reading of it to be written into CLAUDE.md
 ("What the software is for", near the top). Read that first: this block is the plan that serves it. The owner's newest
