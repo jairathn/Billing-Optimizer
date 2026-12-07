@@ -6022,6 +6022,9 @@ def _decide(fx: dict, today: str) -> dict:
                 res["proof"] = {"rule": "patient_no_coverage", "cents": 0, "date": f.get("payment_date"),
                                 "payer": f.get("payer_group"), "source": "835", "text": text}
                 res["appeal_block"] = "patient_no_coverage"
+                # sized at what the payer put on the patient, as a bill to the patient is (never the denial's modelled rate):
+                # the money the item is about, moved to the patient
+                _size(res, share["cents"], "patient_share")
                 return put("done", "patient_no_coverage", text,
                            [{"source": "835", "kind": "proof", "date": f.get("payment_date"), "text": text}] + first_payer_proof(share))
             if not _ema_line_totals(fx)["n"] and not _covered(ctx, f.get("service_date")):

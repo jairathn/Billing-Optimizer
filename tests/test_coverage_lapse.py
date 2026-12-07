@@ -68,3 +68,21 @@ def test_its_verdict_cites_the_payers_answer(sstore, reason):
     v = story.explain(sstore.conn, "F1", today=TODAY2)["verdict"]
     assert v["state"] == "done" and v["rows"] and v["strength"] == "proven", v
     assert "no coverage" in v["sentence"] and f"PR-{reason}" in v["sentence"], v["sentence"]
+
+
+def test_it_is_sized_at_what_the_payer_put_on_the_patient(sstore):
+    # the payer put $120.00 on the patient (PR-200) and wrote $30.00 off (CO-45): the item is about the $120.00 moved to the
+    # patient, as a bill to the patient would be, never the denial's modelled rate (the measure of 7 Dec: an item of
+    # $2,349.09 on the patient fell to the claim's modelled $1,015.14 once done)
+    from tests import ema_fixtures as F
+    from tests.test_decisions import _production_covers
+    from tests.test_states import item, ln, remit
+    _production_covers(sstore)
+    tk = remit(sstore, trace=F.check_no(1), paid_on="2026-03-28",
+               claims=[{"pcn": F.claim_id(1), "received": "2026-03-05", "lines": [ln("99213", 150, 0, [("PR", "200", 120), ("CO", "45", 30)])]}])
+    item(sstore, finding_id="F1", signal="CLAIM_DENIED_UNPAID", carc="200", line_key=f"{tk}-0-0", claim_key=f"{tk}-0", transaction_key=tk,
+         expected_cents=9000, shortfall_cents=9000, appeal_deadline="2026-09-24",
+         evidence={"carc_group": "PR", "archive_rule": {"rule": "pr_group_denials", "action": "raise_item", "strength": "proven"}})
+    st = _state(sstore)
+    assert (st["work_state"], st["rule"]) == ("done", "patient_no_coverage"), st["state_basis"]
+    assert (st.get("size_cents"), st.get("size_by")) == (12000, "patient_share"), {k: st.get(k) for k in ("size_cents", "size_by")}
