@@ -850,6 +850,7 @@ ov.querySelector('[data-owner-part="skin_substitute"]').onclick({ preventDefault
 ov.querySelector('[data-owner-go]').onclick({ preventDefault() {} });
 out.owner_went = went.slice();
 out.owner_alone = links(ctx.tdOwnerHtml({ owner_work: Object.assign({}, b.owner_work, { n: 1, cents: 10050, parts: [opart('radiation', 1, 10050)] }) }), 'owner-part');
+out.owner_rest_alone = links(ctx.tdOwnerHtml({ owner_work: Object.assign({}, b.owner_work, { n: 1, cents: 10050, parts: [opart('other', 1, 10050)] }) }), 'owner-part');
 // Appeal everything appealable asks for the list under the Worklist's Service filter
 (async () => {
   for (const opts of [{ payer: 'Test Payer One', family: 'radiation' }, { payer: 'Test Payer One' }, {}, { family: 'skin_substitute' }]) await ctx.appealEverything(opts);
@@ -921,7 +922,9 @@ def test_the_owners_line_shows_its_parts_each_a_link_to_its_list(page):
     assert [p["title"] for p in own["parts"]] == ["$100.50", "$200.51"]
     assert page["owner_went"] == [dict(state="work_now,waiting", status="all", deadline="", owner="only", sort="value", family="skin_substitute"),
                                   dict(state="work_now,waiting", status="all", deadline="", owner="only", sort="value")]
-    assert page["owner_alone"] == []                # one part alone says nothing the line does not
+    # a part alone is shown when it names a service the line does not; the rest alone is the line's own figure again
+    assert [(p["family"], p["text"]) for p in page["owner_alone"]] == [("radiation", "Radiation $101 (1)")]
+    assert page["owner_rest_alone"] == []
 
 
 def test_appeal_everything_appealable_asks_under_the_service_filter(page):

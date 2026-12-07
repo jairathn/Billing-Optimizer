@@ -207,7 +207,9 @@ function splitDollars(cents, whole){
 // the whole to the item and the cent
 function tdPartLinks(parts, whole, attr){
   const ps = (parts || []).filter(p => p && p.n);
-  if(!whole || !ps.length || (ps.length < 2 && ps[0].family !== 'unlabeled')) return '';
+  // a part alone is shown when it names a service the line does not (radiation, skin substitutes, not labeled yet); the
+  // rest alone is the line's own figure again
+  if(!whole || !ps.length || (ps.length < 2 && ps[0].family === 'other')) return '';
   if(ps.reduce((s, p) => s + (p.n || 0), 0) !== whole.n || ps.reduce((s, p) => s + (p.cents || 0), 0) !== whole.cents) return '';
   const d = splitDollars(ps.map(p => p.cents || 0), whole.cents);
   if(!d) return '';
