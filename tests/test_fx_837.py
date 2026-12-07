@@ -1685,3 +1685,21 @@ def test_a_store_no_837_was_read_into_logs_no_error_from_the_837_pass(tmp_path, 
     _chased(s, "t1")
     assert not [x for x in seen if "837" in str(x) or "waiting" in str(x)], seen
     s.close()
+
+
+def test_the_837_patient_key_is_indexed_where_the_ledger_is_read_and_not_on_the_serverless_image(monkeypatch):
+    """Review of 7 Dec 2026: the index the server's name lookups use (claims_837.person_key, the ledger lines' person and
+    claim ID) costs the serverless store image memory and serves no query there (its dashboard copy holds no key)."""
+    import sqlite3
+    from remitwatch import ema_reports, x12_837
+    def indexes(conn, table):
+        return {r[1] for r in conn.execute(f"PRAGMA index_list({table})")}
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    c = sqlite3.connect(":memory:")
+    x12_837.ensure_schema(c)
+    ema_reports.ensure_schema(c)
+    assert "ix_c837_person" in indexes(c, "claims_837") and {"ix_el_claim", "ix_el_person"} <= indexes(c, "ema_lines")
+    monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+    v = sqlite3.connect(":memory:")
+    x12_837.ensure_schema(v)
+    assert "ix_c837_person" not in indexes(v, "claims_837")

@@ -109,19 +109,31 @@ LEDGER_TABLES = {
                 "ledger.names), person (a keyed id, not a name).",
     "names": "The ledger's names by id: payers, plans, kinds, statuses and actions.",
 }
-# patients' names and ids: readable only where the site shows names (REMITWATCH_SHOW_PHI); free text people typed too,
-# which can hold a name
+# patients' names and ids: readable only where the site shows names (REMITWATCH_SHOW_PHI), as the pages show them: names,
+# member and record numbers, authorization numbers, a takeback's reference (a Medicare one can carry the patient's
+# Medicare number); free text people typed too, which can hold a name
 PHI_COLUMNS = {
     "claims": {"patient_last", "patient_first", "patient_middle", "patient_id", "insured_last", "insured_first",
-               "insured_id", "corrected_patient_last", "corrected_patient_first", "member_id_ref"},
-    "ema_rows": {"patient_id"},
+               "insured_id", "corrected_patient_last", "corrected_patient_first", "member_id_ref", "medical_record_number",
+               "authorization_number", "prior_authorization"},
+    "ema_rows": {"patient_id", "policy_number", "auth_number"},
     # the patient's name the 837s and EMA's A/R report keep since 7 Dec 2026, the member ID a claim was billed under,
     # and the A/R's initials
-    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id"},
+    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth"},
     "ema_ar": {"patient_name", "initials"},
+    "plb": {"reference"},
     "findings": {"notes"},
     "finding_events": {"note"},
     "item_reports": {"note"},
+}
+# never readable, whatever the site shows: what no page ever shows. A remittance's free-form references (other_refs) can
+# hold another subscriber's id or a Social Security number (api.CLAIM_PUBLIC_COLS keeps them on the server); and the
+# practice's and the payers' bank accounts and tax id on a payment
+NEVER_COLUMNS = {
+    "claims": {"other_refs"},
+    "lines": {"other_refs"},
+    "transactions": {"payer_bank_routing", "payer_account", "payee_bank_routing", "payee_account", "payee_tin", "payee_other_ids",
+                     "payer_other_ids"},
 }
 DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "sqlite_offset"}
 
@@ -137,6 +149,8 @@ class _Policy:
         return table in TABLES
 
     def column_ok(self, table: str, col: str) -> bool:
+        if col in NEVER_COLUMNS.get(table, ()):
+            return False
         return self.show_phi or col not in PHI_COLUMNS.get(table, ())
 
     def authorizer(self, action: int, a1: Any, a2: Any, db: Any, _src: Any) -> int:

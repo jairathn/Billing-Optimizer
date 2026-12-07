@@ -35,5 +35,15 @@ const ok = /Many claims/.test(out.on_pattern) && /Many claims/.test(out.off_patt
   && /Name not on file/.test(out.on_one_claim) && /title="Nothing RemitWatch has read names this patient yet/.test(out.on_one_claim)
   && /Name not on file/.test(out.on_ema_only) && /Claim CB0000777C017/.test(out.off_one_claim) && /Patient not shown/.test(out.off_ema_only)
   && /TESTMAN, ALPHA/.test(out.on_named);
+// the panel's first rows (index.html claimWhoRows): a claim named from another source has no Claim row, never an empty
+// "EMA claim ID" (review of 7 Dec 2026); a claim with its own remittance keeps it
+const cwr = grab(html, /function claimWhoRows\(f, cl, phi\)\{[\s\S]*?\n\}/);
+vm.runInContext(cwr, ctx);
+const panel = {};
+for (const src of ['from_ema', 'from_remit', 'from_sent', 'from_ar', 'from_ledger']) {
+  panel[src] = ctx.claimWhoRows({patient_control_number: null}, {patient: 'TESTMAN, ALPHA', [src]: true}, true);
+}
+panel.own = ctx.claimWhoRows({patient_control_number: 'CB0000778C017'}, {patient: 'TESTMAN, ALPHA', payer_claim_control_number: 'P1'}, true);
+const panelOk = Object.entries(panel).every(([k, h]) => k === 'own' ? /EMA claim ID <b>CB0000778C017/.test(h) : !/EMA claim ID/.test(h));
 console.log(JSON.stringify(out));
-process.exit(ok ? 0 : 1);
+process.exit(ok && panelOk ? 0 : 1);

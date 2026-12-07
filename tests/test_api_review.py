@@ -449,8 +449,9 @@ def test_a_line_only_emas_production_ledger_knows_takes_the_name_of_the_837_that
     conn.close()
     monkeypatch.setattr(api, "SHOW_PHI", True)
     items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
-    assert items[chase.other]["patient"] == "LEDGERNAME, HOTEL" and items[chase.other]["member_id"] == "WMEM000999"
-    assert c.get(f"/api/findings/{chase.other}").json()["claim"] == {"patient": "LEDGERNAME, HOTEL", "member_id": "WMEM000999",
+    # the name only: that 837 is another claim's (of any payer), so its member ID is not this claim's (review of 7 Dec)
+    assert items[chase.other]["patient"] == "LEDGERNAME, HOTEL" and items[chase.other]["member_id"] == ""
+    assert c.get(f"/api/findings/{chase.other}").json()["claim"] == {"patient": "LEDGERNAME, HOTEL", "member_id": "",
                                                                       "from_ledger": True}
     assert chase.other in [i["finding_id"] for i in c.get("/api/findings?status=all&limit=200&q=hotel ledgername").json()["items"]]
     monkeypatch.setattr(api, "SHOW_PHI", False)
@@ -458,17 +459,52 @@ def test_a_line_only_emas_production_ledger_knows_takes_the_name_of_the_837_that
     assert items[chase.other]["patient"] == "HL" and "member_id" not in items[chase.other]
 
 
-def test_one_patients_spellings_are_one_person_and_nothing_in_common_is_nobody():
-    """How payers and sends write one patient (a middle name added, a first name in full, a married surname beside the
-    same first name) is one person, named by the newest spelling; spellings with nothing in common name nobody."""
-    from remitwatch.api import _one_person
-    from remitwatch.ema_reports import name_tokens as t
-    assert _one_person(t("TESTMAN, ALPHA Q"), {t("TESTMAN, ALPHA"), t("TESTMAN, ALPHA Q")})
-    assert _one_person(t("TESTMAN, ALPHONSO"), {t("TESTMAN, AL"), t("TESTMAN, ALPHONSO")})
-    assert _one_person(t("NEWNAME, BRAVA"), {t("OLDNAME, BRAVA"), t("NEWNAME, BRAVA")})
-    assert _one_person(t("TESTMAN-RIVERA, CORA"), {t("TESTMAN, CORA"), t("RIVERA, CORA"), t("TESTMAN-RIVERA, CORA")})
-    assert not _one_person(t("OTHERPERSON, BETA"), {t("TESTMAN, ALPHA"), t("OTHERPERSON, BETA")})
-    assert not _one_person(None, set()) and not _one_person("", {""})
+def test_one_patients_spellings_are_one_person_and_a_family_is_not():
+    """How payers and sends write one patient is one person, named by the newest spelling: a middle name added, a first
+    name in full, a hyphenated or second surname. Two given names under one surname (a parent and a child: the review of
+    7 Dec 2026), two surnames under one given name, or nothing in common name nobody."""
+    from remitwatch.api import _one_person, _spelling as t
+    assert _one_person(t("TESTMAN", "ALPHA Q"), {t("TESTMAN", "ALPHA"), t("TESTMAN", "ALPHA Q")})
+    assert _one_person(t("TESTMAN", "ALPHONSO"), {t("TESTMAN", "AL"), t("TESTMAN", "ALPHONSO")})
+    assert _one_person(t("TESTMAN-RIVERA", "CORA"), {t("TESTMAN", "CORA"), t("RIVERA", "CORA"), t("TESTMAN-RIVERA", "CORA")})
+    assert _one_person(t("Testmán", "Dóra"), {t("TESTMAN", "DORA")})              # accents, letter case
+    assert not _one_person(t("TESTFAM", "PARENTB"), {t("TESTFAM", "CHILDA"), t("TESTFAM", "PARENTB")})
+    assert not _one_person(t("GARCIAX", "MARIA"), {t("LOPEZX", "MARIA"), t("GARCIAX", "MARIA")})
+    assert not _one_person(t("NEWNAME", "BRAVA"), {t("OLDNAME", "BRAVA"), t("NEWNAME", "BRAVA")})
+    assert not _one_person(t("OTHERPERSON", "BETA"), {t("TESTMAN", "ALPHA"), t("OTHERPERSON", "BETA")})
+    assert not _one_person(None, set()) and not _one_person(t("", ""), {t("", "")})
+
+
+def test_a_ledger_named_row_keeps_its_own_claims_member_id_and_a_send_read_before_takes_its_patients_name(chase, monkeypatch):
+    """Two of the review's findings of 7 Dec 2026. (1) A claim named through EMA's Production ledger shows the member ID
+    EMA holds for that claim, never the one on the same patient's 837 for another claim and payer. (2) An 837 a site could
+    not read again keeps no name but keeps its patient's key (name and birth date): another 837 of that patient that keeps
+    the name names the claim, with the member ID of the claim's own send."""
+    from remitwatch import ema_reports, x12_837
+    c, db, api = chase.c, chase.db, chase.api
+    conn = sqlite3.connect(db)
+    x12_837.ensure_schema(conn)
+    ema_reports.ensure_schema(conn)
+    # (1) the item's claim: EMA's policy number, an EMA line keyed to a patient whose only named 837 is another claim's
+    conn.execute("UPDATE findings SET claim_key=NULL, line_key=NULL, patient_control_number='CB0000881C017', signal='EMA_DENIED', "
+                 "ema_link=NULL WHERE finding_id=?", (chase.other,))
+    conn.execute("INSERT INTO ema_rows (row_fingerprint, family, claim_id, policy_number) VALUES ('x81', 'charge_lines', 'CB0000881C017', 'OWN000123')")
+    conn.execute("INSERT INTO ema_lines (link, svc, cpt, claim_id, person) VALUES (8810, '2026-08-01', '99213', 'CB0000881C017', 515151)")
+    conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, patient_last, patient_first, subscriber_id, "
+                 "person_key) VALUES ('m1', 'CB0000882C017', '2026-07-01', 'LEDGERTWO', 'INDIA', 'OTHER000999', 515151)")
+    # (2) the unanswered claim's own 837 was read before names were kept: no name, but its patient's key
+    conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, subscriber_id, person_key) "
+                 "VALUES ('n1', ?, '2026-09-15', 'WOWN000501', 626262)", (NA,))
+    conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, patient_last, patient_first, subscriber_id, "
+                 "person_key) VALUES ('n2', 'CB0000883C017', '2026-05-01', 'SAMEPAT', 'JULIET', 'WOTHER0002', 626262)")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(api, "SHOW_PHI", True)
+    items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
+    assert items[chase.other]["patient"] == "LEDGERTWO, INDIA" and items[chase.other]["member_id"] == "OWN000123"
+    assert items[chase.na]["patient"] == "SAMEPAT, JULIET" and items[chase.na]["member_id"] == "WOWN000501"
+    assert c.get(f"/api/findings/{chase.na}").json()["claim"] == {"patient": "SAMEPAT, JULIET", "member_id": "WOWN000501",
+                                                                   "from_sent": True}
 
 
 def test_with_names_on_the_search_finds_an_unanswered_claim_by_what_its_row_shows(chase, monkeypatch):

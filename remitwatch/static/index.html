@@ -512,14 +512,16 @@ document.addEventListener('keydown', e=>{
   else if(e.key === 'k'){ e.preventDefault(); (rows[Math.max(0, i - 1)] || rows[0]).focus(); }
   else if(e.key === 'o' && i >= 0){ e.preventDefault(); openDetail(rows[i].dataset.id); }
 });
-// The first rows of an item's Claim details: who the claim is about, then its claim IDs. A claim no payer has answered is
-// known only from EMA's rows (from_ema): it has no remittance, so no payer claim number, and the line above the fold
-// already gives its EMA claim ID, so its Claim row is left out.
+// The first rows of an item's Claim details: who the claim is about, then its claim IDs. A claim with no remittance of its
+// own is known from another source (from_remit, from_sent, from_ema, from_ar, from_ledger: api._loose_people): it has no
+// payer claim number, and the line above the fold already gives its EMA claim ID (or has none), so its Claim row is left
+// out.
 function claimWhoRows(f, cl, phi){
   const who = phi ? [cl.patient ? `<b>${esc(cl.patient)}</b>` : '', cl.member_id ? 'member ID ' + esc(cl.member_id) : '', cl.insured ? 'insured ' + esc(cl.insured) : ''].filter(Boolean).join(' · ')
     : `${esc(cl.patient||'')} <span class="muted">(initials; names are switched off on this site)</span>`;
   return `<tr><td>Patient</td><td>${who}</td></tr>`
-    + (cl.from_ema ? '' : `<tr><td>Claim</td><td>EMA claim ID <b>${esc(f.patient_control_number)}</b>${cl.payer_claim_control_number ? ' · payer claim # ' + esc(cl.payer_claim_control_number) : ''}</td></tr>`);
+    + (cl.from_ema || cl.from_remit || cl.from_sent || cl.from_ar || cl.from_ledger ? ''
+       : `<tr><td>Claim</td><td>EMA claim ID <b>${esc(f.patient_control_number)}</b>${cl.payer_claim_control_number ? ' · payer claim # ' + esc(cl.payer_claim_control_number) : ''}</td></tr>`);
 }
 // Whether the panel still shows what it showed when `seq` was drawn (and, given, item `id`): code that runs after an answer
 // comes back touches the panel only then; otherwise a notice says what finished and the panel stays where the person is.

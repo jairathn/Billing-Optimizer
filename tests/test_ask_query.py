@@ -220,3 +220,30 @@ def test_the_names_the_837s_and_the_ar_keep_are_read_only_where_the_site_shows_n
     assert not err and ["SENTNAME"] in out["rows"]
     out, err = run(site, "SELECT patient_name FROM ema_ar")
     assert not err and ["Arname, Foxtrot"] in out["rows"]
+
+
+def test_member_record_and_free_reference_numbers_follow_the_names_switch_and_bank_details_never_go(site):
+    """The review of 7 Dec 2026: with names off, the member ID EMA's rows hold (policy_number), the record number and the
+    free-form references of a remittance reached the model under other column names. Now a member, record or
+    authorization number, and a takeback's reference, read only where the site shows names; a remittance's free-form
+    references and the bank accounts and tax id on a payment never, whatever the site shows."""
+    gated = ("SELECT policy_number FROM ema_rows", "SELECT auth_number FROM ema_rows", "SELECT medical_record_number FROM claims",
+             "SELECT authorization_number FROM claims", "SELECT reference FROM plb", "SELECT prior_auth FROM claims_837")
+    never = ("SELECT other_refs FROM claims", "SELECT other_refs FROM lines", "SELECT payee_account FROM transactions",
+             "SELECT payer_account FROM transactions", "SELECT payee_tin FROM transactions")
+    from remitwatch import x12_837
+    c = sqlite3.connect(site.db)
+    x12_837.ensure_schema(c)
+    c.close()
+    for sql in gated + never:
+        out, err = run(site, sql)
+        assert err is True, (sql, out)
+    site.monkeypatch.setattr(site.api, "SHOW_PHI", True)
+    for sql in gated:
+        out, err = run(site, sql)
+        assert not err, (sql, out)
+    for sql in never:
+        out, err = run(site, sql)
+        assert err is True, (sql, out)
+    out, err = run(site, "SELECT * FROM claims")
+    assert err is True                                  # a star reads other_refs too: refused, never half answered

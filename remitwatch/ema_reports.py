@@ -1462,6 +1462,8 @@ CREATE TABLE IF NOT EXISTS ema_lines (link INTEGER, svc TEXT, cpt TEXT, bill TEX
   as_of TEXT, keep TEXT, facility INTEGER, first_charge_posted TEXT, first_ins_posting TEXT, ins_answer_rows INTEGER,
   pat_charge_joined INTEGER, PRIMARY KEY (link, svc, cpt)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_el_bill ON ema_lines(bill, svc);
+CREATE INDEX IF NOT EXISTS ix_el_claim ON ema_lines(claim_id);
+CREATE INDEX IF NOT EXISTS ix_el_person ON ema_lines(person);
 CREATE TABLE IF NOT EXISTS ema_line_payments (link INTEGER, svc TEXT, cpt TEXT, check_no TEXT, posted TEXT, payer TEXT,
   payer_group TEXT, role TEXT, ins_paid INTEGER, rows INTEGER, allowed INTEGER, name_key INTEGER, in_835 INTEGER,
   trace_key TEXT, PRIMARY KEY (link, svc, cpt, check_no, posted, payer)) WITHOUT ROWID;
