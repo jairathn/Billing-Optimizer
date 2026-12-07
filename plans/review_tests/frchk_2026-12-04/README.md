@@ -37,6 +37,22 @@ the G2211 fix (baaf100). On the release: `rt_frchk_c_status4_credit_kept.py` 6 f
   reads two months of answer time when a few claim ids had an earlier send that nothing answered, so a resend to it comes
   due for a follow-up a month late. The check's fix: pair a same-day answer with an earlier send only when the same-day
   send has a later answer of its own, and never measure from a send nothing answered.
+  Fixed on `wip/fix-c2` (#702), then mended after the fix's own review (C2-1, C2-2, C2-3). detect._answer_days_837
+  reads each claim id's answers from the latest back. Where the 835 gives the date the payer received the claim
+  (DTM*050), that date decides a same-day answer. Received on or after the same-day send, the answer is that send's.
+  Received before it, the answer is the latest send's on or before the received date (none on file that early: not
+  measured). Received the day before, it is still the same-day send's when no send is dated in the week up to that day
+  (an 837 is dated by the day its file was made, sometimes the day after the payer received it). With no received date, a same-day send that a later answer
+  already took is a bill sent again (7324fe5's reading kept), and any other same-day answer is that send's own. So with
+  no received date a same-day answer also pairs with a bill sent again that day that never gets an answer of its own
+  (turned away, or a later send of the claim id took the answer). That answer then reads 0 days for good, and the
+  earlier send's wait is never measured: only a received date tells it from a payer that answers the day a bill is
+  sent. Two later answers never count as the same-day send's own: the payer's reprocessing (a reversal and a new answer
+  on one day, unless a replacement claim went the day of the first answer) and a second payer's crossover answer
+  (unless a bill went to the second payer that day). A reversal and a new answer on two days, with no received date,
+  are still read as the same-day send's own later answer. The check's C-2 file passes; tests/test_answer_wait_real_time.py
+  has 125 cases on the server's store, the compact store and the serverless image round trip (60 fail on the fix
+  before the mend, and 8 of the first 14 on 0acc5ab).
 - Older than this release:
   - `rt_frchk_c_resend_on_answer_day.py` (C-3): a replacement claim sent on the denial's payment date, or the day before,
     is not counted as the denial's work, so Work now says nobody has worked it. The check's fix: in states._resends_837,
