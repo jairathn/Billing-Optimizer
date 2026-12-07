@@ -22,7 +22,7 @@ TODAY = "2026-06-01"
 
 @pytest.fixture(autouse=True)
 def _rule_on(monkeypatch):
-    """The rule is held in the release (detect.ON_PATIENT_RATE); these tests check it switched on."""
+    """These tests check the rule switched on (detect.ON_PATIENT_RATE), whatever the release holds."""
     monkeypatch.setattr(detect, "ON_PATIENT_RATE", True)
 
 
@@ -70,8 +70,8 @@ def test_a_line_allowed_below_the_rate_and_put_on_the_deductible_is_listed_at_th
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_while_the_rule_is_held_a_line_on_the_deductible_is_not_listed(tmp_path, kind, monkeypatch):
-    """The release holds the rule (plans/review_tests/chk703_2026-12-05): the line of the first test makes no item, as
-    before 5 Dec, and nothing else on the bill changes."""
+    """Held (detect.ON_PATIENT_RATE False, as it was until the check of 5 Dec was mended): the line of the first test
+    makes no item, as before 5 Dec, and nothing else on the bill changes."""
     monkeypatch.setattr(detect, "ON_PATIENT_RATE", False)
     s = _store(tmp_path, kind)
     base(s, tmp_path)

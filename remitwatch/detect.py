@@ -843,10 +843,12 @@ STATE_NAMES = {"KY": "Kentucky", "IN": "Indiana"}
 # discount no rule explains, listed once per payer and clinician (PROVIDER_RATE_GAP), never taken as the clinician's rate.
 FULL_SHARE = 0.6
 # The owner's rule of 5 Dec 2026 for lines on the patient (_on_patient: allowed below the payer's rate, all of it on the
-# deductible, coinsurance or copay, paid $0) is built but held: the independent check of 5 Dec found it would count a later
-# payment at the same amount as a recovery, read a second payer's answer or a capitated visit as an underpayment, and
-# list one gap twice (plans/review_tests/chk703_2026-12-05). Its tests turn it on; it is turned on here once those pass.
-ON_PATIENT_RATE = False
+# deductible, coinsurance or copay, paid $0). The independent check of 5 Dec found 13 problems with it switched on (a later
+# payment at the same amount counted as a recovery, a second payer's answer or a capitated visit read as an underpayment,
+# one gap listed twice, a person's item dropped or doubled, wrong words: plans/review_tests/chk703_2026-12-05); each is
+# mended, with its test in tests/test_build1_chk703.py, so the rule is on. Set False to hold it again: _on_patient then
+# rates no line on the patient, as before 5 Dec.
+ON_PATIENT_RATE = True
 HALF_BAND = (0.47, 0.53)
 NP_BAND = (0.83, 0.87)
 SAME_BAND = 0.01
@@ -1518,9 +1520,14 @@ class Detector:
         self.ema_patient: dict[str, str] = {}                         # claim id -> EMA patient id (full charge layout only)
         self.payers_behind: list[dict] = []                           # PAYERS_BEHIND_META, from run_ema_open_claims
         self.no_era: list[dict] = []                                  # NO_ERA_META, from run_837_open_claims
-        self.worked_underpaid: set[str] = {r[0] for r in store.conn.execute(
-            """SELECT line_key FROM findings WHERE signal='UNDERPAID_VS_OWN_RATE' AND line_key IS NOT NULL
-               AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL)""")}       # their own finding is kept, never folded
+        worked_rate = store.conn.execute(
+            """SELECT line_key, signal FROM findings WHERE signal IN ('UNDERPAID_VS_OWN_RATE', 'MPPR_EXCESS', 'DOWNCODE_RATE')
+               AND line_key IS NOT NULL AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL)""").fetchall()
+        self.worked_underpaid: set[str] = {lk for lk, sig in worked_rate if sig == "UNDERPAID_VS_OWN_RATE"}  # their own finding is kept, never folded
+        # the lines of every rate item a person worked (a one-off, a multiple-procedure item, a visit allowed at a lower
+        # level's rate): a line on the patient keeps its item whatever the payer answers since, and the payer's later
+        # answers of that service are carried by it (_rate_on_patient; the check of 5 Dec, problems 6 and 7)
+        self.worked_rate_lines: set[str] = {lk for lk, _sig in worked_rate}
         # A routine-rate finding someone worked keeps exactly the lines it had when they worked it, whatever the rules now say
         # about its amount or reason; lines paid at that amount later go to a new finding.
         # whole-claim denials already listed: a bill's finding stays on the submission that has it (and the work on it)
@@ -3137,35 +3144,66 @@ class Detector:
     @staticmethod
     def _on_patient(adj, paid: int, allowed: int) -> dict | None:
         """{'deductible': cents, 'coinsurance': cents, 'copay': cents} of a line the payer allowed and paid $0 on with every
-        cent of the allowed amount on the patient's cost share (PR-1, 2 and 3); None for any other line, and for every line
-        while the rule is held (ON_PATIENT_RATE)."""
+        cent of the allowed amount on the patient's cost share (PR-1, 2 and 3) and no reason beside the payer's pricing, as
+        _to_patient reads a line (a capitated visit, CO-24 with the copay as its allowed amount, or a denial beside the cost
+        share, is no rate the payer owes: the check of 5 Dec, problem 4); None for any other line, and for every line while
+        the rule is held (ON_PATIENT_RATE)."""
         if not ON_PATIENT_RATE or paid != 0 or allowed <= 0:
             return None
         share: dict[str, int] = {}
         for g, rc, a in adj or ():
-            if g == "PR" and rc in COST_SHARE and a:
+            if not a:
+                continue
+            if g == "PR" and rc in COST_SHARE:
                 share[COST_SHARE[rc]] = share.get(COST_SHARE[rc], 0) + a
+            elif g == "PR" or rc not in IGNORE_CARCS:
+                return None
         share = {k: v for k, v in share.items() if v}
         return share if share and sum(share.values()) == allowed else None
+
+    def _pt_share(self, l: dict) -> dict | None:
+        """The cost share of a line on the patient (_on_patient), never of an answer processed after another payer's (CARC 22
+        or 23 by the payer, _after_other_payer): a second payer that put what the first payer left on its own deductible
+        allowed no service below its rate (the check of 5 Dec, problem 2)."""
+        share = self._on_patient(self.adj.get(l["line_key"], []), l.get("paid_cents") or 0, l.get("allowed_cents") or 0)
+        return share if share and not self._after_other_payer(l) else None
+
+    @staticmethod
+    def _svc_key(x: dict) -> tuple:
+        return bill_of(x.get("patient_control_number")), x.get("procedure_code"), x.get("service_date"), x.get("payer_group")
+
+    def _svc_index(self) -> dict:
+        """The answers of each service (the bill, code and date of service, by payer group) that a line paid $0 with an
+        allowed amount, or a rate item a person worked, names: what _on_patient_superseded and _carried_by_worked read.
+        Built once a run for those services only (a full archive holds many more), and let go when the line rules end."""
+        idx = self.__dict__.get("_svc_by_payer")
+        if idx is None:
+            want = {self._svc_key(x) for x in self.lines if x.get("procedure_code") and (
+                (not (x.get("paid_cents") or 0) and (x.get("allowed_cents") or 0) > 0) or x["line_key"] in self.worked_rate_lines)}
+            idx = self._svc_by_payer = defaultdict(list)
+            for x in self.lines if want else ():
+                if x.get("procedure_code") and self._svc_key(x) in want:
+                    idx[self._svc_key(x)].append(x)
+        return idx
 
     def _on_patient_superseded(self, l: dict, share: dict) -> str | None:
         """Whether the answer of a line the payer put wholly on the patient (_on_patient) is no longer the payer's last word
         on the service (the bill, code and date, by its payer group): 'reversed' when a reversal (claim status 22) restates
         it negated (its charge, and its allowed amount or the cost share it put on the patient) on another remittance dated
         that day or later, as archive_rules.Archive.cancelled reads reversals; 'answered_again' when the payer answered the
-        service again later with the same allowed amount on the same cost share (a copy of its answer to a claim sent
-        again: the newest copy is the one rated). None otherwise: the line is rated."""
-        idx = self.__dict__.get("_svc_by_payer")
-        if idx is None:
-            idx = self._svc_by_payer = defaultdict(list)
-            for x in self.lines:
-                if x.get("procedure_code"):
-                    idx[(bill_of(x.get("patient_control_number")), x.get("procedure_code"), x.get("service_date"),
-                         x.get("payer_group"))].append(x)
+        service again later, as primary, with an answer the rules rate on its own: one that pays (the deductible met since),
+        or one that again puts all of it on the patient, however it splits it between deductible, coinsurance and copay (a
+        copy of its answer to a claim sent again). At the same allowed amount the gap is the same, and it is listed on the
+        newer answer only, so a payment is never counted as a recovery of it (the check of 5 Dec, problems 1 and 5); at
+        another amount still short of the line's rate (below archive_rules.TOP_UP_SHARE of it), the newer answer's own gap
+        is the one listed, never both. An answer at the rate leaves the line rated, for the archive rules to close its item
+        as reprocessed, with what came in (rule 4). None otherwise: the line is rated."""
+        from .archive_rules import TOP_UP_SHARE
         mine = l.get("payment_date") or ""
         cents = sum(share.values())
-        for x in idx.get((bill_of(l.get("patient_control_number")), l.get("procedure_code"), l.get("service_date"),
-                          l.get("payer_group")), ()):
+        allowed = l.get("allowed_cents") or 0
+        rate = None                 # (the line's own rate, read once a later answer at another amount needs it)
+        for x in self._svc_index().get(self._svc_key(l), ()):
             if x["line_key"] == l["line_key"]:
                 continue
             when = x.get("payment_date") or ""
@@ -3174,11 +3212,52 @@ class Detector:
                         or (x.get("charge_cents") or 0) != -(l.get("charge_cents") or 0):
                     continue
                 back = sum(a for g, rc, a in self.adj.get(x["line_key"], []) if g == "PR" and rc in COST_SHARE)
-                if (x.get("allowed_cents") or 0) == -(l.get("allowed_cents") or 0) or back == -cents:
+                if (x.get("allowed_cents") or 0) == -allowed or back == -cents:
                     return "reversed"
-            elif when > mine and not (x.get("paid_cents") or 0) and (x.get("allowed_cents") or 0) == (l.get("allowed_cents") or 0) \
-                    and self._on_patient(self.adj.get(x["line_key"], []), 0, x.get("allowed_cents") or 0) == share:
-                return "answered_again"
+            elif when > mine and x.get("claim_status_code") in ("1", "19") and (x.get("allowed_cents") or 0) > 0 \
+                    and ((x.get("paid_cents") or 0) > 0 or self._pt_share(x)):
+                got = x.get("allowed_cents") or 0
+                if got == allowed:
+                    return "answered_again"
+                if rate is None:
+                    rate = self.usual_rate(l, l.get("procedure_code"))[0] or 0
+                if not rate or got < TOP_UP_SHARE * rate:
+                    return "answered_again"
+        return None
+
+    def _carried_by_worked(self, l: dict, to_pt: dict | None) -> str | None:
+        """The line of an earlier answer of this service (the bill, code and date, by payer group; not a reversal) whose rate
+        item a person worked (worked_rate_lines), where this answer or that one is on the patient (_pt_share): the person's
+        item carries the payer's later answers, which the archive rules read against it, so this answer makes no item of
+        its own beside it (the check of 5 Dec, problems 6 and 7: a copy of the answer, or the payer's answer again after a
+        reversal, made a second, unworked item, or retired the person's). None otherwise, and for a line whose own rate
+        item a person worked."""
+        if not ON_PATIENT_RATE or not self.worked_rate_lines or l["line_key"] in self.worked_rate_lines:
+            return None
+        mine = l.get("payment_date") or ""
+        for x in self._svc_index().get(self._svc_key(l), ()):
+            if x["line_key"] == l["line_key"] or x["line_key"] not in self.worked_rate_lines or x.get("claim_status_code") == "22":
+                continue
+            when = x.get("payment_date") or ""
+            if (when < mine or (when == mine and x.get("transaction_key") != l.get("transaction_key"))) and (to_pt or self._pt_share(x)):
+                return x["line_key"]
+        return None
+
+    def _rate_on_patient(self, l: dict) -> dict | None:
+        """The cost share of a line on the patient that the rate rules rate (_pt_share), or None. An answer the payer has
+        since reversed or answered again (_on_patient_superseded) is no longer its word on the service: the item an earlier
+        run listed for it leaves by the route the self-check knows, and the newer answer is rated on its own. A line whose
+        rate item a person worked keeps its item, whatever the payer answered since (the archive rules read the newer
+        answers against it)."""
+        share = self._pt_share(l)
+        if not share or l["line_key"] in self.worked_rate_lines:
+            return share
+        gone = self._on_patient_superseded(l, share)
+        if not gone:
+            return share
+        self.ema_counts[f"on_patient_{gone}"] += 1
+        for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", "DOWNCODE_RATE"):
+            self._retire(_fid(sig, l["line_key"]), f"on_patient_{gone}")
         return None
 
     def _build_ledger(self) -> dict[str, int]:
@@ -5922,6 +6001,9 @@ class Detector:
                 if o["line_key"] != l["line_key"] and o.get("procedure_code") == code and o.get("service_date") == l.get("service_date")
                 and (o.get("paid_cents") or 0) > 0))
         copies = self.answer_copies = self._answer_copies()
+        # the lines on the patient the rate rules read this run (build 1): what stakes.settle_em25 counts among the payer's
+        # answered visits beside the paid ones
+        self.pt_lines: set[str] = set()
         # a denied visit with a lower level paid in its place is one event: the paid line must not also count as a downcode
         swap_paid: set[str] = set()
         primary_changes: set[tuple] = set()
@@ -6014,6 +6096,18 @@ class Detector:
                                    f"Payer changed {orig} to {code} ({l['payer_group']})", l, exp, short, top, rarc, {"basis": basis, "claim_status": status},
                                    resolved_by=None if paid else self.later_payment(l, orig, expected=exp))
                 continue
+            # the owner's rule of 5 Dec 2026 (build 1): a line the payer allowed below its rate with all of it on the patient's
+            # deductible, coinsurance or copay (paid $0) is rated as a paid line is, read once here for the rate rules below (a
+            # visit at a lower level's rate, the underpayment rules). `carried`: a later answer of a service whose earlier rate
+            # item a person worked, which that item carries (no item of its own: _carried_by_worked)
+            to_pt = carried = None
+            if primary and allowed > 0 and ON_PATIENT_RATE:
+                to_pt = self._rate_on_patient(l) if not paid else None
+                carried = self._carried_by_worked(l, to_pt) if (paid or to_pt) else None
+                if carried:
+                    to_pt = None
+                elif to_pt:
+                    self.pt_lines.add(l["line_key"])
             if primary and not orig:
                 # the claim file or EMA shows a higher level was billed and the remit does not admit to a change
                 hb = self.billed_higher(l, code)
@@ -6062,18 +6156,28 @@ class Detector:
                                    {"basis": basis, "paid_like": like, "level_adjustment_cents": level_amt, "usual_rate_cents": usual},
                                    resolved_by=self.later_payment(l, expected=exp, min_paid=paid + short // 2))
                         continue
-                if code in EM_CODES and allowed > 0 and paid > 0 and l.get("paid_units") in (None, 1, 1.0) and not l["pricing_mod"]:
+                if code in EM_CODES and allowed > 0 and (paid > 0 or to_pt) and not carried and l.get("paid_units") in (None, 1, 1.0) \
+                        and not l["pricing_mod"]:
                     own, own_basis, own_r = self.usual_rate(l, code)
                     if own and own_r and allowed < own:
                         lower = self.paid_like(l, code, allowed)
+                        if lower and to_pt and l["line_key"] not in self.worked_rate_lines \
+                                and (self._own_plan_amount(l, code, allowed) or self._plan_amount_repeats(l, code, allowed, own)):
+                            # on the patient at its plan's own amount (the plan rule of build 1), which a lower level's rate
+                            # matches by chance: no level cut, as the underpayment rules below read it (no rate gap either)
+                            lower = None
                         if lower:
                             # paid exactly a lower level's own amount: a downcode on the payer's own year, sized by the billed
                             # level's rate, whose year (a later one where the payer has none of its own) the basis says, in the
-                            # underpayment items' keys and words
+                            # underpayment items' keys and words. Allowed so with all of it on the patient (build 1), the same
+                            # level cut (the check of 5 Dec, problem 13): it says so and carries the cost share, and its later
+                            # answers are read by the allowed amount they bring (archive rules 4 and 5), never as a payment
                             self._emit("DOWNCODE_RATE", "downcoding", "medium", "appeal",
-                                       f"{code} allowed at the {lower} rate ({l['payer_group']})", l, own, own - allowed, top, rarc,
-                                       {"basis": own_basis, "usual_share": round(own_r["share"], 3), "usual_n": own_r["n"], "paid_like": lower},
-                                       resolved_by=self.later_payment(l, expected=own, min_paid=paid + (own - allowed) // 2))
+                                       f"{code} allowed at the {lower} rate ({l['payer_group']}){_on_pt_words(to_pt)}", l, own, own - allowed,
+                                       top, rarc,
+                                       {"basis": own_basis, "usual_share": round(own_r["share"], 3), "usual_n": own_r["n"], "paid_like": lower,
+                                        **({"to_patient": to_pt} if to_pt else {})},
+                                       resolved_by=None if to_pt else self.later_payment(l, expected=own, min_paid=paid + (own - allowed) // 2))
                             continue
                 # remark N22 says the payer added or changed the code but no original code was reported
                 if "N22" in rarcs and code not in EM_CODES and allowed > 0:
@@ -6273,17 +6377,17 @@ class Detector:
             # ---- underpayment on paid lines, and on lines the payer put wholly on the patient. The owner, 5 Dec 2026: a line
             # allowed below the payer's rate with all of the allowed amount on the patient's deductible, coinsurance or copay
             # (paid $0) is short by the same gap, the patient's to pay or the payer's once the deductible is met. It is rated
-            # like a paid line, with every check below, and listed with no dollar floor (the 5 percent test stays)
-            to_pt = self._on_patient(adj, paid, allowed)
-            if to_pt and l["line_key"] not in self.worked_underpaid:
-                gone = self._on_patient_superseded(l, to_pt)
-                if gone:
-                    # its answer is no longer the payer's last word on the service: the payer's newer answer is rated on its
-                    # own (a person's work on the item keeps it, for the archive rules to close with the new answer)
-                    self.ema_counts[f"on_patient_{gone}"] += 1
-                    for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
-                        self._retire(_fid(sig, l["line_key"]), f"on_patient_{gone}")
-                    to_pt = None
+            # like a paid line, with every check below, and listed with no dollar floor (the 5 percent test stays). `to_pt` was
+            # read above (_rate_on_patient: an answer the payer reversed or answered again since is not rated; a person's
+            # item keeps its line)
+            if carried:
+                # a later answer of a service whose earlier answer a person worked as a rate item, that answer or this one on
+                # the patient: the person's item carries it (the archive rules read it against that item), never a second,
+                # unworked item beside it (the check of 5 Dec, problems 6 and 7)
+                self.ema_counts["on_patient_carried_by_worked"] += 1
+                for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", "DOWNCODE_RATE"):
+                    self._retire(_fid(sig, l["line_key"]), "on_patient_carried_by_worked")
+                continue
             if (paid > 0 or to_pt) and allowed > 0 and l.get("paid_units") in (None, 1, 1.0) and not orig and not l["pricing_mod"]:
                 if carcs & {"B10", "97", "236", "234"}:
                     continue
@@ -6317,10 +6421,10 @@ class Detector:
                     continue
                 if self._own_plan_amount(l, code, allowed):
                     continue        # paid exactly a plan's own schedule under a group number not read apart (fix7c-r2-13)
-                if to_pt and l["line_key"] not in self.worked_underpaid and self._plan_amount_repeats(l, code, allowed, rate):
+                if to_pt and l["line_key"] not in self.worked_rate_lines and self._plan_amount_repeats(l, code, allowed, rate):
                     # on the patient at an amount another bill of its plan was allowed (the review of the deductible lines,
                     # 5 Dec 2026): the plan's own amount. An item an earlier build listed leaves by the route the self-check
-                    # knows; a person's own item stays
+                    # knows; a person's own item stays, a multiple-procedure one too (worked_rate_lines)
                     self.ema_counts["on_patient_plan_amount"] += 1
                     for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
                         self._retire(_fid(sig, l["line_key"]), "on_patient_plan_amount")
@@ -6371,7 +6475,11 @@ class Detector:
                 if code in ADD_ON_CODES and "59" in carcs:
                     c59 = sum(a for _g, rc, a in adj if rc == "59")
                     if c59 > 0:
-                        self._emit("MPPR_EXCESS", "underpayment", "high", "appeal", f"Multiple-procedure reduction applied to add-on code {code}", l, allowed + c59, c59, "59", rarc, {"basis": basis})
+                        # with the rest of its allowed amount on the patient, it says so and carries the cost share, as the
+                        # other multiple-procedure items do (the check of 5 Dec, problem 10): its letter asks for a reprocess
+                        self._emit("MPPR_EXCESS", "underpayment", "high", "appeal",
+                                   f"Multiple-procedure reduction applied to add-on code {code}{_on_pt_words(to_pt)}", l, allowed + c59, c59,
+                                   "59", rarc, {"basis": basis, **({"to_patient": to_pt} if to_pt else {})})
                         continue
                 if self._same_day_reduced(l, rate):
                     # paid at 80 percent by Medicare's same-day rule (and by a Medicare Advantage plan that follows it)
@@ -6409,7 +6517,7 @@ class Detector:
                                   note="Reduced as a second procedure although it is the highest-valued procedure on the claim: "
                                        "the multiple-procedure cut belongs on the lower-valued one")
                         one_off = one_off[:4] + (f"{code} allowed ${allowed/100:.2f} vs usual ${rate/100:.2f} ({l['payer_group']}): "
-                                                 "cut as a second procedure although it is the highest-valued one on the claim",) \
+                                                 f"cut as a second procedure although it is the highest-valued one on the claim{_on_pt_words(to_pt)}",) \
                             + one_off[5:10] + (ev,)
                         self.ema_counts["mppr_highest_cut"] += 1
                         self._emit(*one_off)
@@ -6438,6 +6546,7 @@ class Detector:
         self._settle_co45_candidates()
         self._settle_unpaid_lines()
         self._emit_rests()
+        self.__dict__.pop("_svc_by_payer", None)       # (_svc_index: no rule reads it after the line rules)
 
     def _emit_rests(self) -> None:
         """The rest of a part payment as an item of its own (the owner, 2 Dec 2026: worked, then partly paid, comes back for
@@ -6886,7 +6995,8 @@ class Detector:
             at_fac = self._facility_priced(l, fac)
             if at_fac and at_fac[0] != rate:
                 rate, basis = at_fac
-                one_off = one_off[:4] + (f"{l['procedure_code']} allowed {_usd(allowed)} vs usual {_usd(rate)} ({l['payer_group']})",
+                one_off = one_off[:4] + (f"{l['procedure_code']} allowed {_usd(allowed)} vs usual {_usd(rate)} ({l['payer_group']})"
+                                         f"{_on_pt_words(one_off[10].get('to_patient'))}",
                                          l, rate, rate - allowed) + one_off[8:10] + (dict(one_off[10], basis=basis),)
                 r = None                    # its office record is not the rate it is held to: never grouped by it
             v = self._rank_day(l, rate, allowed, basis, one_off, [x for x in others if not self._gone(x)] + extra, cand_keys, fac)
@@ -7155,7 +7265,8 @@ class Detector:
         ev = dict(one_off[10], highest_valued=True, same_day=rows, net_cents=net, back_cents=back, note=note,
                   ranked_with="the patient's other claims of the day, by the payer's own rate in each setting")
         title = (f"{code} allowed {_usd(allowed)} vs usual {_usd(rate)} ({grp}): cut as a second procedure although it is the "
-                 f"highest-valued one that day" + (f"; {_usd(net)} net with the other claim" if back else ""))
+                 f"highest-valued one that day" + (f"; {_usd(net)} net with the other claim" if back else "")
+                 + _on_pt_words(one_off[10].get("to_patient")))
         return ("highest", title, net, ev)
 
     def _every_procedure_cut(self, l, rate: int, allowed: int, one_off: tuple, day: list, worth: dict, units: dict, order,
@@ -7212,13 +7323,15 @@ class Detector:
                     f"{tcode} is the higher-valued: it was owed in full, {_usd(top_w - top_got)} more"
                     + (f"; {_usd(amount)} is what the day as a whole owes" if amount < top_w - top_got else "")
                     + f". The {code} was rightly the second procedure. Ask the payer to reprocess this claim with the day's other claim")
+            top_pt = self._pt_share(target) if target.get("line_key") else None       # (the top line's own cost share)
             ev = {"basis": f"{grp}'s own {own_y} rate for {tcode} in its setting ({target.get('pos_class') or 'office'})",
                   "every_cut": True, "same_day": rows + [here], "net_cents": amount, "note": note,
                   "ranked_with": "the patient's other claims of the day, by the payer's own rate in each setting",
                   "reprocess": {"claim": target.get("patient_control_number"), "code": tcode, "line_key": target.get("line_key")},
-                  "day_of": {"claim": l.get("patient_control_number"), "code": code, "line_key": l["line_key"]}}
+                  "day_of": {"claim": l.get("patient_control_number"), "code": code, "line_key": l["line_key"]},
+                  **({"to_patient": top_pt} if top_pt else {})}
             title = (f"{tcode} allowed {_usd(top_got)} vs usual {_usd(top_w)} ({grp}): every procedure of the day was paid as a second "
-                     f"one; this {tcode} was the day's first, {_usd(amount)} owed")
+                     f"one; this {tcode} was the day's first, {_usd(amount)} owed{_on_pt_words(top_pt)}")
             return ("every_cut_top", title, amount, ev, target, top_w)
         if not at_share:
             return None             # (the lesser half is this line's own only when it was paid exactly its share)
@@ -7243,7 +7356,8 @@ class Detector:
         ev = dict(one_off[10], every_cut=True, same_day=rows, net_cents=least, note=note,
                   ranked_with="the patient's other claims of the day, by the payer's own rate in each setting")
         title = (f"{code} allowed {_usd(allowed)} vs usual {_usd(rate)} ({grp}): every procedure of the day was paid as a second one; "
-                 f"{_usd(least)} owed at the least, as the {tcode}'s own {own_y or 'year'} rate for its setting is not on file")
+                 f"{_usd(least)} owed at the least, as the {tcode}'s own {own_y or 'year'} rate for its setting is not on file"
+                 f"{_on_pt_words(one_off[10].get('to_patient'))}")
         # (the top procedure's line: where the day's item was listed when its rate was firm, so it can move back here)
         return ("every_cut", title, least, ev, top if top.get("claim_key") else top.get("answer"))
 

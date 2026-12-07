@@ -23,7 +23,7 @@ from tests.test_sizes_and_rates import DOC, World, sv
 
 @pytest.fixture(autouse=True)
 def _rule_on(monkeypatch):
-    """The rule is held in the release (detect.ON_PATIENT_RATE); these tests check it switched on."""
+    """These tests check the rule switched on (detect.ON_PATIENT_RATE), whatever the release holds."""
     monkeypatch.setattr(detect, "ON_PATIENT_RATE", True)
 
 

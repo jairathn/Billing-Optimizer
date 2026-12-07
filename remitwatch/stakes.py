@@ -525,14 +525,18 @@ def settle_em25(det: Any) -> None:
         return
     from .codes import EM_CODES
     groups = {(h[0].get("payer_group"), h[0].get("year")) for h in held}
-    # every visit with 25 beside a minor procedure the payer paid that year, by code, and those it allowed at half its own
-    # rate (whatever list they are on: a routine amount of five lines or more is already the owner's own question)
+    # every visit with 25 beside a minor procedure the payer answered that year, by code, and those it allowed at half its
+    # own rate (whatever list they are on: a routine amount of five lines or more is already the owner's own question). A
+    # visit the payer allowed and put wholly on the patient's deductible, coinsurance or copay is one of them as a paid one
+    # is (detect's pt_lines, build 1: the check of 5 Dec, problem 8, read 3 halved of 6 where the payer halved 3 of 9)
+    pt_lines = getattr(det, "pt_lines", None) or ()
     seen: dict[tuple, int] = defaultdict(int)
     cut: dict[tuple, int] = defaultdict(int)
     apart: dict[tuple, int] = defaultdict(int)         # halved lines a person works as one-offs (em25_hold leaves them be)
     for l in det.lines:
         if (l.get("payer_group"), l.get("year")) not in groups or l.get("procedure_code") not in EM_CODES \
-                or "25" not in (l.get("modifiers_list") or []) or (l.get("paid_cents") or 0) <= 0 \
+                or "25" not in (l.get("modifiers_list") or []) \
+                or ((l.get("paid_cents") or 0) <= 0 and l["line_key"] not in pt_lines) \
                 or l.get("claim_status_code") not in ("1", "19") or not _minor_procedure_beside(det, l):
             continue
         rate, _b, _r = det.usual_rate(l, l["procedure_code"])
