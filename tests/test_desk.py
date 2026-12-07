@@ -968,3 +968,18 @@ def test_a_row_filtered_to_one_payer_keeps_who_worked_it_and_the_cant_be_checked
     r = subprocess.run([node, os.path.join(here, "one_payer_row_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static")],
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_row_about_no_one_claim_says_what_it_is_about_never_name_not_on_file():
+    """The owner's question of 7 Dec 2026 ("why are there so many 'Name not on file'?"): a payer's pattern says "Many
+    claims" and one payment says "Payment of <day>", with names on or off; a claim no remittance names keeps "Name not on
+    file" with names on, and why on hover (tests/who_cell_check.js, invented rows)."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run([node, os.path.join(here, "who_cell_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static")],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr

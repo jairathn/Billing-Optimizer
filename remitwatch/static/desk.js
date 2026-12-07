@@ -549,12 +549,27 @@ function dueOf(b, r){
   const shut = [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own;
   return {l1: `Window closed ${shortDay(shut)}`, l2: '', cls: 'muted', closed: true, title: `The last window closed on ${shortDay(shut)}${est}`};
 }
+// what a row about no one claim is about (rowHtml's who cell), or null for a row about one claim
+const PAYMENT_ROWS = new Set(['FEE_SKIM', 'REMIT_NOT_POSTED', 'TAKEBACK']);
+const NO_NAME_TITLE = "No remittance in RemitWatch names this patient yet (EMA's reports and the claims sent are kept with the name in coded form only). Look the claim up in EMA by its number or date of service.";
+function whoAbout(r){
+  if(r.claim_key || r.patient_control_number) return null;
+  if(PAYMENT_ROWS.has(r.signal)) return {text: r.payment_date ? `Payment of ${shortDay(r.payment_date)}` : 'One payment',
+    title: 'This item is about one payment from the payer, not one patient: its panel names the remittance'};
+  if(!r.service_date) return {text: 'Many claims', title: "This item is about the payer's pattern across many claims, not one patient: its panel lists what it covers"};
+  return null;
+}
 function rowHtml(b, r, o){
   o = o || {};
   const lb = rowLabelOf(b, r), ws = r.work_state, due = dueOf(b, r), live = !r.status || r.status === 'open' || r.status === 'in_progress';
   const named = typeof showPhi === 'function' && showPhi();      // index.html's names switch (a page test may load desk.js alone)
-  // never a blank patient cell: the name; with names on and none on file, says so beside the member ID
-  const who = r.patient ? esc(r.patient) : named ? 'Name not on file' : (r.patient_control_number ? 'Claim ' + esc(r.patient_control_number) : 'Patient not shown');
+  // never a blank patient cell: the name. An item about no one claim (no claim key, no claim number) says what it is
+  // about instead: one payment (a vendor's fee, a remittance EMA has not posted, a takeback), or a payer's pattern across
+  // many claims; never "Name not on file" over it. With names on and no name on file for one claim, says so (beside the
+  // member ID when there is one), and why on hover
+  const about = whoAbout(r);
+  const who = r.patient ? esc(r.patient) : about ? `<span title="${esc(about.title)}">${esc(about.text)}</span>`
+    : named ? `<span title="${esc(NO_NAME_TITLE)}">Name not on file</span>` : (r.patient_control_number ? 'Claim ' + esc(r.patient_control_number) : 'Patient not shown');
   const claim = r.patient_control_number ? `<button type="button" class="clm" data-copy="${esc(r.patient_control_number)}" title="Copy the claim number">${esc(r.patient_control_number)}</button>` : '';
   const dos = r.service_date ? `seen ${shortDay(r.service_date)}` : '';
   const member = !r.patient && named && r.member_id ? `member ${esc(r.member_id)}` : '';

@@ -1442,6 +1442,10 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
                     who_params += [f"%{n}%"] * 2
             clause += f" OR claim_key IN (SELECT c.claim_key FROM claims c WHERE {who})"
             params += who_params
+            # an item EMA made names a claim ID and no remittance, and its row shows the name a remittance of that claim ID
+            # gives (_remit_people): the search finds it by that name and member number too
+            clause += f" OR (claim_key IS NULL AND patient_control_number IN (SELECT c.patient_control_number FROM claims c WHERE {who}))"
+            params += who_params
             if has_table("ema_rows"):
                 # a claim no payer has answered has no remittance (no claim_key). Its row shows the member ID EMA holds for
                 # it and the name from a remittance for another claim of the same EMA patient (_ema_people): the search finds
@@ -1486,10 +1490,16 @@ def _with_patient(items: list[dict]) -> list[dict]:
         for c in rows("SELECT claim_key, patient_last, patient_first, patient_middle, patient_id, patient_id_qual, insured_id, insured_id_qual "
                       f"FROM claims WHERE claim_key IN ({','.join('?' * len(part))})", tuple(part)):
             who[c["claim_key"]] = c
+    # an item EMA made (a credit balance, a remittance EMA has not posted, a denial EMA shows) names a claim ID and no
+    # remittance: a remittance of that same claim ID says who it is about (_remit_people)
+    loose = [r.get("patient_control_number") for r in items if not r.get("claim_key")]
+    remit = _remit_people(loose)
     # a claim no payer has answered (Chase, Fix and resubmit) has no remittance: EMA's rows say who it is about
-    ema = _ema_people([r.get("patient_control_number") for r in items if not r.get("claim_key")])
+    ema = _ema_people([x for x in loose if x not in remit])
     for r in items:
         c = who.get(r.get("claim_key"))
+        if c is None and not r.get("claim_key"):
+            c = remit.get(r.get("patient_control_number"))
         if c is None and r.get("patient_control_number") in ema:
             r.update(_who_ema(ema[r["patient_control_number"]]))
         elif SHOW_PHI:
@@ -1498,6 +1508,25 @@ def _with_patient(items: list[dict]) -> list[dict]:
         else:
             r["patient"] = _initials(c["patient_last"], c["patient_first"]) if c else ""
     return items
+
+
+def _remit_people(claim_ids: list) -> dict[str, dict]:
+    """Who each claim ID is about, from the remittances of that same claim ID, for an item that names the claim ID but no
+    remittance (EMA made it: a credit balance, a remittance EMA has not posted). The newest remittance's spelling of the
+    name and its member number. A claim ID whose remittances name two different people names nobody: never a guess.
+    {claim ID: {patient_last, patient_first, patient_middle, patient_id, ...}}"""
+    from .ema_reports import name_tokens
+    ids = sorted({str(x) for x in claim_ids if x})
+    out: dict[str, dict] = {}
+    people: dict[str, set] = {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for c in rows(f"""SELECT patient_control_number pcn, patient_last, patient_first, patient_middle, patient_id, patient_id_qual,
+                          insured_id, insured_id_qual FROM claims WHERE patient_control_number IN ({','.join('?' * len(part))})
+                          AND COALESCE(patient_last, '') != '' ORDER BY payment_date, claim_key""", tuple(part)):
+            people.setdefault(c["pcn"], set()).add(name_tokens(f"{c['patient_last']}, {c['patient_first'] or ''}"))
+            out[c["pcn"]] = c               # the newest remittance's spelling wins
+    return {k: v for k, v in out.items() if len(people.get(k) or ()) == 1}
 
 
 def _ema_people(claim_ids: list) -> dict[str, dict]:
@@ -1517,15 +1546,20 @@ def _ema_people(claim_ids: list) -> dict[str, dict]:
                 d["member_id"] = e["policy_number"].strip()
             if (e["patient_id"] or "").strip():
                 d["ema_patient"] = e["patient_id"].strip()
+    from .ema_reports import name_tokens
     pids = sorted({d["ema_patient"] for d in newest.values() if d.get("ema_patient")})
     names: dict[str, dict] = {}
+    people: dict[str, set] = {}
     for i in range(0, len(pids), 500):
         part = pids[i:i + 500]
         for n in rows(f"""SELECT e.patient_id pid, c.patient_last, c.patient_first, c.patient_middle FROM ema_rows e
                           JOIN claims c ON c.patient_control_number = e.claim_id
                           WHERE e.patient_id IN ({','.join('?' * len(part))}) AND COALESCE(c.patient_last,'') != ''
                           ORDER BY c.payment_date""", tuple(part)):
+            people.setdefault(n["pid"], set()).add(name_tokens(f"{n['patient_last']}, {n['patient_first'] or ''}"))
             names[n["pid"]] = n                 # the newest remittance's spelling wins
+    # remittances that name two different people for one EMA patient name nobody: never a guess
+    names = {k: v for k, v in names.items() if len(people.get(k) or ()) == 1}
     out = {}
     for cid, d in newest.items():
         n = names.get(d.get("ema_patient") or "") or {}
@@ -1864,9 +1898,13 @@ def finding_detail(finding_id: str, _: str = "ok"):
             out["history"] = rows(f"SELECT c.claim_key, c.claim_status_code, c.charge_cents, c.paid_cents, c.payment_date, c.payer_name, c.trace_number FROM claims c JOIN transactions t ON t.transaction_key=c.transaction_key WHERE c.patient_control_number=? AND t.superseded=0 ORDER BY {PAYER_ORDER}", (pcn,))
             out["ema"] = rows("SELECT family, source_name, service_date, cpt, modifiers, units, charges_cents, payments_cents, adjustments_cents, allowed_cents, claim_status, activity_type, carc, rarc, adjustment_status, adjustment_subtype, provider, payer, denial_category, previously_denied FROM ema_rows WHERE claim_id=? ORDER BY family, service_date, row_index", (pcn,))
     elif f.get("patient_control_number"):
-        # a claim no payer has answered has no remittance: who it is about comes from EMA's rows (no payer claim number yet)
-        e = _ema_people([f["patient_control_number"]]).get(f["patient_control_number"]) or {}
-        if e.get("patient_last") or (SHOW_PHI and e.get("member_id")):
+        # an item EMA made names a claim ID and no remittance: a remittance of that claim ID says who it is about; a claim no
+        # payer has answered has none, and EMA's rows say who (no payer claim number yet)
+        rc = _remit_people([f["patient_control_number"]]).get(f["patient_control_number"])
+        e = {} if rc else (_ema_people([f["patient_control_number"]]).get(f["patient_control_number"]) or {})
+        if rc:
+            out["claim"] = dict(_who(rc), from_remit=True)
+        elif e.get("patient_last") or (SHOW_PHI and e.get("member_id")):
             out["claim"] = dict(_who_ema(e), from_ema=True)
     from .detect import bill_of
     bill = bill_of(f["patient_control_number"]) if f.get("patient_control_number") else (_bill_of_reference((f["evidence"] or {}).get("reference")) if f.get("signal") == "TAKEBACK" else None)
