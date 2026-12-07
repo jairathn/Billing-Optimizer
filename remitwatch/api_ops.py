@@ -7,7 +7,9 @@ also need api.require_xhr, and accepting the self-check's findings is the owner'
                                                 and diagnostics" (runlog.panel), "Store size and memory" (archive.panel)
     GET  /api/ops/selfcheck                     "Running on its own"
     GET  /api/ops/selfcheck/offenders/{check}   every item behind a red check of the latest run, largest first
-    GET  /api/ops/selfcheck/audit/{list}        the weekly self-audit's gaps (gap) or possibly wasted work (wasted)
+    GET  /api/ops/selfcheck/audit/{list}        the weekly self-audit's gaps (gap), possibly wasted work (wasted), or the
+                                                money on the table the lists hold (listed) or a person decided (held);
+                                                ?row= one kind of money (selfcheck.CATEGORY_ROWS)
     POST /api/ops/selfcheck/audit               run the self-audit now (a server) or ask the next run (Vercel)
     POST /api/ops/selfcheck/accept              {checks, run_id}: the owner accepts what that run found (exactly that)
     GET  /api/ops/logs                          "Logs and diagnostics"
@@ -199,10 +201,15 @@ def ops_offenders(check: str = Path(..., pattern=r"^[a-z_0-9]{2,40}$"), _: str =
 
 
 @router.get("/api/ops/selfcheck/audit/{list_name}")
-def ops_audit_list(list_name: str = Path(..., pattern=r"^(gap|wasted)$"), _: str = Depends(_user)):
+def ops_audit_list(list_name: str = Path(..., pattern=r"^(gap|wasted|listed|held)$"),
+                   row: Optional[str] = Query(None, pattern=r"^[a-z_]{2,30}$"), _: str = Depends(_user)):
+    """The newest self-audit's list (largest first, 500 at most): its gaps, its possibly wasted work, or the money on the
+    table the lists hold (listed) or a person decided (held); ?row= one kind of money only (selfcheck.CATEGORY_ROWS)."""
     from . import selfcheck
+    if row is not None and row not in selfcheck.ROWS:
+        raise HTTPException(400, "That kind of money is not one the self-audit counts.")
     with _Conn() as c:
-        return {"list": list_name, "items": selfcheck.audit_lists(c, list_name)}
+        return {"list": list_name, "row": row, "items": selfcheck.audit_lists(c, list_name, row=row)}
 
 
 @router.post("/api/ops/selfcheck/audit")

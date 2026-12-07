@@ -125,7 +125,7 @@ async function todayTab(v){
     <div class="today-head"><div><span class="eyebrow">${esc(day)}</span><h1 class="page-title">Today</h1></div></div>
     <div id="tdCountsSlot">${tdStripHtml(undefined, b)}</div>
     <div id="tdOwnerSlot">${tdOwnerHtml(b)}</div>
-    <div id="tdSkinSlot">${tdSkinHtml(b)}${tdOwnerRuleHtml(b)}</div>
+    <div id="tdSkinSlot">${tdSkinHtml(b)}${tdOwnerRuleHtml(b)}${tdTableHtml(b)}</div>
     <div id="tdMoreSlot"></div>
     <div class="section-head"><h2 id="tdPlanHead">${tdPlanHead(steps)}</h2></div>
     <div class="plan" id="tdPlan">${tdPlanHtml(steps)}</div>
@@ -145,6 +145,7 @@ async function todayTab(v){
   tdBindStrip(v.querySelector('#tdCountsSlot'), null);
   bindBatches(v, b);
   const sk = v.querySelector('[data-skin-go]'); if(sk) sk.onclick = e => { if(e) e.preventDefault(); goWork({state:'skin_policy', status:'all', deadline:'', sort:'shortfall'}); };
+  tdBindTable(v);
   tdBindOwner(v, b);
   const all = v.querySelector('#allBatches'); if(all) all.onclick = () => { v.querySelector('#batchList').innerHTML = batchRows(b, b.batches); bindBatches(v, b); all.remove(); };
   v.querySelectorAll('.seeA').forEach(x=>x.onclick=e=>{ if(e) e.preventDefault(); const a = alerts.find(y=>y.alert_id===x.dataset.id); if(a && typeof seeAlert==='function') seeAlert(a); });
@@ -238,6 +239,17 @@ function tdOwnerRuleHtml(b){
   const r = b && b.owner_rule;
   if(!r || !(r.n || r.parts_n)) return '';
   return `<div class="oneline"><a href="#policy" title="The owner's rule, on the Write-off policy page">${esc(r.words || '')}</a> Not in Work now or the plan, never counted as given up or lost.</div>`;
+}
+// money on the table, in one line (selfcheck.money_table's words, the figure Results' panel and the weekly email show):
+// it opens Results' panel "Money on the table"
+function tdTableHtml(b){
+  const m = b && b.money_table;
+  if(!m || !m.text) return '';
+  return `<div class="oneline"><a href="#results" data-table-go="1" title="Results shows it by kind, week by week">${esc(m.text)}</a></div>`;
+}
+function tdBindTable(v){
+  const a = v.querySelector('[data-table-go]'); if(!a) return;
+  a.onclick = e => { if(e) e.preventDefault(); state.resultsOpen = 'table'; state.tab = 'results'; location.hash = 'results'; render(); };
 }
 const TD_CHEV = '<svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#i-chev-r"/></svg>';
 

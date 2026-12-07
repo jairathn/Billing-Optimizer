@@ -2730,7 +2730,7 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
                     with rl.step("self_audit"):
                         audit = sc.self_audit(conn, today=today)
                     if audit and not audit.get("skipped"):
-                        out["self_audit"] = {k: audit.get(k) for k in ("gaps_n", "gaps_cents", "wasted_n", "alert")}
+                        out["self_audit"] = sc.audit_figures(audit)
                         ran.append("audit")
                         ema_dirty = True        # its lists and figures are saved with the store
                 except Exception as exc:       # noqa: BLE001
@@ -2789,10 +2789,16 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
             # work them out after its analysis, they wait for the chain's next run and the report goes out with that run, after
             # them (review rv3-hosts-1). A check that fails holds nothing back: the report says the day its figures were
             # worked out (results.recovered_lines)
+            # The same for the weekly self-audit: it runs only in a run that does not analyse (the chain's tidy run, which
+            # tidy_due starts when it is due), so a report sent by the analysing run would carry last week's money on the
+            # table; it waits and goes out with the tidy run, after the audit. Shed by the self-regulation, it does not wait.
             try:
                 if results_mod.stale(conn, sc.today_of()):
                     report_due = False
                     out["report_waits"] = "results"
+                elif "audit" not in plan["skip"] and sc.audit_due(conn, sc.today_of()):
+                    report_due = False
+                    out["report_waits"] = "audit"
             except Exception as exc:       # noqa: BLE001
                 runlog.caught(exc, "report_waits", level="warning")
         if report_due:

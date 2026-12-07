@@ -472,15 +472,21 @@ def test_the_weekly_email_never_gives_figures_the_run_had_no_time_to_work_out(tm
 
 def test_a_run_with_time_left_works_the_figures_out_and_its_email_carries_them(tmp_path, monkeypatch):
     """Added with the fix. The common case (a press's analysis leaves the run time to spare): the run that analyses works
-    the Results figures out itself, sends the weekly email with them, and leaves nothing for a further run to do for the
-    figures (a press stays one run unless something else is due)."""
+    the Results figures out itself and leaves nothing for a further run to do for the figures (a press stays one run unless
+    something else is due). Here the weekly self-audit is due too (the last one ran with the first press, 20 days before):
+    since money on the table (plan step 3a) the email waits for the chain's tidy run, which audits and sends it, so it
+    carries this week's money on the table; it carries the figures the run that analysed worked out."""
     outs, mailed, recovered = _press_after_an_appeal(tmp_path, monkeypatch, room=None)
     analysed = [o for o in outs if "detect" in o]
     assert analysed and (analysed[-1].get("results") or {}).get("items") == 1, analysed
-    assert "report_emailed" in analysed[-1] and not analysed[-1].get("report_waits"), analysed[-1]
-    assert "results" not in (analysed[-1].get("tidy") or []), analysed[-1]
+    assert analysed[-1].get("report_waits") == "audit" and "report_emailed" not in analysed[-1], analysed[-1]
+    assert "results" not in (analysed[-1].get("tidy") or []) and "audit" in (analysed[-1].get("tidy") or []), analysed[-1]
+    mailed_by = [o for o in outs if "report_emailed" in o]
+    assert len(mailed_by) == 1 and "detect" not in mailed_by[0] and "self_audit" in mailed_by[0], mailed_by
+    assert "results" not in mailed_by[0], mailed_by[0]          # the figures were already worked out: nothing left for it
     said = [x for x in mailed.splitlines() if "Recovered through work in RemitWatch" in x]
     assert said and recovered in said[0] and "$90.00 on 1 item" in recovered, (said, recovered)
+    assert "## Money on the table" in mailed and "Not measured" not in mailed
 
 
 def test_a_fault_in_the_results_steps_own_check_never_costs_the_run_its_analysis(tmp_path, monkeypatch):

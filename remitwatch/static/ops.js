@@ -11,10 +11,22 @@
 
 const OP_STATUS = {ok: ['Passed', 'ok'], fail: ['Failing', 'sev-high'], error: ['Could not run', 'sev-high'], skip: ['Not checked', 'muted'],
   warn: ['Warning', 'sev-medium']};
+// the self-audit's categories in plain words (selfcheck.CATEGORY_ROWS names the kinds of money they count in)
+const OP_CATEGORY = {era_payment_not_posted: 'an 835 payment EMA never posted', auto_written_off_appealable: 'written off by EMA, still appealable',
+  denial_in_window: 'a denial inside its window', short_vs_payer_rate: 'paid below the payer\'s own rate',
+  secondary_not_billed: 'a second payer never billed', open_balance_in_window: 'an open balance nobody answered',
+  unanswered_in_filing_limit: 'never answered, still inside the filing limit'};
 const OP_OUTCOME = {ok: 'finished', partial: 'finished with errors it contained', failed: 'failed', killed: 'was stopped before it finished',
   skipped: 'was skipped', safe_mode: 'finished in safe mode', running: 'is running'};
 
 function opPl(n, word){ return typeof pl === 'function' ? pl(n, word) : `${n} ${word}${n === 1 ? '' : 's'}`; }
+// the self-audit's money on the table in one line (its totals; Results' panel shows it by kind): the share rounded down
+function opTableLine(au){
+  const t = au && au.totals;
+  if(!t || t.on_table_cents == null) return '';
+  const pct = t.share_cents == null ? null : Math.floor(Math.round(t.share_cents * 10000) / 100);
+  return `<div class="small"><a href="#results" data-op-table="1">${money(t.on_table_cents)} on the table${pct == null ? '' : `, ${pct}% of it on the lists`} (Results shows it by kind)</a></div>`;
+}
 function opWhen(iso){ return iso ? esc(String(iso).slice(0, 16).replace('T', ' ')) : ''; }
 function opNarrow(){ return typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 640; }
 
@@ -89,6 +101,7 @@ function opSelfcheckHtml(s){
   const audit = au.today ? `<div class="check"><div><b>The weekly self-audit</b> <span class="small muted">of ${esc(au.today)}</span>
       <div class="small">${au.gaps_n ? `<button class="linkish" data-op-audit="gap">${esc(opPl(au.gaps_n, 'line'))} with money to recover and no item (${money(au.gaps_cents)})</button>` : 'Every line with money to recover has an item.'}
       ${au.wasted_n ? ` · <button class="linkish" data-op-audit="wasted">${esc(opPl(au.wasted_n, 'item'))} on Work now that look settled</button>` : ''}</div>
+      ${opTableLine(au)}
       <div class="op-list" data-op-list="audit"></div></div></div>` : '<div class="small muted">The weekly self-audit has not run yet: it runs in the first run of the week that does not analyse.</div>';
   return `<div class="panel" id="opRunning"><div class="panel-head"><h2>Running on its own</h2>
       <span class="small muted">After every run RemitWatch checks its own work: nothing closed without proof, nothing dropped without a reason, every dollar accounted for.</span></div>
@@ -144,7 +157,7 @@ function opItemsHtml(items, label){
   return `<div class="small muted">${esc(label)}</div>` + items.slice(0, 200).map(x => {
     const fid = x.finding_id || (/^[0-9a-f]{24}$/.test(String(x.key || '')) ? x.key : null);
     const cents = x.cents != null ? money(x.cents) : (x.shortfall_cents != null ? money(x.shortfall_cents) : '');
-    const what = x.category ? esc(String(x.category).replace(/_/g, ' ')) : (x.accepted ? 'accepted' : '');
+    const what = x.category ? esc(OP_CATEGORY[x.category] || String(x.category).replace(/_/g, ' ')) : (x.accepted ? 'accepted' : '');
     return `<div class="small">${fid ? `<button class="linkish" data-op-open="${esc(fid)}">Open the item</button>` : esc(x.reason || 'a line with no item')} ${cents} ${what}</div>`;
   }).join('') + (items.length > 200 ? `<div class="small muted">and ${esc(opPl(items.length - 200, 'more'))}</div>` : '');
 }
@@ -165,6 +178,9 @@ function opBind(el, p){
     try { const r = await api('/api/ops/selfcheck/audit/' + which); box.innerHTML = opItemsHtml(r.items, which === 'gap' ? 'Lines with money to recover and no item working them:' : 'Items on Work now that look settled already: check them before working them.'); opBindOpen(box); }
     catch(e){ box.innerHTML = `<div class="small sev-high">The list did not come back (${esc(e.message || 'no answer')}).</div>`; }
   }));
+  // money on the table: Results' panel shows it by kind (results.js rsTableHtml)
+  el.querySelectorAll('[data-op-table]').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault(); state.resultsOpen = 'table'; state.tab = 'results'; location.hash = 'results'; if(typeof render === 'function') render(); }));
   const now = el.querySelector('[data-op-audit-now]');
   if(now) now.addEventListener('click', async () => {
     const said = el.querySelector('[data-op-audit-said]'); now.disabled = true; if(said) said.textContent = 'Checking…';

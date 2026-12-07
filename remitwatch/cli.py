@@ -1085,7 +1085,7 @@ def cmd_self_audit(args: argparse.Namespace) -> int:
             store.conn.commit()
         finally:
             release_lock(store.conn, token)
-        print(json.dumps({k: au.get(k) for k in ("today", "gaps_n", "gaps_cents", "wasted_n", "alert")}, default=str))
+        print(json.dumps(dict(selfcheck.audit_figures(au), today=au.get("today")), default=str))
         return 0
     finally:
         store.close()

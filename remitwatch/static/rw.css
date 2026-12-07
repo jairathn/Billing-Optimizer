@@ -1750,6 +1750,16 @@ a.rs-fig:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; 
 .rs-fig-s { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); }
 .rs-fig.is-bad .rs-fig-v { color: var(--danger); }
 .rs-fig.is-warn .rs-fig-v { color: var(--warning); }
+/* money on the table (results.js rsTableHtml): the lead, the table by kind, and 26 week boxes that wrap at any width */
+.rs-table-lead { margin: 0 0 var(--sp-2); }
+.rs-table .rs-table-all td { border-top: 1px solid var(--border-strong); }
+.rs-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: var(--sp-1); }
+.rs-week { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: var(--sp-1); border: 1px solid var(--border);
+  border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
+.rs-week.is-none { color: var(--text-3); border-style: dashed; }
+.rs-week.is-safe { border-color: var(--warning); }
+.rs-wk-v { font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); }
+.rs-wk-s { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }
 .rs-sum-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-10); margin-top: var(--sp-5); }
 .rs-sum-grid:has(> #rsTeam[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .rs-sum-grid h3 { margin: 0 0 var(--sp-1); font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); }

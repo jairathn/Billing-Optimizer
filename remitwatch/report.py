@@ -152,6 +152,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines += skin_section(store, today)
     lines += owner_rule_section(store, today)
     lines += ema_section(store)
+    lines += table_section(store, today)
     lines += misses_section(store, today)
     info = q("SELECT title FROM findings WHERE category='info' AND COALESCE(stale,0)=0 ORDER BY signal, year")
     if info:
@@ -279,6 +280,19 @@ def owner_rule_section(store: Store, today: str) -> list[str]:
         out += [f"| {r['payer_group']} | {r['n']} | {money(r['cents'])} |" for r in fig["by_payer"][:10]]
     out.append("")
     return out
+
+
+def table_section(store: Store, today: str) -> list[str]:
+    """Money on the table (remitwatch.selfcheck.money_table, the one reader Results, Today and the Data tab use): the
+    weekly self-audit's figure with its date and its parts by kind, or that it was not measured this week and the last
+    figure, never a figure without its date. Counts and dollars only."""
+    from . import runlog, selfcheck
+    try:
+        words = selfcheck.money_table(store.conn, today)["words"]
+    except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
+        runlog.caught(exc, "report.table_section")
+        return []
+    return ["## Money on the table"] + list(words["email"]) + [""]
 
 
 def misses_section(store: Store, today: str) -> list[str]:

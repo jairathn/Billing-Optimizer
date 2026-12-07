@@ -470,7 +470,9 @@ FACTS_PAYMENT_VERSION = "1"
 
 
 def ensure_tables(conn: sqlite3.Connection) -> None:
-    """Create this module's tables (none of them is in the dashboard's copy: what the pages need is in meta)."""
+    """Create this module's tables. The dashboard's copy carries two of them (cloud.SERVING_TABLES): the lists behind a red
+    check (selfcheck_offenders) and the weekly self-audit's lists (selfcheck_audit_items); everything else the pages show is
+    in meta, which the copy carries too. selfcheck_audits stays in the store: on the copy the newest audit is meta's."""
     conn.executescript(DDL)
 
 
@@ -4740,18 +4742,15 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
         return {"skipped": "done this week", "last": conn.execute("SELECT MAX(today) FROM selfcheck_audits").fetchone()[0]}
     t0 = time.time()
     idx = _item_index(conn)
-    gaps: list[dict] = []
-    lines_needing: list[dict] = []
-    notes: list[str] = []
-    got, notes = _cov_all(conn, t, idx)
-    lines_needing.extend(got)
+    got, notes, unchecked = _cov_all(conn, t, idx)
     seen: set[str] = set()
     uniq = []
-    for ln in sorted(lines_needing, key=lambda x: CATEGORY_ORDER.index(x["category"]) if x["category"] in CATEGORY_ORDER else 99):
+    for ln in sorted(got, key=lambda x: CATEGORY_ORDER.index(x["category"]) if x["category"] in CATEGORY_ORDER else 99):
         if ln["key"] in seen:
             continue
         seen.add(ln["key"])
         uniq.append(ln)
+    del got
     listed = [x for x in uniq if x["held"] == "listed"]
     reasons = [x for x in uniq if x["held"] == "reason"]
     gaps = [x for x in uniq if x["held"] is None]
@@ -4760,13 +4759,23 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
         ents = idx["service"].get(parts) or (idx["bill"].get(parts[0]) if g["category"] == "unanswered_in_filing_limit" else None)
         g["held_as"], g["finding_id"] = _held_as(ents or [])
     wasted = _precision(conn, t)
-    prev_id = conn.execute("SELECT audit_id FROM selfcheck_audits ORDER BY today DESC, at DESC LIMIT 1").fetchone()
+    week = _week_of(t)
+    # a gap is new against the newest audit of an earlier ISO week: a rerun in the same week (by hand, on demand) counts the
+    # week's new gaps again, so it never swallows them or clears their alert
+    prev = _audit_before(conn, t)
+    prev_id = (prev,) if prev else None
     prev_keys: dict[str, set] = defaultdict(set)
     if prev_id:
-        for lst, key in conn.execute("SELECT list, key FROM selfcheck_audit_items WHERE audit_id = ?", (prev_id[0],)):
+        for lst, key in conn.execute("SELECT list, key FROM selfcheck_audit_items WHERE audit_id = ? AND list IN ('gap', 'wasted')",
+                                     (prev_id[0],)):
             prev_keys[lst].add(key)
     audit_id = f"{t}-{why}"
     conn.execute("DELETE FROM selfcheck_audit_items WHERE audit_id = ?", (audit_id,))
+    # the dollars by kind of money (CATEGORY_ROWS), worked out after _cov_all dropped its tables (after the audit's peak);
+    # the listed and held lines behind each figure go in the same table (the lists the panel opens)
+    blind = meta_get(conn, K_BLIND, {}) or {}
+    blind = blind if isinstance(blind, dict) else {}
+    rows, totals, kept = _money_rows(uniq, idx, blind, unchecked, audit_id)
     items = []
     for g in gaps:
         items.append((audit_id, "gap", g["key"], g.get("finding_id"), g["category"], g.get("reason"), g.get("payer_group"),
@@ -4774,8 +4783,11 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
     for w in wasted:
         items.append((audit_id, "wasted", w["finding_id"], w["finding_id"], w.get("category"), w["reason"], w.get("payer_group"),
                       w.get("month"), int(w["cents"]), w.get("deadline"), int(bool(prev_id) and w["finding_id"] not in prev_keys["wasted"])))
+    items.extend(kept)
+    del kept
     conn.executemany("""INSERT OR REPLACE INTO selfcheck_audit_items (audit_id, list, key, finding_id, category, reason, payer_group,
                         service_month, cents, deadline, new) VALUES (?,?,?,?,?,?,?,?,?,?,?)""", items)
+    del items
     cols = set(_cols(conn, "findings"))
     ws = "work_state" if "work_state" in cols else "NULL"
     wn_n, wn_cents = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings WHERE COALESCE(stale, 0) = 0
@@ -4784,8 +4796,10 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
                                       AND COALESCE({ws}, '') NOT IN ('work_now', 'waiting')
                                       AND category IN ('denial','bundling','downcoding','underpayment')""").fetchone()
     w_n, w_cents = len(wasted), sum(int(w["cents"]) for w in wasted)
-    matrix = {"needs_work_listed": {"n": len(listed) + max(0, wn_n - w_n), "cents": sum(int(x["cents"]) for x in listed) + max(0, wn_cents - w_cents),
-                                    "lines": len(listed), "items": max(0, wn_n - w_n)},
+    # listed lines in line dollars only (the units every other cell counts); the Work now items not flagged settled are said
+    # beside them in their own dollars, never added in (a matrix frozen before this, with no units, mixed the two)
+    matrix = {"needs_work_listed": {"n": len(listed), "cents": sum(int(x["cents"]) for x in listed), "lines": len(listed),
+                                    "items": max(0, wn_n - w_n), "items_cents": max(0, wn_cents - w_cents), "units": "lines"},
               "needs_work_missed": {"n": len(gaps), "cents": sum(int(x["cents"]) for x in gaps)},
               "no_work_listed": {"n": w_n, "cents": w_cents},
               "no_work_not_listed": {"n": nl_n, "cents": nl_cents},
@@ -4815,7 +4829,11 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
                "new_gaps_n": len(new_gaps), "new_gaps_cents": sum(int(x["cents"]) for x in new_gaps), "new_big_gaps": len(big_new),
                "new_wasted_n": len(new_wasted), "first": not bool(prev_id), "notes": notes,
                "alert": bool(big_new) or len(new_wasted) > wasted_alert,
-               "thresholds": {"gap_cents": 0, "wasted_items": wasted_alert}}
+               "thresholds": {"gap_cents": 0, "wasted_items": wasted_alert},
+               # money on the table by kind (money_table reads it): the rows, their totals, what RemitWatch cannot see (the
+               # last blindness reading, with its time) and whether safe mode held the lists when this ran
+               "week": week, "rows": rows, "totals": totals, "blind": _blind_summary(blind),
+               "safe_mode": _safe_summary(meta_get(conn, K_SAFE, {}) or {}), "audit_version": AUDIT_VERSION}
     try:        # the week's items listed but already handled, by the evidence that showed it (remitwatch.hindsight)
         from . import hindsight
         summary["misses"] = hindsight.week_summary(conn, t)
@@ -4823,21 +4841,242 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
         _caught(exc, "audit_misses")
     conn.execute("INSERT OR REPLACE INTO selfcheck_audits (audit_id, at, today, why, summary) VALUES (?,?,?,?,?)",
                  (audit_id, summary["at"], t, why, json.dumps(summary, default=str)))
+    # the gaps and the possibly wasted work of the newest three audits, and of the earlier week's audit the next rerun of
+    # this week counts its new gaps against; the listed and held lines of this audit only (the panel opens the newest)
     keep = [r[0] for r in conn.execute("SELECT audit_id FROM selfcheck_audits ORDER BY today DESC, at DESC LIMIT 3")]
+    keep += [prev_id[0]] if prev_id else []
     conn.execute(f"DELETE FROM selfcheck_audit_items WHERE audit_id NOT IN ({','.join('?' * len(keep))})", keep)
-    weeks = []
-    for at_, tdy, s in conn.execute("SELECT at, today, summary FROM selfcheck_audits ORDER BY today DESC, at DESC LIMIT 26"):
-        x = _ev(s)
-        weeks.append({"today": tdy, "gaps_n": x.get("gaps_n"), "gaps_cents": x.get("gaps_cents"), "wasted_n": x.get("wasted_n"),
-                      "wasted_cents": x.get("wasted_cents"), "matrix": x.get("matrix")})
-    meta_set(conn, K_AUDIT, {"latest": summary, "weeks": list(reversed(weeks)), "at": summary["at"], "coverage": coverage,
-                             "precision": precision, "matrix": matrix})
+    conn.execute("DELETE FROM selfcheck_audit_items WHERE list IN ('listed', 'held') AND audit_id <> ?", (audit_id,))
+    weeks = _audit_weeks(conn, t)
+    meta_set(conn, K_AUDIT, {"latest": summary, "weeks": weeks, "at": summary["at"], "coverage": coverage,
+                             "precision": precision, "matrix": matrix, "week": week, "rows": rows, "totals": totals})
     conn.commit()
     return summary
 
 
+def audit_figures(summary: dict) -> dict:
+    """What a cycle's own summary (its status and run log on both hosts) keeps of an audit: counts, dollars and whether it
+    alerted. Never a line's key (a bill and a date of service are patient data: they stay in the store)."""
+    tot = summary.get("totals") if isinstance(summary.get("totals"), dict) else {}
+    return {**{k: summary.get(k) for k in ("gaps_n", "gaps_cents", "wasted_n", "alert")},
+            "on_table_cents": tot.get("on_table_cents"), "share_cents": tot.get("share_cents")}
+
+
 CATEGORY_ORDER = ("era_payment_not_posted", "auto_written_off_appealable", "denial_in_window", "short_vs_payer_rate",
                   "secondary_not_billed", "open_balance_in_window", "unanswered_in_filing_limit")
+
+# Money on the table, by kind of money: one row per kind, the one table the two 95s share (plans/HANDOFF.md 2e and 3a).
+# key: never changes once stored (the weekly entries keep their rows by it): add a row, never rename one. kind: money to
+# collect from a payer, money paid that EMA must post, money owed back (a credit to refund or fix) or money withheld (a
+# payment vendor's fees); only collect and post are money on the table, the other two are said beside it and never added.
+# audit: the self-audit's own categories the row counts (none yet for takebacks, credits and fees: plan step 3c gives them a
+# money rule; the owner's line is counted on Today, with no money rule of the audit's). feeds: the data the row's rules
+# read, for its blind dollars (selfcheck.blindness's sources: the 835s, EMA's Production report). Other: any category no
+# row names, shown and never dropped.
+CATEGORY_ROWS: tuple[dict, ...] = (
+    {"key": "denials", "label": "Denials", "kind": "collect", "audit": ("denial_in_window", "auto_written_off_appealable"),
+     "feeds": ("835", "production")},
+    {"key": "short_payments", "label": "Short payments", "kind": "collect", "audit": ("short_vs_payer_rate",), "feeds": ("835",)},
+    {"key": "never_answered", "label": "Never answered", "kind": "collect", "audit": ("unanswered_in_filing_limit",),
+     "feeds": ("production", "835")},
+    {"key": "second_payer", "label": "Second payer never billed", "kind": "collect", "audit": ("secondary_not_billed",),
+     "feeds": ("production", "835")},
+    {"key": "open_balance", "label": "Open balance in EMA", "kind": "collect", "audit": ("open_balance_in_window",),
+     "feeds": ("production", "835")},
+    {"key": "not_posted", "label": "Payments EMA never posted", "kind": "post", "audit": ("era_payment_not_posted",),
+     "feeds": ("835", "production")},
+    {"key": "takebacks", "label": "Takebacks", "kind": "collect", "audit": (), "feeds": ("835",)},
+    {"key": "credits", "label": "Credits to refund or fix", "kind": "owed_back", "audit": (), "feeds": ("production",)},
+    {"key": "fees", "label": "Payment fees withheld", "kind": "withheld", "audit": (), "feeds": ("835",)},
+    {"key": "owner", "label": "The owner's line", "kind": "collect", "audit": (), "feeds": ()},
+    {"key": "other", "label": "Other", "kind": "collect", "audit": (), "feeds": ()},
+)
+ROWS: dict[str, dict] = {r["key"]: r for r in CATEGORY_ROWS}
+ROW_OF: dict[str, str] = {c: r["key"] for r in CATEGORY_ROWS for c in r["audit"]}
+ON_TABLE_KINDS = ("collect", "post")
+AUDIT_VERSION = "1"                 # the money rules' version the summary names (3c raises it)
+AUDIT_LISTS = ("gap", "wasted", "listed", "held")
+WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+ROW_FIGURES = ("listed_n", "listed_cents", "held_n", "held_cents", "gap_n", "gap_cents", "unsized_n", "unsized_charge_cents",
+               "share_cents", "share_n")
+NO_ENTRY_LIMIT = 10 ** 9            # a list behind a figure holds every line the figure counts
+
+
+def row_of(category: Any) -> str:
+    """The row of CATEGORY_ROWS a self-audit category counts in: 'other' for one no row names (never dropped)."""
+    return ROW_OF.get(str(category or ""), "other")
+
+
+def _share(part: Any, whole: Any) -> float | None:
+    """part over whole cut (never rounded up) to four places, so 99.996% reads 0.9999 and is never shown as 100%; None for
+    nothing on either side."""
+    part, whole = int(part or 0), int(whole or 0)
+    return (part * 10000 // whole) / 10000 if whole > 0 else None
+
+
+def _pct_down(share: Any) -> int | None:
+    """A share (four places, as _share cuts it) as a whole percent, rounded down."""
+    try:
+        return None if share is None else int(round(float(share) * 10000)) // 100
+    except (TypeError, ValueError):
+        return None
+
+
+def _holders(idx: dict, ln: dict) -> list:
+    """The items that decided how a line is held, as its rule read them (_held: the line's service; an unanswered claim's
+    bill when nothing on the service holds it)."""
+    parts = tuple(str(ln["key"]).split("|"))
+    ents = idx["service"].get(parts) or []
+    if ln["category"] == "unanswered_in_filing_limit" and _covered(ents) is None:
+        ents = idx["bill"].get(parts[0]) or []
+    return ents
+
+
+def _row_blind(row: dict, blind: dict) -> dict:
+    """What the row cannot see (blindness's own formula, limited to the row's feeds): the 835 feed's dollars when the row
+    rests on the 835s, plus the largest stale EMA report's it rests on. Never summed across rows."""
+    feeds = set(row["feeds"])
+    srcs = [s for s in (blind.get("sources") or []) if isinstance(s, dict) and s.get("source") in feeds]
+    c835 = [int(s.get("cents") or 0) for s in srcs if s.get("source") == "835"]
+    ema = [int(s.get("cents") or 0) for s in srcs if s.get("source") != "835"]
+    since = min((str(s["since"])[:10] for s in srcs if s.get("since")), default=None)
+    return {"feeds": list(row["feeds"]), "cents": sum(c835) + max(ema, default=0), "since": since}
+
+
+def _blind_summary(blind: dict) -> dict:
+    """The last blindness reading as the audit keeps it: numbers and days only (its words stay in its own meta)."""
+    srcs = [s for s in (blind.get("sources") or []) if isinstance(s, dict)]
+    return {"cents": int(blind.get("cents") or 0), "at": blind.get("at"),
+            "sources": [{"source": s.get("source"), "since": str(s["since"])[:10] if s.get("since") else None,
+                         "days": s.get("days"), "cents": int(s.get("cents") or 0)} for s in srcs]}
+
+
+def _safe_summary(safe: Any) -> dict:
+    on = bool(isinstance(safe, dict) and safe.get("on"))
+    return {"on": on, "since": safe.get("since") if on else None}
+
+
+def _money_rows(uniq: list[dict], idx: dict, blind: dict, unchecked: list[dict], audit_id: str) -> tuple[dict, dict, list]:
+    """Money on the table by row (CATEGORY_ROWS), from the lines the audit found and the item index it already holds: for
+    each row the lines the lists hold (listed: an item in Work now or Waiting; the part only the owner's items hold), the
+    lines a person or the owner's policy decided (held), the lines no item works (gap), in counts and dollars, the dollar
+    and line shares, its blind dollars and (payments too recent or too old to check) its unchecked ones; the totals over the
+    money to collect and to post; and the listed and held rows behind each figure, each with the item that holds it (the
+    lowest id among the items that list it, or the one that decided it). A line its rule could not size (3c: no usual
+    payment on file) counts in the lines with its charge apart, never in the dollars."""
+    from .detect import OWNER_WORK_SIGNALS
+    rows: dict[str, dict] = {}
+    for r in CATEGORY_ROWS:
+        rows[r["key"]] = {"label": r["label"], "kind": r["kind"], "has_rule": bool(r["audit"]), "listed_n": 0, "listed_cents": 0,
+                          "listed_owner_n": 0, "listed_owner_cents": 0, "held_n": 0, "held_cents": 0, "gap_n": 0, "gap_cents": 0,
+                          "unsized_n": 0, "unsized_charge_cents": 0, "unchecked_n": 0, "unchecked_cents": 0}
+    kept: list[tuple] = []
+    for ln in uniq:
+        r = rows[row_of(ln.get("category"))]
+        r["has_rule"] = True
+        sized = ln.get("sized", True) is not False
+        cents = int(ln.get("cents") or 0) if sized else 0
+        state = "listed" if ln.get("held") == "listed" else "held" if ln.get("held") == "reason" else "gap"
+        r[state + "_n"] += 1
+        r[state + "_cents"] += cents
+        if not sized and state != "held":
+            r["unsized_n"] += 1
+            r["unsized_charge_cents"] += int(ln.get("charge_cents") or 0)
+        if state == "gap":
+            continue
+        ents = _holders(idx, ln)
+        if state == "listed":
+            by = [e for e in ents if e[1] in LISTED and e[2] in OPEN_STATUSES]
+            if by and all(e[3] in OWNER_WORK_SIGNALS for e in by):
+                r["listed_owner_n"] += 1
+                r["listed_owner_cents"] += cents
+        else:
+            by = [e for e in ents if _decided(e)]
+        kept.append((audit_id, state, ln["key"], min(e[0] for e in by) if by else None, ln.get("category"), ln.get("reason"),
+                     ln.get("payer_group"), ln.get("month"), cents, ln.get("deadline"), 0))
+    for u in unchecked:
+        r = rows[row_of(u.get("category"))]
+        r["unchecked_n"] += int(u.get("unchecked_n") or 0)
+        r["unchecked_cents"] += int(u.get("unchecked_cents") or 0)
+    for key, r in rows.items():
+        r["share_cents"] = _share(r["listed_cents"], r["listed_cents"] + r["gap_cents"])
+        r["share_n"] = _share(r["listed_n"], r["listed_n"] + r["gap_n"])
+        r["blind"] = _row_blind(ROWS[key], blind)
+    on = [r for r in rows.values() if r["kind"] in ON_TABLE_KINDS]
+    tot = {f: sum(r[f] for r in on) for f in ("listed_n", "listed_cents", "gap_n", "gap_cents", "held_n", "held_cents",
+                                              "listed_owner_n", "listed_owner_cents", "unsized_n", "unsized_charge_cents",
+                                              "unchecked_n", "unchecked_cents")}
+    tot["on_table_n"] = tot["listed_n"] + tot["gap_n"]
+    tot["on_table_cents"] = tot["listed_cents"] + tot["gap_cents"]
+    tot["share_cents"] = _share(tot["listed_cents"], tot["on_table_cents"])
+    tot["share_n"] = _share(tot["listed_n"], tot["on_table_n"])
+    tot["by_kind"] = {}
+    for k in ON_TABLE_KINDS:
+        part = [r for r in on if r["kind"] == k]
+        listed_c, gap_c = sum(r["listed_cents"] for r in part), sum(r["gap_cents"] for r in part)
+        tot["by_kind"][k] = {"listed_n": sum(r["listed_n"] for r in part), "gap_n": sum(r["gap_n"] for r in part),
+                             "listed_cents": listed_c, "gap_cents": gap_c, "on_table_cents": listed_c + gap_c}
+    beside = lambda k: sum(r["listed_cents"] + r["gap_cents"] for r in rows.values() if r["kind"] == k)     # noqa: E731
+    tot["beside"] = {"owed_back_cents": beside("owed_back"), "withheld_cents": beside("withheld")}
+    tot["blind_cents"] = int(blind.get("cents") or 0)          # blindness's own figure, once: never a sum of the rows'
+    return rows, tot, kept
+
+
+def _week_monday(iso: Any) -> date | None:
+    d = _d(iso)
+    if not d:
+        return None
+    y, w, _ = d.isocalendar()
+    return date.fromisocalendar(y, w, 1)
+
+
+def _last_weeks(iso: Any, n: int = WEEKS_SHOWN) -> list[str]:
+    """The n ISO weeks ending with iso's, oldest first ('2026-W47')."""
+    mon = _week_monday(iso)
+    return [_week_of(mon - timedelta(weeks=i)) for i in range(n - 1, -1, -1)] if mon else []
+
+
+def _audit_before(conn: sqlite3.Connection, today: str) -> str | None:
+    """The newest audit of an ISO week before today's: what this week's new gaps are counted against."""
+    mon = _week_monday(today)
+    if not mon:
+        return None
+    r = conn.execute("SELECT audit_id FROM selfcheck_audits WHERE today < ? ORDER BY today DESC, at DESC LIMIT 1",
+                     (mon.isoformat(),)).fetchone()
+    return r[0] if r else None
+
+
+def _week_entry(audit_id: str, at: Any, today: str, why: Any, x: dict) -> dict:
+    """One week's figures as meta keeps them (rows None for an audit from before the money by kind)."""
+    tot = x.get("totals") if isinstance(x.get("totals"), dict) else {}
+    rows = x.get("rows") if isinstance(x.get("rows"), dict) else None
+    safe = x.get("safe_mode") if isinstance(x.get("safe_mode"), dict) else None
+    blind = x.get("blind") if isinstance(x.get("blind"), dict) else None
+    return {"week": _week_of(today), "today": today, "audit_id": audit_id, "why": why, "at": at,
+            "safe_mode": bool(safe.get("on")) if safe is not None else None,
+            "blind_cents": blind.get("cents") if blind is not None else None,
+            **{k: tot.get(k) for k in ("on_table_cents", "listed_cents", "gap_cents", "held_cents", "share_cents", "share_n")},
+            "rows": None if rows is None else {k: {f: v.get(f) for f in ROW_FIGURES} for k, v in rows.items() if isinstance(v, dict)},
+            "gaps_n": x.get("gaps_n"), "gaps_cents": x.get("gaps_cents"), "wasted_n": x.get("wasted_n"),
+            "wasted_cents": x.get("wasted_cents"), "matrix": x.get("matrix")}
+
+
+def _audit_weeks(conn: sqlite3.Connection, today: str) -> list[dict]:
+    """The 26 ISO weeks ending with today's, one entry each, oldest first: the newest audit of each week (by its day, then
+    its time), so a by-hand or on-demand audit replaces its week's entry; selfcheck_audits keeps every audit as history. A
+    week with no audit has no entry (a hole, never filled), and a summary that cannot be read is left out."""
+    mon = _week_monday(today)
+    if not mon:
+        return []
+    lo, hi = (mon - timedelta(weeks=WEEKS_SHOWN - 1)).isoformat(), (mon + timedelta(days=7)).isoformat()
+    best: dict[str, dict] = {}
+    for aid, at, tdy, why, s in conn.execute("""SELECT audit_id, at, today, why, summary FROM selfcheck_audits
+                                                WHERE today >= ? AND today < ? ORDER BY today, at""", (lo, hi)):
+        x = _ev(s)
+        wk = _week_of(tdy)
+        if x and wk:
+            best[wk] = _week_entry(aid, at, str(tdy)[:10], why, x)
+    return [best[k] for k in sorted(best)]
 
 
 def _by(rows: list[dict], key: str) -> list[dict]:
@@ -4977,22 +5216,28 @@ class _Facts:
             self.conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
 
 
-def _cov_all(conn: sqlite3.Connection, today: str, idx: dict) -> tuple[list, list[str]]:
+def _cov_all(conn: sqlite3.Connection, today: str, idx: dict) -> tuple[list, list[str], list[dict]]:
     """Gate-1 rule set over every 2025+ service (bill, date of service, code), one category per service (most actionable
     first, the answer key's R20): an 835 payment EMA never posted, an automatic write-off still appealable, a denial in
-    window, a short payment, a second payer never billed, an unanswered claim."""
+    window, a short payment, a second payer never billed, an unanswered claim. Returns the lines, the notes, and the rules'
+    note rows of money they could not check ({category, unchecked_n, unchecked_cents}: never a line)."""
     facts = _Facts(conn, today)
     notes: list[str] = []
     found: list[dict] = []
+    unchecked: list[dict] = []
+
+    def take(rows: list[dict]) -> None:
+        for x in rows:
+            (unchecked if "unchecked_n" in x else found).append(x)
     try:
         for fn in (_cov_denials, _cov_auto_writeoffs, _cov_unanswered, _cov_secondary, _cov_short_pay):
             try:
-                found.extend(fn(facts, idx))
+                take(fn(facts, idx))
             except sqlite3.Error as exc:
                 _caught(exc, fn.__name__)
                 notes.append(f"{fn.__name__[5:]}: could not run ({type(exc).__name__})")
         try:
-            found.extend(_cov_unposted(facts, idx))
+            take(_cov_unposted(facts, idx))
         except sqlite3.Error as exc:
             _caught(exc, "unposted")
             notes.append(f"unposted: could not run ({type(exc).__name__})")
@@ -5000,7 +5245,7 @@ def _cov_all(conn: sqlite3.Connection, today: str, idx: dict) -> tuple[list, lis
         facts.close()
     if not facts.ema:
         notes.append("EMA's lines are not on file: automatic write-offs, unanswered claims and second payers are not checked")
-    return found, notes
+    return found, notes, unchecked
 
 
 def _held(idx: dict, key: tuple) -> str | None:
@@ -5124,25 +5369,39 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
 def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
     """835 money never posted (answer key R12, simplified to whole checks): a funded 2025+ remittance (not $0, not
     informational) at least three weeks older than the newest EMA posting, inside the span EMA's Production covers, that
-    no EMA check was matched to (ema_checks.trace_key). Partial postings of a check are not seen here."""
+    no EMA check was matched to (ema_checks.trace_key). Partial postings of a check are not seen here. A funded payment
+    outside that span (too recent to say EMA never posted it, or before the first posting Production holds, or every one
+    when no Production is on file) cannot be checked: counted in one note row {category, unchecked_n, unchecked_cents}
+    after the lines, never dropped and never a line."""
     conn = facts.conn
-    if not (_has_table(conn, "transactions") and _has_table(conn, "ema_checks")):
+    if not _has_table(conn, "transactions"):
         return []
-    lo, hi = conn.execute("SELECT MIN(first_posted), MAX(last_posted) FROM ema_checks").fetchone()
-    if not lo or not hi:
-        return []
-    matched = {tk for (tk,) in conn.execute("SELECT DISTINCT trace_key FROM ema_checks WHERE trace_key IS NOT NULL")}
-    cut = _add(min(facts.today, hi), -21)
+    lo = hi = None
+    matched: set = set()
+    if _has_table(conn, "ema_checks"):
+        lo, hi = conn.execute("SELECT MIN(first_posted), MAX(last_posted) FROM ema_checks").fetchone()
+        matched = {tk for (tk,) in conn.execute("SELECT DISTINCT trace_key FROM ema_checks WHERE trace_key IS NOT NULL")}
+    cut = _add(min(facts.today, hi), -21) if lo and hi else None
     unposted = []
-    for tk, paid_on, cents, payer in conn.execute(
-            """SELECT transaction_key, payment_date, COALESCE(payment_amount_cents, 0), payer_name FROM transactions
-               WHERE COALESCE(superseded, 0) = 0 AND payment_date >= ? AND payment_date <= ? AND payment_date >= ?
-                 AND COALESCE(payment_amount_cents, 0) > 0 AND COALESCE(payment_method, '') <> 'NON'""", (SERVICE_FROM, cut, lo)):
-        if tk not in matched:
+    n_out, cents_out = 0, 0
+    # one scan: the payments inside the span Production checks and those outside it, told apart by a CASE
+    for tk, paid_on, cents, payer, inside in conn.execute(
+            """SELECT transaction_key, payment_date, COALESCE(payment_amount_cents, 0), payer_name,
+                      CASE WHEN ? IS NOT NULL AND payment_date <= ? AND payment_date >= ? THEN 1 ELSE 0 END
+               FROM transactions
+               WHERE COALESCE(superseded, 0) = 0 AND payment_date >= ? AND COALESCE(payment_amount_cents, 0) > 0
+                 AND COALESCE(payment_method, '') <> 'NON'""", (cut, cut, lo, SERVICE_FROM)):
+        if tk in matched:
+            continue
+        if inside:
             unposted.append((tk, paid_on, cents, payer))
-    out = []
+        else:
+            n_out += 1
+            cents_out += int(cents or 0)
+    note = [{"category": "era_payment_not_posted", "unchecked_n": n_out, "unchecked_cents": cents_out}] if n_out else []
+    out: list[dict] = []
     if not unposted:
-        return out
+        return note
     conn.execute("DROP TABLE IF EXISTS temp.sc_tk")
     conn.execute("CREATE TEMP TABLE sc_tk (tk TEXT PRIMARY KEY)")
     conn.executemany("INSERT OR IGNORE INTO temp.sc_tk VALUES (?)", [(u[0],) for u in unposted])
@@ -5160,7 +5419,7 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
             out.append({"key": "|".join(key), "category": "era_payment_not_posted", "reason": "check_not_posted",
                         "payer_group": _group_kind(payer)[0], "month": svc[:7], "cents": int(paid), "deadline": None,
                         "held": _held(idx, key)})
-    return out
+    return out + note
 
 
 def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
@@ -5423,17 +5682,328 @@ def _work_after(conn: sqlite3.Connection, items: list[dict], today: str | None =
     return out
 
 
-def audit_lists(conn: sqlite3.Connection, list_name: str = "gap", *, audit_id: str | None = None, limit: int = 500) -> list[dict]:
-    """The latest self-audit's list ('gap' or 'wasted'), largest first, for the Data tab (gaps carry no finding id: their
-    key names the 835 line, the EMA line or the check)."""
+def _newest_audit_id(conn: sqlite3.Connection) -> str | None:
+    """The newest self-audit: the store's own table, or on the dashboard's copy (which carries meta and the audit's lists,
+    not the audits themselves) the one meta names."""
+    try:
+        r = conn.execute("SELECT audit_id FROM selfcheck_audits ORDER BY today DESC, at DESC LIMIT 1").fetchone()
+    except sqlite3.Error:
+        r = None
+    if r and r[0]:
+        return r[0]
+    au = meta_get(conn, K_AUDIT, {}) or {}
+    la = au.get("latest") if isinstance(au, dict) else None
+    aid = la.get("audit_id") if isinstance(la, dict) else None
+    return aid if isinstance(aid, str) and aid else None
+
+
+def _row_where(row: str | None) -> tuple[str, list]:
+    """The SQL that keeps one row's lines (its categories; Other: every category no row names)."""
+    if row is None:
+        return "", []
+    if row not in ROWS:
+        raise ValueError("That kind of money is not one the self-audit counts.")
+    if row == "other":
+        named = sorted(ROW_OF)
+        return f" AND COALESCE(category, '') NOT IN ({','.join('?' * len(named))})", named
+    cats = list(ROWS[row]["audit"])
+    if not cats:
+        return " AND 0", []
+    return f" AND category IN ({','.join('?' * len(cats))})", cats
+
+
+def audit_lists(conn: sqlite3.Connection, list_name: str = "gap", *, audit_id: str | None = None, limit: int = 500,
+                row: str | None = None) -> list[dict]:
+    """The latest self-audit's list, largest first: 'gap' (money no item works), 'wasted' (Work now items that look
+    settled), 'listed' (money an item in Work now or Waiting holds, with that item's id) or 'held' (money a person or the
+    owner's policy decided, with the deciding item's id); row: one row of CATEGORY_ROWS only (ValueError for a row the
+    table does not have). Gaps carry no finding id unless RemitWatch's own item set the line aside: their key names the
+    bill, the date of service and the code (patient data: the store, the copy and signed-in pages only)."""
+    if list_name not in AUDIT_LISTS:
+        raise ValueError(f"no such list: {list_name}")
+    where, args = _row_where(row)
     ensure_tables(conn)
-    aid = audit_id or (conn.execute("SELECT audit_id FROM selfcheck_audits ORDER BY today DESC, at DESC LIMIT 1").fetchone() or [None])[0]
+    aid = audit_id or _newest_audit_id(conn)
     if not aid:
         return []
-    cur = conn.execute("""SELECT key, finding_id, category, reason, payer_group, service_month, cents, deadline, new
-                          FROM selfcheck_audit_items WHERE audit_id = ? AND list = ? ORDER BY cents DESC LIMIT ?""", (aid, list_name, limit))
+    cur = conn.execute(f"""SELECT key, finding_id, category, reason, payer_group, service_month, cents, deadline, new
+                           FROM selfcheck_audit_items WHERE audit_id = ? AND list = ?{where}
+                           ORDER BY cents DESC, key LIMIT ?""", [aid, list_name] + args + [int(limit)])
     names = [d[0] for d in cur.description]
     return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def audit_entries(conn: sqlite3.Connection, list_name: str, row: str) -> list[list]:
+    """Every line behind one figure of money on the table (results.list_entries 'audit:<list>:<row>'), largest first, so
+    the list's length is the figure's count: [finding id, cents] for 'listed' and 'held' (the item that holds the line),
+    [key, cents] for 'gap' (results.list_rows turns them into rows with audit_rows)."""
+    if list_name not in ("listed", "held", "gap"):
+        raise ValueError(f"no such list: {list_name}")
+    got = audit_lists(conn, list_name, row=row, limit=NO_ENTRY_LIMIT)
+    pick = "key" if list_name == "gap" else "finding_id"
+    return [[x[pick], int(x["cents"] or 0)] for x in got]
+
+
+HOLDING_WORDS = {"none": "No item works this line", "gone": "Its item is no longer on file",
+                 "auto": "RemitWatch closed its item by itself", "expired": "Its item expired",
+                 "done": "Its item is done", "cant_check": "Its item cannot be checked",
+                 "listed": "Its item is on the lists now", "other": "Its item is not on a list"}
+
+
+def _holding(fid: Any, item: tuple | None) -> str:
+    if not fid:
+        return HOLDING_WORDS["none"]
+    if item is None:
+        return HOLDING_WORDS["gone"]
+    wk, st, auto = item
+    if st == "resolved" and auto:
+        return HOLDING_WORDS["auto"]
+    if wk in ("expired", "done", "cant_check"):
+        return HOLDING_WORDS[wk]
+    if wk in LISTED and st in OPEN_STATUSES:
+        return HOLDING_WORDS["listed"]
+    return HOLDING_WORDS["other"]
+
+
+def audit_rows(conn: sqlite3.Connection, part: list[list], *, show_phi: bool = False) -> list[dict]:
+    """One page of a gap list for Results (results.list_rows, 'audit:gap:<row>'), in the shape of its other lists: the
+    row's label, the payer group, the code, the month of service only, the dollars, the last day, how RemitWatch holds the
+    line in words (its 'why'), and the finding id when RemitWatch's own item set it aside (it opens that item). The bill is
+    the claim id only when the names switch is on; the key never leaves this function."""
+    aid = _newest_audit_id(conn)
+    keys = [str(k) for k, _c in part]
+    got: dict[str, tuple] = {}
+    if aid and keys:
+        for i in range(0, len(keys), 500):
+            chunk = keys[i:i + 500]
+            for key, fid, cat, grp, month, deadline in conn.execute(
+                    f"""SELECT key, finding_id, category, payer_group, service_month, deadline FROM selfcheck_audit_items
+                        WHERE audit_id = ? AND list = 'gap' AND key IN ({','.join('?' * len(chunk))})""", [aid] + chunk):
+                got[key] = (fid, cat, grp, month, deadline)
+    fids = sorted({v[0] for v in got.values() if v[0]})
+    items: dict[str, tuple] = {}
+    if fids and _has_table(conn, "findings"):
+        cols = set(_cols(conn, "findings"))
+        ws = "work_state" if "work_state" in cols else "NULL"
+        auto = "auto_note" if "auto_note" in cols else "NULL"
+        for i in range(0, len(fids), 500):
+            chunk = fids[i:i + 500]
+            for fid, wk, st, an in conn.execute(f"""SELECT finding_id, {ws}, status, {auto} FROM findings
+                                                    WHERE finding_id IN ({','.join('?' * len(chunk))})""", chunk):
+                items[fid] = (wk, st, an)
+    out = []
+    for key, cents in part:
+        fid, cat, grp, month, deadline = got.get(str(key)) or (None, None, None, None, None)
+        bits = str(key).split("|")
+        item = items.get(fid) if fid else None
+        words = _holding(fid, item)
+        row = {"finding_id": fid, "cents": int(cents or 0), "listed": item is not None, "gap": True,
+               "label": ROWS[row_of(cat)]["label"], "signal": None, "payer_group": grp,
+               "procedure_code": bits[2] if len(bits) > 2 else None, "service_date": month,
+               "work_state": item[0] if item else None, "status": item[1] if item else None, "appeal_deadline": deadline,
+               "state_basis": "", "first_flagged": None, "shortfall_cents": None, "expected_value_cents": None,
+               "recovery_basis": None, "holding": words, "events": [{"rule": words}]}
+        if show_phi:
+            row["claim_id"] = bits[0]
+        out.append(row)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ money on the table
+def _num(v: Any) -> int:
+    """A stored figure as an int (0 for anything else: a figure an older or damaged summary holds never raises)."""
+    try:
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _dollars(cents: Any) -> str:
+    """Whole dollars as the pages round them (half up, like the page's money()), so the words and the panel agree."""
+    c = _num(cents)
+    return f"{'-' if c < 0 else ''}${(abs(c) + 50) // 100:,}"
+
+
+def _day_long(iso: Any) -> str:
+    d = _d(iso)
+    return f"{d:%b} {d.day}, {d.year}" if d else str(iso or "")
+
+
+def _day_short(iso: Any) -> str:
+    d = _d(iso)
+    return f"{d:%b} {d.day}" if d else str(iso or "")
+
+
+def _lines_word(n: int, verb_one: str = "", verb_many: str = "") -> str:
+    return _n(n, "line") + ((" " + (verb_one if n == 1 else verb_many)) if verb_one else "")
+
+
+def _table_row(r: dict, stored: Any) -> dict:
+    """One row of the table for the pages: the row's own words and kind, and its stored figures (zeros for a row the
+    stored summary does not have), with its shares as whole percents rounded down."""
+    s = stored if isinstance(stored, dict) else {}
+    out = {"key": r["key"], "label": r["label"], "kind": r["kind"],
+           "has_rule": bool(s.get("has_rule")) if "has_rule" in s else bool(r["audit"])}
+    for f in ("listed_n", "listed_cents", "listed_owner_n", "listed_owner_cents", "held_n", "held_cents", "gap_n", "gap_cents",
+              "unsized_n", "unsized_charge_cents", "unchecked_n", "unchecked_cents"):
+        out[f] = _num(s.get(f))
+    out["share_cents"] = _share(out["listed_cents"], out["listed_cents"] + out["gap_cents"])
+    out["share_n"] = _share(out["listed_n"], out["listed_n"] + out["gap_n"])
+    out["pct"], out["pct_n"] = _pct_down(out["share_cents"]), _pct_down(out["share_n"])
+    b = s.get("blind") if isinstance(s.get("blind"), dict) else {}
+    out["blind"] = {"feeds": list(r["feeds"]), "cents": _num(b.get("cents")), "since": b.get("since")}
+    return out
+
+
+def _table_totals(t: Any) -> dict:
+    t = t if isinstance(t, dict) else {}
+    out = {f: _num(t.get(f)) for f in ("on_table_n", "on_table_cents", "listed_n", "listed_cents", "gap_n", "gap_cents", "held_n",
+                                       "held_cents", "listed_owner_n", "listed_owner_cents", "unsized_n", "unsized_charge_cents",
+                                       "unchecked_n", "unchecked_cents", "blind_cents")}
+    out["share_cents"] = _share(out["listed_cents"], out["on_table_cents"])
+    out["share_n"] = _share(out["listed_n"], out["on_table_n"])
+    out["pct"], out["pct_n"] = _pct_down(out["share_cents"]), _pct_down(out["share_n"])
+    bk = t.get("by_kind") if isinstance(t.get("by_kind"), dict) else {}
+    out["by_kind"] = {k: {f: _num((bk.get(k) or {}).get(f) if isinstance(bk.get(k), dict) else 0)
+                          for f in ("listed_n", "gap_n", "listed_cents", "gap_cents", "on_table_cents")} for k in ON_TABLE_KINDS}
+    bs = t.get("beside") if isinstance(t.get("beside"), dict) else {}
+    out["beside"] = {"owed_back_cents": _num(bs.get("owed_back_cents")), "withheld_cents": _num(bs.get("withheld_cents"))}
+    return out
+
+
+def _blind_words(blind: dict) -> str:
+    parts = []
+    for s in blind.get("sources") or []:
+        if not isinstance(s, dict):
+            continue
+        days = s.get("days")
+        if s.get("source") == "835":
+            parts.append(f"no remittance since {_day_long(s.get('since'))}" + (f" ({days} days)" if days is not None else ""))
+        elif s.get("source") == "production":
+            parts.append(f"EMA's Production report is {days} days old" if days is not None else "EMA's Production report is old")
+        elif s.get("source") == "ar":
+            parts.append(f"EMA's A/R report is {days} days old" if days is not None else "EMA's A/R report is old")
+    return "; ".join(parts) or "a feed is behind"
+
+
+def _table_words(latest: dict | None, la: dict | None, this_week: bool, serverless: bool) -> dict:
+    """The words of money on the table, made here only (the pages and the email place them): the head, the lines under it,
+    Today's one line and the email's section."""
+    if not la:
+        head = "Not measured yet: the weekly self-audit has not run."
+        return {"head": head, "lines": [], "today": "Money on the table: not measured yet (the weekly self-audit has not run).",
+                "email": [head]}
+    if latest is None:          # an audit from before the money by kind: its figures have no rows
+        head = "Not measured yet: the next weekly self-audit counts the money on the table by kind."
+        return {"head": head, "lines": [], "email": [head],
+                "today": "Money on the table: not measured yet (the next weekly self-audit counts it)."}
+    tot, day = latest["totals"], latest.get("today")
+    on_n, on_c = tot["on_table_n"], tot["on_table_cents"]
+    who = "the weekly self-audit" if latest.get("why") == "weekly" else "the self-audit"
+    if on_n:
+        found = f"Money on the table: {_dollars(on_c)} on {_lines_word(on_n)} still needs work, by {who} of {_day_long(day)}"
+    else:
+        found = f"Money on the table: none found by {who} of {_day_long(day)}"
+    found += f" (services from {_day_long(SERVICE_FROM)})."
+    lines = []
+    if on_n:
+        pct = (f": {tot['pct']}% of the dollars, {tot['pct_n']}% of the lines" if tot["pct"] is not None
+               else f": {tot['pct_n']}% of the lines" if tot["pct_n"] is not None else "")
+        gap = (f"{_dollars(tot['gap_cents'])} on {_lines_word(tot['gap_n'])} has no item." if tot["gap_n"]
+               else "Every line of it has an item.")
+        lines.append(f"The lists hold {_dollars(tot['listed_cents'])} of it{pct}. {gap}")
+    if tot["listed_owner_cents"]:
+        lines.append(f"Of what the lists hold, {_dollars(tot['listed_owner_cents'])} is on the owner's line.")
+    if tot["held_n"]:
+        lines.append(f"A person decided {_dollars(tot['held_cents'])} on {_lines_word(tot['held_n'])} (let go, accepted or "
+                     "marked paid): not counted above.")
+    if tot["unsized_n"]:
+        lines.append(f"{_lines_word(tot['unsized_n'], 'has', 'have')} no usual payment on file to size "
+                     f"{'it' if tot['unsized_n'] == 1 else 'them'} ({_dollars(tot['unsized_charge_cents'])} charged): counted in "
+                     "the lines, not in the dollars.")
+    if tot["unchecked_n"]:
+        lines.append(f"{_n(tot['unchecked_n'], 'remittance payment')} ({_dollars(tot['unchecked_cents'])}) could not be checked "
+                     "against EMA's postings: too recent, or outside the span EMA's Production report covers. Not counted above.")
+    blind = latest.get("blind") or {}
+    if _num(blind.get("cents")):
+        # the last blindness reading's (a run by hand days later reads it as it stood): its day is said with it
+        read_on = f" (as read on {_day_long(blind.get('at'))})" if _d(blind.get("at")) else ""
+        lines.append(f"RemitWatch cannot check {_dollars(blind.get('cents'))}{read_on}: {_blind_words(blind)}. The figure "
+                     "leaves it out.")
+    if (latest.get("safe_mode") or {}).get("on"):
+        lines.append("Safe mode was on when this ran: the lists were the ones kept from before the last run.")
+    bs = tot["beside"]
+    if bs["owed_back_cents"] or bs["withheld_cents"]:
+        lines.append(f"Not counted as money on the table: {_dollars(bs['owed_back_cents'])} of credits to refund or fix and "
+                     f"{_dollars(bs['withheld_cents'])} of payment fees withheld.")
+    by_kind = []
+    for r in latest["rows"]:
+        if r["kind"] in ON_TABLE_KINDS and (r["listed_n"] or r["gap_n"] or r["held_n"]):
+            share = f", {r['pct']}% on the lists" if r["pct"] is not None else ""
+            held = f"; a person decided {_dollars(r['held_cents'])}" if r["held_n"] else ""
+            by_kind.append(f"- {r['label']}: {_dollars(r['listed_cents'])} on the lists, {_dollars(r['gap_cents'])} with no "
+                           f"item{share}{held}")
+    if this_week:
+        head = found
+        if on_n:
+            share = f": the lists hold {tot['pct']}% of it" if tot["pct"] is not None else ""
+            today = (f"Money on the table: {_dollars(on_c)} by the self-audit of {_day_short(day)}{share}; "
+                     + (f"{_dollars(tot['gap_cents'])} has no item yet." if tot["gap_n"] else "every line of it has an item."))
+        else:
+            today = f"Money on the table: none found by the self-audit of {_day_short(day)}."
+    else:
+        how = ("(on this site, in the run after someone presses Run the analysis now)" if serverless
+               else "by itself, in the daily cycle")
+        head = (f"Not measured this week. The self-audit runs once a week {how}. The last one, of {_day_long(day)}, found "
+                f"{_dollars(on_c)} on the table.")
+        today = f"Money on the table: not measured this week (the last self-audit, of {_day_short(day)}, found {_dollars(on_c)})."
+    return {"head": head, "lines": lines, "today": today, "email": [head] + lines + by_kind}
+
+
+def money_table(conn: sqlite3.Connection, today: Any = None) -> dict:
+    """Money on the table, the one reader every page, the email and the lists use (meta only, so the dashboard's copy shows
+    what the store holds): {'measured' (an audit with the money by kind), 'this_week' (that audit is of today's ISO week),
+    'week', 'today', 'latest' {today, at, why, week, audit_id, safe_mode, blind, totals, rows (one per CATEGORY_ROWS row, in
+    its order, with its key, label, kind and has_rule)} or None, 'weeks' (the 26 ISO weeks ending with today's: each the
+    stored entry with measured True, or {week, measured: False}), 'words' {head, lines, today, email}}. Percentages are
+    whole and rounded down (99.6% never reads 100%). An older or damaged meta never raises: what cannot be read is left out."""
+    t = today_of(today)
+    au = meta_get(conn, K_AUDIT, {})
+    au = au if isinstance(au, dict) else {}
+    la = au.get("latest") if isinstance(au.get("latest"), dict) else None
+    measured = bool(la and isinstance(la.get("rows"), dict) and isinstance(la.get("totals"), dict))
+    week = _week_of(t)
+    latest = None
+    if measured:
+        lt = str(la.get("today") or "")[:10]
+        latest = {"today": lt, "at": la.get("at"), "why": la.get("why"), "week": _week_of(lt), "audit_id": la.get("audit_id"),
+                  "safe_mode": _safe_summary(la.get("safe_mode")) if isinstance(la.get("safe_mode"), dict) else {"on": False, "since": None},
+                  "blind": la.get("blind") if isinstance(la.get("blind"), dict) else {"cents": 0, "at": None, "sources": []},
+                  "totals": _table_totals(la.get("totals")),
+                  "rows": [_table_row(r, la["rows"].get(r["key"])) for r in CATEGORY_ROWS]}
+    this_week = bool(latest and latest["week"] and latest["week"] == week)
+    stored: dict[str, dict] = {}
+    for w in au.get("weeks") if isinstance(au.get("weeks"), list) else []:
+        if not isinstance(w, dict):
+            continue
+        wk = w.get("week") if isinstance(w.get("week"), str) and w.get("week") else _week_of(w.get("today"))
+        if not wk:
+            continue
+        old = stored.get(wk)       # an older build's meta could hold two audits of one week: the newest stands
+        if old is None or (str(w.get("today") or ""), str(w.get("at") or "")) >= (str(old.get("today") or ""), str(old.get("at") or "")):
+            stored[wk] = w
+    cells = []
+    for wk in _last_weeks(t):
+        w = stored.get(wk)
+        if w is None:
+            cells.append({"week": wk, "measured": False})
+            continue
+        cell = dict(w, week=wk, measured=True)
+        cell["pct"], cell["pct_n"] = _pct_down(w.get("share_cents")), _pct_down(w.get("share_n"))
+        cells.append(cell)
+    from .runtime import serverless
+    return {"measured": measured, "this_week": this_week, "week": week, "today": t, "latest": latest, "weeks": cells,
+            "words": _table_words(latest, la, this_week, serverless())}
 
 
 # =====================================================================================================================
@@ -5742,14 +6312,17 @@ def alert_candidates(conn: sqlite3.Connection, *, today: Any = None, active: dic
                     "detail": {"pressure": p, "actions": reg["actions"], "since": reg.get("since")}})
     au = (meta_get(conn, K_AUDIT, {}) or {}).get("latest") or {}
     if au.get("alert"):
+        # keyed by the audit's ISO week: a rerun in the same week (by hand, on demand) keeps the week's alert as it is
+        # instead of clearing it and raising it again
+        wk = au.get("week") or au.get("audit_id")
         if au.get("new_big_gaps"):
-            out.append({"kind": "AUDIT_GAPS", "severity": "high", "payer_group": None, "key": ("AUDIT_GAPS", au.get("audit_id")),
+            out.append({"kind": "AUDIT_GAPS", "severity": "high", "payer_group": None, "key": ("AUDIT_GAPS", wk),
                         "n": au.get("new_gaps_n"), "cents": au.get("new_gaps_cents"),
                         "title": f"The weekly self-audit found {_n(int(au.get('new_gaps_n') or 0), 'new line')} with money to recover that "
-                                 f"no item is working ({usd0(au.get('new_gaps_cents'))}). The Data tab lists them.",
+                                 f"no item is working ({usd0(au.get('new_gaps_cents'))}).{_share_sentence(au)} The Data tab lists them.",
                         "detail": {"by_category": au.get("gaps_by_category"), "audit_id": au.get("audit_id")}})
         if (au.get("new_wasted_n") or 0) > (au.get("thresholds") or {}).get("wasted_items", AUDIT_WASTED_ALERT):
-            out.append({"kind": "WASTED_WORK", "severity": "medium", "payer_group": None, "key": ("WASTED_WORK", au.get("audit_id")),
+            out.append({"kind": "WASTED_WORK", "severity": "medium", "payer_group": None, "key": ("WASTED_WORK", wk),
                         "n": au.get("new_wasted_n"), "cents": None,
                         "title": f"The weekly self-audit found {_n(int(au.get('new_wasted_n') or 0), 'new item')} listed Work now that look "
                                  "settled already (paid, worked or duplicate): check them before working them.",
@@ -5948,7 +6521,8 @@ def panel(conn: sqlite3.Connection) -> dict:
     la = audit.get("latest") or {}
     if la:
         lines.append(f"Self-audit of {la.get('today')}: {_n(int(la.get('gaps_n') or 0), 'line')} with money and no item "
-                     f"({usd0(la.get('gaps_cents'))}); {_n(int(la.get('wasted_n') or 0), 'item')} to work that look settled.")
+                     f"({usd0(la.get('gaps_cents'))}); {_n(int(la.get('wasted_n') or 0), 'item')} to work that look settled."
+                     + _share_sentence(la))
     if gu.get("cents") is not None:
         lines.append(f"Written off with no decision (2025 on): {usd0(gu.get('cents'))}, of which {usd0(gu.get('recoverable_cents'))} can "
                      "still be appealed.")
@@ -6066,6 +6640,18 @@ def data_health(conn: sqlite3.Connection, today: Any = None) -> list[dict]:
         out.append({"key": "selfcheck_audit", "ok": False,
                     "title": f"{_n(int(la['gaps_n']), 'line')} with money to recover have no item ({usd0(la.get('gaps_cents'))})",
                     "detail": f"From the self-audit of {la.get('today')}. " + "; ".join(f"{x['category'].replace('_', ' ')}: {x['n']}"
-                                                                                     for x in (la.get("gaps_by_category") or [])[:4]),
+                                                                                     for x in (la.get("gaps_by_category") or [])[:4])
+                              + ("." if la.get("gaps_by_category") else "") + _share_sentence(la),
                     "who": "Maintainer: the audit's gap list is on the Data tab (Running on its own)."})
     return out
+
+
+def _share_sentence(la: dict) -> str:
+    """' Money on the table: $X, P% of it on the lists.' from an audit's summary (nothing for one from before the money
+    by kind): the dollar share beside the gaps on the Data tab, in Data health and in the AUDIT_GAPS alert."""
+    tot = la.get("totals") if isinstance(la, dict) and isinstance(la.get("totals"), dict) else None
+    if not tot or tot.get("on_table_cents") is None:
+        return ""
+    pct = _pct_down(tot.get("share_cents"))
+    return (f" Money on the table: {_dollars(tot.get('on_table_cents'))}"
+            + (f", {pct}% of it on the lists" if pct is not None else "") + " (Results shows it by kind).")

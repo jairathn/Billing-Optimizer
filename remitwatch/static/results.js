@@ -50,8 +50,11 @@ const RS_BASIS = {
   lift: '835 remittances and EMA postings on worked and unworked items of the same pattern',
   state: 'Items by state now, from the findings table',
   owner_work: "The owner's open questions now (Work now and Waiting): a contract question or a payment vendor's fees, settled once with the payer or the vendor. In none of the billers' figures",
-  'owner_lost:since': "Since Jan 1, 2026: what the owner's contract questions lost when their claims' windows closed. In none of the billers' figures"};
-function rsBasisOf(key){ return RS_BASIS[key] || (String(key || '').startsWith('state:') ? RS_BASIS.state : (String(key || '').startsWith('lift:') ? RS_BASIS.lift : '')); }
+  'owner_lost:since': "Since Jan 1, 2026: what the owner's contract questions lost when their claims' windows closed. In none of the billers' figures",
+  'audit:listed': "The weekly self-audit's lines with money still to recover that an item in Work now or Waiting holds, at the audit's own dollars for each line (835 remittances and EMA's Production report)",
+  'audit:gap': "The weekly self-audit's lines with money still to recover inside a window that no item in Work now or Waiting holds, at the audit's own dollars for each line",
+  'audit:held': "The weekly self-audit's lines a person or the owner's policy decided (let go, accepted or marked paid): beside the figure, never in its share"};
+function rsBasisOf(key){ const k = String(key || ''); return RS_BASIS[key] || (k.startsWith('state:') ? RS_BASIS.state : k.startsWith('lift:') ? RS_BASIS.lift : k.startsWith('audit:') ? (RS_BASIS[k.split(':').slice(0, 2).join(':')] || '') : ''); }
 // a figure tile: it opens its list when it has one (a dash before the first run opens nothing; it says why on hover)
 function rsTile(label, value, sub, key, cls, basis, exact, note){
   const t = [basis || rsBasisOf(key), exact != null ? 'Exactly ' + rsM(exact) : ''].filter(Boolean).join('. ');
@@ -86,6 +89,12 @@ function rsTitle(key){
   if(fixed[key]) return fixed[key];
   const [a, b, ...rest] = String(key).split(':'), c = rest.join(':');
   if(a === 'mistake') return rsMistakeTitle(b, c);
+  if(a === 'audit'){
+    // money on the table (rsTableHtml): the row's own name and the day of the self-audit that counted it
+    const T = (d.table && d.table.latest) || {}, row = (T.rows || []).find(r => r.key === c), label = row ? row.label : 'Money on the table';
+    const when = T.today ? `, by the self-audit of ${rsDate(T.today)}` : '';
+    return b === 'gap' ? `${label} with no item${when}` : b === 'held' ? `${label}: a person decided${when}` : `${label} on the lists${when}`;
+  }
   if(a === 'state') return `Items now in ${ST[b] || b}`;
   if(a === 'closed') return `The open book, closed: ${CL[b] || b}`;
   if(a === 'cant') return `Cannot be checked: ${b}${c ? ':' + c : ''}`;
@@ -170,8 +179,10 @@ async function rsOpenList(key, title, page, note, focusId){
     // still shows the dollars beside each item
     const split = it.returned != null ? `<div class="small muted rs-split">${['a','b','c'].filter(b => it[b]).map(b => (RS_GROUP[b] + ' ' + rsM(it[b]))).join(' · ')}${it.taken_back ? ' · taken back ' + rsM(it.taken_back) : ''}</div>` : '';
     const why = (it.events || []).filter(e => e.rule).slice(0, 2).map(e => `<div class="small">${esc(e.rule)}</div>`).join('');
+    // a self-audit gap is a line, not an item: it opens the item RemitWatch set aside when there is one, and its "why"
+    // says how RemitWatch holds it
     const where = it.listed ? `<a href="#" class="rs-item" data-id="${esc(it.finding_id)}">${esc(it.label || it.signal || 'Item')}</a>`
-      : `${esc(it.label || it.signal || 'Item')} <span class="chip">no longer listed</span>`;
+      : it.gap ? esc(it.label || 'A line') : `${esc(it.label || it.signal || 'Item')} <span class="chip">no longer listed</span>`;
     const st = (state.rsData && state.rsData.labels && state.rsData.labels.states[it.work_state]) || it.work_state || '';
     return `<tr><td>${where}<div class="small muted">${esc(it.payer_group || '')}${it.procedure_code ? ' · ' + esc(it.procedure_code) : ''}${typeof skinTagHtml === 'function' && it.skin_kind ? ' ' + skinTagHtml(it) : ''}${it.service_date ? ' · ' + esc(it.service_date) : ''}${it.claim_id ? ' · claim ' + esc(it.claim_id) : ''}</div>${why}</td>
       <td class="small">${esc(st)}${it.first_flagged ? `<div class="muted">flagged ${esc(rsDate(it.first_flagged))}</div>` : ''}</td>
@@ -612,6 +623,57 @@ function rsChartWatch(){
   addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => { if(innerWidth === wide) return; wide = innerWidth;
     const b = document.getElementById('rsChart'); if(b && state.tab === 'results') rsChartDraw(b, state.rsScore, (state.rsData || {}).money); }, 150); });
 }
+// ---------------------------------------------------------------- money on the table (selfcheck.money_table)
+// The weekly self-audit's money still to collect or to post, by kind: what the lists hold, what no item works and what a
+// person decided, each opening the lines behind it (audit:<listed|held|gap>:<row>); the share of the dollars and of the
+// lines on the lists; what RemitWatch cannot check; and 26 weeks of the share. Its words are the server's own (Today's line
+// and the weekly email say the same), dollars whole with the exact cents on hover, shares rounded down.
+const RS_KIND_WORDS = {post: 'paid by the payer, to post in EMA', owed_back: 'owed back: said beside the figure, never in it',
+  withheld: 'withheld: said beside the figure, never in it'};
+function rsWhole(c){ return `<span title="${esc('Exactly ' + rsM(c || 0))}">${money(c || 0)}</span>`; }
+function rsIsoMonday(w){
+  const m = /^(\d{4})-W(\d{2})$/.exec(String(w || '')); if(!m) return '';
+  const jan4 = Date.UTC(+m[1], 0, 4), back = (new Date(jan4).getUTCDay() + 6) % 7;
+  return new Date(jan4 + ((+m[2] - 1) * 7 - back) * 86400000).toISOString().slice(0, 10);
+}
+function rsTableRowHtml(r){
+  const what = `<b>${esc(r.label)}</b>${RS_KIND_WORDS[r.kind] ? `<div class="small muted">${esc(RS_KIND_WORDS[r.kind])}</div>` : ''}`;
+  const lines = r.listed_n + r.gap_n + r.held_n;
+  if(!r.has_rule && !lines){
+    const why = r.key === 'owner' ? 'no money rule: its list is counted on Today' : r.key === 'other' ? 'nothing this week: any kind the rows above do not name shows here' : 'no money rule yet';
+    return `<tr data-row="${esc(r.key)}"><td>${what}</td><td colspan="5" class="small muted">${esc(why)}</td></tr>`;
+  }
+  const open = (list, n, c, hover) => n ? rsLink(`audit:${list}:${r.key}`, `${rsWhole(c)} <span class="small muted">(${esc(rsPl(n, 'line'))})</span>`, hover) : '$0';
+  const share = r.pct == null && r.pct_n == null ? '–' : `${r.pct == null ? '–' : r.pct + '%'}<div class="small muted">${r.pct_n == null ? '' : r.pct_n + '% of the lines'}</div>`;
+  const owner = r.listed_owner_n ? `<div class="small muted">${rsWhole(r.listed_owner_cents)} of it on the owner's line</div>` : '';
+  const blind = r.blind && r.blind.cents ? `${rsWhole(r.blind.cents)}${r.blind.since ? `<div class="small muted">since ${esc(rsDate(r.blind.since))}</div>` : ''}` : '';
+  const unchecked = r.unchecked_n ? `<div class="small muted">${rsWhole(r.unchecked_cents)} of ${esc(rsPl(r.unchecked_n, 'payment'))} too recent or too old to check</div>` : '';
+  const unsized = r.unsized_n ? `<div class="small muted">${esc(rsPl(r.unsized_n, 'line'))} with no usual payment to size them (${rsWhole(r.unsized_charge_cents)} charged)</div>` : '';
+  return `<tr data-row="${esc(r.key)}"><td>${what}${unsized}</td><td class="num">${open('listed', r.listed_n, r.listed_cents, RS_BASIS['audit:listed'])}${owner}</td>
+    <td class="num">${open('gap', r.gap_n, r.gap_cents, RS_BASIS['audit:gap'])}</td><td class="num">${share}</td>
+    <td class="num">${open('held', r.held_n, r.held_cents, RS_BASIS['audit:held'])}</td><td class="num">${blind || (unchecked ? '' : '–')}${unchecked}</td></tr>`;
+}
+function rsTableHtml(t){
+  const title = '<div class="sec-head"><h2>Money on the table</h2><span class="sec-sub">the weekly self-audit: money to collect or to post that still needs work, services from Jan 1, 2025</span></div>';
+  if(!t || t.error) return `<div class="panel" id="rs-table">${title}<div class="note">${esc((t && t.error) || 'The money on the table could not be read just now.')} Reload the page in a minute.</div></div>`;
+  const w = t.words || {}, L = t.latest, tot = (L && L.totals) || null;
+  const lead = `<div class="rs-table-lead"><b${tot ? ` title="${esc('Exactly ' + rsM(tot.on_table_cents))}"` : ''}>${esc(w.head || '')}</b></div>${(w.lines || []).map(x => `<div class="small">${esc(x)}</div>`).join('')}`;
+  const rows = L ? (L.rows || []).map(rsTableRowHtml).join('') : '';
+  const all = tot ? `<tr class="rs-table-all"><td><b>All money on the table</b><div class="small muted">to collect and to post</div></td><td class="num">${rsWhole(tot.listed_cents)}</td><td class="num">${rsWhole(tot.gap_cents)}</td>
+    <td class="num">${tot.pct == null ? '–' : tot.pct + '%'}<div class="small muted">${tot.pct_n == null ? '' : tot.pct_n + '% of the lines'}</div></td><td class="num">${rsWhole(tot.held_cents)}</td><td class="num">${tot.blind_cents ? rsWhole(tot.blind_cents) : '–'}</td></tr>` : '';
+  const table = L ? `<div class="scroll"><table class="rs-table"><thead><tr><th>What</th><th class="num" title="${esc(RS_BASIS['audit:listed'])}">On the lists</th><th class="num" title="${esc(RS_BASIS['audit:gap'])}">No item</th>
+    <th class="num" title="The dollars on the lists over the dollars on the lists and with no item (rounded down)">Share on the lists</th><th class="num" title="${esc(RS_BASIS['audit:held'])}">Decided by a person</th>
+    <th class="num" title="What the feeds behind each kind cannot show (a late remittance feed, an old Production report): not counted in the figure">Cannot check</th></tr></thead><tbody>${rows}${all}</tbody></table></div>` : '';
+  const weeks = (t.weeks || []).map(x => {
+    const day = rsIsoMonday(x.week), when = day ? 'Week of ' + rsDate(day) : x.week;
+    if(!x.measured) return `<div class="rs-week is-none" title="${esc(when + ': not measured')}"><span class="rs-wk-v">–</span><span class="rs-wk-s">${esc(day ? rsShort(day) : '')}</span></div>`;
+    const hover = `${when}: ${x.on_table_cents == null ? 'no figure by kind (an audit from before it)' : 'exactly ' + rsM(x.on_table_cents) + ' on the table'}${x.pct == null ? '' : ', ' + x.pct + '% of it on the lists'}${x.safe_mode ? '; safe mode was on' : ''}`;
+    return `<div class="rs-week${x.safe_mode ? ' is-safe' : ''}" title="${esc(hover)}"><span class="rs-wk-v">${x.pct == null ? '–' : x.pct + '%'}</span><span class="rs-wk-s">${x.on_table_cents == null ? esc(rsShort(day)) : money(x.on_table_cents)}</span></div>`;
+  }).join('');
+  return `<div class="panel" id="rs-table">${title}${lead}${table}
+    <div class="rs-strip mt-2" aria-label="The share of the dollars on the lists, week by week">${weeks}</div>
+    <div class="note">Each box is one week, oldest first: the share of the money on the table that the lists hold, and the money on the table. A dash is a week the self-audit did not measure. On this site's own schedule it runs once a week; a run by hand that week replaces that week's figure. Each figure in the table opens its lines; a line with no item opens the item RemitWatch set aside, when there is one. Denials here include what EMA wrote off by itself that can still be appealed, by the self-audit's own rule; the scoreboard's Given up without a decision counts every write-off nobody decided, inside a window or not: two different figures.</div></div>`;
+}
 function rsDueHtml(d){
   const due = (d.spot || {}).due || {};
   if(!due.due) return '';
@@ -622,7 +684,7 @@ function rsDraw(v, d, score){
   const head = d.as_of ? `Figures as of ${esc(rsWhen(d.as_of))}.` : 'Not worked out yet.';
   const upd = d.updating ? ` <span class="sev-medium">Updating after the analysis of ${esc(rsWhen(d.detect_run))}: reload in a minute to see the new figures.</span>` : '';
   v.innerHTML = `<div class="secs rs-page"><div class="page-head"><h1 class="page-title">Results</h1><span class="small muted rs-asof">${head}${upd}</span></div>
-    ${rsSumHtml()}${RS_BOARD_HEAD}<div id="rsBoard"></div>
+    ${rsSumHtml()}${RS_BOARD_HEAD}<div id="rsBoard"></div>${rsTableHtml(d.table)}
     ${(d.errors || []).length ? `<div class="warnbox">Part of these figures could not be worked out: ${esc(d.errors[0])}</div>` : ''}
     ${d.update_error ? `<div class="warnbox">The figures could not be brought up to date (${esc(d.update_error)}): these are the last ones worked out.</div>` : ''}
     ${rsDueHtml(d)}${rsMoneyHtml(d)}${rsRoiHtml(d)}${rsScoreHtml(score)}${rsLiftHtml(d)}${rsWorkHtml(d)}${rsOutcomesHtml(d)}${rsHoursHtml(d)}${rsDenialsHtml(d)}${rsSpotHtml(d)}<div id="rsMistakes"></div>${rsCostsHtml(d)}</div>`;
@@ -666,6 +728,7 @@ async function resultsTab(v){
   if(state.resultsOpen){
     const k = RS_KEY_OF[state.resultsOpen] || state.resultsOpen; state.resultsOpen = null;
     if(k === 'spot'){ const s = v.querySelector('#rs-spot'); if(s) s.scrollIntoView({block: 'start'}); const b = v.querySelector('.rs-spot .actions:not([hidden]) .rs-agree'); if(b) b.focus(); }
+    else if(k === 'table'){ const s = v.querySelector('#rs-table'); if(s) s.scrollIntoView({block: 'start'}); }   // Today's line
     else rsOpenList(k, rsTitle(k));
   }
 }
