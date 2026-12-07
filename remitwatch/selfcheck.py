@@ -2362,6 +2362,7 @@ def _hold(conn: sqlite3.Connection, run_id: str, at: str, ctx: dict, results: li
     conn.execute(f"INSERT OR IGNORE INTO findings ({', '.join(cols)}) SELECT {', '.join(cols)} FROM temp.sc_new_rows")
     for tb in ("sc_new", "sc_new_rows"):
         conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
+    _label_put_back(conn)
     unmoved = _unmove_heirs(conn, run_id)
     if ev_cols:
         conn.execute("DELETE FROM finding_events WHERE run_id = ?", (run_id,))
@@ -2485,6 +2486,31 @@ KEPT_HINT = ("Kept by RemitWatch's self-check: the newest analysis no longer lis
              "(no payment, no replacement, no fold). It stays until a person checks it.")
 
 
+def _label_put_back(conn: sqlite3.Connection, fids: list[str] | None = None) -> None:
+    """The service label (findings.service_family, task 718) on the items the self-check puts back from the snapshot
+    (_keep_vanished: the given ids; _hold: every item, None). An item put back as it was keeps its label; one saved before
+    the label has none, and nothing else gives it one: a kept item is never listed by a later analysis, and a hold puts
+    back the whole last good worklist on every run it holds. So it gets it here, from its own codes, as detection gives it
+    to every item it lists (states.service_family). A label only: no check, state, closure or ranking reads it."""
+    if "service_family" not in _cols(conn, "findings"):
+        return
+    from .states import service_family
+
+    def label(cur: sqlite3.Cursor) -> None:
+        names = [d[0] for d in cur.description]
+        at = names.index("finding_id")
+        conn.executemany("UPDATE findings SET service_family = ? WHERE finding_id = ?",
+                         [(service_family(dict(zip(names, r))), r[at]) for r in cur.fetchall()])
+
+    if fids is None:
+        label(conn.execute("SELECT * FROM findings WHERE service_family IS NULL"))
+        return
+    for i in range(0, len(fids), 500):
+        part = list(fids[i:i + 500])
+        label(conn.execute(f"SELECT * FROM findings WHERE service_family IS NULL AND finding_id IN ({','.join('?' * len(part))})",
+                           part))
+
+
 def _keep_vanished(conn: sqlite3.Connection, fids: list[str], run_id: str, at: str, before: dict[str, dict],
                    after: dict[str, dict]) -> int:
     """Put back the items that disappeared with no reason, as they were before the run, and list again the ones detection
@@ -2500,18 +2526,7 @@ def _keep_vanished(conn: sqlite3.Connection, fids: list[str], run_id: str, at: s
         part = gone[i:i + 500]
         conn.execute(f"INSERT OR IGNORE INTO findings ({', '.join(use)}) SELECT {', '.join(use)} FROM temp.{SNAPSHOT} "
                      f"WHERE finding_id IN ({','.join('?' * len(part))})", part)
-    if "service_family" in cols:
-        # an item put back as it was keeps its service family; one saved before the label (the service split, task 718) gets
-        # it now from its own codes, as every listed item does (states.service_family): no later analysis lists it again, so
-        # it would stay "Not labeled yet" for good. A label only: no check, state or closure reads it
-        from .states import service_family
-        for i in range(0, len(gone), 500):
-            part = gone[i:i + 500]
-            cur = conn.execute(f"SELECT * FROM findings WHERE service_family IS NULL AND finding_id IN ({','.join('?' * len(part))})",
-                               part)
-            names = [d[0] for d in cur.description]
-            conn.executemany("UPDATE findings SET service_family = ? WHERE finding_id = ?",
-                             [(service_family(dict(zip(names, r))), r[names.index("finding_id")]) for r in cur.fetchall()])
+    _label_put_back(conn, gone)
     state_cols = [c for c in ("work_state", "follow_up_on", "state_basis", "appeal_block") if c in cols and c in bcols]
     for f in fids:
         if f not in after:

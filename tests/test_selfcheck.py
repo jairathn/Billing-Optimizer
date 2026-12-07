@@ -579,6 +579,29 @@ def test_an_item_the_self_check_keeps_gets_its_service_label(kind, monkeypatch):
 
 
 # =================================================================================================== 4. the track record
+
+def test_a_held_run_labels_the_worklist_it_puts_back(kind):
+    # a store saved before the service label (task 718): no item has one. The first run of the new code is held, so safe
+    # mode puts back the last good worklist from the snapshot, unlabeled, and does so again on every run it holds: each
+    # item gets its label there from its own codes, and nothing else about it changes
+    c = kind.conn
+    add_item(c, "F-1", line_key="L1", procedure_code="77401")
+    add_item(c, "F-2", line_key="L2")
+    add_item(c, "F-3", line_key="L3", procedure_code="Q4186")
+    assert not run(c, None, "r1")["held"]
+    c.execute("UPDATE findings SET service_family = NULL")
+    c.commit()
+    cols = [r[1] for r in c.execute("PRAGMA table_info(findings)") if r[1] != "service_family"]
+    rows = lambda cn: {r[0]: r for r in cn.execute(f"SELECT {', '.join(cols)} FROM findings ORDER BY finding_id")}  # noqa: E731
+    before = rows(c)
+    want = {"F-1": "radiation", "F-2": "other", "F-3": "skin_substitute"}
+    for rid in ("r2", "r3"):
+        kind.reopen()
+        c = kind.conn
+        assert run(c, bad_closure, rid)["held"]
+        assert dict(c.execute("SELECT finding_id, service_family FROM findings").fetchall()) == want
+        assert rows(c) == before
+
 def test_the_track_record_follows_waits_closures_reopenings_missed_deadlines_and_let_go(store):
     c = store.conn
     add_item(c, "F-wait", work_state="waiting", follow_up_on="2026-12-15")
