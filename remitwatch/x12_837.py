@@ -91,6 +91,9 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     for col, typ in EXTRA_CLAIM_COLS.items():
         if col not in have:
             conn.execute(f"ALTER TABLE claims_837 ADD COLUMN {col} {typ}")
+    # the patient as EMA's Production ledger keys it (name and birth date): api._ledger_people finds the 837 that names
+    # a line known to the ledger alone. After the columns, which a store made before them lacks
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_c837_person ON claims_837(person_key)")
 
 
 def _cas_pr(seg: Seg) -> int:

@@ -420,6 +420,55 @@ def test_every_row_shows_its_patient_from_the_837_sent_or_emas_ar_when_no_remitt
     monkeypatch.setattr(api, "SHOW_PHI", True)
     items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
     assert items[chase.na]["patient"] == ""
+    # ... but a later send that spells the same person another way (the surname kept, the first name written in full)
+    # names the patient: the newest spelling
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE claims_837 SET patient_last='SENTNAME', patient_first='ECHOLA', patient_middle=NULL WHERE claim_837_key='t2'")
+    conn.commit()
+    conn.close()
+    items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
+    assert items[chase.na]["patient"] == "SENTNAME, ECHOLA"
+
+
+def test_a_line_only_emas_production_ledger_knows_takes_the_name_of_the_837_that_keys_the_same_patient(chase, monkeypatch):
+    """A denial EMA's postings show under its claim link alone has no claim ID, no remittance, no 837 and no A/R row. The
+    ledger keys its patient by name and birth date (ema_lines.person), the same key an 837 keeps beside the patient's
+    name (claims_837.person_key): that 837 names the row, its panel and the search (the server only: the dashboard copy
+    holds neither key). Names off: initials."""
+    from remitwatch import ema_reports, x12_837
+    c, db, api = chase.c, chase.db, chase.api
+    conn = sqlite3.connect(db)
+    x12_837.ensure_schema(conn)
+    ema_reports.ensure_schema(conn)
+    conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, patient_last, patient_first, "
+                 "subscriber_id, person_key) VALUES ('t9', 'CB0000999C017', '2026-08-01', 'LEDGERNAME', 'HOTEL', 'WMEM000999', 424242)")
+    conn.execute("INSERT INTO ema_lines (link, svc, cpt, person) VALUES (7002, '2026-08-01', '99213', 424242)")
+    conn.execute("UPDATE findings SET claim_key=NULL, line_key=NULL, patient_control_number=NULL, signal='EMA_DENIED', "
+                 "ema_link=7002 WHERE finding_id=?", (chase.other,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(api, "SHOW_PHI", True)
+    items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
+    assert items[chase.other]["patient"] == "LEDGERNAME, HOTEL" and items[chase.other]["member_id"] == "WMEM000999"
+    assert c.get(f"/api/findings/{chase.other}").json()["claim"] == {"patient": "LEDGERNAME, HOTEL", "member_id": "WMEM000999",
+                                                                      "from_ledger": True}
+    assert chase.other in [i["finding_id"] for i in c.get("/api/findings?status=all&limit=200&q=hotel ledgername").json()["items"]]
+    monkeypatch.setattr(api, "SHOW_PHI", False)
+    items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
+    assert items[chase.other]["patient"] == "HL" and "member_id" not in items[chase.other]
+
+
+def test_one_patients_spellings_are_one_person_and_nothing_in_common_is_nobody():
+    """How payers and sends write one patient (a middle name added, a first name in full, a married surname beside the
+    same first name) is one person, named by the newest spelling; spellings with nothing in common name nobody."""
+    from remitwatch.api import _one_person
+    from remitwatch.ema_reports import name_tokens as t
+    assert _one_person(t("TESTMAN, ALPHA Q"), {t("TESTMAN, ALPHA"), t("TESTMAN, ALPHA Q")})
+    assert _one_person(t("TESTMAN, ALPHONSO"), {t("TESTMAN, AL"), t("TESTMAN, ALPHONSO")})
+    assert _one_person(t("NEWNAME, BRAVA"), {t("OLDNAME, BRAVA"), t("NEWNAME, BRAVA")})
+    assert _one_person(t("TESTMAN-RIVERA, CORA"), {t("TESTMAN, CORA"), t("RIVERA, CORA"), t("TESTMAN-RIVERA, CORA")})
+    assert not _one_person(t("OTHERPERSON, BETA"), {t("TESTMAN, ALPHA"), t("OTHERPERSON, BETA")})
+    assert not _one_person(None, set()) and not _one_person("", {""})
 
 
 def test_with_names_on_the_search_finds_an_unanswered_claim_by_what_its_row_shows(chase, monkeypatch):

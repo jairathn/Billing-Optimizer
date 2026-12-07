@@ -1516,29 +1516,40 @@ def _with_patient(items: list[dict]) -> list[dict]:
     return items
 
 
+def _one_person(newest: str | None, spellings: set) -> bool:
+    """Whether the spellings the records of one claim (or one EMA patient) give are one person: the newest spelling
+    shares a word with every other (a middle name added, a first name shortened, a married surname beside the same first
+    name, as payers write one patient). Spellings with nothing in common name nobody: never a guess (a remittance that
+    echoed another claim's number, say)."""
+    words = set((newest or "").split())
+    return bool(words) and all(words & set((t or "").split()) for t in spellings)
+
+
 def _remit_people(claim_ids: list) -> dict[str, dict]:
     """Who each claim ID is about, from the remittances of that same claim ID, for an item that names the claim ID but no
     remittance (EMA made it: a credit balance, a remittance EMA has not posted). The newest remittance's spelling of the
-    name and its member number. A claim ID whose remittances name two different people names nobody: never a guess.
+    name and its member number, where every spelling is one person (_one_person); else nobody: never a guess.
     {claim ID: {patient_last, patient_first, patient_middle, patient_id, ...}}"""
     from .ema_reports import name_tokens
     ids = sorted({str(x) for x in claim_ids if x})
     out: dict[str, dict] = {}
     people: dict[str, set] = {}
+    newest: dict[str, str | None] = {}
     for i in range(0, len(ids), 500):
         part = ids[i:i + 500]
         for c in rows(f"""SELECT patient_control_number pcn, patient_last, patient_first, patient_middle, patient_id, patient_id_qual,
                           insured_id, insured_id_qual FROM claims WHERE patient_control_number IN ({','.join('?' * len(part))})
                           AND COALESCE(patient_last, '') != '' ORDER BY payment_date, claim_key""", tuple(part)):
-            people.setdefault(c["pcn"], set()).add(name_tokens(f"{c['patient_last']}, {c['patient_first'] or ''}"))
-            out[c["pcn"]] = c               # the newest remittance's spelling wins
-    return {k: v for k, v in out.items() if len(people.get(k) or ()) == 1}
+            t = name_tokens(f"{c['patient_last']}, {c['patient_first'] or ''}")
+            people.setdefault(c["pcn"], set()).add(t)
+            out[c["pcn"]], newest[c["pcn"]] = c, t          # the newest remittance's spelling wins
+    return {k: v for k, v in out.items() if _one_person(newest.get(k), people.get(k) or set())}
 
 
 def _sent_people(claim_ids: list) -> dict[str, dict]:
     """Who each claim ID is about from the 837s the practice sent for it (x12_837 keeps the patient's name since its
     READ_VERSION 5, the owner's decision of 7 Dec 2026), for a claim no remittance names: the newest send's spelling and
-    the member ID it was billed under. Sends of one claim ID that name two different people name nobody: never a guess.
+    the member ID it was billed under, where every send's spelling is one person (_one_person); else nobody.
     A store or dashboard copy made before the name was kept has none. {claim ID: {patient_last, patient_first,
     patient_middle, member_id}}"""
     from .ema_reports import name_tokens
@@ -1547,15 +1558,18 @@ def _sent_people(claim_ids: list) -> dict[str, dict]:
         return {}
     out: dict[str, dict] = {}
     people: dict[str, set] = {}
+    newest: dict[str, str | None] = {}
     for i in range(0, len(ids), 500):
         part = ids[i:i + 500]
         for c in rows(f"""SELECT patient_control_number pcn, patient_last, patient_first, patient_middle, subscriber_id FROM claims_837
                           WHERE patient_control_number IN ({','.join('?' * len(part))}) AND COALESCE(patient_last, '') != ''
                           ORDER BY bht_created, claim_837_key""", tuple(part)):
-            people.setdefault(c["pcn"], set()).add(name_tokens(f"{c['patient_last']}, {c['patient_first'] or ''}"))
+            t = name_tokens(f"{c['patient_last']}, {c['patient_first'] or ''}")
+            people.setdefault(c["pcn"], set()).add(t)
+            newest[c["pcn"]] = t
             out[c["pcn"]] = {"patient_last": c["patient_last"], "patient_first": c["patient_first"],
                              "patient_middle": c["patient_middle"], "member_id": (c["subscriber_id"] or "").strip()}
-    return {k: v for k, v in out.items() if len(people.get(k) or ()) == 1}
+    return {k: v for k, v in out.items() if _one_person(newest.get(k), people.get(k) or set())}
 
 
 def _loose_search(words: list[str], number: str) -> tuple[str, list] | None:
@@ -1588,6 +1602,17 @@ def _loose_search(words: list[str], number: str) -> tuple[str, list] | None:
         if "ema_link" in _columns():
             parts.append(f"ema_link IN (SELECT a.link FROM ema_ar a WHERE a.link IS NOT NULL AND {cond})")
             params += ps
+    # ... and the 837's name of the patient EMA's Production ledger keys the same way (_ledger_people)
+    if words and has_table("ema_lines") and has_table("claims_837") \
+            and "person" in {r["name"] for r in rows("PRAGMA table_info(ema_lines)")} \
+            and {"person_key", "patient_last"} <= {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
+        cond, ps = every("(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))")
+        who = f"SELECT l.{{col}} FROM ema_lines l JOIN claims_837 s ON s.person_key = l.person WHERE l.person IS NOT NULL AND {cond}"
+        parts.append(f"patient_control_number IN ({who.format(col='claim_id')})")
+        params += ps
+        if "ema_link" in _columns():
+            parts.append(f"ema_link IN ({who.format(col='link')})")
+            params += ps
     return (" OR ".join(parts), params) if parts else None
 
 
@@ -1607,29 +1632,66 @@ def _split_name(name: str | None) -> tuple[str | None, str | None, str | None]:
 def _ar_people(claim_ids: list, links: list) -> tuple[dict, dict]:
     """Who each claim ID or EMA claim link is about from EMA's A/R report (ema_ar.patient_name, kept since 7 Dec 2026),
     for a claim no remittance or 837 names (one EMA says never went out, a denial EMA shows): the newest snapshot's
-    spelling. One claim ID or link whose rows name two different people names nobody. ({claim ID: who}, {link: who})"""
+    spelling, where every spelling is one person (_one_person). ({claim ID: who}, {link: who})"""
     from .ema_reports import name_tokens
     if not has_table("ema_ar") or "patient_name" not in {r["name"] for r in rows("PRAGMA table_info(ema_ar)")}:
         return {}, {}
     out: tuple[dict, dict] = ({}, {})
     people: tuple[dict, dict] = ({}, {})
+    newest: tuple[dict, dict] = ({}, {})
     for k, (col, vals) in enumerate((("claim_id", sorted({str(x) for x in claim_ids if x})),
                                      ("link", sorted({int(x) for x in links if x is not None and str(x).lstrip("-").isdigit()})))):
         for i in range(0, len(vals), 500):
             part = vals[i:i + 500]
             for a in rows(f"""SELECT {col} v, patient_name FROM ema_ar WHERE {col} IN ({','.join('?' * len(part))})
                               AND COALESCE(patient_name, '') != '' ORDER BY as_of, file_id, row_no""", tuple(part)):
-                people[k].setdefault(a["v"], set()).add(name_tokens(a["patient_name"]))
+                t = name_tokens(a["patient_name"])
+                people[k].setdefault(a["v"], set()).add(t)
+                newest[k][a["v"]] = t
                 last, first, middle = _split_name(a["patient_name"])
                 out[k][a["v"]] = {"patient_last": last, "patient_first": first, "patient_middle": middle, "member_id": ""}
-    return tuple({v: e for v, e in out[k].items() if len(people[k].get(v) or ()) == 1} for k in (0, 1))
+    return tuple({v: e for v, e in out[k].items() if _one_person(newest[k].get(v), people[k].get(v) or set())} for k in (0, 1))
+
+
+def _ledger_people(claim_ids: list, links: list) -> tuple[dict, dict]:
+    """Who a claim ID or EMA claim link is about from EMA's Production ledger, for a claim nothing else names (a denial
+    EMA's postings show under its claim link alone, a claim EMA says never went out). The ledger keeps each line's patient
+    as a keyed value of the name with the birth date (ema_lines.person), made with the same key as an 837's patient
+    (claims_837.person_key, ema_reports.person_key): an 837 that holds the same key names the patient, where every such
+    837 is one person (_one_person). The dashboard copy holds neither key, so this answers where the ledger is read (the
+    server). ({claim ID: who}, {link: who})"""
+    from .ema_reports import name_tokens
+    if not has_table("ema_lines") or not has_table("claims_837"):
+        return {}, {}
+    if "person" not in {r["name"] for r in rows("PRAGMA table_info(ema_lines)")} or \
+            not {"person_key", "patient_last"} <= {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
+        return {}, {}
+    out: tuple[dict, dict] = ({}, {})
+    people: tuple[dict, dict] = ({}, {})
+    newest: tuple[dict, dict] = ({}, {})
+    for k, (col, vals) in enumerate((("claim_id", sorted({str(x) for x in claim_ids if x})),
+                                     ("link", sorted({int(x) for x in links if x is not None and str(x).lstrip("-").isdigit()})))):
+        for i in range(0, len(vals), 500):
+            part = vals[i:i + 500]
+            for a in rows(f"""SELECT l.{col} v, s.patient_last, s.patient_first, s.patient_middle, s.subscriber_id
+                              FROM ema_lines l JOIN claims_837 s ON s.person_key = l.person
+                              WHERE l.{col} IN ({','.join('?' * len(part))}) AND l.person IS NOT NULL
+                              AND COALESCE(s.patient_last, '') != '' ORDER BY s.bht_created, s.claim_837_key""", tuple(part)):
+                t = name_tokens(f"{a['patient_last']}, {a['patient_first'] or ''}")
+                people[k].setdefault(a["v"], set()).add(t)
+                newest[k][a["v"]] = t
+                out[k][a["v"]] = {"patient_last": a["patient_last"], "patient_first": a["patient_first"],
+                                  "patient_middle": a["patient_middle"], "member_id": (a["subscriber_id"] or "").strip()}
+    return tuple({v: e for v, e in out[k].items() if _one_person(newest[k].get(v), people[k].get(v) or set())} for k in (0, 1))
 
 
 def _loose_people(pairs: list[tuple]) -> list[dict | None]:
     """Who each item with no remittance of its own is about, for its (claim ID, EMA claim link), in the order the sources
     know the patient: a remittance of the same claim ID (_remit_people; from 'remit', the claims row), the 837s sent for
     that claim ID (_sent_people; 'sent'), a remittance of another claim of the same EMA patient (_ema_people; 'ema'),
-    EMA's A/R report by the claim ID, then by the link (_ar_people; 'ar'). A source that names nobody passes to the next;
+    EMA's A/R report by the claim ID, then by the link (_ar_people; 'ar'), and last the 837 whose patient EMA's
+    Production ledger keys the same way, by the claim ID, then by the link (_ledger_people; 'ledger'). A source that names
+    nobody passes to the next;
     the member ID EMA holds for the claim stands in where the source that names the patient has none, and is all an
     item shows when nothing names the patient. None where nothing says who."""
     ids = [p for p, _l in pairs if p]
@@ -1638,6 +1700,8 @@ def _loose_people(pairs: list[tuple]) -> list[dict | None]:
     sent = _sent_people(rest)
     ema = _ema_people(rest)
     ar_id, ar_link = _ar_people([p for p in rest if p not in sent], [l for p, l in pairs if p not in remit and p not in sent])
+    lg_id, lg_link = _ledger_people([p for p in rest if p not in sent and p not in ar_id],
+                                    [l for p, l in pairs if p not in remit and p not in sent and p not in ar_id])
     out: list[dict | None] = []
     for pcn, link in pairs:
         if pcn and pcn in remit:
@@ -1647,7 +1711,9 @@ def _loose_people(pairs: list[tuple]) -> list[dict | None]:
         named = next(((src, e) for src, e in (("sent", sent.get(pcn) if pcn else None),
                                                ("ema", e_ema if e_ema and e_ema.get("patient_last") else None),
                                                ("ar", ar_id.get(pcn) if pcn else None),
-                                               ("ar", ar_link.get(link) if link is not None else None)) if e), None)
+                                               ("ar", ar_link.get(link) if link is not None else None),
+                                               ("ledger", lg_id.get(pcn) if pcn else None),
+                                               ("ledger", lg_link.get(link) if link is not None else None)) if e), None)
         if named:
             src, e = named
             e = dict(e, **{"from": src})
@@ -1682,16 +1748,18 @@ def _ema_people(claim_ids: list) -> dict[str, dict]:
     pids = sorted({d["ema_patient"] for d in newest.values() if d.get("ema_patient")})
     names: dict[str, dict] = {}
     people: dict[str, set] = {}
+    latest: dict[str, str | None] = {}
     for i in range(0, len(pids), 500):
         part = pids[i:i + 500]
         for n in rows(f"""SELECT e.patient_id pid, c.patient_last, c.patient_first, c.patient_middle FROM ema_rows e
                           JOIN claims c ON c.patient_control_number = e.claim_id
                           WHERE e.patient_id IN ({','.join('?' * len(part))}) AND COALESCE(c.patient_last,'') != ''
                           ORDER BY c.payment_date""", tuple(part)):
-            people.setdefault(n["pid"], set()).add(name_tokens(f"{n['patient_last']}, {n['patient_first'] or ''}"))
-            names[n["pid"]] = n                 # the newest remittance's spelling wins
-    # remittances that name two different people for one EMA patient name nobody: never a guess
-    names = {k: v for k, v in names.items() if len(people.get(k) or ()) == 1}
+            t = name_tokens(f"{n['patient_last']}, {n['patient_first'] or ''}")
+            people.setdefault(n["pid"], set()).add(t)
+            names[n["pid"]], latest[n["pid"]] = n, t        # the newest remittance's spelling wins
+    # remittances of one EMA patient that are not one person (_one_person) name nobody: never a guess
+    names = {k: v for k, v in names.items() if _one_person(latest.get(k), people.get(k) or set())}
     out = {}
     for cid, d in newest.items():
         n = names.get(d.get("ema_patient") or "") or {}
