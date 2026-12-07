@@ -37,6 +37,12 @@ the G2211 fix (baaf100). On the release: `rt_frchk_c_status4_credit_kept.py` 6 f
   reads two months of answer time when a few claim ids had an earlier send that nothing answered, so a resend to it comes
   due for a follow-up a month late. The check's fix: pair a same-day answer with an earlier send only when the same-day
   send has a later answer of its own, and never measure from a send nothing answered.
+  Fixed that way on `wip/fix-c2` (#702): detect._answer_days_837 reads each claim id's answers from the latest back, so a
+  same-day send that a later answer already took is a bill sent again (7324fe5's reading kept), and any other same-day
+  answer is that send's own; a send nothing answered is never measured. A resend whose own answer has not come yet reads
+  as answered that day until it comes. The check's C-2 file passes; tests/test_answer_wait_real_time.py adds controls
+  (a resend on the denial's day across year end and a leap day, every send answered, a resend answered the day it
+  went); 8 of its 14 cases fail on 0acc5ab.
 - Older than this release:
   - `rt_frchk_c_resend_on_answer_day.py` (C-3): a replacement claim sent on the denial's payment date, or the day before,
     is not counted as the denial's work, so Work now says nobody has worked it. The check's fix: in states._resends_837,

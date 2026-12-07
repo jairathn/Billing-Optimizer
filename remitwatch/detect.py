@@ -8101,32 +8101,48 @@ class Detector:
         Each answer is measured from the latest send of its claim id before it: a send followed by another send of the
         same claim id before any answer is not measured, since that answer is the later send's. Paired with every earlier
         send, the answer to a bill sent again counted the whole time from a first send nobody answered, and one payer
-        group's answer time read months longer than its payers take. A send dated the day of an answer is that answer's
-        send only when no send came before it: a payer does not answer a claim the day it is sent, and a biller who sends a
-        denied claim again the day the denial is dated would otherwise turn the denial into a 0-day answer and leave the
-        later answer unmeasured."""
+        group's answer time read months longer than its payers take.
+
+        A send dated the day of an answer is either the send that answer answers (some payers answer a bill the day it is
+        sent) or a bill sent again because of that answer (a biller who sends a denied claim again the day the denial is
+        dated). It is the second only when it has a later answer of its own: the answer of that day is then the earlier
+        send's, and the later answer the same-day send's (7324fe5: otherwise the denial reads 0 days and the later answer
+        is never measured). Otherwise the answer is the same-day send's, and an earlier send nothing else answered is
+        never measured (C-2 of the 4 Dec check: reading every same-day send as a bill sent again measured a payer that
+        answers the day a bill is sent from any earlier send of the claim id it never answered, a bill turned away before
+        it reached the payer or sent first to the wrong payer, however long before, and a handful of such claims made its
+        answer time read months). A claim id's answers are read from the latest back, so which later answers are a
+        same-day send's own is known when its day comes: a later answer dated the day of a later send can be that send's.
+        A bill sent again the day its denial is dated whose own answer has not come yet reads as answered that day until
+        its answer comes."""
         c = self.conn
         since = _add_days(newest, -730) or ""
-        answered: dict[tuple, tuple] = {}     # (claim id, answer day) -> (the latest send before it, payer, filing code)
-        same_day: dict[tuple, tuple] = {}     # (claim id, answer day) -> a send that day, used where no send came before it
+        sends: dict[str, set] = defaultdict(set)       # claim id -> the days it was sent (each on or before an answer of it)
+        answers: dict[str, dict] = defaultdict(dict)   # claim id -> answer day -> (payer, filing code)
         for pcn, sent, paid_on, pname, cfi in c.execute(
                 """SELECT c8.patient_control_number, c8.bht_created, t.payment_date, t.payer_name, cl.claim_filing_indicator
                    FROM claims_837 c8 JOIN claims cl ON cl.patient_control_number = c8.patient_control_number
                    JOIN transactions t ON t.transaction_key = cl.transaction_key
                    WHERE COALESCE(t.superseded,0)=0 AND c8.bht_created >= ? AND t.payment_date >= c8.bht_created
                      AND cl.claim_status_code IN ('1','2','3','4','19','20','21')""", (since,)):
-            k = (pcn, paid_on or "")
-            if sent == (paid_on or ""):
-                same_day[k] = (sent, pname, cfi)
-            elif k not in answered or sent > answered[k][0]:
-                answered[k] = (sent, pname, cfi)
-        for k, v in same_day.items():
-            answered.setdefault(k, v)
+            sends[pcn].add(sent)
+            day, have = paid_on or "", answers[pcn].get(paid_on or "")
+            # the answers of one claim id on one day are one answer, named for the same payer whatever order the rows come in
+            if have is None or (str(pname or ""), str(cfi or "")) < (str(have[0] or ""), str(have[1] or "")):
+                answers[pcn][day] = (pname, cfi)
         first: dict[tuple, tuple] = {}        # (claim id, send) -> its first answer
-        for (pcn, paid_on), (sent, pname, cfi) in answered.items():
-            k = (pcn, sent)
-            if k not in first or paid_on < first[k][0]:
-                first[k] = (paid_on, pname, cfi)
+        for pcn, days in answers.items():
+            sent_on = sorted(sends[pcn])
+            taken: set = set()                # the sends a later answer of this claim id is paired with
+            for day in sorted(days, reverse=True):
+                i = bisect_left(sent_on, day)                # sent_on[:i]: the sends before the answer's day
+                before = sent_on[i - 1] if i else None
+                same = day if i < len(sent_on) and sent_on[i] == day else None
+                own = same if same is not None and (before is None or same not in taken) else before
+                if own is None:
+                    continue
+                taken.add(own)
+                first[(pcn, own)] = (day, *days[day])        # read from the latest back: the last one paired is the first
         by: dict[str, list] = defaultdict(list)
         everything: list = []
         groups: dict = {}
@@ -8148,8 +8164,10 @@ class Detector:
         try:
             c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (ANSWER_DAYS_META, json.dumps(out, sort_keys=True)))
             c.commit()
-        except sqlite3.Error:
-            c.rollback()
+        except sqlite3.Error as exc:
+            from . import runlog
+            runlog.caught(exc, "detect.answer_days_837", level="warning")
+            c.rollback()                # the states read the answer time the last run wrote (or none: no wait is set)
         return out
 
     def _claim_companies(self, cd: dict) -> set[str]:
