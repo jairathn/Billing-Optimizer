@@ -306,6 +306,15 @@ def fee_request_letter(s: dict) -> dict[str, Any]:
     }
 
 
+def _cost_share_words(ev: dict) -> str:
+    """'deductible', 'deductible and coinsurance', ...: the member's cost shares an item on the patient carries (its
+    evidence's to_patient, detect's build 1); '' for any other item."""
+    share = ev.get("to_patient") if isinstance(ev, dict) else None
+    if not isinstance(share, dict) or not share:
+        return ""
+    return " and ".join(k for k in ("deductible", "coinsurance", "copay") if share.get(k)) or "cost share"
+
+
 def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = None) -> dict[str, Any]:
     """`clinical` is the list of paragraphs written from the reviewed note; without it the letter carries prompts in brackets."""
     f = d["finding"]
@@ -376,6 +385,14 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "We ask that the claim be reprocessed at the level billed, and that we be given the written rationale and the edit or policy relied on if the reduction is upheld.",
         ])
         ask = f"Requested action: reprocess CPT {billed} as billed and pay the difference of {money(f.get('shortfall_cents'))} (expected allowed {money(f.get('expected_cents'))} versus {money(f.get('allowed_cents'))} allowed)."
+        kinds = _cost_share_words(ev0)
+        if kinds:
+            # a visit allowed at a lower level's rate with all of it on the member's cost share (build 1: the check of 5 Dec,
+            # problem 13): the plan pays nothing more until it reprocesses, so the letter asks for the reprocess
+            body += (f"\n\nThe whole allowed amount was applied to the member's {kinds}. Please recalculate the member's cost share and "
+                     "the plan's payment on the allowed amount of the level billed.")
+            ask = (f"Requested action: reprocess CPT {billed} as billed at the expected allowed amount of {money(f.get('expected_cents'))} "
+                   f"(versus {money(f.get('allowed_cents'))} allowed), with the member's cost share and the plan's payment recalculated on it.")
         attachments += ["Complete progress note for the date of service, signed", "Any orders, results, outside records and prescriptions referenced in the note", "AMA CPT E/M MDM table (2021 guidelines) with the applicable rows highlighted"]
     elif sig == "CODE_CHANGED":
         subject = f"Request for reconsideration: procedure code changed by the payer from {orig} to {code}"
@@ -467,21 +484,32 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             attachments.append("Clearinghouse acceptance report or 277CA showing the original submission date")
     elif sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
         ev = f.get("evidence") or {}
+        # the whole allowed amount went to the member's cost share (build 1, the owner, 5 Dec 2026): the plan pays nothing more
+        # until it reprocesses, and what the member owes changes with it, so the letter asks for a reprocess, never for the
+        # payer to pay the difference, and says the line was allowed, not paid, at its share (the check of 5 Dec, problem 9)
+        kinds = _cost_share_words(ev)
         subject = f"Request for payment reconciliation: {code} allowed below the contracted/usual rate"
+        if sig == "MPPR_EXCESS" and ev.get("rank") is None:
+            # the reduction on an add-on code (reason code 59): its evidence has no rank or share of a later procedure
+            why = ("This add-on code was reduced as a multiple procedure (reason code 59). An add-on code is priced in full beside its "
+                   "primary procedure, not reduced as a later procedure. ")
+        elif sig == "MPPR_EXCESS":
+            why = ("This line was reduced as a multiple procedure beyond the plan's published multiple procedure policy "
+                   f"({'allowed' if kinds else 'paid'} at {int(100 * float(ev.get('pct_of_usual', 0)))}% of the usual allowed as procedure "
+                   f"#{ev.get('rank')}). ")
+        else:
+            why = "No multiple-procedure reduction, modifier, or other adjustment reason reported on the remittance explains the lower allowed amount. "
         body = "\n".join([
             f"CPT {code} on the date of service above was allowed at {money(f.get('allowed_cents'))}. The plan's usual allowed amount for this code and provider type is "
             f"{money(f.get('expected_cents'))} ({ev.get('basis', '')}).",
             "",
-            ("This line was reduced as a multiple procedure beyond the plan's published multiple procedure policy "
-             f"(paid at {int(100 * float(ev.get('pct_of_usual', 0)))}% of the usual allowed as procedure #{ev.get('rank')}). " if sig == "MPPR_EXCESS" else
-             "No multiple-procedure reduction, modifier, or other adjustment reason reported on the remittance explains the lower allowed amount. "),
-            "Please reconcile the allowed amount to the fee schedule in effect on the date of service and pay the difference, or provide the fee schedule amount and the basis for the reduction.",
+            why,
+            ("Please reconcile the allowed amount to the fee schedule in effect on the date of service and reprocess the line at that amount, "
+             "or provide the fee schedule amount and the basis for the reduction." if kinds else
+             "Please reconcile the allowed amount to the fee schedule in effect on the date of service and pay the difference, or provide the fee schedule amount and the basis for the reduction."),
         ])
         ask = f"Requested action: pay the difference of {money(f.get('shortfall_cents'))}."
-        if isinstance(ev.get("to_patient"), dict) and ev["to_patient"]:
-            # the whole allowed amount went to the member's cost share: the plan pays nothing more until it reprocesses, and
-            # what the member owes changes with it (the owner, 5 Dec 2026)
-            kinds = " and ".join(k for k in ("deductible", "coinsurance", "copay") if ev["to_patient"].get(k)) or "cost share"
+        if kinds:
             body += (f"\n\nThe whole allowed amount was applied to the member's {kinds}. Please recalculate the member's cost share and "
                      "the plan's payment on the corrected allowed amount.")
             ask = (f"Requested action: reprocess at the expected allowed amount of {money(f.get('expected_cents'))}, with the member's "

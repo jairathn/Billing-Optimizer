@@ -1803,7 +1803,13 @@ def _short_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, t
     code = f.get("procedure_code")
     billed = f.get("original_procedure_code") or f.get("billed_code")
     ns = _mark(rows, "own_remit")
-    if f.get("category") == "downcoding" and billed and billed != code:
+    share = _on_patient(f)
+    if share:
+        # paid $0, all of the allowed amount on the patient's cost share (build 1): allowed short, never "paid short" (the
+        # check of 5 Dec, problem 12)
+        head = (f"Allowed below its rate, all of it on the patient's {_share_kinds(share)}: {grp} allowed {usd(f.get('allowed_cents'))} "
+                f"for {code} against its usual {usd(f.get('expected_cents'))} {_refs(ns)}, {usd(f.get('shortfall_cents'))} less, and paid $0.")
+    elif f.get("category") == "downcoding" and billed and billed != code:
         head = (f"Paid at a lower level: billed {billed}, paid as {code} ({usd(f.get('paid_cents'))}) {_refs(ns)}, "
                 f"{usd(f.get('shortfall_cents'))} less than {billed} brings.")
     else:
@@ -2612,6 +2618,9 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         if late and late.get("process") == "appeal":
             action = f"{_late_words(st)} Dispute it with {grp}: {first_sentence[0].rstrip('.')}."
         steps += [f"Build the appeal packet; it needs {', '.join(needs)}."]
+        if _on_patient(f):
+            # a visit allowed at a lower level's rate with all of it on the patient (build 1): where its gap goes once reprocessed
+            steps.append(_on_patient_words(f, grp))
         if len(first_sentence) > 1:
             steps.append("The argument, in full: " + argument)
         steps += [_appeal_how(f), "Read the letter, fill anything in brackets, then send it."]

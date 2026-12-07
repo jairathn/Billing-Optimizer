@@ -47,3 +47,33 @@ Low (no test): the $2 floor still applies on the cross-claim MPPR paths (`_rank_
 the facility fallback, which also says "paid its facility rate"); one reversal retires both of two identical lines of a
 code, bill and day in `_on_patient_superseded`; the `_svc_by_payer` index is held for the whole run (memory on the 2 GB
 serverless function).
+
+## Mended (7 Dec 2026, branch wip/build1-chk703)
+
+All 13 pass with the rule on, and the rule is switched on (`detect.ON_PATIENT_RATE = True`). tests/test_build1_chk703.py
+holds each test, numbered as above, with guards of its own: a person's appealed item answered again at the same amount and
+paid (no recovery, no second item, and its state no longer says to mark it Paid), a later answer at another amount still
+short of the rate (one item, at its gap), a later payment at the rate (the item closes with the gap recovered, never read as
+a possible overpayment), no fresh item beside an appealed multiple-procedure item, the same claim's, a facility rate's and
+the cut day's titles (11), a paid add-on's letter, and a downcode's cost share, letter and plan amount (13). What changed, by number:
+
+1, 5. A later answer of the service at the same allowed amount replaces the first (`_on_patient_superseded`): one that pays,
+   or one on the patient however it splits the cost share; so does one at another amount still short of the rate (one at the
+   rate leaves the item to rule 4, which closes it with what came in). archive_rules.units_split leaves a line on the
+   patient to rule 4, rule 4 reads the patient's share from the payer's newer answer, and states.paid_proof counts only what
+   the payer allowed above the item's own allowed amount.
+2, 4. `_pt_share` rates no answer processed after another payer's (`_after_other_payer`); `_on_patient` rates no line with
+   a reason beside the payer's pricing and the cost share, as `_to_patient` reads one (archive_rules._on_patient the same).
+6, 7. A person's rate item of any of the three signals (worked_rate_lines) keeps its line, and carries the payer's later
+   answers of the service (`_carried_by_worked`): they make no item of their own.
+8. stakes.settle_em25 counts the visits on the patient the rate rules read (`pt_lines`) among the payer's visits.
+9, 10. The letter of a line on the patient asks for a reprocess in its body too and says "allowed at"; the add-on cut by
+   CO-59 carries the cost share, and an add-on's letter reads as an add-on's.
+11. The four rebuilt titles keep the words; the top procedure's item of a cut day carries that line's own cost share.
+12. The drawer's verdict of a line on the patient says it was allowed below the rate and paid $0.
+13. DOWNCODE_RATE reads a visit on the patient too (never at its plan's own amount: the plan rule reads it first),
+   carries its cost share, and its letter asks for a reprocess.
+
+Low: the service index is now built only for services with a line paid $0 with an allowed amount or a worked rate item,
+and let go when the line rules end. The $2 floor on the cross-claim paths and one reversal retiring two identical lines
+are left as they were. Before a release: measure on a private copy, and have the items read again (the owner's yes first).

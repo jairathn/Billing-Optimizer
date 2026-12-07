@@ -2898,13 +2898,21 @@ def paid_proof(fx: dict) -> dict | None:
             mine_ = [x for x in later_paid if _same_payer(row_group(x)[0], denier) and x["status"] not in SECOND_STATUS]
             taken = sum(x["paid"] or 0 for x in own if x.get("reversed_by") and (x["paid"] or 0) > 0)
             net = sum(x["paid"] or 0 for x in mine_) - taken
+            # a line the payer put wholly on the patient (detect's build 1, paid $0): a later payment pays what the patient
+            # owed of the allowed amount, and only what the payer allowed above the item's own allowed amount is the gap (the
+            # check of 5 Dec, problem 1: paid again at the same allowed amount, the item said to mark it Paid)
+            on_pt = bool(_ev(f).get("to_patient")) and not (f.get("paid_cents") or 0)
+            if on_pt:
+                net = max([x.get("allowed") or 0 for x in mine_] or [0]) - (f.get("allowed_cents") or 0)
             need = int(0.95 * (f.get("shortfall_cents") or 0))
             newest = max(mine_, key=lambda r: (r["date"] or "", r.get("line_key") or "")) if mine_ else None
             exp = f.get("expected_cents") or 0
             at_rate = bool(newest) and exp > 0 and (newest.get("allowed") or 0) >= int(0.99 * exp)
             if mine_ and (net >= max(1, need) or at_rate):
                 x = newest
-                got = (f"Paid again on a later remittance: {usd(net)} more by {x['payer']} on {day(x['date'])} (check ending "
+                got = (f"Allowed {usd(net)} more on a later remittance: {x['payer']} allowed {usd(x.get('allowed'))} and paid "
+                       f"{usd(x.get('paid'))} on {day(x['date'])} (check ending {x['check_tail']})" if on_pt and net >= max(1, need) else
+                       f"Paid again on a later remittance: {usd(net)} more by {x['payer']} on {day(x['date'])} (check ending "
                        f"{x['check_tail']})" if net >= max(1, need) else
                        f"Paid at the usual rate on a later remittance: {x['payer']} allowed {usd(x.get('allowed'))} on {day(x['date'])} "
                        f"(check ending {x['check_tail']}), at least the usual {usd(exp)}")

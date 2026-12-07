@@ -1024,8 +1024,10 @@ def _share_words(a: Ans) -> str:
 
 def _on_patient(a: Ans) -> bool:
     """The payer allowed the line and put every cent of the allowed amount on the patient's deductible, coinsurance or
-    copay, paying $0 (detect.Detector._on_patient: such a line below the payer's rate is listed at the gap)."""
-    return not (a.paid or 0) and (a.allowed or 0) > 0 and a.pr_cents(COST_SHARE_CARCS) == a.allowed
+    copay, paying $0, with no reason beside its pricing, and not after another payer's answer (detect.Detector._pt_share:
+    such a line below the payer's rate is listed at the gap; a capitated visit or a second payer's answer is not)."""
+    return (not (a.paid or 0) and (a.allowed or 0) > 0 and a.pr_cents(COST_SHARE_CARCS) == a.allowed and not a.denial_reasons()
+            and not _after_other_payer(a))
 
 
 def _owed_once(allowed: int, expected: int, share: int) -> int:
@@ -1522,6 +1524,11 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: 
             # its money is the level the payer cut the service to (a line swap's denied line, its replacement paid at the
             # lower code): a payment of that lower code is the cut itself and settles nothing (merge review: $41.45 a visit)
             continue
+        if f.get("category") == "underpayment" and _on_patient(a):
+            # a line the payer allowed below its rate and put wholly on the patient was answered, not denied: a later answer
+            # is measured by the allowed amount it brings (rule 4), never as the payment of a denied unit (the check of
+            # 5 Dec, problem 1: paid again at the same allowed amount, the gap was counted as recovered)
+            continue
         if a.piece() or a.restated_cents():
             continue                    # a restatement piece, or the payer's word that it paid the line before (B13): rule 1
         ans = arch.answers_of(a)
@@ -1660,7 +1667,12 @@ def short_pay_topped_up(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
         allowed = a.allowed or 0
         new_allowed = max([allowed + sum(x.allowed or 0 for x in extra)] + [x.allowed or 0 for x in full])
         total = (a.standing or 0) + sum(x.standing for x in later)
-        share = max([a.pr_cents(COST_SHARE_CARCS)] + [x.pr_cents(COST_SHARE_CARCS) for x in later])
+        # what the patient owes: the most any answer put on them; for a line on the patient (it paid $0, so only the later
+        # payments stand), what the payer's answer of the highest allowed amount puts on them now (the patient's share of
+        # the first answer, its whole allowed amount, is no longer theirs once the payer pays it: read with it, a later
+        # payment was a possible overpayment the payer never made)
+        share = (max(later, key=lambda x: ((x.allowed or 0), x.standing)).pr_cents(COST_SHARE_CARCS) if on_pt else
+                 max([a.pr_cents(COST_SHARE_CARCS)] + [x.pr_cents(COST_SHARE_CARCS) for x in later]))
         owed = _owed_once(new_allowed, expected, share)
         over = total - owed if owed else 0
         proof = [_proof(a, "payment", False)] + [_proof(x, "payment", True) for x in later]
