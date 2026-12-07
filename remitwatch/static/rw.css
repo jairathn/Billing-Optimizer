@@ -2027,6 +2027,9 @@ tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left
 .rw-ask-panel[hidden]{display:none}
 .rw-ask-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #ddd}
 .rw-ask-close{border:0;background:none;font-size:20px;line-height:1;cursor:pointer;color:inherit}
+.rw-ask-tools{display:flex;gap:8px;align-items:center}
+.rw-ask-clear{border:1px solid #c8c8c8;background:none;border-radius:6px;padding:2px 8px;cursor:pointer;color:inherit;font-size:.85em}
+.rw-ask-file{display:block;margin-top:6px;font-weight:600}
 .rw-ask-log{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .rw-ask-hint{color:#555;font-size:.9em}
 .rw-ask-q{align-self:flex-end;background:#e8f0fe;padding:6px 10px;border-radius:8px;max-width:85%;white-space:pre-wrap}

@@ -84,8 +84,9 @@ And: every verdict carries its proof (dated evidence reconciled to the cent and 
 can hand-check any item in under two minutes; detection, outcomes, states, closures and audits are rules only (AI only
 reviews a visit note for an appeal, reads an incoming fax, or drafts a template on request, and always waits for a
 person; and it reads an A/R note's text into fixed facts (the owner's decision of 2 Dec 2026), and the rules decide; and
-it answers a signed-in person's question about the data from the dashboard's own counts and lists, deciding and changing
-nothing and sent no patient detail (Ask, remitwatch/api_chat.py, the owner's decision of 7 Dec 2026));
+it answers a signed-in person's question about the data from the dashboard's own counts and lists, and makes a document
+of those figures on request, deciding and changing nothing and sent no patient detail (Ask, remitwatch/api_chat.py, the
+owner's decisions of 7 Dec 2026));
 nothing is closed by EMA's claim status alone; a person's decision is never overwritten by an automatic one.
 
 ## Privacy (hard rules)

@@ -443,23 +443,28 @@ server; on Vercel also when the run's time for reading files is up, so that the 
 
 ### Ask: questions about the data
 
-An Ask button sits at the foot of every page. Type a question in plain English ("How much is in Work now for
-radiation?", "Which payers have the most denied dollars?", "What are the five largest items due this week?") and press
-Enter. The answer takes a few seconds and comes from the dashboard's own counts and lists (the same ones Today and the
-Worklist show), so its figures match the pages; when the data cannot answer a question, Ask says so and names the page
-to look on. It decides and changes nothing: it marks no item, sends nothing and closes nothing.
+An Ask button sits at the bottom right of every screen, the Upload page too. Type a question in plain English ("How
+much is in Work now for radiation?", "Which payers have the most denied dollars?", "What are the five largest items due
+this week?") and press Enter. The answer takes a few seconds and comes from the dashboard's own counts and lists (the
+same ones Today and the Worklist show), so its figures match the pages; when the data cannot answer a question, Ask says
+so and names the page to look on. It knows the screen you are on, so "this screen" and "this item" work with an item
+open. Ask for a document ("Make a Word document of the ten largest items due this week", "an Excel sheet of Work now by
+payer", a CSV or a PDF) and a download link appears under the answer; the file is made from the same figures and kept
+nowhere. The panel follows you from screen to screen: the conversation and whether the panel is open last until the
+browser tab is closed ("New" starts over). It decides and changes nothing: it marks no item, sends nothing and closes
+nothing.
 
 What it sends the model: counts, dollars, codes, finding types, payer groups, services, states and days left to act.
 Never a patient's name, a record number, a member id, a claim id, a check number, note text or a date of one claim. The
-question and the answer are not logged anywhere: the event log keeps only how many lookups a question took and how
-long. The conversation lives in that browser tab only and is gone when the page is closed.
+question and the answer are not logged anywhere: the event log keeps only how many lookups a question took, how long,
+and its token counts (input, output, cached), which give the cost. The conversation lives in that browser tab only.
 
 Where and how: each site answers from its own data, only where `ANTHROPIC_API_KEY` is set (the practice's business
 associate agreement with Anthropic covers it), behind the site's sign-in. `REMITWATCH_CHAT=0` turns it off and hides the
-button. `REMITWATCH_CHAT_MODEL` names the model (`claude-sonnet-5-5`, the owner's choice: a few cents a question at
-most) and `REMITWATCH_CHAT_EFFORT` how hard it thinks (`medium` by default; `low` is quicker, `high` slower). A question
-the model declines is answered by Anthropic's fallback model in the same call. A question takes at most six lookups;
-ask a narrower one for the rest.
+button. `REMITWATCH_CHAT_MODEL` names the model (`claude-sonnet-5-5`, the owner's choice: about 1 to 5 cents a
+question, 5 to 10 cents with a document) and `REMITWATCH_CHAT_EFFORT` how hard it thinks (`medium` by default; `low` is
+quicker, `high` slower). A question the model declines is answered by Anthropic's fallback model in the same call. A
+question takes at most eight calls to the model and three files; ask a narrower one for the rest.
 
 ### No appeal on old data
 

@@ -1,7 +1,12 @@
-"""Ask (remitwatch/api_chat.py, the owner's decision of 7 Dec 2026): a question about the data is answered from the
+"""Ask (remitwatch/api_chat.py, the owner's decisions of 7 Dec 2026): a question about the data is answered from the
 dashboard's own counts; nothing patient-level reaches the model; it is behind the sign-in and off without a key; a filter
-the Worklist cannot take is told to the model in words; it stops after MAX_ROUNDS lookups; and the question and the answer
-are never logged. The model is a scripted stand-in: no call leaves the test. Invented data only."""
+the Worklist cannot take is told to the model in words; it stops after MAX_ROUNDS calls; it makes Word, Excel, CSV and
+PDF documents of the figures, where a spreadsheet never runs a cell as a formula; it knows the screen the person is on;
+and the question and the answer are never logged (only counts, time and token counts). The model is a scripted stand-in:
+no call leaves the test. Invented data only."""
+import base64
+import csv
+import io
 import json
 import types
 
@@ -12,6 +17,7 @@ from tests.test_features import PATIENT_SECRETS, patient_store
 
 H = {"X-Requested-With": "remitwatch"}
 ASK = "/api/chat"
+ROW_KEYS = {"id", "type", "category", "payer", "code", "dollars", "state", "service", "days_left"}
 
 
 def tool_use(name, args, i="tu1"):
@@ -34,7 +40,9 @@ class FakeClient:
     def create(self, **kw):
         self.sent.append(json.loads(json.dumps(kw, default=lambda o: getattr(o, "__dict__", str(o)))))
         content, stop = self.replies.pop(0)
-        return types.SimpleNamespace(content=content, stop_reason=stop)
+        usage = types.SimpleNamespace(input_tokens=1200, output_tokens=150, cache_read_input_tokens=900,
+                                      cache_creation_input_tokens=0)
+        return types.SimpleNamespace(content=content, stop_reason=stop, usage=usage)
 
 
 def tool_results(sent):
@@ -55,14 +63,18 @@ def site(tmp_path, monkeypatch):
     monkeypatch.setattr(api_mod, "PASSWORD", "")
     monkeypatch.setattr(api_mod, "SHOW_PHI", False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
-    monkeypatch.delenv("REMITWATCH_CHAT", raising=False)
+    for name in ("REMITWATCH_CHAT", "REMITWATCH_CHAT_MODEL", "REMITWATCH_CHAT_EFFORT"):
+        monkeypatch.delenv(name, raising=False)
     return types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, monkeypatch=monkeypatch)
 
 
-def ask(site, replies, question="How much is in Work now?"):
+def ask(site, replies, question="How much is in Work now?", screen=None):
     fake = FakeClient(replies)
     site.monkeypatch.setattr(site.chat, "_client", lambda: fake)
-    r = site.c.post(ASK, json={"messages": [{"role": "user", "text": question}]}, headers=H)
+    body = {"messages": [{"role": "user", "text": question}]}
+    if screen is not None:
+        body["screen"] = screen
+    r = site.c.post(ASK, json=body, headers=H)
     return r, fake
 
 
@@ -70,18 +82,29 @@ def test_an_answer_takes_its_figures_from_the_dashboards_own_count(site):
     from remitwatch import api_ema
     r, fake = ask(site, [([tool_use("count", {"list": "work_now"})], "tool_use"), ([text("Work now holds them.")], "end_turn")])
     assert r.status_code == 200, r.text
-    assert r.json()["answer"] == "Work now holds them." and r.json()["tools"] == ["count"]
+    assert r.json()["answer"] == "Work now holds them." and r.json()["tools"] == ["count"] and r.json()["files"] == []
     (err, got), = tool_results(fake.sent)
     whole = api_ema.count(dict(api_ema.TODO_GO))
     assert not err and whole["n"] > 0
     assert (got["items"], got["dollars"]) == (whole["n"], round(whole["cents"] / 100, 2))
     assert sum(p["items"] for p in got["by_service"]) == got["items"]
     assert round(sum(p["dollars"] for p in got["by_service"]), 2) == got["dollars"]
-    # the model is the one the site names, at the effort it names, and it is told the words the pages use
-    assert fake.sent[0]["model"] == "claude-sonnet-5-5" and fake.sent[0]["output_config"] == {"effort": "medium"}
-    # a question the model declines is answered by the fallback model in the same call (the server-side fallback)
-    assert fake.sent[0]["fallbacks"] == "default" and fake.sent[0]["betas"] == ["server-side-fallback-2026-07-01"]
-    assert "Work now is the billers' list" in fake.sent[0]["system"]
+    # the owner's choice: Sonnet 5.5 at medium effort; the instructions and tools cached between the calls of a question;
+    # a question the model declines answered by the fallback model in the same call
+    first = fake.sent[0]
+    assert first["model"] == "claude-sonnet-5-5" and first["output_config"] == {"effort": "medium"}
+    assert first["cache_control"] == {"type": "ephemeral"}
+    assert first["fallbacks"] == "default" and first["betas"] == ["server-side-fallback-2026-07-01"]
+    assert "Work now is the billers' list" in first["system"]
+
+
+def test_a_model_without_the_fallback_is_asked_without_it(site):
+    site.monkeypatch.setenv("REMITWATCH_CHAT_MODEL", "claude-haiku-5-5")
+    site.monkeypatch.setenv("REMITWATCH_CHAT_EFFORT", "low")
+    r, fake = ask(site, [([text("Quick.")], "end_turn")])
+    assert r.status_code == 200
+    assert fake.sent[0]["model"] == "claude-haiku-5-5" and fake.sent[0]["output_config"] == {"effort": "low"}
+    assert "fallbacks" not in fake.sent[0] and "betas" not in fake.sent[0]
 
 
 def test_the_groups_add_up_to_the_count(site):
@@ -97,20 +120,118 @@ def test_the_groups_add_up_to_the_count(site):
     assert round(sum(g["dollars"] for g in grouped["groups"]) + extra["dollars"] + patterns, 2) == counted["dollars"]
 
 
+def _an_item_id(site):
+    import sqlite3
+    c = sqlite3.connect(site.api.DB_PATH)
+    try:
+        return c.execute("SELECT finding_id FROM findings WHERE COALESCE(stale,0)=0 ORDER BY finding_id LIMIT 1").fetchone()[0]
+    finally:
+        c.close()
+
+
 def test_nothing_patient_level_reaches_the_model(site):
+    fid = _an_item_id(site)
     r, fake = ask(site, [([tool_use("list_items", {"list": "all_listed", "limit": 25}),
                            tool_use("group", {"list": "all_listed", "by": "code"}, "tu2"),
-                           tool_use("count", {"list": "owner_line"}, "tu3")], "tool_use"),
-                         ([text("Done.")], "end_turn")])
+                           tool_use("count", {"list": "owner_line"}, "tu3"),
+                           tool_use("item", {"id": fid}, "tu4")], "tool_use"),
+                         ([text("Done.")], "end_turn")], screen={"item": fid})
     assert r.status_code == 200, r.text
-    listed = tool_results(fake.sent)[0][1]["items"]
-    assert listed and all(set(i) == {"id", "type", "category", "payer", "code", "dollars", "state", "service", "days_left"}
-                          for i in listed)
+    results = tool_results(fake.sent)
+    listed = results[0][1]["items"]
+    assert listed and all(set(i) == ROW_KEYS for i in listed)
+    assert set(results[3][1]) == ROW_KEYS | {"reason_codes", "rule", "status", "owner_line"}
     seen = json.dumps(fake.sent).upper()
     for secret in PATIENT_SECRETS:
         assert secret not in seen, secret
     assert "CB0000" not in seen                      # the claim ids of the invented store
     assert "2026-04-01" not in seen                  # the date of one claim
+
+
+def test_the_screen_the_person_is_on_comes_with_the_question(site):
+    fid = _an_item_id(site)
+    for screen, want in (({"tab": "worklist"}, "[On screen: the Worklist page]"), ({"item": fid}, f"[On screen: item {fid}]"),
+                         ({"tab": "upload"}, "[On screen: the Upload page]"), ({"tab": "<script>"}, None),
+                         ({"item": "not-an-id"}, None), ("worklist", None)):
+        r, fake = ask(site, [([text("Seen.")], "end_turn")], question="What is on this screen?", screen=screen)
+        assert r.status_code == 200, r.text
+        last = fake.sent[0]["messages"][-1]["content"]
+        assert last == (f"{want}\nWhat is on this screen?" if want else "What is on this screen?"), (screen, last)
+
+
+@pytest.mark.parametrize("call", [("item", {"id": "f" * 24}), ("item", {"id": "1; DROP TABLE findings"})])
+def test_an_item_the_site_does_not_have_is_told_to_the_model(site, call):
+    r, fake = ask(site, [([tool_use(*call)], "tool_use"), ([text("No such item.")], "end_turn")])
+    assert r.status_code == 200
+    (err, got), = tool_results(fake.sent)
+    assert err is True and got["error"]
+
+
+def _document(site, fmt, blocks, title="Work now by payer"):
+    r, fake = ask(site, [([tool_use("count", {"list": "work_now"})], "tool_use"),
+                         ([tool_use("make_document", {"format": fmt, "title": title, "blocks": blocks}, "tu2")], "tool_use"),
+                         ([text("Your file is ready.")], "end_turn")], question=f"Make a {fmt} of Work now")
+    assert r.status_code == 200, r.text
+    return r.json(), tool_results(fake.sent)
+
+
+TABLE = {"table": {"columns": ["Payer", "Items", "Dollars"],
+                   "rows": [["Testcare Health", 6, 705.6], ["=HYPERLINK(\"x\")", 1, "@SUM(A1)"], ["-5 is text", "+1", -12.5]]}}
+BLOCKS = [{"heading": "Work now"}, {"paragraph": "Six items, $705.60."}, {"bullets": ["One", "Two"]}, TABLE]
+
+
+def test_a_word_document_of_the_figures(site):
+    from docx import Document
+    out, results = _document(site, "docx", BLOCKS)
+    (f,) = out["files"]
+    assert f["name"] == "Work_now_by_payer.docx" and f["mime"].endswith("wordprocessingml.document")
+    assert results[-1] == (False, {"made": f["name"], "format": "docx", "bytes": len(base64.b64decode(f["b64"]))})
+    doc = Document(io.BytesIO(base64.b64decode(f["b64"])))
+    words = [p.text for p in doc.paragraphs]
+    assert "Work now by payer" in words and "Six items, $705.60." in words and "One" in words
+    cells = [[c.text for c in row.cells] for row in doc.tables[0].rows]
+    assert cells[0] == ["Payer", "Items", "Dollars"] and cells[1] == ["Testcare Health", "6", "705.60"]
+
+
+def test_a_workbook_keeps_figures_as_numbers_and_never_runs_a_formula(site):
+    import openpyxl
+    out, _results = _document(site, "xlsx", BLOCKS)
+    (f,) = out["files"]
+    wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(f["b64"])))
+    ws = wb[wb.sheetnames[0]]
+    rows = [[c.value for c in r] for r in ws.iter_rows()]
+    assert rows[0] == ["Payer", "Items", "Dollars"] and rows[1] == ["Testcare Health", 6.0, 705.6]
+    assert all(c.data_type != "f" for r in ws.iter_rows() for c in r)
+    assert rows[2][0].startswith("'=") and rows[2][2].startswith("'@") and rows[3][0] == "'-5 is text" and rows[3][2] == -12.5
+
+
+def test_a_csv_of_the_tables(site):
+    out, _results = _document(site, "csv", BLOCKS)
+    (f,) = out["files"]
+    rows = list(csv.reader(io.StringIO(base64.b64decode(f["b64"]).decode("utf-8-sig"))))
+    assert rows[0] == ["Payer", "Items", "Dollars"] and rows[1] == ["Testcare Health", "6", "705.60"]
+    assert rows[2][0].startswith("'=") and rows[3][1] == "'+1"
+
+
+def test_a_pdf_of_the_figures(site):
+    out, _results = _document(site, "pdf", BLOCKS)
+    (f,) = out["files"]
+    assert f["mime"] == "application/pdf" and base64.b64decode(f["b64"]).startswith(b"%PDF")
+
+
+@pytest.mark.parametrize("fmt,blocks", [("docx", []), ("xlsx", [{"paragraph": "no table"}]), ("csv", [{"heading": "x"}]),
+                                        ("docx", [{"table": {"columns": [], "rows": []}}]), ("rtf", BLOCKS),
+                                        ("docx", [{"table": {"columns": ["a"], "rows": [["x"]] * 2001}}])])
+def test_a_document_the_maker_cannot_make_is_told_to_the_model(site, fmt, blocks):
+    out, results = _document(site, fmt, blocks)
+    assert out["files"] == [] and results[-1][0] is True and results[-1][1]["error"]
+
+
+def test_at_most_three_files_a_question(site):
+    make = [tool_use("make_document", {"format": "csv", "title": f"T{i}", "blocks": [TABLE]}, f"m{i}") for i in range(4)]
+    r, fake = ask(site, [(make, "tool_use"), ([text("Made.")], "end_turn")])
+    assert r.status_code == 200 and len(r.json()["files"]) == 3
+    assert [e for e, _ in tool_results(fake.sent)] == [False, False, False, True]
 
 
 def test_ask_is_behind_the_sign_in_off_without_a_key_and_refuses_a_cross_site_form(site):
@@ -151,46 +272,40 @@ def test_a_bad_conversation_is_a_400_and_never_reaches_the_model(site):
     assert fake.sent == []
 
 
-def test_it_stops_after_its_lookups_and_still_answers(site):
+def test_it_stops_after_its_calls_and_still_answers(site):
     n = site.chat.MAX_ROUNDS + 1
     r, fake = ask(site, [([tool_use("count", {"list": "work_now"}, f"t{i}")], "tool_use") for i in range(n)])
     assert r.status_code == 200 and r.json()["answer"]
     assert len(fake.sent) == n
 
 
-def test_the_question_and_the_answer_are_never_logged(site):
+def test_a_refusal_is_said_in_words(site):
+    r, _fake = ask(site, [([], "refusal")])
+    assert r.status_code == 200 and "could not answer" in r.json()["answer"]
+
+
+def test_the_question_and_the_answer_are_never_logged_and_the_tokens_are(site):
     from remitwatch import runlog
     logged = []
     real = runlog.event
     site.monkeypatch.setattr(runlog, "event", lambda *a, **k: logged.append((a, k)) or real(*a, **k))
-    r, _fake = ask(site, [([text("ZEBRA-ANSWER-7731")], "end_turn")], question="PURPLE-ELEPHANT-4410 in Work now?")
+    r, _fake = ask(site, [([tool_use("count", {"list": "work_now"})], "tool_use"), ([text("ZEBRA-ANSWER-7731")], "end_turn")],
+                   question="PURPLE-ELEPHANT-4410 in Work now?")
     assert r.status_code == 200
     assert logged and all("PURPLE" not in json.dumps(x, default=str) and "ZEBRA" not in json.dumps(x, default=str) for x in logged)
+    (args, fields), = [x for x in logged if x[0][:2] == ("chat", "asked")]
+    assert fields["input_tokens"] == 2400 and fields["output_tokens"] == 300 and fields["cache_read_input_tokens"] == 1800
+    assert fields["tool_calls"] == 1 and fields["files"] == 0 and isinstance(fields["ms"], int)
 
 
 def test_a_model_error_is_said_in_words(site):
     class Boom:
-        messages = None
-
         def __init__(self):
             self.messages = self
+            self.beta = self
 
         def create(self, **kw):
             raise RuntimeError("upstream said ORCHARD")
     site.monkeypatch.setattr(site.chat, "_client", lambda: Boom())
     r = site.c.post(ASK, json={"messages": [{"role": "user", "text": "How much?"}]}, headers=H)
     assert r.status_code == 502 and "ORCHARD" not in r.text
-
-
-def test_a_model_without_the_fallback_is_asked_without_it(site):
-    site.monkeypatch.setenv("REMITWATCH_CHAT_MODEL", "claude-haiku-5-5")
-    site.monkeypatch.setenv("REMITWATCH_CHAT_EFFORT", "low")
-    r, fake = ask(site, [([text("Quick.")], "end_turn")])
-    assert r.status_code == 200
-    assert fake.sent[0]["model"] == "claude-haiku-5-5" and fake.sent[0]["output_config"] == {"effort": "low"}
-    assert "fallbacks" not in fake.sent[0] and "betas" not in fake.sent[0]
-
-
-def test_a_refusal_is_said_in_words(site):
-    r, _fake = ask(site, [([], "refusal")])
-    assert r.status_code == 200 and "could not answer" in r.json()["answer"]
