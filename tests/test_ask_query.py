@@ -1,8 +1,8 @@
 """Ask's open door (remitwatch/ask_query.py, the owner's decision of 7 Dec 2026): read-only SQL over the store, under
 SQLite's own authorizer. A query gives the store's own figures; nothing can be written, attached or run but a SELECT;
 the tables that hold no analysis (meta, files, uploads, documents) cannot be read; patients' names and ids only where the
-site shows them (REMITWATCH_SHOW_PHI); the clinicians' columns and the Providers tables only with the owner's password
-where one is set; a query stops after its time and gives at most its rows; the ledger is read where the server keeps it;
+site shows them (REMITWATCH_SHOW_PHI); the clinicians' columns and the Providers tables for everyone signed in, with or
+without the owner's password (the owner's decision of 7 Dec 2026: Ask is not locked to the owner); a query stops after its time and gives at most its rows; the ledger is read where the server keeps it;
 a document's query block writes every row into the file while the model sees the count. Invented data only."""
 import base64
 import io
@@ -36,8 +36,8 @@ def site(tmp_path, monkeypatch):
                                  db=str(tmp_path / "s.sqlite"), tmp=tmp_path)
 
 
-def run(site, sql, owner=True):
-    return site.chat.run_tool("query", {"sql": sql}, {"files": [], "owner": owner})
+def run(site, sql):
+    return site.chat.run_tool("query", {"sql": sql}, {"files": []})
 
 
 def direct(site, sql):
@@ -83,29 +83,27 @@ def test_patients_names_only_where_the_site_shows_them(site):
     assert not err and ["ORCHARD"] in out["rows"]
 
 
-def test_the_clinicians_open_with_the_owners_password_where_one_is_set(site):
+def test_the_clinicians_are_open_to_everyone_signed_in_with_or_without_an_owners_password(site):
+    # the owner's decision of 7 Dec 2026: Ask is not locked to the owner
     sql = "SELECT rendering_provider_npi, SUM(paid_cents) FROM lines GROUP BY 1"
-    out, err = run(site, sql, owner=False)
-    assert not err                                  # no owner's password set: open to everyone, as the Providers tab
-    site.monkeypatch.setattr(site.api, "OWNER_PASSWORD", OWNER_PW)
-    out, err = run(site, sql, owner=False)
-    assert err is True and "owner's password" in out["error"]
-    out, err = run(site, "SELECT COUNT(*) FROM provider_days", owner=False)
-    assert err is True
-    out, err = run(site, sql, owner=True)
-    assert not err
+    for pw in ("", OWNER_PW):
+        site.monkeypatch.setattr(site.api, "OWNER_PASSWORD", pw)
+        out, err = run(site, sql)
+        assert not err, out
+        # the Providers tab's tables are readable too (this invented store has none of them)
+        assert site.q._policy({}).table_ok("main", "provider_days") and site.q._policy({}).column_ok("claims", "rendering_provider_npi")
 
 
-def test_the_owner_state_comes_from_the_request_as_on_the_providers_tab(site):
+def test_a_question_about_the_clinicians_needs_no_owners_password_sent(site):
     site.monkeypatch.setattr(site.api, "OWNER_PASSWORD", OWNER_PW)
     sql = "SELECT rendering_provider_npi, COUNT(*) FROM claims GROUP BY 1"
-    for headers, refused in (({}, True), ({"X-Owner-Password": OWNER_PW}, False)):
+    for headers in ({}, {"X-Owner-Password": "not-the-password"}, {"X-Owner-Password": OWNER_PW}):
         fake = FakeClient([([tool_use("query", {"sql": sql})], "tool_use"), ([text("x")], "end_turn")])
         site.monkeypatch.setattr(site.chat, "_client", lambda: fake)
         r = site.c.post("/api/chat", json={"messages": [{"role": "user", "text": "Lines by clinician?"}]}, headers=dict(H, **headers))
         assert r.status_code == 200, r.text
         (err, got), = tool_results(fake.sent)
-        assert bool(err) is refused, got
+        assert not err, got
 
 
 def test_a_long_query_stops_and_says_so(site):
@@ -120,17 +118,17 @@ def test_at_most_the_rows_come_back_and_the_rest_are_counted_as_more(site):
 
 
 def test_the_schema_lists_what_may_be_read(site):
-    out, err = site.chat.run_tool("schema", {}, {"files": [], "owner": True})
+    out, err = site.chat.run_tool("schema", {}, {"files": []})
     assert not err
     names = {t["table"] for t in out["tables"]}
     assert {"claims", "lines", "findings", "adjustments"} <= names and not names & {"meta", "files", "uploads"}
     claims = next(t for t in out["tables"] if t["table"] == "claims")
     assert "patient_last" not in claims["columns"] and "procedure_code" not in claims["columns"]
     assert any("Patients' names" in n for n in out["notes"])
-    site.monkeypatch.setattr(site.api, "OWNER_PASSWORD", OWNER_PW)
-    out, _ = site.chat.run_tool("schema", {"table": "claims"}, {"files": [], "owner": False})
-    assert "rendering_provider_npi" not in out["tables"][0]["columns"]
-    out, err = site.chat.run_tool("schema", {"table": "meta"}, {"files": [], "owner": True})
+    site.monkeypatch.setattr(site.api, "OWNER_PASSWORD", OWNER_PW)          # the clinicians' columns stay listed for everyone
+    out, _ = site.chat.run_tool("schema", {"table": "claims"}, {"files": []})
+    assert "rendering_provider_npi" in out["tables"][0]["columns"] and not any("owner" in n for n in out["notes"])
+    out, err = site.chat.run_tool("schema", {"table": "meta"}, {"files": []})
     assert err is True
 
 
@@ -154,7 +152,7 @@ def test_the_ledger_is_read_where_the_server_keeps_it(site):
     site.monkeypatch.setattr(site.api, "db", lambda: real())            # the serverless site reads its dashboard copy
     out, err = run(site, "SELECT COUNT(*) FROM ledger.postings")
     assert err is True                                                   # no ledger there
-    out, _ = site.chat.run_tool("schema", {}, {"files": [], "owner": True})
+    out, _ = site.chat.run_tool("schema", {}, {"files": []})
     assert any("not read on this site" in n for n in out["notes"])
 
 

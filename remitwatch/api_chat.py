@@ -4,7 +4,8 @@ A signed-in person types a question in the Ask panel, which stays at the bottom 
 (REMITWATCH_CHAT_MODEL, default claude-sonnet-5-5, at REMITWATCH_CHAT_EFFORT, default medium: the owner's choice) answers it
 by calling the read-only tools below. Each figure tool runs the dashboard's own code: the Worklist's counts and lists
 (api_ema.count, api_ema.split, api.findings, under api_ema._where's filters), the Providers tab's clinician figures
-(activity.overview, activity.detail, behind the owner's password where the site has one, as on that tab) and the Results
+(activity.overview, activity.detail: for everyone signed in, since Ask is not locked to the owner, the owner's decision of
+7 Dec 2026, though the Providers tab itself keeps the owner's password) and the Results
 tab's figures (what RemitWatch's work brought back, by payer, finding type, action and person; the scoreboard). So every
 figure it gives is the one the pages show (CLAUDE.md, "The dashboard is the answer"). On request it makes a document of those figures (Word, Excel, CSV or PDF), which goes
 back to the browser to save and is kept nowhere. It knows which screen the person is on. It decides nothing: no state,
@@ -335,8 +336,6 @@ def tool_item(args: dict, ctx: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- the clinicians and the Results tab
-OWNER_WORDS = ("The clinicians' figures open with the owner's password on this site: open the Providers tab, type it there, "
-               "then ask again.")
 MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 DROP = ("lists", "spot", "settings", "labels", "minute_labels", "cost_labels", "errors", "snapshots", "baseline")
 # a money row's bare amounts (results._sum_rows, _by_event: {key, n, cents, a, b, c}) are cents too
@@ -389,11 +388,6 @@ def _months(args: dict) -> tuple[str, str]:
     return (a, b) if a <= b else (b, a)
 
 
-def _owner(ctx: dict) -> None:
-    if not ctx.get("owner"):
-        raise ToolError(OWNER_WORDS)
-
-
 def _activity(fn, *args) -> dict:
     out = _api()._activity(fn, *args)
     if not out.get("ready"):
@@ -402,7 +396,6 @@ def _activity(fn, *args) -> dict:
 
 
 def tool_providers(args: dict, ctx: dict) -> dict:
-    _owner(ctx)
     from . import activity
     a, b = _months(args)
     out = _activity(activity.overview, a, b)
@@ -449,7 +442,6 @@ def _who(who: Any) -> str:
 
 
 def tool_provider(args: dict, ctx: dict) -> dict:
-    _owner(ctx)
     from . import activity
     pid = _who(args.get("who"))
     a, b = _months(args)
@@ -711,7 +703,7 @@ def run_tool(name: str, args: Any, ctx: Optional[dict] = None) -> tuple[dict, bo
     if name not in RUN or not isinstance(args, dict):
         return {"error": "No such tool."}, True
     try:
-        return RUN[name](args, ctx if ctx is not None else {"files": [], "owner": False}), False
+        return RUN[name](args, ctx if ctx is not None else {"files": []}), False
     except ToolError as exc:
         return {"error": str(exc)}, True
     except HTTPException:
@@ -885,14 +877,14 @@ def _create(client, messages: list) -> Any:
 USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
-def answer(raw_messages: Any, client=None, screen: Any = None, owner: bool = False) -> dict:
+def answer(raw_messages: Any, client=None, screen: Any = None) -> dict:
     """Answer the last question in the conversation: the model calls the tools until it can answer, at most MAX_ROUNDS."""
     from . import runlog
     messages = _history(raw_messages, _screen(screen))
     client = client or _client()
     used: list[str] = []
     files: list[dict] = []
-    ctx = {"files": files, "owner": bool(owner)}
+    ctx = {"files": files}
     tokens = dict.fromkeys(USAGE, 0)
     started = time.monotonic()
     text, stop, rnd = "", "", 0
@@ -939,9 +931,8 @@ def chat(request: Request, body: dict = Body(...), _: str = Depends(_user)):
     if not isinstance(body, dict):
         raise HTTPException(400, "Send the question as messages: [{role, text}].")
     try:
-        # the clinicians' figures open as the Providers tab opens them: with no owner's password set, or with it sent
-        owner = _api().owner_state(request) == "open"
-        return answer(body.get("messages"), screen=body.get("screen"), owner=owner)
+        # everyone signed in asks the same Ask (the owner's decision of 7 Dec 2026: not locked to the owner)
+        return answer(body.get("messages"), screen=body.get("screen"))
     except HTTPException:
         raise
     except Exception as exc:     # the model or the network: said in words, never with a value from the data

@@ -18,8 +18,6 @@
   }
   async function post(path, body){
     const headers = {'Content-Type': 'application/json', 'X-Requested-With': 'remitwatch'};
-    // the clinicians' figures open as the Providers tab opens them: the owner's password typed there rides along
-    try { if(typeof state !== 'undefined' && state && state.ownerKey) headers['X-Owner-Password'] = state.ownerKey; } catch(e){ /* not the dashboard */ }
     const r = await fetch(path, {method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify(body)});
     let b = null; try { b = await r.json(); } catch(e){ b = null; }
     if(!r.ok) throw new Error((b && typeof b.detail === 'string' && b.detail) || ('Ask did not answer as expected (' + r.status + ').'));

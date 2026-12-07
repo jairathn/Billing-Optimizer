@@ -7,8 +7,8 @@ the pages:
 - the analytic tables only (the 835s, EMA's reports and ledger, the 837s, the items and their history, rates, Results,
   the self-audit, the Providers tab's tables); never meta, file names, uploads, fax or packet documents, or internal tables;
 - patients' names and ids only where the site shows them (REMITWATCH_SHOW_PHI, as the Worklist does);
-- the clinicians' columns of claims and lines and the Providers tab's tables only with the owner's password where one is
-  set (api.owner_state), as the Providers tab and the breakdown's per-clinician counts are gated.
+- the clinicians' columns and the Providers tab's tables for everyone signed in: Ask is not locked to the owner (the
+  owner's decision of 7 Dec 2026), though the Providers tab itself still opens with the owner's password.
 A query runs at most QUERY_SECONDS; at most QUERY_ROWS rows go back to the model (a document's query block writes up to
 api_chat.MAX_ROWS into the file, and the model sees only the count). Nothing a query returns is logged: the event log keeps
 counts and time. A figure worked out here is the model's own arithmetic, not a dashboard figure: the instructions have it
@@ -31,7 +31,7 @@ CELL_CHARS = 300
 TABLES = {
     "claims": "One row per claim answer in an 835 (a payer's answer to one claim): claim_key, transaction_key, payer, "
               "status, dates, amounts in cents, the patient (name columns only where the site shows names) and the "
-              "rendering clinician (owner's password where one is set).",
+              "rendering clinician.",
     "lines": "One row per service line a payer answered in an 835: line_key, claim_key, procedure_code, modifiers, units, "
              "charge_cents, allowed_cents, paid_cents, service_date, payment_date, payer.",
     "adjustments": "The payer's adjustments (CAS) per claim or line: group_code (CO, PR, OA, PI), reason_code (the CARC), "
@@ -90,7 +90,7 @@ TABLES = {
     "hindsight_listed": "Items the self-audit's hindsight check listed.",
     "hindsight_misses": "Money the hindsight check found with no item.",
     "archive_findings": "Old items moved to the cold archive.",
-    "providers": "The rendering clinicians on the remittances (owner's password where one is set).",
+    "providers": "The rendering clinicians on the remittances.",
     "provider_roster": "The Providers tab's clinicians: name, role, tier.",
     "provider_days": "Each clinician's clinic days: patients, visits, new visits, biopsies, allowed (Providers tab).",
     "provider_services": "Each clinician's services by month and code: items, units, charges, allowed, paid.",
@@ -119,35 +119,21 @@ PHI_COLUMNS = {
     "finding_events": {"note"},
     "item_reports": {"note"},
 }
-# the clinicians: with the owner's password where one is set, as the Providers tab and the breakdown's per-clinician counts
-OWNER_COLUMNS = {
-    "claims": {"rendering_provider_name", "rendering_provider_last", "rendering_provider_first", "rendering_provider_npi",
-               "rendering_provider_id", "rendering_provider_id_qual"},
-    "lines": {"rendering_provider_npi"},
-    "exposure": {"npi"},
-    "exposure_daily": {"npi"},
-}
-OWNER_TABLES = {"providers", "provider_roster", "provider_days", "provider_services", "provider_payers", "provider_panels",
-                "provider_recall", "provider_cohorts", "provider_tiers", "provider_ema_days", "provider_ema_lag"}
 DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "sqlite_offset"}
 
 
 class _Policy:
-    def __init__(self, show_phi: bool, owner: bool, ledger: bool):
-        self.show_phi, self.owner, self.ledger = show_phi, owner, ledger
+    def __init__(self, show_phi: bool, ledger: bool):
+        self.show_phi, self.ledger = show_phi, ledger
         self.refused: list[str] = []
 
     def table_ok(self, db: str | None, table: str) -> bool:
         if db == "ledger":
             return self.ledger and table in LEDGER_TABLES
-        if table not in TABLES:
-            return False
-        return self.owner or table not in OWNER_TABLES
+        return table in TABLES
 
     def column_ok(self, table: str, col: str) -> bool:
-        if not self.show_phi and col in PHI_COLUMNS.get(table, ()):
-            return False
-        return self.owner or col not in OWNER_COLUMNS.get(table, ())
+        return self.show_phi or col not in PHI_COLUMNS.get(table, ())
 
     def authorizer(self, action: int, a1: Any, a2: Any, db: Any, _src: Any) -> int:
         if action == sqlite3.SQLITE_SELECT or action == getattr(sqlite3, "SQLITE_RECURSIVE", -1):
@@ -174,10 +160,9 @@ class _Policy:
 
 
 def _policy(ctx: dict) -> _Policy:
-    a = _api()
-    # open to everyone where no owner's password is set, as the Providers tab is (api.owner_state)
-    owner = bool(ctx.get("owner")) or not getattr(a, "OWNER_PASSWORD", "")
-    return _Policy(show_phi=bool(getattr(a, "SHOW_PHI", False)), owner=owner, ledger=False)
+    # everyone signed in reads the same (the owner's decision of 7 Dec 2026: Ask is not locked to the owner); patients'
+    # names and ids only where the site shows them
+    return _Policy(show_phi=bool(getattr(_api(), "SHOW_PHI", False)), ledger=False)
 
 
 def _connect(policy: _Policy) -> sqlite3.Connection:
@@ -231,11 +216,7 @@ def run_sql(sql: Any, ctx: dict, limit: int = QUERY_ROWS) -> dict:
     except sqlite3.DatabaseError as exc:
         if policy.refused:
             what = "; ".join(dict.fromkeys(policy.refused))
-            gated = any(w.split()[-1].split(".")[0] in OWNER_TABLES or w.split()[-1].split(".")[-1] in
-                        {c for s in OWNER_COLUMNS.values() for c in s} for w in policy.refused)
-            hint = (" The clinicians' figures open with the owner's password on this site: the person types it on the "
-                    "Providers tab, then asks again." if gated and not policy.owner else
-                    " Patients' names and ids are shown on this site only where it shows names on its pages." if not policy.show_phi
+            hint = (" Patients' names and ids are shown on this site only where it shows names on its pages." if not policy.show_phi
                     and any(w.split()[-1].split(".")[-1] in {c for s in PHI_COLUMNS.values() for c in s} for w in policy.refused)
                     else " Use the schema tool for what can be read.")
             raise ToolError(f"Not readable here: {what}.{hint}") from None
@@ -275,8 +256,6 @@ def tool_schema(args: dict, ctx: dict) -> dict:
     note = []
     if not policy.ledger:
         note.append("EMA's Production ledger (ledger.postings) is not read on this site.")
-    if not policy.owner and _api().OWNER_PASSWORD:
-        note.append("The clinicians' columns and the Providers tables open with the owner's password.")
     if not policy.show_phi:
         note.append("Patients' names and ids are not shown on this site.")
     return {"tables": out, "money": "Every *_cents column is in cents: divide by 100 for dollars.",

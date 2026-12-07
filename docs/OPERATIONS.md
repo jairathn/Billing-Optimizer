@@ -448,8 +448,9 @@ much is in Work now for radiation?", "Which payers have the most denied dollars?
 this week?", "How are each clinician's collections this year?", "What has RemitWatch brought back this month, and who
 worked it?") and press Enter. The answer takes a few seconds and comes from the dashboard's own figures (the Worklist and
 Today, the Providers tab, the Results tab), so its figures match the pages. A clinician's collections are what insurers
-paid on their services, by month of service, from the remittances (patient payments are not in them), and they open
-with the owner's password where the site has one, as the Providers tab does: type it on that tab first, then ask; when the data cannot answer a question, Ask says
+paid on their services, by month of service, from the remittances (patient payments are not in them). Ask answers
+them for everyone signed in, with no owner's password (the owner's decision of 7 Dec 2026: Ask is not locked to the
+owner); the Providers tab itself still opens with the owner's password. When the data cannot answer a question, Ask says
 so and names the page to look on. It knows the screen you are on, so "this screen" and "this item" work with an item
 open. Ask for a document ("Make a Word document of the ten largest items due this week", "an Excel sheet of Work now by
 payer", a CSV or a PDF) and a download link appears under the answer; the file is made from the same figures and kept
@@ -467,8 +468,8 @@ after 20 seconds and returns at most 200 rows (a document's query writes up to 2
 What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
 (REMITWATCH_SHOW_PHI; elsewhere they cannot be read, and a typed name or id is masked before the model sees it: a
 patient's name the store holds, anything shaped like a claim or member id, a long number and a birth date, while codes,
-dollars, months and the clinicians' and staff's names stay), and the clinicians' figures only with the owner's password
-where one is set. So Ask never sees more than the pages show the person asking. The
+dollars, months and the clinicians' and staff's names stay); the clinicians' figures are open to everyone signed in.
+So Ask never sees a patient's details the pages do not show the person asking. The
 question and the answer are not logged anywhere: the event log keeps only how many lookups a question took, how long,
 and its token counts (input, output, cached), which give the cost. The conversation lives in that browser tab only.
 

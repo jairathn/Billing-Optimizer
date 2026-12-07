@@ -365,15 +365,16 @@ def test_a_clinicians_collections_are_the_providers_tabs_own_figures(clinic):
     assert "PATIENT0" not in seen and "TWICE" not in seen          # the invented patients of that store
 
 
-def test_the_clinicians_figures_open_with_the_owners_password_as_the_providers_tab_does(clinic):
+def test_the_clinicians_figures_are_everyones_in_ask_with_or_without_the_owners_password(clinic):
+    # the owner's decision of 7 Dec 2026: "Ask shouldn't be locked to Owners". The Providers tab keeps its password; Ask
+    # answers anyone signed in, whatever header comes with the question
     clinic.monkeypatch.setattr(clinic.api, "OWNER_PASSWORD", OWNER_PW)
     call = [([tool_use("providers", {"from": "2026-03", "to": "2026-04"})], "tool_use"), ([text("x")], "end_turn")]
-    r, fake = ask_with(clinic, call)
-    (err, got), = tool_results(fake.sent)
-    assert r.status_code == 200 and err is True and "owner's password" in got["error"]
-    r, fake = ask_with(clinic, call, headers={"X-Owner-Password": OWNER_PW})
-    (err, got), = tool_results(fake.sent)
-    assert r.status_code == 200 and not err and len(got["providers"]) == 2
+    for headers in (None, {"X-Owner-Password": "not-the-password"}, {"X-Owner-Password": OWNER_PW}):
+        r, fake = ask_with(clinic, call, **({"headers": headers} if headers else {}))
+        (err, got), = tool_results(fake.sent)
+        assert r.status_code == 200 and not err and len(got["providers"]) == 2, got
+    assert clinic.c.get("/api/activity/overview?from=2026-03&to=2026-04", headers={"X-Requested-With": "remitwatch"}).status_code in (401, 403)
     # the Results tab is everyone's, as on the page
     r, fake = ask_with(clinic, [([tool_use("results", {})], "tool_use"), ([text("x")], "end_turn")])
     (err, got), = tool_results(fake.sent)
