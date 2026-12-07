@@ -1533,7 +1533,13 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
     void = [r for r in rows if r["kind"] == "charge_void"]
     hint = str(f.get("hint") or "")
     noted = any(a.get("has_note") for a in fx["ar"])
-    nobody = ("" if started else ("; EMA's billing note names no appeal, call or resubmission" if noted else " and nobody has worked it"))
+    # #706 (a): a new claim to the payer the denial points to that EMA's A/R shows is a day of work, though no rule holds
+    # the item: the words name it, never 'nobody has worked it' (the review of 7 Dec 2026, K706-3)
+    from . import settled as G
+    claimed = "" if started else (G.new_claim_words(fx) or "")
+    more = f" {claimed}." if claimed else ""
+    nobody = ("" if started or claimed else ("; EMA's billing note names no appeal, call or resubmission" if noted else
+                                            " and nobody has worked it"))
 
     def done(text: str, marks: list[int], strength: str = "one_source", why: str | None = None):
         if started:
@@ -1659,19 +1665,19 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
         s_, n_, st_, why_ = _short_sentence(conn, fx, story, st, today)
         return done(s_, n_, st_, why_)
     if str(f.get("carc") or "") in COB_CARCS:
-        s_, n_, st_, why_ = _cob_sentence(fx, story, st, today)
+        s_, n_, st_, why_ = _cob_sentence(fx, story, st, today, claimed)
         return done(s_, n_, st_, why_)
     if oc == "auto_written_off":
         proven = o.get("evidence_level") == "rule_proven"
         ns = _mark(rows, "adj_at_posting") + _mark(rows, "own_remit") + (_mark(rows, "era") if proven else [])
-        if started:
+        if started or claimed:
             lead = "EMA shows this claim as Resolved;" if resolved else "EMA shows this line closed;"
         else:
             lead = ("EMA shows this claim as Resolved, but nobody worked this line." if resolved else
                     "EMA shows this line closed, but nobody worked it.")
         evid = "Recorded by EMA's ERA export." if proven else "Inferred from the posting date."
         return done(f"{lead} EMA's posting rule wrote off the denial ({carcs}, {wo}) on {day(o.get('outcome_on'))}, the day the payer's remittance "
-                    f"was posted. The payer paid nothing.{window} {evid} {_refs(ns)}", ns, "proven" if proven else "inferred",
+                    f"was posted. The payer paid nothing.{more}{window} {evid} {_refs(ns)}", ns, "proven" if proven else "inferred",
                     None if proven else "posting day: an adjustment posted the day the remittance posted is EMA's posting rule")
     if oc == "written_off_while_pending":
         ns = _mark(rows, "adj_at_posting") + _mark(rows, "own_remit")
@@ -1716,9 +1722,9 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
         ns += _mark(rows, "ar", limit=1)
         shows = (f"EMA shows {usd(open_)} still open" if (open_ or 0) > 0 else
                  "EMA shows the line closed with no payment on it" if (open_ or 0) == 0 else f"EMA shows a credit of {usd(-open_)}")
-        return done(f"{head}: {f.get('payer_group') or 'the payer'} answered {carcs} {_refs(ns)}, and {shows}.{window}", ns,
+        return done(f"{head}: {f.get('payer_group') or 'the payer'} answered {carcs} {_refs(ns)}, and {shows}.{more}{window}", ns,
                     "proven" if fx["r835"]["rows"] and (open_ or 0) > 0 else "one_source")
-    return done(f"{head}: {f.get('payer_group') or 'the payer'} answered {carcs} {_refs(ns)}.{window}", ns)
+    return done(f"{head}: {f.get('payer_group') or 'the payer'} answered {carcs} {_refs(ns)}.{more}{window}", ns)
 
 
 def _started_words(st: dict, conn: sqlite3.Connection | None = None, finding_id: str | None = None) -> str:
@@ -1823,9 +1829,10 @@ def _short_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, t
     return (f"{head}{ema}{window}", ns, "one_source", None)
 
 
-def _cob_sentence(fx: dict, story: dict, st: dict, today: str) -> tuple[str, list[int], str, str | None]:
+def _cob_sentence(fx: dict, story: dict, st: dict, today: str, claimed: str = "") -> tuple[str, list[int], str, str | None]:
     """A coordination-of-benefits denial (CARC 22): the payer says another plan pays first; what it said before, what the
-    patient paid, and whether EMA posted the payer's reversal."""
+    patient paid, and whether EMA posted the payer's reversal. claimed: the new claim to another payer EMA's A/R shows
+    (settled.new_claim_words), named when no rule holds the item."""
     f = fx["item"]
     rows = story["rows"]
     grp = f.get("payer_group") or "the payer"
@@ -1844,6 +1851,8 @@ def _cob_sentence(fx: dict, story: dict, st: dict, today: str) -> tuple[str, lis
         parts.append(f"The patient has paid {usd(pat)} on this line.")
     if rev and tot["n"] and tot["balance"] <= 0:
         parts.append("EMA never posted the reversal, so it still shows the line settled.")
+    if claimed:
+        parts.append(f"{claimed}.")
     parts.append("This is a task to find the plan that pays first, not an appeal." + _window(st.get("deadline"), today, st.get("legal_deadline"),
                                                                                              "cob", basis=st.get("deadline_basis")))
     return " ".join(parts), ns, "one_source", None

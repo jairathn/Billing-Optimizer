@@ -1025,16 +1025,24 @@ def _new_claim_item(fx: dict) -> bool:
             and bool(f.get("payment_date")) and _says_other_payer(fx))
 
 
-def _not_the_denier(group: Any, f: dict) -> bool:
-    """A payer group EMA names that is not the payer that denied: another company (same_company), and never traditional
-    Medicare beside traditional Medicare. EMA's own name for Medicare falls in another of Medicare's groups than the 835's
-    contractor (Medicare (other) beside Medicare KY (CGS J15)), and a new claim to Medicare after Medicare's denial is no
-    claim to another payer."""
-    denier = f.get("payer_group")
-    if not group or not denier or same_company(group, denier):
+def _is_the_payer(group: Any, f: dict) -> bool:
+    """A payer group EMA names that is the item's own payer: the same company (same_company), or traditional Medicare
+    beside traditional Medicare. EMA's own name for Medicare falls in another of Medicare's groups than the 835's
+    contractor (Medicare (other) beside Medicare KY (CGS J15)): both are Medicare. A Medicare Advantage plan is never
+    traditional Medicare."""
+    own = f.get("payer_group")
+    if not group or not own:
         return False
+    if same_company(group, own):
+        return True
     from .codes import normalize_payer
-    return {normalize_payer(group)[1], f.get("payer_kind") or normalize_payer(denier)[1]} != {"medicare"}
+    return {normalize_payer(group)[1], f.get("payer_kind") or normalize_payer(own)[1]} == {"medicare"}
+
+
+def _not_the_denier(group: Any, f: dict) -> bool:
+    """A payer group EMA names that is not the payer that denied (_is_the_payer): a new claim to Medicare after Medicare's
+    denial is no claim to another payer. A row that names no payer is none either."""
+    return bool(group) and bool(f.get("payer_group")) and not _is_the_payer(group, f)
 
 
 def _new_claim_rows(fx: dict, rows: list[dict]) -> list[dict]:
@@ -1097,21 +1105,51 @@ def new_claim_work(fx: dict) -> list[dict]:
     return [_new_claim_work(fx, rows) for _cid, rows in sorted(by_claim.items(), key=lambda kv: str(kv[0]))]
 
 
-def new_claim_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None) -> dict | None:
+def _claim_order(a: dict) -> tuple:
+    """A new claim's place among the bill's claims: its submission, then its id (the newest is the largest)."""
+    return S.submission_no(a.get("claim_id")), str(a.get("claim_id"))
+
+
+def _pending_whole(f: dict, pending: list[dict]) -> list[dict]:
+    """The review of 7 Dec 2026 (K706-2): the Payment Pending rows that hold the item on one payer, the payer of the
+    newest claim among them. A line item is one service under its codes: every row of that claim holds it. A claim-level
+    item (no line of its own: its services from evidence.unpaid) is held only when each of its services is pending on a
+    claim to that payer (the rows of the newest such claim for each service); one service on a new claim says nothing of
+    the others. [] when nothing holds the item."""
+    if not pending:
+        return []
+    top = max(pending, key=_claim_order)
+    if f.get("line_key"):
+        return [a for a in pending if a.get("claim_id") == top.get("claim_id")]
+    to = top.get("ar_payer_group")
+    theirs = [a for a in pending if same_company(a.get("ar_payer_group"), to)]
+    best: dict = {}
+    for a in theirs:
+        k = (str(a.get("svc") or "")[:10], a.get("cpt"))
+        best[k] = max(best.get(k, _claim_order(a)), _claim_order(a))
+    if not _keys(f) <= set(best):
+        return []
+    return [a for a in theirs if _claim_order(a) == best[(str(a.get("svc") or "")[:10], a.get("cpt"))]]
+
+
+def new_claim_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None, deadline: str | None = None) -> dict | None:
     """#706 (a), the judge's reads of 5 Dec 2026: a denial whose answer says another payer is the one to bill (CO-109, the
     coordination-of-benefits 22: _says_other_payer), answered by a new claim of the bill for the same service to another
     payer as the one that pays first, which EMA's newest A/R, pulled on or after the denial's payment date, shows Payment
     Pending with a balance, and nothing from that payer since: the denial's work is on file. It waits on that payer from
     the first A/R that showed the claim, for that payer's usual answer time (a claim's week added; a later follow-up date
     a person set in EMA wins), then it is a follow-up with that payer (work now, follow_up_due), never an appeal to the
-    payer that denied it. A newer A/R that shows the claim denied, rejected or invalid after it was Payment Pending is work
-    now (new_claim_denied_in_ema). None when the A/R shows no such claim, when the claim was never Payment Pending, or when
-    the newest A/R no longer lists it: the usual rules decide, as before (the history of a line that left the A/R keeps
-    no payer, so a claim gone from it is never known to be the new payer's). The mirror of P3 (second_pending_in_ema) for
-    the claim to the payer that pays first.
+    payer that denied it. The claim on EMA's A/R is work nobody can confirm, so the follow-up falls due at least two weeks
+    before the item's deadline (states.margin_cap, as _follow's: the review of 7 Dec 2026, K706-1). A claim-level item
+    waits only when each of its services is pending on a claim to that payer (_pending_whole, K706-2). A newer A/R that
+    shows the claim denied, rejected or invalid after it was Payment Pending is work now (new_claim_denied_in_ema). None
+    when the A/R shows no such claim, when the claim was never Payment Pending, when a claim-level item has a service no
+    such claim holds pending, or when the newest A/R no longer lists it: the usual rules decide, as before (the history
+    of a line that left the A/R keeps no payer, so a claim gone from it is never known to be the new payer's). The mirror
+    of P3 (second_pending_in_ema) for the claim to the payer that pays first.
     lost(work row): the day every window closed and its words once today is past it (states._past_every_window: the item's
     windows and the new payer's own limit for the claim), else None. The follow-up and the denied claim are then lost to
-    the deadline (work_unanswered_expired). The wait itself is never cut short."""
+    the deadline (work_unanswered_expired)."""
     from .ema_reports import status_class
     f = fx["item"]
     if not _new_claim_item(fx):
@@ -1123,10 +1161,13 @@ def new_claim_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None
     newest = max(str(a.get("as_of") or "") for a in rows)
     now = [a for a in rows if str(a.get("as_of") or "") == newest]
     pending = [a for a in now if a.get("status_class") == "pending" and int(a.get("balance") or 0) > 0]
-    pick = pending or [a for a in now if status_class(a.get("hist_first_status")) == "pending"
-                       and a.get("status_class") in ("rejected", "denied", "not_sent")]
+    held = _pending_whole(f, pending)
+    pick = held or [a for a in now if status_class(a.get("hist_first_status")) == "pending"
+                    and a.get("status_class") in ("rejected", "denied", "not_sent")]
     if not pick:
-        return None             # never Payment Pending (paid, or denied from the start): the usual rules decide
+        # never Payment Pending (paid, or denied from the start), or a claim-level item with a service still denied or on
+        # no new claim: the usual rules decide
+        return None
     # the newest claim of them, and every row of it (a duplicate row of the line counts once)
     cid = max((a.get("claim_id") for a in pick), key=lambda c: (S.submission_no(c), str(c)))
     mine = [a for a in pick if a.get("claim_id") == cid]
@@ -1139,7 +1180,7 @@ def new_claim_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None
     read = "; EMA also has a billing note on this line: read it then" if notes else ""
     work = _new_claim_work(fx, mine)
     seen = work["date"]
-    owed = sum(int(a.get("balance") or 0) for a in {(a.get("item_key"), a.get("cpt"), a.get("svc")): a for a in mine}.values())
+    owed = sum(int(a.get("balance") or 0) for a in {(a.get("item_key"), a.get("cpt"), a.get("svc")): a for a in held or mine}.values())
 
     def done(state: str, rule: str, text: str, rows_: list, follow: str | None = None) -> dict:
         shut = lost(work) if lost is not None and state == "work_now" else None
@@ -1156,7 +1197,7 @@ def new_claim_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None
         res["work"] = work
         res["appeal_block"] = "waiting" if state == "waiting" else "call"
         return res
-    if not pending:
+    if not held:
         a = mine[0]
         now_said = a.get("status") or "denied"
         row = dict(work, kind="new_claim_denied", date=newest, text=f"A/R of {_day(newest)}: the new claim to {to} {now_said}, "
@@ -1170,11 +1211,16 @@ def new_claim_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None
     fus = [e for e in work_ev if e.get("kind") == "follow_up" and str(e.get("follow_up") or "") > str(follow or "")]
     if fus:
         follow = max(str(e["follow_up"]) for e in fus)     # a later follow-up date a person set in EMA
+    # the claim on EMA's A/R is work nobody can confirm: due two weeks before the deadline at the latest (K706-1), unless
+    # that later follow-up date set the day
+    follow = S.margin_cap(follow, seen, deadline,
+                          max((str(e.get("follow_up") or "") for e in work_ev if e.get("kind") == "follow_up"), default="") or None)
     unknown = work["dated_by"] == "first_report"
     # the A/R that first showed the claim, said once: never when it is the newest A/R the words already name
     since = ("" if not unknown and seen == newest[:10] else
              ("already on the first A/R" if unknown else "first on the A/R") + f" of {_day(seen)}")
-    row = dict(work, kind="new_claim_pending", text=f"A/R of {_day(newest)}: {_usd(owed)} on a new claim to {to} (Primary coverage), "
+    on = "new claims" if len({a.get("claim_id") for a in held}) > 1 else "a new claim"
+    row = dict(work, kind="new_claim_pending", text=f"A/R of {_day(newest)}: {_usd(owed)} on {on} to {to} (Primary coverage), "
                "Payment Pending" + (f"; {since}" if since else ""))
     rows_ = [row] + notes[-1:] + fus[-1:]
     # short words: a basis is cut at 300 characters (states._decide's put); the row above and the next step say since when
@@ -1187,18 +1233,58 @@ def new_claim_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None
                 f"{to} about the claim{read}", rows_, follow)
 
 
+# a new claim's status classes (ema_reports.status_class) that carry the payer's answer, to work
+ANSWERED_CLASSES = ("denied", "rejected", "answered", "paid", "settled", "gave_up")
+
+
+def new_claim_words(fx: dict) -> str | None:
+    """The review of 7 Dec 2026 (K706-3): the new claim to another payer that gives the item a day of work
+    (new_claim_work), in words for an item no rule holds (an open item's basis, states._open_basis, and its story): the
+    claim's payer and its status on EMA's newest A/R, then what it asks for. The claim named is the newest one with an
+    answer to work or nothing open on it, else the newest. A claim with the payer's answer: work its answer. A claim
+    Payment Pending: the services of a claim-level item that no pending claim to that payer holds, or the payer's answer
+    on file. Never 'nobody has worked it'. None when EMA's A/R shows no such claim."""
+    if not _new_claim_item(fx):
+        return None
+    rows = _new_claims_after(fx)
+    if not rows:
+        return None
+    f = fx["item"]
+    newest = max(str(a.get("as_of") or "") for a in rows)
+    now = [a for a in rows if str(a.get("as_of") or "") == newest]
+    pending = [a for a in now if a.get("status_class") == "pending" and int(a.get("balance") or 0) > 0]
+    a = max([x for x in now if x not in pending] or now, key=_claim_order)
+    to = a.get("ar_payer_group")
+    head = f"EMA shows a new claim to {to}, {' '.join(str(a.get('status') or '').split()) or 'on its A/R'}"
+    if a.get("status_class") in ANSWERED_CLASSES:
+        return f"{head}: work its answer"
+    if a.get("status_class") != "pending":
+        return head
+    if int(a.get("balance") or 0) <= 0:
+        return f"{head}, $0 open on it"
+    held = {(str(x.get("svc") or "")[:10], x.get("cpt")) for x in pending if same_company(x.get("ar_payer_group"), to)}
+    left = [] if f.get("line_key") else sorted({c for s_, c in _keys(f) if (s_, c) not in held})
+    if left:
+        return f"{head}, without {', '.join(left)}"
+    answers = S._payer_answers_after(fx, str(f.get("payment_date") or "")[:10], [to], only=True)
+    return f"{head}; {to} answered it on {_day(answers[-1]['date'])}: work its answer" if answers else head
+
+
 # ------------------------------------------------------------------- a takeback being worked with the payer (#706 b)
-def takeback_call_pending(fx: dict, today: str, put, lost=None) -> dict | None:
+def takeback_call_pending(fx: dict, today: str, put, lost=None, deadline: str | None = None) -> dict | None:
     """#706 (b), the judge's reads of 5 Dec 2026: a takeback whose line EMA's A/R, pulled on or after the takeback, shows
     Payment Pending with a balance, under a billing note the note reader read as a call or portal check dated on or after
     the takeback (its own date, else the A/R that first showed it, as every billing note is dated: states.note_when;
     never a note already on the very first A/R, whose date is unknown), and nothing from the payer since the call: the
     takeback's work is on file. It waits on the payer from the call for the time the note allows, else a call's usual
     answer time (a later follow-up date a person set in EMA wins), then it is a follow-up with the payer (work now,
-    follow_up_due). Only the line's rows on the claim of the payer that took the money back (the payer EMA names on the
-    row, where it names one). None otherwise: the takeback's usual rules decide, as before.
+    follow_up_due). The note is work nobody can confirm, so the follow-up falls due at least two weeks before the item's
+    deadline (states.margin_cap, as _follow's: the review of 7 Dec 2026, K706-1). Only the line's rows on the claim of
+    the payer that took the money back (the payer EMA names on the row, where it names one; EMA's own name for Medicare
+    beside the 835's Medicare contractor is that payer: _is_the_payer, K706-4). None otherwise: the takeback's usual rules
+    decide, as before.
     lost(work row): the day every window closed and its words once today is past it (states._past_every_window), else
-    None: the follow-up is then lost to the deadline (work_unanswered_expired). The wait itself is never cut short."""
+    None: the follow-up is then lost to the deadline (work_unanswered_expired)."""
     f = fx["item"]
     tb = S._ev(f).get("taken_back")
     if f.get("signal") != "TAKEBACK" or not isinstance(tb, dict) or not tb.get("date"):
@@ -1211,7 +1297,7 @@ def takeback_call_pending(fx: dict, today: str, put, lost=None) -> dict | None:
     for a in fx.get("ar") or []:
         named = a.get("ar_payer_group") if "ar_payer_group" in a else None
         if (not str(a.get("party") or "").lower().startswith("insur") or (keys and (str(a.get("svc") or "")[:10], a.get("cpt")) not in keys)
-                or str(a.get("as_of") or "")[:10] < took or (named is not None and not (named and same_company(named, grp)))):
+                or str(a.get("as_of") or "")[:10] < took or (named is not None and not _is_the_payer(named, f))):
             continue
         line.append(a)
         if not a.get("has_note") or "call" not in str(a.get("note_kind") or "").split(","):
@@ -1235,6 +1321,9 @@ def takeback_call_pending(fx: dict, today: str, put, lost=None) -> dict | None:
     fus = sorted(str(x.get("follow_up"))[:10] for x in line if x.get("follow_up"))
     if fus and fus[-1] > str(follow or ""):
         follow = fus[-1]        # a later follow-up date a person set in EMA
+    # the note is work nobody can confirm: due two weeks before the deadline at the latest (K706-1), unless that later
+    # follow-up date set the day
+    follow = S.margin_cap(follow, when, deadline, fus[-1] if fus else None)
     dated = (f"dated {_day(when)} in the note" if by == "note_date" else f"first on the A/R of {_day(when)}")
     work = {"date": when, "kind": "call", "source": "ar", "dated_by": by, "confirmed": False, "payer_group": grp,
             "wait_days": a.get("note_wait"), "text": f"A/R billing note about the call or portal check, {dated}"}

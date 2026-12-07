@@ -5532,7 +5532,8 @@ def _decide(fx: dict, today: str) -> dict:
                 return put("done", "repaid_after_takeback", text, [{"source": "production", "kind": "proof", "date": p0["posted"], "text": text}])
             # #706 (b): a call or portal check about the line after the takeback (EMA's billing note), the line Payment Pending
             # in EMA's A/R since: the takeback is being worked with the payer, so it waits on its answer, then is a follow-up
-            got = G.takeback_call_pending(fx, today, put, lost=lambda row: _past_every_window(res, fx, row, today))
+            # (due two weeks before the deadline at the latest, as _follow's: margin_cap)
+            got = G.takeback_call_pending(fx, today, put, lost=lambda row: _past_every_window(res, fx, row, today), deadline=deadline)
             if got:
                 return got
             if _ev(f).get("second_payer"):
@@ -5852,9 +5853,10 @@ def _decide(fx: dict, today: str) -> dict:
             and not (hint and hint["state_hint"] == "done" and hint.get("strength") == "proven" and not credit):
         # #706 (a): the answer said another payer is the one to bill, and EMA's A/R shows a new claim for the service to
         # another payer as the one that pays first, Payment Pending: the denial's work is on file, so it waits on that payer,
-        # then is a follow-up with it (settled.new_claim_pending_in_ema). Work on file decides as before, and so does a
-        # settlement the 835 archive proves (below)
-        got = G.new_claim_pending_in_ema(fx, work_ev, today, put, lost=lambda row: _past_every_window(res, fx, row, today))
+        # then is a follow-up with it (settled.new_claim_pending_in_ema; due two weeks before the deadline at the latest, as
+        # _follow's: margin_cap). Work on file decides as before, and so does a settlement the 835 archive proves (below)
+        got = G.new_claim_pending_in_ema(fx, work_ev, today, put, lost=lambda row: _past_every_window(res, fx, row, today),
+                                         deadline=deadline)
         if got:
             return got
     if work_ev and (cat in MONEY or sig in EMA_ONLY):
@@ -6397,6 +6399,19 @@ def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str
     return put("work_now", "medicare_open", _fit(head + core + tail, short + core + tail, head + core, short + core), rows)
 
 
+def margin_cap(follow: str | None, anchor: str | None, deadline: str | None, ema_follow: str | None = None) -> str | None:
+    """The follow-up day of work nobody can confirm (a billing note, a claim EMA's A/R shows): it falls due at least
+    FOLLOW_UP_MARGIN days before the item's deadline, never before the work's own day (anchor), so a wait never takes an
+    item from Waiting straight past its window. A later follow-up date a person set in EMA (ema_follow), when it is the
+    day the wait runs to, is that person's and keeps its day. One reading for _follow and #706's waits on another payer's
+    claim and on a call about a takeback (settled.new_claim_pending_in_ema, settled.takeback_call_pending: the review of
+    7 Dec 2026, K706-1)."""
+    cap = _add(deadline, -FOLLOW_UP_MARGIN) if deadline else None
+    if follow and cap and cap < follow and not (ema_follow and follow == ema_follow):
+        return max(cap, anchor or cap)
+    return follow
+
+
 def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: str, today: str, deadline: str | None, *,
             confirmed: bool, conflict: str, person: bool, put, ev_row: dict | None = None, ema_follow: str | None = None,
             later: list | None = None) -> dict:
@@ -6598,10 +6613,8 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
         d_ = _add(e.get("date"), _wait_of(fx, _WORK_OF.get(e["kind"], "call"), e))
         if d_ and (not follow or d_ > follow):
             follow, ema_follow = d_, d_
-    if not confirmed and deadline:
-        cap = _add(deadline, -FOLLOW_UP_MARGIN)
-        if follow and cap and cap < follow and not (ema_follow and follow == ema_follow):
-            follow = max(cap, anchor or cap)
+    if not confirmed:
+        follow = margin_cap(follow, anchor, deadline, ema_follow)
     # K7: work whose own date is unknown (already on the first report) waits from the report that first showed it, as any
     # work does: a quiet payer before that report is no reason to call at once (the old work_stale)
     if follow and follow >= today:
@@ -6934,11 +6947,18 @@ def _open_basis(fx: dict, late: bool = False, act_by: str | None = None) -> str:
              "paid_before": "EMA shows the line paid before this denial: check whether the denial still matters",
              "open": "EMA shows it open", "action": "EMA shows a claim action on it"}
     second = _ev(f).get("second_payer") or "the second payer"
+    from . import settled as G
+    # #706 (a): a new claim to the payer the denial points to that EMA's A/R shows is a day of work, though no rule holds
+    # the item: its words name the claim, its payer and its status, never 'nobody has worked it' (the review of 7 Dec 2026,
+    # K706-3)
+    claimed = G.new_claim_words(fx)
     head = {"NO_ANSWER": "No answer from the payer on file", "REJECTED_PRE_PAYER": "Never reached the payer",
             "NOT_SENT": "Never left EMA", "EMA_DENIED": "Denied in EMA, no remittance on file",
-            "SECONDARY_NOT_BILLED": f"Nothing from {second} on file: bill it for the share the first payer left"}.get(f.get("signal") or "",
-                                                                                                                 "Not paid and nobody has worked it")
+            "SECONDARY_NOT_BILLED": f"Nothing from {second} on file: bill it for the share the first payer left"}.get(
+        f.get("signal") or "", f"Not paid; {claimed}" if claimed else "Not paid and nobody has worked it")
     tail_ = f"; {words[oc]}" if oc in words else ""
+    if claimed and oc == "auto_written_off":
+        tail_ = "; EMA's posting rule wrote it off the day the remittance posted"
     rest = _ev(f).get("rest_denied")
     if isinstance(rest, dict) and int(rest.get("cents") or 0) > 0:
         # paid in part after the denial, and the rest denied again (detect.rest_denied): the rest is the work, and its next
