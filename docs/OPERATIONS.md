@@ -457,10 +457,18 @@ nowhere. The panel follows you from screen to screen: the conversation and wheth
 browser tab is closed ("New" starts over). It decides and changes nothing: it marks no item, sends nothing and closes
 nothing.
 
-What it sends the model: counts, dollars, codes, finding types, payer groups, services, states, days left to act,
-the clinicians' names and figures, and the staff names the Results tab shows. What a person types is masked before the
-model sees it: a patient's name the store holds, anything shaped like a claim or member id, a long number and a birth date
-(codes, reason codes, dollars, months and the clinicians' and staff's names stay). So never a patient's name, a record number, a member id, a claim id, a check number, note text or a date of one claim. The
+Where no page has the figure, Ask writes its own read-only query over the store, as Claude does when it works on a copy
+of the data (the owner's decision of 7 Dec 2026: "any data you have access to, Ask should have access to"): production
+by clinician, office or code, collections over time, a payer's behaviour, anything the data holds. It says such a figure
+was worked out from the data, since only the page figures are tested. A query can only read: SQLite itself refuses
+anything but a SELECT of the analysis tables (never the site's settings, file names, uploads or documents), stops it
+after 20 seconds and returns at most 200 rows (a document's query writes up to 2,000 into the file).
+
+What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
+(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, and a typed name or id is masked before the model sees it: a
+patient's name the store holds, anything shaped like a claim or member id, a long number and a birth date, while codes,
+dollars, months and the clinicians' and staff's names stay), and the clinicians' figures only with the owner's password
+where one is set. So Ask never sees more than the pages show the person asking. The
 question and the answer are not logged anywhere: the event log keeps only how many lookups a question took, how long,
 and its token counts (input, output, cached), which give the cost. The conversation lives in that browser tab only.
 

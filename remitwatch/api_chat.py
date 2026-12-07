@@ -155,7 +155,9 @@ TOOLS = [
                                              "paragraph, bullets (a list of lines), table (columns and rows), or list (the "
                                              "Worklist's filters, as list_items takes them: the server writes every item that "
                                              "matches, up to 2,000, as a table; use it whenever the person wants the items "
-                                             "themselves). A workbook and a CSV take the tables and lists only. Say in the "
+                                             "themselves), or query (a read-only SELECT, as the query tool takes it: the "
+                                             "server writes every row it gives, up to 2,000). A workbook and a CSV take the "
+                                             "tables, lists and queries only. Say in the "
                                              "answer that the file is ready and how many rows it has.",
      "input_schema": {"type": "object", "properties": {
          "format": {"type": "string", "enum": ["docx", "xlsx", "csv", "pdf"]},
@@ -167,7 +169,8 @@ TOOLS = [
                                                         "rows": {"type": "array", "items": {"type": "array", "items": _CELL}}},
                        "required": ["columns", "rows"]},
              "list": {"type": "object", "properties": dict(_FILTERS, sort={"type": "string", "enum": ["value", "dollars"]}),
-                      "required": ["list"]}}}}},
+                      "required": ["list"]},
+             "query": {"type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"]}}}}},
          "required": ["format", "title", "blocks"], "additionalProperties": False}},
 ]
 
@@ -662,6 +665,12 @@ def tool_document(args: dict, ctx: dict) -> dict:
             cols, rows, n, c = _full_list(b["list"])
             listed, cents = listed + n, cents + c
             blocks.append({"table": {"columns": cols, "rows": rows}})
+        elif isinstance(b, dict) and b.get("query") is not None:
+            from .ask_query import run_sql
+            q = b["query"].get("sql") if isinstance(b["query"], dict) else b["query"]
+            res = run_sql(q, ctx, limit=MAX_ROWS)
+            listed += len(res["rows"])
+            blocks.append({"table": {"columns": res["columns"], "rows": res["rows"]}})
         else:
             blocks.append(b)
     title, blocks = _blocks(dict(args, blocks=blocks))
@@ -671,7 +680,9 @@ def tool_document(args: dict, ctx: dict) -> dict:
     name = (re.sub(r"[^A-Za-z0-9 _-]+", "", title).strip().replace(" ", "_")[:60] or "RemitWatch") + "." + fmt
     files.append({"name": name, "mime": MIMES[fmt], "b64": base64.b64encode(data).decode("ascii")})
     out = {"made": name, "format": fmt, "bytes": len(data)}
-    if listed:
+    if listed and not cents:
+        out["rows_written"] = listed
+    elif listed:
         out["listed"] = {"items": listed, "dollars": _dollars(cents), "capped_at": MAX_ROWS if listed >= MAX_ROWS else None}
     return out
 
@@ -682,7 +693,7 @@ RUN = {"count": tool_count, "group": tool_group, "list_items": tool_list, "item"
 
 # the tools of the other pages, each in a module of its own (ask_*.py): TOOLS (definitions) and RUN ({name: fn(args,
 # ctx)}), using this module's helpers; a module's tool replaces one of the same name here
-TOOL_MODULES: tuple = ()
+TOOL_MODULES: tuple = ("ask_query",)
 
 
 def _plug() -> None:
@@ -718,9 +729,11 @@ def system_prompt() -> str:
     from . import runtime
     return (f"You answer questions about a dermatology practice's insurance payments in RemitWatch, for the people who "
             f"work its lists. Today is {runtime.practice_today()}.\n"
-            "Use the tools for every figure. Give only figures the tools returned; never estimate. If a question needs data "
-            "the tools do not have, say so in one sentence and name the page that may show it (Today, Worklist, Results, "
-            "Fees, Data).\n"
+            "Use the tools for every figure. Give only figures the tools returned; never estimate. Where a page shows the "
+            "figure, use the page tools (count, group, list_items, item, providers, provider, results and the others), so "
+            "your figure is the page's. For anything else the data holds, use schema, then query: write read-only SQL over "
+            "the store, check it (totals that add up, a page tool's figure where one exists), and say the figure was "
+            "worked out from the data. Only when neither can answer, say so in one sentence.\n"
             "What the tools hold: the claims with money to recover (count, group, list_items, item: the Worklist and "
             "Today); every clinician's production and collections by month of service (providers, provider: clinic days, "
             "visits, patients, charges, allowed, what insurers paid, payer mix, codes; the Providers tab); and what "
@@ -735,7 +748,8 @@ def system_prompt() -> str:
             "When the person asks for a document, a report, a spreadsheet or a file, gather the figures with the tools, "
             "then call make_document once with them, and say in one sentence what is in it.\n"
             "Answer in plain English, in a few short sentences or a short list. Dollars like $1,234.56, counts like 1,234. "
-            "The data holds no patient details (it does hold the clinicians and the staff by name): never ask for them.")
+            "Patients: give their details only where the question needs them; where this site hides names, the store's "
+            "name columns cannot be read and a typed name reaches you masked.")
 
 
 def _screen(raw: Any) -> str:
@@ -842,7 +856,8 @@ def _history(raw: Any, screen: str = "") -> list[dict]:
     for m in raw[-MAX_TURNS:]:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or not isinstance(m.get("text"), str):
             raise HTTPException(400, "Each message is {role: user or assistant, text}.")
-        text, hidden = mask_question(m["text"].strip()[:MAX_CHARS])
+        text, hidden = (m["text"].strip()[:MAX_CHARS], 0) if getattr(_api(), "SHOW_PHI", False) \
+            else mask_question(m["text"].strip()[:MAX_CHARS])
         if hidden and m["role"] == "user":
             text += ("\n[Masked before you saw it: a patient's name or an id. Ask never sees patient details; to ask about "
                      "one claim, the person opens it and asks with it open.]")
