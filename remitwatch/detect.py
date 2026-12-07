@@ -849,9 +849,11 @@ FULL_SHARE = 0.6
 # deductible, coinsurance or copay, paid $0). The independent check of 5 Dec found 13 problems with it switched on (a later
 # payment at the same amount counted as a recovery, a second payer's answer or a capitated visit read as an underpayment,
 # one gap listed twice, a person's item dropped or doubled, wrong words: plans/review_tests/chk703_2026-12-05); each is
-# mended, with its test in tests/test_build1_chk703.py, so the rule is on. Set False to hold it again: _on_patient then
-# rates no line on the patient, as before 5 Dec.
-ON_PATIENT_RATE = True
+# mended, with its test in tests/test_build1_chk703.py. It is held (False) until the judges read the items it adds on a
+# private copy (the plan of 5 Dec: switch on, measure, read again; the read needs the owner's yes). On the 24 Nov copy it
+# adds 18 billers' items (about $584) and moves six of the owner's contract questions. Set True to switch it on: _on_patient
+# then rates a line on the patient; held, it rates none, as before 5 Dec.
+ON_PATIENT_RATE = False
 HALF_BAND = (0.47, 0.53)
 NP_BAND = (0.83, 0.87)
 SAME_BAND = 0.01
