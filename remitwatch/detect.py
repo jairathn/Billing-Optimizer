@@ -273,6 +273,9 @@ VA_GROUP = ("VA Community Care", "va")
 MANY_PAYER_GROUPS = ("Medicare Supplement carriers", "Self-funded plan TPAs")
 # the line items a G2211 denied for missing or invalid information is listed as (_g2211_correctable), by its remark
 G2211_LINE_SIGNALS = ("DENIED_MISSING_INFO", "DENIED_CODING", "DENIED_MISSING_MODIFIER", "ADDON_BUNDLED")
+# the evidence key under which a whole claim's denial names the services it lists unpaid that the rules never pursue on
+# their own (run_claim_rules, _not_pursued_alone): once._services reads it, as such a service needs no credit of its own
+NOT_PURSUED_ALONE = "not_pursued_alone"
 # a Payment row in EMA is the insurer's when its activity or payment method says so (a copay or a card payment is the patient's)
 INSURER_PAYMENT = re.compile(r"INSURANCE|\bINS\b|ERA|835|EFT|PAYER", re.I)
 _SUBMISSION = re.compile(r"C(\d{1,3})$")
@@ -7840,6 +7843,10 @@ class Detector:
                 paid_codes = sorted({code for (code, _d) in need if (code, _d) not in unpaid and (code, _d) not in elsewhere})
                 ev = {"codes": codes, "unpaid": sorted(([code, d] for code, d in novel if code != "*"), key=lambda p: (p[0], p[1] or "")),
                       "claim_charge_cents": cl.get("charge_cents"), "payer_claim_control_number": cl.get("payer_claim_control_number")}
+                # the services it lists that the rules never pursue on their own, as the line rule reads a line: once._services
+                # reads them, as such a service needs no credit of its own (C1-1 and C1-3, the review of 7 Dec 2026). Written
+                # on every such item, empty or not: an item without the list was saved before it, and is read as before
+                ev[NOT_PURSUED_ALONE] = [p for p in ev["unpaid"] if self._not_pursued_alone(lines, p[0], p[1], top)]
                 if elsewhere:
                     ev["settled_elsewhere"] = {code: f"{how} (claim {other})" for (code, _d), (how, other) in elsewhere.items()}
                 rebilled = sorted({o["patient_control_number"] for o in bill_lines.get(bill, [])
@@ -12261,6 +12268,21 @@ class Detector:
             if rate is not None:
                 return rate
         return None
+
+    def _not_pursued_alone(self, lines: list[dict], code: str, dos: str | None, top: str | None) -> bool:
+        """Whether a service a whole claim's denial lists unpaid (its code and date, among the claim's `lines`) is one the rules
+        never pursue on their own, as the line rule reads a line: charged $1 or less ($0.00 and $0.01 included; every line of
+        it, each charge known), a post-op visit (archive_rules.NO_CODE but G2211), a G2211 none of whose lines the line rule
+        would list (_g2211_correctable, on the line's own reason, else the claim's `top`). A G2211 a payer pays once corrected
+        is pursued: it is money of its own (C1-1 and C1-3, the review of 7 Dec 2026)."""
+        from .archive_rules import NO_CODE
+        mine = [ln for ln in lines if ln.get("procedure_code") == code and ln.get("service_date") == dos]
+        charges = [ln.get("charge_cents") for ln in mine]
+        if mine and all(c is not None for c in charges) and sum(charges) <= 100:
+            return True
+        if code == "G2211":
+            return not any(self._g2211_correctable(ln, self._line_carcs(ln)[1] or top) for ln in mine)
+        return code in NO_CODE
 
     def _g2211_correctable(self, l: dict, top: str | None) -> bool:
         """A G2211 the payer declined for missing or invalid information (INFO_CARCS: CO-16 and its kin, the diagnosis pointer

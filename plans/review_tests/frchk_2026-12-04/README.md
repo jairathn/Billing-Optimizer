@@ -49,8 +49,15 @@ the G2211 fix (baaf100). On the release: `rt_frchk_c_status4_credit_kept.py` 6 f
     Fixed that way on `wip/fix-c1` (#702): each service the item is about must be one of the credit's lines (each service
     a whole claim's denial lists unpaid, on its own date; each line of a denial EMA alone shows; one line's service under
     either of its codes). A line the rules never pursue on its own (a post-op visit, G2211, a line billed or left open
-    under $1) needs no credit of its own; a line whose charge is not known does. A whole claim's 'unpaid' list names no
-    charge, so there a quality code billed at $0.00 still needs the credit to hold it (to measure on the private copy).
+    under $1) needs no credit of its own; a line whose charge is not known does. The review of 7 Dec 2026 mended three
+    things on that branch. A whole claim's 'unpaid' list names no charge, and every G2211 counted as never pursued, so
+    detect's whole-claim pass now names in the item's evidence ('not_pursued_alone') the services it lists that the rules
+    never pursue on their own: a post-op visit, a G2211 the line rule would not list (_g2211_correctable), a line charged
+    $1 or less. once._services reads that list instead; an item saved before it is read as before. A quality code billed
+    at $0.00 beside the visit waits under the visit's credit again (C1-1), and a G2211 the payer pays once corrected keeps
+    the claim in Work now (C1-3). An item kept listed because the credit holds only some of its services is sized at the
+    services outside the credit (each one's own rate in the evidence), and its basis names that part and the credit that
+    carries the rest (C1-2): the claim's Work now dollars are the same whether the payer processed it or denied it whole.
     Both of the check's C-1 files pass; the fix's tests, with controls where the credit holds every line, are in
     tests/test_c1_credit_holds_all.py. The whole claim's item, listed again, still says what the visit's payment says
     ("appeal it, or refund the patient": states decides it as the credit on its line), not the biopsy's CO-16. Found
