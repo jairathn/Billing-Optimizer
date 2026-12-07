@@ -114,7 +114,7 @@ WORK_WORDS = {"appeal": "the appeal", "corrected": "the corrected claim", "recor
               "secondary": "the claim billed to the next payer", "call": "the call or portal check", "sent": "the appeal or claim marked Sent",
               "fax": "the faxed appeal", "resubmitted": "the resubmitted claim", "started": "the work started", "billed": "the claim billed to the next payer",
               "follow_up": "the follow-up date set in EMA", "note": "the billing note in EMA", "packet": "the appeal packet",
-              "no_appeal": "a decision not to appeal", "write_off": "a write-off",
+              "no_appeal": "a decision not to appeal", "write_off": "a write-off", "new_claim": "the new claim to the other payer",
               # what the note reader also reads in a note (remitwatch.note_reader): never work that holds an item
               "paid": "a payment the payer reported", "denied": "a new denial the payer reported",
               "patient_billed": "a bill sent to the patient"}
@@ -123,8 +123,10 @@ WORK_WHEN = {"call": "made", "follow_up": "set", "note": "written", "started": "
 # work that holds an item (it waits for the payer's answer to it, or a person must read it first)
 WORK_KINDS = ("sent", "fax", "appeal", "corrected", "records", "reprocess", "secondary", "call", "resubmitted", "billed", "note", "follow_up")
 # a person's work or decision on an item, the days of which the scoreboard counts as the item worked (work_days, results'
-# Worked column): the work above, a person's Started, and a decision recorded in a billing note (no appeal, a write-off)
-WORKED_KINDS = frozenset(WORK_KINDS) | {"started", "no_appeal"}
+# Worked column): the work above, a person's Started, a decision recorded in a billing note (no appeal, a write-off), and
+# the new claim to the payer a denial points to that EMA's A/R shows (settled.new_claim_work, #706 (a): a day of work that
+# holds no item by itself)
+WORKED_KINDS = frozenset(WORK_KINDS) | {"started", "no_appeal", "new_claim"}
 # denials whose route can be a corrected claim (an authorization number, a modifier, a code): its clock counts too
 CORRECTABLE_SIGNALS = ("DENIED_AUTH", "DENIED_MISSING_MODIFIER", "DENIED_CODING", "EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR",
                        "DENIED_MISSING_INFO", "DENIED_REFERRAL")
@@ -1709,6 +1711,19 @@ def facts_of(conn: sqlite3.Connection, items: list[dict], *, outcomes: dict | No
 
 
 # ----------------------------------------------------------------------------------------------- the work on an item
+def note_when(a: dict, first_ar: str | None) -> tuple[Any, str]:
+    """When an A/R row's billing note was written, as the rules date every note: (day, dated_by). The date the note states
+    ('note_date'); else the A/R its line's history saw the note change on, else the first A/R that showed the line
+    ('first_seen'); 'first_report' when that was the very first A/R on file (its own date is unknown). One reading for
+    _evidence and for the takeback a call is working (settled.takeback_call_pending)."""
+    hist_first = a.get("hist_first_seen") or a.get("as_of")
+    changed = a.get("hist_note_changed")
+    when = a.get("note_date") or changed or hist_first
+    by = "note_date" if a.get("note_date") else ("first_seen" if changed else
+                                                ("first_report" if first_ar and hist_first and hist_first <= first_ar else "first_seen"))
+    return when, by
+
+
 def _evidence(fx: dict) -> list[dict]:
     """The dated work on one item, oldest first: {'date', 'kind', 'source', 'text', 'dated_by', 'wait_days', 'confirmed'}.
     dated_by: 'event' (RemitWatch's own record), 'first_seen' (the first EMA report that showed it, after the first one),
@@ -1792,10 +1807,7 @@ def _evidence(fx: dict) -> list[dict]:
             key = (a.get("item_key"), tuple(kinds), known)
             if key not in seen_notes:
                 seen_notes.add(key)
-                changed = a.get("hist_note_changed")
-                when = a.get("note_date") or changed or hist_first
-                by = "note_date" if a.get("note_date") else ("first_seen" if changed else
-                                                            ("first_report" if first_ar and hist_first and hist_first <= first_ar else "first_seen"))
+                when, by = note_when(a, first_ar)
                 dated = (f", dated {day(when)} in the note" if by == "note_date" else
                          f", already on the first A/R ({day(when)}): its own date is unknown" if by == "first_report" else
                          f", first on the A/R of {day(when)}")
@@ -1909,11 +1921,12 @@ def work_days(ev: list[dict]) -> list[str]:
 
 def _work_rows(fx: dict) -> list[dict]:
     """The dated work an item's state is decided on, oldest first: its evidence (_evidence), the payer's second decision of
-    the service at the practice's request and the bill sent to the second payer (remitwatch.settled). The detection run
-    keeps the days of work from these rows (work_days, in _decide), and work_days_on_file reads them the same way."""
+    the service at the practice's request, the bill sent to the second payer and the new claim to the payer a denial points
+    to that EMA's A/R shows (remitwatch.settled). The detection run keeps the days of work from these rows (work_days, in
+    _decide), and work_days_on_file reads them the same way."""
     ev = _evidence(fx)
     from . import settled as G
-    extra = G.redecision_rows(fx) + G.secondary_sends(fx)
+    extra = G.redecision_rows(fx) + G.secondary_sends(fx) + G.new_claim_work(fx)
     if extra:
         ev = sorted(ev + extra, key=lambda e: (e.get("date") or "", e["source"], e["kind"]))
     return ev
@@ -5008,7 +5021,8 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer"):
         return "bill_secondary"         # a stored state on the dashboard's copy keeps the signal's own work
     if rule in ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
-                "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema"):
+                "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
+                "new_claim_denied_in_ema"):
         return "call"
     if rule in ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid"):
         return "decide"
@@ -5529,6 +5543,12 @@ def _decide(fx: dict, today: str) -> dict:
                 text = (f"Paid again after the takeback: EMA shows {usd(sum(p['cents'] for p in again))} from {p0['payer'] or 'insurance'} "
                         f"posted {day(p0['posted'])} (check ending {p0['check_tail'] or '?'}, no 835)")
                 return put("done", "repaid_after_takeback", text, [{"source": "production", "kind": "proof", "date": p0["posted"], "text": text}])
+            # #706 (b): a call or portal check about the line after the takeback (EMA's billing note), the line Payment Pending
+            # in EMA's A/R since: the takeback is being worked with the payer, so it waits on its answer, then is a follow-up
+            # (due two weeks before the deadline at the latest, as _follow's: margin_cap)
+            got = G.takeback_call_pending(fx, today, put, lost=lambda row: _past_every_window(res, fx, row, today), deadline=deadline)
+            if got:
+                return got
             if _ev(f).get("second_payer"):
                 # a second payer's share taken back in full (F1's money-2; routed to F5): the coinsurance it had paid is the
                 # patient's again unless the takeback is disputed, and no payer's window closes a patient's share (as decision
@@ -5840,6 +5860,16 @@ def _decide(fx: dict, today: str) -> dict:
         # P3 (the sweep): EMA's A/R shows the share on the second payer's own claim, Payment Pending: billed, it waits for
         # that payer's answer, then is a follow-up with it (settled.second_pending_in_ema). Work on file decides as before
         got = G.second_pending_in_ema(fx, work_ev, today, put, lost=lambda row: _past_every_window(res, fx, row, today))
+        if got:
+            return got
+    if cat in ("denial", "bundling") and not [e for e in work_ev if e["kind"] not in ("note", "follow_up")] \
+            and not (hint and hint["state_hint"] == "done" and hint.get("strength") == "proven" and not credit):
+        # #706 (a): the answer said another payer is the one to bill, and EMA's A/R shows a new claim for the service to
+        # another payer as the one that pays first, Payment Pending: the denial's work is on file, so it waits on that payer,
+        # then is a follow-up with it (settled.new_claim_pending_in_ema; due two weeks before the deadline at the latest, as
+        # _follow's: margin_cap). Work on file decides as before, and so does a settlement the 835 archive proves (below)
+        got = G.new_claim_pending_in_ema(fx, work_ev, today, put, lost=lambda row: _past_every_window(res, fx, row, today),
+                                         deadline=deadline)
         if got:
             return got
     if work_ev and (cat in MONEY or sig in EMA_ONLY):
@@ -6382,6 +6412,19 @@ def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str
     return put("work_now", "medicare_open", _fit(head + core + tail, short + core + tail, head + core, short + core), rows)
 
 
+def margin_cap(follow: str | None, anchor: str | None, deadline: str | None, ema_follow: str | None = None) -> str | None:
+    """The follow-up day of work nobody can confirm (a billing note, a claim EMA's A/R shows): it falls due at least
+    FOLLOW_UP_MARGIN days before the item's deadline, never before the work's own day (anchor), so a wait never takes an
+    item from Waiting straight past its window. A later follow-up date a person set in EMA (ema_follow), when it is the
+    day the wait runs to, is that person's and keeps its day. One reading for _follow and #706's waits on another payer's
+    claim and on a call about a takeback (settled.new_claim_pending_in_ema, settled.takeback_call_pending: the review of
+    7 Dec 2026, K706-1)."""
+    cap = _add(deadline, -FOLLOW_UP_MARGIN) if deadline else None
+    if follow and cap and cap < follow and not (ema_follow and follow == ema_follow):
+        return max(cap, anchor or cap)
+    return follow
+
+
 def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: str, today: str, deadline: str | None, *,
             confirmed: bool, conflict: str, person: bool, put, ev_row: dict | None = None, ema_follow: str | None = None,
             later: list | None = None) -> dict:
@@ -6583,10 +6626,8 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
         d_ = _add(e.get("date"), _wait_of(fx, _WORK_OF.get(e["kind"], "call"), e))
         if d_ and (not follow or d_ > follow):
             follow, ema_follow = d_, d_
-    if not confirmed and deadline:
-        cap = _add(deadline, -FOLLOW_UP_MARGIN)
-        if follow and cap and cap < follow and not (ema_follow and follow == ema_follow):
-            follow = max(cap, anchor or cap)
+    if not confirmed:
+        follow = margin_cap(follow, anchor, deadline, ema_follow)
     # K7: work whose own date is unknown (already on the first report) waits from the report that first showed it, as any
     # work does: a quiet payer before that report is no reason to call at once (the old work_stale)
     if follow and follow >= today:
@@ -6919,11 +6960,18 @@ def _open_basis(fx: dict, late: bool = False, act_by: str | None = None) -> str:
              "paid_before": "EMA shows the line paid before this denial: check whether the denial still matters",
              "open": "EMA shows it open", "action": "EMA shows a claim action on it"}
     second = _ev(f).get("second_payer") or "the second payer"
+    from . import settled as G
+    # #706 (a): a new claim to the payer the denial points to that EMA's A/R shows is a day of work, though no rule holds
+    # the item: its words name the claim, its payer and its status, never 'nobody has worked it' (the review of 7 Dec 2026,
+    # K706-3)
+    claimed = G.new_claim_words(fx)
     head = {"NO_ANSWER": "No answer from the payer on file", "REJECTED_PRE_PAYER": "Never reached the payer",
             "NOT_SENT": "Never left EMA", "EMA_DENIED": "Denied in EMA, no remittance on file",
-            "SECONDARY_NOT_BILLED": f"Nothing from {second} on file: bill it for the share the first payer left"}.get(f.get("signal") or "",
-                                                                                                                 "Not paid and nobody has worked it")
+            "SECONDARY_NOT_BILLED": f"Nothing from {second} on file: bill it for the share the first payer left"}.get(
+        f.get("signal") or "", f"Not paid; {claimed}" if claimed else "Not paid and nobody has worked it")
     tail_ = f"; {words[oc]}" if oc in words else ""
+    if claimed and oc == "auto_written_off":
+        tail_ = "; EMA's posting rule wrote it off the day the remittance posted"
     rest = _ev(f).get("rest_denied")
     if isinstance(rest, dict) and int(rest.get("cents") or 0) > 0:
         # paid in part after the denial, and the rest denied again (detect.rest_denied): the rest is the work, and its next
