@@ -441,6 +441,26 @@ report). The reading of one A/R report stops early, the rest left for the next r
 of eight notes (it is down, or refuses the key) or when its time runs out (90 seconds on Vercel, 15 minutes on the
 server; on Vercel also when the run's time for reading files is up, so that the run can still save what it read), so a slow or failing API never holds up a run. Each note is sent once and waits a minute at most; one the API does not answer is sent again with the next A/R report. People keep working in the app while the notes are read: the store is not held for the reading. Until a note is read by the AI, the keywords' reading stands for it, exactly as before.
 
+### Ask: questions about the data
+
+An Ask button sits at the foot of every page. Type a question in plain English ("How much is in Work now for
+radiation?", "Which payers have the most denied dollars?", "What are the five largest items due this week?") and press
+Enter. The answer takes a few seconds and comes from the dashboard's own counts and lists (the same ones Today and the
+Worklist show), so its figures match the pages; when the data cannot answer a question, Ask says so and names the page
+to look on. It decides and changes nothing: it marks no item, sends nothing and closes nothing.
+
+What it sends the model: counts, dollars, codes, finding types, payer groups, services, states and days left to act.
+Never a patient's name, a record number, a member id, a claim id, a check number, note text or a date of one claim. The
+question and the answer are not logged anywhere: the event log keeps only how many lookups a question took and how
+long. The conversation lives in that browser tab only and is gone when the page is closed.
+
+Where and how: each site answers from its own data, only where `ANTHROPIC_API_KEY` is set (the practice's business
+associate agreement with Anthropic covers it), behind the site's sign-in. `REMITWATCH_CHAT=0` turns it off and hides the
+button. `REMITWATCH_CHAT_MODEL` names the model (`claude-sonnet-5-5`, the owner's choice: a few cents a question at
+most) and `REMITWATCH_CHAT_EFFORT` how hard it thinks (`medium` by default; `low` is quicker, `high` slower). A question
+the model declines is answered by Anthropic's fallback model in the same call. A question takes at most six lookups;
+ask a narrower one for the rest.
+
 ### No appeal on old data
 
 When the remittances reach a day more than `REMITWATCH_STALE_APPEAL_DAYS` days ago (14), Appeal by fax holds every item: it may have been paid since. Get the remittances current (TriZetto direct, or the Dropbox upload) and send again; "Still unpaid in EMA: fax it anyway" in the item, or "Fax them anyway" after a batch, sends them when someone has checked in EMA that they are still unpaid. The follow-ups that say a claim is unpaid (second requests and payment requests) are not sent by the daily run until the remittances are current; the Faxes page lists them, and "Still unpaid in EMA: send it" sends one once someone has checked. Requests to the next level and records the payer asked for still go.

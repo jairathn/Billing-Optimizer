@@ -51,6 +51,9 @@ The same as on Vercel, wherever Vercel has them:
   `REMITWATCH_ALERT_BASELINE_DAYS`, `REMITWATCH_NOTE_MODEL`, `REMITWATCH_NOTE_SCRUB`, `REMITWATCH_NOTE_SEND_SCANS`,
   `REMITWATCH_AR_NOTE_MODEL`, `REMITWATCH_AR_NOTES_PER_RUN` (the A/R note reader: the model, default `claude-haiku-5-5`,
   and how many new billing notes one run reads at most, default 400; it reads only where `ANTHROPIC_API_KEY` is set),
+  `REMITWATCH_CHAT`, `REMITWATCH_CHAT_MODEL`, `REMITWATCH_CHAT_EFFORT` (Ask, the question box on every page: `0` turns it
+  off; the model, default `claude-sonnet-5-5`; how hard it thinks, default `medium`; it answers only where
+  `ANTHROPIC_API_KEY` is set),
   `REMITWATCH_EMA_CLOSES`, `REMITWATCH_STALE_APPEAL_DAYS`, `REMITWATCH_FRESHEN_HOURS`, `REMITWATCH_WEBHOOK_DEBOUNCE_SECONDS`,
   `REMITWATCH_NO_ANSWER_DAYS`
 - `REMITWATCH_EMA_STALE_DAYS`: only if Vercel sets it, with the same value. The age in days past which EMA's A/R or

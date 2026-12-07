@@ -7540,3 +7540,5 @@ from . import api_results  # noqa: E402  (unit R: the Results tab, the scoreboar
 app.include_router(api_results.router)
 from . import api_ops  # noqa: E402  (the Data tab's operations panels, the diagnostic bundle, the decision log, the archive)
 app.include_router(api_ops.router)
+from . import api_chat  # noqa: E402  (Ask: questions about the data, answered from the app's own figures: 7 Dec 2026)
+app.include_router(api_chat.router)

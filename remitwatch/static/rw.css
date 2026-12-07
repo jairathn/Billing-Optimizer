@@ -2020,3 +2020,18 @@ tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left
 .w-6rem{width:6rem}
 .w-8rem{width:8rem}
 .minw-16rem{min-width:16rem}
+
+/* Ask: questions about the data (remitwatch/api_chat.py, static/chat.js) */
+.rw-ask-btn{position:fixed;right:16px;bottom:16px;z-index:60;padding:8px 18px;border-radius:20px;border:1px solid #1f4f99;background:#1f5fbf;color:#fff;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.rw-ask-panel{position:fixed;right:16px;bottom:64px;z-index:61;width:min(420px,calc(100vw - 32px));max-height:min(70vh,560px);display:flex;flex-direction:column;background:#fff;color:#1a1a1a;border:1px solid #c8c8c8;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.rw-ask-panel[hidden]{display:none}
+.rw-ask-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #ddd}
+.rw-ask-close{border:0;background:none;font-size:20px;line-height:1;cursor:pointer;color:inherit}
+.rw-ask-log{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.rw-ask-hint{color:#555;font-size:.9em}
+.rw-ask-q{align-self:flex-end;background:#e8f0fe;padding:6px 10px;border-radius:8px;max-width:85%;white-space:pre-wrap}
+.rw-ask-a{align-self:flex-start;padding:6px 10px;border-radius:8px;max-width:95%;white-space:pre-wrap;border:1px solid #e2e2e2}
+.rw-ask-wait{color:#555;font-style:italic}
+.rw-ask-err{color:#b00020}
+.rw-ask-form{display:flex;gap:6px;padding:8px;border-top:1px solid #ddd}
+.rw-ask-form textarea{flex:1;resize:none;font:inherit;padding:6px}
