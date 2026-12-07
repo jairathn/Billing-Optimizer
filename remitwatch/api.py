@@ -1519,39 +1519,38 @@ def _with_patient(items: list[dict]) -> list[dict]:
 _NAME_SUFFIXES = frozenset({"JR", "SR", "II", "III", "IV"})
 
 
-def _name_words(text: Any) -> list[str]:
-    """A name's words in order, as ema_reports.name_tokens reads them: accents dropped, words of two letters or more, the
-    suffixes JR, SR, II, III and IV left out."""
+def _letters(text: Any) -> list[str]:
+    """A name part's words in order, letters only, accents dropped, upper case."""
     import unicodedata
     t = unicodedata.normalize("NFKD", str(text or ""))
-    t = "".join(ch for ch in t if not unicodedata.combining(ch)).upper()
-    return [w for w in re.findall(r"[A-Z]{2,}", t) if w not in _NAME_SUFFIXES]
+    return re.findall(r"[A-Z]+", "".join(ch for ch in t if not unicodedata.combining(ch)).upper())
 
 
 def _spelling(last: Any, first: Any) -> tuple:
-    """One record's spelling of a patient: the surname's words, and the given names' words in order."""
-    return frozenset(_name_words(last)), tuple(_name_words(first))
+    """One record's spelling of a patient: the surname as its letters run together (O'TESTER, O TESTER and OTESTER read
+    the same, as do MC TESTER and MCTESTER), the first given name, and the suffixes either part carries (JR, SR, II...)."""
+    lw, fw = _letters(last), _letters(first)
+    sfx = frozenset(w for w in lw + fw if w in _NAME_SUFFIXES)
+    given = [w for w in fw if w not in _NAME_SUFFIXES]
+    return "".join(w for w in lw if w not in _NAME_SUFFIXES), (given[0] if given else ""), sfx
 
 
 def _same_person(a: tuple, b: tuple) -> bool:
-    """Whether two spellings are one patient, as payers and sends write one patient: the same surname, or one holding the
-    other (a hyphenated or second surname added or left out), and the same first given name, or one a shortened form of
-    the other (AL and ALPHONSO); a middle name added or left out changes nothing. Two given names under one surname (a
-    parent and a child) and two surnames under one given name are two people (the review of 7 Dec 2026)."""
-    (la, fa), (lb, fb) = a, b
-    if not la or not lb or not (la <= lb or lb <= la):
-        return False
-    if not fa or not fb:
-        return la == lb and fa == fb
-    x, y = fa[0], fb[0]
-    return x == y or y.startswith(x) or x.startswith(y)
+    """Whether two spellings are one patient, as payers and sends write one patient: the same surname and the same first
+    given name; a middle name added or left out changes nothing, and a suffix only one of them gives changes nothing. A
+    first name written two ways (ERIC and ERICA, BILL and WILLIAM), a surname written two ways (a second surname added),
+    two suffixes (JR and SR) are two people, or may be: nobody is named (the reviews of 7 Dec 2026)."""
+    (la, fa, sa), (lb, fb, sb) = a, b
+    return bool(la) and la == lb and fa == fb and not (sa and sb and sa != sb)
 
 
 def _one_person(newest: tuple | None, spellings: set) -> bool:
-    """Whether the spellings the records of one claim (or one EMA patient) give are one person (_same_person between the
-    newest and every other). Not one person: nobody is named, never a guess (a remittance that echoed a family member's
-    claim number, say)."""
-    return bool(newest and newest[0]) and all(_same_person(newest, t) for t in spellings)
+    """Whether the spellings the records of one claim (or one EMA patient) give are one person: every two of them are
+    (_same_person). Not one person: nobody is named, never a guess (a remittance that echoed a family member's claim
+    number, say)."""
+    from itertools import combinations
+    every = set(spellings) | ({newest} if newest else set())
+    return bool(newest and newest[0]) and all(_same_person(x, y) for x, y in combinations(every, 2))
 
 
 def _remit_people(claim_ids: list) -> dict[str, dict]:
@@ -1660,6 +1659,12 @@ def _loose_search(words: list[str], number: str) -> tuple[str, list] | None:
         if "ema_link" in _columns():
             parts.append(f"ema_link IN (SELECT a.link FROM ema_ar a WHERE a.link IS NOT NULL AND {cond})")
             params += ps
+    # ... and the name of another 837 of the same patient, for a send read before the name was kept (_sent_people)
+    if words and has_table("claims_837") and {"person_key", "patient_last"} <= {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
+        cond, ps = every("(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))")
+        parts.append("patient_control_number IN (SELECT o.patient_control_number FROM claims_837 o JOIN claims_837 s "
+                     f"ON s.person_key = o.person_key WHERE o.person_key IS NOT NULL AND {cond})")
+        params += ps
     # ... and the 837's name of the patient EMA's Production ledger keys the same way (_ledger_people)
     if words and has_table("ema_lines") and has_table("claims_837") \
             and "person" in {r["name"] for r in rows("PRAGMA table_info(ema_lines)")} \

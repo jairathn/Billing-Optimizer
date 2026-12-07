@@ -420,14 +420,14 @@ def test_every_row_shows_its_patient_from_the_837_sent_or_emas_ar_when_no_remitt
     monkeypatch.setattr(api, "SHOW_PHI", True)
     items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
     assert items[chase.na]["patient"] == ""
-    # ... but a later send that spells the same person another way (the surname kept, the first name written in full)
-    # names the patient: the newest spelling
+    # ... but a later send that spells the same person another way (a middle initial in the first name's field) names the
+    # patient: the newest spelling
     conn = sqlite3.connect(db)
-    conn.execute("UPDATE claims_837 SET patient_last='SENTNAME', patient_first='ECHOLA', patient_middle=NULL WHERE claim_837_key='t2'")
+    conn.execute("UPDATE claims_837 SET patient_last='SENTNAME', patient_first='ECHO R', patient_middle=NULL WHERE claim_837_key='t2'")
     conn.commit()
     conn.close()
     items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
-    assert items[chase.na]["patient"] == "SENTNAME, ECHOLA"
+    assert items[chase.na]["patient"] == "SENTNAME, ECHO R"
 
 
 def test_a_line_only_emas_production_ledger_knows_takes_the_name_of_the_837_that_keys_the_same_patient(chase, monkeypatch):
@@ -460,18 +460,26 @@ def test_a_line_only_emas_production_ledger_knows_takes_the_name_of_the_837_that
 
 
 def test_one_patients_spellings_are_one_person_and_a_family_is_not():
-    """How payers and sends write one patient is one person, named by the newest spelling: a middle name added, a first
-    name in full, a hyphenated or second surname. Two given names under one surname (a parent and a child: the review of
-    7 Dec 2026), two surnames under one given name, or nothing in common name nobody."""
+    """The reviews of 7 Dec 2026: one patient is the same surname and the same first given name, as payers and sends
+    write one patient: a middle name added or left out, the surname with or without its apostrophe or space (O'TESTER,
+    OTESTER; MC TESTER, MCTESTER), accents and letter case, a suffix only one record gives. Anything else may be two
+    people and names nobody: a parent and a child under one surname, ERIC and ERICA, AL and ALAN and ALICE, a second
+    surname added (a mother and a daughter of one given name), JR and SR, BILL and WILLIAM."""
     from remitwatch.api import _one_person, _spelling as t
     assert _one_person(t("TESTMAN", "ALPHA Q"), {t("TESTMAN", "ALPHA"), t("TESTMAN", "ALPHA Q")})
-    assert _one_person(t("TESTMAN", "ALPHONSO"), {t("TESTMAN", "AL"), t("TESTMAN", "ALPHONSO")})
-    assert _one_person(t("TESTMAN-RIVERA", "CORA"), {t("TESTMAN", "CORA"), t("RIVERA", "CORA"), t("TESTMAN-RIVERA", "CORA")})
+    assert _one_person(t("O'TESTER", "BRAVO"), {t("OTESTER", "BRAVO"), t("O TESTER", "BRAVO")})
+    assert _one_person(t("MCTESTER", "CORA"), {t("MC TESTER", "CORA")})
     assert _one_person(t("Testmán", "Dóra"), {t("TESTMAN", "DORA")})              # accents, letter case
-    assert not _one_person(t("TESTFAM", "PARENTB"), {t("TESTFAM", "CHILDA"), t("TESTFAM", "PARENTB")})
-    assert not _one_person(t("GARCIAX", "MARIA"), {t("LOPEZX", "MARIA"), t("GARCIAX", "MARIA")})
-    assert not _one_person(t("NEWNAME", "BRAVA"), {t("OLDNAME", "BRAVA"), t("NEWNAME", "BRAVA")})
-    assert not _one_person(t("OTHERPERSON", "BETA"), {t("TESTMAN", "ALPHA"), t("OTHERPERSON", "BETA")})
+    assert _one_person(t("TESTMAN JR", "ECHO"), {t("TESTMAN", "ECHO")})            # one record leaves the suffix off
+    assert not _one_person(t("TESTFAM", "PARENTB"), {t("TESTFAM", "CHILDA")})
+    assert not _one_person(t("TESTSIB", "ERICA"), {t("TESTSIB", "ERIC")})
+    assert not _one_person(t("TESTSIB", "ROBERTA"), {t("TESTSIB", "ROBERT")})
+    assert not _one_person(t("TESTFAM", "AL"), {t("TESTFAM", "ALAN"), t("TESTFAM", "ALICE")})
+    assert not _one_person(t("GARCIAX", "MARIA"), {t("GARCIAX LOPEZX", "MARIA")})
+    assert not _one_person(t("TESTMAN", "FOXTROT"), {t("TESTMAN JR", "FOXTROT"), t("TESTMAN SR", "FOXTROT")})
+    assert not _one_person(t("TESTMAN", "WILLIAM"), {t("TESTMAN", "BILL")})
+    assert not _one_person(t("GARCIAX", "MARIA"), {t("LOPEZX", "MARIA")})
+    assert not _one_person(t("OTHERPERSON", "BETA"), {t("TESTMAN", "ALPHA")})
     assert not _one_person(None, set()) and not _one_person(t("", ""), {t("", "")})
 
 
@@ -505,6 +513,9 @@ def test_a_ledger_named_row_keeps_its_own_claims_member_id_and_a_send_read_befor
     assert items[chase.na]["patient"] == "SAMEPAT, JULIET" and items[chase.na]["member_id"] == "WOWN000501"
     assert c.get(f"/api/findings/{chase.na}").json()["claim"] == {"patient": "SAMEPAT, JULIET", "member_id": "WOWN000501",
                                                                    "from_sent": True}
+    # the search finds it by the name its row shows (the re-check of 7 Dec 2026)
+    for q in ("juliet samepat", "samepat"):
+        assert chase.na in [i["finding_id"] for i in c.get(f"/api/findings?status=all&limit=200&q={q}").json()["items"]], q
 
 
 def test_with_names_on_the_search_finds_an_unanswered_claim_by_what_its_row_shows(chase, monkeypatch):

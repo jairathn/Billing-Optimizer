@@ -115,8 +115,8 @@ LEDGER_TABLES = {
 PHI_COLUMNS = {
     "claims": {"patient_last", "patient_first", "patient_middle", "patient_id", "insured_last", "insured_first",
                "insured_id", "corrected_patient_last", "corrected_patient_first", "member_id_ref", "medical_record_number",
-               "authorization_number", "prior_authorization"},
-    "ema_rows": {"patient_id", "policy_number", "auth_number"},
+               "authorization_number", "prior_authorization", "group_number"},
+    "ema_rows": {"patient_id", "policy_number", "auth_number", "group_number", "batch_name"},
     # the patient's name the 837s and EMA's A/R report keep since 7 Dec 2026, the member ID a claim was billed under,
     # and the A/R's initials
     "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth"},
@@ -125,15 +125,20 @@ PHI_COLUMNS = {
     "findings": {"notes"},
     "finding_events": {"note"},
     "item_reports": {"note"},
+    "spot_checks": {"note"},
+    "hide_rules": {"note"},
 }
 # never readable, whatever the site shows: what no page ever shows. A remittance's free-form references (other_refs) can
-# hold another subscriber's id or a Social Security number (api.CLAIM_PUBLIC_COLS keeps them on the server); and the
-# practice's and the payers' bank accounts and tax id on a payment
+# hold another subscriber's id or a Social Security number (api.CLAIM_PUBLIC_COLS keeps them on the server); the
+# practice's and the payers' bank accounts and tax id on a payment (payee_id is the tax id when a payer sends it so);
+# and the names of the files read, which people choose
 NEVER_COLUMNS = {
     "claims": {"other_refs"},
     "lines": {"other_refs"},
     "transactions": {"payer_bank_routing", "payer_account", "payee_bank_routing", "payee_account", "payee_tin", "payee_other_ids",
-                     "payer_other_ids"},
+                     "payer_other_ids", "payee_id", "source_name"},
+    "ema_rows": {"source_name"},
+    "claims_837": {"source_name"},
 }
 DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "sqlite_offset"}
 
