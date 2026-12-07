@@ -130,13 +130,14 @@ PHI_COLUMNS = {
 }
 # never readable, whatever the site shows: what no page ever shows. A remittance's free-form references (other_refs) can
 # hold another subscriber's id or a Social Security number (api.CLAIM_PUBLIC_COLS keeps them on the server); the
-# practice's and the payers' bank accounts and tax id on a payment (payee_id is the tax id when a payer sends it so);
-# and the names of the files read, which people choose
+# practice's and the payers' bank accounts and tax id on a payment (payee_id is the tax id when a payer sends it so), and
+# the practice's receiver numbers (isa_receiver and gs_receiver hold its tax id when the payer addresses it so, ISA07 30;
+# receiver_id is its number with the payer or clearinghouse); and the names of the files read, which people choose
 NEVER_COLUMNS = {
     "claims": {"other_refs"},
     "lines": {"other_refs"},
     "transactions": {"payer_bank_routing", "payer_account", "payee_bank_routing", "payee_account", "payee_tin", "payee_other_ids",
-                     "payer_other_ids", "payee_id", "source_name"},
+                     "payer_other_ids", "payee_id", "source_name", "isa_receiver", "gs_receiver", "receiver_id"},
     "ema_rows": {"source_name"},
     "claims_837": {"source_name"},
 }

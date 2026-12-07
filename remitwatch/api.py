@@ -1526,22 +1526,28 @@ def _letters(text: Any) -> list[str]:
     return re.findall(r"[A-Z]+", "".join(ch for ch in t if not unicodedata.combining(ch)).upper())
 
 
-def _spelling(last: Any, first: Any) -> tuple:
+def _spelling(last: Any, first: Any, middle: Any = None) -> tuple:
     """One record's spelling of a patient: the surname as its letters run together (O'TESTER, O TESTER and OTESTER read
-    the same, as do MC TESTER and MCTESTER), the first given name, and the suffixes either part carries (JR, SR, II...)."""
-    lw, fw = _letters(last), _letters(first)
+    the same, as do MC TESTER and MCTESTER), the first given name, the suffixes either part carries (JR, SR, II...), and
+    the other given names, whether the record writes them in the first name's field or as the middle name."""
+    lw, fw = _letters(last), _letters(first) + _letters(middle)
     sfx = frozenset(w for w in lw + fw if w in _NAME_SUFFIXES)
     given = [w for w in fw if w not in _NAME_SUFFIXES]
-    return "".join(w for w in lw if w not in _NAME_SUFFIXES), (given[0] if given else ""), sfx
+    return ("".join(w for w in lw if w not in _NAME_SUFFIXES), (given[0] if given else ""), sfx,
+            frozenset(given[1:]))
 
 
 def _same_person(a: tuple, b: tuple) -> bool:
     """Whether two spellings are one patient, as payers and sends write one patient: the same surname and the same first
-    given name; a middle name added or left out changes nothing, and a suffix only one of them gives changes nothing. A
-    first name written two ways (ERIC and ERICA, BILL and WILLIAM), a surname written two ways (a second surname added),
-    two suffixes (JR and SR) are two people, or may be: nobody is named (the reviews of 7 Dec 2026)."""
-    (la, fa, sa), (lb, fb, sb) = a, b
-    return bool(la) and la == lb and fa == fb and not (sa and sb and sa != sb)
+    given name; a middle name only one of them gives changes nothing, an initial agrees with the name it starts (E and
+    ECHO), and a suffix only one of them gives changes nothing. A first name written two ways (ERIC and ERICA, BILL and
+    WILLIAM), a surname written two ways (a second surname added), two second given names (ALPHA BRAVO and ALPHA
+    CHARLIE, middle initials E and F) and two suffixes (JR and SR) are two people, or may be: nobody is named (the reviews
+    of 7 Dec 2026)."""
+    (la, fa, sa, ma), (lb, fb, sb, mb) = a, b
+    if not (bool(la) and la == lb and fa == fb and not (sa and sb and sa != sb)):
+        return False
+    return not (ma and mb) or any(x.startswith(y) or y.startswith(x) for x in ma for y in mb)
 
 
 def _one_person(newest: tuple | None, spellings: set) -> bool:
@@ -1567,7 +1573,7 @@ def _remit_people(claim_ids: list) -> dict[str, dict]:
         for c in rows(f"""SELECT patient_control_number pcn, patient_last, patient_first, patient_middle, patient_id, patient_id_qual,
                           insured_id, insured_id_qual FROM claims WHERE patient_control_number IN ({','.join('?' * len(part))})
                           AND COALESCE(patient_last, '') != '' ORDER BY payment_date, claim_key""", tuple(part)):
-            t = _spelling(c["patient_last"], c["patient_first"])
+            t = _spelling(c["patient_last"], c["patient_first"], c["patient_middle"])
             people.setdefault(c["pcn"], set()).add(t)
             out[c["pcn"]], newest[c["pcn"]] = c, t          # the newest remittance's spelling wins
     return {k: v for k, v in out.items() if _one_person(newest.get(k), people.get(k) or set())}
@@ -1594,7 +1600,7 @@ def _sent_people(claim_ids: list) -> dict[str, dict]:
         for c in rows(f"""SELECT patient_control_number pcn, patient_last, patient_first, patient_middle, subscriber_id FROM claims_837
                           WHERE patient_control_number IN ({','.join('?' * len(part))}) AND COALESCE(patient_last, '') != ''
                           ORDER BY bht_created, claim_837_key""", tuple(part)):
-            t = _spelling(c["patient_last"], c["patient_first"])
+            t = _spelling(c["patient_last"], c["patient_first"], c["patient_middle"])
             people.setdefault(c["pcn"], set()).add(t)
             newest[c["pcn"]] = t
             out[c["pcn"]] = {"patient_last": c["patient_last"], "patient_first": c["patient_first"],
@@ -1618,7 +1624,7 @@ def _sent_people(claim_ids: list) -> dict[str, dict]:
             for c in rows(f"""SELECT person_key k, patient_last, patient_first, patient_middle FROM claims_837
                               WHERE person_key IN ({','.join('?' * len(part))}) AND COALESCE(patient_last, '') != ''
                               ORDER BY bht_created, claim_837_key""", tuple(part)):
-                t = _spelling(c["patient_last"], c["patient_first"])
+                t = _spelling(c["patient_last"], c["patient_first"], c["patient_middle"])
                 spell.setdefault(c["k"], set()).add(t)
                 latest[c["k"]], named[c["k"]] = t, c
         for pcn, (k, member) in own.items():
@@ -1739,7 +1745,7 @@ def _ledger_people(claim_ids: list, links: list) -> tuple[dict, dict]:
                               FROM ema_lines l JOIN claims_837 s ON s.person_key = l.person
                               WHERE l.{col} IN ({','.join('?' * len(part))}) AND l.person IS NOT NULL
                               AND COALESCE(s.patient_last, '') != '' ORDER BY s.bht_created, s.claim_837_key""", tuple(part)):
-                t = _spelling(a["patient_last"], a["patient_first"])
+                t = _spelling(a["patient_last"], a["patient_first"], a["patient_middle"])
                 people[k].setdefault(a["v"], set()).add(t)
                 newest[k][a["v"]] = t
                 out[k][a["v"]] = {"patient_last": a["patient_last"], "patient_first": a["patient_first"],
@@ -1819,7 +1825,7 @@ def _ema_people(claim_ids: list) -> dict[str, dict]:
                           JOIN claims c ON c.patient_control_number = e.claim_id
                           WHERE e.patient_id IN ({','.join('?' * len(part))}) AND COALESCE(c.patient_last,'') != ''
                           ORDER BY c.payment_date""", tuple(part)):
-            t = _spelling(n["patient_last"], n["patient_first"])
+            t = _spelling(n["patient_last"], n["patient_first"], n["patient_middle"])
             people.setdefault(n["pid"], set()).add(t)
             names[n["pid"]], latest[n["pid"]] = n, t        # the newest remittance's spelling wins
     # remittances of one EMA patient that are not one person (_one_person) name nobody: never a guess

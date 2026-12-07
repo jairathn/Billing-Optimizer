@@ -226,14 +226,17 @@ def test_member_record_and_free_reference_numbers_follow_the_names_switch_and_ba
     """The review of 7 Dec 2026: with names off, the member ID EMA's rows hold (policy_number), the record number and the
     free-form references of a remittance reached the model under other column names. Now a member, record or
     authorization number, and a takeback's reference, read only where the site shows names; a remittance's free-form
-    references and the bank accounts and tax id on a payment never, whatever the site shows."""
+    references, and the bank accounts, the tax id and the receiver numbers on a payment (the interchange's receiver can be
+    the practice's tax id) never, whatever the site shows."""
     gated = ("SELECT policy_number FROM ema_rows", "SELECT auth_number FROM ema_rows", "SELECT medical_record_number FROM claims",
              "SELECT authorization_number FROM claims", "SELECT reference FROM plb", "SELECT prior_auth FROM claims_837",
              "SELECT note FROM spot_checks", "SELECT note FROM hide_rules", "SELECT batch_name FROM ema_rows",
              "SELECT group_number FROM claims", "SELECT group_number FROM ema_rows")
     never = ("SELECT other_refs FROM claims", "SELECT other_refs FROM lines", "SELECT payee_account FROM transactions",
              "SELECT payer_account FROM transactions", "SELECT payee_tin FROM transactions", "SELECT payee_id FROM transactions",
-             "SELECT source_name FROM transactions", "SELECT source_name FROM ema_rows", "SELECT source_name FROM claims_837")
+             "SELECT source_name FROM transactions", "SELECT source_name FROM ema_rows", "SELECT source_name FROM claims_837",
+             "SELECT isa_receiver FROM transactions", "SELECT gs_receiver FROM transactions",
+             "SELECT receiver_id FROM transactions")
     from remitwatch import actions, results, x12_837
     c = sqlite3.connect(site.db)
     x12_837.ensure_schema(c)
