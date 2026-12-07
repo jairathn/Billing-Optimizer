@@ -2500,6 +2500,18 @@ def _keep_vanished(conn: sqlite3.Connection, fids: list[str], run_id: str, at: s
         part = gone[i:i + 500]
         conn.execute(f"INSERT OR IGNORE INTO findings ({', '.join(use)}) SELECT {', '.join(use)} FROM temp.{SNAPSHOT} "
                      f"WHERE finding_id IN ({','.join('?' * len(part))})", part)
+    if "service_family" in cols:
+        # an item put back as it was keeps its service family; one saved before the label (the service split, task 718) gets
+        # it now from its own codes, as every listed item does (states.service_family): no later analysis lists it again, so
+        # it would stay "Not labeled yet" for good. A label only: no check, state or closure reads it
+        from .states import service_family
+        for i in range(0, len(gone), 500):
+            part = gone[i:i + 500]
+            cur = conn.execute(f"SELECT * FROM findings WHERE service_family IS NULL AND finding_id IN ({','.join('?' * len(part))})",
+                               part)
+            names = [d[0] for d in cur.description]
+            conn.executemany("UPDATE findings SET service_family = ? WHERE finding_id = ?",
+                             [(service_family(dict(zip(names, r))), r[names.index("finding_id")]) for r in cur.fetchall()])
     state_cols = [c for c in ("work_state", "follow_up_on", "state_basis", "appeal_block") if c in cols and c in bcols]
     for f in fids:
         if f not in after:

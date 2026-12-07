@@ -555,6 +555,29 @@ def test_the_real_detector_with_a_dropped_rule_keeps_its_items(kind, monkeypatch
     assert c.execute("SELECT COUNT(*) FROM findings WHERE work_state IN ('work_now','waiting')").fetchone()[0] == n0
 
 
+def test_an_item_the_self_check_keeps_gets_its_service_label(kind, monkeypatch):
+    """The service split (task 718): an item the self-check puts back after the analysis stopped listing it is the row as it
+    was before the run (_keep_vanished). On a store saved before the label (service_family NULL, as every store is on the
+    day the split ships) it would stay "Not labeled yet" for good, since no later analysis lists it again: it gets its label
+    as it is put back, from its own codes (states.service_family), as every listed item does. Invented data."""
+    c = kind.conn
+    remit(c, "2026-10-20", "ZZ00R0001C001", [("77401", 300, 0, [("CO", "197", 300)], "2026-10-01")])
+    remit(c, "2026-10-21", "ZZ00R0002C001", [("99213", 150, 0, [("CO", "197", 150)], "2026-10-02")])
+    Detector(kind.store, "d1", today=TODAY).run()
+    fam = dict(c.execute("SELECT finding_id, service_family FROM findings WHERE COALESCE(stale,0)=0").fetchall())
+    assert set(fam.values()) == {"radiation", "other"}, fam
+    c.execute("UPDATE findings SET service_family = NULL")                   # a store saved before the label
+    c.commit()
+    kind.reopen()
+    c = kind.conn
+    monkeypatch.setattr(Detector, "run_line_rules", lambda self: None)       # the analysis stops listing them
+    det = Detector(kind.store, "d2", today=TODAY)
+    det.run()
+    assert det.selfcheck["kept"] == len(fam)
+    got = dict(c.execute("SELECT finding_id, service_family FROM findings WHERE COALESCE(stale,0)=0").fetchall())
+    assert got == fam, got
+
+
 # =================================================================================================== 4. the track record
 def test_the_track_record_follows_waits_closures_reopenings_missed_deadlines_and_let_go(store):
     c = store.conn
