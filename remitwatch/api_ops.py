@@ -7,8 +7,9 @@ also need api.require_xhr, and accepting the self-check's findings is the owner'
                                                 and diagnostics" (runlog.panel), "Store size and memory" (archive.panel)
     GET  /api/ops/selfcheck                     "Running on its own"
     GET  /api/ops/selfcheck/offenders/{check}   every item behind a red check of the latest run, largest first
-    GET  /api/ops/selfcheck/audit/{list}        the weekly self-audit's gaps (gap), possibly wasted work (wasted), or the
-                                                money on the table the lists hold (listed) or a person decided (held);
+    GET  /api/ops/selfcheck/audit/{list}        the weekly self-audit's gaps (gap), possibly wasted work (wasted), the
+                                                money on the table the lists hold (listed) or a person decided (held), or
+                                                the lines past their window of the last 90 days (past_window);
                                                 ?row= one kind of money (selfcheck.CATEGORY_ROWS)
     POST /api/ops/selfcheck/audit               run the self-audit now (a server) or ask the next run (Vercel)
     POST /api/ops/selfcheck/accept              {checks, run_id}: the owner accepts what that run found (exactly that)
@@ -201,10 +202,11 @@ def ops_offenders(check: str = Path(..., pattern=r"^[a-z_0-9]{2,40}$"), _: str =
 
 
 @router.get("/api/ops/selfcheck/audit/{list_name}")
-def ops_audit_list(list_name: str = Path(..., pattern=r"^(gap|wasted|listed|held)$"),
+def ops_audit_list(list_name: str = Path(..., pattern=r"^(gap|wasted|listed|held|past_window)$"),
                    row: Optional[str] = Query(None, pattern=r"^[a-z_]{2,30}$"), _: str = Depends(_user)):
-    """The newest self-audit's list (largest first, 500 at most): its gaps, its possibly wasted work, or the money on the
-    table the lists hold (listed) or a person decided (held); ?row= one kind of money only (selfcheck.CATEGORY_ROWS)."""
+    """The newest self-audit's list (largest first, 500 at most): its gaps, its possibly wasted work, the money on the
+    table the lists hold (listed) or a person decided (held), or the lines past their window by RemitWatch's window rules
+    that closed in the last 90 days (past_window); ?row= one kind of money only (selfcheck.CATEGORY_ROWS)."""
     from . import selfcheck
     if row is not None and row not in selfcheck.ROWS:
         raise HTTPException(400, "That kind of money is not one the self-audit counts.")

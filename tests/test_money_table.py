@@ -116,8 +116,9 @@ def test_the_self_audit_counts_listed_decided_and_missing_dollars_by_row(kind):
     assert (s["listed_n"], s["gap_n"], s["gap_cents"], s["share_cents"]) == (0, 1, 1000, 0.0)
     p = rows["not_posted"]
     assert (p["kind"], p["gap_n"], p["gap_cents"]) == ("post", 1, 5000)
+    # takebacks, credits and fees have their money rules (plan step 3c) and nothing to count here; the owner's line has none
     for key in ("takebacks", "credits", "fees", "owner"):
-        assert rows[key]["has_rule"] is False and rows[key]["listed_n"] == rows[key]["gap_n"] == 0, key
+        assert rows[key]["has_rule"] is (key != "owner") and rows[key]["listed_n"] == rows[key]["gap_n"] == 0, key
     assert rows["never_answered"]["has_rule"] is True and rows["never_answered"]["share_cents"] is None   # nothing either side
     t = a["totals"]
     # money on the table: what the lists hold and what no item works, of the money to collect and to post; what a person
@@ -127,7 +128,7 @@ def test_the_self_audit_counts_listed_decided_and_missing_dollars_by_row(kind):
     assert t["share_cents"] == 0.375 and t["share_n"] == 0.25
     assert t["by_kind"]["collect"]["on_table_cents"] == 19000 and t["by_kind"]["post"]["on_table_cents"] == 5000
     assert t["beside"] == {"owed_back_cents": 0, "withheld_cents": 0}
-    assert a["week"] == "2026-W47" and a["audit_version"] == "1"
+    assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "2"
     # the counts by category and the coverage read as before
     assert a["covered_by_category"]["denial_in_window"] == {"lines": 3, "listed": 1, "reason": 1, "gap": 1}
     assert a["covered_by_category"]["short_vs_payer_rate"] == {"lines": 1, "listed": 0, "reason": 0, "gap": 1}
@@ -698,7 +699,8 @@ def test_the_results_panel_draws_one_row_per_kind_and_opens_each_list(page):
         assert f'data-row="{r["key"]}"' in html, r["key"]
     for key in ("audit:listed:denials", "audit:held:denials", "audit:gap:denials", "audit:gap:short_payments", "audit:gap:not_posted"):
         assert f'data-key="{key}"' in html, key
-    assert "no money rule yet" in html and "its list is counted on Today" in html
+    # every kind has its money rule now (takebacks, credits and fees: plan step 3c) but the owner's line, counted on Today
+    assert "no money rule yet" not in html and "its list is counted on Today" in html
     assert 'title="Exactly $240.00"' in html and "37%" in html
     assert html.count('class="rs-week') == 26 and "not measured" in html
     assert "—" not in html

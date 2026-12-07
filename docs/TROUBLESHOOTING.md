@@ -333,11 +333,18 @@ remitwatch.cli self-audit`. A run by hand replaces this week's figure, and count
 week's audit, so it never clears their alert. "Not measured yet: the weekly self-audit has not run" means no audit ran
 since this build: the first one fills it.
 
+**A large AUDIT_GAPS alert after a release.** The first audit made by newer money rules (its alert says "the first audit
+with its new rules" and names them) counts lines the old rules never looked at: takebacks, credits, payment fees, checks
+EMA posted only in part, CO-209, CO-24 and CO-29. Most were there before. Read the Data tab's gap list by kind; a kind
+that should not count is a rule to fix, and the next week's audit counts its new gaps against this one, so the alert
+does not repeat. Lines with no usual payment on file show with their charge, not in the dollars; lines past RemitWatch's
+own windows are counted apart ("Past its window"), never on the table.
+
 **Money on the table looks wrong.** The figure is the self-audit's own rules over the raw tables, never detection's, so
 it can disagree with the lists: that is what it is for. Open the kind's "No item" list: each line says how RemitWatch
 holds it (no item, or the item it closed or let expire by itself, which opens). A line no item works that should not
 count is a rule to fix in remitwatch/selfcheck.py (`_cov_*`), test first with invented data on the three store kinds
-(tests/test_money_table.py); one the lists should hold is a detection rule to fix. A kind whose feed is behind shows its
+(tests/test_money_table.py, tests/test_audit_money_rules.py); one the lists should hold is a detection rule to fix. A kind whose feed is behind shows its
 blind dollars in "Cannot check": bring the feed up to date before reading its share.
 
 ## 4. Reproduce on a copy

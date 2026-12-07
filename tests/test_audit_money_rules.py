@@ -1,0 +1,1058 @@
+"""
+Money on the table, plan step 3c (plans/HANDOFF.md): the weekly self-audit's money rules for credits, takebacks and
+payment fees (every dollar of the payments' own adjustments, the PLB segments, in a named bucket), and its four known
+holes: a line with no usual payment on file is counted with its charge instead of a 40% guess; a check EMA posted only in
+part; the four denial codes it left out (246 stays out, 209 goes to the second payer, 24 and 29 are judged); and the
+windows it shares with detection (a line past its window is counted, never dropped).
+
+Invented data only: made-up claim ids, payers, vendors and amounts (tests/test_selfcheck.py's builders). Every rule test runs
+on the server's file store, the compact store of the serverless host and that store's image opened again.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import gzip
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from remitwatch import ema_reports as er  # noqa: E402
+from remitwatch import selfcheck as sc  # noqa: E402
+from tests import ema_fixtures as F  # noqa: E402
+from tests.test_selfcheck import CAN_SERIALIZE, TODAY, Kind, add_item, ema_line, payment, remit  # noqa: E402
+
+REAL_AUDIT_DUE = sc.audit_due          # taken before the Vercel box fixture turns the audit off
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SVC = "2026-09-20"
+TC = dict(payer_name="TESTCARE HEALTH", payer_id="TC001", cfi="CI")      # the invented payer's plan facts (remit's defaults)
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    for k in ("VERCEL", "VERCEL_ENV", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_LEDGER",
+              "REMITWATCH_TODAY", "REMITWATCH_MEMORY_BUDGET_MB", "REMITWATCH_MAX_SECONDS", "REMITWATCH_CYCLE_BUDGET_SECONDS",
+              "REMITWATCH_STALE_DAYS", "REMITWATCH_AUDIT_WASTED_ITEMS", "REMITWATCH_STATE_DIR", "DROPBOX_APP_KEY",
+              "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN", "SMTP_HOST", "REPORT_TO", "ALERT_WEBHOOK_URL", "TRIZETTO_SFTP_USER",
+              "SRFAX_ACCESS_ID", "CRON_SECRET"):
+        monkeypatch.delenv(k, raising=False)
+    sc._GROUPS.clear()
+
+
+@pytest.fixture(params=["file", "compact", "image"])
+def kind(request, tmp_path):
+    if request.param == "image" and not CAN_SERIALIZE:
+        pytest.skip("this SQLite build cannot serialize a store image")
+    k = Kind(request.param, tmp_path)
+    yield k
+    k.store.close()
+
+
+# ------------------------------------------------------------------------------------------------------------ the world
+def usual(c, code: str = "99213", payer: str = "TESTCARE HEALTH", payer_id: str = "TC001", n: int = 4, paid: float = 90,
+          charge: float = 150, start: int = 400) -> None:
+    """The payer's usual amount for a code: n paid one-unit lines, before Production's span."""
+    for i in range(n):
+        remit(c, "2026-02-05", f"ZZ00T{start + i:04d}C001", [(code, charge, paid, [("CO", "45", charge - paid)], "2026-02-01")],
+              payer=payer, payer_id=payer_id)
+
+
+def denial(c, n: int, svc: str = SVC, paid_on: str = "2026-10-01", charge: float = 150, code: str = "99213", carc: str = "197",
+           payer: str = "TESTCARE HEALTH", payer_id: str = "TC001") -> str:
+    """A line the payer denied outright (CO-<carc>)."""
+    return remit(c, paid_on, f"ZZ00T{n:04d}C001", [(code, charge, 0, [("CO", carc, charge)], svc)], payer=payer, payer_id=payer_id)[0]
+
+
+def tk_of(c, line_key: str) -> str:
+    return c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (line_key,)).fetchone()[0]
+
+
+def ema_check(c, check: str, first: str, last: str, trace_key: str | None = None, cents: int = 0) -> None:
+    """A check EMA posted (its Production report): its first and last posting, and the 835 payment it was matched to."""
+    c.execute("INSERT INTO ema_checks (check_no, payer, first_posted, last_posted, trace_key, ins_paid) VALUES (?,?,?,?,?,?)",
+              (check, "Testcare Health", first, last, trace_key, cents))
+    c.commit()
+
+
+def check(c, paid_on: str, bills: list[tuple], payer: str = "TESTCARE HEALTH") -> str:
+    """One remittance (one check) that pays several bills: (bill, date of service, code, dollars) each, one claim per bill.
+    Returns its transaction key."""
+    first = bills[0]
+    lk = remit(c, paid_on, first[0] + "C001", [(first[2], 150, first[3], [], first[1])], payer=payer)[0]
+    tk = tk_of(c, lk)
+    trace = c.execute("SELECT trace_number FROM transactions WHERE transaction_key = ?", (tk,)).fetchone()[0]
+    for j, (bill, dos, code, paid) in enumerate(bills[1:], 1):
+        ck, cents = f"{tk}-C{j}", int(round(paid * 100))
+        c.execute("""INSERT INTO claims (claim_key, transaction_key, patient_control_number, claim_status_code, charge_cents, paid_cents,
+                     claim_filing_indicator, payer_name, payer_id, payment_date, trace_number, statement_from, statement_to)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (ck, tk, bill + "C001", "1", 15000, cents, "CI", payer, "TC001", paid_on, trace,
+                                                            dos, dos))
+        c.execute("""INSERT INTO lines (line_key, claim_key, transaction_key, procedure_code, charge_cents, paid_cents, allowed_cents,
+                     paid_units, service_date, patient_control_number, claim_status_code, payer_name, payer_id, payment_date)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (f"{ck}-L0", ck, tk, code, 15000, cents, cents, 1, dos, bill + "C001", "1",
+                                                                payer, "TC001", paid_on))
+    c.commit()
+    return tk
+
+
+def plb(c, tk: str, code: str, reference: str, cents: int, payer: str, day: str) -> None:
+    """One adjustment of a whole payment (an 835 PLB segment): positive is money the payer kept from the check."""
+    c.execute("""INSERT INTO plb (transaction_key, reason_code, reference, amount_cents, payer_name, payment_date)
+                 VALUES (?,?,?,?,?,?)""", (tk, code, reference, cents, payer, day))
+    c.commit()
+
+
+def sent(c, pcn: str, day: str, payer: str = "CIGNA", freq: str = "1") -> None:
+    """An 837 the practice sent on `day` (BHT, the day the file was made) for this claim id."""
+    from remitwatch import x12_837
+    x12_837.ensure_schema(c)
+    n = c.execute("SELECT COUNT(*) FROM claims_837").fetchone()[0]
+    c.execute("""INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id,
+                 filing_indicator) VALUES (?,?,?,?,?,?,?)""", (f"K837-{n}", pcn, day, freq, payer, "P" + payer[:4], "CI"))
+    c.commit()
+
+
+def credit(c, link: int, balances: list[int], kind: str = "commercial", group: str = "Testcare Health", as_of: str = "2026-11-20",
+           svc: str = "2026-06-02") -> None:
+    """An EMA claim whose lines hold these balances (cents: below zero, more was paid than owed)."""
+    for i, bal in enumerate(balances):
+        ema_line(c, link, svc=svc, cpt=("99213", "99212", "11102")[i], bill=f"ZZ00T{link:04d}", payer_group=group, payer_kind=kind,
+                 charges=15000, ins_charges=15000, ins_paid=15000 - bal, balance=bal, as_of=as_of, status_class="paid")
+
+
+def audit(c, today: str = TODAY, why: str = "weekly") -> dict:
+    return sc.self_audit(c, today=today, force=True, why=why)
+
+
+def gaps(c, row: str | None = None, lst: str = "gap") -> list[dict]:
+    return sc.audit_lists(c, lst, row=row, limit=10_000)
+
+
+def plus(day: str, n: int) -> str:
+    return (dt.date.fromisoformat(day) + dt.timedelta(days=n)).isoformat()
+
+
+# ============================================================================== 1. credits (money owed back)
+def test_a_credit_with_no_item_is_owed_back_beside_the_money_on_the_table(kind):
+    """An EMA claim whose lines hold $45 more than they were owed (one line at -$45, one at $0) and no item: a credits gap of
+    $45, money owed back (never in the money on the table); Medicare's credit is due back 60 days after the report that
+    shows it (42 CFR 401.305), another payer's has no deadline."""
+    c = kind.conn
+    credit(c, 501, [-4500, 0])
+    credit(c, 505, [-2000], kind="medicare", group="Medicare KY (CGS J15)")
+    kind.reopen()
+    a = audit(kind.conn)
+    r = a["rows"]["credits"]
+    assert (r["kind"], r["has_rule"], r["gap_n"], r["gap_cents"], r["listed_n"]) == ("owed_back", True, 2, 6500, 0)
+    assert a["totals"]["on_table_cents"] == 0 and a["totals"]["beside"]["owed_back_cents"] == 6500
+    assert (a["gaps_n"], a["gaps_cents"]) == (0, 0)                        # money to recover only
+    assert (a["gaps_owed_back_n"], a["gaps_owed_back_cents"]) == (2, 6500)
+    got = {g["key"]: (g["category"], g["cents"], g["deadline"]) for g in gaps(kind.conn, "credits")}
+    assert got == {"credit|501": ("credit_owed_back", 4500, None), "credit|505": ("credit_owed_back", 2000, "2027-01-19")}
+
+
+def test_a_credit_another_line_absorbs_is_nothing_and_an_item_lists_or_a_person_decides_the_rest(kind):
+    c = kind.conn
+    credit(c, 502, [-4500, 4500])                   # absorbed by the claim's other line: a posting, not money owed back
+    credit(c, 503, [-4500])
+    add_item(c, "F-cred-listed", signal="CREDIT_BALANCE", category="refund", ema_link=503, patient_control_number="ZZ00T0503",
+             service_date="2026-06-02", procedure_code="99213")
+    credit(c, 504, [-3000])
+    add_item(c, "F-cred-decided", signal="CREDIT_BALANCE", category="refund", ema_link=504, patient_control_number="ZZ00T0504",
+             service_date="2026-06-02", procedure_code="99213", status="dismissed", work_state="accepted")
+    credit(c, 506, [-1000])
+    add_item(c, "F-cred-auto", signal="CREDIT_BALANCE", category="refund", ema_link=506, patient_control_number="ZZ00T0506",
+             service_date="2026-06-02", procedure_code="99213", status="resolved", work_state="done", auto_note="Refunded")
+    kind.reopen()
+    a = audit(kind.conn)
+    r = a["rows"]["credits"]
+    assert (r["listed_n"], r["listed_cents"], r["held_n"], r["held_cents"], r["gap_n"], r["gap_cents"]) == (1, 4500, 1, 3000, 1, 1000)
+    assert [x["finding_id"] for x in gaps(kind.conn, "credits", "listed")] == ["F-cred-listed"]
+    assert [x["finding_id"] for x in gaps(kind.conn, "credits", "held")] == ["F-cred-decided"]
+    # a credit only RemitWatch set aside by itself is a gap, named with that item (its key is no service: never split)
+    g = gaps(kind.conn, "credits")
+    assert [(x["key"], x["finding_id"]) for x in g] == [("credit|506", "F-cred-auto")]
+    assert not [x for x in gaps(kind.conn) if x["key"].startswith("credit|502")]
+
+
+# ============================================================================== 2. takebacks
+def _paid_then_taken(c, n: int = 21, taken_on: str = "2026-05-01", svc: str = "2026-03-02") -> str:
+    """$90 paid on Mar 10, taken back in full (a reversal, claim status 22) on `taken_on`."""
+    lk = remit(c, "2026-03-10", f"ZZ00T{n:04d}C001", [("99213", 150, 90, [("CO", "45", 60)], svc)])[0]
+    remit(c, taken_on, f"ZZ00T{n:04d}C001", [("99213", -150, -90, [("CO", "45", -60)], svc)], status="22")
+    return lk
+
+
+def test_a_payment_taken_back_and_never_paid_again_is_a_takeback_gap(kind):
+    c = kind.conn
+    _paid_then_taken(c)
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    r = a["rows"]["takebacks"]
+    assert (r["kind"], r["has_rule"], r["gap_n"], r["gap_cents"]) == ("collect", True, 1, 9000)
+    assert a["totals"]["on_table_cents"] == 9000 and (a["gaps_n"], a["gaps_cents"]) == (1, 9000)
+    g = gaps(kind.conn, "takebacks")
+    deadline = sc._appeal_end("Testcare Health", "other", "2026-05-01", "2026-03-02", **TC, paid=True)
+    assert [(x["key"], x["category"], x["cents"], x["deadline"]) for x in g] == [
+        ("ZZ00T0021|2026-03-02|99213", "taken_back_in_window", 9000, deadline)]
+
+
+@pytest.mark.parametrize("then", ["paid_again", "paid_again_lower", "duplicate_returned"])
+def test_a_takeback_paid_again_or_a_duplicate_returned_is_nothing(kind, then):
+    """Paid again (in full, or at $60 of the $90 taken: at least half of the largest payment, the spec's SETTLED_SHARE), or
+    a duplicate payment returned: nothing to collect back. Whether $60 was the right amount is the short-payment rule's."""
+    c = kind.conn
+    if then in ("paid_again", "paid_again_lower"):
+        _paid_then_taken(c)
+        paid = 90 if then == "paid_again" else 60
+        remit(c, "2026-05-20", "ZZ00T0021C002", [("99213", 150, paid, [("CO", "45", 150 - paid)], "2026-03-02")])
+    else:                                           # paid twice, and the payer took the second payment back
+        remit(c, "2026-03-12", "ZZ00T0021C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-03-02")])
+        _paid_then_taken(c)
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    r = a["rows"]["takebacks"]
+    assert r["gap_n"] == r["listed_n"] == r["held_n"] == 0 and not a.get("past_window", {}).get("takebacks")
+
+
+def test_a_takeback_paid_again_in_part_is_the_part_still_short(kind):
+    """$90 paid, taken back, then $30 paid again: what the payments left ($30) does not reach half of the largest one, so
+    the line stands, at what the payments leave short of it ($60), never the whole $90 taken."""
+    c = kind.conn
+    _paid_then_taken(c)
+    remit(c, "2026-05-20", "ZZ00T0021C002", [("99213", 150, 30, [("CO", "45", 120)], "2026-03-02")])
+    kind.reopen()
+    audit(kind.conn, "2026-06-01")
+    assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0021|2026-03-02|99213", 6000)]
+
+
+def test_a_takeback_item_lists_the_takeback(kind):
+    c = kind.conn
+    lk = _paid_then_taken(c)
+    add_item(c, "F-tb", signal="TAKEBACK", category="fees", line_key=lk, patient_control_number="ZZ00T0021C001",
+             service_date="2026-03-02", procedure_code="99213", payment_date="2026-05-01")
+    kind.reopen()
+    r = audit(kind.conn, "2026-06-01")["rows"]["takebacks"]
+    assert (r["listed_n"], r["listed_cents"], r["gap_n"]) == (1, 9000, 0)
+
+
+def test_a_takeback_past_its_window_is_counted_past_the_window(kind):
+    c = kind.conn
+    _paid_then_taken(c)
+    kind.reopen()
+    deadline = sc._appeal_end("Testcare Health", "other", "2026-05-01", "2026-03-02", **TC, paid=True)
+    a = audit(kind.conn, plus(deadline, 10))
+    assert a["rows"]["takebacks"]["gap_n"] == 0
+    assert a["past_window"]["takebacks"] == {"n": 1, "cents": 9000, "recent_n": 1, "recent_cents": 9000}
+
+
+# ============================================================================== 3. payment fees and the PLB account
+def _fees_world(c) -> str:
+    lk = remit(c, "2026-04-10", "ZZ00T0031C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-04-01")], payer="VENDORLY PAYMENTS",
+               payer_id="VP001")[0]
+    tk = tk_of(c, lk)
+    for code, ref, cents in (("AH", "ORIGINATION FEE", 1250), ("CS", "VENDORLY TRANSACTION FEE", 200), ("WO", "OVERPAYMENT RECOVERY", 3000),
+                             ("FB", "FORWARDING BALANCE", -2000), ("L6", "INTEREST", -115), ("CS", "ADJUSTMENT", 500),
+                             ("ZZ", "UNKNOWN", 700)):
+        plb(c, tk, code, ref, cents, "VENDORLY PAYMENTS", "2026-04-10")
+    return tk
+
+
+def test_payment_fees_with_no_item_are_withheld_beside_the_money_on_the_table_and_every_plb_dollar_is_named(kind):
+    """A payment vendor's fees on April's checks ($12.50 origination, $2 transaction): one line for the payer and month,
+    money withheld (said beside the figure, never in it, recoverable $0); every dollar of the checks' own adjustments is in
+    one named bucket, and a reason no bucket names ("ZZ", $7) is said with its dollars, never silent."""
+    c = kind.conn
+    _fees_world(c)
+    kind.reopen()
+    a = audit(kind.conn)
+    r = a["rows"]["fees"]
+    assert (r["kind"], r["has_rule"], r["gap_n"], r["gap_cents"]) == ("withheld", True, 1, 1450)
+    assert a["totals"]["on_table_cents"] == 0 and a["totals"]["beside"]["withheld_cents"] == 1450
+    assert (a["gaps_n"], a["gaps_withheld_n"], a["gaps_withheld_cents"]) == (0, 1, 1450)
+    assert [(g["key"], g["category"], g["cents"], g["deadline"]) for g in gaps(kind.conn, "fees")] == [
+        ("fee|VENDORLY PAYMENTS|2026-04", "fee_withheld", 1450, None)]
+    p = a["plb"]
+    assert {k: p[k] for k in ("fee_cents", "recouped_cents", "returned_cents", "interest_cents", "adjustment_cents", "other_cents")} == {
+        "fee_cents": 1450, "recouped_cents": 3000, "returned_cents": -2000, "interest_cents": -115, "adjustment_cents": 500,
+        "other_cents": 700}
+    assert p["other_by_reason"] == {"ZZ": 700} and p["total_cents"] == 3535 == sum(
+        x[0] for x in kind.conn.execute("SELECT amount_cents FROM plb"))
+    t = sc.money_table(kind.conn, TODAY)
+    rows = {x["key"]: x for x in t["latest"]["rows"]}
+    fee_words, tb_words = " ".join(rows["fees"]["notes"]), " ".join(rows["takebacks"]["notes"])
+    assert "$7" in fee_words and "ZZ" in fee_words and "$7" in tb_words
+    assert "$30" in tb_words and "not judged claim by claim" in tb_words          # the recoupments of whole payments
+    assert "Not counted as money on the table" in " ".join(t["words"]["lines"])
+
+
+def test_a_fee_item_for_that_payer_and_month_lists_the_fees_on_the_owners_line(kind):
+    c = kind.conn
+    _fees_world(c)
+    add_item(c, "F-fee", signal="FEE_SKIM", category="fees", actionable="opt_out", payer_name="VENDORLY PAYMENTS",
+             payer_group="Vendorly Payments", payment_date="2026-04-10", patient_control_number=None, service_date=None,
+             procedure_code=None)
+    kind.reopen()
+    r = audit(kind.conn)["rows"]["fees"]
+    assert (r["listed_n"], r["listed_cents"], r["listed_owner_n"], r["gap_n"]) == (1, 1450, 1, 0)
+
+
+def test_a_plb_reason_of_any_other_shape_is_counted_without_its_text(kind):
+    """Every dollar of the payments' own adjustments is named, by a reason code's own shape only: text read from a file
+    where a two-character code belongs (an invented name here) is counted as a reason that could not be read, and never
+    reaches meta, the summary or the page's words (the privacy rules: meta carries counts, dollars and codes)."""
+    c = kind.conn
+    lk = remit(c, "2026-04-10", "ZZ00T0032C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-04-01")])[0]
+    tk = tk_of(c, lk)
+    plb(c, tk, "ZZ", "UNKNOWN", 700, "TESTCARE HEALTH", "2026-04-10")
+    plb(c, tk, "Zorvexa Quillmarrow", "X", 300, "TESTCARE HEALTH", "2026-04-10")
+    kind.reopen()
+    a = audit(kind.conn)
+    assert (a["plb"]["other_cents"], a["plb"]["other_by_reason"]) == (1000, {"ZZ": 700, "?": 300})
+    t = sc.money_table(kind.conn, TODAY)
+    blob = json.dumps(sc.meta_get(kind.conn, sc.K_AUDIT)) + json.dumps(t)
+    assert "QUILLMARROW" not in blob.upper() and "ZORVEXA" not in blob.upper()
+    words = " ".join(next(x for x in t["latest"]["rows"] if x["key"] == "fees")["notes"])
+    assert "reason ZZ $7" in words and "a reason that could not be read $3" in words, words
+
+
+# ============================================================================== 4. hole 1: no 40% guess
+def _two_paid_11102(c) -> None:
+    for i in range(2):                              # two paid lines: too few for a usual amount (three at least)
+        remit(c, "2026-02-05", f"ZZ00T{410 + i:04d}C001", [("11102", 200, 90, [("CO", "45", 110)], "2026-02-01")])
+
+
+def test_a_denial_with_no_usual_payment_is_counted_with_its_charge_never_a_guess(kind):
+    """The payer has paid 11102 only twice: no usual amount. Its CO-197 denial of a $200 charge was a gap of $80 (40% of
+    the charge); now it is a line with no usual payment on file: in the lines, its $200 charge said apart, $0 in the
+    dollars, never shown as $0 owed."""
+    c = kind.conn
+    _two_paid_11102(c)
+    denial(c, 41, code="11102", charge=200)
+    kind.reopen()
+    a = audit(kind.conn)
+    d = a["rows"]["denials"]
+    assert (d["gap_n"], d["gap_cents"], d["unsized_n"], d["unsized_charge_cents"]) == (1, 0, 1, 20000)
+    assert a["totals"]["on_table_cents"] == 0 and a["totals"]["unsized_n"] == 1
+    assert (a["gaps_n"], a["gaps_cents"], a["gaps_unsized_n"], a["gaps_unsized_charge_cents"]) == (1, 0, 1, 20000)
+    g = gaps(kind.conn, "denials")
+    assert [(x["cents"], x["sized"], x["charge_cents"]) for x in g] == [(0, 0, 20000)]
+    words = " ".join(sc.money_table(kind.conn, TODAY)["words"]["lines"])
+    assert "no usual payment on file" in words and "$200 charged" in words
+
+
+def test_a_denial_with_a_usual_payment_is_sized_by_it(kind):
+    c = kind.conn
+    usual(c, code="11102", paid=90, charge=200, n=3)
+    denial(c, 41, code="11102", charge=200)
+    kind.reopen()
+    audit(kind.conn)
+    assert [(x["cents"], x["sized"], x["charge_cents"]) for x in gaps(kind.conn, "denials")] == [(9000, 1, 20000)]
+
+
+def test_a_part_paid_denial_with_no_usual_payment_is_counted_apart(kind):
+    c = kind.conn
+    _two_paid_11102(c)
+    denial(c, 41, code="11102", charge=200)
+    # $5 came in later, from a second payer (its answers never make a usual amount: that is the primary's paid lines)
+    remit(c, "2026-10-20", "ZZ00T0041C002", [("11102", 200, 5, [("OA", "23", 195)], SVC)], status="2")
+    kind.reopen()
+    a = audit(kind.conn)
+    d = a["rows"]["denials"]
+    assert d["gap_n"] == 0 and (d["part_paid_n"], d["part_paid_charge_cents"]) == (1, 20000)
+    assert "part paid" in " ".join(sc.money_table(kind.conn, TODAY)["words"]["lines"])
+
+
+def test_never_answered_lines_are_sized_by_the_usual_payment_or_counted_with_their_charge(kind):
+    """The owner's choice 2 (default): a claim never answered is worth the payer's usual payment, with EMA's amount said
+    beside it; with no usual payment on file it is counted with its charge, never in the dollars."""
+    c = kind.conn
+    usual(c)                                        # 99213: $90
+    ema_line(c, 601, svc="2026-09-01", cpt="99213", bill="ZZ00T0061", balance=15000, first_charge_posted="2026-09-02")
+    ema_line(c, 602, svc="2026-09-01", cpt="99215", bill="ZZ00T0062", charges=25000, ins_charges=25000, balance=25000,
+             first_charge_posted="2026-09-02")
+    kind.reopen()
+    a = audit(kind.conn)
+    got = {g["key"]: (g["cents"], g["sized"], g["charge_cents"]) for g in gaps(kind.conn, "never_answered")}
+    assert got == {"ZZ00T0061|2026-09-01|99213": (9000, 1, 15000), "ZZ00T0062|2026-09-01|99215": (0, 0, 25000)}
+    n = a["rows"]["never_answered"]
+    assert (n["gap_n"], n["gap_cents"], n["unsized_n"], n["unsized_charge_cents"]) == (2, 9000, 1, 25000)
+
+
+# ============================================================================== 5. hole 2: a check EMA posted in part
+SVC2 = "2026-08-20"
+
+
+def _partial(c, *, paid_on: str = "2026-09-01") -> str:
+    """One check pays bill 51 $90 and bill 52 $60; EMA matched the check and posted bill 51's $90, and bill 52 shows $0."""
+    ema_check(c, "CHK-0", "2026-06-01", "2026-06-01")          # Production's first posting
+    tk = check(c, paid_on, [("ZZ00T0051", SVC2, "99213", 90), ("ZZ00T0052", SVC2, "99212", 60)])
+    ema_check(c, "CHK-T", "2026-09-05", "2026-10-20", trace_key=tk)
+    ema_line(c, 551, svc=SVC2, cpt="99213", bill="ZZ00T0051", ins_paid=9000, balance=0, status_class="paid",
+             first_charge_posted="2026-08-21")
+    ema_line(c, 552, svc=SVC2, cpt="99212", bill="ZZ00T0052", charges=8000, ins_charges=8000, balance=8000,
+             first_charge_posted="2026-08-21")
+    return tk
+
+
+AFTER = "2026-11-19"                               # 30 days after EMA's newest posting (Oct 20)
+
+
+def test_a_check_ema_posted_in_part_leaves_the_rest_posted_short(kind):
+    c = kind.conn
+    _partial(c)
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    g = [(x["key"], x["category"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
+    assert g == [("ZZ00T0052|2026-08-20|99212", "era_payment_not_posted", "posted_short", 6000)]
+    assert a["rows"]["not_posted"]["gap_cents"] == 6000
+
+
+@pytest.mark.parametrize("then", ["posted_on_another_line", "reversed_later", "too_recent"])
+def test_a_check_posted_in_full_reversed_or_too_recent_is_never_posted_short(kind, then):
+    c = kind.conn
+    if then == "too_recent":
+        _partial(c, paid_on="2026-10-10")           # inside the 21 days before EMA's newest posting: not checked yet
+    else:
+        _partial(c)
+    if then == "posted_on_another_line":
+        ema_line(c, 553, svc=SVC2, cpt="99211", bill="ZZ00T0052", ins_paid=6000, balance=0, status_class="paid")
+    if then == "reversed_later":
+        remit(c, "2026-11-10", "ZZ00T0052C001", [("99212", -150, -60, [], SVC2)], status="22")
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    assert not [x for x in gaps(kind.conn, "not_posted") if x["reason"] == "posted_short"], gaps(kind.conn, "not_posted")
+    assert a["rows"]["not_posted"]["gap_n"] == 0
+
+
+def test_a_bill_on_a_check_ema_never_posted_and_one_it_posted_in_full_is_only_the_unposted_line(kind):
+    """Bill 58: one check EMA posted in full pays its 99213 ($60), another EMA never posted pays its 99212 ($40). The
+    unposted check is a line of its own ($40, check_not_posted); the check EMA posted is checked without it, so nothing is
+    posted short (never the same dollars twice)."""
+    c = kind.conn
+    ema_check(c, "CHK-0", "2026-06-01", "2026-06-01")
+    posted = check(c, "2026-09-01", [("ZZ00T0058", SVC2, "99213", 60)])
+    ema_check(c, "CHK-P", "2026-09-05", "2026-10-20", trace_key=posted)
+    check(c, "2026-09-02", [("ZZ00T0058", SVC2, "99212", 40)])
+    ema_line(c, 558, svc=SVC2, cpt="99213", bill="ZZ00T0058", ins_paid=6000, balance=0, status_class="paid")
+    ema_line(c, 559, svc=SVC2, cpt="99212", bill="ZZ00T0058", charges=8000, ins_charges=8000, balance=8000)
+    kind.reopen()
+    audit(kind.conn, AFTER)
+    got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
+    assert got == [("ZZ00T0058|2026-08-20|99212", "check_not_posted", 4000)], got
+
+
+def test_a_service_paid_twice_with_ema_holding_one_payment_is_counted_apart_not_a_gap(kind):
+    c = kind.conn
+    ema_check(c, "CHK-0", "2026-06-01", "2026-06-01")
+    tk1 = check(c, "2026-09-01", [("ZZ00T0054", SVC2, "99213", 90)])
+    tk2 = check(c, "2026-09-08", [("ZZ00T0054", SVC2, "99213", 90)])
+    ema_check(c, "CHK-1", "2026-09-05", "2026-09-05", trace_key=tk1)
+    ema_check(c, "CHK-2", "2026-09-12", "2026-10-20", trace_key=tk2)
+    ema_line(c, 554, svc=SVC2, cpt="99213", bill="ZZ00T0054", ins_paid=9000, balance=0, status_class="paid")
+    check(c, "2026-09-01", [("ZZ00T0056", SVC2, "99213", 90)])         # a bill EMA has no lines for (its check unmatched)
+    tk3 = check(c, "2026-09-02", [("ZZ00T0057", SVC2, "99213", 70)])
+    ema_check(c, "CHK-3", "2026-09-06", "2026-09-06", trace_key=tk3)
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    p = a["rows"]["not_posted"]
+    assert not [x for x in gaps(kind.conn, "not_posted") if x["key"].startswith("ZZ00T0054")]
+    assert (p["paid_twice_n"], p["paid_twice_cents"]) == (1, 9000)
+    assert (p["nolines_n"], p["nolines_cents"]) == (1, 7000)            # bill 57: paid on a check EMA posted, no EMA lines
+
+
+def test_the_new_rules_read_only_their_candidates_lines(kind):
+    """The compact store keeps few indexes, and a lookup for every line of the store is a pass over its biggest table in the
+    serverless tidy run: the check EMA posted in part reads only its candidate bills' claims (by the claim-id index) and
+    their lines, and the CO-209 money only the lines that carry it (each by its key), on every store kind. Each query's
+    first loop is its own short list; every table after it is reached by an index."""
+    c = kind.conn
+    _partial(c)
+    _cost_share_to_second(c, "AETNA")
+    kind.reopen()
+    facts = sc._Facts(kind.conn, TODAY)
+    try:
+        kind.conn.execute("CREATE TEMP TABLE sc_pb (bill TEXT PRIMARY KEY)")
+        for sql in (sc.PARTIAL_LINES_SQL, sc.COST_SHARE_209_SQL):
+            plan = [r[3] for r in kind.conn.execute("EXPLAIN QUERY PLAN " + sql, (sc.SERVICE_FROM,))]
+            assert plan[0].startswith("SCAN p") and not [s for s in plan[1:] if s.startswith("SCAN")], plan
+    finally:
+        kind.conn.execute("DROP TABLE IF EXISTS temp.sc_pb")
+        facts.close()
+
+
+# ============================================================================== 6. hole 3: the four codes left out
+def test_a_reporting_code_denial_is_never_money(kind):
+    c = kind.conn
+    denial(c, 71, code="G8417", charge=0.01, carc="246")
+    kind.reopen()
+    a = audit(kind.conn)
+    assert not gaps(kind.conn) and a["rows"]["denials"]["gap_n"] == 0
+
+
+def _cost_share_to_second(c, second: str | None) -> None:
+    """The primary paid $90 and put $30 on OA-209 (the patient cannot be billed; it may go to a next payer); EMA names
+    the second payer, wrote the rest off (balance $0), and no other payer answered."""
+    remit(c, "2026-09-25", "ZZ00T0072C001", [("99213", 150, 90, [("CO", "45", 30), ("OA", "209", 30)], "2026-09-15")])
+    ema_line(c, 572, svc="2026-09-15", cpt="99213", bill="ZZ00T0072", secondary_payer=second, ins_paid=9000, balance=0,
+             last_ins_paid="2026-09-28", status_class="paid", first_charge_posted="2026-09-16")
+    payment(c, 572, "2026-09-28", 9000, svc="2026-09-15", cpt="99213")
+
+
+def test_money_the_payer_says_the_patient_cannot_be_billed_goes_to_a_second_payer_on_file(kind):
+    c = kind.conn
+    _cost_share_to_second(c, "AETNA")
+    kind.reopen()
+    audit(kind.conn)
+    g = [(x["key"], x["category"], x["reason"], x["cents"]) for x in gaps(kind.conn, "second_payer")]
+    assert g == [("ZZ00T0072|2026-09-15|99213", "secondary_not_billed", "209_to_second_payer", 3000)]
+
+
+def test_money_for_a_next_payer_is_never_a_denial(kind):
+    """CO-209 on a line paid $0 (the patient cannot be billed for it; it may go to a next payer) stays out of the denials:
+    the second-payer rule counts 209 money once the first payer paid something. A control: nothing before and after."""
+    c = kind.conn
+    usual(c)
+    denial(c, 75, carc="209")
+    kind.reopen()
+    a = audit(kind.conn)
+    assert not gaps(kind.conn) and a["rows"]["denials"]["gap_n"] == 0
+
+
+@pytest.mark.parametrize("second", ["KENTUCKY MEDICAID", None])
+def test_209_money_with_a_medicaid_second_payer_or_none_is_nothing(kind, second):
+    c = kind.conn
+    _cost_share_to_second(c, second)
+    kind.reopen()
+    audit(kind.conn)
+    assert not gaps(kind.conn, "second_payer")
+
+
+def test_a_capitation_denial_is_a_denial_unless_the_owners_policy_accepts_its_pattern(kind):
+    """The owner's choice 4 (default, a to-do): CO-24 counts as a denial at the usual amount; the owner accepts the
+    pattern on the Write-off policy page to hold it."""
+    c = kind.conn
+    usual(c)
+    denial(c, 73, carc="24")
+    kind.reopen()
+    a = audit(kind.conn)
+    assert [(x["reason"], x["cents"]) for x in gaps(kind.conn, "denials")] == [("24", 9000)]
+    sc.meta_set(kind.conn, "ema:writeoff_policy", {"Testcare Health|99213||CO-24": {"decision": "accept", "by": "owner"}})
+    kind.conn.commit()
+    b = audit(kind.conn, why="by hand")
+    d = b["rows"]["denials"]
+    assert (d["gap_n"], d["held_n"], d["held_cents"]) == (0, 1, 9000) and a["rows"]["denials"]["gap_n"] == 1
+
+
+def _timely(c, *, own: str | None, earlier: bool, payer: str = "CIGNA", freq: str = "1") -> None:
+    """Cigna (90 days to file) denied a Feb 2 service CO-29 on Sep 1; the bill's 837 (to `payer`, of frequency `freq`) went
+    out on `own`; with `earlier`, another bill's 837 of Jan 15 shows the store's 837s reach back before the service."""
+    usual(c, payer="CIGNA", payer_id="CG001")
+    denial(c, 74, svc="2026-02-02", paid_on="2026-09-01", carc="29", payer="CIGNA", payer_id="CG001")
+    if earlier:
+        sent(c, "ZZ00T0099C001", "2026-01-15")
+    if own:
+        sent(c, "ZZ00T0074C001", own, payer=payer, freq=freq)
+
+
+def test_a_timely_filing_denial_with_a_timely_send_on_file_is_a_denial(kind):
+    c = kind.conn
+    _timely(c, own="2026-02-05", earlier=True)
+    kind.reopen()
+    a = audit(kind.conn)
+    g = gaps(kind.conn, "denials")
+    assert [(x["key"], x["category"], x["cents"]) for x in g] == [("ZZ00T0074|2026-02-02|99213", "denial_in_window", 9000)]
+    assert g[0]["reason"].startswith("29") and "2026-02-05" in g[0]["reason"]          # the proof's date kept with it
+    assert a["rows"]["denials"]["filed_late_n"] == 0
+
+
+@pytest.mark.parametrize("own, earlier, payer, freq", [("2026-06-01", True, "CIGNA", "1"), ("2026-02-05", False, "CIGNA", "1"),
+                                                     ("2026-02-05", True, "AETNA", "1"), ("2026-02-05", True, "CIGNA", "8")],
+                         ids=["sent_late", "no_837_before_the_service", "sent_to_another_payer", "only_a_void"])
+def test_a_timely_filing_denial_with_no_proof_of_a_timely_send_is_counted_as_filed_late(kind, own, earlier, payer, freq):
+    """The owner's choice 5 (default): the first 837 after the 90 days, a store whose 837s begin after the service (nothing
+    is proven), a send in time to another payer group only, or only a void in time: lost, said with its count and usual
+    dollars, never on the table and never a gap."""
+    c = kind.conn
+    _timely(c, own=own, earlier=earlier, payer=payer, freq=freq)
+    kind.reopen()
+    a = audit(kind.conn)
+    d = a["rows"]["denials"]
+    assert not gaps(kind.conn, "denials") and (d["filed_late_n"], d["filed_late_cents"]) == (1, 9000)
+    assert a["totals"]["on_table_cents"] == 0
+    assert "filed late" in " ".join(sc.money_table(kind.conn, TODAY)["words"]["lines"])
+
+
+def _written_off(c, link: int, svc: str, posted: str, code: str = "29", cls: str = "timely", group: str = "Cigna",
+                 payer: str = "CIGNA", status_class: str = "paid") -> None:
+    """An EMA line whose denial (CO-<code>) EMA wrote off by its posting rule on the payer's first answer, `posted`."""
+    ema_line(c, link, svc=svc, cpt="99213", bill=f"ZZ00T{link:04d}", payer_group=group, payer_kind="commercial", nonroutine=15000,
+             noncontractual=15000, balance=0, denial_first_posted=posted, first_charge_posted=svc, status_class=status_class)
+    c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
+                 first_posted, last_posted) VALUES (?, ?, '99213', 'CO', ?, ?, ?, 0, 15000, 1, ?, ?)""",
+              (link, svc, code, cls, payer, posted, posted))
+    c.commit()
+
+
+def test_an_automatic_write_off_for_timely_filing_is_judged_by_the_same_proof(kind):
+    """EMA wrote off two CO-29 denials of Feb 2 services: bill 81's 837 to Cigna went out in time (a line, sized by the
+    usual payment with EMA's $150 beside it: the owner's choice 2); bill 82's went out after Cigna's 90 days (filed late,
+    counted apart, never a gap)."""
+    c = kind.conn
+    usual(c, payer="CIGNA", payer_id="CG001")
+    _written_off(c, 581, "2026-02-02", "2026-09-01")
+    _written_off(c, 582, "2026-02-02", "2026-09-01")
+    sent(c, "ZZ00T0099C001", "2026-01-15")
+    sent(c, "ZZ00T0581C001", "2026-02-05")
+    sent(c, "ZZ00T0582C001", "2026-06-01")
+    kind.reopen()
+    a = audit(kind.conn)
+    g = [(x["key"], x["category"], x["cents"], x["charge_cents"]) for x in gaps(kind.conn, "denials")]
+    assert g == [("ZZ00T0581|2026-02-02|99213", "auto_written_off_appealable", 9000, 15000)]
+    d = a["rows"]["denials"]
+    assert (d["filed_late_n"], d["filed_late_cents"]) == (1, 9000)
+
+
+def test_a_service_inside_another_rules_window_is_that_line_never_also_past_a_window(kind):
+    """One service, two rules: the payer's 835 denial of Mar 20 is past its window, but EMA posted the denial (and wrote it
+    off) only lately, so its automatic write-off can still be appealed: the service is that line, never also counted past
+    its window."""
+    c = kind.conn
+    usual(c)
+    denial(c, 91, svc="2026-03-02", paid_on="2026-03-20")
+    deadline = sc._appeal_end("Testcare Health", "other", "2026-03-20", "2026-03-02", **TC, carc="197", paid=False)
+    day = plus(deadline, 10)
+    _written_off(c, 91, "2026-03-02", plus(deadline, -5), code="197", cls="auth", group="Testcare Health", payer="TESTCARE HEALTH",
+                 status_class="denied")
+    kind.reopen()
+    a = audit(kind.conn, day)
+    assert [(x["key"], x["category"]) for x in gaps(kind.conn, "denials")] == [
+        ("ZZ00T0091|2026-03-02|99213", "auto_written_off_appealable")]
+    assert a["past_window"] == {} and a["totals"]["past_window"]["n"] == 0
+
+
+# ============================================================================== 7. hole 4: past its window, counted
+def test_a_denial_past_its_window_is_counted_past_the_window_never_dropped(kind):
+    c = kind.conn
+    usual(c)
+    denial(c, 91, svc="2026-03-02", paid_on="2026-03-20")
+    denial(c, 92, svc="2025-05-20", paid_on="2025-06-01")              # closed long before: past, not of the last 90 days
+    deadline = sc._appeal_end("Testcare Health", "other", "2026-03-20", "2026-03-02", **TC, carc="197", paid=False)
+    kind.reopen()
+    a = audit(kind.conn, plus(deadline, 10))
+    assert a["rows"]["denials"]["gap_n"] == 0 and not gaps(kind.conn, "denials")
+    assert a["past_window"]["denials"] == {"n": 2, "cents": 18000, "recent_n": 1, "recent_cents": 9000}
+    assert a["totals"]["on_table_cents"] == 0
+    past = gaps(kind.conn, lst="past_window")
+    assert [(x["key"], x["category"], x["cents"], x["deadline"]) for x in past] == [
+        ("ZZ00T0091|2026-03-02|99213", "denial_in_window", 9000, deadline)]
+    words = " ".join(sc.money_table(kind.conn, plus(deadline, 10))["words"]["lines"])
+    assert "Past its window by RemitWatch's window rules: $180 on 2 lines ($90 closed in the last 90 days)" in words
+
+
+# ============================================================================== 8. the first audit with the new rules
+def test_the_first_audit_with_the_new_rules_names_them_and_the_gaps_stay_money_to_recover(kind):
+    c = kind.conn
+    usual(c)
+    audit(c, "2026-11-15")
+    # that audit was made by the build before these rules (version 1)
+    s = json.loads(c.execute("SELECT summary FROM selfcheck_audits").fetchone()[0])
+    s["audit_version"] = "1"
+    c.execute("UPDATE selfcheck_audits SET summary = ?", (json.dumps(s),))
+    c.commit()
+    denial(c, 1)
+    _paid_then_taken(c, taken_on="2026-08-01")
+    credit(c, 501, [-4500])
+    _fees_world(c)
+    kind.reopen()
+    c = kind.conn
+    a = audit(c)
+    assert a["audit_version"] == "2" and a["new_rules"] is True and a["alert"]
+    # the new gaps' figures mean what gaps_n and gaps_cents mean (money to recover: the denial and the takeback); every new
+    # gap of any kind raises the alert (decision 9) and is counted in it, the credit and the fees by kind beside them
+    assert (a["gaps_n"], a["gaps_cents"]) == (2, 18000)
+    assert (a["new_gaps_n"], a["new_gaps_cents"], a["new_big_gaps"]) == (2, 18000, 4)
+    by = a["new_gaps_by_kind"]
+    assert by["collect"]["n"] == 2 and by["owed_back"] == {"n": 1, "cents": 4500, "unsized_n": 0, "unsized_charge_cents": 0}
+    alert = next(x for x in sc.alert_candidates(c, today=TODAY) if x["kind"] == "AUDIT_GAPS")
+    assert (alert["n"], alert["cents"]) == (4, 18000)
+    title = alert["title"]
+    assert "2 new lines with money to recover" in title and "$180" in title
+    assert "1 credit to refund or fix" in title and "$45" in title and "payment fees" in title and "$15" in title
+    assert "first audit with its new rules" in title
+    assert "—" not in title and "_" not in title
+    nxt = audit(c, "2026-11-29")
+    assert nxt["new_rules"] is False and nxt["new_gaps_n"] == nxt["new_big_gaps"] == 0
+
+
+def test_a_new_credit_alone_raises_the_alert_with_no_money_to_recover(kind):
+    """Decision 9: any new gap of any kind raises AUDIT_GAPS. A week whose only new gap is a credit owed back: the alert is
+    raised and counts it, its money to recover is none, and its words name the credit with its dollars."""
+    c = kind.conn
+    usual(c)
+    audit(c, "2026-11-15")
+    credit(c, 501, [-4500])
+    kind.reopen()
+    a = audit(kind.conn)
+    assert a["alert"] and (a["new_gaps_n"], a["new_gaps_cents"], a["new_big_gaps"]) == (0, 0, 1)
+    alert = next(x for x in sc.alert_candidates(kind.conn, today=TODAY) if x["kind"] == "AUDIT_GAPS")
+    assert (alert["n"], alert["cents"]) == (1, 0)
+    assert "1 credit to refund or fix with no item ($45)" in alert["title"] and "($0)" not in alert["title"], alert["title"]
+
+
+def test_the_data_tab_and_data_health_name_lines_with_no_usual_payment_with_their_charge(kind):
+    c = kind.conn
+    _two_paid_11102(c)
+    denial(c, 41, code="11102", charge=200)
+    usual(c)
+    denial(c, 1)
+    kind.reopen()
+    audit(kind.conn)
+    line = next(x for x in sc.panel(kind.conn)["lines"] if x.startswith("Self-audit of"))
+    assert "1 line with money and no item ($90), and 1 more with no usual payment on file ($200 charged)" in line, line
+    dh = next(x for x in sc.data_health(kind.conn, TODAY) if x["key"] == "selfcheck_audit")
+    assert "1 more with no usual payment on file ($200 charged)" in dh["title"] and "_" not in dh["detail"], dh
+
+
+# ============================================================================== 9. the lists and the dashboard's copy
+# the self-audit's list table as a build before plan step 3c made it (no sized or charge_cents)
+OLD_ITEMS_DDL = """CREATE TABLE selfcheck_audit_items (audit_id TEXT NOT NULL, list TEXT NOT NULL, key TEXT NOT NULL,
+                   finding_id TEXT, category TEXT, reason TEXT, payer_group TEXT, service_month TEXT, cents INTEGER,
+                   deadline TEXT, new INTEGER, PRIMARY KEY (audit_id, list, key)) WITHOUT ROWID"""
+
+
+def test_a_store_made_before_the_new_columns_gains_them_and_keeps_each_lines_charge(kind):
+    """A store (or Vercel's store image) saved by an older build has the list table without sized and charge_cents: the
+    next audit adds them (ensure_tables) and writes its lines with them."""
+    c = kind.conn
+    c.execute("DROP TABLE IF EXISTS selfcheck_audit_items")
+    c.execute(OLD_ITEMS_DDL)
+    c.commit()
+    _two_paid_11102(c)
+    denial(c, 41, code="11102", charge=200)
+    kind.reopen()
+    audit(kind.conn)
+    assert {"sized", "charge_cents"} <= {r[1] for r in kind.conn.execute("PRAGMA table_info(selfcheck_audit_items)")}
+    assert [(g["cents"], g["sized"], g["charge_cents"]) for g in gaps(kind.conn, "denials")] == [(0, 0, 20000)]
+
+
+def test_the_copy_carries_the_new_kinds_and_columns_and_an_older_copy_still_reads(kind, tmp_path):
+    from remitwatch import cloud
+    c = kind.conn
+    credit(c, 501, [-4500])
+    _two_paid_11102(c)
+    denial(c, 41, code="11102", charge=200)
+    kind.reopen()
+    c = kind.conn
+    audit(c)
+    path = str(tmp_path / "serving.sqlite")
+    cloud.build_serving(c, path)
+    copy = sqlite3.connect(path)
+    try:
+        assert sc.money_table(copy, TODAY) == sc.money_table(c, TODAY)
+        for lst in ("gap", "listed", "held", "past_window"):
+            assert sc.audit_lists(copy, lst) == sc.audit_lists(c, lst), lst
+        assert {g["category"] for g in sc.audit_lists(copy, "gap")} == {"credit_owed_back", "denial_in_window"}
+        assert [(g["sized"], g["charge_cents"]) for g in sc.audit_lists(copy, "gap", row="denials")] == [(0, 20000)]
+    finally:
+        copy.close()
+    assert cloud.SERVING_BUILD == "19"
+    # a copy an older build made has no sized or charge columns: its lists still read (every line sized, no charge)
+    old = sqlite3.connect(str(tmp_path / "old.sqlite"))
+    try:
+        old.executescript(sc.DDL)                    # every table of an older build's copy, its list table in the old shape
+        old.execute("DROP TABLE selfcheck_audit_items")
+        old.execute(OLD_ITEMS_DDL)
+        old.execute("INSERT INTO meta VALUES (?, ?)", (sc.K_AUDIT, json.dumps({"latest": {"audit_id": "a1", "today": TODAY}})))
+        old.execute("INSERT INTO selfcheck_audit_items VALUES ('a1', 'gap', 'k|2026-09-20|99213', NULL, 'denial_in_window', '197', "
+                    "'Testcare Health', '2026-09', 9000, NULL, 0)")
+        old.commit()
+        old.execute("PRAGMA query_only = 1")         # the pages never write to the copy they read
+        got = sc.audit_lists(old, "gap")
+        assert [(g["cents"], g["sized"], g["charge_cents"]) for g in got] == [(9000, 1, None)]
+    finally:
+        old.close()
+
+
+def test_a_credit_and_a_fee_gap_row_opens_with_its_own_label_and_no_service_parts(kind):
+    from remitwatch import results
+    c = kind.conn
+    credit(c, 501, [-4500])
+    _fees_world(c)
+    kind.reopen()
+    c = kind.conn
+    audit(c)
+    rows = results.list_rows(c, "audit:gap:credits", today=TODAY)["items"]
+    assert [(r["label"], r["procedure_code"], r["cents"]) for r in rows] == [("Credits to refund or fix", None, 4500)]
+    assert "claim_id" not in rows[0]
+    # the EMA claim number (a claim's own number: only with the names switch on), never a bill split from the key
+    assert results.list_rows(c, "audit:gap:credits", today=TODAY, show_phi=True)["items"][0]["claim_id"] == "501"
+    fees = results.list_rows(c, "audit:gap:fees", today=TODAY, show_phi=True)["items"]
+    assert [(r["label"], r["procedure_code"], r.get("claim_id"), r["service_date"]) for r in fees] == [
+        ("Payment fees withheld", None, None, "2026-04")]
+
+
+# ============================================================================== 10. both hosts
+def _feed(folder) -> None:
+    """835s: clean Anthem visits, one paid and later taken back in full, and a check with a $12.50 origination fee."""
+    from tests.test_features import claim, clean_visits, svc
+    from tests.test_remitwatch import remit as x12
+    os.makedirs(folder, exist_ok=True)
+    visits = clean_visits(1, 25, "99214", "223.65", "127.80")
+    paid = claim(300, svc("99213", "150.00", "90.00", "90.00", "CAS*CO*45*60.00~", dos="20260902"), dos="20260902")
+    back = claim(300, svc("99213", "-150.00", "-90.00", "-90.00", "CAS*CO*45*-60.00~", dos="20260902"), status="22", dos="20260902")
+    files = [("r001.RMT", "".join(visits) + paid, "20260910", ""),
+             ("r002.RMT", back, "20261015", "PLB*1777777772*20261231*AH:ORIGINATION FEE*12.50~")]
+    for n, (name, body, day, adj) in enumerate(files, 1):
+        with open(os.path.join(folder, name), "wb") as fh:
+            fh.write(x12(body, "100.00", seg_count=99, isa_ctrl=f"{n:09d}", pay_date=day, plb=adj))
+
+
+def _seed_credit(c) -> None:
+    ema_line(c, 901, svc="2026-07-01", cpt="99213", bill="ZZ00T0901", payer_group="Anthem / BCBS", payer_kind="commercial",
+             charges=15000, ins_charges=15000, ins_paid=19500, balance=-4500, as_of="2026-11-20", status_class="paid")
+
+
+def _kinds_counted(rows: dict) -> dict:
+    return {k: rows[k]["listed_n"] + rows[k]["gap_n"] + rows[k]["held_n"] for k in ("credits", "takebacks", "fees")}
+
+
+def _pin_day(monkeypatch, day: str = TODAY) -> None:
+    from remitwatch import runtime
+    monkeypatch.setattr(runtime, "_utc_now", lambda: dt.datetime.fromisoformat(day + "T17:00:00+00:00"))
+
+
+def _route_world(c) -> None:
+    """A credit, a month's payment fees, a denial past its window (closed in the last 90 days) and a denial with no usual
+    payment on file."""
+    usual(c)
+    credit(c, 501, [-4500])
+    _fees_world(c)
+    denial(c, 91, svc="2026-03-02", paid_on="2026-03-20")
+    _two_paid_11102(c)
+    denial(c, 41, code="11102", charge=200)
+
+
+@pytest.fixture(params=["server", "vercel"])
+def host(request, tmp_path, monkeypatch):
+    """The web app on each host: the server reads its store, Vercel the dashboard's copy (a page never runs the audit)."""
+    from fastapi.testclient import TestClient
+
+    from remitwatch import actions, api, cloud
+    from remitwatch.state import LocalState
+    k = Kind("file" if request.param == "server" else "compact", tmp_path)
+    actions.ensure_fax_tables(k.conn)
+    _route_world(k.conn)
+    audit(k.conn)
+    if request.param == "vercel":
+        root = tmp_path / "state"
+        cloud.save_serving(LocalState(str(root)), k.conn)
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(root))
+        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    else:
+        monkeypatch.setattr(api, "DB_PATH", str(tmp_path / "s.sqlite"))     # where Kind("file") keeps its store
+    k.store.close()
+    _pin_day(monkeypatch)
+    monkeypatch.setattr(api, "SHOW_PHI", False)
+
+    def refuse(*a, **kw):
+        raise AssertionError("a page ran the self-audit")
+    monkeypatch.setattr(sc, "_cov_all", refuse)
+    monkeypatch.setattr(sc, "self_audit", refuse)
+    return TestClient(api.app)
+
+
+def test_the_new_lists_open_on_both_hosts(host):
+    """The Data tab's lists of the new kinds and of the lines past their window, and Results' list of a kind, read the
+    same on the server's store and on Vercel's copy; a credit's EMA claim number shows only with names on."""
+    past = host.get("/api/ops/selfcheck/audit/past_window").json()["items"]
+    assert [(x["category"], x["cents"]) for x in past] == [("denial_in_window", 9000)], past
+    credits = host.get("/api/ops/selfcheck/audit/gap", params={"row": "credits"}).json()["items"]
+    assert [(x["category"], x["cents"]) for x in credits] == [("credit_owed_back", 4500)]
+    fees = host.get("/api/ops/selfcheck/audit/gap", params={"row": "fees"}).json()["items"]
+    assert [(x["category"], x["cents"]) for x in fees] == [("fee_withheld", 1450)]
+    unsized = host.get("/api/ops/selfcheck/audit/gap", params={"row": "denials"}).json()["items"]
+    assert [(x["cents"], x["sized"], x["charge_cents"]) for x in unsized] == [(0, 0, 20000)]
+    lst = host.get("/api/results/list", params={"key": "audit:gap:credits"}).json()
+    assert [(x["label"], x["cents"]) for x in lst["items"]] == [("Credits to refund or fix", 4500)]
+    assert "claim_id" not in lst["items"][0]
+    rows = {r["key"]: r for r in host.get("/api/results").json()["table"]["latest"]["rows"]}
+    assert (rows["credits"]["gap_cents"], rows["fees"]["gap_cents"], rows["denials"]["past"]["recent_n"]) == (4500, 1450, 1)
+
+
+def test_a_run_that_left_the_self_audit_names_the_last_ones_lines_with_their_charge_never_as_0(kind):
+    """Vercel's run that shed the weekly self-audit says what the last one found (cloud.unchecked_note): its lines with no
+    usual payment on file by their charge (never "$0"), and the credits and fees beside the money, as the Data tab says."""
+    from remitwatch import cloud
+    c = kind.conn
+    _two_paid_11102(c)
+    denial(c, 41, code="11102", charge=200)
+    credit(c, 501, [-4500])
+    kind.reopen()
+    audit(kind.conn)
+    note = cloud.unchecked_note(kind.conn, pending=False, waiting_files=False, plan={"level": 3, "skip": ["audit"]}, analysed=None)
+    text = note["text"]
+    assert ("The last one found 1 line with money to recover and no item, with no usual payment on file ($200 charged). "
+            "Beside it, with no item: 1 credit to refund or fix ($45).") in text, text
+    assert "($0)" not in text and "|" not in text
+
+
+def test_the_server_cycle_counts_a_credit_a_takeback_and_a_fee(tmp_path, monkeypatch):
+    from remitwatch import pipeline
+    from remitwatch.detect import ensure_schema
+    from remitwatch.store import Store
+    _pin_day(monkeypatch)
+    db = str(tmp_path / "data" / "remitwatch.sqlite")
+    s = Store(db)
+    ensure_schema(s.conn)
+    _seed_credit(s.conn)
+    s.close()
+    _feed(tmp_path / "feed")
+    out = pipeline.run_cycle(db, sync=False, local=str(tmp_path / "feed"), email=False, report=False, log=lambda *a: None)
+    au = out["self_audit"]
+    conn = sqlite3.connect(db)
+    try:
+        meta = sc.meta_get(conn, sc.K_AUDIT)
+        rows = meta["latest"]["rows"]
+        assert _kinds_counted(rows) == {"credits": 1, "takebacks": 1, "fees": 1}, {k: rows[k] for k in ("credits", "takebacks", "fees")}
+        assert meta["latest"]["audit_version"] == "2" and meta["latest"]["plb"]["fee_cents"] == 1250
+        # privacy: the cycle's own figures and meta hold counts, dollars, codes and row keys only, never a line's key
+        for blob in (json.dumps(meta), json.dumps(au)):
+            assert "|" not in blob and "ZZ00T0901" not in blob and "credit|" not in blob, blob[:300]
+    finally:
+        conn.close()
+
+
+def test_on_vercel_the_tidy_run_counts_them_and_the_copy_carries_them(tmp_path, monkeypatch):
+    from remitwatch import cloud
+    from remitwatch.state import DropboxState
+    from tests.fakes import FakeDropbox
+    from tests.test_cloud import DATA, raw_conn
+    from tests.test_hook_review import _chain
+    monkeypatch.setenv("REMITWATCH_TMP", str(tmp_path / "scratch"))
+    monkeypatch.setenv("DROPBOX_ROOT_PATH", f"/{DATA}")
+    _pin_day(monkeypatch)
+    root = tmp_path / "dbx"
+    client = FakeDropbox(str(root))
+    state = DropboxState(client, "/RemitWatch-state")
+    assert sc.audit_due is REAL_AUDIT_DUE
+    store, existed = cloud.load_raw(state)
+    assert not existed
+    from remitwatch.detect import ensure_schema
+    ensure_schema(store.conn)
+    _seed_credit(store.conn)
+    cloud.save_raw(state, store, lambda *a: None)
+    store.close()
+    _feed(root / DATA)
+    runs = _chain(state, client)
+    last = runs[-1]
+    assert last["trigger"] == "tidy" and "self_audit" in last, [r.get("trigger") for r in runs]
+    conn = raw_conn(state)
+    try:
+        rows = sc.meta_get(conn, sc.K_AUDIT)["latest"]["rows"]
+        assert _kinds_counted(rows) == {"credits": 1, "takebacks": 1, "fees": 1}
+        path = tmp_path / "copy.sqlite"
+        path.write_bytes(gzip.decompress(state.get(cloud.SERVING)))
+        copy = sqlite3.connect(str(path))
+        try:
+            assert sc.money_table(copy) == sc.money_table(conn)
+            for lst in ("gap", "listed", "held"):
+                assert sc.audit_lists(copy, lst) == sc.audit_lists(conn, lst), lst
+        finally:
+            copy.close()
+        assert "|" not in json.dumps(last["self_audit"])
+    finally:
+        conn.close()
+
+
+# ============================================================================== 11. the pages
+PAGE_JS = r"""
+const fs = require('fs'), vm = require('vm'), path = require('path');
+const dir = process.argv[2], data = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const read = f => fs.readFileSync(path.join(dir, f), 'utf8');
+const html = read('index.html');
+const grab = re => { const m = html.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
+const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /function qs\([^\n]*\n/].map(grab).join('\n');
+const ctx = { console, state: {}, $: () => null, document: { querySelector: () => null, getElementById: () => null }, api: async () => ({}) };
+vm.createContext(ctx);
+for (const src of [helpers, read('today.js'), read('results.js'), read('ops.js')]) vm.runInContext(src, ctx);
+ctx.state.rsData = { table: data.table, labels: { states: {}, closures: {}, work: {}, signals: {} } };
+console.log(JSON.stringify({ table: ctx.rsTableHtml(data.table), ops: ctx.opSelfcheckHtml({ checks: [], audit: data.audit, lines: [] }),
+  items: ctx.opItemsHtml(data.items, 'x'), timely: ctx.opItemsHtml(data.timely, 'x') }));
+"""
+
+
+@pytest.fixture
+def page(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    k = Kind("compact", tmp_path)
+    try:
+        c = k.conn
+        _fees_world(c)
+        credit(c, 501, [-4500])
+        _two_paid_11102(c)
+        denial(c, 41, code="11102", charge=200)
+        usual(c)
+        denial(c, 91, svc="2026-03-02", paid_on="2026-03-20")
+        audit(c)
+        data = {"table": sc.money_table(c, TODAY), "audit": sc.meta_get(c, sc.K_AUDIT), "items": gaps(c)}
+    finally:
+        k.store.close()
+    # a timely-filing denial with its proof (a timely 837 on file): its stored reason keeps the send's day
+    (tmp_path / "timely").mkdir()
+    k = Kind("compact", tmp_path / "timely")
+    try:
+        _timely(k.conn, own="2026-02-05", earlier=True)
+        audit(k.conn)
+        data["timely"] = gaps(k.conn)
+        assert [g["reason"] for g in data["timely"]] == ["29: sent 2026-02-05"]
+    finally:
+        k.store.close()
+    (tmp_path / "data.json").write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "page.js").write_text(PAGE_JS, encoding="utf-8")
+    res = subprocess.run([node, str(tmp_path / "page.js"), os.path.join(REPO, "remitwatch", "static"), str(tmp_path / "data.json")],
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr[-3000:]
+    return json.loads(res.stdout)
+
+
+def test_the_panel_says_each_kinds_own_notes_and_no_row_says_no_money_rule_yet(page):
+    html = page["table"]
+    assert "no money rule yet" not in html                       # takebacks, credits and fees have their rules now
+    assert "its list is counted on Today" in html                # the owner's line has none of its own
+    for words in ("not judged claim by claim", "ZZ", "no usual payment to size them", "Past its window"):
+        assert words in html, words
+    assert "—" not in html
+
+
+def test_the_data_tab_names_the_new_kinds_and_opens_the_lines_past_their_window(page):
+    ops = page["ops"]
+    # its one line with money to recover has no usual payment on file: named with its charge, never "$0"
+    assert "1 line with money to recover and no item, with no usual payment on file ($200 charged)" in ops
+    assert "credit to refund or fix" in ops and "payment fees" in ops
+    assert 'data-op-audit="past_window"' in ops and "Past its window by RemitWatch&#39;s window rules" in ops
+    items = page["items"]
+    for words in ("a credit to refund or fix", "payment fees withheld", "no usual payment on file ($200 charged)"):
+        assert words in items, words
+    assert "_" not in re.sub(r'data-[a-z-]+="[^"]*"|class="[^"]*"', "", items)
+
+
+def test_the_data_tab_says_a_payers_reason_in_words_and_never_a_lines_own_dates(page):
+    """A denial's reason shows as the payer's code in words, and the timely-filing proof as words: the day the 837 went
+    out stays in the store (exact dates of one claim are shown nowhere on this tab; Results shows the month)."""
+    assert "reason 197" in page["items"]
+    timely = page["timely"]
+    assert "denied as filed late, with a timely send on file" in timely, timely
+    assert not re.search(r"\d{4}-\d{2}-\d{2}", timely), timely

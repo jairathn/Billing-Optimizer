@@ -1400,7 +1400,10 @@ def test_the_self_audit_reads_the_stores_own_lines_and_needs_no_ledger(ledger_wo
     assert "ledger" not in inspect.signature(sc.self_audit).parameters
     sc.self_audit(s.conn, today="2026-05-01", force=True)
     gaps = sc.audit_lists(s.conn, "gap")
-    assert any(g["category"] == "auto_written_off_appealable" and g["cents"] == 20000 for g in gaps), gaps
+    # no usual payment for 99214 is on file here: the line is counted with EMA's $200 as its charge, never sized by it
+    # (plan step 3c, the owner's choice 2)
+    assert any(g["category"] == "auto_written_off_appealable" and (g["cents"], g["sized"], g["charge_cents"]) == (0, 0, 20000)
+               for g in gaps), gaps
 
 
 def _prod_with_april():

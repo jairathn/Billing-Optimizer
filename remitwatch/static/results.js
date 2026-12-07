@@ -641,7 +641,7 @@ function rsTableRowHtml(r){
   const lines = r.listed_n + r.gap_n + r.held_n;
   if(!r.has_rule && !lines){
     const why = r.key === 'owner' ? 'no money rule: its list is counted on Today' : r.key === 'other' ? 'nothing this week: any kind the rows above do not name shows here' : 'no money rule yet';
-    return `<tr data-row="${esc(r.key)}"><td>${what}</td><td colspan="5" class="small muted">${esc(why)}</td></tr>`;
+    return `<tr data-row="${esc(r.key)}"><td>${what}${(r.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</td><td colspan="5" class="small muted">${esc(why)}</td></tr>`;
   }
   const open = (list, n, c, hover) => n ? rsLink(`audit:${list}:${r.key}`, `${rsWhole(c)} <span class="small muted">(${esc(rsPl(n, 'line'))})</span>`, hover) : '$0';
   const share = r.pct == null && r.pct_n == null ? '–' : `${r.pct == null ? '–' : r.pct + '%'}<div class="small muted">${r.pct_n == null ? '' : r.pct_n + '% of the lines'}</div>`;
@@ -649,7 +649,10 @@ function rsTableRowHtml(r){
   const blind = r.blind && r.blind.cents ? `${rsWhole(r.blind.cents)}${r.blind.since ? `<div class="small muted">since ${esc(rsDate(r.blind.since))}</div>` : ''}` : '';
   const unchecked = r.unchecked_n ? `<div class="small muted">${rsWhole(r.unchecked_cents)} of ${esc(rsPl(r.unchecked_n, 'payment'))} too recent or too old to check</div>` : '';
   const unsized = r.unsized_n ? `<div class="small muted">${esc(rsPl(r.unsized_n, 'line'))} with no usual payment to size them (${rsWhole(r.unsized_charge_cents)} charged)</div>` : '';
-  return `<tr data-row="${esc(r.key)}"><td>${what}${unsized}</td><td class="num">${open('listed', r.listed_n, r.listed_cents, RS_BASIS['audit:listed'])}${owner}</td>
+  // what the row's rules counted apart (part paid, filed late, paid twice, past its window, the payments' own adjustments):
+  // the server's words, never in the row's dollars
+  const notes = (r.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('');
+  return `<tr data-row="${esc(r.key)}"><td>${what}${unsized}${notes}</td><td class="num">${open('listed', r.listed_n, r.listed_cents, RS_BASIS['audit:listed'])}${owner}</td>
     <td class="num">${open('gap', r.gap_n, r.gap_cents, RS_BASIS['audit:gap'])}</td><td class="num">${share}</td>
     <td class="num">${open('held', r.held_n, r.held_cents, RS_BASIS['audit:held'])}</td><td class="num">${blind || (unchecked ? '' : '–')}${unchecked}</td></tr>`;
 }
