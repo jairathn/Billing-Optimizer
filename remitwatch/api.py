@@ -1968,10 +1968,10 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
         flagged = _flagged_sql()
     if sort == "likely":
         # the default order (the owner's order (4) of 8 Dec 2026, remitwatch.flags): every unflagged item before every
-        # flagged one; certain wins, then a rate on record by the low end of its likely range, then no rate on record;
-        # then the dollars; then the day the work must be done by
-        orders["likely"] = (f"({flagged}), {flags.likely_group_sql(cols)}, {flags.likely_score_sql(cols)} DESC, "
-                            f"shortfall_cents DESC, {by_due}")
+        # flagged one; certain wins, then the likelihood (a rate on record by the low end of its likely range, a chance not
+        # known as an even chance on little evidence, nothing to win last); then the dollars; then the day the work must
+        # be done by
+        orders["likely"] = f"({flagged}), {flags.likely_score_sql(cols)} DESC, shortfall_cents DESC, {by_due}"
     order = orders.get(sort, orders["shortfall"])
     if flags_last and sort != "likely":
         # Today's plan: flagged items after every unflagged one, the list's own order otherwise unchanged

@@ -414,8 +414,10 @@ in words.
    Wilson interval), so 2 paid of 2 never outranks 95 of 100: a likely win is a high rate on many claims. The run stores
    the cases beside the rate (findings.recovery_n); an item saved before that ranks as if from 10 cases until the next
    analysis.
-3. Every item with no rate on record (a short payment, a claim the payer never answered, a contract question), by its
-   dollars.
+3. Every item with no rate on record (a short payment, a claim the payer never answered, a second payer never billed)
+   ranks as an even chance on little evidence: the low end of the range for 5 paid of 10, about 27%. So it comes after
+   work with a strong record and before work that is seldom paid: an item paid 0 times in 30 never ranks above one whose
+   chance is not known. Items with nothing to win (money owed back, a posting) come last.
 
 Equal chances go by dollars, then by the day the work must be done by. Flagged items come after every other item, in the
 same order among themselves, and the owner's work after all of them. Each row says its chance in words a biller reads at a

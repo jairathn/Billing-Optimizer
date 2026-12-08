@@ -78,7 +78,8 @@ ROWS = {
     "OLD80": dict(recovery_rate=0.8, recovery_n=None, shortfall_cents=15_000, appeal_deadline="2026-06-12", item_flags=""),
     "R10": dict(recovery_rate=0.1, recovery_n=40, shortfall_cents=500_000, appeal_deadline="2026-06-12", item_flags=""),
     "R00": dict(recovery_rate=0.0, recovery_n=30, shortfall_cents=800_000, appeal_deadline="2026-06-12", item_flags=""),
-    # no rate on record: after every rate, by dollars
+    # no rate on record: an even chance on little evidence (flags.PRIOR_LOW): after a strong record, before 1 of 10 and 0 of
+    # 30; by dollars among themselves. Nothing to win (owed back) last
     "NONE_BIG": dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment", carc="45", recovery_rate=None, recovery_n=None,
                      shortfall_cents=1_000_000, appeal_deadline="2026-06-12", item_flags=""),
     "OWED": dict(signal="DENIED_MEDICAL_NECESSITY", carc="50", procedure_code="Q4186", billed_code="Q4186", service_family="skin_substitute",
@@ -121,9 +122,11 @@ ROWS = {
     "OWNER": dict(signal="CONTRACT_RATE_GAP", category="underpayment", actionable="review", carc="45", recovery_rate=None, recovery_n=None,
                   shortfall_cents=2_000_000, appeal_deadline="2026-06-12", item_flags=""),
 }
-# the billers' Work now in the default order: certain, then by the Wilson bound (equal: dollars, then the day due), then no
-# rate on record by dollars; flagged after every unflagged item, in the same order among themselves
-UNFLAGGED_ORDER = ["CERT", "R95", "R90A", "R90C", "R90B", "OLD80", "R22", "R10", "R00", "NONE_BIG", "MEDICAID", "OWED", "OLD_288", "NONE_SMALL"]
+# the billers' Work now in the default order: certain, then by the Wilson bound (equal: dollars, then the day due), a rate
+# not on record as an even chance on little evidence (flags.PRIOR_LOW, by dollars), nothing to win last; flagged after
+# every unflagged item, in the same order among themselves
+UNFLAGGED_ORDER = ["CERT", "R95", "R90A", "R90C", "R90B", "OLD80", "R22", "NONE_BIG", "MEDICAID", "OLD_288", "NONE_SMALL", "R10", "R00",
+                   "OWED"]
 FLAGGED_ORDER = ["F_SKIN", "F_RAD", "F_77600_BC", "F_77600_UHC", "OLD_SKIN", "F_BILL", "OLD_BILL", "OLD_77600"]
 FLAGS_OF = {"F_SKIN": ["skin_sub"], "F_77600_UHC": ["radiation_77600"], "F_77600_BC": ["radiation_77600"], "F_RAD": ["radiation"],
             "F_BILL": ["bill_patient"], "OLD_SKIN": ["skin_sub"], "OLD_BILL": ["bill_patient"], "OLD_77600": ["radiation_77600"]}
@@ -495,6 +498,11 @@ def test_each_row_says_its_chance_in_words_with_its_basis(site):
     assert "until the next analysis counts them" in rows["OLD80"]["likely"]["basis"]
     assert rows["R00"]["likely"]["words"] == "Not paid so far" and rows["R00"]["likely"]["group"] == 1
     assert rows["NONE_BIG"]["likely"]["words"] == "Chance not known" and rows["NONE_BIG"]["likely"]["group"] == 2
+    # a chance not known is an even chance on little evidence: below a strong record, above 1 of 10 and 0 of 30
+    from remitwatch import flags
+    assert rows["NONE_BIG"]["likely"]["low"] == flags.PRIOR_LOW and 0.25 < flags.PRIOR_LOW < 0.3
+    assert rows["R22"]["likely"]["low"] > flags.PRIOR_LOW > rows["R10"]["likely"]["low"] >= rows["R00"]["likely"]["low"] == 0.0
+    assert "even chance" in rows["NONE_BIG"]["likely"]["basis"] and rows["OWED"]["likely"]["low"] == 0.0
     assert rows["OWED"]["likely"]["words"] == "Nothing to win"
     assert all("—" not in r["likely"]["basis"] for r in rows.values())
 

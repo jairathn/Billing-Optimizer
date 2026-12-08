@@ -20,8 +20,12 @@ practice owes back or must post is never flagged as not worth the time (states.s
 The default order, "Most likely to win": certain wins first (money already received: CERTAIN_RULES), then the payer's
 recovery rate for the item's pattern as the run writes it (findings.recovery_rate, with recovery_basis) weighed by the
 number of past cases it rests on (findings.recovery_n): the low end of its 90% Wilson interval, so 2 paid of 2 never
-outranks 95 of 100; then the item's dollars; then the day its work must be done by. An item with no rate on record comes
-after every item with one, by its dollars. Flagged items come after every unflagged item.
+outranks 95 of 100; then the item's dollars; then the day its work must be done by. An item with no rate on record (a kind
+no denial history speaks for: a short payment, a claim the payer never answered, a second payer never billed) ranks as an
+even chance on as little evidence as a rate on record needs (PRIOR_LOW: the low end for 5 of 10, about 27%), so it comes
+after work with a strong record and before work that is seldom paid (0 of 30 is never ranked above a chance not known).
+An item with nothing to win (money owed back, a posting, nothing at stake) comes last. Flagged items come after every
+unflagged item.
 
 The run decides the flags (run_flags, stored in findings.item_flags); every page, route and tool reads them from here:
 the lists' SQL (has_sql, filter_sql, likely_group_sql, likely_score_sql), the API's rows (item_flags, flag_action,
@@ -289,6 +293,11 @@ def wilson_low(rate: Any, n: Any) -> float | None:
     return max(0.0, min(1.0, (centre - margin) / (1 + z2 / k)))
 
 
+# a chance not known (no rate on record, money at stake): an even chance on as little evidence as a rate on record needs
+PRIOR_RATE = 0.5
+PRIOR_LOW = round(wilson_low(PRIOR_RATE, FLOOR_CASES), 4)
+
+
 def register(conn) -> Any:
     """The Wilson bound as an SQL function (rw_wilson(rate, n)) on a connection the lists order by; returns it."""
     conn.create_function(SQL_FUNCTION, 2, wilson_low, deterministic=True)
@@ -313,11 +322,13 @@ def likely_group_sql(cols: set[str]) -> str:
 
 
 def likely_score_sql(cols: set[str]) -> str:
-    """The likelihood the lists rank by inside a group: 1 for a certain win, the Wilson bound for a rate on record (its
-    past cases, or FLOOR_CASES for a row saved before the run counted them), 0 otherwise. Needs register()."""
-    rate, n = _col(cols, "recovery_rate"), _col(cols, "recovery_n")
+    """The likelihood the lists rank by: 1 for a certain win (no Wilson bound reaches it), the Wilson bound for a rate on
+    record (its past cases, or FLOOR_CASES for a row saved before the run counted them), PRIOR_LOW for a chance not known
+    with money at stake, 0 for nothing to win. Needs register()."""
+    rate, n, cents = _col(cols, "recovery_rate"), _col(cols, "recovery_n"), _col(cols, "shortfall_cents")
     g = likely_group_sql(cols)
-    return f"(CASE WHEN {g} = 0 THEN 1.0 WHEN {g} = 1 THEN {SQL_FUNCTION}({rate}, COALESCE({n}, {FLOOR_CASES})) ELSE 0.0 END)"
+    return (f"(CASE WHEN {g} = 0 THEN 1.0 WHEN {g} = 1 THEN {SQL_FUNCTION}({rate}, COALESCE({n}, {FLOOR_CASES})) "
+            f"WHEN {rate} IS NULL AND COALESCE({cents}, 0) > 0 THEN {PRIOR_LOW} ELSE 0.0 END)")
 
 
 def paid_words(rate: Any) -> str:
@@ -347,7 +358,10 @@ def likelihood(row: dict) -> dict:
         more = (f"Ranked by the low end of its likely range, {low:.0%}, from {cases:,} past cases" if n is not None else
                 f"Ranked by the low end of its likely range, {low:.0%}, as if from {cases} past cases until the next analysis counts them")
         return {"group": 1, "words": paid_words(rate), "basis": (f"{basis}. " if basis else "") + more + ".", "low": round(low, 4)}
+    said = (f"{basis}. " if basis else "No record of how often this kind of work is paid. ")
+    if rate is None and int(row.get("shortfall_cents") or 0) > 0:
+        return {"group": 2, "words": "Chance not known", "low": PRIOR_LOW,
+                "basis": said + (f"Ranked as an even chance on little evidence, the low end of its likely range {PRIOR_LOW:.0%}: after "
+                                 "work with a strong record, before work that is seldom paid; then by its dollars.")}
     words = "Nothing to win" if rate is not None and float(rate) <= 0 else "Chance not known"
-    return {"group": 2, "words": words, "low": None,
-            "basis": (f"{basis}. " if basis else "No record of how often this kind of work is paid. ")
-            + "Ranked after every item with a rate on record, by its dollars."}
+    return {"group": 2, "words": words, "low": 0.0, "basis": said + "Ranked after every item with money to win."}
