@@ -342,6 +342,17 @@ that should not count is a rule to fix, and the next week's audit counts its new
 does not repeat. Lines with no usual payment on file show with their charge, not in the dollars; lines past RemitWatch's
 own windows are counted apart ("Past its window"), never on the table.
 
+**The weekly email did not come this week, or came twice.** It goes out once per ISO week (Monday to Sunday where the
+practice is), in the first run of the week that may send it, after that week's self-audit (`report.report_due`; meta
+`pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). On Vercel nobody
+pressed Run the analysis now this week, or the chain ended before the run that sends it. A run that started before
+Sunday midnight sends the week it started in; the next run of the new week sends that week's. Two in one week means
+`REMITWATCH_REPORT_EVERY_DAYS` is set to another number than 7 (it then spaces the email that many days).
+
+**The Data tab says "The self-checks could not be read just now"** in "Running on its own" while the other panels show.
+The stored self-check summary could not be read; the error is logged under the step `ops:selfcheck` with its stack.
+The next run writes the summary again; if it stays, the diagnostic bundle has the error for the maintainer.
+
 **Money on the table looks wrong.** The figure is the self-audit's own rules over the raw tables, never detection's, so
 it can disagree with the lists: that is what it is for. Open the kind's "No item" list: each line says how RemitWatch
 holds it (no item, or the item it closed or let expire by itself, which opens). A line no item works that should not

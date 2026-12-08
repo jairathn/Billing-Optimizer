@@ -172,11 +172,25 @@ def press_run(request: Request, user: str, trigger: str) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------------- panels
+SELFCHECK_UNREAD = "The self-checks could not be read just now. Reload the page in a minute."
+
+
+def _selfcheck_panel(c) -> dict:
+    """The Data tab's "Running on its own" (selfcheck.panel), or the words that it could not be read (logged): a summary
+    the panel cannot read never takes the other panels down with it."""
+    from . import selfcheck
+    try:
+        return selfcheck.panel(c)
+    except Exception as exc:        # noqa: BLE001  (logged; the logs and the store panels stand)
+        runlog.caught(exc, "ops:selfcheck")
+        return {"error": SELFCHECK_UNREAD}
+
+
 @router.get("/api/ops/panels")
 def ops_panels(_: str = Depends(_user)):
-    from . import archive, selfcheck
+    from . import archive
     with _Conn() as c:
-        out: dict = {"selfcheck": selfcheck.panel(c), "archive": archive.panel(c), "analysis": analysis_status(c)}
+        out: dict = {"selfcheck": _selfcheck_panel(c), "archive": archive.panel(c), "analysis": analysis_status(c)}
         try:
             out["logs"] = dict(runlog.panel(c, _logs()), bundle={"what": BUNDLE_WHAT})
         except Exception as exc:        # noqa: BLE001  (the logs folder could not be read: the other panels stand)
@@ -188,9 +202,8 @@ def ops_panels(_: str = Depends(_user)):
 
 @router.get("/api/ops/selfcheck")
 def ops_selfcheck(_: str = Depends(_user)):
-    from . import selfcheck
     with _Conn() as c:
-        return selfcheck.panel(c)
+        return _selfcheck_panel(c)
 
 
 @router.get("/api/ops/selfcheck/offenders/{check}")

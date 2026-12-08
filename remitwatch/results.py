@@ -4214,7 +4214,9 @@ def list_rows(conn: sqlite3.Connection, key: str, *, today: Any = None, page: in
     detail = stored.get("detail") or {}
     gone = stored.get("gone") or {}
     rows = []
-    for fid, cents in part:
+    audit = key.startswith(("audit:listed:", "audit:held:"))
+    for e in part:
+        fid, cents = e[0], e[1]
         f = found.get(fid)
         d = detail.get(fid) or {}
         g = gone.get(fid) or {}
@@ -4232,6 +4234,12 @@ def list_rows(conn: sqlite3.Connection, key: str, *, today: Any = None, page: in
         if d:
             row.update(a=d.get("a"), b=d.get("b"), c=d.get("c"), returned=d.get("returned"), taken_back=d.get("taken_back"),
                        events=d.get("events") or [], members=d.get("members") or [])
+        if audit and len(e) > 2 and not e[2]:
+            # a line of money on the table no usual payment sizes (selfcheck.audit_entries): its dollars are blank, never
+            # "$0" nor the item's own figure, and its row names its charge, as the figure that opened the list does
+            from .selfcheck import unsized_words
+            row.update(cents=None, sized=False, charge_cents=e[3],
+                       events=[{"rule": unsized_words(e[3])}] + list(row.get("events") or []))
         if show_phi and f:
             row["claim_id"] = f.get("patient_control_number")
         rows.append(row)

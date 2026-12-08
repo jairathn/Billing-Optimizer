@@ -404,7 +404,8 @@ def test_the_figures_open_their_lists(kind):
     den = next(r for r in t["latest"]["rows"] if r["key"] == "denials")
     for lst, n in (("listed", den["listed_n"]), ("held", den["held_n"]), ("gap", den["gap_n"])):
         assert len(results.list_entries(c, f"audit:{lst}:denials", TODAY)) == n == 1, lst
-    assert results.list_entries(c, "audit:listed:denials", TODAY) == [["F-listed", 9000]]
+    # [the item, its dollars, sized, its charge]: a line no usual payment sizes names its charge on its row (selfcheck.audit_entries)
+    assert results.list_entries(c, "audit:listed:denials", TODAY) == [["F-listed", 9000, 1, 15000]]
     with pytest.raises(KeyError):
         results.list_entries(c, "audit:gap:invented", TODAY)
     got = results.list_rows(c, "audit:gap:denials", today=TODAY)

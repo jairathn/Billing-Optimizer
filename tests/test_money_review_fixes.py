@@ -423,12 +423,14 @@ def test_a_line_with_no_usual_payment_is_never_said_as_0_and_is_named_with_its_c
             "above.") in w["lines"]
     assert ("Past its window by RemitWatch's window rules: 1 line with no usual payment on file ($120 charged) (all closed in "
             "the last 90 days). Never on the table; the Data tab lists the lines of the last 90 days.") in w["lines"]
+    # beside lines no usual payment sizes the share of the dollars is never said as the share of all of it (the second
+    # review: "the lists hold 0% of it" while they hold a line): the dollars' share and the lines' share, both
     assert w["today"] == ("Money on the table: $90 and 2 lines with no usual payment on file ($500 charged) by the self-audit of "
-                          "Nov 22: the lists hold 0% of it; $90 and 1 line with no usual payment on file ($200 charged) have no "
-                          "item yet.")
+                          "Nov 22: the lists hold 0% of the dollars (33% of the lines); $90 and 1 line with no usual payment on file "
+                          "($200 charged) have no item yet.")
     assert ("- Denials: 1 line with no usual payment on file ($300 charged) on the lists, $90 and 1 line with no usual payment "
-            "on file ($200 charged) with no item, 0% on the lists; a person decided 1 line with no usual payment on file ($250 "
-            "charged)") in w["email"]
+            "on file ($200 charged) with no item, 0% of the dollars (33% of the lines) on the lists; a person decided 1 line with "
+            "no usual payment on file ($250 charged)") in w["email"]
     # a later week: the last figure, named the same way
     later = sc.money_table(c, "2026-12-07")["words"]
     assert "found $90 and 2 lines with no usual payment on file ($500 charged) on the table" in later["head"]

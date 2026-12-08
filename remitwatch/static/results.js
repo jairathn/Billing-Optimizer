@@ -186,7 +186,7 @@ async function rsOpenList(key, title, page, note, focusId){
     const st = (state.rsData && state.rsData.labels && state.rsData.labels.states[it.work_state]) || it.work_state || '';
     return `<tr><td>${where}<div class="small muted">${esc(it.payer_group || '')}${it.procedure_code ? ' · ' + esc(it.procedure_code) : ''}${typeof skinTagHtml === 'function' && it.skin_kind ? ' ' + skinTagHtml(it) : ''}${it.service_date ? ' · ' + esc(it.service_date) : ''}${it.claim_id ? ' · claim ' + esc(it.claim_id) : ''}</div>${why}</td>
       <td class="small">${esc(st)}${it.first_flagged ? `<div class="muted">flagged ${esc(rsDate(it.first_flagged))}</div>` : ''}</td>
-      <td class="num">${it.cents ? rsM(it.cents) : (it.shortfall_cents ? `<span class="muted">${rsM(it.shortfall_cents)}</span>` : '')}${split}${it.returned == null && it.expected_value_cents != null ? `<div class="small muted" title="${esc(it.recovery_basis || 'Its dollars times its pattern\'s recovery rate')}">likely ${rsM(it.expected_value_cents)}</div>` : ''}</td></tr>`;
+      <td class="num">${it.sized === false ? '' : it.cents ? rsM(it.cents) : (it.shortfall_cents ? `<span class="muted">${rsM(it.shortfall_cents)}</span>` : '')}${split}${it.returned == null && it.expected_value_cents != null ? `<div class="small muted" title="${esc(it.recovery_basis || 'Its dollars times its pattern\'s recovery rate')}">likely ${rsM(it.expected_value_cents)}</div>` : ''}</td></tr>`;
   }).join('');
   box.innerHTML = `<div class="dr-head" style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><h2 style="margin:0">${esc(title || 'Items')}</h2><button id="rsClose" aria-label="Close">✕</button></div>
     ${note ? `<div class="note">${esc(note)}</div>` : ''}
@@ -630,7 +630,21 @@ function rsChartWatch(){
 // and the weekly email say the same), dollars whole with the exact cents on hover, shares rounded down.
 const RS_KIND_WORDS = {post: 'paid by the payer, to post in EMA', owed_back: 'owed back: said beside the figure, never in it',
   withheld: 'withheld: said beside the figure, never in it'};
-function rsWhole(c){ return `<span title="${esc('Exactly ' + rsM(c || 0))}">${money(c || 0)}</span>`; }
+// whole dollars as words (the server's selfcheck._dollars): an amount that is not zero but rounds to no dollar is "under $1"
+function rsDollars(c){ return c && Math.abs(c) < 50 ? 'under $1' : money(c || 0); }
+// shown: the cents said (a part of a whole, rsPartsSaid), the exact cents on hover
+function rsWhole(c, shown){ return `<span title="${esc('Exactly ' + rsM(c || 0))}">${rsDollars(shown == null ? c : shown)}</span>`; }
+// the parts of a whole as they are said, so they add up to the whole as it is said (the server's selfcheck._parts_said):
+// each part's dollars rounded down, and the dollars the whole has beyond their sum given to the largest remainders
+function rsPartsSaid(whole, parts){
+  const w = whole || 0, cents = parts.map(x => x || 0);
+  if(w <= 0 || cents.some(c => c < 0) || cents.reduce((a, b) => a + b, 0) !== w) return cents;
+  const down = cents.map(c => Math.floor(c / 100));
+  const extra = Math.floor((w + 50) / 100) - down.reduce((a, b) => a + b, 0);
+  const order = cents.map((_c, i) => i).sort((i, j) => (cents[j] % 100) - (cents[i] % 100) || i - j);
+  for(const i of order.slice(0, Math.max(0, extra))) down[i] += 1;
+  return down.map((d, i) => d ? d * 100 : cents[i]);
+}
 // a figure of money on n lines, the un lines no usual payment sizes named with their charge uc, never "$0" (the server's
 // selfcheck._figure says the same in words): its hover, and the figure itself
 function rsExact(c, n, un, uc){
@@ -639,11 +653,11 @@ function rsExact(c, n, un, uc){
   const none = `${rsPl(un, 'line')} with no usual payment on file (${rsM(uc || 0)} charged)`;
   return (n || 0) > un ? `Exactly ${rsM(c || 0)}, and ${none}` : none;
 }
-function rsFig(c, n, un, uc){
+function rsFig(c, n, un, uc, shown){
   un = un || 0;
-  if(!un) return rsWhole(c);
-  const none = `<span title="${esc(rsExact(0, un, un, uc))}">${esc(rsPl(un, 'line'))} with no usual payment on file (${money(uc || 0)} charged)</span>`;
-  return (n || 0) > un ? `<span title="${esc(rsExact(c, n, un, uc))}">${money(c || 0)}</span> and ${none}` : none;
+  if(!un) return rsWhole(c, shown);
+  const none = `<span title="${esc(rsExact(0, un, un, uc))}">${esc(rsPl(un, 'line'))} with no usual payment on file (${rsDollars(uc)} charged)</span>`;
+  return (n || 0) > un ? `<span title="${esc(rsExact(c, n, un, uc))}">${rsDollars(shown == null ? c : shown)}</span> and ${none}` : none;
 }
 function rsIsoMonday(w){
   const m = /^(\d{4})-W(\d{2})$/.exec(String(w || '')); if(!m) return '';
@@ -657,18 +671,21 @@ function rsTableRowHtml(r){
     const why = r.key === 'owner' ? 'no money rule: its list is counted on Today' : r.key === 'other' ? 'nothing this week: any kind the rows above do not name shows here' : 'no money rule yet';
     return `<tr data-row="${esc(r.key)}"><td>${what}${(r.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</td><td colspan="5" class="small muted">${esc(why)}</td></tr>`;
   }
-  // each figure opens its lines; a line no usual payment sizes is named with its charge, never "$0"
+  // each figure opens its lines; a line no usual payment sizes is named with its charge, never "$0"; the listed and the
+  // no-item dollars are said so they add up to the row's money on the table said whole (the email's line says the same)
+  const said = rsPartsSaid((r.listed_cents || 0) + (r.gap_cents || 0), [r.listed_cents, r.gap_cents]);
   const open = (list, hover) => {
     const n = r[list + '_n'] || 0, un = r[list + '_unsized_n'] || 0;
     if(!n) return '$0';
     const lines = n > un ? ` <span class="small muted">(${esc(rsPl(n, 'line'))})</span>` : '';
-    return rsLink(`audit:${list}:${r.key}`, rsFig(r[list + '_cents'], n, un, r[list + '_unsized_charge_cents']) + lines, hover);
+    const shown = list === 'listed' ? said[0] : list === 'gap' ? said[1] : null;
+    return rsLink(`audit:${list}:${r.key}`, rsFig(r[list + '_cents'], n, un, r[list + '_unsized_charge_cents'], shown) + lines, hover);
   };
   const share = r.pct == null && r.pct_n == null ? '–' : `${r.pct == null ? '–' : r.pct + '%'}<div class="small muted">${r.pct_n == null ? '' : r.pct_n + '% of the lines'}</div>`;
-  const owner = r.listed_owner_n ? `<div class="small muted">${rsWhole(r.listed_owner_cents)} of it on the owner's line</div>` : '';
+  const owner = r.listed_owner_n ? `<div class="small muted">${rsFig(r.listed_owner_cents, r.listed_owner_n, r.listed_owner_unsized_n, r.listed_owner_unsized_charge_cents)} of it on the owner's line</div>` : '';
   const blind = r.blind && r.blind.cents ? `${rsWhole(r.blind.cents)}${r.blind.since ? `<div class="small muted">since ${esc(rsDate(r.blind.since))}</div>` : ''}` : '';
   const unchecked = r.unchecked_n ? `<div class="small muted">${rsWhole(r.unchecked_cents)} of ${esc(rsPl(r.unchecked_n, 'payment'))} too recent or too old to check</div>` : '';
-  const unsized = r.unsized_n ? `<div class="small muted">${esc(rsPl(r.unsized_n, 'line'))} with no usual payment to size them (${rsWhole(r.unsized_charge_cents)} charged)</div>` : '';
+  const unsized = r.unsized_n ? `<div class="small muted">${esc(rsPl(r.unsized_n, 'line'))} with no usual payment to size ${r.unsized_n === 1 ? 'it' : 'them'} (${rsWhole(r.unsized_charge_cents)} charged)</div>` : '';
   // what the row's rules counted apart (part paid, filed late, paid twice, past its window, the payments' own adjustments):
   // the server's words, never in the row's dollars
   const notes = (r.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('');
@@ -682,7 +699,10 @@ function rsTableHtml(t){
   const w = t.words || {}, L = t.latest, tot = (L && L.totals) || null;
   const lead = `<div class="rs-table-lead"><b${tot ? ` title="${esc(rsExact(tot.on_table_cents, tot.on_table_n, tot.unsized_n, tot.unsized_charge_cents))}"` : ''}>${esc(w.head || '')}</b></div>${(w.lines || []).map(x => `<div class="small">${esc(x)}</div>`).join('')}`;
   const rows = L ? (L.rows || []).map(rsTableRowHtml).join('') : '';
-  const allFig = k => rsFig(tot[k + '_cents'], tot[k + '_n'], tot[k + '_unsized_n'], tot[k + '_unsized_charge_cents']);
+  // the listed and the no-item dollars said so they add up to the lead's money on the table (the exact cents on hover)
+  const allSaid = tot ? rsPartsSaid(tot.on_table_cents, [tot.listed_cents, tot.gap_cents]) : [];
+  const allFig = k => rsFig(tot[k + '_cents'], tot[k + '_n'], tot[k + '_unsized_n'], tot[k + '_unsized_charge_cents'],
+    k === 'listed' ? allSaid[0] : k === 'gap' ? allSaid[1] : null);
   const all = tot ? `<tr class="rs-table-all"><td><b>All money on the table</b><div class="small muted">to collect and to post</div></td><td class="num">${allFig('listed')}</td><td class="num">${allFig('gap')}</td>
     <td class="num">${tot.pct == null ? '–' : tot.pct + '%'}<div class="small muted">${tot.pct_n == null ? '' : tot.pct_n + '% of the lines'}</div></td><td class="num">${allFig('held')}</td><td class="num">${tot.blind_cents ? rsWhole(tot.blind_cents) : '–'}</td></tr>` : '';
   const table = L ? `<div class="scroll"><table class="rs-table"><thead><tr><th>What</th><th class="num" title="${esc(RS_BASIS['audit:listed'])}">On the lists</th><th class="num" title="${esc(RS_BASIS['audit:gap'])}">No item</th>

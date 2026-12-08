@@ -1034,7 +1034,7 @@ def test_the_panel_says_each_kinds_own_notes_and_no_row_says_no_money_rule_yet(p
     html = page["table"]
     assert "no money rule yet" not in html                       # takebacks, credits and fees have their rules now
     assert "its list is counted on Today" in html                # the owner's line has none of its own
-    for words in ("not judged claim by claim", "ZZ", "no usual payment to size them", "Past its window"):
+    for words in ("not judged claim by claim", "ZZ", "1 line with no usual payment to size it (", "Past its window"):
         assert words in html, words
     assert "—" not in html
 

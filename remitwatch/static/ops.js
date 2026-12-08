@@ -40,33 +40,39 @@ const OP_OUTCOME = {ok: 'finished', partial: 'finished with errors it contained'
 function opPl(n, word){ return typeof pl === 'function' ? pl(n, word) : `${n} ${word}${n === 1 ? '' : 's'}`; }
 // a figure of money on n lines, the un lines no usual payment sizes named with their charge uc, never "$0" (the server's
 // selfcheck._figure): '$X on N lines', 'U lines with no usual payment on file ($C charged)', or both joined by "and"
+// whole dollars as words (the server's selfcheck._dollars): an amount that is not zero but rounds to no dollar is "under $1"
+function opDollars(c){ return c && Math.abs(c) < 50 ? 'under $1' : money(c || 0); }
 function opFig(c, n, un, uc, onLines){
   un = un || 0; n = n || 0;
-  const sized = Math.max(0, n - un), dollars = onLines === false ? money(c || 0) : `${money(c || 0)} on ${opPl(sized, 'line')}`;
+  const sized = Math.max(0, n - un), dollars = onLines === false ? opDollars(c) : `${opDollars(c)} on ${opPl(sized, 'line')}`;
   if(!un) return dollars;
-  const none = `${opPl(un, 'line')} with no usual payment on file (${money(uc || 0)} charged)`;
+  const none = `${opPl(un, 'line')} with no usual payment on file (${opDollars(uc)} charged)`;
   return sized ? `${dollars} and ${none}` : none;
 }
 // the self-audit's money on the table in one line (its totals; Results' panel shows it by kind): the share rounded down
-function opTableLine(au){
+function opTableLine(au, s){
   const t = au && au.totals;
   if(!t || t.on_table_cents == null) return '';
   const pct = t.share_cents == null ? null : Math.floor(Math.round(t.share_cents * 10000) / 100);
-  const un = t.unsized_n || 0, fig = opFig(t.on_table_cents, t.on_table_n, un, t.unsized_charge_cents, false);
+  const un = t.unsized_n || 0, fig = t.on_table_n ? opFig(t.on_table_cents, t.on_table_n, un, t.unsized_charge_cents, false) : 'nothing';
+  // an audit of an earlier ISO week than the practice's day (selfcheck.panel's audit_this_week): its figure is last week's
+  if(s && s.audit_this_week === false)
+    return `<div class="small"><a href="#results" data-op-table="1">${esc(`Not measured this week (the last self-audit${s.audit_day ? ', of ' + s.audit_day : ''}, found ${fig} on the table)`)}</a></div>`;
+  if(!t.on_table_n) return `<div class="small"><a href="#results" data-op-table="1">No money on the table (Results shows it by kind)</a></div>`;
   return `<div class="small"><a href="#results" data-op-table="1">${esc(fig)} on the table${pct == null ? '' : `, ${pct}% of ${un ? 'its dollars' : 'it'} on the lists`} (Results shows it by kind)</a></div>`;
 }
 // the self-audit's gaps of money to recover: a line no usual payment sizes is named with its charge, never as $0
 function opGapWords(au){
   const unsized = au.gaps_unsized_n || 0, sized = Math.max(0, (au.gaps_n || 0) - unsized);
-  const more = `with no usual payment on file (${money(au.gaps_unsized_charge_cents)} charged)`;
-  if(sized && unsized) return `${opPl(sized, 'line')} with money to recover and no item (${money(au.gaps_cents)}), and ${unsized} more ${more}`;
+  const more = `with no usual payment on file (${opDollars(au.gaps_unsized_charge_cents)} charged)`;
+  if(sized && unsized) return `${opPl(sized, 'line')} with money to recover and no item (${opDollars(au.gaps_cents)}), and ${unsized} more ${more}`;
   if(unsized) return `${opPl(unsized, 'line')} with money to recover and no item, ${more}`;
-  return `${opPl(au.gaps_n, 'line')} with money to recover and no item (${money(au.gaps_cents)})`;
+  return `${opPl(au.gaps_n, 'line')} with money to recover and no item (${opDollars(au.gaps_cents)})`;
 }
 // credits owed back and payment fees withheld with no item: said beside the money to recover, never added to it
 function opBesideLine(au){
-  const parts = [au.gaps_owed_back_n ? `${opPl(au.gaps_owed_back_n, 'credit')} to refund or fix (${money(au.gaps_owed_back_cents)})` : '',
-    au.gaps_withheld_n ? `${opPl(au.gaps_withheld_n, 'month')} of payment fees withheld (${money(au.gaps_withheld_cents)})` : ''].filter(Boolean);
+  const parts = [au.gaps_owed_back_n ? `${opPl(au.gaps_owed_back_n, 'credit')} to refund or fix (${opDollars(au.gaps_owed_back_cents)})` : '',
+    au.gaps_withheld_n ? `${opPl(au.gaps_withheld_n, 'month')} of payment fees withheld (${opDollars(au.gaps_withheld_cents)})` : ''].filter(Boolean);
   if(!parts.length) return '';
   const words = esc(parts.join(' and '));
   return `<div class="small">Beside it, with no item: ${au.gaps_n ? words : `<button class="linkish" data-op-audit="gap">${words}</button>`}. Never in the money on the table.</div>`;
@@ -128,6 +134,8 @@ function opBindRun(el){
 }
 
 function opSelfcheckHtml(s){
+  // a summary the server could not read (api_ops._selfcheck_panel): said, never drawn as "has not run yet"
+  if(s.error) return `<div class="panel" id="opRunning"><div class="panel-head"><h2>Running on its own</h2></div><div class="note">${esc(s.error)}</div></div>`;
   const checks = s.checks || [], safe = s.safe_mode || {}, au = (s.audit || {}).latest || {}, last = s.last_check || {};
   const rows = checks.map(c => {
     const st = OP_STATUS[c.status] || [c.status || '', ''];
@@ -153,8 +161,8 @@ function opSelfcheckHtml(s){
   const audit = au.today ? `<div class="check"><div><b>The weekly self-audit</b> <span class="small muted">of ${esc(au.today)}</span>
       <div class="small">${au.gaps_n ? `<button class="linkish" data-op-audit="gap">${esc(opGapWords(au))}</button>` : 'Every line with money to recover has an item.'}
       ${au.wasted_n ? ` · <button class="linkish" data-op-audit="wasted">${esc(opPl(au.wasted_n, 'item'))} on Work now that look settled</button>` : ''}</div>
-      ${opBesideLine(au)}${opTableLine(au)}${opPastLine(au)}
-      <div class="op-list" data-op-list="audit"></div></div></div>` : '<div class="small muted">The weekly self-audit has not run yet: it runs in the first run of the week that does not analyse.</div>';
+      ${opBesideLine(au)}${opTableLine(au, s)}${opPastLine(au)}
+      <div class="op-list" data-op-list="audit"></div></div></div>` : `<div class="small muted">${esc(`The weekly self-audit has not run yet: it runs once a week${s.audit_when ? ' ' + s.audit_when : ''}.`)}</div>`;
   return `<div class="panel" id="opRunning"><div class="panel-head"><h2>Running on its own</h2>
       <span class="small muted">After every run RemitWatch checks its own work: nothing closed without proof, nothing dropped without a reason, every dollar accounted for.</span></div>
     ${safe.on ? `<div class="warnbox"><b>Safe mode.</b> ${esc(safe.text || '')}</div>` : ''}

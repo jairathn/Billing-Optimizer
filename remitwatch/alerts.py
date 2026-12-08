@@ -770,8 +770,11 @@ class AlertEngine:
         for aid, a in self.active.items():
             prev = existing.get(aid)
             if prev and prev["status"] != "cleared":
-                self.conn.execute("""UPDATE alerts SET severity=?, title=?, detail=?, metric=?, baseline=?, n_recent=?, cents_recent=?, window_start=?,
-                                     window_end=?, last_seen=?, run_id=? WHERE alert_id=?""",
+                # an alert that names lines its mail did not (the weekly self-audit's, rerun mid-week: its 'mail' figure
+                # changed) is new again, so it is mailed again; otherwise it stands as it was mailed and acknowledged
+                again = ", status='new', notified_at=NULL, acknowledged_at=NULL" if _mail_again(prev.get("detail"), a["detail"]) else ""
+                self.conn.execute(f"""UPDATE alerts SET severity=?, title=?, detail=?, metric=?, baseline=?, n_recent=?, cents_recent=?,
+                                      window_start=?, window_end=?, last_seen=?, run_id=?{again} WHERE alert_id=?""",
                                   (a["severity"], a["title"], a["detail"], a["metric"], a["baseline"], a["n_recent"], a["cents_recent"],
                                    a["window_start"], a["window_end"], self.now, self.run_id, aid))
             else:
@@ -786,6 +789,20 @@ class AlertEngine:
         self.conn.commit()
         return {"active": len(self.active), "new": len(new_ids), "cleared": len(cleared), "asof": self.asof,
                 "by_kind": dict(Counter(a["kind"] for a in self.active.values()))}
+
+
+def _mail_again(prev_detail: Any, detail: Any) -> bool:
+    """Whether an alert standing from an earlier run names something its mail did not: its detail's 'mail' figure (the
+    weekly self-audit's: the audit that last found new lines) changed. An alert whose earlier detail has no such figure (an
+    older build's) stands as it was."""
+    def read(d: Any) -> dict:
+        try:
+            d = json.loads(d) if isinstance(d, str) else d
+        except ValueError:
+            return {}
+        return d if isinstance(d, dict) else {}
+    old, new = read(prev_detail), read(detail)
+    return "mail" in old and bool(new.get("mail")) and new.get("mail") != old.get("mail")
 
 
 def run_alerts(conn: sqlite3.Connection, run_id: str | None = None, today: str | None = None) -> dict:

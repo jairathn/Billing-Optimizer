@@ -710,8 +710,10 @@ def test_alert_mail_and_the_weekly_report_go_out_once(box, monkeypatch):
         again = run()
         assert again["notified"] == {"sent": 0}
     assert len(sent) == 1                                            # four idle runs later, still one mail
-    # the report is due again after a week, and then goes out once
-    marks["last_report"] = "2026-01-01T00:00:00+00:00"
+    # the report is due again in a later week, and then goes out once (the mark keeps the day it went out, whose ISO week
+    # report.report_due reads, and the time)
+    assert marks["last_report_day"]
+    marks["last_report"], marks["last_report_day"] = "2026-01-01T00:00:00+00:00", "2026-01-01"
     state.put(cloud.MARKS, json.dumps(marks).encode())
     run()
     run()
