@@ -27,26 +27,30 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 **Start here.**
 1. This release is `wip/money-int` on main: the afternoon's worklist release (the block below) plus 3a (dollars by
    category in the weekly self-audit, on the Results tab), 3c (money rules for credits, takebacks, fees and the four known
-   holes), the two fix rounds of 8 Dec and the verification's 26 claims (2dbaf67, 6b19dbb). selfcheck.AUDIT_VERSION is 3:
+   holes), the two fix rounds of 8 Dec, the verification's 26 claims (2dbaf67, 6b19dbb) and each check judged whole
+   (956a2ed). selfcheck.AUDIT_VERSION is 3:
    the first audit after the release names its new rules in its alert. cloud.SERVING_BUILD is 20.
 2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes. The
    serverless site still needs its one press (the afternoon's block): this release's copy is rebuilt by the same press.
 3. **Measured on the 24 Nov private copy** (two server cycles of the release, then selfcheck.self_audit; items and Work
    now are identical to the afternoon's release, item for item: only the audit and its page are new):
-   - Money on the table: $309,226 on 3,578 lines, and 739 lines with no usual payment on file ($134,862 charged).
-     On a list: 1,825 lines, $120,830. Held for a recorded reason (a person's decision, the owner's policy, a wait):
-     540 lines, $96,363. On no list: 2,492 lines, $188,396, and 578 of the unsized lines.
-   - On no list, by kind: an 835 payment EMA never posted 850 lines $91,224; a payer's takeback inside its window 114
-     lines $44,360; a denial inside its window 303 lines $22,009; paid short of the payer's own rate 157 lines $12,018;
-     written off by EMA's posting rule and still appealable 669 lines $8,757; never answered inside the filing limit 319
-     lines $7,506; a second payer never billed 45 lines $1,729; an open balance 35 lines $793.
-   - The first 95 (lines with money that have an item or a person's decision): 42% (1,825 of 4,857 by lines). The
-     second 95 holds: 97.6% of Work now shows no sign of being settled (52 of 2,194 items, $19,305).
+   - Money on the table: $219,352 on 2,752 lines, and 739 lines with no usual payment on file ($134,862 charged).
+     On a list: 1,774 lines, $115,917. Held for a recorded reason (a person's decision, the owner's policy, a wait):
+     540 lines, $96,363. On no list: 1,717 lines, $103,435, and 578 of the unsized lines.
+   - On no list, by kind: a payer's takeback inside its window 114 lines $44,360; a denial inside its window 303 lines
+     $22,009; paid short of the payer's own rate 157 lines $12,018; written off by EMA's posting rule and still appealable
+     669 lines $8,757; never answered inside the filing limit 319 lines $7,506; an 835 payment EMA never posted 75 lines
+     $6,263; a second payer never billed 45 lines $1,729; an open balance 35 lines $793.
+   - Beside the table, never in it: money EMA posted under the right check to other lines, 625 lines $63,544 (a posting
+     to move in EMA, not money to recover: 956a2ed judges each check whole, as ema_checks C4 does; before it the audit
+     called $91,224 "never posted" line by line, $74,853 of it on checks EMA posted in full); what C4's explanations
+     account for (fees, takebacks, a payment made twice) 309 lines $26,331.
+   - The first 95 (lines with money that have an item): 51% (1,774 of 3,491). The second 95 holds: 97.6% of Work now
+     shows no sign of being settled (52 of 2,194 items, $19,305).
 4. **Next, in order:**
-   1. Check that the biggest gap is real before building on it: the audit's 850 never-posted lines ($91,224) against
-      detection's own check of unposted payments (ema_checks C4: 39 Work now items, $18,332, on the same copy), check by
-      check, with aggregates only. Then a rule (or an audit fix) for each kind above, largest first, each measured on
-      the private copy: the first 95 is the target.
+   1. A rule for each kind on no list, largest first (takebacks inside their window, denials inside their window, short
+      payments), each checked against the money first (as the never-posted figure was) and measured on the private
+      copy: the first 95 is the target.
    2. The insurer map: `wip/imap-r4` (`$SP/imap4`): fix round 5 (2117cd9), the merge of main e98b798 (6da3251:
       x12_837.READ_VERSION 6), #694 (a47e0c1: an EMA-only denial priced as its 837 bills it; VACCN and TWVACCN claims
       are the VA's). The rates lens of check 4 (seven scratch tests) is being fixed. Then the merge of this release
