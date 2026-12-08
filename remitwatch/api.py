@@ -39,7 +39,7 @@ from fastapi.staticfiles import StaticFiles
 import asyncio
 from contextvars import ContextVar
 
-from . import __version__, runlog, runtime
+from . import __version__, flags, runlog, runtime
 from .actions import STATUSES, apply_alert_ack, apply_status
 from .codes import CARC, RARC, SERVICE_FAMILIES, member_core, member_number
 from .detect import (DOWNCODE_SIGNALS, EM_SQL, OWNER_OPEN_STATES, OWNER_WORK_SIGNALS, OWNER_WORK_SQL, OWNER_WORK_WORDS, PATTERN_SQL,
@@ -506,20 +506,22 @@ _ARCHIVED_DB: ContextVar[str | None] = ContextVar("_ARCHIVED_DB", default=None)
 
 
 def db() -> sqlite3.Connection:
+    """The store (a server) or the dashboard's copy (Vercel), with the likelihood the default order ranks by as an SQL
+    function (remitwatch.flags.register)."""
     held = _ARCHIVED_DB.get()
     if held is not None:
         conn = sqlite3.connect(held, uri=True, timeout=30, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        return conn
+        return flags.register(conn)
     if runtime.serverless():
         from .cloud import SERVING_COPY, StorageUnavailable
         try:
-            return SERVING_COPY.connection()    # the dashboard's copy, fetched from the state folder and kept fresh
+            return flags.register(SERVING_COPY.connection())    # the dashboard's copy, fetched from the state folder and kept fresh
         except StorageUnavailable:
             raise HTTPException(status_code=503, detail="The site could not reach its storage in Dropbox just now. Reload the page in a minute.")
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
-    return conn
+    return flags.register(conn)
 
 
 def rows(sql: str, params: tuple = ()) -> list[dict]:
@@ -727,7 +729,10 @@ FINDING_COLS = ("finding_id, signal, category, severity, actionable, title, pati
                 "skin_kind, "
                 # the item's service family as the newest analysis stored it (states.service_family): skin_substitute,
                 # radiation or other; None for a row saved before the label (never guessed: _finding_cols)
-                "service_family")
+                "service_family, "
+                # the flags the run stored (remitwatch.flags: the red boxes) and the past cases the recovery rate rests on
+                # (the default order's likelihood)
+                "item_flags, recovery_n")
 
 
 def _day(offset: int) -> str:
@@ -1205,6 +1210,61 @@ def _family_sql(family: str | None, cols: set[str]) -> tuple[str, list] | None:
     return f"{_family_expr(cols)} IN ({','.join('?' * len(names))})", names
 
 
+def flag_value(flag: str | None) -> str:
+    """A `flag` filter checked (remitwatch.flags.filter_names): '' for none; an unknown one is refused with a 400 that never
+    says the value back."""
+    try:
+        return flags.filter_names(flag)
+    except ValueError:
+        raise HTTPException(400, flags.REFUSED) from None
+
+
+def _flag_sql(flag: str | None) -> str | None:
+    """The `flag` filter as one condition over findings (remitwatch.flags.filter_sql), the item's state read as every list
+    reads it (_state_expr: BILL THE PATIENT only while in Work now)."""
+    v = flag_value(flag)
+    if not v:
+        return None
+    cols = _columns()
+    return flags.filter_sql(v, cols, _state_expr(cols, anchor=_run_anchor()))
+
+
+def _flagged_sql() -> str:
+    """'This item carries a flag' as SQL (remitwatch.flags.any_sql): the default order and flags_last put these last."""
+    cols = _columns()
+    return flags.any_sql(cols, _state_expr(cols, anchor=_run_anchor()))
+
+
+def _with_flags(items: list[dict]) -> list[dict]:
+    """Each item's red boxes (flags: [{key, label, words}]), the one press that takes it off the list (flag_action, or
+    None), and its chance in words with the basis (likely), by the one definition (remitwatch.flags), from the columns
+    the list read (its state as the lists read it)."""
+    for r in items:
+        if not isinstance(r, dict):
+            continue
+        keys = flags.keys_of(r)
+        r["flags"] = [{"key": k, "label": flags.LABELS[k], "words": flags.words_of(k, r)} for k in keys]
+        r["flag_action"] = flags.flag_action(r, keys)
+        r["likely"] = flags.likelihood(r)
+    return items
+
+
+def flag_counts(w: str, params: list, deadline: str | None) -> dict:
+    """Under a list's filter (`w`, `params`, without its own flag filter): the flagged items ('only') and each kind of flag,
+    each {n, cents} as the list's count line counts it (a routine-rate pattern by its claims in range: _pattern_cents),
+    so each is the list that flag filter opens. Each kind carries its label (the Worklist's Flags filter says it)."""
+    out = {}
+    for v in ("only",) + flags.KEYS:
+        fl = _flag_sql(v)
+        ww = f"{w}{' AND' if w else ' WHERE'} {fl}"
+        r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) c FROM findings{ww}", tuple(params))
+        delta, _each = _pattern_cents(ww, params, deadline)
+        out[v] = {"n": r["n"], "cents": (r["c"] or 0) + (delta if r["n"] else 0)}
+        if v in flags.LABELS:
+            out[v]["label"] = flags.LABELS[v]
+    return out
+
+
 def family_parts(w: str, params: list, deadline: str | None, go: dict, each: dict | None = None) -> list[dict]:
     """A figure's parts by service, under the very filter that counts the figure (`w`, `params`) and its date range
     (`deadline`): for each family with an item, in SPLIT_ORDER, its count and dollars (a routine-rate pattern by its claims
@@ -1252,17 +1312,22 @@ def _member_search_forms(number: str) -> list[str]:
 def _filters(signal, category, payer, year, status, severity, actionable, q, provider, code, deadline, handling=None, extra: dict | None = None,
              patient_of: str | None = None, kind: str | None = None, live: bool = False, paid_days: int = 0, min_dollars: int = 0, *,
              ema: str | None = None, state: str | None = None, ema_outcome: str | None = None, source: str | None = None,
-             today: str | None = None, owner: str | None = None, pattern: str | None = None, family: str | None = None):
+             today: str | None = None, owner: str | None = None, pattern: str | None = None, family: str | None = None,
+             flag: str | None = None):
     """The WHERE clause every list, count and export shares. `owner`: 'out' leaves the owner's work out (the billers'
     counts and money), 'only' keeps nothing else (the owner's own line and its list); detect.OWNER_WORK_SIGNALS says which
     items those are. The category 'owner' stands for every item of the owner's work whatever its own category, so the
     Worklist and the Contracts page can list them after the claims. `family`: the services (family_names; an unknown
-    name is a 400)."""
+    name is a 400). `flag`: the flags (remitwatch.flags: 'out' hides every flagged item, 'only' keeps nothing else, a
+    flag's key keeps that kind alone; an unknown one is a 400)."""
     where, params = [], []
     fam = _family_sql(family, _columns()) if family is not None else None
     if fam is not None:
         where.append(fam[0])
         params += fam[1]
+    fl = _flag_sql(flag)
+    if fl is not None:
+        where.append(fl)
     if owner in ("out", "only"):
         where.append(("NOT " if owner == "out" else "") + owner_work_sql())
     if pattern:
@@ -1863,11 +1928,15 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
              state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
              ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
              owner_last: int = Query(0, ge=0, le=1), owner: Optional[str] = Query(None, pattern="^(only|out)?$"),
-             pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, request: Request = None,
-             _: str = Depends(require_auth)):
+             pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
+             flags_last: int = Query(0, ge=0, le=1), request: Request = None, _: str = Depends(require_auth)):
+    """A list. sort: likely (the default the pages open on: remitwatch.flags, the likeliest win first, then dollars, then the
+    day due; flagged items last), value, shortfall, deadline, payer_money, payer, date, paid, sent. owner_last: the owner's
+    work after every item a biller works; flags_last: flagged items after every unflagged one in any order (Today's plan
+    lists). flag: the flags filter (remitwatch.flags). Each item carries its flags, its one press and its chance in words."""
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source, owner=owner or None, pattern=pattern, family=family)
+                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag)
     own = owner_work_sql()
     delta, each = _pattern_cents(w, params, deadline)
     # the last day the money can be asked for (_last_day): an item past our target and inside the payer's own limit sorts
@@ -1894,7 +1963,19 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
               # one payer in one sitting (CRITIQUE_biller change 8): the payers by the money the list holds for each, most
               # first; inside a payer, soonest due first
               "payer_money": f"SUM({payer_cents}) OVER (PARTITION BY COALESCE(payer_group,'')) DESC, COALESCE(payer_group,''), {by_due}, shortfall_cents DESC"}
+    cols = _columns()
+    if sort == "likely" or flags_last:
+        flagged = _flagged_sql()
+    if sort == "likely":
+        # the default order (the owner's order (4) of 8 Dec 2026, remitwatch.flags): every unflagged item before every
+        # flagged one; certain wins, then a rate on record by the low end of its likely range, then no rate on record;
+        # then the dollars; then the day the work must be done by
+        orders["likely"] = (f"({flagged}), {flags.likely_group_sql(cols)}, {flags.likely_score_sql(cols)} DESC, "
+                            f"shortfall_cents DESC, {by_due}")
     order = orders.get(sort, orders["shortfall"])
+    if flags_last and sort != "likely":
+        # Today's plan: flagged items after every unflagged one, the list's own order otherwise unchanged
+        order = f"({flagged}), " + order
     if owner_last:
         # the owner's work (detect.OWNER_WORK_SIGNALS: a contract question, a fee schedule, a payment vendor's fees) after
         # every item a biller works, whatever the order: counted, listed and findable, never ranked among the claims
@@ -1906,6 +1987,7 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
                                          tuple(params) + tuple(order_params) + (limit, offset))))
     _with_worked_by(data)               # "Sent by <name>": who set each status, where a person did (ui-words)
     _with_similar_reports(data)         # the hint on a still-listed item like one a person reported (remitwatch.mistakes)
+    _with_flags(data)                   # its red boxes, its one press and its chance in words (remitwatch.flags)
     for r in data:
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
             r["window_cents"], r["next_deadline"], r["window_lines"] = each[r["finding_id"]]
@@ -1931,6 +2013,7 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
 
 
 SKIN_CSV_COLUMN = "Skin substitute"         # the Skin substitute label's column in both exports: product, application or blank
+FLAGS_CSV_COLUMN = "Flags"                  # the flags' column in both exports: their labels (remitwatch.flags), or blank
 
 
 def _csv_cell(v: Any) -> Any:
@@ -1953,11 +2036,15 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
                  state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
                  ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
                  owner: Optional[str] = Query(None, pattern="^(only|out)?$"), pattern: Optional[str] = Query(None, max_length=1000),
-                 family: Optional[str] = None, request: Request = None, _: str = Depends(require_auth)):
+                 family: Optional[str] = None, flag: Optional[str] = None, request: Request = None, _: str = Depends(require_auth)):
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source, owner=owner or None, pattern=pattern, family=family)
+                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag)
     data = _with_skin(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
+    for r in data:
+        # the flags in their labels (remitwatch.flags), never the stored keys
+        r[FLAGS_CSV_COLUMN] = ", ".join(flags.LABELS[k] for k in flags.keys_of(r))
+        r.pop("item_flags", None)
     if view == "worklist":
         return _worklist_csv(data, deadline, w, params)
     for r in data:
@@ -2021,7 +2108,8 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
     data.sort(key=lambda r: (r.get("signal") in OWNER_WORK_SIGNALS,
                              (each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")) is None,
                              each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline") or "", -(r.get("shortfall_cents") or 0)))
-    cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", SKIN_CSV_COLUMN, SERVICE_CSV_COLUMN, "Date of service", "Claim ID"] \
+    cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", SKIN_CSV_COLUMN, SERVICE_CSV_COLUMN, FLAGS_CSV_COLUMN,
+            "Date of service", "Claim ID"] \
         + (["Patient", "Member ID"] if SHOW_PHI else []) + ["Amount ($)", "Status", "Payer's reason", "Filing window"]
 
     def chunks():
@@ -2035,7 +2123,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc")), "")
             row = [due or r.get("appeal_deadline") or "", kind, label,
                    next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
-                   r.get("service_date"), r.get("patient_control_number")] \
+                   r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
                    " ".join(x for x in (r.get("carc"), r.get("carc_text") if "carc_text" in r else None, r.get("rarc")) if x), r.get("deadline_basis")]
@@ -2229,6 +2317,7 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     if anchor and "work_state" in f and str(f.get("status_changed_at") or "") > anchor:
         now = _report_state(rep, f)
         f.update(work_state=now[0], follow_up_on=now[1], state_basis=now[2], state_by_status=True)
+    _with_flags([f])                    # its red boxes at the top of the panel, its one press, its chance (remitwatch.flags)
     # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
     # item still on a list, whether it can be reported and the hint of a similar item a person reported
     from . import mistakes
@@ -2239,6 +2328,15 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     if story:
         out.update(_explained(out["finding"]))
     return out
+
+
+def _effective_state(f: dict) -> str | None:
+    """One item's state as every list reads it (_state_expr), from its row read whole: a person's status set since the
+    newest run decides it (their report, where that is the newest change), else the state the run stored."""
+    anchor = _run_anchor()
+    if anchor and "work_state" in f and str(f.get("status_changed_at") or "") > anchor:
+        return _report_state(_report_of(f), f)[0]
+    return f.get("work_state")
 
 
 def _report_of(f: dict) -> dict | None:
@@ -3947,9 +4045,31 @@ def brief(_: str = Depends(require_auth)):
             _todo_soon(out.get("work") or {})
             # the owner's open questions, once, on a line of their own: never in the plan, its steps or the badges above
             out["owner_work"] = _owner_work_figure()
+            # the list Today's plan leads with (the likeliest wins first) and its flagged part, which Hide flagged hides
+            out["likely"], out["flags"] = _likely_figure()
         finally:
             _WINDOWS_MEMO.reset(token)
     return out
+
+
+# the Worklist's default list as Today's plan leads with it: Work now and the follow-ups due, the billers' items, the
+# likeliest win first (remitwatch.flags)
+LIKELY_GO = {"state": "todo", "status": "all", "deadline": "", "sort": "likely"}
+
+
+def _likely_figure() -> tuple[dict, dict]:
+    """Today's plan: (the list it leads with, its flagged part). The list is the Worklist's default list (LIKELY_GO, the
+    billers' items: Today's Work now) with its count and dollars; the flagged part counts its flagged items and each kind
+    of flag (remitwatch.flags), each the list its own link opens, so Hide flagged says exactly what it hides."""
+    whole = _bucket(WORKLIST_CATEGORIES, None, "all", None, state="todo")
+    base = {k: v for k, v in LIKELY_GO.items() if k != "sort"}
+    kinds = []
+    for f in flags.FLAGS:
+        got = _bucket(WORKLIST_CATEGORIES, None, "all", None, state="todo", flag=f["key"])
+        if got["n"]:
+            kinds.append(dict(got, key=f["key"], label=f["label"], words=f["words"], go=dict(base, flag=f["key"])))
+    only = _bucket(WORKLIST_CATEGORIES, None, "all", None, state="todo", flag="only")
+    return dict(whole, go=dict(LIKELY_GO)), dict(only, kinds=kinds, go=dict(base, flag="only"))
 
 
 def _todo_soon(work: dict) -> None:
@@ -3981,8 +4101,8 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
                     state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
                     ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
                     owner: Optional[str] = Query("out", pattern="^(only|out|all)?$"),
-                    pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, request: Request = None,
-                    _: str = Depends(require_auth)):
+                    pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
+                    request: Request = None, _: str = Depends(require_auth)):
     """Items and dollars for each kind of work under the worklist's other filters, so each tab counts what a click on it
     opens, and for each reason (signal), so a reason chip counts what it opens too. Counts only: no patient, claim or date.
     The billers' items (owner=out, as the page's counts are): the owner's work is counted on its own line (owner=only, or
@@ -3990,7 +4110,7 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
     from .insights import WORK_TYPES, work_type
     w, params = _filters(signal, category, payer, year, status, None, None, _search_text(request, q), None, None, deadline, handling or None, None,
                          None, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome, source=source,
-                         owner=None if owner == "all" else (owner or None), pattern=pattern, family=family)
+                         owner=None if owner == "all" else (owner or None), pattern=pattern, family=family, flag=flag)
     out = {t["key"]: {"key": t["key"], "n": 0, "cents": 0} for t in WORK_TYPES}
     by_signal: dict[str, dict] = {}
     for r in rows(f"SELECT signal, actionable, carc, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} GROUP BY 1,2,3", tuple(params)):
@@ -4065,15 +4185,16 @@ STATE_TILES = (
 
 
 def _bucket(category, payer, status, deadline, min_dollars=0, signal=None, kind=None, year=None, handling=None, ema=None, state=None,
-            pattern=None, owner: str | None = "out", family: str | None = None, parts_go: dict | None = None) -> dict:
+            pattern=None, owner: str | None = "out", family: str | None = None, parts_go: dict | None = None,
+            flag: str | None = None) -> dict:
     """Items and dollars under exactly the filter /api/findings uses for the same choices (live findings only): the
     count line of the list a click opens. A routine-rate pattern counts its claims in range, as the list does. The
     billers' items unless `owner` says otherwise ('only': the owner's own line; None: both): every count a biller works
     by leaves the owner's work out (detect.OWNER_WORK_SIGNALS), and the list it opens counts them apart (owner_work).
     `family`: the services (_filters). `parts_go`: the figure's parts by service too, each opening `parts_go` with its
-    family (family_parts)."""
+    family (family_parts). `flag`: the flags (remitwatch.flags)."""
     w, params = _filters(signal, category, payer, year, status, None, None, None, None, None, deadline, handling, None, None, kind, True, 0, min_dollars,
-                         ema=ema, state=state, owner=owner, pattern=pattern, family=family)
+                         ema=ema, state=state, owner=owner, pattern=pattern, family=family, flag=flag)
     r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}", tuple(params))
     delta, each = _pattern_cents(w, params, deadline)
     out = {"n": r["n"], "cents": (r["cents"] or 0) + (delta if r["n"] else 0)}
@@ -4083,12 +4204,12 @@ def _bucket(category, payer, status, deadline, min_dollars=0, signal=None, kind=
 
 
 def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, paid_days=0, q=None, year=None, handling=None, ema=None,
-                state=None, pattern=None, owner: str | None = "out", family: str | None = None) -> dict:
+                state=None, pattern=None, owner: str | None = "out", family: str | None = None, flag: str | None = None) -> dict:
     """The kinds of work under one filter, largest dollars first, each with its three biggest payer piles; a pile's count
     and dollars are what the list shows for that kind and payer. The billers' work: the owner's is a line of its own."""
     from .insights import WORK_TYPES, work_type
     w, params = _filters(signal, category, payer, year, status, None, None, q, None, None, deadline, handling, None, None, None, True, paid_days, min_dollars,
-                         ema=ema, state=state, owner=owner, pattern=pattern, family=family)
+                         ema=ema, state=state, owner=owner, pattern=pattern, family=family, flag=flag)
     kinds = {t["key"]: {"key": t["key"], "n": 0, "cents": 0, "payers": {}} for t in WORK_TYPES}
     for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}
                       GROUP BY 1,2,3,4""", tuple(params)):
@@ -4180,8 +4301,8 @@ def desk(category: str = Query(..., max_length=80), payer: Optional[str] = Query
          year: Optional[str] = Query(None, max_length=4), handling: Optional[str] = Query(None, max_length=40),
          ema: Optional[str] = Query(None, max_length=40), state: Optional[str] = Query(None, max_length=120),
          tileset: str = Query("all", pattern="^(all|state)$"), owner: Optional[str] = Query(None, pattern="^(only)?$"),
-         pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, request: Request = None,
-         _: str = Depends(require_auth)):
+         pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
+         request: Request = None, _: str = Depends(require_auth)):
     """A category page in one call: its tiles (closes in 7 and 30 days, window open, to decide, older with no date, window
     closed, every item to do, sent and waiting, follow-ups due, closed in the last 30 days), its state tiles (STATE_TILES:
     work now with the follow-ups due, of those what closes in 7 days, waiting, follow-ups due, done, accepted, expired,
@@ -4190,25 +4311,34 @@ def desk(category: str = Query(..., max_length=80), payer: Optional[str] = Query
     tile click keeps them, and the kinds of work stay listed so another can be chosen). Every number is the count line of
     the list it opens: the billers' items, with the owner's open questions as one tile of their own (tiles.owner); on the
     owner's own list (owner=only) the kinds of work are the owner's. Counts only: no patient, claim or date. `family`: the
-    services (the Worklist's Service select) narrow the whole page, as the list."""
+    services (the Worklist's Service select) narrow the whole page, as the list. `flag`: the flags filter (remitwatch.flags)
+    narrows the whole page too; `flags` counts the flagged items and each kind under the page's other filters, each the
+    list its own flag filter opens."""
     family_names(family)                # an unknown service is refused before anything is counted
+    flag_value(flag)                    # and so is an unknown flag filter
     token = _WINDOWS_MEMO.set({})
     try:
         out = {"category": category, "scope": _desk_kinds(category, payer, status, deadline or None, min, signal, paid, _search_text(request, q), year,
                                                          handling or None, ema or None, state or None, pattern or None, owner="only" if owner == "only" else "out",
-                                                         family=family)}
+                                                         family=family, flag=flag)}
+        # the counts beside the Worklist's Flags filter: the list's own filter (its count line's: the billers' items, or the
+        # owner's on their own list) without the flag filter itself
+        fw, fparams = _filters(reason or signal, category, payer, year, status, None, None, _search_text(request, q), None, None, deadline or None,
+                               handling or None, None, None, kind, True, paid, min, ema=ema or None, state=state or None,
+                               owner="only" if owner == "only" else "out", pattern=pattern or None, family=family)
+        out["flags"] = flag_counts(fw, fparams, deadline or None)
         if tiles:
             # tileset=state: the state tiles the pages draw, and every item to do (the page's "any window" line); all: the
             # filing-date tiles too, as an earlier page and the counts elsewhere read them. Each counts the billers' items
             # (_bucket); the owner's open questions are one count of their own ("owner", the page's "For the owner")
             out["tiles"] = {name: _bucket(category, payer, st, dl, min, reason or signal, kind, year, handling or None, ema or None,
-                                          pattern=pattern or None, family=family)
+                                          pattern=pattern or None, family=family, flag=flag)
                             for name, st, dl in DESK_TILES if tileset == "all" or name == "all"}
             out["tiles"].update({name: _bucket(category, payer, None, dl, min, reason or signal, kind, year, handling or None, ema or None, sv,
-                                               pattern=pattern or None, family=family)
+                                               pattern=pattern or None, family=family, flag=flag)
                                  for name, sv, dl in STATE_TILES})
             out["tiles"]["owner"] = _bucket(category, payer, None, None, min, reason or signal, kind, year, handling or None, ema or None,
-                                            OWNER_STATES, owner="only", family=family)
+                                            OWNER_STATES, owner="only", family=family, flag=flag)
         return out
     finally:
         _WINDOWS_MEMO.reset(token)
@@ -6542,23 +6672,25 @@ def _yes_ai(v: Any) -> bool:
 
 @app.get("/api/appeals/appealable")
 def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit: int = Query(2000, ge=1, le=5000), family: Optional[str] = None,
-                       _: str = Depends(require_auth)):
+                       flag: Optional[str] = None, _: str = Depends(require_auth)):
     """What "Appeal everything appealable" sends: unit B's rule exactly (BULK_RULE: open, work now, nothing blocking an
     appeal, an appeal by its action, inside its window, no refund and no claim to chase, fix, post, bill or decide) for the
     items an appeal letter settles, soonest window first; each is checked again against its own next step when it is sent.
     With it, what is left out and why ("Left out: N items (paid M, waiting K, credit C, reprocessed R)", each item listed)
     and what stands in the way (payers with no fax number yet, the fax line, the practice's details, EMA). `family`: the
-    Worklist's Service filter, so the list is the services the page shows (an unknown one is a 400)."""
+    Worklist's Service filter, so the list is the services the page shows (an unknown one is a 400); `flag`: its Flags
+    filter (remitwatch.flags), the same way."""
     from . import fax, modmed
     from .insights import work_type
     fam = _family_sql(family, _columns())       # refused before anything else, paused or not
+    fl = _flag_sql(flag)
     if not bulk_appeals_on():
         return {"paused": BULK_PAUSED, "items": [], "payers": [], "fax": fax.configured(),
                 "practice_missing": [], "modmed": False, "review": False}
     cond, params = _appealable_cond()
     cols = _columns()
     # the payer and the services chosen on the Worklist: what it lists, sends and leaves out are theirs alone
-    by_choice = (" AND payer_group=?" if payer else "") + (f" AND {fam[0]}" if fam else "")
+    by_choice = (" AND payer_group=?" if payer else "") + (f" AND {fam[0]}" if fam else "") + (f" AND {fl}" if fl else "")
     chosen = ([payer] if payer else []) + (list(fam[1]) if fam else [])
     today = _day(0)
     if _bulk_ready(cols):

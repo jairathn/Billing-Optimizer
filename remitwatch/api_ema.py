@@ -260,7 +260,7 @@ def _where(c: sqlite3.Connection, go: dict) -> tuple[str, list]:
     a goWork filter, built by api._filters itself so the count equals the list. `state` and `ema` go to api._filters when it
     takes them, else they are added with condition(). Every count here is the billers' (owner 'out': the count line's
     billers part, api.findings' work) unless the filter asks for the owner's own line (owner 'only'). `family` (the
-    services, api.family_names) goes to api._filters: an unknown one is a 400."""
+    services, api.family_names) and `flag` (the flags, remitwatch.flags) go to api._filters: an unknown one is a 400."""
     a = _api()
     takes = inspect.signature(a._filters).parameters
     kw = {"signal": go.get("signal") or None, "category": go.get("category") or MONEY_CATS, "payer": go.get("payer") or None,
@@ -269,7 +269,7 @@ def _where(c: sqlite3.Connection, go: dict) -> tuple[str, list]:
           "deadline": go.get("deadline", "valid") or None, "handling": go.get("handling") or None, "extra": None,
           "patient_of": None, "kind": go.get("kind") or None, "live": True, "paid_days": 0, "min_dollars": 0}
     more, more_params = [], []
-    for name in ("state", "ema", "owner", "family"):
+    for name in ("state", "ema", "owner", "family", "flag"):
         val = (go.get("owner") or "out") if name == "owner" else go.get(name)
         if not val:
             continue

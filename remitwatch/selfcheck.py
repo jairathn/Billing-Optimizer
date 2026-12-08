@@ -437,7 +437,8 @@ TABLES = ("selfcheck_runs", "selfcheck_baseline", "selfcheck_held", "selfcheck_c
           "selfcheck_audit_items", "selfcheck_track", "selfcheck_money", "selfcheck_offenders", "selfcheck_facts",
           "selfcheck_posted")
 # the finding columns the worklist ranks by (written at detection save from recovery_rates and expected_value)
-VALUE_COLUMNS = {"expected_value_cents": "INTEGER", "recovery_rate": "REAL", "recovery_basis": "TEXT"}
+# and the past cases the rate rests on (expected_value_cases), which the default order weighs it by (remitwatch.flags)
+VALUE_COLUMNS = {"expected_value_cents": "INTEGER", "recovery_rate": "REAL", "recovery_basis": "TEXT", "recovery_n": "INTEGER"}
 
 K_LAST = "selfcheck:last"
 K_HISTORY = "selfcheck:history"
@@ -4405,15 +4406,25 @@ def _code_clause(res: dict, carc: str) -> str:
     return "no reason on the remittance: its full dollars" if not carc else "no recovery history for it: its full dollars"
 
 
+def _cases(res: dict) -> int | None:
+    """The past cases one code's rate rests on (_code_rate's level counts, or the run's facts): None without a rate."""
+    if res.get("rate") is None:
+        return None
+    n = (res.get("v") or {}).get("n")
+    return int(n) if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None
+
+
 def _claim_value(item: dict, dollars: int, grp: str, pairs: list[tuple[str, str | None]], carc: str,
-                 rates: dict) -> tuple[int, float | None, str]:
+                 rates: dict) -> tuple[int, float | None, str, int | None]:
     """A whole claim's denial: each unpaid code (rarely_paid.item_codes, the pairs the drawer's "Why <payer> does not pay
     <code>" blocks show) takes its own rate in expected_value's order, as an item about that code alone would, and the
     item is worth each code's share of its dollars at that rate. The shares follow the claim's charges for the codes
     (claim_charges, which apply_expected_values reads from the lines), else are even. A share nothing speaks for (no
     reason on the remittance, no history) counts at its full dollars, as such an item did. One rate in the same words for
     every code (one code, a code on two dates, the payer's reason on any code): those words; every payer's rate for every
-    code: its words, naming each code's count of the payer's own; else one part per code, the largest share first."""
+    code: its words, naming each code's count of the payer's own; else one part per code, the largest share first. The
+    fourth value is the past cases the rate rests on: one rate's own, else the fewest of the codes that have a rate (a mix
+    is no surer than its least-known part)."""
     from . import rarely_paid as rp
     facts = rates.get("facts") or {}
     charges = item.get("claim_charges") or {}
@@ -4422,15 +4433,15 @@ def _claim_value(item: dict, dollars: int, grp: str, pairs: list[tuple[str, str 
     first = got[0][1]
     if all(r["rate"] is None for _c, r, _w in got) or all((r["rate"], r["words"]) == (first["rate"], first["words"])
                                                          for _c, r, _w in got):
-        return (dollars, None, first["words"]) if first["rate"] is None else (int(round(dollars * first["rate"])), first["rate"],
-                                                                              first["words"])
+        return (dollars, None, first["words"], None) if first["rate"] is None else (int(round(dollars * first["rate"])), first["rate"],
+                                                                                    first["words"], _cases(first))
     who = grp or "this payer"
     if first["level"] in ("r", "all") and all((r["level"], r["rate"]) == (first["level"], first["rate"]) for _c, r, _w in got):
         counts = list(dict((c, int(r.get("own") or 0)) for c, r, _w in got).items())
         head = _level_words(first["level"], first["v"], grp, "", carc, "")
         words = f"{head}; {_own_words(who, counts)}" + (
             f", and every payer has {int(first.get('r_n') or 0):,} for reason {carc}" if first["level"] == "all" else "")
-        return int(round(dollars * first["rate"])), first["rate"], words
+        return int(round(dollars * first["rate"])), first["rate"], words, _cases(first)
     # a code the claim's lines on file do not hold leaves no charge to split by: an even split, said so. A code the claim
     # charged nothing for brought no dollars, so it takes no share of them
     by_charge = all(w is not None for _c, _r, w in got) and sum(w or 0 for _c, _r, w in got) > 0
@@ -4458,7 +4469,8 @@ def _claim_value(item: dict, dollars: int, grp: str, pairs: list[tuple[str, str 
         k -= 1
         rest = sum(len(p[0]) for p in list(parts.values())[k:])
         words = head + "; ".join(clauses[:k]) + f"; and {rest} more code{'' if rest == 1 else 's'}"
-    return int(round(dollars * rate)), rate, words
+    known = [n for n in (_cases(r) for _c, r, _w in got) if n is not None]
+    return int(round(dollars * rate)), rate, words, (min(known) if known else None)
 
 
 def _sized_in_part(item: dict, dollars: int) -> str | None:
@@ -4479,7 +4491,12 @@ def _sized_in_part(item: dict, dollars: int) -> str | None:
 
 
 def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
-    """(expected value in cents, the recovery rate, its basis) for an item: its dollars at stake x the share of denied
+    """(expected value in cents, the recovery rate, its basis) for an item: expected_value_cases without the cases."""
+    return expected_value_cases(item, rates)[:3]
+
+
+def expected_value_cases(item: dict, rates: dict) -> tuple[int, float | None, str, int | None]:
+    """(expected value in cents, the recovery rate, its basis, the past cases the rate rests on) for an item: its dollars at stake x the share of denied
     dollars its pattern later recovered, the basis naming the level, whose count it is and any fallback. In this order:
       1. the run's own count for the payer and code (rarely_paid's facts, the item drawer's "Why <payer> does not pay
          <code>") when it says the payer almost never pays the code (rarely_paid.is_rare): the rate is that count and the
@@ -4497,30 +4514,31 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     dollars at its code's rate (_claim_value).
     Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake are worth 0 to recover; kinds
     of item no denial history speaks for (short payments, unanswered claims, contract questions) keep their full
-    dollars, and say so."""
+    dollars, and say so. The cases: the level's own count (its denials, or the run's facts' answers), None where no rate
+    on record speaks (a rate a rule sets, money owed back or a posting, rests on no cases)."""
     dollars = int(item.get("shortfall_cents") or 0)
     if dollars <= 0 and item.get("expected_cents"):
         dollars = max(0, int(item.get("expected_cents") or 0) - int(item.get("paid_cents") or 0))
     cat, sig = item.get("category"), item.get("signal")
     if cat == "refund" or sig == "CREDIT_BALANCE":
-        return 0, 0.0, "Money owed back, not money to recover"
+        return 0, 0.0, "Money owed back, not money to recover", None
     if item.get("state_rule") in POSTING_ONLY_RULES:
         # its state says what is left is a posting in EMA (a takeback EMA never posted: K9 of the review of 2026-12-01 ranked
         # one at the denial's dollars times a recovery rate): nothing to recover, so it never ranks above money to get back
-        return 0, 0.0, "A posting in EMA: nothing is owed back and nothing is to recover"
+        return 0, 0.0, "A posting in EMA: nothing is owed back and nothing is to recover", None
     if item.get("state_rule") in OWED_BACK_RULES:
-        return 0, 0.0, "Money owed back, not money to recover"
+        return 0, 0.0, "Money owed back, not money to recover", None
     if item.get("state_rule") == "listed_under":
         # it waits under the item that carries the same money (remitwatch.once): counted there, once
-        return 0, 0.0, "Counted on the item it is listed under"
+        return 0, 0.0, "Counted on the item it is listed under", None
     if dollars <= 0:
         if cat in ("denial", "bundling") and item.get("shortfall_cents") is None and item.get("expected_cents") is None:
             # no size at all: no rate of the payer's own prices it (a payer with no remittance on file and none of its
             # answers in EMA's postings). Ranked last, and said, never as an item with nothing at stake (rule 4, K14)
-            return 0, None, "No yardstick: its size is not known (no rate of the payer's own prices it), so it is ranked last"
-        return 0, None, "Nothing at stake on this item"
+            return 0, None, "No yardstick: its size is not known (no rate of the payer's own prices it), so it is ranked last", None
+        return 0, None, "Nothing at stake on this item", None
     if cat not in ("denial", "bundling") or sig in CLAIM_SIGNALS:
-        return dollars, None, _sized_in_part(item, dollars) or NO_HISTORY_WORDS
+        return dollars, None, _sized_in_part(item, dollars) or NO_HISTORY_WORDS, None
     from . import rarely_paid as rp
     rates = rates or {}
     grp = str(item.get("payer_group") or "")
@@ -4540,8 +4558,8 @@ def expected_value(item: dict, rates: dict) -> tuple[int, float | None, str]:
     mod = str(item.get("modifiers") or "").split(",")[0].strip()
     got = _code_rate(grp, code, carc, mod, _item_facts(item, grp, code, rates), rates, no_reason=no_reason)
     if got["rate"] is None:
-        return dollars, None, got["words"]
-    return int(round(dollars * got["rate"])), got["rate"], got["words"]
+        return dollars, None, got["words"], None
+    return int(round(dollars * got["rate"])), got["rate"], got["words"], _cases(got)
 
 
 def _claim_charges(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, dict[tuple, int]]:
@@ -4562,8 +4580,8 @@ def _claim_charges(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, d
 
 
 def apply_expected_values(conn: sqlite3.Connection, rates: dict | None = None) -> dict:
-    """Write expected_value_cents, recovery_rate and recovery_basis on every item that is not stale (detection's save
-    calls this with this run's rates, on both hosts). Returns counts."""
+    """Write expected_value_cents, recovery_rate, recovery_basis and recovery_n (the past cases the rate rests on) on every
+    item that is not stale (detection's save calls this with this run's rates, on both hosts). Returns counts."""
     ensure_value_columns(conn)
     rates = rates if rates is not None else recovery_rates(conn)
     cols = set(_cols(conn, "findings"))
@@ -4593,10 +4611,11 @@ def apply_expected_values(conn: sqlite3.Connection, rates: dict | None = None) -
         for it in whole:
             it["claim_charges"] = charges.get(it["claim_key"]) or {}
         for it in its:
-            cents, rate, basis = expected_value(it, rates)
-            upd.append((cents, rate, basis[:RATE_BASIS_CHARS], it["finding_id"]))
+            cents, rate, basis, n = expected_value_cases(it, rates)
+            upd.append((cents, rate, basis[:RATE_BASIS_CHARS], n, it["finding_id"]))
             levels[basis.split(":")[0]] += 1
-    conn.executemany("UPDATE findings SET expected_value_cents = ?, recovery_rate = ?, recovery_basis = ? WHERE finding_id = ?", upd)
+    conn.executemany("UPDATE findings SET expected_value_cents = ?, recovery_rate = ?, recovery_basis = ?, recovery_n = ? WHERE finding_id = ?",
+                     upd)
     conn.commit()
     return {"items": len(upd), "by_basis": dict(levels.most_common(8))}
 
