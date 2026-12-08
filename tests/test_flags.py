@@ -606,6 +606,20 @@ def test_the_brief_says_the_flagged_part_of_work_now_and_the_likely_list_it_lead
         assert (v["n"], v["cents"]) == (own["n"], own["cents"]) and v["label"] == flags.LABELS[k] and v["words"]
 
 
+def test_the_flag_counts_in_one_pass_equal_each_kind_under_its_own_filter(site, monkeypatch):
+    """Today's plan and the Worklist's counts count every kind of flag in one pass (api.flag_counts: one query, not one a
+    kind, so the panel's next item is not kept waiting after a change). A list that holds a routine-rate pattern counts each
+    kind under its own filter instead (its claims in range). Forced down that path, the counts are the same."""
+    from remitwatch import api, flags
+    w, params = api._filters(None, api.WORKLIST_CATEGORIES, None, None, "all", None, None, None, None, None, None, None, None, None, None,
+                             True, 0, 0, state="todo", owner="out")
+    one_pass = api.flag_counts(w, params, None)
+    assert one_pass["only"]["n"] == len(FLAGGED_ORDER) and all(one_pass[k]["n"] for k in flags.KEYS)
+    real = api._pattern_cents
+    monkeypatch.setattr(api, "_pattern_cents", lambda ww, pp, dl: (0, {"a pattern": 1}) if ww == w else real(ww, pp, dl))
+    assert api.flag_counts(w, params, None) == one_pass
+
+
 def test_the_items_panel_carries_its_flags_and_its_one_press(site):
     f = site.c.get(f"/api/findings/{fid('F_77600_UHC')}").json()["finding"]
     assert [x["label"] for x in f["flags"]] == ["77600 RADIATION"] and "UnitedHealthcare does not pay 77600" in f["flags"][0]["words"]
