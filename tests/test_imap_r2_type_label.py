@@ -3,9 +3,13 @@
 One named HMO product (38 clean lines paid 80 percent of the network fees, in a payer group whose own lines are PPO lines)
 has a routine lower amount on 99213 (6 lines at $42.64): one routine-rate review. The release before (fix7c) read the
 product apart by its contract class, so the review's id carries the class's label. The map reads the product type first,
-and here the HMO type holds exactly the product's lines: the same schedule, at the same rates. The schedule keeps the
-label fix7c gave the product, so the review keeps its id. Under a new id the upgrade listed the review again beside the
-old one, which the vanished-item self-check keeps on the list, and Work now counted its dollars twice.
+and here the HMO type holds only the product's lines: the same schedule, at the same rates. The type takes the label fix7c
+gave the product, so the review keeps its id (round 2 gave it the label only where its lines were exactly the product's;
+since round 3, where the product is more than half of the type's clean lines. Since round 4 a type holding two products
+large enough alone, or one whose rates differ from the rest of the type, leaves them to their own schedules, and a review
+whose id moves all the same is replaced by its heir: tests/test_imap_r4_*.py). Under a new id the upgrade listed the
+review again beside the old one, which the vanished-item self-check keeps on the list, and Work now counted its dollars
+twice.
 
 Everything is invented: payer, payer id, plan name, claim ids and amounts. Both kinds of store: the server's file and the
 serverless image held in memory."""
@@ -69,8 +73,8 @@ def test_a_named_hmo_products_review_keeps_the_id_the_release_before_gave_it(tmp
 
 def test_an_hmo_type_holding_two_named_products_keeps_the_types_label(tmp_path, kind):
     """Two named HMO products of 6 clean lines each pay 30 percent less: neither is a schedule alone, together they are one
-    (the HMO type). The release before read neither apart, so the type's own label stands: only a type that holds exactly
-    one product's lines takes that product's label."""
+    (the HMO type). The release before read neither apart, so the type's own label stands: a type takes a product's label
+    only where the product is more than half of its clean lines, and each is half here."""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     w.remit(_network(100) + _at_share(500, (2, 2, 2), 0.7, cls=PLAN) + _at_share(520, (2, 2, 2), 0.7, cls="TEST HMO TWO"),

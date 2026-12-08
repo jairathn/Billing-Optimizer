@@ -253,9 +253,11 @@ clean lines in its base: the class's own schedule, a type, or a group number no 
 more than half of that schedule's clean lines there. A tie goes to the class's own schedule. A group a remittance names
 keeps its own label, as the release before read it apart by that number first. A class schedule that does not take the
 label is read under a label of its own (made from the class's digest, so a new spelling never moves it): two schedules
-never share a label. A class with no schedule of its own (its other lines too few to read apart) is read in the
-schedule that took its label, at the plan's rate (`Detector._split_of`, used for every product's rate group and for the
-schedule's name).
+never share a label. A class with no schedule of its own is read in the schedule that took its label, at the plan's rate
+(`Detector._split_of`, used for every product's rate group and for the schedule's name). This note first said "its other
+lines too few to read apart": the code made the alias for every class with no schedule of its own, also where the
+named-product pass had found its other lines paying the network's fees (check 3's D1; round 4 makes the code what this
+sentence meant).
 
 Round 2's guard test changed (tests/test_imap_r2_group_label.py): the group holding 44 of the plan's 56 lines now takes
 the plan's label, so the review keeps the id the release before gave it (round 2 gave the group its own label, and the
@@ -278,3 +280,217 @@ Suites: every insurer map, plan rate and product test (tests/test_imap_*.py, tes
 test_plan_rates.py, test_office_state_837.py, test_sizes_and_rates.py, test_rvC_*.py, test_rv_check_*.py, and the
 checker's round 1 and 2 tests): 574 passed, 1 skipped, on python3. The four environments, the node checks and a private
 measurement come with the round's other items (#694, and wip/rv-fix's two commits), before check 3.
+
+## Fix round 4: check 3's defects (on 43dea2f, branch `wip/imap-r4`)
+
+Check 3 (on 43dea2f) found these, none live (the map is not released). New in round 3: the plan-rate alias read every
+product of a class with no schedule of its own at the rate of the schedule that took the class's label, also lines the
+named-product pass had found paying the network's fees (D1: three false reviews of an 837 group's own lines, $677.00; a
+denial sized $60.92 instead of $76.15; a false review of 30 HMO visits, $456.90); a pooled 837 group took a plan's label
+in one administrator's base while the plan had a schedule under that label in the other's, and the two schedules' lines
+became one review at one rate (D2: $265.08 instead of $242.22); a late 837 file moved a plan's label to its group, both
+reviews took new ids and the self-check kept the old ones (edge 2: four reviews, Work now $470.40 for $235.20). Older:
+reviews listed twice on upgrade (a class exactly half of a type or of an 837 group; a group a few remittances name; the
+time split; the corrected rate base; two named products in one type), a false review of a product held to another
+product's rate in its type ($91.44), and a plan split in two by its group (a denial sized at the network's $110.00 instead
+of the plan's $88.00; the plan's routine-rate review, $109.68, not made). Low: ARCHITECTURE.md, this note's account of
+the alias, tests/test_imap_r2_type_label.py's docstrings.
+
+A first attempt at this round stopped part way (usage limit). Its changes were read against the owner's decisions and kept
+where they hold up, each checked as below (its tests fail without it); what this round changed in them is said where it
+applies.
+
+### What changed (the owner's decisions; `Detector._plan_schedules`, `_yardstick`, `_backed`, `_review_heirs`, `save`)
+
+1. The alias (decision 1). A class's lines no schedule holds are read in the schedule that took its label only where the
+   named-product pass could not judge them: fewer than 10 clean lines, or no rate of their own. Never where it could:
+   whatever it found, they stay where it put them (in the base when they pay its fees, or in a schedule of their own).
+   The checker's draft (fixtry) dropped the alias only where at least one code agreed with the base and as many agreed as
+   differed; that still made it for a product name a payer puts on nearly every claim, whose lines are the base and have
+   nothing else to be compared with (generic_class_group_alone: the three false reviews, $677.00, stayed; break check 2).
+2. One review per line set (decision 2, the store's heir route; `Detector._review_heirs`, `save`). A routine-rate review on
+   the list (open, not stale) that this run no longer makes, whose claims still short this run's reviews all list (by line
+   key, or by claim row for a remittance delivered again; a claim a review names as taken back or paid more since is short
+   no more), has as its heir the review that lists the most of them.
+   - A review nobody worked leaves as replaced. A new heir takes its place as a line's heir does in `save` (`prev` is the
+     old row: status, its date, first listed, work days; `moved` carries its history, faxes, packets and reports through
+     `carry_to_heirs`; `finding_heirs` keeps the pair), and its history says "Carried over from an earlier item: the same
+     claims were listed under another review number before; that review's work carries on here". The heir names it in its
+     evidence (`folded`, rule `review_replaced`): the vanished check's route out, so the self-check keeps nothing beside it.
+     An old review whose heir is on file already (43dea2f's upgrade left the release's review kept beside the map's) or
+     took another's place is folded into it the same way, and never kept as a stale row.
+   - A review a person worked passes their work on: their status and its date, their decision on an automatic closure
+     (`override_carried`: no automatic step sets the heir's status after it), the fax going out, the history. Into a review
+     on file too, whose own status and notes stay. This round adds one condition to the first attempt's route: the heir
+     must list exactly the old review's claims still short. An heir that also lists other claims would carry a fax and a
+     decision onto claims nobody worked (they would wait as sent), and one heir of several would leave the others' claims
+     looking unworked; then the old review stays, as detection keeps any item a person worked, and the self-check lists it
+     with its note until a person decides. The first attempt passed the work to the largest heir whatever else it listed,
+     and kept a worked review beside an heir on file (listed twice); both fixed here (break checks 4 to 7).
+   - A review a person gave a status other than To do, a note or an appeal never vanishes: fix7c's worked-review rule
+     (`emit_second_rates`) keeps its own id and lines whatever the rules now say, and takes them out of every other review,
+     so its claims are listed once and its work stays where the person put it. A status or a note a person records for a
+     replaced review afterwards (a page drawn before the run; on Vercel a journal entry folded in after it) lands on its
+     heir through `finding_heirs` (`actions.heir_of`), and the next run keeps it there.
+   - A review whose claims no review of this run lists is not closed by this route: the self-check keeps it, as before
+     (decision 8).
+3. Two schedules never make one review (decision 3). A group read across its family's administrators never takes a label
+   another schedule carries; it keeps its own. A schedule within one base never meets another base's review keys, so where
+   no other schedule carries the plan's label (the common case) the pooled group takes it and the review keeps its id.
+4. A group counts as named by the remittances (it keeps its own label) only when 10 or more of its clean lines carry REF*1L
+   in its home base (decision 4). Three claims' REF*1L no longer move a review's id.
+5. The plan split in two (decision 5). A group only the 837s name whose own plan (the contract class of more than half its
+   clean lines at home) has 10 clean lines or more outside any group large enough to read, paying what the group pays
+   (fix7c's comparison: at least one code compared, at least as many agreeing as differing), is not read apart from its
+   plan: the plan is one schedule, as fix7c read it. Where they are read apart, the plan's schedules back each other
+   (`_siblings`, keyed by the schedule and the plan, so a type holding several plans lends nothing to another's lines): a
+   code one shows no rate for is sized at the other's rate before the base's (sized, never called short against it), and
+   a rate both pay (to the cent) counts both's lines toward the 20 a routine-rate review needs.
+6. A named product with 10 clean lines and a rate of its own is measured on its own schedule, never held to another
+   product's rate in its type (decision 6, `_own_products_out`): a type holding two such products, or one whose rates differ
+   from the rest of the type (fix7c's test), leaves them to the named-product pass. A product alone in its type with the
+   rest paying alike stays (the type's rates are its own; it takes the product's label where the product is more than half
+   of it). Each product's rate group comes from the schedule that holds its lines (`_rg_by_prod`), and a page names that
+   schedule (`_plan_label`), never a type the product was left out of.
+7. The low items: ARCHITECTURE.md's "Inside a rate base" paragraph states round 4's rule (it still said round 2's
+   "exactly that product's" lines); round 3's section above says what its alias did; tests/test_imap_r2_type_label.py's
+   docstrings name the current rules.
+8. No release acceptance (decision 8: accepting the map's removals is the owner's decision). The release's reviews the map
+   no longer makes are kept by the self-check on the upgrade run, with its note; the harness counts them below.
+
+### Tests (invented data, both store kinds; tests/imap_r4_helpers.py builds them as round 2's and 3's do)
+
+72 tests in six files. The checker's 32 scratch tests are kept with their data and both store kinds:
+tests/test_imap_r4_alias_network_lines.py (D1), test_imap_r4_two_schedules_one_review.py (D2),
+test_imap_r4_review_listed_once.py (the release-id file, with its 4 threshold controls), test_imap_r4_plan_split_in_two.py
+and test_imap_r4_known_edges.py. 26 of them pass unchanged on round 4. The other 6 asserted that type_half, group_half and
+corrected_base keep the release's id; under decision 2 those reviews take a new id and are listed once through the heir
+route, so the committed test builds the upgrade (the release's review saved under the id its key gave it, then the map's
+run with no new 835) and asserts one review, Work now $109.68 once, the old one in finding_heirs and folded into its heir.
+
+Added for the decisions: the alias kept for a class whose other lines show no rate of their own, and none for a product
+name on every line of its payer (1); tests/test_imap_r4_review_heirs.py: an unworked review replaced with its proof and its
+history line; a review worked by a fax and a person's decision passing them, with the person's status and its date, to its
+heir; a status and a note recorded for the replaced review landing on its heir and kept there; a review with a person's
+status and note keeping them under its own id, listed once; a review kept beside the map's review of its claims (43dea2f's
+upgrade) folding into it, unworked and worked; a person's work never going to a review that lists other claims too; a
+review whose claims no review lists kept by the self-check (2); a pooled group with no other schedule of its label keeping
+the plan's label (3); 9 against 10 named lines, and named lines in another base not counting (4); a group paying what its
+plan pays read with it, a denial sized at the other schedule's rate, a routine-rate review backed by both, a rate they do not
+share backing nothing (5); a large product whose rates differ from the rest of its type measured on its own schedule, under
+the release's id and named for it on the pages (6); edge 2 with a group paying a schedule of its own, whose two reviews leave
+as replaced (2).
+
+On 43dea2f (an export of the commit, the same test files): 56 of the 72 fail. The 16 that pass are guards of what stays:
+the 4 threshold controls, 10 named lines, the alias for a class with no rate of its own, a rate the two schedules do not
+share, the pooled group's label in the common case, the worked review's own id, and a person's work never going to a review
+that lists other claims (the first attempt's route failed it). All 72 pass now.
+
+### Break checks (each restored by copying the saved file back: `cmp` equal, `git diff` the same hash)
+
+Each broke one fix in remitwatch/detect.py and ran the tests that guard it:
+
+1. The alias made whatever the named-product pass judged: the four D1 tests fail (8).
+2. The checker's draft rule instead (no alias only where a code agrees and as many agree as differ): the payer-wide product
+   with no other claims fails (2).
+3. No review heirs: the heir tests, the three upgrades whose id moves and edge 2's moving label fail (20).
+4. A person's work passes to an heir that lists other claims too (the first attempt's route): that test fails (2).
+5. A worked review never folded into an heir on file: the worked fold fails (2).
+6. A folded worked review kept as a stale row: the worked fold fails (2).
+7. A folded review's decision not carried: the worked fold fails (2).
+8. A pooled group takes a label another schedule carries: D2 fails (2).
+9. Any REF*1L line makes a group named: named_by_few's upgrade, 9 named lines and the other base's fail (6).
+10. A group never read with its plan: the group read with its plan, the checker's edge 2 and time_split's upgrade fail (6).
+11. No other schedule's rate for a code: the checker's $88.00 denial and the denial at the other's rate fail (4).
+12. No backing by the other schedule: the routine-rate review backed by both fails (2).
+13. A type keeps two large products: edge 1's ids and the two rates fail (4).
+14. A large product whose rates differ stays in its type: the large product's test fails (2).
+15. Products' rate groups read by `insurer_key.rate_group_of` (the type before the product): the large product's test
+    fails (2).
+16. The page names the first schedule of the product's keys: the large product's test fails (2).
+
+### Upgrade harness
+
+Check 3's harness (the release's detector, then the branch's, on one file store, no new 835 between; invented data), copied
+to the session's scratchpad with full ids and each review's claims, and two scenarios added: D2's two administrators
+(two_bases), and edge 2 with a group paying a schedule of its own whose late 837 file comes before the branch's run
+(label_moves). Every scenario ran with 43dea2f as the branch, then with round 4. Routine-rate reviews listed, Work now's
+dollars, reviews the self-check kept (the release's, put back on the list), and claims listed in two reviews:
+
+| scenario | release | 43dea2f | round 4 | round 4: release ids made again / replaced by heir / no longer made, kept | other new |
+|---|---|---|---|---|---|
+| alias_flood | 2, $657.96 | 4, $1,315.92, 2 kept, 36 claims twice | 2, $566.58, 1 kept | 0 / 1 / 1 ($456.90) | 0 |
+| alias_network | 2, $741.72 | 3, $836.17, 2 kept, 6 claims twice | 2, $650.34, 1 kept | 0 / 1 / 1 ($456.90) | 0 |
+| corrected_base | 1, $109.68 | 2, $219.36, 1 kept, 6 claims twice | 1, $109.68 | 0 / 1 / 0 | 0 |
+| generic_class_group | 3, $677.00 | 6, $1,354.00, 3 kept, 40 claims twice | 3, $677.00, 3 kept | 0 / 0 / 3 ($677.00) | 0 |
+| generic_class_group2 | 4, $713.90 | 8, $1,427.80, 4 kept, 46 claims twice | 4, $713.90, 3 kept | 1 / 0 / 3 ($677.00) | 0 |
+| generic_class_group_alone | 3, $677.00 | 6, $1,354.00, 3 kept, 40 claims twice | 3, $677.00, 3 kept | 0 / 0 / 3 ($677.00) | 0 |
+| group_43 | 3, $631.04 | 3, $631.04, 2 kept | 3, $631.04, 2 kept | 1 / 0 / 2 ($521.36) | 0 |
+| group_half | 3, $631.04 | 4, $740.72, 3 kept, 6 claims twice | 3, $631.04, 2 kept | 0 / 1 / 2 ($521.36) | 0 |
+| half_type_43 | 3, $631.04 | 3, $631.04, 2 kept | 3, $631.04, 2 kept | 1 / 0 / 2 ($521.36) | 0 |
+| half_type_44 | 3, $631.04 | 4, $740.72, 3 kept, 6 claims twice | 3, $631.04, 2 kept | 0 / 1 / 2 ($521.36) | 0 |
+| label_moves | 4, $1,117.00 | 6, $1,397.92, 4 kept | 6, $1,397.92, 4 kept | 0 / 0 / 4 ($1,117.00) | 2 ($280.92) |
+| minority_group | 1, $109.68 | 1, $109.68, 1 kept | 1, $109.68 | 1 / 0 / 0 | 0 |
+| minority_group_routine_out | 1, $109.68 | 1, $109.68, 1 kept | 1, $109.68 | 1 / 0 / 0 | 0 |
+| named_by_few | 1, $109.68 | 2, $219.36, 1 kept, 6 claims twice | 1, $109.68 | 1 / 0 / 0 | 0 |
+| r3_type_other | 1, $109.68 | 1, $109.68 | 1, $109.68 | 1 / 0 / 0 | 0 |
+| rest_no_code | 1, $197.68 | 1, $219.68 | 1, $197.68 | 1 / 0 / 0 | 0 |
+| thin | 1, $109.68 | 1, $109.68, 1 kept | 1, $109.68 | 1 / 0 / 0 | 0 |
+| time_split | 1, $109.68 | 2, $219.36, 1 kept, 6 claims twice | 1, $109.68 | 1 / 0 / 0 | 0 |
+| two_bases | 1, $109.68 | 2, $374.76 | 3, $351.90 | 0 / 1 / 0 | 2 ($242.22) |
+| two_named_in_type | 2, $235.20 | 3, $360.72, 1 kept, 6 claims twice | 2, $235.20 | 2 / 0 / 0 | 0 |
+| two_named_two_rates | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| two_named_two_rates_big_a | 0 | 1, $91.44 | 0 | 0 / 0 / 0 | 0 |
+| two_spellings | 1, $109.68 | 2, $235.20 | 2, $235.20 | 1 / 0 / 0 | 1 ($125.52) |
+| type_and_group | 1, $109.68 | 1, $109.68, 1 kept | 1, $109.68 | 1 / 0 / 0 | 0 |
+
+What a person sees after round 4: no claim is listed in two reviews in any scenario (43dea2f listed claims twice in 11 of
+them). Where a review's id moves (alias_*, corrected_base, group_half, half_type_44, two_bases' UHC review) the old one is
+gone from the list and its heir names it; the dollars move only where the map measures the same claims against the plan's
+own rate (alias_*: the 6 visits at $42.64 against the HMO schedule's $60.92, $109.68, where the release measured them
+against the network's $76.15, $201.06). minority_group, minority_group_routine_out, thin and type_and_group are made again
+under the release's id (43dea2f no longer made them: the plan read in two parts, and only the self-check kept the
+release's on the list). rest_no_code's denial is $88.00 again ($197.68 Work now, as the release). two_bases lists the
+plan's UMR claims as two reviews at their own schedules' rates ($109.68 and $132.54) where 43dea2f merged them ($265.08);
+label_moves' and two_spellings' new reviews are 43dea2f's too (the map reads the group's schedule apart, and one product
+spelt two ways as one).
+
+The release's reviews the map no longer makes (decision 8, for the owner to decide): 1 in alias_flood and in alias_network
+(30 HMO visits paid the HMO schedule's own $60.92, $456.90 each), 3 in each generic_class_group scenario (the 837 group's 40
+lines paid its own schedule, $677.00 each), 2 in group_43, group_half, half_type_43 and half_type_44 (the 44 or 43 other
+lines of the type or the group, paid its 80 percent, $521.36 each), 4 in label_moves (the plan's lines at its own two
+schedules, $1,117.00); none in the other 14. On the upgrade run the self-check keeps each on the list with its note ("Kept
+by RemitWatch's self-check: the newest analysis no longer lists this item and nothing explains why"): 23 reviews and
+$6,147.24 over the 24 scenarios, until a person checks them or the owner accepts the map's removals (a
+`selfcheck.RELEASE_ACCEPTANCES` entry, which this round does not add).
+
+### Suites run
+
+On python3 (3.13, SQLite 3.53): every insurer map, plan rate and product test (tests/test_imap_*.py,
+test_insurer_key.py, test_product_rates.py, test_plan_rates.py, test_office_state_837.py, test_sizes_and_rates.py,
+test_rvC_*.py, test_rv_check_*.py) 628 passed, 1 skipped (test_rv_check_pattern_dates.py's Worklist check on the compact
+store, as before); the self-check and every test of the heir route (test_selfcheck.py, test_hotfix2d.py,
+test_fx_people.py, test_handoff_started_is_judged_by_the_rules.py, test_listed_by_mistake.py,
+test_reads_log_their_errors.py, test_rv_f_hosts.py, test_status_and_sends.py) 468 passed; test_swing.py, test_docs.py
+and test_style.py 108 passed, 1 skipped. The new and changed files (tests/test_imap_r4_*.py,
+test_imap_r2_type_label.py): 76 passed on Python 3.12 with SQLite 3.45 and on Python 3.11 with SQLite 3.40. The insurer
+map set as well: 628 passed, 1 skipped on 3.12 (and the heir and self-check set there: 468 passed); on 3.11 622 passed,
+1 skipped and 6 errors, all test_rvC_ratebook.py's compact store asking for `Connection.serialize`, which that build
+lacks (allowed). No SQL changed, and no page (the node checks do not apply).
+
+### Left
+
+- A review a person worked whose claims the heir lists with others (or several reviews list) stays, listed again by the
+  self-check with its note, so its claims are in two reviews until a person decides; once its fax goes out it is Sent, and
+  the worked-review rule keeps its lines out of the other review from the next run. No harness scenario makes one.
+- A review a person worked keeps its old key (fix7c's rule); lines paid at that amount later in the map's schedule go to a
+  review of the new key, which does not say it continues the worked one.
+- "Pays what the group pays" uses fix7c's comparison, which needs 5 lines of a code on the plan's side: a plan whose other
+  claims have fewer of each code is read apart from its group, and the two schedules back each other instead (the
+  checker's $88.00 denial is sized that way).
+- Decision 1's letter: a class whose other claims (10 clean lines or more, a rate of their own) differ from the base on one
+  code only, too few for a schedule of their own, is read in the base, not at the plan's rate. No harness scenario has one.
+- Results' "Repeat listings folded into one item" counts each review the heir route replaced, once.
+- The owner's decision on the release's reviews the map no longer makes (above), and on a release acceptance for them.
+- The four environments in full, the node checks (no page changed) and a measurement on a private copy come with the
+  integration, as for round 3.

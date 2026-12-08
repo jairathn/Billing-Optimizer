@@ -900,6 +900,38 @@ def full_rate(cnt: Counter, np_lines: Counter | None = None, halves: bool = True
             "np": max(tier, key=lambda a: (tier[a], a)) if tier else None, "half": sorted(half)}
 
 
+def _rate_votes(rates: dict, other: dict) -> tuple[int, int]:
+    """fix7c's comparison of a value's own rates ({code key: (amount, amounts)}) with other lines' amounts by code ({code
+    key: Counter}): (codes agreeing, codes differing by PLAN_GAP and $2 at least). A code the other lines show fewer than 5
+    times, or with no clear majority, is not compared (Detector._plan_schedules)."""
+    agree = differ = 0
+    for kk, (mode, _cnt) in rates.items():
+        rest = other.get(kk)
+        if not rest or sum(rest.values()) < 5:
+            continue
+        rr = full_rate(rest, halves=is_surgical(kk[1]))
+        if rr is None or rr["share"] < FULL_SHARE:
+            continue
+        if abs(mode / rr["mode"] - 1) <= SAME_BAND:
+            agree += 1
+        elif abs(mode / rr["mode"] - 1) >= PLAN_GAP and abs(mode - rr["mode"]) >= 200:
+            differ += 1
+    return agree, differ
+
+
+def _rates_differ(rates: dict, other: dict) -> bool:
+    """fix7c's test of a schedule of its own: PLAN_DIFFER_MIN codes or more differ, and more than agree."""
+    agree, differ = _rate_votes(rates, other)
+    return differ >= PLAN_DIFFER_MIN and differ > agree
+
+
+def _rates_agree(rates: dict, other: dict) -> bool:
+    """The same amounts: at least one code compared, and at least as many agree as differ (the map's round 4: the test an
+    837 group's own plan is read with it by, and the alias's, Detector._plan_schedules)."""
+    agree, differ = _rate_votes(rates, other)
+    return agree > 0 and agree >= differ
+
+
 def _counts_json(raw: str | None) -> Counter:
     """An archive snapshot's amounts and how many lines had each ('{"11760": 24}') as a Counter; text that does not read
     counts nothing, and the run's log says so."""
@@ -1024,6 +1056,12 @@ def _left_out_note(note: str, n: int, k: int) -> str:
 # repricing request. Their amount is every claim's; the deadline views count each claim by its own date (pattern_windows).
 PATTERN_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE")
 PATTERN_SQL = "('" + "','".join(PATTERN_SIGNALS) + "')"
+# A routine-rate review the rules no longer make under its number (the insurer map reads its claims in another schedule, or
+# under another label or rate base), whose claims a review of this run lists: that review is its heir (Detector.save,
+# _review_heirs). The old one leaves the list, named in the heir's evidence (folded: the self-check's route out) and in
+# finding_heirs; what was recorded on it goes with it. The heir's history says so.
+REVIEW_REPLACED_NOTE = "The same claims, listed under another review number before: this review replaces it"
+REVIEW_HEIR_NOTE = "the same claims were listed under another review number before; that review's work carries on here"
 
 # The owner's work, the one definition every list, count and total reads (CRITIQUE_biller change 19, widened on 1 Dec
 # 2026): a question the owner (and the partner who negotiates the contracts) settles once with a payer or a vendor, never a
@@ -1733,7 +1771,7 @@ class Detector:
         self.products: list = []
         # what the last load's splits said is indexed by its products: read again from this load's (_plan_schedules)
         self.splits = {}
-        for k in ("_rg_by_prod", "_split_of", "_near_splits", "_base_type", "_type_n", "_plan_labels"):
+        for k in ("_rg_by_prod", "_split_of", "_siblings", "_ck_by_prod", "_near_splits", "_base_type", "_type_n", "_plan_labels"):
             self.__dict__.pop(k, None)
         for l in self.lines:
             g, s3 = l.group_number, None
@@ -2235,9 +2273,17 @@ class Detector:
         - g, the employer group (the claim's group number): one plan across the payers of its family and line of business
           where the number has insurer_key.EMPLOYER_POOL_MIN characters or more (an employer plan paid through two of a
           family's administrators is learned once, on all its lines), else within the rate base. Its rate group is in the
-          rate base holding most of its clean lines (ties by name), and it is compared with that base's other lines;
+          rate base holding most of its clean lines (ties by name), and it is compared with that base's other lines. A
+          group only the 837s name (fewer than PLAN_UNIT_MIN of its clean lines at home carry it on the remittance) whose
+          own plan (the contract class of more than half its clean lines at home) has PLAN_UNIT_MIN clean lines of its
+          own outside any group large enough to read, paying what the group pays (they agree on at least as many codes as
+          they differ), is never read apart from its plan: the plan is one schedule, as fix7c read it (round 4, the
+          owner's decision 5);
         - t, the product type within the rate base: an HMO type reads apart together products each too small alone. The
-          base's own commonest type never: it is what the rest of the base stands for;
+          base's own commonest type never: it is what the rest of the base stands for. A named product with enough clean
+          lines of its own (PLAN_UNIT_MIN, a rate of its own) is measured on its own schedule, never held to another
+          product's rate in its type: a type holding two such products, or one whose rates differ from the rest of the type
+          (fix7c's test), leaves them to the named-product pass (decision 6);
         - c, the named product (or a coded contract class) within the rate base.
         fix7c's hand-check found one large employer plan paying its own amounts beside the payer's network rate, a product
         with amounts of its own, a group paying Medicare's. A value with PLAN_UNIT_MIN clean lines shows its own rate for a
@@ -2246,15 +2292,17 @@ class Detector:
         amounts differ from the rest on PLAN_DIFFER_MIN codes or more, each by PLAN_GAP and $2, and on more codes than they
         agree, pays a schedule of its own. The value that differs most is read apart first (ties: the smaller, then its
         key), then the others are compared again, so the network the rest stands for is never a large plan's own schedule.
-        Sets self.splits ({split key: insurer_key.Split}) and each product's rate group (_rate_group), and for the product
-        too new to judge (_too_new) each base's commonest type and each (base, type)'s clean lines. A split's label is a
-        digest: no group number or contract class is ever part of a key, a title or a log."""
+        Sets self.splits ({split key: insurer_key.Split}), each product's rate group (_rate_group), the schedules of one
+        plan read apart from each other (_siblings), and for the product too new to judge (_too_new) each base's commonest
+        type and each (base, type)'s clean lines. A split's label is a digest: no group number or contract class is ever
+        part of a key, a title or a log."""
         from . import insurer_key as ik
         self.splits: dict[tuple, ik.Split] = {}
         if per_of is None or comp_of is None:
             per_of, comp_of = self._rate_lines()
         lines, prods = self.lines, self.products
         keys_of = [ik.split_keys(p) for p in prods]
+        ck_of = [next((x for x in ks if x[0] == "c"), None) for ks in keys_of]       # each product's named-product key
         # each base's types by its clean lines not known to be a PA's or NP's: its commonest (ties by name), and how many
         # lines each (base, type) has (_too_new)
         type_n: Counter = Counter()
@@ -2268,43 +2316,65 @@ class Detector:
         self._type_n = type_n
         held = bytearray(len(lines))
         made: dict[tuple, dict] = {}                # split key -> what it holds (its label, below)
+        holder: list = [None] * len(prods)          # the split key whose schedule holds each product's lines
+        c_judged: set = set()                       # the named-product keys whose lines the c pass could judge (decision 1)
         for dim in ("g", "t", "c"):
             want = []
             for ks in keys_of:
                 k = next((x for x in ks if x[0] == dim), None)
                 want.append(None if k is None or (dim == "t" and self._base_type.get(k[1]) == k[2]) else k)
+            if dim == "t":
+                want = self._own_products_out(want, ck_of, per_of, comp_of, held)
             # two passes: the values' sizes first, then the amounts of the bases that hold a value large enough to read
             # (memory: one counter per code of those bases and of each large value, not of the thousands of small ones)
             units: Counter = Counter()
             where: dict[tuple, Counter] = defaultdict(Counter)
+            named_at: dict[tuple, Counter] = defaultdict(Counter)       # g: its lines whose remittance names it (REF*1L)
             for i, l in enumerate(lines):
                 if per_of[i] and not held[i]:
                     k = want[l.iprod]
                     if k is not None:
                         units[k] += 1
                         where[k][l.rate_base] += 1
+                        if dim == "g" and l.group_number:
+                            named_at[k][l.rate_base] += 1
             big = {k for k, n in units.items() if n >= PLAN_UNIT_MIN}
             if not big:
                 continue
             home = {k: min(where[k].items(), key=lambda kv: (-kv[1], kv[0]))[0] for k in big}
-            del where
+            # a group counts as named by the remittances only when PLAN_UNIT_MIN of its clean lines at home carry it there
+            # (decision 4: a few claims' REF*1L made a group the 837s name on every claim keep a label of its own)
+            named = {k for k in big if dim == "g" and named_at[k][home[k]] >= PLAN_UNIT_MIN}
+            own_cls = self._own_plan_of(big, home, where, named, want, ck_of, per_of, held) if dim == "g" else {}
+            del where, named_at
             bases = set(home.values())
             total: dict[tuple, Counter] = defaultdict(Counter)
             obs_u: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))
             part: dict[tuple, dict] = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))   # value -> base -> code -> amounts
+            plan_keys = set(own_cls.values())
+            plan_n: Counter = Counter()             # an 837 group's own plan: its clean lines outside any group large enough
+            plan_amt: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))     # ... and their amounts by code
             for i, l in enumerate(lines):
                 per = per_of[i]
-                if not per or held[i] or l.provider_tier == "nonphysician":
+                if not per or held[i]:
+                    continue
+                k = want[l.iprod]
+                ck = ck_of[l.iprod]
+                other = ck in plan_keys and k not in big
+                if other:
+                    plan_n[ck] += 1
+                if l.provider_tier == "nonphysician":
                     continue
                 kk = (l.year, l.procedure_code, l.pos_class, RATE_COMPONENTS[comp_of[i]])
                 b = l.rate_base
                 if b in bases:
                     total[(b,) + kk][per] += 1
-                k = want[l.iprod]
                 if k in big:
                     obs_u[k][kk][per] += 1
                     if b in bases:
                         part[k][b][kk][per] += 1
+                if other:
+                    plan_amt[ck][kk][per] += 1
             own: dict[tuple, dict] = {}
             for u, keys in obs_u.items():
                 for kk, cnt in keys.items():
@@ -2312,12 +2382,22 @@ class Detector:
                     if r is not None and r["n"] >= PLAN_MIN and r["share"] >= FULL_SHARE:
                         own.setdefault(u, {})[kk] = (r["mode"], cnt)
             del obs_u
+            # an 837 group paying what its plan's other claims pay is no schedule of its own: it is read with its plan
+            # (decision 5: read apart, each part of the plan had too few lines for a rate of the codes only the other showed,
+            # and for the 20 a routine-rate review needs)
+            merged = set()
+            for u, ck in own_cls.items():
+                if u in own and plan_n[ck] >= PLAN_UNIT_MIN and _rates_agree(own[u], plan_amt[ck]):
+                    merged.add(u)
+            del plan_amt
+            if dim == "c":
+                c_judged.update(own)        # PLAN_UNIT_MIN clean lines and a rate of their own: the pass judged them
             removed: dict[tuple, Counter] = defaultdict(Counter)
             apart: set[tuple] = set()
             while True:
                 best = None
                 for u, rates in own.items():
-                    if u in apart:
+                    if u in apart or u in merged:
                         continue
                     hb = home[u]
                     mine = part[u][hb]
@@ -2362,24 +2442,32 @@ class Detector:
                     if cc:
                         info["cc"][cc] += 1
                         info["spell"][cc][l.get("plan") or ""] += 1
-                if dim == "g" and l.group_number:
-                    info["named"] = True
             for u in sorted(apart):
                 made.setdefault(u, {"dim": dim, "n": 0, "cc": Counter(), "spell": defaultdict(Counter), "named": False})
                 made[u]["home"] = home[u]
+                made[u]["named"] = u in named
             for i, l in enumerate(lines):
                 if not held[i] and want[l.iprod] in apart:
                     held[i] = 1
+            for pi, k in enumerate(want):
+                if k in apart and holder[pi] is None:
+                    holder[pi] = k
         del held
         # Each schedule's label. fix7c read a plan apart by its contract class (spelt as the remittances spell it), and a
         # review's id carries that label: a schedule that came to hold the plan's lines under a new label listed the review
         # again beside the old one on an upgrade, and Work now counted it twice (the map's check 2). So the class's label
         # goes to the schedule that holds the most of the class's clean lines in its base: its own schedule, or a type, or a
         # group number only an 837 names, where the class is more than half of that schedule's clean lines there. A group
-        # a remittance names keeps its own label (fix7c read it apart by the group first). A schedule of the class that
-        # does not take the label is read under one of its own, so two schedules never share a label. The class's lines no
-        # schedule holds (too few to be read apart alone: claims with no 837 on file) are read in the schedule that took its
-        # label, at the plan's own rate, as fix7c read them, never at the network's (_split_of).
+        # the remittances name (PLAN_UNIT_MIN of its lines at home) keeps its own label (fix7c read it apart by the group
+        # first). A schedule of the class that does not take the label is read under one of its own, so two schedules never
+        # share a label; and a group read across its family's administrators never takes a label another schedule carries
+        # (decision 3: its lines in that schedule's base would share its reviews' keys, and two schedules' lines would be
+        # one review measured at one rate). Where the review's id moves all the same, the review that lists its claims is
+        # its heir (save). The class's lines no schedule holds that the named-product pass could not judge (fewer than
+        # PLAN_UNIT_MIN clean lines, or no rate of their own: a few claims with no 837 on file) are read in the schedule that
+        # took its label, at the plan's own rate, as fix7c read them (_split_of). Lines it could judge never are (decision 1):
+        # they stay where it read them, paying the base's fees or being the base (a product name a payer puts on nearly every
+        # claim); in the schedule they would make its rate the network's, and its own lines would be listed short.
         owner: dict[tuple, tuple] = {}
         for u, info in made.items():
             if not info["cc"]:
@@ -2395,6 +2483,13 @@ class Detector:
         for _ck, (_rank, u, cc) in owner.items():
             spell = made[u]["spell"][cc]
             label_of[u] = ik.split_label("c", min(spell.items(), key=lambda kv: (-kv[1], kv[0]))[0])
+        pooled = sorted(u for u in label_of if len(u) == 4 and u[0] == "g")
+        carried = {label_of[u] for u in label_of if u not in pooled}      # each within its own base: never one review key
+        for u in pooled:
+            if label_of[u] in carried:
+                del label_of[u]             # another schedule carries the label: the group keeps its own
+            else:
+                carried.add(label_of[u])
         for u in sorted(made, key=lambda k: ("gtc".index(made[k]["dim"]), k)):     # by dimension, then key, as read
             info = made[u]
             dim = info["dim"]
@@ -2411,20 +2506,108 @@ class Detector:
             p = next(prods[pi] for pi, ks in enumerate(keys_of) if u in ks)
             self.splits[u] = ik.Split(ik.rate_group(info["home"], label), dim, ik.split_display(info["home"], dim, p))
         self._split_of = dict(self.splits)
+        alias: dict[tuple, ik.Split] = {}
         for (base, cc), (_rank, u, _cc) in owner.items():
             ck = ("c", base, cc)
-            p = next((prods[pi] for pi, ks in enumerate(keys_of) if ck in ks), None)
-            if p is not None and self.splits[u].dim != "c" and ck not in self.splits:
-                self._split_of[ck] = ik.Split(self.splits[u].rate_group, "c", ik.split_display(base, "c", p))
+            if self.splits[u].dim == "c" or ck in self.splits or ck in c_judged:
+                continue        # read apart on its own, or judged by the named-product pass: never the alias (decision 1)
+            p = next((prods[pi] for pi, k in enumerate(ck_of) if k == ck), None)
+            if p is not None:
+                self._split_of[ck] = alias[ck] = ik.Split(self.splits[u].rate_group, "c", ik.split_display(base, "c", p))
         del made, owner, label_of
-        self._rg_by_prod = [ik.rate_group_of(p, self._split_of) for p in prods]
+        # each product's rate group: the schedule that holds its lines, else its class's alias, else its rate base (never a
+        # type it was left out of: decision 6)
+        self._rg_by_prod = [self.splits[holder[pi]].rate_group if holder[pi] is not None
+                            else alias[ck_of[pi]].rate_group if ck_of[pi] in alias else p.rate_base
+                            for pi, p in enumerate(prods)]
+        # the schedules of one plan read apart from each other (a group only the 837s name that pays a schedule of its own
+        # beside the plan's other claims): a code one shows no rate for is sized at the other's rate before the base's, and
+        # a rate both pay counts both's lines toward the 20 a routine-rate review needs (decision 5; _yardstick, _backed)
+        sched_of: dict[tuple, set] = defaultdict(set)
+        for pi, ck in enumerate(ck_of):
+            if ck is not None and PLAN_SEP in self._rg_by_prod[pi]:
+                sched_of[ck].add(self._rg_by_prod[pi])
+        self._siblings = {(rg, ck): sorted(rgs - {rg}) for ck, rgs in sched_of.items() if len(rgs) > 1 for rg in rgs}
+        self._ck_by_prod = ck_of
         self._near_splits: dict[tuple, list] = {}
         self.__dict__.pop("_plan_labels", None)         # what titles and pages call the plans: read from these splits
         self.ema_counts["plans_with_own_schedule"] = len(self.splits)
 
+    def _own_plan_of(self, big: set, home: dict, where: dict, named: set, want: list, ck_of: list, per_of: array,
+                     held: bytearray) -> dict:
+        """The g pass's groups only the 837s name, each with its own plan: the contract class of more than half its clean
+        lines in its home base ({group key: named-product key}). A group with no class there, or none that many, has none."""
+        cls_at: dict[tuple, Counter] = defaultdict(Counter)
+        for i, l in enumerate(self.lines):
+            if per_of[i] and not held[i]:
+                k = want[l.iprod]
+                ck = ck_of[l.iprod]
+                if ck is not None and k in big and k not in named and l.rate_base == home[k]:
+                    cls_at[k][ck] += 1
+        out = {}
+        for k, cnt in cls_at.items():
+            ck, n = min(cnt.items(), key=lambda kv: (-kv[1], kv[0]))
+            if n * 2 > where[k][home[k]]:
+                out[k] = ck
+        return out
+
+    def _own_products_out(self, want: list, ck_of: list, per_of: array, comp_of: bytearray, held: bytearray) -> list:
+        """The t pass's keys with the named products a type leaves to the named-product pass taken out (decision 6). A
+        product with PLAN_UNIT_MIN clean lines in a type and a rate of its own (PLAN_MIN lines at one amount, a clear
+        majority) is measured on its own schedule where the type holds another such product, or where its rates differ
+        from the rest of the type's lines (fix7c's test: PLAN_DIFFER_MIN codes or more, on more codes than agree): the
+        type's schedule would hold it to another product's rate (the map's check 3: two HMO products, one paid 70 percent
+        on 20 lines, the other 80 percent on 60, read as one schedule at 80 percent, and the first's visits listed short).
+        A product alone in its type with lines that pay alike stays: the type's rates are its own (and the type takes its
+        label where it is more than half of it)."""
+        lines = self.lines
+        n_of: Counter = Counter()
+        amt: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))     # (type, product key or None) -> code -> amounts
+        for i, l in enumerate(lines):
+            if not per_of[i] or held[i]:
+                continue
+            tk = want[l.iprod]
+            if tk is None:
+                continue
+            ck = ck_of[l.iprod]
+            if ck is not None:
+                n_of[(tk, ck)] += 1
+            if l.provider_tier != "nonphysician":
+                amt[(tk, ck)][(l.year, l.procedure_code, l.pos_class, RATE_COMPONENTS[comp_of[i]])][per_of[i]] += 1
+        large: dict[tuple, dict] = defaultdict(dict)           # type -> its products large enough alone -> their own rates
+        for (tk, ck), n in n_of.items():
+            if n < PLAN_UNIT_MIN:
+                continue
+            rates = {}
+            for kk, cnt in amt[(tk, ck)].items():
+                r = full_rate(cnt, halves=is_surgical(kk[1])) if sum(cnt.values()) >= PLAN_MIN else None
+                if r is not None and r["n"] >= PLAN_MIN and r["share"] >= FULL_SHARE:
+                    rates[kk] = (r["mode"], cnt)
+            if rates:
+                large[tk][ck] = rates
+        out: set = set()
+        for tk, members in large.items():
+            if len(members) > 1:
+                out.update((tk, ck) for ck in members)
+                continue
+            ((ck, rates),) = members.items()
+            rest: dict[tuple, Counter] = defaultdict(Counter)
+            for (tk2, ck2), codes in amt.items():
+                if tk2 == tk and ck2 != ck:
+                    for kk in rates:
+                        if kk in codes:
+                            rest[kk].update(codes[kk])
+            if _rates_differ(rates, rest):
+                out.add((tk, ck))
+        if not out:
+            return want
+        return [None if k is not None and (k, ck_of[pi]) in out else k for pi, k in enumerate(want)]
+
     def _rate_group(self, l) -> str:
-        """The group a line's rate is read in: its rate base, or the rate group of the schedule read apart from it that holds
-        its product (_plan_schedules, insurer_key.rate_group_of). A line no remittance carries: its payer group."""
+        """The group a line's rate is read in: the rate group of the schedule read apart that holds its product's lines, else
+        of its class's alias, else its rate base (_plan_schedules: never a type its product was left out of); a product the
+        run added after the splits were read, the first of its split keys read apart (insurer_key.rate_group_of). A line no
+        remittance carries: its payer group."""
         i = l.get("iprod")
         rgs = self.__dict__.get("_rg_by_prod")
         if i is None or rgs is None:
@@ -2434,6 +2617,21 @@ class Detector:
             from . import insurer_key as ik
             rgs.extend(ik.rate_group_of(p, self.__dict__.get("_split_of") or self.splits) for p in self.products[len(rgs):])
         return rgs[i]
+
+    def _plan_siblings(self, l, rg: str) -> list[str]:
+        """The other schedules of the plan (named product) a line belongs to, where the plan is read apart in more than one
+        (an 837 group of it paying a schedule of its own beside its other claims: _plan_schedules); [] otherwise."""
+        sib = self.__dict__.get("_siblings")
+        i = l.get("iprod")
+        if not sib or i is None:
+            return []
+        cks = self.__dict__.get("_ck_by_prod") or []
+        if i < len(cks):
+            ck = cks[i]
+        else:
+            from . import insurer_key as ik
+            ck = next((x for x in ik.split_keys(self.products[i]) if x[0] == "c"), None)
+        return sib.get((rg, ck), []) if ck is not None else []
 
     def _too_new(self, l) -> bool:
         """An HMO or EPO product in a rate base whose commonest type is another, with fewer than PLAN_UNIT_MIN clean lines of
@@ -2479,9 +2677,11 @@ class Detector:
             elif kind == "full":
                 out = ik.display_label(p, self._key_salt())
             else:
-                # the split that holds the product, in the order rate_group_of reads them (its rate group is the line's)
+                # the split that holds the product, in the order rate_group_of reads them, whose rate group is the line's (a
+                # named product its type left to its own schedule is not the type's: _own_products_out)
                 of = self.__dict__.get("_split_of") or self.splits
-                s = next((of[k] for k in ik.split_keys(p) if k in of), None)
+                rg = self._rate_group(l)
+                s = next((of[k] for k in ik.split_keys(p) if k in of and of[k].rate_group == rg), None)
                 out = ik.split_display(ik.rate_group_parts(s.rate_group)[0], s.dim, p, self._key_salt()) if s else None
         memo[(kind, i)] = out
         return out
@@ -2999,13 +3199,23 @@ class Detector:
         return None, year
 
     def _backed(self, r: dict) -> bool:
-        """Whether 20 or more of the payer's clean paid lines back a usual rate (T-N4's evidence): the lines it was read on,
-        or, where it was read on a few physicians' lines because PAs and NPs bill most of the code, every clean line of the
+        """Whether 20 or more of the payer's clean paid lines back a usual rate (T-N4's evidence): the lines it was read on
+        (with those of the plan's other schedule where it pays the same rate: the record's 'siblings', _plan_siblings), or,
+        where it was read on a few physicians' lines because PAs and NPs bill most of the code, every clean line of the
         code paid at it, at its PA/NP rate or at the rate the line is held to, when those are a clear majority of all of
         them but the multiple-procedure halves (PAs and NPs paid the same or 85 percent confirm the full rate)."""
         if (r.get("n") or 0) >= 20:
             return True
         key = r.get("payer_key")
+        # the plan's other schedule paying the same rate for the code backs it too: an 837 group of the plan read apart from
+        # its other claims leaves each part fewer lines than the release before read the plan's rate on (decision 5 of the
+        # map's round 4: the plan's routine lower amount went unlisted)
+        own = self.yard.get(key) if key and r.get("siblings") else None
+        if own:
+            n = own["n"] + sum(rs["n"] for rs in (self.yard.get((s,) + tuple(key[1:])) for s in r["siblings"])
+                               if rs and abs(rs["mode"] - own["mode"]) <= 1)
+            if n >= 20:
+                return True
         yard, cnt = self.yard.get(key), self.yard_obs.get(key)
         if not yard or not cnt:
             return False
@@ -3045,8 +3255,9 @@ class Detector:
         'discount', PROVIDER_RATE_GAP). With no rate of the payer's own: Medicare's for Medicare and its Advantage plans, else
         the typical amount of the same product class (commercial, Medicaid...), never another class's.
         A line of an employer plan or product that pays a schedule of its own (_plan_schedules) is held to that plan's rate;
-        where the plan shows none for the code, the payer's other plans' rate sizes the line, and the record says so
-        ('plan_unknown': no line is called short against another plan's rate). An HMO or EPO product too new to judge
+        where the plan shows none for the code, the rate of the plan's other schedule (an 837 group of it read apart from
+        its other claims: _plan_siblings), else the payer's other plans' rate, sizes the line, and the record says so
+        ('plan_unknown': no line is called short against another schedule's rate). An HMO or EPO product too new to judge
         (_too_new) is sized by its base's rate, and marked the same way where TOO_NEW_HELD (off until the owner answers).
         Where the payer pays PAs and NPs by the office's state (np_state), a PA's or NP's line is held to the rate of the
         state of the visit (_office_state), the lower of the states' where that is not known."""
@@ -3057,11 +3268,20 @@ class Detector:
         where = {"office": "", "any": ", all settings"}.get(pos, ", facility setting")
         part = f"{code}-{comp}" if comp else code
         r, y, split = self._own_rate(rg, year, code, pos, comp)
-        plan, plan_unknown, too_new = (rg != grp), False, False
+        plan, plan_unknown, too_new, sib = (rg != grp), False, False, None
+        sibs = self._plan_siblings(l, rg) if rg != grp else []
         if r is None and plan:
-            # the plan pays a schedule of its own and shows no rate of its own for the code: its payer's other plans' rate
+            # the plan pays a schedule of its own and shows no rate of its own for the code: the rate of the plan's other
+            # schedule, where an 837 group of it is read apart from its other claims (decision 5 of the map's round 4: the
+            # release before read them as one, and sized such a line at the plan's rate), else its payer's other plans' rate,
             # sizes the line, and no line is called short against it
-            r, y, split = self._own_rate(grp, year, code, pos, comp)
+            for s_rg in sibs:
+                r, y, split = self._own_rate(s_rg, year, code, pos, comp)
+                if r is not None:
+                    sib = s_rg
+                    break
+            else:
+                r, y, split = self._own_rate(grp, year, code, pos, comp)
             plan_unknown = r is not None
         elif r is not None and not plan and TOO_NEW_HELD and self._too_new(l):
             plan_unknown = too_new = True       # an HMO or EPO product too new to judge: sized by its base, never called short
@@ -3121,6 +3341,10 @@ class Detector:
             ptype = self.products[l["iprod"]].ptype
             basis = (f"{grp} usual {y} rate for {part} ({tier}{where}, n={r['n']}{split}); this claim's {ptype} product has too few "
                      f"lines with {grp} to tell whether it pays fees of its own, so the line is sized by it but not called short")
+        elif plan_unknown and sib:
+            basis = (f"{grp} usual {y} rate for {part} on the other claims of this claim's plan, which the plan's group number on "
+                     f"some of its claims reads apart ({tier}{where}, n={r['n']}{split}); this claim's part of the plan shows no rate "
+                     "of its own for the code, so the line is sized by it but not called short")
         elif plan_unknown:
             basis = (f"{grp} usual {y} rate for {part} on its other plans ({tier}{where}, n={r['n']}{split}); this claim's plan pays a "
                      "schedule of its own and shows no rate of its own for the code, so the line is sized by it but not called short")
@@ -3137,6 +3361,8 @@ class Detector:
         out = {"mode": full, "n": r["n"], "share": r["share"], "key": (grp, y, part, label, pos), "payer_key": pk, "tier": "full"}
         if plan_unknown:
             out["plan_unknown"] = True
+        elif sibs:
+            out["siblings"] = sibs      # the plan's other schedules: one paying this rate backs it too (_backed)
         if later:
             out["later_year"] = True
         npi = l.get("rendering_provider_npi")
@@ -13307,6 +13533,78 @@ class Detector:
         ev["folded"] = folded
         f["evidence"] = json.dumps(ev, default=str)
 
+    def _review_heirs(self, existing: dict[str, dict], worked) -> tuple[dict[str, dict], list[tuple[str, dict]]]:
+        """The routine-rate reviews on the list (open, not stale) this run no longer makes whose claims still short this
+        run's reviews list, every one of them (by its line, or its claim row: a remittance delivered again has new line keys;
+        a claim the payer took back or paid more since, named in a review's 'left', is short no more), each with its heir:
+        the review of this run that lists the most of them. The insurer map reads a plan's lines in another schedule, or
+        under another label or rate base, than the release before did: under a new number the same claims were listed twice,
+        the self-check keeping the old review beside the new one (the map's check 3; decision 2 of its round 4).
+        Returns ({heir id: old review}: a review new to this run takes the old one's place, its status, notes, history and
+        records, as a line's heir does, a review a person worked first; [(heir id, old review)]: an old review folded into
+        an heir that is on file already, or whose place another old review took: its records and its number follow the
+        heir, whose own status and notes stay). A person's work (a fax, their status or decision) passes only to a review
+        that lists exactly its claims still short: one that also lists others would carry it onto claims nobody worked, and
+        one of several would leave the others' claims looking unworked. Such a review stays, as detection keeps any item a
+        person worked, and the self-check lists it with its note until a person decides. A review a person gave a status
+        other than To do, a note or an appeal never vanishes: it keeps its own lines and number whatever the rules now say
+        (the worked-review rule, emit_second_rates), so none of its claims is listed in another review."""
+        def ev_of(raw) -> dict:
+            try:
+                ev = json.loads(raw) if isinstance(raw, str) else (raw or {})
+            except ValueError as exc:
+                from . import runlog
+                runlog.caught(exc, "save.review_heirs", level="warning")
+                return {}
+            return ev if isinstance(ev, dict) else {}
+        by_line: dict[str, tuple[str, str]] = {}        # this run's line key -> (the review that lists it, the line key)
+        by_row: dict[tuple, tuple[str, str]] = {}       # (claim, code, date, allowed) -> the same
+        listed: dict[str, set] = {}                     # each review of this run -> its line keys
+        left: set[str] = set()
+        for fid in sorted(self.findings):
+            f = self.findings[fid]
+            if f.get("signal") != "SECOND_RATE":
+                continue
+            ev = ev_of(f.get("evidence"))
+            mine = listed[fid] = set()
+            for lk, row in zip(ev.get("line_keys") or [], ev.get("claims") or []):
+                by_line.setdefault(lk, (fid, lk))
+                mine.add(lk)
+                if isinstance(row, list) and len(row) >= 3:
+                    by_row.setdefault((row[0], f.get("procedure_code"), row[1], row[2]), (fid, lk))
+            left.update(x[4] for x in ev.get("left") or [] if isinstance(x, list) and len(x) >= 5)
+        heirs: dict[str, dict] = {}
+        folds: list[tuple[str, dict]] = []
+        if not by_line:
+            return heirs, folds
+        gone = [r for fid, r in existing.items() if fid not in self.findings and r.get("signal") == "SECOND_RATE"
+                and not r.get("stale") and r.get("status") in ("open", "in_progress", "appealed")]
+        for old in sorted(gone, key=lambda r: (not worked(r), r["finding_id"])):
+            ev = ev_of(old.get("evidence"))
+            hits: Counter = Counter()
+            found: set = set()          # this run's lines that list the old review's claims
+            whole = True
+            for lk, row in zip(ev.get("line_keys") or [], ev.get("claims") or []):
+                got = by_line.get(lk)
+                if got is None and isinstance(row, list) and len(row) >= 3:
+                    got = by_row.get((row[0], old.get("procedure_code"), row[1], row[2]))
+                if got is not None:
+                    hits[got[0]] += 1
+                    found.add(got[1])
+                elif lk not in left:
+                    whole = False           # a claim still short that no review of this run lists: not this route
+                    break
+            if not whole or not hits:
+                continue
+            heir = min(hits, key=lambda f: (-hits[f], f))
+            if worked(old) and (len(hits) > 1 or listed[heir] != found):
+                continue                    # a person's work goes to no review that lists other claims too, or part of its own
+            if heir not in existing and heir not in heirs:
+                heirs[heir] = old
+            else:
+                folds.append((heir, old))
+        return heirs, folds
+
     def _prior_work(self, fids: set) -> dict[str, dict]:
         """What the store holds for these items before this run's save: {finding id: {'worked': a person recorded something
         on it (a status other than To do, a note, an appeal, a fax sent or being prepared), 'touched': its status was changed
@@ -15888,10 +16186,32 @@ class Detector:
         # one a person decided since (the rule's line is then not its last decision), and one another rule in force covers.
         from .actions import owner_rule_back_note, owner_rule_held, still_covered
         held_by_rule, rules_now = owner_rule_held(c)
+        # a routine-rate review this run no longer makes whose claims this run's reviews list (the insurer map reads them in
+        # another schedule, or under another label or rate base): the review that lists them is its heir (_review_heirs), so
+        # one set of claims is one review on the list, and what was recorded on the old one goes with it
+        review_heir, review_folds = self._review_heirs(existing, worked)
+        for new_id, old in list(review_heir.items()) + review_folds:
+            self._fold_into(new_id, old["finding_id"], "review_replaced", REVIEW_REPLACED_NOTE, signal="SECOND_RATE", gone_item=old)
+        for new_id, old in review_folds:
+            # folded into a review on file, or one whose place another old review took: its records and its number follow the
+            # heir (never kept beside it as a stale row), and so does a person's decision on it; the heir's own status and
+            # notes stay as they are
+            moved.append((old["finding_id"], new_id))
+            inherited.add(old["finding_id"])
+            if worked(old):
+                events.append((new_id, self.now, "signal_changed", old["status"], old["status"], None, "system", REVIEW_HEIR_NOTE,
+                               self.run_id))
+                for mark, kind in ((overridden, "override_carried"), (confirmed, "confirmed_carried")):
+                    if old["finding_id"] in mark:
+                        events.append((new_id, self.now, kind, old["status"], old["status"], None, "system",
+                                       f"from {old['finding_id']}", self.run_id))
+                        mark.add(new_id)
         for fid, f in self.findings.items():
             prev = existing.get(fid)
             via_bill = None
             heir = orphans.get((f["line_key"], f["category"])) if (prev is None and f.get("line_key")) else None
+            if heir is None and prev is None and fid in review_heir:
+                heir = review_heir[fid]
             if prev is None and heir is None and not f.get("line_key") and f.get("signal") in EMA_CLAIM_SIGNALS:
                 w = same_claim.get(f.get("patient_control_number") or "")
                 if w is not None and w["finding_id"] not in inherited:
@@ -15974,7 +16294,7 @@ class Detector:
                     inherited.add(heir["finding_id"])
                     moved.append((heir["finding_id"], fid))
                     events.append((fid, self.now, "signal_changed", heir["status"], heir["status"], f.get("shortfall_cents"), "system",
-                                   f"was {heir['signal']}, now {f['signal']}", self.run_id))
+                                   REVIEW_HEIR_NOTE if fid in review_heir else f"was {heir['signal']}, now {f['signal']}", self.run_id))
                     for mark, kind in ((overridden, "override_carried"), (confirmed, "confirmed_carried")):
                         if heir["finding_id"] in mark:      # the person's decision follows the line to its new id
                             events.append((fid, self.now, kind, heir["status"], heir["status"], None, "system", f"from {heir['finding_id']}", self.run_id))
