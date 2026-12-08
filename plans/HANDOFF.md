@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-08, evening (the "Now" block first, then the afternoon and morning of 8 Dec, 7 Dec and 5 Dec below it).
+Last updated: 2026-12-08, night (the "Now" block first, then the evening, afternoon and morning of 8 Dec, 7 Dec and 5 Dec below it).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,7 +22,34 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (8 Dec 2026, evening UTC, session on `claude/epic-davinci-imb6tj`): money on the table is released; the insurer map is next
+### Now (8 Dec 2026, night UTC, session on `claude/epic-davinci-imb6tj`): the insurer map's first phase is released
+
+**Start here.**
+1. This release is `wip/imap-r4` on main: the evening's money release (the block below) plus the insurer map's phase 1
+   (units 1 to 5: every insurer classified into its products, plans and networks by `remitwatch/insurer_key.py`;
+   detection reads each line in its plan's rate base, so a short payment is measured against the plan's own rate for
+   the clinician at that office; each item names its plan, findings.plan_name), its fix rounds 3 to 6, and #694 (an
+   EMA-only denial priced as its 837 bills it; VACCN and TWVACCN claims are the VA's). plans/progress/insurer-map.md has
+   the design's decisions, each round and what is left.
+2. x12_837.READ_VERSION is 6: each site reads every 837 again once (the server at its next cycle; the serverless site
+   over its next presses). cloud.SERVING_BUILD is 21: the serverless copy is rebuilt by its next press. Never press "Run
+   the analysis now" without the owner's yes.
+3. **Measured on the 24 Nov private copy** (two server cycles of the map against the released code's items, m_money):
+   no item changes state. Work now 2,520 items ($270,905.61) becomes 2,522 ($270,910.63). 308 items change amount (the
+   right plan's rate): 76 of the owner's Medicare Advantage items (MA_BELOW_MEDICARE) +$7,984 and 6 new ones ($6,716),
+   the rest mostly done or expired items, a few dollars each. 13 items are new (2 short payments, $202). The billers'
+   gold of 5 Dec: one amount it judged off is now right; nothing else moves.
+4. **Next:**
+   1. Units 6 to 9 and phase 2 (the map's own pages: each insurer's products, plans and networks with what each pays per
+      code, per clinician and office, and where the practice is paid less than its other plans), once the owner answers
+      the questions in the evening block below. One more answer is needed: round 6 narrows the wording of the map's
+      decision 6 ("a type holding two such products leaves them to the named-product pass"): a large product now leaves
+      its type only when its rates differ from the rest of the type, so a product is never held to another product's
+      rate. The owner's yes is asked for.
+   2. Money on the table: a rule for each kind on no list, largest first (the evening block, item 4.1). The map changes
+      the rates short payments are measured against, so measure that kind again on this release first.
+
+### Earlier on 8 Dec (evening UTC, session on `claude/epic-davinci-imb6tj`): money on the table is released; the insurer map is next
 
 **Start here.**
 1. This release is `wip/money-int` on main: the afternoon's worklist release (the block below) plus 3a (dollars by
