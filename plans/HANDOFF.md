@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-07 (the "Now" block first, then the 5 Dec blocks below it).
+Last updated: 2026-12-08 (the "Now" block first, then the 7 Dec and 5 Dec blocks below it).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,7 +22,182 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (7 Dec 2026, session on `claude/epic-davinci-imb6tj`): the service split is released; C-1, C-2 and #706 are built and measured, and their independent check sent all three back for a mend
+### Now (8 Dec 2026, session on `claude/epic-davinci-imb6tj`): the Work now mends, the owner's three decisions of 7 Dec and every patient's name are released together
+
+**Start here.**
+1. `git log --oneline origin/main | head`. This release is on main: the C-1, C-2 and #706 mends, build 1 (built and held
+   off), and the owner's three decisions of 7 Dec below. Each site's /api/health shows the commit it runs.
+2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes.
+3. Not in this release, each on a local branch (on no remote: the owner holds them in a git bundle,
+   `remitwatch-unfinished-2026-12-08.bundle`, restored as 5 Dec's "Start here" says), each with its independent review
+   done and its fix round running when this block was written:
+   - Money on the table 3a and 3c: `wip/money-int` (`$SP/moneyint`) = this release plus 3a (fabb99f) and 3c (879a10f).
+     The review found six defects (a service paid on two checks keeps only one check's dollars; the money EMA left
+     unposted put on the wrong service; a line with no usual payment said as $0; "Not measured this week" while the
+     weekly audit is on schedule, since the audit ran every 7 days and the table counts ISO weeks; a short payment on a
+     check EMA posted short dropped; the serverless planted-name test never ran the audit). Run wf_100c9cf9-28f fixes
+     them (the decisions: same-kind lines on one service summed, different kinds kept apart; unposted money placed
+     service by service; unsized lines named with their charge; the audit's cadence is the ISO week) and verifies
+     through three lenses. Then the private measure (the current release's audit on the 24 Nov copy, for the baseline:
+     coverage 44%, 1,457 of 3,849 lines listed, 1,853 missed, $185,160.23; possible waste 78 items, $21,291.23 of
+     2,233 Work now) and the four environments.
+   - Ask's page modules: `wip/ask-int` (`$SP/askint`) = this release plus the five modules (today, health, alerts;
+     item, payer_rules, providers, provider; rates, breakdown; payments, policy; collections), registered and open to
+     everyone (3d82d2d: the review's findings a to h mended, 504 tests in each of the four environments). Run
+     wf_c3654cf4-675 mends what the integrator left (a storage refusal said as an unknown filter, the collections
+     tool's 15 payers against the panel's 25, the doc's eight model calls against MAX_ROUNDS 10, dead code) and
+     reviews privacy, page parity and robustness.
+   - The insurer map: check 3 of fix round 3 (43dea2f) found round 3's three cases fixed but three new highs (D1: a
+     class with no schedule of its own read at the rate of the schedule that took its label, its network lines
+     included: false reviews; D2: one review across two schedules of one label; ownership moving between runs, which
+     lists a plan's review twice), and older highs (a review listed twice on upgrade at an exact half, a group named by
+     a few remittances, a time split, a corrected base, two named products in one type; a split plan's denial sized at
+     the network's rate and its review lost). Run wf_92cbf309-bbf makes fix round 4 on `wip/imap-r4` (`$SP/imap4`,
+     from 43dea2f; the decisions: an alias only for lines too few to judge; a vanished review whose lines this run
+     lists passes to its heir through finding_heirs, a person's work with it; no label shared across rate bases; a
+     group named only by 10 REF*1L lines; a split plan's two schedules back each other) and checks it three ways.
+     Then the merge of this release (x12_837.READ_VERSION becomes 6: this release's 5 is the names, the map's 5 its
+     group, office and taxonomy columns), #694, the private measure and the four environments. Accepting the
+     release's reviews the map no longer makes (selfcheck.RELEASE_ACCEPTANCES) is the owner's call: to-do 19.
+4. What waits on a person is the list at the end of this block. The plan after this release: finish money on the table
+   (what needs no person), then the insurer map (task #135), then the scoreboard.
+
+**The owner's decisions of 7 Dec 2026.**
+- A payer's no-coverage answer cannot be worked (PR-26 coverage not started, PR-27 ended, PR-200 lapsed): nothing is
+  recovered from a payer, and EMA bills the patient as any patient balance. Rule `patient_no_coverage` (states.py) makes
+  the item Done, sized at what the payer put on the patient, with the payer's answer as its proof row. The exception: a
+  claim for which EMA holds another company's plan as the primary payer still goes to that plan (`rebill_covering_payer`).
+  PR-288, PR-49 and PR-204 stay "bill the patient" (decision 2 of 26 Nov) until the owner says otherwise.
+- Ask is not locked to the owner ("Ask shouldn't be locked to Owners"): the clinicians' figures answer anyone signed in,
+  whatever password is sent. The Providers tab itself keeps the owner's password. Patients' names in Ask still follow
+  REMITWATCH_SHOW_PHI.
+- Patient names are shown, never scrambled ("We should not be scrambling any names, we should be showing ALL of them. It
+  makes it incredibly difficult for our billers to trace through EMA"). The 837 reader keeps the patient's name
+  (READ_VERSION 5: each site reads every 837 again once to fill it in) and EMA's A/R reader keeps the patient name beside
+  its key (it arrives with the next A/R export each site reads: an export read before is not read again, and the
+  snapshot's content id leaves the name out so it stays the same). A row with no remittance of its own takes the first
+  name a source gives (api._loose_people): a remittance of the same claim ID, its 837 (with the member ID it was billed
+  under), a remittance of another claim of the same EMA patient, EMA's A/R by claim ID or EMA's claim link, and last, on
+  the server, the 837 whose patient EMA's Production ledger keys the same way (name and birth date: ema_lines.person =
+  claims_837.person_key), for a line the ledger alone knows by its claim link (the name only: the member ID shown is
+  the one EMA holds for the row's own claim). Payers spell one patient several ways: the newest spelling is shown when
+  every two spellings have the same surname (letters only: O'TESTER is OTESTER) and the same first given name, with a
+  middle name or suffix only one record gives set aside and an initial agreeing with the name it starts (api._same_person);
+  anything else (a parent and a child, ERIC and ERICA, two sisters ALPHA BRAVO and ALPHA CHARLIE, middle initials E and
+  F, a second surname, JR and SR) names nobody. A row
+  about no one claim says "Many claims" (a payer's pattern) or "Payment of <day>" (a vendor's fee, a remittance EMA has
+  not posted). Birth dates, record numbers and notes stay out of the store; the log scrubber
+  learns the new names; the dashboard copy carries the 837's name and member ID; Ask reads them only with names on.
+
+**Measured on the private copy** (the 24 Nov data, two server cycles, each change against its own baseline):
+- The C-1, C-2 and #706 mends together (against the split's baseline): one item moves (the #706 DENIED_NONCOVERED item,
+  from Work now to waiting on the new claim EMA holds), 520 items' evidence changes, nothing else.
+- The coverage-lapse rule (against that): 40 items move to Done by `patient_no_coverage`, 28 from "can't be checked" and
+  12 from Work now ($5,981.32 off its shortfall). The judged sample's wrongly listed items fall from 80 to 75; one item the
+  judges had as rightly listed (a coverage-date denial, judged under decision 2) leaves Work now by the owner's new
+  decision. The measure also showed a done item falling from the patient's share to the claim's modelled rate; fixed
+  (sized at the share), with a test.
+- The release tree (against the coverage measure): no item changes state and Work now is unchanged; 26 done
+  whole-claim denials now carry the patient's share (together $6,873.98 more; the owner's example reads $2,374.77, the
+  whole charge the payer put on the patient).
+- Build 1 stays switched off (`detect.ON_PATIENT_RATE = False`) until the judges read its items: switched on, 25 items
+  differ (18 items, about $584, and six moves on the owner's line).
+- Names on the 24 Nov copy (the release's reader run over the copy's 5,383 source 837s on a scratch table: every one of
+  the 158,573 claims sent got its name, in about two minutes): of the billers' Work now rows, 598 showed no name before
+  and 8 do with this release (5 claims EMA says never went out, which the next A/R export names; one rejected before the
+  payer and one never answered, which nothing names; one remittance EMA has not posted whose remittances name two people
+  with nothing in common). 24 payment rows say which payment they are about. The owner's example of 7 Dec (a claim no
+  payer answered, whose name TriZetto shows) is named by its 837, the same name TriZetto shows. Measured again on the
+  release commit with the app's own lookup (api._with_patient, names on, every 837 read again on a copy): the billers'
+  Work now rows are 2,462 named ($254,354.51), 24 that say what they are about and 8 with no name ($5,664.20); the
+  stricter same-person rules of the two reviews name nobody fewer (the second-given-name rule unnames no row; the whole
+  check unnames one, whose remittances name two people with nothing in common).
+- The coverage-lapse items are saved at the patient's share: the save applied a state's size only to Work now and
+  Waiting, so a done item read the claim's modelled rate ($1,015.14 for the owner's $2,349.09 example). Fixed with
+  states.SIZED_DONE_RULES and a full-run test.
+
+**The independent review of the names change** (a fresh reader, code only; every finding probed on invented data, then
+fixed with a test that fails without its fix, and checked again by the same reader):
+- Ask's query, live since 51b4408, read EMA's policy number (the member ID), the record and authorization numbers and a
+  takeback's reference with names off; they now follow REMITWATCH_SHOW_PHI (ask_query.PHI_COLUMNS). A remittance's
+  free-form references (which can hold a Social Security number) and a payment's bank accounts and tax id are never
+  read (ask_query.NEVER_COLUMNS).
+- A shared word made one person of a family (TESTFAM, CHILDA and TESTFAM, PARENTB); the re-check then found a prefix
+  rule merging ERIC and ERICA, and nested surnames merging a mother and a daughter: now the same surname and first given
+  name, every two spellings (api._same_person, _one_person).
+- The re-check also found typed notes (spot_checks.note, hide_rules.note), EMA's batch name and plan group numbers
+  readable with names off (now gated), the practice's tax id under transactions.payee_id and the files' names (now never
+  read), and the same-patient 837 name missing from the search (now found). Its second re-check found the practice's tax
+  id and receiver numbers in the interchange's receiver columns (isa_receiver, gs_receiver, receiver_id: now never
+  read) and two sisters with one first name and different second names named as one (now nobody: second given names
+  both records give must agree). It refuses some real variants (nicknames, ANN and ANNE as first names, a married
+  surname, MUELLER and MÜLLER, typos): those rows say "Name not on file" rather than guess.
+- The ledger route showed another claim's member ID; the panel printed an empty Claim row for a claim named from another
+  source; the ledger lookups read the whole line table (indexes ix_el_claim, ix_el_person; no lookup for what an earlier
+  source named); the person index cost the serverless image memory (not built there).
+- An 837 a site has no copy of is never read again (TriZetto folder pulls; on Vercel the first load's zip members, which
+  the re-read leaves out): on the server its claim takes the name of another 837 of the same patient (keyed name and
+  birth date). Fetching those files again is not built: a to-do below.
+
+**After the release.** The server reads its 837s again from its mirror in its next cycles; Vercel reads them again from
+Dropbox in batches (`cloud.REREAD_837_BATCH`) within each run's time, so its rows fill in over the next presses of "Run the
+analysis now". Until a row's 837 is read again it says "Name not on file", with the reason on hover.
+
+**Tests.** On 79d7558, the whole suite in the four environments (plans/tools/four_envs.sh, three shards each): Python
+3.13 with SQLite 3.53, the pinned libraries and Python 3.12 with SQLite 3.45 each passed 9,596 tests (3 skipped, 1
+expected failure); Python 3.11.1 with SQLite 3.40.0 passed 9,050, and every one of its 385 failures and errors is that
+build's missing Connection.serialize or deserialize (allowed; checked one by one). The node checks: 79 and 143 checks,
+none false. The docs test with the private word list, and the scans of the diff for private words, the sites' addresses,
+em dashes and claim ids: clean.
+
+**What waits on a person** (the owner's rule of 7 Dec: where the work needs a person's input, take the default and list
+it here). Who, what, and what happens until then.
+
+The billers and the practice manager:
+1. A biller clears the 109 items the judges flagged (the owner named a biller on 7 Dec). The list is
+   billers_review_2026-12-05.csv in the owner's private package (never in git). On the server's site, open each with
+   `#item=<finding id>` and do what its "what_to_do" column says. About an hour. Until then those items stay as listed.
+2. Someone presses "Run the analysis now" on the Vercel site at least once a week (the self-audit runs in the run after a
+   press). Until then that site's money table says "Not measured this week". Who: the practice manager to name.
+3. Record work in an A/R note or in the app: a call or a portal fix nobody records is invisible to the rules (CLAUDE.md).
+
+The owner:
+4. A judge read of build 1's items (lines allowed below the payer's own rate, all of it on the patient's share). Built,
+   held off and measured; the read needs the owner's yes. It costs tens of thousands of tokens an item.
+5. Step 2e, the list's accuracy by category on the Results tab: showing 95% for about eight categories takes 9 to 14
+   spot checks a working day (45 to 135 minutes a week of staff time). Not built until the owner says yes to that cost.
+6. Step 3b, a daily check of one gap the self-audit found (owed, not owed, already settled): a person answers it. Built
+   with 2e, after the owner's yes.
+7. Step 3d, judge reads where the claim auditor and the self-audit disagree: the owner's yes first.
+8. CO-24 (capitation): which payer groups, if any, the practice has a capitation agreement with. Until then CO-24 counts
+   as a denial; the owner can accept the pattern on the Write-off policy page.
+9. Payment vendors' fees already taken: whether to ask the vendors for them back. Until then they show beside the money
+   on the table, never in it.
+10. CO-29 with no proof of a timely send: counted as lost (filed late), shown, never on the table. Confirm.
+11. The filing-window table's differences (34 on 26 Nov): some rows say a contract may set another period, which only the
+    owner's contracts answer. The test ships with them frozen.
+12. The rank of a whole claim's item the patient's credit holds only part of (C-1): sized at the part, still ranked by the
+    whole claim's codes. Narrowing the rank needs the part recorded in the evidence: the owner's choice.
+13. The insurer map's open questions 5 (do filing windows follow the contract class's line of business?) and 11 (the name
+    of an employer plan paid through two administrators), and its units 6 to 9, which wait for the owner.
+14. The modifier-25 rule text the owner was asked for (CMS), for the cut model's readings A and B.
+15. Ask on the Vercel site needs ANTHROPIC_API_KEY set there; the button shows only where the key is set.
+16. The other patient-group denials: still "bill the patient" in Work now, 50 items, $5,972.08 on the 24 Nov copy
+    (PR-49 routine service 33, $2,518.08; PR-288 no referral 5, $1,187.76; PR-204 not covered 6, $494.78; PR-227 2,
+    $1,140.13; four others, $631.33). Whether they too should leave Work now, as the coverage lapses did, is the owner's
+    call.
+17. Patient names show only where REMITWATCH_SHOW_PHI=1 is set; a site without it shows initials. Set on each site by
+    whoever runs it (the server: its administrator, in its environment file; Vercel: its environment variables).
+18. Not a person's: 837s a site has no copy of (pulled from TriZetto's folder; on Vercel the first load's zip) keep no
+    name until a build fetches them again. The server's Data tab says how many 837 files were not found when read
+    again; if that count is large, build the fetch.
+19. The owner: when the insurer map ships, its first run on each site keeps the reviews of the release before that the
+    map no longer makes (the self-check keeps every item that vanishes with no reason until a person accepts it). The
+    owner accepts them on the Data tab, or says yes to an acceptance written in the code (as for the 27 Nov release,
+    selfcheck.RELEASE_ACCEPTANCES). Fix round 4 counts how many in each test case; the private measure counts them on
+    the copy.
+
+### Earlier on 7 Dec (session on `claude/epic-davinci-imb6tj`): the service split is released; C-1, C-2 and #706 are built and measured, and their independent check sent all three back for a mend
 
 **Start here.**
 1. `git log --oneline origin/main | head`. The service split (task 718, section 1 of the 5 Dec block below) is on main
