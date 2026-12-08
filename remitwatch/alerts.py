@@ -791,18 +791,27 @@ class AlertEngine:
                 "by_kind": dict(Counter(a["kind"] for a in self.active.values()))}
 
 
+def _detail(d: Any) -> dict:
+    try:
+        d = json.loads(d) if isinstance(d, str) else d
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
 def _mail_again(prev_detail: Any, detail: Any) -> bool:
     """Whether an alert standing from an earlier run names something its mail did not: its detail's 'mail' figure (the
     weekly self-audit's: the audit that last found new lines) changed. An alert whose earlier detail has no such figure (an
     older build's) stands as it was."""
-    def read(d: Any) -> dict:
-        try:
-            d = json.loads(d) if isinstance(d, str) else d
-        except ValueError:
-            return {}
-        return d if isinstance(d, dict) else {}
-    old, new = read(prev_detail), read(detail)
+    old, new = _detail(prev_detail), _detail(detail)
     return "mail" in old and bool(new.get("mail")) and new.get("mail") != old.get("mail")
+
+
+def mail_token(detail: Any) -> str | None:
+    """An alert's 'mail' figure (None for one with none): what its mail named. The serverless host keeps it with its record
+    of what was mailed (cloud.MARKS), so a mark never puts back as mailed an alert that now names more."""
+    v = _detail(detail).get("mail")
+    return v if isinstance(v, str) and v else None
 
 
 def run_alerts(conn: sqlite3.Connection, run_id: str | None = None, today: str | None = None) -> dict:

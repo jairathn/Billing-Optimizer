@@ -4861,6 +4861,9 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
         r = conn.execute("SELECT summary FROM selfcheck_audits WHERE audit_id = ?", (prev_id[0],)).fetchone()
         prev_version = str(_ev(r[0] if r else None).get("audit_version") or "0")
     audit_id = f"{t}-{why}"
+    # an earlier run of this same audit (the same day, for the same reason: Run the self-audit now pressed twice): the lines
+    # it found and the alert tokens it left, read before its lists are replaced, so a line only this run finds is mailed
+    rerun = _audit_lines(conn, audit_id)
     conn.execute("DELETE FROM selfcheck_audit_items WHERE audit_id = ?", (audit_id,))
     # the dollars by kind of money (CATEGORY_ROWS), worked out after _cov_all dropped its tables (after the audit's peak);
     # the listed and held lines behind each figure go in the same table (the lists the panel opens)
@@ -4904,7 +4907,7 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
               "held_by_reason": {"n": len(m_reasons), "cents": sum(_sized_cents(x) for x in m_reasons)}}
     new_gaps = [g for g in gaps if prev_id and _ident(g) not in prev_keys["gap"]]
     new_wasted = [w for w in wasted if prev_id and w["finding_id"] not in prev_keys["wasted"]]
-    mail_gaps, mail_wasted = _mail_tokens(conn, t, audit_id, new_gaps, new_wasted)
+    mail_gaps, mail_wasted = _mail_tokens(conn, t, audit_id, new_gaps, new_wasted, rerun)
     wasted_alert = _int_setting("REMITWATCH_AUDIT_WASTED_ITEMS", AUDIT_WASTED_ALERT)
     big_new = list(new_gaps)                    # the owner's decision 9: any new gap, of any kind, whatever its dollars
     by_kind_new = _gaps_by_kind(new_gaps)
@@ -4976,30 +4979,54 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
     return summary
 
 
-def _mail_tokens(conn: sqlite3.Connection, today: str, audit_id: str, new_gaps: list[dict], new_wasted: list[dict]
-                 ) -> tuple[str | None, str | None]:
-    """Which audit's new lines the week's AUDIT_GAPS and WASTED_WORK alerts last named: this audit's own id when it found a
-    new line the week's newest other audit had not counted (a gap or possibly wasted item that audit did not list: a rerun
-    by hand or on demand found it mid-week), else that audit's (None when neither found any). A rerun with the same new
-    lines keeps the token, so its alert stands as mailed; one with a line no mail named changes it, and the alert is
-    mailed again (alerts.AlertEngine.run). The lists of the week's audits are kept (self_audit keeps the newest three)."""
-    mon = _week_monday(today)
-    same = None
-    if mon:
-        same = conn.execute("""SELECT audit_id, summary FROM selfcheck_audits WHERE today >= ? AND today < ? AND audit_id <> ?
-                               ORDER BY today DESC, at DESC LIMIT 1""",
-                            (mon.isoformat(), (mon + timedelta(days=7)).isoformat(), audit_id)).fetchone()
-    if not same:
-        return (audit_id if new_gaps else None), (audit_id if new_wasted else None)
+def _audit_lines(conn: sqlite3.Connection, audit_id: str) -> tuple[str, dict, dict] | None:
+    """A stored audit's time, its gap lines (by _line_id) and possibly wasted items (by finding id), and its summary; None
+    when that audit is not on file."""
+    row = conn.execute("SELECT at, summary FROM selfcheck_audits WHERE audit_id = ?", (audit_id,)).fetchone()
+    if not row:
+        return None
     had: dict[str, set] = defaultdict(set)
     for lst, key, cat in conn.execute("""SELECT list, key, category FROM selfcheck_audit_items WHERE audit_id = ?
-                                         AND list IN ('gap', 'wasted')""", (same[0],)):
+                                         AND list IN ('gap', 'wasted')""", (audit_id,)):
         had[lst].add(_line_id(key, cat) if lst == "gap" else key)
-    before = _ev(same[1])
+    return str(row[0] or ""), had, _ev(row[1])
+
+
+def _next_token(audit_id: str, before: Any) -> str:
+    """A token the week's alert has not carried: the audit's id, numbered past the token an earlier run of the same audit
+    left (a second run the same day for the same reason keeps the id, so its token must still change)."""
+    prev = _mail_token(before)
+    if not prev or prev.split("#")[0] != audit_id:
+        return audit_id
+    head, _sep, k = prev.partition("#")
+    return f"{audit_id}#{int(k) + 1 if k.isdigit() else 2}"
+
+
+def _mail_tokens(conn: sqlite3.Connection, today: str, audit_id: str, new_gaps: list[dict], new_wasted: list[dict],
+                 rerun: tuple[str, dict, dict] | None = None) -> tuple[str | None, str | None]:
+    """Which audit's new lines the week's AUDIT_GAPS and WASTED_WORK alerts last named: a new token when this audit found a
+    new line the week's newest earlier audit had not counted (a gap or possibly wasted item that audit did not list: a
+    rerun by hand or on demand found it mid-week), else that audit's (None when neither found any). The week's newest
+    earlier audit is another audit of the week or an earlier run of this same one (`rerun`: the same day and reason, read
+    before its lists were replaced), whichever ran last. A rerun with the same new lines keeps the token, so its alert
+    stands as mailed; one with a line no mail named changes it (_next_token: never the token it replaces), and the alert
+    is mailed again (alerts.AlertEngine.run). The lists of the week's audits are kept (self_audit keeps the newest three)."""
+    mon = _week_monday(today)
+    refs = [rerun] if rerun else []
+    if mon:
+        same = conn.execute("""SELECT audit_id FROM selfcheck_audits WHERE today >= ? AND today < ? AND audit_id <> ?
+                               ORDER BY today DESC, at DESC LIMIT 1""",
+                            (mon.isoformat(), (mon + timedelta(days=7)).isoformat(), audit_id)).fetchone()
+        other = _audit_lines(conn, same[0]) if same else None
+        if other:
+            refs.append(other)
+    if not refs:
+        return (audit_id if new_gaps else None), (audit_id if new_wasted else None)
+    _at, had, before = max(refs, key=lambda r: r[0])
     fresh_gaps = any(_ident(g) not in had["gap"] for g in new_gaps)
     fresh_wasted = any(w["finding_id"] not in had["wasted"] for w in new_wasted)
-    return (audit_id if fresh_gaps else _mail_token(before.get("mail_gaps")),
-            audit_id if fresh_wasted else _mail_token(before.get("mail_wasted")))
+    return (_next_token(audit_id, before.get("mail_gaps")) if fresh_gaps else _mail_token(before.get("mail_gaps")),
+            _next_token(audit_id, before.get("mail_wasted")) if fresh_wasted else _mail_token(before.get("mail_wasted")))
 
 
 def audit_figures(summary: dict) -> dict:
@@ -6868,18 +6895,21 @@ def _dollars(cents: Any) -> str:
 
 def _parts_said(whole: Any, parts: list) -> list[int]:
     """Parts of a whole, in cents, as they are said so that they add up to the whole as it is said: each part's dollars
-    rounded down, and the dollars the whole has beyond their sum given to the parts with the largest remainders (so a
-    whole of $180.80 said "$181" is never split into "$90" and "$90"). Parts that do not add up to the whole, or a part
-    below zero, are said as they are."""
+    rounded down, and the dollars the whole has beyond their sum given first to a part with money but no whole dollar,
+    then to the parts with the largest remainders (so a whole of $180.80 said "$181" is never split into "$90" and "$90",
+    and one of $91.20 is "$90" and "$1", never "$91" and "$1"). A part with money that took no dollar is under $1 (its
+    cents capped below 50, so it is said "under $1", never a dollar the whole does not hold). Parts that do not add up to
+    the whole, or a part below zero, are said as they are. static/results.js rsPartsSaid says the same."""
     w = _num(whole)
     cents = [_num(x) for x in parts]
     if w <= 0 or any(c < 0 for c in cents) or sum(cents) != w:
         return cents
     down = [c // 100 for c in cents]
     extra = (w + 50) // 100 - sum(down)
-    for i in sorted(range(len(cents)), key=lambda i: (-(cents[i] % 100), i))[:max(0, extra)]:
+    order = sorted(range(len(cents)), key=lambda i: (not (cents[i] and not down[i]), -(cents[i] % 100), i))
+    for i in order[:max(0, extra)]:
         down[i] += 1
-    return [d * 100 if d else c for d, c in zip(down, cents)]
+    return [d * 100 if d else min(c, 49) for d, c in zip(down, cents)]
 
 
 def _day_long(iso: Any) -> str:
@@ -6969,23 +6999,33 @@ def _table_row(r: dict, stored: Any, la: dict | None = None) -> dict:
 
 
 def _plb_other_words(plb: dict) -> str:
-    """The payments' own adjustments no bucket names, with their dollars ('' when none)."""
+    """The payments' own adjustments that are neither a fee nor a takeback, with their dollars ('' when none): the claim
+    adjustments (CS, 72: kept from or added to a payment), the interest (L6: paid below zero, taken back above it) and
+    every other reason by its code. The owner's rule 1: a dollar of the account is said, never silent."""
+    said = []
+    adj, interest = _num(plb.get("adjustment_cents")), _num(plb.get("interest_cents"))
+    if adj:
+        said.append(f"{'kept' if adj > 0 else 'added'} {_dollars(abs(adj))} as claim adjustments (reasons CS and 72)")
+    if interest:
+        said.append(f"{'paid' if interest < 0 else 'took back'} {_dollars(abs(interest))} of interest (reason L6)")
     other = plb.get("other_by_reason") if isinstance(plb.get("other_by_reason"), dict) else {}
-    if not _num(plb.get("other_cents")) and not other:
+    if _num(plb.get("other_cents")) or other:
+        parts = ", ".join(f"{'reason ' + code if PLB_CODE.match(str(code)) else 'a reason that could not be read'} {_dollars(c)}"
+                          for code, c in sorted(other.items(), key=lambda kv: -abs(_num(kv[1])))[:6])
+        said.append(f"made other adjustments of {_dollars(plb.get('other_cents'))}" + (f" ({parts})" if parts else ""))
+    if not said:
         return ""
-    parts = ", ".join(f"{'reason ' + code if PLB_CODE.match(str(code)) else 'a reason that could not be read'} {_dollars(c)}"
-                      for code, c in sorted(other.items(), key=lambda kv: -abs(_num(kv[1])))[:6])
-    return (f"Other adjustments the payers made to whole payments: {_dollars(plb.get('other_cents'))}"
-            + (f" ({parts})" if parts else "") + ". Neither a fee nor a takeback: said here so no dollar goes unseen.")
+    return ("Beside fees and takebacks, the payers' adjustments of whole payments " + "; ".join(said)
+            + ": said here so no dollar goes unseen.")
 
 
 def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
     """A row's own words for what its rules counted apart from its lines, never in its dollars."""
     out = []
-    if key == "takebacks" and (_num(plb.get("recouped_cents")) or _num(plb.get("returned_cents"))):
-        back = abs(_num(plb.get("returned_cents")))
-        out.append(f"The payers' adjustments of whole payments took back {_dollars(plb.get('recouped_cents'))}"
-                   + (f" and paid back {_dollars(back)}" if back else "") + ": counted here, not judged claim by claim.")
+    took, back = _num(plb.get("recouped_cents")), abs(_num(plb.get("returned_cents")))
+    if key == "takebacks" and (took or back):
+        said = " and ".join(x for x in (f"took back {_dollars(took)}" if took else "", f"paid back {_dollars(back)}" if back else "") if x)
+        out.append(f"The payers' adjustments of whole payments {said}: counted here, not judged claim by claim.")
     if key in ("takebacks", "fees"):
         other = _plb_other_words(plb)
         if other:
@@ -7029,7 +7069,8 @@ def _table_totals(t: Any) -> dict:
 
 def _blind_words(blind: dict) -> str:
     parts = []
-    for s in blind.get("sources") or []:
+    srcs = blind.get("sources")
+    for s in srcs if isinstance(srcs, list) else []:
         if not isinstance(s, dict):
             continue
         days = s.get("days")
@@ -7115,10 +7156,13 @@ def _table_words(latest: dict | None, la: dict | None, this_week: bool, serverle
         lines.append(f"{_lines_word(tot['filed_late_n'], 'was', 'were')} denied as filed late with no proof on file of a timely "
                      f"send ({about}): counted as lost, never on the table.")
     if tot["paid_twice_n"]:
-        lines.append(f"{_n(tot['paid_twice_n'], 'service')} look paid twice by one payer while EMA holds one payment "
+        lines.append(f"{_n(tot['paid_twice_n'], 'service')} {'looks' if tot['paid_twice_n'] == 1 else 'look'} paid twice by one "
+                     "payer while EMA holds one payment "
                      f"({_dollars(tot['paid_twice_cents'])}): a possible refund, not counted above.")
     if tot["nolines_n"]:
-        lines.append(f"{_n(tot['nolines_n'], 'bill')} paid on checks EMA posted have no lines in EMA to compare them with "
+        one = tot["nolines_n"] == 1
+        lines.append(f"{_n(tot['nolines_n'], 'bill')} paid on checks EMA posted {'has' if one else 'have'} no lines in EMA to "
+                     f"compare {'it' if one else 'them'} with "
                      f"({_dollars(tot['nolines_cents'])}): not checked line by line.")
     pw = tot.get("past_window") or {}
     if pw.get("n"):
@@ -7739,6 +7783,24 @@ def _day_of(la: dict) -> str:
     return d[:10] if isinstance(d, str) and _d(d) else ""
 
 
+# the newest summary's figures the Data tab's page says as numbers (static/ops.js opSelfcheckHtml)
+PANEL_FIGURES = ("gaps_n", "gaps_cents", "gaps_unsized_n", "gaps_unsized_charge_cents", "gaps_owed_back_n",
+                 "gaps_owed_back_cents", "gaps_withheld_n", "gaps_withheld_cents", "wasted_n", "wasted_cents")
+
+
+def _panel_audit(audit: Any) -> dict:
+    """The stored audit as the Data tab's page reads it: the newest summary's figures as numbers (a damaged one reads 0,
+    never "NaN" or "[object Object]" on the page), its day as stored ('an unknown day' when it cannot be read) and its
+    totals as money_table reads them (left out when they cannot be read: the page then says no money line, never "$0")."""
+    au = audit if isinstance(audit, dict) else {}
+    la = au.get("latest") if isinstance(au.get("latest"), dict) else None
+    if la is None:
+        return {k: v for k, v in au.items() if k != "latest"}
+    t = la.get("totals")
+    return {**au, "latest": {**la, **{f: _num(la.get(f)) for f in PANEL_FIGURES}, "today": _day_of(la) or "an unknown day",
+                             "totals": _table_totals(t) if isinstance(t, dict) else None}}
+
+
 def panel(conn: sqlite3.Connection, today: Any = None) -> dict:
     """The Data tab's "Running on its own" panel, from meta only (so the dashboard's copy shows the same as the store):
     the last run (when, how long, peak memory against the budget, what it shed or archived), the checks with their
@@ -7812,7 +7874,7 @@ def panel(conn: sqlite3.Connection, today: Any = None) -> dict:
             "audit_when": audit_schedule_words(serverless()), "audit_this_week": this_week,
             "audit_day": _day_short(day) if day else None,
             "last_check": {k: last.get(k) for k in ("run_id", "at", "today", "held", "first", "kept", "version")},
-            "checks": checks, "audit": audit, "track": track, "patterns": pats,
+            "checks": checks, "audit": _panel_audit(audit), "track": track, "patterns": pats,
             "money": {k: money.get(k) for k in ("at", "ledger_seq", "conservation", "ar_balance", "posted", "gaps")},
             "acceptances": (meta_get(conn, K_ACCEPTED, []) or [])[-10:],
             "given_up": gu, "blind": blind, "housekeeping": house, "rates": rates, "second_payer_past_limit": past}

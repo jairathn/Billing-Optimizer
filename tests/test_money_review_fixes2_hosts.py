@@ -6,7 +6,10 @@ review of the fix round found.
    the first run of each week that may send it does, after that week's audit, however early in the week it comes. Before,
    a 7-day clock from the last email could skip a whole audited week.
 2. A new line a by-hand or on-demand audit finds mid-week is mailed: the week's alert is mailed again when it names lines
-   its mail did not (alerts.AlertEngine.run, the summary's 'mail' figure), and is never left unmailed for good.
+   its mail did not (alerts.AlertEngine.run, the summary's 'mail' figure), and is never left unmailed for good. That holds
+   for a second run of the same audit the same day (the same id: its token still changes, selfcheck._next_token) and on
+   the serverless host, whose record of what was mailed keeps each alert's 'mail' figure, so putting the record back never
+   marks as mailed an alert that names more.
 3. A run reads the practice's day once, when it starts: the audit's check, the email's "this week" and the chain's tidy run
    read the same week, so a run that crosses Sunday midnight never checks one week and says another.
 
@@ -185,6 +188,115 @@ def test_a_new_line_a_by_hand_audit_finds_mid_week_is_mailed_and_a_rerun_finding
     assert _alerts_now(c, "2026-12-10", monkeypatch, sent) == []
     nxt = audit(c, "2026-12-14")                        # W51: counted against the newest audit of W50
     assert nxt["new_gaps_n"] == 0
+
+
+def test_a_second_on_demand_audit_the_same_day_mails_the_line_only_it_found(kind, monkeypatch):
+    """W49 audits; Monday's weekly audit finds a new gap, mailed. Wednesday's Run the self-audit now finds a second, mailed
+    again. Later that Wednesday another denial arrives and the owner presses Run the self-audit now again: the same day and
+    the same reason, so the same audit id. Its third new line is mailed; a third press finding nothing new mails nothing."""
+    c = kind.conn
+    usual(c)
+    denial(c, 9, svc="2026-09-10")
+    audit(c, "2026-11-30")
+    denial(c, 1)
+    kind.reopen()
+    c = kind.conn
+    audit(c, "2026-12-07")
+    sent: list = []
+    assert len(_alerts_now(c, "2026-12-07", monkeypatch, sent)) == 1
+    denial(c, 2)
+    kind.reopen()
+    c = kind.conn
+    b = audit(c, "2026-12-09", why="on demand")
+    assert b["new_gaps_n"] == 2
+    got = _alerts_now(c, "2026-12-09", monkeypatch, sent)
+    assert len(got) == 1 and "found 2 new lines" in got[0][2], got
+    denial(c, 3)
+    kind.reopen()
+    c = kind.conn
+    b2 = audit(c, "2026-12-09", why="on demand")
+    assert b2["new_gaps_n"] == 3 and b2["audit_id"] == b["audit_id"] and b2["mail_gaps"] != b["mail_gaps"]
+    got = _alerts_now(c, "2026-12-09", monkeypatch, sent)
+    assert len(got) == 1 and "found 3 new lines" in got[0][2], got
+    b3 = audit(c, "2026-12-09", why="on demand")      # nothing new since the press before
+    assert b3["mail_gaps"] == b2["mail_gaps"]
+    assert _alerts_now(c, "2026-12-09", monkeypatch, sent) == []
+
+
+def _edit(state, fn) -> None:
+    """Change the site's store image between runs, as a new remittance would (the test's own rows)."""
+    from remitwatch import cloud
+    from remitwatch.detect import ensure_schema
+    store, _existed = cloud.load_raw(state)
+    ensure_schema(store.conn)
+    fn(store.conn)
+    cloud.save_raw(state, store, lambda *a: None)
+    store.close()
+
+
+@pytest.mark.parametrize("marks", ["kept", "cleared"])
+def test_on_vercel_a_new_line_an_on_demand_audit_finds_mid_week_is_mailed(tmp_path, monkeypatch, marks):
+    """W49 audits one gap (Nov 30). W50's first press (Mon Dec 7) audits a new gap; the week's AUDIT_GAPS alert is mailed.
+    On Wed Dec 9 a new gap appears and the Data tab's Run the self-audit now is journaled: the press applies it, the audit
+    finds a line the Monday mail did not name, and the week's alert is mailed again. The run puts back the record of what
+    was mailed (kept outside the store) right after the alert engine runs: it must not mark the alert mailed again
+    ('cleared': with no record the alert is mailed, as it always was). The gaps are credits a stand-in rule finds, one more
+    each time the test adds one."""
+    from remitwatch import cloud, report
+    from tests.test_cloud import DATA
+    from tests.test_hook_review import _chain
+    root, client, state = _box(tmp_path, monkeypatch)
+    (root / DATA).mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+    assert sc.audit_due is REAL_AUDIT_DUE
+    sent: list = []
+    monkeypatch.setattr(report, "email_report", lambda text, subject=None: sent.append((subject, text)) or True)
+
+    def credits(facts, idx):
+        r = facts.conn.execute("SELECT value FROM meta WHERE key = 'test:credits'").fetchone()
+        return [{"key": f"{sc.CREDIT_KEY}{900 + i}", "category": "credit_owed_back", "reason": "credit_balance",
+                 "payer_group": "Testcare Health", "month": "2026-07", "cents": 4500, "deadline": None, "held": None}
+                for i in range(int(r[0]) if r else 0)]
+    monkeypatch.setattr(sc, "_cov_credits", credits)
+
+    def gaps_now(n: int):
+        return lambda c: (c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('test:credits', ?)", (str(n),)), c.commit())
+
+    def press(day: str) -> dict:
+        """One press and its chain (the tidy run audits); the runs' outcomes merged."""
+        _pin(monkeypatch, day)
+        runs = _chain(state, client, run=lambda **kw: cloud.run_cloud_cycle(state, client, email=True, log=lambda *a: None, **kw))
+        merged: dict = {}
+        for r in runs:
+            merged.update(r)
+        return merged
+
+    def audit_mails(since: int = 0) -> list:
+        return [x for x in sent[since:] if str(x[0] or "").startswith("RemitWatch alert") and "The weekly self-audit found" in (x[1] or "")]
+
+    _edit(state, lambda c: (usual(c), gaps_now(1)(c)))
+    assert "self_audit" in press("2026-11-30")
+    _edit(state, gaps_now(2))
+    assert "self_audit" in press("2026-12-07")
+    assert len(audit_mails()) == 1 and "found 1 credit" in audit_mails()[0][1], [x[1][:400] for x in sent]
+    assert len(next(iter(cloud._read_json(state, cloud.MARKS)["alerts"].values()))) == 3     # the alert's 'mail' figure kept
+    _edit(state, gaps_now(3))
+    cloud.record_action(state, {"kind": "selfcheck_request", "what": "audit", "user": "owner@example.test"})
+    if marks == "cleared":
+        m = cloud._read_json(state, cloud.MARKS)
+        m["alerts"] = {}
+        cloud._write_json(state, cloud.MARKS, m)
+    before = len(sent)
+    wed = press("2026-12-09")
+    assert wed.get("actions_folded") == 1, sorted(wed)
+    conn = cloud.load_raw(state)[0].conn
+    la = sc.meta_get(conn, sc.K_AUDIT)["latest"]
+    assert la["why"] == "on demand" and la["new_big_gaps"] == 2, (la["why"], la["new_big_gaps"], la.get("mail_gaps"))
+    assert len(audit_mails(before)) == 1 and "found 2 credits" in audit_mails(before)[0][1], [x[1][:300] for x in sent[before:]]
+    # a press the next day finding nothing new mails nothing (the record put back holds the alert as mailed)
+    before = len(sent)
+    press("2026-12-10")
+    assert audit_mails(before) == []
 
 
 # ============================================================================== 3. one day per run, across Sunday midnight

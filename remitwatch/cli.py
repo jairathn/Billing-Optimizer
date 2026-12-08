@@ -704,8 +704,15 @@ def _cloud_image(st, log=print, *, check: bool = True):
     conn = store.conn
     marks = cloud._read_json(st, cloud.MARKS)
     mailed = 0
+    from .alerts import mail_token
     for aid, m in (marks.get("alerts") or {}).items():
-        if isinstance(m, list) and len(m) == 2:
+        # [mailed at, first seen] (an older build's), or with the alert's 'mail' figure when it was mailed: one that names
+        # more now is left to be mailed (cloud.run_cloud_cycle puts the marks back the same way)
+        if isinstance(m, list) and len(m) in (2, 3):
+            if len(m) == 3:
+                row = conn.execute("SELECT detail FROM alerts WHERE alert_id=?", (aid,)).fetchone()
+                if row and mail_token(row[0]) != m[2]:
+                    continue
             mailed += conn.execute("UPDATE alerts SET notified_at=? WHERE alert_id=? AND first_seen=? AND notified_at IS NULL", (m[0], aid, m[1])).rowcount
     if marks.get("last_report"):
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('pipeline:last_report', ?)", (marks["last_report"],))

@@ -635,15 +635,17 @@ function rsDollars(c){ return c && Math.abs(c) < 50 ? 'under $1' : money(c || 0)
 // shown: the cents said (a part of a whole, rsPartsSaid), the exact cents on hover
 function rsWhole(c, shown){ return `<span title="${esc('Exactly ' + rsM(c || 0))}">${rsDollars(shown == null ? c : shown)}</span>`; }
 // the parts of a whole as they are said, so they add up to the whole as it is said (the server's selfcheck._parts_said):
-// each part's dollars rounded down, and the dollars the whole has beyond their sum given to the largest remainders
+// each part's dollars rounded down, and the dollars the whole has beyond their sum given first to a part with money but
+// no whole dollar, then to the largest remainders; a part with money that took no dollar is said "under $1"
 function rsPartsSaid(whole, parts){
   const w = whole || 0, cents = parts.map(x => x || 0);
   if(w <= 0 || cents.some(c => c < 0) || cents.reduce((a, b) => a + b, 0) !== w) return cents;
   const down = cents.map(c => Math.floor(c / 100));
   const extra = Math.floor((w + 50) / 100) - down.reduce((a, b) => a + b, 0);
-  const order = cents.map((_c, i) => i).sort((i, j) => (cents[j] % 100) - (cents[i] % 100) || i - j);
+  const bare = i => (cents[i] && !down[i]) ? 0 : 1;
+  const order = cents.map((_c, i) => i).sort((i, j) => bare(i) - bare(j) || (cents[j] % 100) - (cents[i] % 100) || i - j);
   for(const i of order.slice(0, Math.max(0, extra))) down[i] += 1;
-  return down.map((d, i) => d ? d * 100 : cents[i]);
+  return down.map((d, i) => d ? d * 100 : Math.min(cents[i], 49));
 }
 // a figure of money on n lines, the un lines no usual payment sizes named with their charge uc, never "$0" (the server's
 // selfcheck._figure says the same in words): its hover, and the figure itself
@@ -671,12 +673,13 @@ function rsTableRowHtml(r){
     const why = r.key === 'owner' ? 'no money rule: its list is counted on Today' : r.key === 'other' ? 'nothing this week: any kind the rows above do not name shows here' : 'no money rule yet';
     return `<tr data-row="${esc(r.key)}"><td>${what}${(r.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</td><td colspan="5" class="small muted">${esc(why)}</td></tr>`;
   }
-  // each figure opens its lines; a line no usual payment sizes is named with its charge, never "$0"; the listed and the
-  // no-item dollars are said so they add up to the row's money on the table said whole (the email's line says the same)
+  // each figure opens its lines; a line no usual payment sizes is named with its charge, never "$0", and a figure with no
+  // line reads "none"; the listed and the no-item dollars are said so they add up to the row's money on the table said
+  // whole (the email's line says the same)
   const said = rsPartsSaid((r.listed_cents || 0) + (r.gap_cents || 0), [r.listed_cents, r.gap_cents]);
   const open = (list, hover) => {
     const n = r[list + '_n'] || 0, un = r[list + '_unsized_n'] || 0;
-    if(!n) return '$0';
+    if(!n) return '<span class="muted">none</span>';
     const lines = n > un ? ` <span class="small muted">(${esc(rsPl(n, 'line'))})</span>` : '';
     const shown = list === 'listed' ? said[0] : list === 'gap' ? said[1] : null;
     return rsLink(`audit:${list}:${r.key}`, rsFig(r[list + '_cents'], n, un, r[list + '_unsized_charge_cents'], shown) + lines, hover);
@@ -701,8 +704,8 @@ function rsTableHtml(t){
   const rows = L ? (L.rows || []).map(rsTableRowHtml).join('') : '';
   // the listed and the no-item dollars said so they add up to the lead's money on the table (the exact cents on hover)
   const allSaid = tot ? rsPartsSaid(tot.on_table_cents, [tot.listed_cents, tot.gap_cents]) : [];
-  const allFig = k => rsFig(tot[k + '_cents'], tot[k + '_n'], tot[k + '_unsized_n'], tot[k + '_unsized_charge_cents'],
-    k === 'listed' ? allSaid[0] : k === 'gap' ? allSaid[1] : null);
+  const allFig = k => !tot[k + '_n'] ? '<span class="muted">none</span>' : rsFig(tot[k + '_cents'], tot[k + '_n'], tot[k + '_unsized_n'],
+    tot[k + '_unsized_charge_cents'], k === 'listed' ? allSaid[0] : k === 'gap' ? allSaid[1] : null);
   const all = tot ? `<tr class="rs-table-all"><td><b>All money on the table</b><div class="small muted">to collect and to post</div></td><td class="num">${allFig('listed')}</td><td class="num">${allFig('gap')}</td>
     <td class="num">${tot.pct == null ? '–' : tot.pct + '%'}<div class="small muted">${tot.pct_n == null ? '' : tot.pct_n + '% of the lines'}</div></td><td class="num">${allFig('held')}</td><td class="num">${tot.blind_cents ? rsWhole(tot.blind_cents) : '–'}</td></tr>` : '';
   const table = L ? `<div class="scroll"><table class="rs-table"><thead><tr><th>What</th><th class="num" title="${esc(RS_BASIS['audit:listed'])}">On the lists</th><th class="num" title="${esc(RS_BASIS['audit:gap'])}">No item</th>

@@ -2396,7 +2396,7 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
     `delay_s` is a wait taken after the lock, used when a notification arrives with the first file of a batch."""
     from . import repair, runlog
     from . import selfcheck as sc
-    from .alerts import ALERTS_DDL, notify, run_alerts
+    from .alerts import ALERTS_DDL, mail_token, notify, run_alerts
     from .detect import Detector, ensure_schema
 
     budget = budget_s or runtime.max_seconds()
@@ -2788,9 +2788,14 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
             with rl.step("alerts"):
                 out["alerts"] = run_alerts(conn, run_id=rl.run_id, today=runtime.practice_today())   # deadlines close at midnight where the practice is
             # What was mailed is recorded outside the store (the store is not saved on an idle run): put it back. The
-            # record names the alert as it was raised then; one that cleared and has been raised again is a new alert.
+            # record names the alert as it was raised then; one that cleared and has been raised again is a new alert,
+            # and one that now names what its mail did not (its 'mail' figure moved: the self-audit's rerun found a new
+            # line, so the alert engine set it to be mailed again) is not put back as mailed. A record of an older build
+            # (no figure kept) is put back as it was.
+            now_mail = {aid: mail_token(d) for aid, d in conn.execute("SELECT alert_id, detail FROM alerts WHERE notified_at IS NULL")}
             conn.executemany("UPDATE alerts SET notified_at=? WHERE alert_id=? AND first_seen=? AND notified_at IS NULL",
-                             [(m[0], aid, m[1]) for aid, m in marks["alerts"].items() if isinstance(m, list) and len(m) == 2])
+                             [(m[0], aid, m[1]) for aid, m in marks["alerts"].items() if isinstance(m, list)
+                              and (len(m) == 2 or (len(m) == 3 and m[2] == now_mail.get(aid)))])
             conn.commit()
 
         # Save only what changed, the store first: it is the record, and the dashboard's copy is made from it. An idle
@@ -2915,8 +2920,8 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
             with rl.step("mail"):
                 out["notified"] = notify(conn, log=log) if email else {"sent": 0, "skipped": True}
             if out["notified"].get("sent"):
-                marks["alerts"] = {r[0]: [r[1], r[2]] for r in conn.execute(
-                    "SELECT alert_id, notified_at, first_seen FROM alerts WHERE notified_at IS NOT NULL AND status != 'cleared'")}
+                marks["alerts"] = {r[0]: [r[1], r[2], mail_token(r[3])] for r in conn.execute(
+                    "SELECT alert_id, notified_at, first_seen, detail FROM alerts WHERE notified_at IS NOT NULL AND status != 'cleared'")}
                 _write_json(state, MARKS, marks)
             if report_due:             # (G) under pressure the weekly report waits for a calm run (never past a week)
                 from .report import build_report, email_report

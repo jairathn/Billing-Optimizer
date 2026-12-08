@@ -18,7 +18,8 @@ from tests.test_cloud import box  # noqa: F401  (the fixture: a fake Dropbox hol
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def test_the_vercel_sites_data_moves_to_the_server_once(box, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("mark", ["older_build", "with_mail_figure"])
+def test_the_vercel_sites_data_moves_to_the_server_once(box, tmp_path, monkeypatch, capsys, mark):
     from remitwatch import api, cli, cloud
     from remitwatch.notes import get_packet
     from tests.test_cloud import DATA, cycle, visits_with_downcodes, write_remits
@@ -39,8 +40,12 @@ def test_the_vercel_sites_data_moves_to_the_server_once(box, tmp_path, monkeypat
                                     "analysis": {"recommendation": "appeal"}, "evidence": "835", "attachments": ["note"]}, b"%PDF-1.4 packet")
     state.put(api.ASSUMPTIONS, b'{"scenarios":{"base":{"days":4}},"saved_at":"2026-11-19T10:00:00+00:00"}')
     raw = cloud.load_raw(state)[0].conn
-    alert = raw.execute("SELECT alert_id, first_seen FROM alerts ORDER BY alert_id LIMIT 1").fetchone()
-    state.put(cloud.MARKS, json.dumps({"alerts": {alert[0]: ["2026-11-18T09:00:00+00:00", alert[1]]} if alert else {},
+    alert = raw.execute("SELECT alert_id, first_seen, detail FROM alerts ORDER BY alert_id LIMIT 1").fetchone()
+    # the record of what was mailed: an older build's [mailed at, first seen], or with the alert's 'mail' figure as it was
+    # when mailed (alerts.mail_token: the same figure as the alert holds now, so it is marked mailed either way)
+    from remitwatch.alerts import mail_token
+    rec = ["2026-11-18T09:00:00+00:00", alert[1]] + ([mail_token(alert[2])] if mark == "with_mail_figure" else []) if alert else None
+    state.put(cloud.MARKS, json.dumps({"alerts": {alert[0]: rec} if alert else {},
                                        "last_report": "2026-11-17T08:00:00+00:00"}).encode())
     state.put("reports/remitwatch-20261117-0800.md", b"# Weekly summary")
     db = str(tmp_path / "server" / "remitwatch.sqlite")

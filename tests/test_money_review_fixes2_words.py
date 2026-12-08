@@ -5,13 +5,17 @@ owner's part names such a line with its charge; the lists and CSV files behind a
 line with money under 50 cents is "under $1" and a figure with no line is "none", never "$0"; the parts said add up to the
 whole said, in the words and in the Results panel's cells; the Data tab says "Not measured this week" with an audit of an
 earlier week, gives this host's schedule before any audit, and stands when a stored summary cannot be read; one line with
-no usual payment reads "to size it".
+no usual payment reads "to size it". And from the verification of the second round: a part under a dollar beside a whole
+that holds it is said "$1" so the parts still add up, a cell with no line reads "none", the takebacks note never says
+"took back $0", the payments' claim adjustments and interest are said with their dollars, the lead's sentences about one
+service or one bill read right, and a damaged blindness reading or summary never takes a page down or shows "NaN".
 
 Every rule runs on the server's file store, the compact store of the serverless host and that store's image opened again;
 the pages run in the node harness. Invented data only (the builders the money tests use).
 """
 from __future__ import annotations
 
+import copy
 import csv
 import io
 import json
@@ -27,9 +31,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import results  # noqa: E402
 from remitwatch import selfcheck as sc  # noqa: E402
-from tests.test_audit_money_rules import AFTER, SVC2, _env, _two_paid_11102, audit, check, credit, denial, kind  # noqa: E402,F401
-from tests.test_money_review_fixes import span  # noqa: E402
-from tests.test_selfcheck import TODAY, add_item, remit  # noqa: E402
+from tests.test_audit_money_rules import (AFTER, SVC2, _env, _two_paid_11102, audit, check, credit, denial, ema_check,  # noqa: E402,F401
+                                          kind, plb, tk_of)
+from tests.test_money_review_fixes import background, span  # noqa: E402
+from tests.test_selfcheck import TODAY, add_item, ema_line, remit  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ZERO = re.compile(r"\$0(?!\d)")         # "$0", "$0.00": a figure said as zero dollars
@@ -453,3 +458,172 @@ def test_the_rows_line_about_one_line_with_no_usual_payment_reads_it(kind, tmp_p
     row = _page(kind.conn, tmp_path)["rows"]["denials"]
     said = re.findall(r'<div class="small muted">(\d+ lines? with no usual payment to size[^<]*)', row)
     assert said == ["1 line with no usual payment to size it ("], said
+
+
+# ======================================= 10. a part under a dollar beside a whole that holds it
+DOLLARS = re.compile(r"\$(\d[\d,]*)")
+
+
+def _cents_said(text: str) -> int:
+    m = DOLLARS.search(text)
+    return int(m.group(1).replace(",", "")) if m else 0
+
+
+def listed_90_60_and_a_gap_of_60_cents(c) -> None:
+    """Two checks EMA never posted: bill 871's 99213 $90.60 (an item lists it) and bill 870's 99213 $0.60 (no item). The
+    table holds $91.20, said "$91"."""
+    background(c)
+    span(c)
+    tk = check(c, "2026-09-02", [("ZZ00T0871", SVC2, "99213", 90.60)])
+    lk = c.execute("SELECT line_key FROM lines WHERE transaction_key = ?", (tk,)).fetchone()[0]
+    ema_line(c, 871, svc=SVC2, cpt="99213", bill="ZZ00T0871", ins_paid=0, balance=15000, status_class="pending")
+    add_item(c, "F-871", signal="REMIT_NOT_POSTED", category="posting", line_key=lk, patient_control_number="ZZ00T0871C001",
+             service_date=SVC2, procedure_code="99213", shortfall_cents=9060)
+    check(c, "2026-09-03", [("ZZ00T0870", SVC2, "99213", 0.60)])
+    ema_line(c, 870, svc=SVC2, cpt="99213", bill="ZZ00T0870", ins_paid=0, balance=15000, status_class="pending")
+
+
+def test_the_parts_said_add_up_to_the_whole_said_when_a_part_is_under_a_dollar(kind, tmp_path, on_day):
+    """$91.20 said "$91": its parts $90.60 and $0.60 are said "$90" and "$1" (never "$91" and "$1"), under the lead, in the
+    email's row and in the Results panel's cells."""
+    listed_90_60_and_a_gap_of_60_cents(kind.conn)
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    t = a["totals"]
+    assert (t["listed_cents"], t["gap_cents"], t["on_table_cents"]) == (9060, 60, 9120), t
+    on_day(AFTER)
+    table = sc.money_table(kind.conn, AFTER)
+    w = table["words"]
+    whole = _cents_said(w["head"])
+    under = [x for x in w["lines"] if x.startswith("The lists hold")]
+    assert whole == 91 and under, (w["head"], w["lines"])
+    said = [int(x.replace(",", "")) for x in DOLLARS.findall(under[0])][:2]
+    assert said == [90, 1], under[0]
+    row = [x for x in w["email"] if x.startswith("- Payments EMA never posted")]
+    assert [int(x.replace(",", "")) for x in DOLLARS.findall(row[0])][:2] == [90, 1], row
+    cells = re.findall(r'title="Exactly [^"]*">([^<]*)</span>', _node(tmp_path, {"t": table})["rows"]["not_posted"])
+    assert [int(x.replace("$", "").replace(",", "")) for x in cells if x.startswith("$")][:2] == [90, 1], cells
+
+
+def test_a_part_with_money_that_takes_no_dollar_is_said_under_1():
+    """$1.20 said "$1" over two parts of $0.60: one takes the dollar, the other is "under $1", never a second "$1"."""
+    assert sc._parts_said(120, [60, 60]) == [100, 49]
+    assert [sc._dollars(x) for x in sc._parts_said(120, [60, 60])] == ["$1", "under $1"]
+    assert sc._parts_said(18080, [9040, 9040]) == [9100, 9000]      # the largest remainder, as before
+    assert sc._parts_said(10049, [10000, 49]) == [10000, 49]        # $100 said whole: its 49 cents stay under $1
+
+
+def test_a_cell_with_no_line_reads_none_never_0(kind, tmp_path, on_day):
+    """Only bill 871's $90.60, which an item lists: the not-posted row's No item and Decided cells hold no line, and nothing
+    on the table is decided by a person (the All row's Decided cell). They read "none", never "$0"."""
+    listed_90_60_and_a_gap_of_60_cents(kind.conn)
+    kind.conn.execute("DELETE FROM lines WHERE patient_control_number = 'ZZ00T0870C001'")
+    kind.conn.commit()
+    kind.reopen()
+    audit(kind.conn, AFTER)
+    on_day(AFTER)
+    out = _node(tmp_path, {"t": sc.money_table(kind.conn, AFTER)})
+    every = re.search(r'<tr class="rs-table-all">.*?</tr>', out["panel"], re.S).group(0)
+    for row, none_at in ((out["rows"]["not_posted"], [1, 3]), (every, [3])):
+        cells = [x.strip() for x in re.findall(r'<td class="num">(.*?)</td>', row, re.S)]
+        assert not [x for x in cells if ZERO.search(x)], cells
+        assert [i for i, x in enumerate(cells) if '<span class="muted">none</span>' in x] == none_at, cells
+
+
+# ======================================= 11. the account of the payments' own adjustments, said with its dollars
+def test_the_takebacks_note_never_says_0_taken_back_when_only_money_was_paid_back(kind):
+    """The payer's whole payments only paid money back (an 835 PLB WO below zero: $5 returned); nothing was taken."""
+    c = kind.conn
+    background(c)
+    span(c)
+    lk = remit(c, "2026-09-01", "ZZ00T0880C001", [("99213", 150, 90, [("CO", "45", 60)], SVC2)])[0]
+    tk = tk_of(c, lk)
+    ema_check(c, "CHK-880", "2026-09-05", "2026-09-05", trace_key=tk)
+    plb(c, tk, "WO", "ZZ00T0880C001", -500, "TESTCARE HEALTH", "2026-09-01")
+    ema_line(c, 880, svc=SVC2, cpt="99213", bill="ZZ00T0880", ins_paid=9500, contractual=6000, balance=0, status_class="paid")
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    assert a["plb"]["recouped_cents"] == 0 and a["plb"]["returned_cents"] == -500, a["plb"]
+    rows = {r["key"]: r for r in sc.money_table(kind.conn, AFTER)["latest"]["rows"]}
+    notes = " ".join(rows["takebacks"]["notes"])
+    assert not ZERO.search(notes) and "paid back $5" in notes, notes
+
+
+def _said(t: dict) -> str:
+    """Every word the money on the table says: its head, its lines, Today's line, the email's section and each row's notes."""
+    w = t["words"]
+    rows = (t.get("latest") or {}).get("rows") or []
+    return " | ".join([w["head"], w["today"]] + list(w["lines"]) + list(w["email"]) + [n for r in rows for n in r["notes"]])
+
+
+def test_money_a_payer_kept_as_a_claim_adjustment_or_paid_as_interest_is_said_with_its_dollars(kind):
+    """A payment's PLB CS of $40 (money the payer kept from the check that is not a fee) and an L6 of -$7 (interest paid)
+    land in the account's adjustment and interest buckets: both are said with their dollars (the owner's rule 1), on the
+    page's lines and on the takebacks and fees rows."""
+    c = kind.conn
+    lk = remit(c, "2026-04-10", "ZZ00T0981C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-04-01")])[0]
+    tk = tk_of(c, lk)
+    c.execute("UPDATE transactions SET payment_amount_cents = 5700 WHERE transaction_key = ?", (tk,))
+    plb(c, tk, "CS", "ADJUSTMENT", 4000, "TESTCARE HEALTH", "2026-04-10")
+    plb(c, tk, "L6", "INTEREST", -700, "TESTCARE HEALTH", "2026-04-10")
+    kind.reopen()
+    a = audit(kind.conn)
+    assert (a["plb"]["adjustment_cents"], a["plb"]["interest_cents"]) == (4000, -700)
+    t = sc.money_table(kind.conn, TODAY)
+    words = _said(t)
+    assert "kept $40 as claim adjustments" in words and "paid $7 of interest" in words, words
+    rows = {r["key"]: r for r in t["latest"]["rows"]}
+    assert any("$40" in n and "$7" in n for n in rows["takebacks"]["notes"]), rows["takebacks"]["notes"]
+
+
+def test_the_leads_sentences_for_one_bill_and_one_service_read_right(kind):
+    """One service paid twice by one payer while EMA holds one payment, and one bill paid on a check EMA posted that EMA has
+    no lines for: '1 service looks paid twice' and '1 bill ... has no lines in EMA to compare it with'."""
+    c = kind.conn
+    ema_check(c, "CHK-0", "2026-06-01", "2026-06-01")
+    tk1 = check(c, "2026-09-01", [("ZZ00T0054", SVC2, "99213", 90)])
+    tk2 = check(c, "2026-09-08", [("ZZ00T0054", SVC2, "99213", 90)])
+    ema_check(c, "CHK-1", "2026-09-05", "2026-09-05", trace_key=tk1)
+    ema_check(c, "CHK-2", "2026-09-12", "2026-10-20", trace_key=tk2)
+    ema_line(c, 554, svc=SVC2, cpt="99213", bill="ZZ00T0054", ins_paid=9000, balance=0, status_class="paid")
+    check(c, "2026-09-01", [("ZZ00T0056", SVC2, "99213", 90)])
+    tk3 = check(c, "2026-09-02", [("ZZ00T0057", SVC2, "99213", 70)])
+    ema_check(c, "CHK-3", "2026-09-06", "2026-09-06", trace_key=tk3)
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    p = a["rows"]["not_posted"]
+    assert (p["paid_twice_n"], p["nolines_n"]) == (1, 1)
+    lines = sc.money_table(kind.conn, AFTER)["words"]["lines"]
+    twice = [x for x in lines if "paid twice" in x]
+    nolines = [x for x in lines if "no lines in EMA" in x]
+    assert twice and twice[0].startswith("1 service looks paid twice"), twice
+    assert nolines and "1 bill paid on checks EMA posted has no lines in EMA to compare it with" in nolines[0], nolines
+
+
+# ======================================= 12. a damaged blindness reading or summary never takes a page down
+def test_money_table_stands_when_the_stored_blindness_reading_is_damaged(kind):
+    from remitwatch.detect import ensure_schema
+    ensure_schema(kind.conn)
+    background(kind.conn)
+    audit(kind.conn, AFTER)
+    au = copy.deepcopy(sc.meta_get(kind.conn, sc.K_AUDIT))
+    au["latest"]["blind"] = {"cents": 500, "sources": 7}
+    sc.meta_set(kind.conn, sc.K_AUDIT, au)
+    kind.conn.commit()
+    t = sc.money_table(kind.conn, AFTER)
+    assert t["measured"] and any("RemitWatch cannot check $5" in x for x in t["words"]["lines"]), t["words"]["lines"]
+
+
+def test_the_data_tab_page_stands_on_a_damaged_audit_summary(kind, tmp_path, on_day):
+    """Figures of the stored summary that are not numbers (a dict, a list, text) and a day or totals that cannot be read:
+    the Data tab's page shows no "NaN" and no "[object Object]"."""
+    background(kind.conn)
+    audit(kind.conn, AFTER)
+    au = copy.deepcopy(sc.meta_get(kind.conn, sc.K_AUDIT))
+    au["latest"].update(gaps_n={"n": 2}, gaps_cents="x", today=5, totals="abc", gaps_owed_back_n=[1], wasted_n={"n": 2})
+    sc.meta_set(kind.conn, sc.K_AUDIT, au)
+    kind.conn.commit()
+    on_day(AFTER)
+    ops = _node(tmp_path, {"s": sc.panel(kind.conn)})["ops"]
+    assert "NaN" not in ops and "[object Object]" not in ops, ops[:2000]
+    assert "of an unknown day" in ops, ops[:2000]
