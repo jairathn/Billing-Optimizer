@@ -9,8 +9,10 @@ pages' tools are modules of their own, registered in TOOL_MODULES below: Today, 
 (ask_status); one item in full, a payer's rules and the Providers tab's clinician figures (ask_items: for everyone signed
 in, since Ask is not locked to the owner, the owner's decision of 7 Dec 2026, though the Providers tab itself keeps the
 owner's password); the Rates tab, the Contracts table, Bigger wins and the analysis pages' counts (ask_rates); Fees &
-takebacks and the Write-off policy page (ask_money); the Results tab's Collections panel (ask_collections); and the
-read-only query where no page has the figure (ask_query). So every
+takebacks and the Write-off policy page (ask_money); the Results tab's Collections panel (ask_collections); the pages no
+other tool reads, the Progress tab, the Data tab's panels, the Faxes page's batch, Listed by mistake, the team's week, the
+visit notes appeals wait for and the Calculator (ask_pages); and the read-only query where no page has the figure
+(ask_query). So every
 figure it gives is the one the pages show (CLAUDE.md, "The dashboard is the answer"). On request it makes a document of those figures (Word, Excel, CSV or PDF), which goes
 back to the browser to save and is kept nowhere. It knows which screen the person is on. It decides nothing: no state,
 outcome, closure or record changes, and it reads nothing a signed-in person could not read on the pages.
@@ -106,10 +108,28 @@ LIST_WORDS = {
     "waiting": "worked and waiting on the payer (billers' items)",
     "follow_ups_due": "waiting items whose follow-up day has come (billers' items)",
     "all_listed": "every billers' item in Work now or waiting",
+    # the Worklist's other states (desk.js WL_STATES, in its words): the items the closed states keep
+    "done": "the Worklist's state Done",
+    "accepted": "the Worklist's state Accepted",
+    "expired": "the Worklist's state Expired",
+    "cant_check": "the Worklist's state Can't be checked",
+    "skin_policy": "the Worklist's state Skin substitutes, not pursued",
+    "traced": "the Worklist's state Waiting: something happened on the claim",
 }
+STATE_LISTS = ("done", "accepted", "expired", "cant_check", "skin_policy", "traced")
 CATEGORIES = ("denial", "bundling", "downcoding", "underpayment", "owner")
 SERVICES = ("skin_substitute", "radiation", "other")
-DEADLINES = {"any": "", "week": "week", "month": "month", "missed": "missed", "valid": "valid"}
+# the Worklist's filing-date filter (today.js WL_DEADLINES), in its words
+DEADLINE_WORDS = {"any": "Any date (the default)", "valid": "Window still open", "week": "Closes within 7 days",
+                  "month": "Closes within 30 days", "decide": "To decide (no filing date, paid in the last 120 days)",
+                  "older": "No filing date, paid before that", "followup": "Sent over 30 days ago, not paid",
+                  "missed": "Window closed in the last 30 days", "none": "No filing date", "expired": "Window closed"}
+DEADLINES = {k: ("" if k == "any" else k) for k in DEADLINE_WORDS}
+# what EMA shows (desk.js WL_EMA), in its words
+EMA_WORDS = {"auto_written_off": "EMA wrote it off when the denial posted", "written_off": "Written off in EMA",
+             "contractual": "Written off as contractual", "paid_other": "Paid by another payer in EMA",
+             "on_ar": "On EMA's A/R", "ema_only": "Only in EMA's reports", "worked": "Worked in EMA",
+             "unworked": "Nobody has worked these"}
 DIMS = {"payer": "payer_group", "category": "category", "signal": "signal", "code": "procedure_code"}
 SORTS = {"value": "value", "dollars": "shortfall"}
 FID = re.compile(r"[0-9a-f]{24}")
@@ -121,7 +141,10 @@ _FILTERS = {
     "service": {"type": "string", "enum": list(SERVICES), "description": "Only skin substitutes, radiation, or the rest (other)."},
     "code": {"type": "string", "description": "Only this procedure code, e.g. 99213 or 17311."},
     "signal": {"type": "string", "description": "Only this finding type, e.g. DENIED_AUTH, as group(by='signal') returns it."},
-    "deadline": {"type": "string", "enum": list(DEADLINES), "description": "any (default); week or month: the window closes within it; missed: past it."},
+    "deadline": {"type": "string", "enum": list(DEADLINES), "description": "The Worklist's filing-date filter: "
+                 + "; ".join(f"{k}: {v}" for k, v in DEADLINE_WORDS.items()) + "."},
+    "ema": {"type": "string", "enum": list(EMA_WORDS), "description": "The Worklist's EMA filter, what EMA shows: "
+            + "; ".join(f"{k}: {v}" for k, v in EMA_WORDS.items()) + "."},
 }
 _CELL = {"type": ["string", "number", "null"]}
 TOOLS = [
@@ -143,9 +166,10 @@ TOOLS = [
                                        "finding type, action and the person who worked it, lists no page draws), what was "
                                        "lost, the outcomes of the worked items, whether the work made the difference (the "
                                        "lift), cost and return, hours saved, denials month by month (lines denied over lines "
-                                       "answered, dollars denied, by payer group, rising and falling reasons), and the "
+                                       "answered, dollars denied, by payer group, rising and falling reasons), the "
                                        "scoreboard (recovered, lost to deadlines, at risk in the next 14 days, given up, week "
-                                       "by week). Use it for the denial rate.",
+                                       "by week), every item by its state right now (Done, Accepted, Expired...), and the "
+                                       "spot checks' agreement rate. Use it for the denial rate.",
      "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "make_document", "description": "Make a file the person can download from the chat: a Word document (docx), an "
                                              "Excel workbook (xlsx), a CSV, or a PDF. Use only figures the other tools "
@@ -221,6 +245,18 @@ def _given(args: dict, view: str, takes: dict) -> None:
     if extra:
         raise ToolError(f"The {view} view does not take {', '.join(extra)}; it takes "
                         f"{', '.join(sorted(takes[view])) or 'no other input'}.")
+
+
+def _takes(args: dict, props: Any, what: str) -> None:
+    """A tool (or a document's list block) answers only for the inputs its definition names: one it does not take
+    (payer_group for payer, a year or a month to a count, a state) is told to the model, never dropped quietly, which
+    would give the whole list's figure as the one asked for. An empty value is no input."""
+    if not isinstance(props, dict):
+        return
+    extra = sorted(str(k) for k, v in args.items() if k not in props and v not in (None, "", [], {}, False))
+    if extra:
+        raise ToolError(f"{what} does not take {', '.join(extra)}; it takes {', '.join(sorted(props)) or 'no input'}. "
+                        "Ask again with those, or say the figure cannot be had that way.")
 
 
 def _text(v: Any, n: int = 80, what: str = "A filter value") -> str:
@@ -312,17 +348,20 @@ def _finding_type(typed: str) -> str:
 def _go(args: dict) -> dict:
     """The Worklist filter (api_ema._where's `go`) a tool call asks for."""
     a, ema = _api(), _ema()
-    lst = _word(args.get("list") or "work_now", LIST_WORDS, "Unknown list: use work_now, owner_line, waiting, follow_ups_due or all_listed.")
+    lst = _word(args.get("list") or "work_now", LIST_WORDS, "Unknown list: use " + ", ".join(LIST_WORDS) + ".")
     go = {"work_now": lambda: dict(ema.TODO_GO), "owner_line": lambda: dict(a.OWNER_GO),
           "waiting": lambda: {"state": "waiting", "status": "all", "deadline": ""},
           "follow_ups_due": lambda: {"state": "followup_due", "status": "all", "deadline": ""},
-          "all_listed": lambda: {"state": "work_now,waiting", "status": "all", "deadline": ""}}[lst]()
+          "all_listed": lambda: {"state": "work_now,waiting", "status": "all", "deadline": ""},
+          **{k: (lambda k=k: {"state": k, "status": "all", "deadline": ""}) for k in STATE_LISTS}}[lst]()
     if args.get("category") not in (None, ""):
         go["category"] = _word(args["category"], CATEGORIES, "Unknown category: use denial, bundling, downcoding, underpayment or owner.")
     if args.get("service") not in (None, ""):
         go["family"] = _word(args["service"], SERVICES, "Unknown service: use skin_substitute, radiation or other.")
     if args.get("deadline") not in (None, ""):
-        go["deadline"] = DEADLINES[_word(args["deadline"], DEADLINES, "Unknown deadline: use any, week, month, missed or valid.")]
+        go["deadline"] = DEADLINES[_word(args["deadline"], DEADLINES, "Unknown deadline: use " + ", ".join(DEADLINES) + ".")]
+    if args.get("ema") not in (None, ""):
+        go["ema"] = _word(args["ema"], EMA_WORDS, "Unknown EMA filter: use " + ", ".join(EMA_WORDS) + ".")
     if args.get("payer") not in (None, ""):
         go["payer"] = _payer_group(_text(args["payer"], 80, "A payer group"))
     if args.get("code") not in (None, ""):
@@ -655,6 +694,50 @@ def _denials(x: Any) -> dict:
     return {k: v for k, v in out.items() if v not in (None, [], {})}
 
 
+LIVE_WORDS = ("Every item by its state right now, as the Results tab counts them: the closed states keep every item, the "
+              "owner's work and fees included, so a state's figure here is not Today's count of the billers' items.")
+SPOT_WORDS = ("The spot checks: items picked at random each day for a person to check against the claim; the agreement "
+              "rate is the share answered Agree. A figure rests on the checks answered (answered).")
+
+
+def _live(x: Any) -> dict:
+    """results.live_figures as the tab shows it: each state's items and dollars, the money at risk in the next 14 days,
+    given up without a decision, and the owner's open questions. Never the items' ids."""
+    from . import results
+    x = x if isinstance(x, dict) else {}
+
+    def nd(v: Any) -> dict:
+        v = v if isinstance(v, dict) else {}
+        return {"items": int(v.get("n") or 0), "dollars": _dollars(v.get("cents"))}
+    out = {"states": [dict(state=k, words=results.STATE_LABELS.get(k, k), **nd(v)) for k, v in (x.get("states") or {}).items()],
+           "at_risk_next_14_days": nd(x.get("at_risk")), "given_up_without_a_decision": nd(x.get("given_up")),
+           "given_up_still_recoverable": nd(x.get("given_up_recoverable")), "owner_work": nd(x.get("owner_work")),
+           "words": LIVE_WORDS}
+    if isinstance(x.get("given_up"), dict) and x["given_up"].get("basis"):
+        out["given_up_basis"] = str(x["given_up"]["basis"])[:600]
+    return out
+
+
+def _spot(x: Any) -> dict:
+    """results.spot_summary as the tab shows it: picked, answered, the agreement overall, by stratum, by finding type and
+    week by week, and each disagreement's stratum, type, payer group, reason and who answered. Never the note a person
+    typed (free text that may name a patient), nor an item's id."""
+    from .ask_status import _say
+    x = x if isinstance(x, dict) else {}
+
+    def rate(r: dict) -> dict:
+        return {"answered": r.get("n"), "agree": r.get("agree"), "rate": r.get("rate")}
+    return {"picked": x.get("picked"), "answered": x.get("answered"), "agree": x.get("agree"), "rate": x.get("rate"),
+            "by_stratum": [dict(stratum=r.get("label") or r.get("key"), **rate(r)) for r in x.get("by_stratum") or []],
+            "by_finding_type": [dict(type=r.get("key"), **rate(r)) for r in (x.get("by_signal") or [])[:20]],
+            "by_week_newest_first": [dict(week=r.get("key"), **rate(r)) for r in (x.get("by_week") or [])[::-1][:20]],
+            "disagreements_newest_first": [{"day": r.get("day"), "stratum": r.get("stratum"), "type": r.get("signal"),
+                                            "payer": r.get("payer_group"), "reason": r.get("reason_label") or r.get("reason"),
+                                            "who": r.get("who"), "basis": _say(r.get("basis"), 300)}
+                                           for r in (x.get("disagreements") or [])[::-1][:20]],
+            "words": SPOT_WORDS}
+
+
 def tool_results(args: dict, ctx: dict) -> dict:
     """The Results tab (GET /api/results), the panels it draws: the money brought back, what was lost, the outcomes, the
     work, the lift, cost and return, hours saved, denials month by month and the scoreboard. Worked out as the route works
@@ -667,23 +750,31 @@ def tool_results(args: dict, ctx: dict) -> dict:
         d, updating = api_results._ensure(conn)
         t = api_results._today()
         board = results.scoreboard(conn, t)
+        # "Every item by its state right now" and the spot checks' agreement, as the tab reads them (results_page): counted
+        # at the moment of asking on both hosts; the spot checks read, never picked (the route picks the day's on its
+        # first ask: Ask changes nothing)
+        live = results.live_figures(conn, t)
+        st = api_results._state()
+        spot = results.spot_summary(results.spot_rows_all(conn if st is None else None, st, t,
+                                                           files=results.StateFiles(st, t) if st is not None else None))
         roi = hours = None
         if d:
-            settings = results.read_settings(conn, api_results._state())
+            settings = results.read_settings(conn, st)
             roi = results.roi(d, settings, t)
             hours = results.hours_saved(d.get("hours_counts"), settings)
     finally:
         conn.close()
+    now = {"items_by_state": _live(live), "spot_checks": _spot(spot)}
     if not d:
         return {"ready": False, "message": "The Results figures are worked out by the next analysis run.",
-                "scoreboard": _trim(board, many=SCOREBOARD_WEEKS)}
+                "scoreboard": _trim(board, many=SCOREBOARD_WEEKS), **now}
     money = _trim(d.get("money"))
     if isinstance(money, dict) and any(k in money for k in MONEY_LISTS):
         money["lists_words"] = MONEY_LISTS_WORDS
     out = {"ready": True, "as_of": d.get("at"), "money_brought_back": money, "lost": _trim(d.get("lost")),
            "outcomes": _trim(d.get("outcomes")), "work": _trim(d.get("work")), "lift": _trim(d.get("lift")),
            "roi": _trim(roi), "hours": _trim(hours), "denials": _denials(d.get("denials")),
-           "scoreboard": _trim(board, many=SCOREBOARD_WEEKS)}
+           "scoreboard": _trim(board, many=SCOREBOARD_WEEKS), **now}
     if updating:
         out["updating"] = UPDATING_WORDS
     return {k: v for k, v in out.items() if v not in (None, {}, [])}
@@ -872,6 +963,7 @@ def _full_list(flt: Any) -> dict:
     The rows go into the file only; the model is told how many and their dollars, never the rows."""
     if not isinstance(flt, dict):
         raise ToolError("A list block takes the Worklist's filters, as list_items does.")
+    _takes(flt, dict(_FILTERS, sort=None), "A list block")
     sort = SORTS[_word(flt.get("sort") or "value", SORTS, "Sort by value or dollars.")]
     _need_analysis()
     go = _go(flt)
@@ -950,6 +1042,11 @@ def tool_document(args: dict, ctx: dict) -> dict:
                                            "cut": x["cut"]} for x in lists]
     if query_rows:
         out["rows_written"] = query_rows
+    if lists or query_rows:
+        # figures the server wrote that the model never saw: the blind spot beside them, as the Worklist's banner says it
+        bl = _blind_spot(ctx)
+        if bl:
+            out["blind_spot"] = bl
     return out
 
 
@@ -963,7 +1060,7 @@ _TOOLS0, _RUN0 = TOOLS, RUN
 # the tools of the other pages, each in a module of its own (ask_*.py): TOOLS (definitions) and RUN ({name: fn(args,
 # ctx)}), using this module's helpers. Each tool is defined in one module (tests/test_chat.py keeps it so): one item, the
 # Providers tab and a payer's rules are ask_items'
-TOOL_MODULES: tuple = ("ask_query", "ask_status", "ask_items", "ask_rates", "ask_money", "ask_collections")
+TOOL_MODULES: tuple = ("ask_query", "ask_status", "ask_items", "ask_rates", "ask_money", "ask_collections", "ask_pages")
 
 
 _PENDING: set = set()      # modules still being imported when this one plugged the rest in
@@ -1007,8 +1104,11 @@ def _quiet(exc: BaseException, what: str) -> BaseException:
 TOOL_FAILED = ("That lookup failed in a way Ask could not put in words (the site's log keeps it). Try another tool or "
                "another way of asking.")
 # the figure tools whose figures a feed that is behind leaves out of date: their answers carry the blind spot every page
-# shows while it lasts (the owner's rule 3, "Blindness is loud")
-BLIND_TOOLS = ("count", "group", "list_items", "breakdown", "payments", "policy", "results")
+# shows while it lasts (the owner's rule 3, "Blindness is loud": every page, so every tool of a page's money figures; today
+# and health say it in their own parts, as Today and the Data tab do, and a document says it beside the lists and rows the
+# server wrote into it, tool_document)
+BLIND_TOOLS = ("count", "group", "list_items", "breakdown", "payments", "policy", "results", "collections", "rates", "providers",
+               "provider", "query", "pages")
 
 
 def _blind_spot(ctx: dict) -> Optional[dict]:
@@ -1046,7 +1146,13 @@ def run_tool(name: str, args: Any, ctx: Optional[dict] = None) -> tuple[dict, bo
         return {"error": f"{name} takes its inputs as an object, for example {{\"list\": \"work_now\"}}."}, True
     ctx = ctx if ctx is not None else {"files": []}
     try:
+        schema = next((t.get("input_schema") or {} for t in TOOLS if t["name"] == name), {})
+        takes = schema.get("properties") or {} if schema.get("additionalProperties") is False else None
+        if takes is not None and name == "make_document":
+            _takes(args, takes, f"The {name} tool")         # before: the document would be made and offered
         out = RUN[name](args, ctx)
+        if takes is not None:
+            _takes(args, takes, f"The {name} tool")         # after: a tool's own words for an input come first
     except ToolError as exc:
         return {"error": str(exc)}, True
     except HTTPException as exc:
@@ -1062,10 +1168,13 @@ def run_tool(name: str, args: Any, ctx: Optional[dict] = None) -> tuple[dict, bo
 
 
 # ----------------------------------------------------------------------------------------------------------- the model
+# every place the app routes to and the Ask panel sits on (static/shell.js NAMES, all but Setup: tests/test_chat.py keeps
+# them the same)
 SCREENS = {"today": "Today", "denials": "Denials", "bundling": "Bundling & modifiers", "downcoding": "Downcoding",
            "contracts": "Contracts & underpayment", "fees": "Fees & takebacks", "worklist": "Worklist", "faxes": "Faxes",
            "wins": "Bigger wins", "results": "Results", "progress": "Progress", "data": "Data", "providers": "Providers",
-           "calculator": "Calculator", "rates": "Rates", "more": "More", "alerts": "Alerts", "upload": "Upload"}
+           "calculator": "Calculator", "rates": "Rates", "more": "More", "alerts": "Alerts", "upload": "Upload",
+           "policy": "Write-off policy", "overview": "Overview", "explorer": "Who and what", "payers": "Payers and rates"}
 
 
 def system_prompt() -> str:
@@ -1085,8 +1194,11 @@ def system_prompt() -> str:
             "analysis pages' counts (breakdown: Who & what, the Overview, Payers & rates, trends, denial causes); fees, "
             "takebacks and insurer payments (payments); the Write-off policy page and money given up without a decision "
             "(policy); the practice's collections by month posted, patients included, and the A/R by age (collections); "
-            "and what RemitWatch's work has brought back, by payer, type, action and the staff member who worked it "
-            "(results; the Results tab). A person's name in a question is usually a clinician (use providers) or a staff "
+            "and what RemitWatch's work has brought back, by payer, type, action and the staff member who worked it, "
+            "every item by its state and the spot checks (results; the Results tab); and the pages no other tool reads "
+            "(pages: the Progress tab, the Data tab's What is loaded, EMA panels and missing remittance weeks, the Faxes "
+            "page's appeal-everything batch, Listed by mistake, the team's week, the visit notes appeals wait for, and "
+            "the Calculator with Medicare's ASC rates). A person's name in a question is usually a clinician (use providers) or a staff "
             "member (use results); look before saying you cannot answer.\n"
             "Words: Work now is the billers' list of claims to work now. The owner's line is contract questions the owner "
             "settles with payers; it is not in Work now. Waiting items were worked and wait on the payer. A service is "
@@ -1125,11 +1237,24 @@ def _screen(raw: Any) -> str:
 _CODE_SHAPE = re.compile(r"(?i)^(?:(?:CO|PR|OA|PI|CR)-?\d{1,3}[A-Z]?|[A-Z]{1,2}\d{1,4}|[A-Z]?\d{4,5}[A-Z]?(?:-[A-Z0-9]{2})*|"
                          r"\d{4}-(?:0[1-9]|1[0-2])(?:-\d{2})?)$")
 _ID_SHAPE = re.compile(r"\b(?=(?:[A-Za-z-]*\d){3})(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]{4,}[A-Za-z0-9]\b")
-_DIGIT_RUN = re.compile(r"(?<![\w.$,])\d(?:[- ]?\d){5,}(?![\w,])")
+# a run of six digits or more, a comma before or after it too ("member 123456789, still open?", "4401234567,4401234568"):
+# an amount written with commas (1,234,567) never makes one, its groups being three digits; a decimal's or a dollar
+# amount's digits (0.1234567, $123456) are kept
+_DIGIT_RUN = re.compile(r"(?<![\w.$])\d(?:[- ]?\d){5,}(?!\w)")
+# codes (five digits) with their modifiers, as a person lists them ("99213 25", "99213 25 59", "99213 99214"): kept
+_CODE_RUN = re.compile(r"\d{5}(?:[- ]\d{2})*(?: \d{5}(?:[- ]\d{2})*)*")
 # two to five groups of letters and digits side by side, each holding a digit (an id typed in groups); masked when they
 # hold three digits or more and a letter, unless every group is a code or a modifier (CO-197 N386, G2211 25)
 _GROUPED = re.compile(r"(?<![\w-])[A-Za-z0-9-]*[0-9][A-Za-z0-9-]*(?: [A-Za-z0-9-]*[0-9][A-Za-z0-9-]*){1,4}(?![\w-])")
 _TYPED_WORD = re.compile(r"[^\W\d_][^\W\d_'\-]*(?:['\-][^\W\d_]+)*")
+# words a question writes with a capital beside a name that are never part of one (a sentence's first word, a question
+# word): kept where they stand beside a name the store holds, while any other capitalized word there goes with the name.
+# No word that is also a given name or a surname (Will, May, Grant, Mark, Bill, Can, An, Do)
+_NOT_NAMES = frozenset("what which who whom whose why how when where is was were are does did has have had could should "
+                       "would the and or for from to of in on at by with about please thanks show list tell give find "
+                       "check any all our my this that these those there it we you patient patients claim claims denial "
+                       "payer insurance medicare medicaid".split())
+NEIGHBOUR_ROUNDS = 3         # a name's other words on each side of the one the store holds (Mary Ann Quillbane)
 _MON = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
 _MONTHS3 = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 # a full date as people write one: 2/29/1960 (or 02-29-60), 1960-02-29, February 29th, 1960, 29 Feb 1960
@@ -1146,6 +1271,8 @@ _MASKER: dict = {}
 _MASK_LOCK = threading.Lock()
 MASK_TTL = 900               # the most a learned set is kept, even when the store has not changed
 MASK_AWAY = "Ask cannot check your question for patients' names just now. Try again in a minute."
+MASK_NEEDS_RUN = ("Ask cannot check your question for patients' names until the analysis has run once since this update. "
+                  "Press Run the analysis now on the Data tab, then ask again.")
 
 
 class MaskUnavailable(ToolError):
@@ -1166,8 +1293,9 @@ def _revision(conn) -> tuple:
     """The revision of the database a connection reads: its file by time and size, and the size of its write-ahead log.
     A write grows the log, and the checkpoint that empties it writes the file, so a store's revision changes with every
     write (a remittance read, a name corrected), while a plain read changes nothing (the log's own time does change: SQLite
-    makes it afresh when a connection opens a store no other holds). A serverless host's copy of the dashboard has a new
-    file for each version it fetches."""
+    makes it afresh when a connection opens a store no other holds); while the log holds writes, its header and the log
+    index's header too, since a write after a checkpoint reuses the log without growing it. A serverless host's copy of
+    the dashboard has a new file for each version it fetches."""
     path = ""
     for r in conn.execute("PRAGMA database_list"):
         if r[1] == "main":
@@ -1180,17 +1308,36 @@ def _revision(conn) -> tuple:
         except OSError:
             out.append(None)
         try:
-            out.append(os.stat(path + "-wal").st_size)
+            wal = os.stat(path + "-wal").st_size
         except OSError:
-            out.append(None)
+            wal = None
+        out.append(wal)
+        if wal:
+            # a write after a checkpoint reuses the log from its start without growing it or touching the store file:
+            # the log's header (its salts change when it starts again) and the log index's header (the last frame
+            # committed and its checksum, which every commit changes; SQLite's documented WAL format) tell it. A plain
+            # read changes neither; an empty log (a store no other connection holds) has none to read
+            out.append(_head(path + "-wal", 0, 32))
+            out.append(_head(path + "-shm", 16, 40))
     return tuple(out)
+
+
+def _head(path: str, start: int, end: int) -> Optional[bytes]:
+    """Bytes start..end of a file, None when it cannot be read."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(start)
+            return fh.read(end - start)
+    except OSError:
+        return None
 
 
 def _masks():
     """The patients' names to mask (remitwatch.name_mask.Masks), learned again whenever the store has changed (at most
     MASK_TTL seconds apart): on a server from the store itself; on a serverless host from the table the run wrote into the
     dashboard's copy (the copy holds only the items' claims; the table holds the whole store's names, hashed). When the
-    store cannot be read, the last set learned stands; when none was learned, MaskUnavailable."""
+    store cannot be read, a read inside the learning fails, or a copy carries no table (one built before it), the last set
+    learned stands; when none was learned, MaskUnavailable."""
     from . import name_mask, runlog
     site = _site()
     with _MASK_LOCK:
@@ -1206,12 +1353,12 @@ def _masks():
             rev = _revision(conn)
             if last is not None and _MASKER.get("rev") == rev and time.monotonic() - float(_MASKER.get("at") or 0) < MASK_TTL:
                 return last
-            masks = name_mask.masks_of(conn)
-        except Exception as exc:        # noqa: BLE001  (a store being written, a damaged table: as above)
+            masks = name_mask.masks_of(conn, copy=site[0] == "serverless")
+        except Exception as exc:        # noqa: BLE001  (a store being written, a damaged table, a copy with no names: as above)
             runlog.caught(_quiet(exc, "the names could not be learned"), "chat.mask", level="warning")
             if last is not None:
                 return last
-            raise MaskUnavailable(MASK_AWAY) from None
+            raise MaskUnavailable(MASK_NEEDS_RUN if isinstance(exc, name_mask.NoTable) else MASK_AWAY) from None
         finally:
             conn.close()
         _MASKER.clear()
@@ -1260,6 +1407,26 @@ def _name_spans(text: str, masks, capital: bool = False, taken: Optional[list] =
             x, y = folded[i], folded[j]
             if masks.pair(x, y) or (j == i + 1 and text[m.end():toks[j].start()] == " " and masks.word(x + y)):
                 hit.update((i, j))
+    # a capitalized word beside a name the store holds is the rest of that name, a word of the code's own too: the store
+    # holds HENDERSON, GRANT or MARK only as a pair with a word that is no name ("Quellina Henderson", "Mark Quillbane"),
+    # and AN not at all ("An Zorvathiq"), as the log scrubber masks them (runlog.Scrubber._names)
+    grow = sorted(hit)
+    for _round in range(NEIGHBOUR_ROUNDS):
+        more = []
+        for i in grow:
+            for j in (i - 2, i - 1, i + 1, i + 2):
+                if j < 0 or j >= len(toks) or j in hit:
+                    continue
+                a, b = (j, i) if j < i else (i, j)
+                w = toks[j].group(0)
+                if (len(w) < 2 or not w[:1].isupper() or folded[j] in _NOT_NAMES
+                        or not _NAME_GAP_RX.fullmatch(text, toks[a].end(), toks[b].start())):
+                    continue
+                hit.add(j)
+                more.append(j)
+        if not more:
+            break
+        grow = more
     return [(toks[i].start(), toks[i].end()) for i in sorted(hit)]
 
 
@@ -1312,7 +1479,7 @@ def mask_question(text: str) -> tuple[str, int]:
     for rx, year in _DATE_FORMS:
         take(rx, "[an old date]", keep=lambda m, y=year: not _old_date(m, y))
     take(_ID_SHAPE, "[an id]", keep=lambda m: bool(_CODE_SHAPE.match(m.group(0))))
-    take(_DIGIT_RUN, "[a number]", keep=lambda m: bool(_CODE_SHAPE.match(m.group(0))))
+    take(_DIGIT_RUN, "[a number]", keep=lambda m: bool(_CODE_SHAPE.match(m.group(0)) or _CODE_RUN.fullmatch(m.group(0))))
     take(_GROUPED, "[an id]", keep=lambda m: not _grouped_id(m.group(0)))
     spans += [(a, b, "[a name]") for a, b in _name_spans(t, _masks(), taken=[(a, b) for a, b, _w in spans])]
     return _apply(t, spans), len(spans)
@@ -1327,6 +1494,17 @@ def mask_names(text: str, capital: bool = True) -> str:
     return _apply(text, [(a, b, "[a name]") for a, b in _name_spans(text, _masks(), capital=capital)])
 
 
+def _cut(text: str, n: int) -> str:
+    """A text cut to n characters at a word's end: a word the cut falls inside is left out whole, so the first letters of
+    a name or the first digits of an id never go out where the whole would have been masked."""
+    if len(text) <= n:
+        return text
+    head = text[:n]
+    if re.match(r"[\w'\u2019\-]", text[n]):
+        head = re.sub(r"[\w'\u2019\-]+$", "", head)
+    return head
+
+
 def _history(raw: Any, screen: str = "") -> list[dict]:
     if not isinstance(raw, list) or not raw:
         raise HTTPException(400, "Send the question as messages: [{role, text}].")
@@ -1335,10 +1513,10 @@ def _history(raw: Any, screen: str = "") -> list[dict]:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or not isinstance(m.get("text"), str):
             raise HTTPException(400, "Each message is {role: user or assistant, text}.")
         if getattr(_api(), "SHOW_PHI", False):
-            text, hidden = m["text"].strip()[:MAX_CHARS], 0
+            text, hidden = _cut(m["text"].strip(), MAX_CHARS), 0
         else:
             try:
-                text, hidden = mask_question(m["text"].strip()[:MAX_CHARS])
+                text, hidden = mask_question(_cut(m["text"].strip(), MAX_CHARS))
             except MaskUnavailable as exc:      # no names to mask with: the question waits, never goes out unmasked
                 raise HTTPException(503, str(exc)) from None
         if hidden and m["role"] == "user":

@@ -25,6 +25,13 @@ from typing import Any, Iterable
 TABLE = "ask_mask"
 # the apostrophes a phone or a Mac types (’ ‘ ʼ), and the look-alikes, as the plain one the store's names hold
 APOSTROPHES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u02bc": "'", "\u2032": "'", "`": "'"})
+# the letters NFKD leaves whole (Đ, Ł, Ø have no decomposition): a Vietnamese, Polish, Danish, Icelandic or German name
+# typed with its own letters is the 835's plain spelling (DUVRANH for Đuvranh, LUKOVRANSKA for Łukovranska)
+_UNFOLDED = str.maketrans({"đ": "d", "ð": "d", "ł": "l", "ø": "o", "æ": "ae", "œ": "oe", "ß": "ss", "þ": "th", "ı": "i",
+                           "ħ": "h", "ŧ": "t", "ŀ": "l", "ŋ": "n", "ĸ": "k"})
+# how fold() folds: a copy's table written by another fold is read as none (read), and the copy is made again by the next
+# run (cloud.SERVING_BUILD changes with it), so a name is never compared under two folds
+MASK_VERSION = "2"
 _POSSESSIVE = re.compile(r"'s$")
 _JOINS = re.compile(r"['\-]")
 _NAME_WORD = re.compile(r"[^\W\d_]+(?:['\-][^\W\d_]+)*")
@@ -34,7 +41,7 @@ def fold(word: Any, possessive: bool = False) -> str:
     """A word of a name as the masker compares it: lower case, accents dropped, a typographic apostrophe as a plain one,
     and (for a typed word) a possessive taken off ("Pellandrix's" is the name)."""
     t = unicodedata.normalize("NFKD", str(word or "").translate(APOSTROPHES))
-    t = "".join(ch for ch in t if not unicodedata.combining(ch)).lower()
+    t = "".join(ch for ch in t if not unicodedata.combining(ch)).lower().translate(_UNFOLDED)
     if possessive:
         t = _POSSESSIVE.sub("", t)
     return t.strip("'-")
@@ -59,7 +66,7 @@ def learn(conn: sqlite3.Connection) -> tuple[set[str], set[str]]:
     from . import runlog
     sc = runlog.Scrubber()
     sc._code_words = runlog.SCRUB.code_words()      # the code's own words, read once a process (not again for each learning)
-    sc._learn_patients(conn)
+    sc._learn_patients(conn, strict=True)          # a read that fails is raised: no names is never taken for none held
     stop = sc.code_words() | runlog._NAME_STOP
     words: set[str] = set()
     pairs: set[str] = set()
@@ -165,26 +172,42 @@ def write_table(conn: sqlite3.Connection, schema: str = "", learned: tuple[set[s
     conn.execute(DDL.format(schema=pre))
     conn.execute(f"DELETE FROM {pre}{TABLE}")
     conn.executemany(f"INSERT OR IGNORE INTO {pre}{TABLE} (kind, h) VALUES (?, ?)",
-                     [("key", m.key.hex())] + [("w", h) for h in m.words] + [("p", h) for h in m.pairs])
+                     [("key", m.key.hex()), ("v", MASK_VERSION)] + [("w", h) for h in m.words] + [("p", h) for h in m.pairs])
     return len(m.words) + len(m.pairs)
 
 
 def read(conn: sqlite3.Connection) -> Masks | None:
-    """The masks a copy carries (ask_mask), or None when it carries none (a copy built before the table, or a store)."""
+    """The masks a copy carries (ask_mask), or None when it carries none: a store, a copy built before the table, or one
+    whose names were folded another way (MASK_VERSION)."""
     cur = conn.cursor()
     cur.row_factory = None
     if not cur.execute(f"SELECT 1 FROM sqlite_master WHERE type='table' AND name='{TABLE}'").fetchone():
         return None
     rows = cur.execute(f"SELECT kind, h FROM {TABLE}").fetchall()
     key = next((h for k, h in rows if k == "key"), None)
-    if key is None:
+    if key is None or next((h for k, h in rows if k == "v"), None) != MASK_VERSION:
         return None
     return Masks(bytes.fromhex(key), (h for k, h in rows if k == "w"), (h for k, h in rows if k == "p"))
 
 
-def masks_of(conn: sqlite3.Connection) -> Masks:
-    """The masks for a store or a copy: the table a copy carries, else learned from the names the database holds."""
+class NoTable(Exception):
+    """The dashboard's copy carries no names to mask with (built before the table, or by another fold): learned from the
+    copy alone, a patient whose claims have no item would not be masked, so the names cannot be checked until a run
+    makes the copy again."""
+
+
+def masks_of(conn: sqlite3.Connection, copy: bool = False) -> Masks:
+    """The masks for a store or a copy: the table a copy carries, else (a store) learned from the names it holds. A copy
+    (copy=True, a serverless host's) a run built without the table raises NoTable: it holds only the items' claims. The
+    empty copy a site starts with, before its first run, holds no names at all, as an empty store."""
     got = read(conn)
     if got is not None:
         return got
+    if copy:
+        cur = conn.cursor()
+        cur.row_factory = None
+        built = cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone() and \
+            cur.execute("SELECT 1 FROM meta WHERE key='cache:built'").fetchone()
+        if built:
+            raise NoTable("the dashboard's copy carries no names to mask with")
     return Masks.of(*learn(conn))

@@ -8,6 +8,7 @@ import base64
 import csv
 import io
 import json
+import os
 import re
 import sqlite3
 import time
@@ -16,6 +17,7 @@ import types
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.test_archive import frozen_hook  # noqa: F401  (a fixture: the archive's year baselines, as detection keeps them)
 from tests.test_features import PATIENT_SECRETS, patient_store
 
 H = {"X-Requested-With": "remitwatch"}
@@ -104,7 +106,7 @@ def test_an_answer_takes_its_figures_from_the_dashboards_own_count(site):
 
 PAGE_TOOLS = {"ask_query": ("schema", "query"), "ask_status": ("today", "health", "alerts"),
               "ask_items": ("item", "payer_rules", "providers", "provider"), "ask_rates": ("rates", "breakdown"),
-              "ask_money": ("payments", "policy"), "ask_collections": ("collections",)}
+              "ask_money": ("payments", "policy"), "ask_collections": ("collections",), "ask_pages": ("pages",)}
 
 
 def test_the_pages_tools_are_registered_once_each_and_offered_to_the_model(site):
@@ -283,6 +285,20 @@ def test_the_screen_the_person_is_on_comes_with_the_question(site):
         assert r.status_code == 200, r.text
         last = fake.sent[0]["messages"][-1]["content"]
         assert last == (f"{want}\nWhat is on this screen?" if want else "What is on this screen?"), (screen, last)
+
+
+def test_this_screen_is_named_on_every_page_the_panel_sits_on(site):
+    """chat.js sends the page's address (#policy, #explorer...) as the screen and the instructions say "this screen" means
+    it; Ask was not told the Write-off policy, Overview, Who and what, or Payers and rates page (the review of 8 Dec 2026).
+    Every place shell.js routes to (NAMES) but Setup, which loads no Ask panel, is named."""
+    from remitwatch import ask_items
+    names = ask_items.page_words("shell.js", "NAMES")
+    assert names and {"policy", "explorer", "overview", "payers"} <= set(names), names
+    for tab in sorted(k for k in names if k != "setup"):
+        r, fake = ask(site, [([text("Seen.")], "end_turn")], question="What does this screen show?", screen={"tab": tab})
+        assert r.status_code == 200, r.text
+        first = fake.sent[0]["messages"][-1]["content"]
+        assert first.startswith(f"[On screen: the {site.chat.SCREENS[tab]} page]"), (tab, first)
 
 
 @pytest.mark.parametrize("call", [("item", {"id": "f" * 24}), ("item", {"id": "1; DROP TABLE findings"})])
@@ -985,6 +1001,260 @@ def test_an_id_typed_in_groups_is_masked_and_codes_stay(named, typed, gone):
         assert kept in got, (kept, got)
 
 
+# ------------------------------------------------- names next to the cases the mend covered (the re-check of 8 Dec 2026)
+@pytest.fixture
+def rare(tmp_path, monkeypatch):
+    """Invented patients: a surname the code uses too beside a given name it does not (HENDERSON*QUELLINA, GRANT*ORVETTE),
+    a given name the code uses beside a surname it does not (QUILLBANE*MARK), a given name of two letters the scrubber keeps
+    out of the names (ZORVATHIQ*AN), and names whose letters NFKD does not fold, as the 835 writes them (DUVRANH,
+    LUKOVRANSKA, SORVANDEL: typed Đuvranh, Łukovranska, Sørvandel). Names off, on a server."""
+    from remitwatch.detect import Detector
+    from tests.test_features import build_store, clean_visits
+    store = build_store(tmp_path, clean_visits(1, 25, "99214", "223.65", "117.60") + [
+        _denied(500, "HENDERSON*QUELLINA"), _denied(501, "GRANT*ORVETTE"), _denied(502, "QUILLBANE*MARK"),
+        _denied(503, "ZORVATHIQ*AN"), _denied(504, "DUVRANH*TRELLA"), _denied(505, "LUKOVRANSKA*ZOFIRA"),
+        _paid(506, "SORVANDEL*BRIXEN")])
+    Detector(store, run_id="t").run()
+    store.close()
+    import remitwatch.api as api_mod
+    from remitwatch import api_chat
+    for k, v in (("DB_PATH", str(tmp_path / "s.sqlite")), ("PASSWORD", ""), ("SHOW_PHI", False)):
+        monkeypatch.setattr(api_mod, k, v)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    for name in ("REMITWATCH_CHAT", "REMITWATCH_CHAT_MODEL", "REMITWATCH_CHAT_EFFORT", "REMITWATCH_MODE", "REMITWATCH_STATE_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(api_chat, "_MASKER", fresh_masker())
+    return types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, monkeypatch=monkeypatch, tmp=tmp_path,
+                                 db=str(tmp_path / "s.sqlite"))
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_word_of_the_codes_own_beside_a_held_name_goes_with_the_name(rare, host):
+    """CLAUDE.md: a word of the code's own beside a name the store holds is masked (the log scrubber does it). The masker
+    masked the held word and left its neighbour: HENDERSON, GRANT and MARK are words of the code, held only as a pair
+    with a word that is no name, and AN not at all, so the patient's surname or given name reached the model."""
+    from remitwatch import runlog
+    assert {"henderson", "grant", "mark"} <= runlog.SCRUB.code_words() and "an" in runlog._TWO_LETTER_KEEP
+    if host == "serverless":
+        _serve_named(rare)
+    for typed, gone in (("What do we have open for Quellina Henderson?", ("Henderson", "Quellina")),
+                        ("And Orvette Grant's denial?", ("Grant", "Orvette")), ("Is Mark Quillbane paid?", ("Mark", "Quillbane")),
+                        ("Claims for An Zorvathiq?", ("An ", "Zorvathiq")), ("Is Mark J. Quillbane paid?", ("Mark", "Quillbane")),
+                        ("Zorvathiq, An: open?", ("An", "Zorvathiq"))):
+        got = seen(rare, typed).split("\n")[0]
+        assert not [w for w in gone if w in got], (typed, got)
+    # a sentence's own words beside the name stay, and the same words with no held name beside them stay
+    got = seen(rare, "What about Quillbane?").split("\n")[0]
+    assert got.startswith("What about [a name]"), got
+    for typed in ("Did Mark Henderson's claim get paid?", "Can you grant an extension?"):
+        assert seen(rare, typed) == typed
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_name_typed_with_letters_nfkd_leaves_whole_is_masked(rare, host):
+    """The mend folded accents by NFKD: Đ, Ł and Ø have no decomposition, so a Vietnamese, Polish or Danish name typed with
+    its own letters was not the 835's plain spelling and reached the model."""
+    if host == "serverless":
+        _serve_named(rare)
+    for typed, part in (("What about Trella Đuvranh?", "uvranh"), ("And Zofira Łukovranska?", "ukovranska"),
+                        ("Was Brixen Sørvandel paid?", "rvandel"), ("WAS BRIXEN SØRVANDEL PAID?", "RVANDEL")):
+        got = seen(rare, typed).split("\n")[0]
+        assert part not in got, (typed, got)
+
+
+def test_a_write_that_reuses_the_log_changes_the_revision(rare):
+    """_revision keyed on the store file's time and size and the log's size. A write after a checkpoint reuses the log from
+    its start without growing it or touching the store file (while another connection keeps the log: the server's cycle
+    runs in a child process on one connection), so the masker kept the old names for up to MASK_TTL."""
+    def rev():
+        c = rare.api.db()
+        try:
+            return rare.chat._revision(c)
+        finally:
+            c.close()
+    holder = sqlite3.connect(rare.db)              # the cycle, or any other connection that keeps the log in place
+    holder.execute("PRAGMA journal_mode=WAL")
+    holder.execute("CREATE TABLE IF NOT EXISTS pad (x)")
+    holder.executemany("INSERT INTO pad VALUES (?)", [("x" * 2000,) for _ in range(200)])
+    holder.commit()
+    holder.execute("PRAGMA wal_checkpoint(PASSIVE)")
+    try:
+        assert "Brixen" not in seen(rare, "Was Brixen Sorvandel paid?")      # the masker learns now
+        before = rev()
+        assert rev() == before                                                # a plain read changes nothing
+        size = os.path.getsize(rare.db + "-wal")
+        holder.execute("UPDATE claims SET patient_last='GRIMVALDE', patient_first='OSTRELLA' "
+                       "WHERE patient_control_number='CB0000506C017'")
+        holder.commit()
+        assert os.path.getsize(rare.db + "-wal") == size                      # the log was reused, not grown
+        after = rev()
+        got = seen(rare, "And Ostrella Grimvalde?").split("\n")[0]
+        holder.execute("UPDATE claims SET patient_last='TROMBELLIQ', patient_first='ASKEVA' "
+                       "WHERE patient_control_number='CB0000505C017'")      # a second write in the same log
+        holder.commit()
+        third = rev()
+        again = seen(rare, "And Askeva Trombelliq?").split("\n")[0]
+    finally:
+        holder.close()
+    assert before != after != third, (before == after, after == third)
+    assert "Grimvalde" not in got and "Ostrella" not in got, got
+    assert "Trombelliq" not in again and "Askeva" not in again, again
+
+
+def test_a_name_the_question_limit_cuts_is_left_out_whole(rare):
+    """The question was cut to MAX_CHARS before it was masked: a name the cut fell inside went out as its first letters.
+    A word the cut falls inside is left out whole."""
+    n = rare.chat.MAX_CHARS
+    q = ("x " * ((n - len("Mark Quill")) // 2)) + "Mark Quillbane"
+    assert q.strip()[:n].endswith("Quill")
+    got = seen(rare, q).split("\n")[0]
+    assert "Quill" not in got and len(got) <= n, got[-40:]
+    q = ("x " * ((n - len("member 12345")) // 2)) + "member 1234567890"
+    got = seen(rare, q).split("\n")[0]
+    assert "12345" not in got, got[-40:]
+
+
+def _old_copy(site, change):
+    """The dashboard's copy as a run of an earlier build left it: `change` run on it, put back in the state folder."""
+    import gzip
+
+    from remitwatch import cloud
+    from remitwatch.state import LocalState
+    st = LocalState(str(site.tmp / "state"))
+    p = site.tmp / "old-copy.sqlite"
+    p.write_bytes(gzip.decompress(st.get(cloud.SERVING)))
+    c = sqlite3.connect(str(p))
+    change(c)
+    c.commit()
+    c.close()
+    st.put(cloud.SERVING, gzip.compress(p.read_bytes()))
+    site.monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    site.monkeypatch.setattr(site.chat, "_MASKER", fresh_masker())
+
+
+@pytest.mark.parametrize("change", [lambda c: c.execute("DROP TABLE ask_mask"),
+                                    lambda c: c.execute("UPDATE ask_mask SET h='1' WHERE kind='v'")], ids=["no-table", "another-fold"])
+def test_a_copy_built_before_the_names_table_waits_for_a_run(rare, change):
+    """A serverless site keeps serving the copy it had until a run makes it again, and that copy has no ask_mask: the
+    masker learned from the copy alone, which holds only the items' claims, so a patient paid with no item reached the
+    model. Now the question waits, in words that say what to do, and a run makes the copy again (SERVING_BUILD 19)."""
+    from remitwatch import cloud
+    _serve_named(rare)
+    _old_copy(rare, change)
+    r, fake = ask(rare, [([text("x")], "end_turn")], question="Was Brixen Sorvandel paid?")
+    assert r.status_code == 503 and fake.sent == [], (r.status_code, r.text, fake.sent and fake.sent[0]["messages"][-1])
+    assert r.json()["detail"] == rare.chat.MASK_NEEDS_RUN
+    assert int(cloud.SERVING_BUILD) >= 19          # the first run after the release makes the copy again, with the names
+
+
+def test_a_copy_whose_names_could_not_be_read_is_made_without_them(rare, monkeypatch):
+    """The run learns the names for the copy with the masker's strict reading: a read that fails there no longer stops
+    the dashboard's copy, which is made all the same and carries no names, so Ask waits for a run that reads them."""
+    from remitwatch import name_mask
+
+    def unreadable(conn):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+    monkeypatch.setattr(name_mask, "learn", unreadable)
+    _serve_named(rare)
+    assert rare.c.get("/api/meta").status_code == 200
+    r, fake = ask(rare, [([text("x")], "end_turn")], question="Was Brixen Sorvandel paid?")
+    assert r.status_code == 503 and fake.sent == [] and r.json()["detail"] == rare.chat.MASK_NEEDS_RUN, (r.status_code, r.text)
+
+
+@pytest.mark.parametrize("typed,secret", [("Is member 123456789, still open?", "123456789"),
+                                          ("Patient SSN 123-45-6789, can you check?", "123-45-6789"),
+                                          ("Was check 880000001, from the payer applied?", "880000001"),
+                                          ("Claims 4401234567,4401234568 and the rest?", "4401234567"),
+                                          ("Claims 4401234567,4401234568 and the rest?", "4401234568")])
+def test_a_long_number_before_or_after_a_comma_is_masked(rare, typed, secret):
+    """_DIGIT_RUN ended with (?![\\w,]): a member number, an SSN or a check number followed by a comma, as prose writes one,
+    was never masked; amounts with commas never make a run of six digits, so they stay."""
+    got = seen(rare, typed).split("\n")[0]
+    assert secret not in got, got
+    kept = "Paid $1,234,567.89 and 1,234,567 lines, 0.1234567 of it."
+    assert seen(rare, kept) == kept
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_read_that_fails_inside_learning_is_never_taken_for_no_names(rare, host):
+    """runlog.Scrubber._learn_patients catches every sqlite3.Error itself and returns what it had: one failed read of the
+    claims (an I/O error, a damaged page) left no names at all, which the masker kept as learned, and the question went
+    out unmasked. The masker's learning raises it: the question waits (a server), and a serverless host masks from its
+    copy's table, which it reads without the claims."""
+    if host == "serverless":
+        _serve_named(rare)
+    real = rare.api.db
+
+    def failing():
+        conn = real()
+
+        def deny(action, a1, a2, db, src):
+            if action == sqlite3.SQLITE_READ and a1 == "claims":
+                return sqlite3.SQLITE_DENY       # stands for a read that fails: disk I/O error, a damaged page
+            return sqlite3.SQLITE_OK
+        conn.set_authorizer(deny)
+        return conn
+    rare.monkeypatch.setattr(rare.api, "db", failing)
+    rare.monkeypatch.setattr(rare.chat, "_MASKER", fresh_masker())
+    r, fake = ask(rare, [([text("x")], "end_turn")], question="What do we have for Trella Duvranh?")
+    if host == "server":
+        assert r.status_code == 503 and fake.sent == [], (r.status_code, r.text)
+        assert r.json()["detail"] == rare.chat.MASK_AWAY
+    else:
+        got = fake.sent[0]["messages"][-1]["content"].split("\n")[0]
+        assert r.status_code == 200 and "Duvranh" not in got and "Trella" not in got, (r.status_code, got)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_patient_whose_bills_the_archive_took_is_masked(tmp_path, monkeypatch, frozen_hook, host):  # noqa: F811
+    """The cold archive moves an old settled bill's 835 claims, 837 rows and items out of the store (archive.MOVED). The
+    masker learned only from the store, so a patient whose every bill was archived was no name it held: typed into a
+    question, the name reached the model, though Find a claim still opens the bill. The archive keeps the names it takes
+    (archive_names), and reads them once out of the files it wrote before (fill_names)."""
+    from remitwatch import archive
+    from remitwatch.store import Store
+    from tests.test_archive import NEW, OLD, TODAY, denial, detect, ingest, visits
+
+    def renamed(claim: str, last: str, first: str) -> str:
+        return claim.replace("NM1*QC*1*SAMPLE*PAT", f"NM1*QC*1*{last}*{first}")
+    store = Store(str(tmp_path / "s.sqlite"))
+    ingest(store, tmp_path, [(visits(1, 8, OLD) + [renamed(denial(50, OLD), "VELLORANDE", "QUISTA")], "20220415"),
+                             (visits(100, 8, NEW) + [renamed(denial(150, NEW), "TRAMBOLIQ", "ESKA")], "20260415")])
+    detect(store)
+    conn = store.conn
+    res = archive.run(conn, sink=archive.DirSink(str(tmp_path / "archive")), today=TODAY, run_id="a1", mode="file")
+    assert not res["errors"] and res["bills"] >= 1, res
+    assert conn.execute("SELECT COUNT(*) FROM claims WHERE patient_last='VELLORANDE'").fetchone()[0] == 0
+    store.close()
+    import remitwatch.api as api_mod
+    from remitwatch import api_chat
+    for k, v in (("DB_PATH", str(tmp_path / "s.sqlite")), ("PASSWORD", ""), ("SHOW_PHI", False)):
+        monkeypatch.setattr(api_mod, k, v)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    for name in ("REMITWATCH_CHAT", "REMITWATCH_CHAT_MODEL", "REMITWATCH_CHAT_EFFORT", "REMITWATCH_MODE", "REMITWATCH_STATE_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(api_chat, "_MASKER", fresh_masker())
+    site = types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, monkeypatch=monkeypatch, tmp=tmp_path,
+                                 db=str(tmp_path / "s.sqlite"))
+    if host == "serverless":
+        _serve_named(site)
+    got = seen(site, "Did Eska Tramboliq's claim get paid? And Quista Vellorande's 2022 one?").split("\n")[0]
+    assert "Tramboliq" not in got and "Eska" not in got, got                  # the patient the store holds
+    assert "Vellorande" not in got and "Quista" not in got, got               # the patient only the archive holds
+    # a file archived before archive_names: its names are read once out of the archive, then never again
+    conn = sqlite3.connect(str(tmp_path / "s.sqlite"))
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM archive_names WHERE last='VELLORANDE' AND first='QUISTA'").fetchone()[0] == 1
+        conn.execute("DELETE FROM archive_names")
+        conn.execute("UPDATE archive_files SET names_read = NULL")
+        conn.commit()
+        assert archive.fill_names(conn, archive.DirSink(str(tmp_path / "archive"))) >= 1
+        assert archive.fill_names(conn, archive.DirSink(str(tmp_path / "archive"))) == 0
+        assert conn.execute("SELECT COUNT(*) FROM archive_names WHERE last='VELLORANDE'").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
 # ------------------------------------------------------------------ documents a maker cannot hold (the review of 8 Dec 2026)
 def _with_a_vertical_tab(world, tmp_path) -> tuple[str, str]:
     """A copy of the invented store where one Work now item's payer group carries a vertical tab, as a name read from a
@@ -1152,6 +1422,31 @@ def test_a_wrong_typed_tool_input_is_told_to_the_model_in_words(host, call):
     (err, got), = tool_results(fake.sent)
     assert err is True and isinstance(got.get("error"), str) and got["error"], got
     assert got["error"] != host.chat.TOOL_FAILED, got          # the words say what was wrong, never only that it failed
+
+
+UNTAKEN = [("count", {"list": "work_now", "payer_group": "Anthem / BCBS"}), ("count", {"list": "work_now", "year": "2025"}),
+           ("list_items", {"list": "work_now", "month": "2026-03"}), ("group", {"list": "work_now", "by": "payer", "state": "waiting"}),
+           ("make_document", {"format": "csv", "title": "t", "blocks": [{"list": {"list": "work_now", "year": "2025"}}]}),
+           ("today", {"part": "counts", "payer": "Anthem / BCBS"})]
+
+
+@pytest.mark.parametrize("call", UNTAKEN, ids=lambda c: f"{c[0]}-{sorted(c[1])[-1]}")
+def test_an_input_a_tool_does_not_take_is_told_never_dropped(host, call):
+    """api_chat._given's own rule, which only the views kept: an input a tool does not take (a payer group for payer, a
+    year or a month to a count, a state) was dropped and the whole list's figure given, read as the one asked for. Every
+    tool, and a document's list block, tells it."""
+    got, err = host.chat.run_tool(*call, {"files": []})
+    assert err is True and "does not take" in got["error"], (call, got)
+    bad = sorted(call[1])[-1] if call[0] != "make_document" else "year"
+    assert bad in got["error"], got
+    # the same call without it is answered
+    ok = dict(call[1])
+    if call[0] == "make_document":
+        ok["blocks"] = [{"list": {"list": "work_now"}}]
+    else:
+        ok.pop(bad)
+    out, err2 = host.chat.run_tool(call[0], ok, {"files": []})
+    assert not err2, out
 
 
 def test_a_tools_own_failure_is_told_in_words_and_logged_by_its_kind(site, monkeypatch):
@@ -1419,7 +1714,11 @@ def test_a_short_list_says_how_many_the_list_holds(host):
 
 
 BLIND_CALLS = [("count", {"list": "work_now"}), ("group", {"list": "work_now", "by": "payer"}), ("list_items", {"list": "work_now"}),
-               ("breakdown", {}), ("breakdown", {"view": "overview"})]
+               ("breakdown", {}), ("breakdown", {"view": "overview"}),
+               # every page shows the banner: a document's list (the Worklist's own count and dollars), the Collections
+               # panel, the Rates tab and the pages tool's (the review of 8 Dec 2026)
+               ("make_document", {"format": "csv", "title": "Work now", "blocks": [{"list": {"list": "work_now"}}]}),
+               ("collections", {}), ("rates", {}), ("pages", {"view": "progress"})]
 
 
 @pytest.mark.parametrize("call", BLIND_CALLS, ids=[f"{n}-{a.get('view', '')}" for n, a in BLIND_CALLS])
