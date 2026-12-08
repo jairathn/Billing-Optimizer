@@ -123,8 +123,9 @@ be compared (`docs/SERVER_RUNBOOK.md`, "Which commit runs").
 - **The chain's last run.** After a run of the chain has analysed, one more run follows (`tidy`) when the work only a
   run that does not analyse does is due: the archive's pass (at most once a day; at once when the memory regulation asks
   for the tighter horizon), the provider tables and the Results figures the analysis had no time left for (a weekly email
-  due then waits for this run), and the weekly self-audit (a weekly email due then waits for it too, so it carries this
-  week's money on the table). It analyses nothing unless new files arrived meanwhile, and the chain ends there. The
+  due then waits for this run), and the weekly self-audit, once per ISO week (Monday to Sunday): the first press of a week
+  has a weekly email due then wait for it, so the email carries this week's money on the table, and a later press that
+  week sends the email at once. It analyses nothing unless new files arrived meanwhile, and the chain ends there. The
   self-audit runs only here: someone has to press Run the analysis now at least once a week, or Results, Today, the
   Data tab and the email say "Not measured this week" beside the last figure.
 - **What a run could not check.** The memory regulation still applies to a pressed run (it hands the analysis to a fresh

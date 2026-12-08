@@ -33,6 +33,8 @@ REAL_AUDIT_DUE = sc.audit_due          # taken before the Vercel box fixture tur
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SVC = "2026-09-20"
 TC = dict(payer_name="TESTCARE HEALTH", payer_id="TC001", cfi="CI")      # the invented payer's plan facts (remit's defaults)
+# a row of lines past their window with none that no usual payment sizes (those are counted with their charge)
+NO_UNSIZED_PAST = {"unsized_n": 0, "unsized_charge_cents": 0, "recent_unsized_n": 0, "recent_unsized_charge_cents": 0}
 
 
 @pytest.fixture(autouse=True)
@@ -252,7 +254,7 @@ def test_a_takeback_past_its_window_is_counted_past_the_window(kind):
     deadline = sc._appeal_end("Testcare Health", "other", "2026-05-01", "2026-03-02", **TC, paid=True)
     a = audit(kind.conn, plus(deadline, 10))
     assert a["rows"]["takebacks"]["gap_n"] == 0
-    assert a["past_window"]["takebacks"] == {"n": 1, "cents": 9000, "recent_n": 1, "recent_cents": 9000}
+    assert a["past_window"]["takebacks"] == {"n": 1, "cents": 9000, "recent_n": 1, "recent_cents": 9000, **NO_UNSIZED_PAST}
 
 
 # ============================================================================== 3. payment fees and the PLB account
@@ -650,7 +652,7 @@ def test_a_denial_past_its_window_is_counted_past_the_window_never_dropped(kind)
     kind.reopen()
     a = audit(kind.conn, plus(deadline, 10))
     assert a["rows"]["denials"]["gap_n"] == 0 and not gaps(kind.conn, "denials")
-    assert a["past_window"]["denials"] == {"n": 2, "cents": 18000, "recent_n": 1, "recent_cents": 9000}
+    assert a["past_window"]["denials"] == {"n": 2, "cents": 18000, "recent_n": 1, "recent_cents": 9000, **NO_UNSIZED_PAST}
     assert a["totals"]["on_table_cents"] == 0
     past = gaps(kind.conn, lst="past_window")
     assert [(x["key"], x["category"], x["cents"], x["deadline"]) for x in past] == [

@@ -597,6 +597,17 @@ dropped.
   it and never added (the owner's default). The share on the lists is in
   dollars with the share of the lines beside it, rounded down (99.6% never shows as 100%). Dollars are whole on the page
   and in the email, the exact cents on hover.
+- **One service, several kinds of money.** Every dollar is counted once and none is dropped. Two rules that find the same
+  kind of money on one service find the same dollars: the service is one line, of the first rule in the audit's order.
+  Money of the same kind from several checks is one line whose dollars are their sum: two checks EMA never posted, or a
+  check never posted and one EMA posted short, with both reasons kept. Money of different kinds on one service is two
+  lines, each in its own row: a check EMA posted short ($110 to post) and the payer's short payment against its own rate
+  ($10 to collect). A rule that reads what is still owed from EMA's own postings (EMA's automatic write-offs, a second
+  payer's or an open balance) counts only what is left beyond a payment EMA never posted on the same service: that
+  payment is on its own line, to post. A check EMA never posted counts what it paid a service net, never more than the
+  payers paid that service net in every remittance less what EMA holds on it: a payment taken back since is the
+  takeback's money to collect, never also money to post, and money EMA holds on the service was posted, whatever check
+  it came on. Each line is listed, decided or a gap by the items on its own service.
 - **The dollars of a line** are the audit's own: a denial's, an automatic write-off's or a claim never answered's usual
   payment for the code less what came in (up to EMA's own amount, said beside it: the owner's choice 2, so these figures
   dropped when 3c shipped), a short payment below the payer's rate, a second payer's or an open balance's EMA balance, a
@@ -624,9 +635,12 @@ dropped.
 - **A check EMA posted only in part.** For a bill paid on a check EMA matched, the bill's net 835 money (every remittance,
   from Production's first posting, a payment inside three weeks of EMA's newest posting counted only when it takes money
   back, the whole checks EMA never posted left out) against EMA's insurance money on the bill's lines: what is missing, up
-  to what the matched checks paid, is spread over the bill's services, largest first ("posted short"). A service one payer
-  paid twice while EMA holds one payment is counted apart (a possible refund); a bill EMA has no lines for is counted
-  apart too, not checked line by line.
+  to what the matched checks paid, is placed service by service first ("posted short"): on each service, the 835's net on
+  it less what EMA holds on it, largest first. The line is on the service EMA left short, so the item on that service
+  holds it. Only a remainder no service explains (a takeback EMA posted on a code no remittance names, for one) is spread
+  over the services the checks paid, largest first. Every cent is placed. A service one payer paid twice while EMA holds one
+  payment is counted apart (a possible refund); a bill EMA has no lines for is counted apart too, not checked line by
+  line.
 - **The four denial codes it left out.** 246 (a code reported for information) stays out. 209 (the patient cannot be
   billed; it may go to a next payer) is counted as a second payer never billed when a second payer that is not Medicaid
   is on file and nobody else answered, even when EMA wrote the balance off. 24 (capitation) is a denial like any other,
@@ -656,16 +670,22 @@ dropped.
   week's figure; every audit stays in the history). A week the audit did not run is a hole that says "not measured",
   never filled. New gaps are counted against the newest audit of an earlier week, so a run by hand in the same week keeps
   the week's new gaps and their alert (AUDIT_GAPS, keyed by the week).
-- **When it runs.** A server audits once a week by itself in its cycle. On Vercel the audit runs in the run that follows
-  a press of Run the analysis now (the chain's tidy run), so someone has to press at least once a week; the weekly email
-  waits for that run when the audit is due, so it carries this week's figure. A week nobody pressed, or a week the
-  self-regulation shed the audit under memory pressure, says "Not measured this week" with the last figure and its date.
+- **When it runs.** Once per ISO week (Monday to Sunday): the audit is due when no audit of the week exists, and a run by
+  hand counts for its week. A server audits by itself in the first cycle of each week, before that cycle's weekly email,
+  so the email carries the week's figure. On Vercel the audit runs in the run that follows a press of Run the analysis
+  now (the chain's tidy run), so someone has to press at least once a week: the first press of a week has its weekly
+  email wait for that run, so it carries this week's figure, and a later press that week sends it at once. The pages,
+  the email and the schedule read the same week, so "Not measured this week" (with the last figure and its date) means
+  no audit of this week exists: a week nobody pressed, or a week the self-regulation shed the audit under memory
+  pressure. The weeks cross a year's end as the calendar does (2026 has a week 53; Jan 1, 2027 is in it).
 - **Each figure opens its lines.** On the lists and decided by a person open the items that hold them; no item opens the
   lines with the month of service, the code, the payer group, the dollars and how RemitWatch holds the line (no item, or
   the item RemitWatch closed or expired by itself, which opens); a line no usual payment sizes says so with its charge,
-  never "$0". The bill shows only with names on, in the CSV too (a credit's EMA claim number likewise; a month's payment
-  fees has none). The Data tab's lists name a payer's reason by its code and a timely send in words, never a line's own
-  dates. The Data tab's lists take the same kinds (`/api/ops/selfcheck/audit/{gap,wasted,listed,held,past_window}?row=`).
+  never "$0", and so does every figure that holds one (Today's line, the panel's words, cells and hovers, the week's box,
+  the email's lines by kind, the Data tab): "1 line with no usual payment on file ($200 charged)". The bill shows only
+  with names on, in the CSV too (a credit's EMA claim number likewise; a month's payment fees has none). The Data tab's
+  lists name a payer's reason by its code and a timely send in words, never a line's own dates. The Data tab's lists
+  take the same kinds (`/api/ops/selfcheck/audit/{gap,wasted,listed,held,past_window}?row=`).
 - **The first audit with new rules.** Every new gap of any kind raises the alert AUDIT_GAPS (the owner's decision 9),
   naming each kind with its dollars. The first audit made by newer money rules than the audit it counts against names
   those rules in its alert: much of what it finds was there before and is counted for the first time (the owner's

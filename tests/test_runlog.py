@@ -1032,6 +1032,30 @@ def _poisoned(*_a, log=print, **_kw):
     raise ValueError(f"bad row for {FIRST} {LAST} born 02/29/1960, member {MEMBER}, MRN {MRN}")
 
 
+def audit_outputs(conn: sqlite3.Connection) -> dict[str, bytes]:
+    """What the weekly self-audit writes beside the logs, as text: meta selfcheck:audit (its summary, its weeks, the money on
+    the table) and the alerts table (AUDIT_GAPS and the rest). Asserts the audit ran: the planted cycle must reach it."""
+    from remitwatch import selfcheck as sc
+    au = sc.meta_get(conn, sc.K_AUDIT)
+    assert isinstance(au, dict) and au.get("latest"), "the weekly self-audit did not run in the planted cycle"
+    alerts = conn.execute("SELECT * FROM alerts").fetchall()
+    return {"meta:audit": json.dumps(au, ensure_ascii=False, default=str).encode("utf-8"),
+            "alerts": json.dumps([list(r) for r in alerts], ensure_ascii=False, default=str).encode("utf-8")}
+
+
+def cloud_chain(state, client, **kw) -> list[dict]:
+    """A run and every run of its chain, by the route's own rule (cloud.next_run, as tests/test_hook_review._chain does): the
+    chain's tidy run is the one that makes the weekly self-audit on this host."""
+    outs = [cloud.run_cloud_cycle(state, client, budget_s=600, email=False, **kw)]
+    hop = 0
+    while True:
+        nxt = cloud.next_run(outs[-1], hop)
+        if not nxt.get("trigger"):
+            return outs
+        hop += 1
+        outs.append(cloud.run_cloud_cycle(state, client, budget_s=600, email=False, trigger=nxt["trigger"]))
+
+
 def test_no_planted_identifier_reaches_any_log_byte_on_a_server(tmp_path, monkeypatch):
     fake = _note_reader(monkeypatch)
     db = str(tmp_path / "data" / "remitwatch.sqlite")
@@ -1050,7 +1074,9 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_server(tmp_path, monkey
                    "size": len(up), "gz": False, "received_at": "2026-11-20T10:00:00+00:00", "report_hint": None}, fh)
     monkeypatch.setattr(pipeline, "reread_waiting", _poisoned)
     printed: list = []
-    pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=False, log=printed.append)   # its own run log
+    reports = str(tmp_path / "reports")
+    # its own run log, the weekly self-audit and the weekly report
+    outs = [pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=True, report_dir=reports, log=printed.append)]
     # "Already worked or paid?" with the planted note, applied to the store at once as a server's request does; the next
     # cycle reads it (the states, the decision log, the track record, the Results figures) and logs as it goes
     store = Store(db)
@@ -1060,7 +1086,8 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_server(tmp_path, monkey
         store.conn.commit()
     finally:
         store.close()
-    pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=False, log=printed.append)
+    outs.append(pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=True, report_dir=reports,
+                                   log=printed.append))
     sink = runlog.DirSink(runlog.logs_dir_for(db))
     m, _events = runlog.read_run(sink, runlog.read_index(sink)[-1]["run_id"])
     assert any(e["type"] == "ValueError" and e["step"] == "ema_waiting" for e in m["errors"])   # the hook logged the contained error
@@ -1078,8 +1105,13 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_server(tmp_path, monkey
         files = all_log_bytes(runlog.logs_dir_for(db))
         assert any(n.endswith(".jsonl") for n in files)
         files.update(log_tables(store.conn))
+        files.update(audit_outputs(store.conn))
     finally:
         store.close()
+    # the runs' status (what each cycle returns: the cron's output and the Data tab's) and the weekly report
+    files["runs"] = json.dumps(outs, ensure_ascii=False, default=str).encode("utf-8")
+    assert all(o.get("report") for o in outs)
+    files.update(all_log_bytes(reports))
     res = diagnose.build_bundle(db_path=db, days=2, known=PLANTED)
     files.update({f"bundle:{n}": b for n, b in diagnose.unpack(res["bytes"]).items()})
     files["bundle.zip"] = res["bytes"]
@@ -1108,23 +1140,18 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_serverless_host(tmp_pat
             runlog.caught(exc, "ema_repair")            # the hook in run_cloud_cycle's except block (needs_H.md)
             raise
     monkeypatch.setattr(cloud, "repair_ledger", poisoned_repair)
-    outs = []
-    for _ in range(6):
-        out = cloud.run_cloud_cycle(state, client, budget_s=600, email=False)       # its own run log (needs_H C2, W4)
-        outs.append(out)
-        if not out.get("more"):
-            break
+    # its own run log (needs_H C2, W4), and every run of the chain: its tidy run makes the weekly self-audit and sends the
+    # weekly report that waited for it
+    outs = cloud_chain(state, client)
     assert not outs[-1].get("more") and any("detect" in o for o in outs)
+    assert any("self_audit" in o for o in outs), [(o.get("trigger"), o.get("tidy")) for o in outs]
     # "Already worked or paid?" with the planted note, as a serverless page writes it: a journal entry the next run folds in
     store, _existed = cloud.load_raw(state)
     try:
         cloud.record_action(state, _plant_report(store.conn))
     finally:
         store.close()
-    for _ in range(6):
-        out = cloud.run_cloud_cycle(state, client, budget_s=600, email=False)
-        if not out.get("more"):
-            break
+    outs += cloud_chain(state, client)
     store, _existed = cloud.load_raw(state)
     try:
         # the run folded the report in: the item is the person's decision now, with the note kept in the store alone
@@ -1133,9 +1160,17 @@ def test_no_planted_identifier_reaches_any_log_byte_on_a_serverless_host(tmp_pat
         files = all_log_bytes(str(root / "RemitWatch-state" / "logs"))
         assert any(n.endswith(".jsonl.gz") for n in files)
         files.update(log_tables(store.conn))
+        files.update(audit_outputs(store.conn))
         res = diagnose.build_bundle(conn=store.conn, state=state, days=2, known=PLANTED)
     finally:
         store.close()
+    # the runs' status (each run's own, and the state folder's status.json) and the weekly report the tidy run sent
+    files["runs"] = json.dumps(outs, ensure_ascii=False, default=str).encode("utf-8")
+    files["status.json"] = state.get(cloud.STATUS) or b""
+    assert files["status.json"], "no run wrote its status"
+    names = [m["name"] for m in state.list("reports")]
+    assert names, "the chain sent no weekly report"
+    files.update({n: state.get(n) for n in names})
     files.update({f"bundle:{n}": b for n, b in diagnose.unpack(res["bytes"]).items()})
     _sent_clean(fake)
     assert_clean(files, PLANTED + NOTE_WORDS)

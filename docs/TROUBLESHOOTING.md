@@ -321,14 +321,16 @@ never the real note's words, which are patient data.
 alerts, and the pages say in dollars what cannot be checked. To do: the weekly EMA routine (docs/OPERATIONS.md), the
 TriZetto download, the Dropbox folder.
 
-**Money on the table says "Not measured this week"** (Results' panel, Today's line, the Data tab, the weekly email).
-The weekly self-audit did not run in this ISO week, so the figure shown is the last one, with its date. On Vercel the
-audit runs only in the run that follows a press of Run the analysis now (the chain's tidy run): nobody pressed this week,
-or the chain ended before its tidy run (the Data tab's "Analysis on this site" says why). On either host the
-self-regulation may have left the audit for a calmer run under memory pressure (the Data tab's "Running on its own" says
-"Working lighter", and the run's `shed` lists `audit`); it never waits more than a week. A run that tried and failed
-logs the step `self_audit` (Vercel) or `selfcheck_audit` (server) with its stack. To do: press Run the analysis now on
-Vercel (or "Run the self-audit now" on the Data tab, which the next run applies); on a server, `python -m
+**Money on the table says "Not measured this week"** (Results' panel, Today's line, the Data tab, the weekly email). The
+weekly self-audit did not run in this ISO week (Monday to Sunday), so the figure shown is the last one, with its date.
+The audit runs once per ISO week, and the words read the same week: a server audits in the first cycle of each week, so
+on a server this means that cycle's audit failed or was shed. On Vercel the audit runs only in the run that follows a
+press of Run the analysis now (the chain's tidy run; the first press of a week has its email wait for it): nobody
+pressed this week, or the chain ended before its tidy run (the Data tab's "Analysis on this site" says why). On either
+host the self-regulation may have left the audit for a calmer run under memory pressure (the Data tab's "Running on its
+own" says "Working lighter", and the run's `shed` lists `audit`); it never waits more than a week. A run that tried and
+failed logs the step `self_audit` (Vercel) or `selfcheck_audit` (server) with its stack. To do: press Run the analysis
+now on Vercel (or "Run the self-audit now" on the Data tab, which the next run applies); on a server, `python -m
 remitwatch.cli self-audit`. A run by hand replaces this week's figure, and counts the week's new gaps against the last
 week's audit, so it never clears their alert. "Not measured yet: the weekly self-audit has not run" means no audit ran
 since this build: the first one fills it.

@@ -28,6 +28,8 @@ const OP_REASON = {check_not_posted: 'a check EMA never posted', posted_short: '
 function opReasonWords(r){
   const s = String(r);
   if(OP_REASON[s]) return OP_REASON[s];
+  // one line, several reasons (a check EMA never posted and one it posted short, on one service): each in words
+  if(s.includes('+')) return s.split('+').filter(Boolean).map(opReasonWords).join(' and ');
   if(/: sent \d{4}-\d{2}-\d{2}$/.test(s)) return 'denied as filed late, with a timely send on file';
   if(/^[A-Z]{0,2}\d{1,3}(,[A-Z]{0,2}\d{1,3})*$/.test(s)) return (s.includes(',') ? 'reasons ' : 'reason ') + s.split(',').join(', ');
   return s.replace(/_/g, ' ');
@@ -36,12 +38,22 @@ const OP_OUTCOME = {ok: 'finished', partial: 'finished with errors it contained'
   skipped: 'was skipped', safe_mode: 'finished in safe mode', running: 'is running'};
 
 function opPl(n, word){ return typeof pl === 'function' ? pl(n, word) : `${n} ${word}${n === 1 ? '' : 's'}`; }
+// a figure of money on n lines, the un lines no usual payment sizes named with their charge uc, never "$0" (the server's
+// selfcheck._figure): '$X on N lines', 'U lines with no usual payment on file ($C charged)', or both joined by "and"
+function opFig(c, n, un, uc, onLines){
+  un = un || 0; n = n || 0;
+  const sized = Math.max(0, n - un), dollars = onLines === false ? money(c || 0) : `${money(c || 0)} on ${opPl(sized, 'line')}`;
+  if(!un) return dollars;
+  const none = `${opPl(un, 'line')} with no usual payment on file (${money(uc || 0)} charged)`;
+  return sized ? `${dollars} and ${none}` : none;
+}
 // the self-audit's money on the table in one line (its totals; Results' panel shows it by kind): the share rounded down
 function opTableLine(au){
   const t = au && au.totals;
   if(!t || t.on_table_cents == null) return '';
   const pct = t.share_cents == null ? null : Math.floor(Math.round(t.share_cents * 10000) / 100);
-  return `<div class="small"><a href="#results" data-op-table="1">${money(t.on_table_cents)} on the table${pct == null ? '' : `, ${pct}% of it on the lists`} (Results shows it by kind)</a></div>`;
+  const un = t.unsized_n || 0, fig = opFig(t.on_table_cents, t.on_table_n, un, t.unsized_charge_cents, false);
+  return `<div class="small"><a href="#results" data-op-table="1">${esc(fig)} on the table${pct == null ? '' : `, ${pct}% of ${un ? 'its dollars' : 'it'} on the lists`} (Results shows it by kind)</a></div>`;
 }
 // the self-audit's gaps of money to recover: a line no usual payment sizes is named with its charge, never as $0
 function opGapWords(au){
@@ -63,7 +75,9 @@ function opBesideLine(au){
 function opPastLine(au){
   const pw = (au.totals || {}).past_window || {};
   if(!pw.n) return '';
-  return `<div class="small"><button class="linkish" data-op-audit="past_window">${esc(`Past its window by RemitWatch's window rules: ${money(pw.cents)} on ${opPl(pw.n, 'line')} (${money(pw.recent_cents)} closed in the last 90 days)`)}</button></div>`;
+  const all = ['n', 'cents', 'unsized_n', 'unsized_charge_cents'].every(f => (pw['recent_' + f] || 0) === (pw[f] || 0));
+  const recent = !pw.recent_n ? 'none' : all ? 'all' : opFig(pw.recent_cents, pw.recent_n, pw.recent_unsized_n, pw.recent_unsized_charge_cents, false);
+  return `<div class="small"><button class="linkish" data-op-audit="past_window">${esc(`Past its window by RemitWatch's window rules: ${opFig(pw.cents, pw.n, pw.unsized_n, pw.unsized_charge_cents)} (${recent} closed in the last 90 days)`)}</button></div>`;
 }
 function opWhen(iso){ return iso ? esc(String(iso).slice(0, 16).replace('T', ' ')) : ''; }
 function opNarrow(){ return typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 640; }
