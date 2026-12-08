@@ -13529,6 +13529,28 @@ class Detector:
                            {"paid": d["paid"], "zero": d["zero"], "carcs": dict(d["carcs"].most_common(4)), "charge_cents": d["charge"],
                             "kept_for_its_work": True}, key_parts=(grp, year), claim=base)
 
+    def _rate_as_sent(self, payer_group: str | None, code: str | None, year: str | None, npi: str | None, pos: str | None,
+                      state: str | None) -> tuple[int, str] | None:
+        """#694: the usual rate of a line only EMA shows denied as its claim's 837 bills it (ema_checks.ema_denials): a PA's
+        or an NP's (its rendering NPI typed as every clinician is, provider_tier) by the payer's PA and NP rule; at a
+        facility's place of service by the payer's facility rate, else the office figure at the fee schedule's facility share
+        in the state of the office the 837 names (usual_rate); both where both. With the words its basis gives. None where
+        the 837 bills a physician, or a clinician no one typed, at an office: the payer's usual rate prices the line, as
+        before (_rate)."""
+        np_ = self.provider_tier.get(npi or "") == "nonphysician"
+        fac = pos_class(pos) == "facility"
+        if not code or not (np_ or fac):
+            return None
+        line = {"payer_group": payer_group, "year": str(year or ""), "provider_tier": "nonphysician" if np_ else "unknown",
+                "pos": pos if fac else None, "office_837": state}
+        for p in (("facility", "any") if fac else ("office", "facility", "any")):
+            rate, _b, _r = self.usual_rate(dict(line, pos_class=p, pool=p == "any"), code)
+            if rate is not None:
+                words = " and ".join(w for w, on in ((" for a PA or NP (the clinician the claim's 837 names)", np_),
+                                                      (f" at a facility (place of service {pos} on the claim's 837)", fac)) if on)
+                return rate, words.replace("  ", " ")
+        return None
+
     def _ratio(self, payer_group: str | None, code: str | None) -> float | None:
         """What a payer group paid of the charge for a code over the newest 12 months of remittances (10 paid lines at least)."""
         if self.__dict__.get("_ratios") is None:
@@ -14783,7 +14805,8 @@ class Detector:
         self.__dict__.pop("_f835", None)        # the run's 835 items as they stand now
         protos = self._ema_step("ema_denials", ec.ema_denials, self.conn, today=self.today, rate=self._rate, ratio=self._ratio,
                                 has_835_finding=self._has_835_finding, paid_share=self._paid_share,
-                                share=lambda g: self.mppr_pct({"payer_group": g, "surg_rank": 2})[0]) or []
+                                share=lambda g: self.mppr_pct({"payer_group": g, "surg_rank": 2})[0],
+                                rate_as=self._rate_as_sent) or []
         # C5 names the weekly exports' chase of the claim it answers (EMA_OPEN_CLAIM, its claim id); the 837 pass chases the
         # same claim under its own id signal, so the denial answers that chase too and takes its work (catch-up review A-7)
         for p in protos:
@@ -16582,7 +16605,8 @@ class Detector:
         whose short procedures are all on such codes lists them alone, so the rule lets the item go whole."""
         short = []
         for l in self.lines:
-            if l.rate_base != grp or l.get("surg_rank", 0) < 3 or not is_surgical(l.get("procedure_code")) or l.get("procedure_code") in ADD_ON_CODES \
+            # the payer's rate base (_base: a line's own, its payer group where it has none: a line made by hand)
+            if self._base(l) != grp or l.get("surg_rank", 0) < 3 or not is_surgical(l.get("procedure_code")) or l.get("procedure_code") in ADD_ON_CODES \
                     or l.get("claim_status_code") not in ("1", "19") or (l.get("paid_cents") or 0) <= 0:
                 continue
             rate, _b, r = self.usual_rate(l, l["procedure_code"])

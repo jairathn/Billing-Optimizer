@@ -2092,6 +2092,58 @@ def _filing(grp: str | None, kind: str | None, svc: str | None, payer: str | Non
     return (window_end(svc, rule) if svc else None) or _add(svc, rule["days"]), limit
 
 
+def _sends_837(conn: sqlite3.Connection, claim_ids: Iterable[str]) -> dict[str, list[dict]]:
+    """#694: the 837 sends of these claims, {claim id: [send]}: each send's payer group (by its payer's name, as detection
+    reads an 837's payer), whether its payer id is the VA's network, its place of service, its rendering clinician (2310B)
+    and each line's own (2420A, by code and date), the state of its office (the service facility's, else the billing
+    provider's; READ_VERSION 6) and its rank (a correction, frequency 7, first, then the newest file). A void (frequency 8)
+    is no send. {} where the store keeps no 837."""
+    from .codes import normalize_payer
+    out: dict[str, list[dict]] = defaultdict(list)
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claims_837'").fetchone():
+        return {}
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(claims_837)")}
+    state = ("COALESCE(c.facility_state, c.billing_state)" if {"facility_state", "billing_state"} <= cols else "NULL")
+    ids = sorted({str(x) for x in claim_ids if x})
+    keys: dict[str, dict] = {}
+    for part in _chunks(ids):
+        _temp(conn, "ec_s837", ["cid TEXT PRIMARY KEY"], [(x,) for x in part])
+        for pcn, key, freq, made, name, pid, pos, npi, st in conn.execute(
+                f"""SELECT c.patient_control_number, c.claim_837_key, TRIM(COALESCE(c.frequency_code, '')), c.bht_created,
+                           c.payer_name, UPPER(TRIM(COALESCE(c.payer_id, ''))), TRIM(COALESCE(c.place_of_service, '')),
+                           TRIM(COALESCE(c.rendering_npi, '')), {state}
+                    FROM claims_837 c WHERE c.patient_control_number IN (SELECT cid FROM temp.ec_s837)"""):
+            if freq == "8":
+                continue
+            s = {"key": key, "rank": (freq == "7", made or "", key or ""),
+                 "group": normalize_payer(name)[0] if name else None, "va": pid in er.VA_PAYER_IDS,
+                 "pos": pos or None, "npi": npi or None, "state": st or None, "lines": {}}
+            out[pcn].append(s)
+            keys[key] = s
+        if keys and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lines_837'").fetchone():
+            for key, code, dos, npi in conn.execute(
+                    """SELECT l.claim_837_key, l.procedure_code, l.service_date, TRIM(l.rendering_npi) FROM lines_837 l
+                       WHERE l.patient_control_number IN (SELECT cid FROM temp.ec_s837)
+                       AND COALESCE(TRIM(l.rendering_npi), '') <> ''"""):
+                if key in keys:
+                    keys[key]["lines"].setdefault((code, dos), npi)
+        _drop(conn, "ec_s837")
+    return dict(out)
+
+
+def _send_for(sends: list[dict] | None, grp: str | None, cpt: str | None, svc: str | None) -> dict | None:
+    """#694: of a claim's 837 sends (_sends_837), the one that billed the denying payer: its sends whose payer's name gives
+    the group EMA's posting gives, else, where every send went to one payer, those; the first by rank. Its clinician is the
+    line's own (by code and date) where the line names one, else the claim's. None when no send is the payer's."""
+    if not sends:
+        return None
+    mine = [s for s in sends if s["group"] == grp] or (sends if len({s["group"] for s in sends}) == 1 else [])
+    if not mine:
+        return None
+    s = max(mine, key=lambda x: x["rank"])
+    return dict(s, npi=s["lines"].get((cpt, svc)) or s["npi"])
+
+
 def _priced(rate: Callable | None, grp: str | None, lines: Iterable[tuple]) -> int | None:
     """What the payer usually pays for these lines (code, date, units), or None when no code has a usual rate."""
     if rate is None:
@@ -4195,7 +4247,8 @@ def _once_a_pass():
 
 def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Callable | None = None,
                 ratio: Callable | None = None, has_835_finding: Callable | None = None,
-                paid_share: Callable | None = None, share: Callable | None = None) -> list[dict]:
+                paid_share: Callable | None = None, share: Callable | None = None,
+                rate_as: Callable | None = None) -> list[dict]:
     """C5: denials only EMA saw. Per EMA line (claim, date, code), all of:
       1. a denial: the payer's non-routine adjustments (group not PR) net to at least $5, or an A/R Denied row carries a
          denial amount and no reason was posted;
@@ -4221,7 +4274,14 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
     has not paid; and a code the denying payer pays on 5% or less of at least 20 answered 2025-2026 lines (its 835s via
     `paid_share(group, code) -> (paid, answered)`, else EMA's lines): its policy, folded into one pattern per payer and
     code for the owner's table (pattern 'group|code||payer_policy'), listed line by line only once the owner chooses
-    'pursue'."""
+    'pursue'.
+    As the claim's 837 bills it (#694, the insurer map): the claim's latest 837 to the denying payer (_sends_837, _send_for)
+    prices its line by its rendering clinician (the line's own, else the claim's) and its place of service
+    (`rate_as(group, code, year, npi, place of service, office state) -> (rate, words)`, the detector's: a PA's or an NP's
+    rate, a facility's), and none where it bills a physician at an office or the claim has no 837 (the usual rate, as
+    before). A claim whose 837 went to a VA network payer id is the VA's, its rate, window and payer policy the VA's,
+    whatever name EMA posted its denial under (the network's administrator); EMA's postings of it are read under that
+    name, as before."""
     _prepare(conn)
     fr = freshness(conn, today)
     t = fr["today"]
@@ -4301,6 +4361,8 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
     later_only = _later_payer_answers(conn, [ln for ln in lines if ln.get("secondary_payer")
                                              and covered_835(ln, (ln["link"], ln["svc"], ln["cpt"]))])
     claim_ids = _claim_id_of_links(conn, {ln["link"] for ln in lines})
+    # what each claim's 837 says of its lines (#694): the payer and payer id it went to, the clinician, the place of service
+    sends = _sends_837(conn, set(claim_ids.values()) | {ln["claim_id"] for ln in lines if ln.get("claim_id")})
     items: dict[tuple, dict] = {}
     sec_groups: dict[str, tuple] = {}
     left_out: dict[str, dict] = {}          # lines a rule leaves out, counted (meta ema:c5_left_out): never a silent drop
@@ -4406,21 +4468,36 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
         charge = ln["charges"] or 0
         units = ln["units"] or 1
         expected, basis = None, None
-        r_ = _priced(rate, dgrp, [(ln["cpt"], ln["svc"], units)])
+        # #694: the claim's 837 to the denying payer. Sent to the VA's network (its payer id), the claim is the VA's: its rate,
+        # window and payer policy below are the VA's (pgrp), though EMA posted it under the network's administrator, whose
+        # name EMA's own postings above are read under (dgrp). Its clinician and place of service price the line (rate_as)
+        sent = _send_for(sends.get(claim_ids.get(ln["link"]) or ln.get("claim_id") or ""), dgrp, ln["cpt"], ln["svc"])
+        pgrp, pkind = (er.VA_GROUP if sent is not None and sent["va"] and dgrp != er.VA_GROUP[0] else (dgrp, dkind))
+        as_sent = None
+        if sent is not None and rate_as is not None:
+            try:
+                as_sent = rate_as(pgrp, ln["cpt"], (ln["svc"] or "")[:4], sent["npi"], sent["pos"], sent["state"])
+            except Exception as exc:       # noqa: BLE001  (priced at the usual rate; logged once a pass)
+                if once("rate_as"):
+                    runlog.caught(exc, "ema_checks:rate_as", level="warning")
+                as_sent = None
+        r_ = (int(as_sent[0]) * max(1, int(abs(units))) if as_sent and as_sent[0] else
+              _priced(rate, pgrp, [(ln["cpt"], ln["svc"], units)]))
         full_expected = None            # what the line would bring as the day's first procedure, where it is a later one
         if r_:
-            expected, basis = r_, f"the payer's usual rate for {ln['cpt']} x {max(1, int(abs(units)))}"
+            expected, basis = r_, (f"the payer's usual rate for {ln['cpt']} x {max(1, int(abs(units)))}"
+                                   + (as_sent[1] if as_sent and as_sent[0] else ""))
             # a later procedure of the day (K12): the payer paid a procedure worth more on the patient's claims that day, so this
             # one was owed the payer's share for a second procedure, never its full rate (a Mohs paid its share beside a repair
             # paid in full read as a denial of its whole rate). Only a procedure the rule ranks and reduces (_reducible): a visit,
             # an add-on or a drug that day keeps its full rate (the checker's finding of 2026-12-02: a denied 99213 beside the
             # day's paid procedures was cut to half, and one paid in part left the list as paid at the day's share)
             above = (_worth_more_paid(ln, day_paid.get((ln["name_key"], ln["svc"]) if ln["name_key"] is not None else (-ln["link"], ln["svc"]), ()),
-                                      r_ / max(1, int(abs(units))), dgrp, rate)
+                                      r_ / max(1, int(abs(units))), pgrp, rate)
                      if _reducible(ln["cpt"]) else None)
             if above:
                 full_expected = expected
-                expected = int(round(expected * (share(dgrp) if share is not None else LATER_PROCEDURE_SHARE)))
+                expected = int(round(expected * (share(pgrp) if share is not None else LATER_PROCEDURE_SHARE)))
                 basis += (f"; a later procedure that day ({above} was worth more and paid): the payer's share for a second "
                           "procedure")
         elif (ln["allowed"] or 0) > 0:
@@ -4429,13 +4506,13 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             q = None
             if ratio is not None:
                 try:
-                    q = ratio(dgrp, ln["cpt"])
+                    q = ratio(pgrp, ln["cpt"])
                 except Exception as exc:       # noqa: BLE001  (sized at the fallback share; logged once a pass)
                     if once("ratio"):
                         runlog.caught(exc, "ema_checks:ratio", level="warning")
                     q = None
             if q:
-                expected, basis = int(round(charge * q)), f"the charge x what {dgrp} paid of the charge for {ln['cpt']} over 12 months"
+                expected, basis = int(round(charge * q)), f"the charge x what {pgrp} paid of the charge for {ln['cpt']} over 12 months"
             else:
                 expected, basis = int(round(charge * FALLBACK_SHARE)), "45% of the charge"
         expected = min(expected, charge) if charge > 0 else expected
@@ -4495,21 +4572,21 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             got = sum(v for lk2, v in paid_elsewhere.get((ln["name_key"], ln["svc"], ln["cpt"]), {}).items() if lk2 != ln["link"])
             if got >= PAID_SINCE_SHARE * expected:
                 continue
-        m = measure(dgrp, ln["cpt"])
+        m = measure(pgrp, ln["cpt"])
         pol = never_paid(m)
         # a payer and code the research covers for this payer group counts too (remitwatch.rarely_paid, the owner's
         # decision 4), on the dates its rule covers: a pattern per period where the rule changed on a date. The owner's
         # table shows the measure whenever it is known, rare or not, so a researched pattern says how often the payer paid
-        res = rarely_paid.entry_for(dgrp, ln["cpt"], ln["svc"])
+        res = rarely_paid.entry_for(pgrp, ln["cpt"], ln["svc"])
         if pol or rarely_paid.applies(res, False):
             # the owner's table shows the pattern whatever the decision (so it can be changed back); its lines are left out
             # unless the owner chose to pursue them
-            key_p = rarely_paid.pattern_key(dgrp, ln["cpt"], ln["svc"])
+            key_p = rarely_paid.pattern_key(pgrp, ln["cpt"], ln["svc"])
             # the owner's decision 16: pursued until accepted; a decision made for the pair at every date covers each period
             dec_p = rarely_paid.decision_for(decisions, key_p)
             decision = (dec_p or {}).get("decision") or "pursue"
             lo = left_out.setdefault("payer_policy", {"n": 0, "cents": 0, "patterns": {}})
-            pt = lo["patterns"].setdefault(key_p, {"group": dgrp, "code": ln["cpt"], "paid": m[0] if m else None,
+            pt = lo["patterns"].setdefault(key_p, {"group": pgrp, "code": ln["cpt"], "paid": m[0] if m else None,
                                                    "answered": m[1] if m else None, "n": 0, "cents": 0, "decision": decision,
                                                    "default": dec_p is None,
                                                    "researched": res["verdict"] if rarely_paid.applies(res, bool(pol)) else None})
@@ -4520,7 +4597,7 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                 lo["cents"] += expected or 0
                 continue
         ik = (ln["link"], cls)
-        it = items.setdefault(ik, {"lines": [], "group": dgrp, "kind": dkind, "payer": top[3], "facility": ln["facility"] or 0,
+        it = items.setdefault(ik, {"lines": [], "group": pgrp, "kind": pkind, "payer": top[3], "facility": ln["facility"] or 0,
                                    "bill": ln["bill"] if ln["map_method"] != "conflict" else None, "link": ln["link"],
                                    "claim_id": claim_ids.get(ln["link"]), "first": first_denial, "reasons": Counter(),
                                    "expected": 0, "charge": 0, "bases": set(), "status": ln["status"]})

@@ -606,3 +606,63 @@ test_fx_837.py, test_837_sends.py, test_cloud.py, test_fx_hosts.py, test_rvneed_
 test_service_split.py, test_docs.py, test_style.py): 1,988 passed, 2 skipped, 1 failed (test_flags.py's pin of the serving
 build, fixed above); every other test file main changed since the map's base, with the three test files fixed here (64
 files): 2,733 passed.
+
+## #694 folded in: a denial only EMA shows, priced as its 837 bills it
+
+HANDOFF's account (5 Dec): a denial only EMA shows was priced at the physician's office rate even for an NP or PA line or
+another setting (on the private copy, 5 NP/PA items, $444.41, and 3 facility items, $212.20, in Work now; 47 Work-now
+EMA_DENIED items have no 837), and the VA payer group was read from EMA's posting name instead of the 837's VACCN id.
+
+- `ema_checks.ema_denials` reads each claim's 837 sends (`_sends_837`: payer group by the send's payer name, whether the
+  payer id is the VA's network, place of service, the claim's and each line's rendering NPI, the office's state from the
+  map's version 6 columns) and takes the send to the denying payer (`_send_for`: the sends whose payer's name gives the
+  group EMA's posting gives, else the claim's only payer's; a correction first, then the newest file; a void never).
+- A send to a VA network payer id (VACCN, TWVACCN) makes the item the VA's: its rate, its window and the payer policy
+  (codes the payer almost never pays) are the VA's. EMA's own postings of the claim (paid since, another payer first, a
+  second payer's share) are still read under the name EMA gave them, as before.
+- `Detector._rate_as_sent(group, code, year, npi, place of service, state)` prices the line through `usual_rate`, the one
+  path every line's rate takes: a PA's or an NP's (the NPI typed as every clinician is) by the payer's PA and NP rule
+  (its own amount for the code, or 85 percent where its own lines or Medicare say so; the full rate where the payer pays
+  PAs and NPs in full or shows no rule, as for any line), a facility's place of service by the payer's facility rate, else
+  the office figure at the fee schedule's facility share in the office's state. It gives the basis's words ("for a PA or
+  NP", "at a facility"). A physician at an office, an NPI nobody typed, or a claim with no 837 is priced as before, so no
+  dollar moves for them.
+
+Tests (tests/test_imap_694_ema_denials.py, invented data): the PA's, the facility's, the physician's and the no-837 lines;
+the line's own clinician before the claim's, a correction before the claim first sent, a void ignored; a second payer's
+send not pricing the first payer's line; VACCN, TWVACCN and the administrator's own id; the whole run (the VA's group and
+window, and the run's rate as sent asked in the VA's group); the detector's rate as sent on both store kinds. The EMA
+reports' world is the server's file store (Production is read on the server; Vercel reads the A/R, whose Denied rows the
+same check reads). Before the fix the run test fails for the reason given (the VA's claim in Optum's group). Break checks,
+each caught and restored byte for byte (`git diff` the same hash): the rate as sent ignored (2 tests), no VA group (3),
+the claim's clinician before the line's (1), the newest file before a correction (1), voids read (1), any payer's send
+(1), the run's rate as sent not wired (1), the clinician's type ignored (2), the place of service ignored (2).
+
+Suites (python3): every test file that reads denials only EMA shows or the VA's payer ids (44 files): 2,516 passed, 1
+skipped, 2 failed: tests/test_code_policy.py's multiple-procedure question, which builds its lines by hand as plain rows,
+read by the map as `l.rate_base` (an attribute only a loaded line has). `_mppr_policy_gap` now reads the base through
+`_base` as every other rule does (a line's own, its payer group where it has none); test_code_policy.py: 46 passed. On
+Python 3.11 with SQLite 3.40: the new file and test_code_policy.py, 54 passed, 1 failed (`Connection.serialize`, allowed).
+test_docs.py and test_style.py: 53 passed, 1 skipped.
+
+## The owner's open questions (units 6 to 9 and phase 2 not started; they wait on these)
+
+The design numbers them; Q5, Q11 and Q13 are named in the code. The other choices below are the ones the code holds for
+the owner; the design's numbers for them (Q3 and Q7 among them) are in the private design, not in this repository.
+
+- Q5. Should a claim's filing windows, routes and list filters follow the plan the remittance names (a Medicare Advantage
+  plan filed as a commercial PPO), not the payer's name and filing indicator? Some windows would get shorter. Until then:
+  only the rates follow the plan; windows, routes and filters stay on the payer group.
+- Q11. What should an employer plan paid through two administrators (the same group number at UHC and at UMR) be called?
+  Until then: "<company> <line of business>, group #xxxxxx", the number shown only as a keyed label.
+- Q13. May the store keep each employer group's name and each office's state and ZIP code from the 837s? Until then: kept,
+  never in the dashboard's copy, a log or a page; a "no" drops the group name and the two ZIP columns.
+- Small HMO or EPO plans: should a plan with fewer than 10 clean lines, at a payer whose usual plan type is another, be kept
+  off the lists until enough lines show whether it pays fees of its own? Until then: no (detect.TOO_NEW_HELD is off), and
+  such lines are listed as before, at the payer's usual rate.
+- A surgery center's line whose office nothing places: should its denial be sized at Kentucky's facility share (as before
+  the map), at the lower of the two states' shares, or not at all? Until then: Kentucky's share, its basis naming Indiana's;
+  a line paid either state's share is never called short.
+- The release's reviews the map no longer makes (decision 8): accept them in the code (selfcheck.RELEASE_ACCEPTANCES) or
+  have a person check each one? Until then: on each site's first run the self-check keeps each on the list with its note
+  (23 reviews, $6,147.24 over the round 4 harness's scenarios); a person can accept them on the Data tab.
