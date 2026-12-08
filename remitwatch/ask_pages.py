@@ -216,7 +216,9 @@ def tool_pages(args: dict, ctx: dict) -> dict:
         fam = args.get("service") or None
         if fam is not None and fam not in SERVICES:
             raise ToolError("Unknown service: use " + ", ".join(SERVICES) + ".")
-        got = _page(lambda: a.appeals_appealable(payer, 2000, fam, "ask"))
+        # by name: the route's arguments grow (its Flags filter came after family), and a caller's name passed in a filter's
+        # place is refused as an unknown filter
+        got = _page(lambda: a.appeals_appealable(payer=payer, limit=2000, family=fam, flag=None, _="ask"))
     elif view == "mistakes":
         from . import api_results
         got = _json(_page(lambda: api_results.results_mistakes("ask")))
