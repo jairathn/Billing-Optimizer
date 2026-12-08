@@ -420,14 +420,22 @@ def test_every_row_shows_its_patient_from_the_837_sent_or_emas_ar_when_no_remitt
     monkeypatch.setattr(api, "SHOW_PHI", True)
     items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
     assert items[chase.na]["patient"] == ""
-    # ... but a later send that spells the same person another way (a middle initial in the first name's field) names the
-    # patient: the newest spelling
+    # ... but a later send that spells the same person another way (the middle initial in the first name's field) names
+    # the patient: the newest spelling
     conn = sqlite3.connect(db)
-    conn.execute("UPDATE claims_837 SET patient_last='SENTNAME', patient_first='ECHO R', patient_middle=NULL WHERE claim_837_key='t2'")
+    conn.execute("UPDATE claims_837 SET patient_last='SENTNAME', patient_first='ECHO Q', patient_middle=NULL WHERE claim_837_key='t2'")
     conn.commit()
     conn.close()
     items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
-    assert items[chase.na]["patient"] == "SENTNAME, ECHO R"
+    assert items[chase.na]["patient"] == "SENTNAME, ECHO Q"
+    # ... and another middle initial is another person (the re-check of 7 Dec 2026: JOHN A and JOHN B), in either field
+    for first, middle in (("ECHO R", None), ("ECHO", "R")):
+        conn = sqlite3.connect(db)
+        conn.execute("UPDATE claims_837 SET patient_first=?, patient_middle=? WHERE claim_837_key='t2'", (first, middle))
+        conn.commit()
+        conn.close()
+        items = {i["finding_id"]: i for i in c.get("/api/findings?status=all&limit=200").json()["items"]}
+        assert items[chase.na]["patient"] == "", (first, middle)
 
 
 def test_a_line_only_emas_production_ledger_knows_takes_the_name_of_the_837_that_keys_the_same_patient(chase, monkeypatch):
@@ -481,6 +489,24 @@ def test_one_patients_spellings_are_one_person_and_a_family_is_not():
     assert not _one_person(t("GARCIAX", "MARIA"), {t("LOPEZX", "MARIA")})
     assert not _one_person(t("OTHERPERSON", "BETA"), {t("TESTMAN", "ALPHA")})
     assert not _one_person(None, set()) and not _one_person(t("", ""), {t("", "")})
+
+
+def test_second_given_names_that_differ_on_both_records_are_two_people():
+    """The re-check of 7 Dec 2026: two sisters (ALPHA BRAVO and ALPHA CHARLIE), or two men with one first name and two
+    middle names, shared the surname and the first given name and were named as one. A second given name both records
+    give must agree, whether a record writes it in the first name's field or as the middle name; an initial agrees with
+    the name it starts, and a second given name only one record gives changes nothing."""
+    from remitwatch.api import _one_person, _spelling as t
+    assert not _one_person(t("TESTSIS", "ALPHA BRAVO"), {t("TESTSIS", "ALPHA CHARLIE")})
+    assert not _one_person(t("TESTSIS", "DELTA", "ECHO"), {t("TESTSIS", "DELTA", "FOXTROT")})
+    assert not _one_person(t("TESTSIS", "DELTA ECHO"), {t("TESTSIS", "DELTA", "FOXTROT")})
+    assert not _one_person(t("TESTSIS", "DELTA", "E"), {t("TESTSIS", "DELTA", "F")})
+    assert not _one_person(t("TESTSIS", "ALPHA"), {t("TESTSIS", "ALPHA BRAVO"), t("TESTSIS", "ALPHA CHARLIE")})
+    assert _one_person(t("TESTSIS", "DELTA", "E"), {t("TESTSIS", "DELTA ECHO")})                 # an initial
+    assert _one_person(t("TESTSIS", "ALPHA BRAVO"), {t("TESTSIS", "ALPHA", "BRAVO")})            # one field or two
+    assert _one_person(t("TESTSIS", "ALPHA"), {t("TESTSIS", "ALPHA", "BRAVO")})                  # one record leaves it out
+    assert _one_person(t("TESTSIS", "ALPHA BRAVO", "GOLF"), {t("TESTSIS", "ALPHA", "GOLF")})     # they share one
+    assert _one_person(t("TESTSIS JR", "ALPHA", "B"), {t("TESTSIS", "ALPHA BRAVO")})
 
 
 def test_a_ledger_named_row_keeps_its_own_claims_member_id_and_a_send_read_before_takes_its_patients_name(chase, monkeypatch):
