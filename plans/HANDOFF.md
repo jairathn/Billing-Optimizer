@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-08 (the "Now" block first, then the 7 Dec and 5 Dec blocks below it).
+Last updated: 2026-12-08, afternoon (the "Now" block first, then the morning of 8 Dec, 7 Dec and 5 Dec below it).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,7 +22,105 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (8 Dec 2026, session on `claude/epic-davinci-imb6tj`): the Work now mends, the owner's three decisions of 7 Dec and every patient's name are released together
+### Now (8 Dec 2026, afternoon UTC, session on `claude/epic-davinci-imb6tj`): the billers' worklist release (bill the patient, red flags, most likely to win, paid on another claim) and Ask's page modules
+
+**Start here.**
+1. `git log --oneline origin/main | head`. This release is on main: the merge of `wip/release-1208` (main 9b788da plus
+   `wip/paid-elsewhere`, `wip/bill-patient` and `wip/ask-int`, then a754925 and 79311e8). Each site's /api/health shows
+   the commit it runs.
+2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes. **The
+   serverless site needs one press after this release** (ask the owner): its dashboard copy was built by SERVING_BUILD 18
+   and this release's is 19. Until that run, its lists read each item's flags from its family and rule (flags.has_sql)
+   and rank a rate as if from 10 cases, and Ask answers every question with words saying it waits for the next analysis
+   (the copy has no names table to mask typed names with). The server rebuilds by itself at its next cycle: flags.py is in
+   the rules hash, so detection runs again and stores every item's flags and case counts.
+3. What is in it:
+   - **Bill the patient only while EMA still holds the money on the insurance side** (28f22b2). A bill-the-patient item
+     leaves Work now when EMA's own reports show the patient side handled: `patient_billed_in_ema` (the balance is on
+     the patient's account in EMA's A/R), `share_written_off_in_ema` (EMA's posting rule wrote the share off: Done, and
+     counted as given up without a decision), `patient_settled_in_ema`, `insurance_paid_after_denial`. The owner's
+     report of 8 Dec ("the first claim [the biller] opens is this one where the patient was billed") is this rule's test.
+   - **Red flags, one press, most likely to win** (a19d454, a754925; remitwatch/flags.py is the one definition).
+     SKIN SUB, 77600 RADIATION (UnitedHealthcare's own sentence on its items), RADIATION and BILL THE PATIENT are red
+     boxes on Today, the Worklist and the item's panel. Every flagged row has one press that takes it off the list as a
+     person's decision (Let go with the flag's reason, or Billed the patient), with Undo. "Hide flagged" says how many
+     items and dollars it hides. Flagged items come after every unflagged one. Today and the Worklist open on "Most
+     likely to win": money already received first, then the payer's recovery rate for the pattern ranked by the low end
+     of its 90% Wilson range (the run stores the cases, findings.recovery_n), so 2 paid of 2 never outranks 95 of 100. An
+     item no denial history speaks for (a short payment, a claim never answered, a second payer never billed) ranks as an
+     even chance on little evidence (the low end for 5 of 10, about 27%: a754925), never below a denial paid 0 times in
+     30. Nothing to win comes last. "Most likely money first" (rule 4's order) stays in the Order menu; every count,
+     total and figure is unchanged (docs/OPERATIONS.md, "Most likely to win").
+   - **Paid on another claim** (321a790, 91d912e): a denial its corrected claim paid, on a check EMA posted to the denied
+     service's own line, is Done when the 835 line paid exactly what EMA's postings under that check net to on the
+     service, it is the only such line, EMA took nothing back since, the payer is the same company in the same role
+     (CARC 22 or 23 means second payer whatever the status says), the item has a rate on file, and EMA does not hold the
+     same service again for the patient on another claim. A person's Reopen of it holds. Short of the rate: listed for
+     the rest.
+   - **Ask's page modules** (`wip/ask-int`: 3d82d2d, 8c8660e, c24f5ba, 79685de; 79311e8 calls a route by name): today,
+     health, alerts; item, payer rules, providers, provider; rates, breakdown; payments, policy; collections; and a
+     `pages` tool for twelve more pages (the Calculator, the Data tab, Appeal everything appealable, Progress, Results'
+     mistakes, spot checks and people, the uploads needed). Names typed into a question are masked however they are
+     typed, on both hosts, archived patients included (a new `archive_names` table); a stale feed is said beside every
+     worklist figure; an input a tool does not take is said, never dropped. Ask takes the Flags filter and the new order,
+     and says each item's flags and chance.
+4. **Measured on the 24 Nov private copy** (two server cycles of the release, plans/tools/world3/measure.sh, against
+   the names release, m_rel2):
+   - Work now 2,563 items ($275,225.67) becomes 2,520 ($270,905.61). All 43 moves are bill-the-patient items EMA already
+     handled: 30 shares EMA's posting rule wrote off ($2,333.26, now counted as given up), 6 bills already on the
+     patient's account ($1,711.15), 7 settled ($275.65). No other item changes state.
+   - The billers' gold of 5 Dec: one item the review marked as work (a $916.48 whole-claim denial the payer put on the
+     patient) is now Done as billed to the patient in EMA. For the owner or the biller to confirm. Nothing else moves.
+   - Paid on another claim closes nothing on the copy. Of 1,877 Work now denials, 61 have an EMA insurance posting
+     under a check number on their own line, 8 a line of the same date and code on another bill on that check, 7 pass
+     the same-service guard, and those 7 are another patient by the keys (6) or reversed (1). The 197 counted on the
+     morning of 8 Dec came from a looser test (any later insurance posting whose check is in our 835s, any payer, any
+     line). What those 197 are is to-do 3 below.
+   - The default Worklist's first 60 (Most likely to win): 32 payments EMA never posted ($17,580.91, "Money received"),
+     then 28 denials with a strong record (10 "Nearly always paid", 13 "Paid 9 times in 10", 5 "8 or 7 in 10"), no
+     flagged item. Three of them ($54.02, rules open and follow_up_due) are denials whose EMA line shows a later
+     insurance payment and nothing open: to-do 3. The old default's first 60 held 43 "Chance not known" items and two
+     flagged ones (a $13,848.48 skin substitute in 21st place, and a radiation item).
+   - Flags over all 16,372 items: RADIATION 2,836, 77600 RADIATION 779, SKIN SUB 170, BILL THE PATIENT 19.
+5. Left, in this order (the owner's six targets of 8 Dec: every claim has a patient name; Ask answers any question
+   Claude can; work ranked by the chance of a win; flags with one press; no money left on the table; the insurer map
+   to the spec the owner forwarded on 8 Dec):
+   1. Money on the table round 3: `wip/money-int` (`$SP/moneyint`, 0b08e9d), 21 defects left from its check; every gap
+      it cannot count is named on the page.
+   2. The insurer map: `wip/imap-r4` (`$SP/imap4`, 94dc2f8) with its check 4 scratch tests (hosts, identity), fix
+      round 5, then the merge (x12_837.READ_VERSION 6), #694, units 6 to 9 and phase 2 unit 10 to the spec of 8 Dec:
+      each insurer's every product, plan and network, what each pays for each procedure, down to one clinician at one
+      office. Owner questions Q3, Q5, Q7 and Q13, and RELEASE_ACCEPTANCES, wait on the owner.
+   3. The 197 denials EMA shows paid after the denial (and the 3 on the first screen): what they are. A judge read of a
+      sample needs the owner's yes.
+   4. Paid on another claim, older paths with the same gaps (found by its review; none is this rule's): detect.resolve_elsewhere
+      closes a short corrected claim under the patient's own member number as Paid with no rate check; a short item held
+      by work keeps the denial's deadline instead of the corrected claim's window; `paid_later_835` has the same EMA
+      takeback and Reopen gaps; detect's own-bill path closes on a token payment or one made after another payer; the
+      dashboard copy shows a reopened item of this rule in its own Work now words. Scratch tests: `$SP/paidel_review_scratch`.
+   5. A measured chance for the kinds no denial history speaks for (short payments, claims never answered, second payers
+      never billed) from the practice's own track record, so "Chance not known" becomes a rate with its basis.
+   6. Small leftovers: the first-visit guide's "Show me the first item" still opens the soonest item; the owner's list and
+      Results' similar-items link keep their old order; Ask's Providers and Provider tools say a stale feed but have no
+      test of their own; Ask masks a Title Case word next to a patient's name (a payer's name typed that way goes with it).
+   7. For the owner: should coverage lapses (PR-26, PR-27, PR-200) join the bill-the-patient category? They stay Done.
+
+**The owner's orders of 8 Dec 2026** (verbatim; the release above carries them):
+- "Bill the patient should stay in work but have a separate category that can be filtered out and have a separate flag
+  that indicates this very obviously."
+- "We also need to flag IN THE HOMEPAGE the ones I told you likely wouldn't get paid, like skin subs and radiation from
+  UHC, for example. Like some red box saying 'SKIN SUB' and '77600 RADIATION' so she knows to ignore or filter out. She has
+  like 10 minutes a day to go through this stuff. SHE CANNOT WASTE TIME ON USELESS ITEMS. We know UHC doesn't pay 77600,
+  and we know some skin sub claims are under audit. It doesn't mean they leave forever, but it should be obvious that this
+  is what it is, so a biller doesn't waste time clicking into it."
+- "And the default 'organization' on the homepage should be likely wins. Guaranteed wins. It should be ranked in order of
+  likelihood to win."
+- "Work is ranked by win probability and answers to 'is there anything left to do for the biller' / Flags exist for items
+  that are very unlikely to be won, but there is still potentially 'something to do' - every flagged item should have a
+  button that basically removes from the worklist with one click, obvious on that worklist / There's no money left on the
+  table"
+
+### Earlier on 8 Dec (morning UTC, session on `claude/epic-davinci-imb6tj`): the Work now mends, the owner's three decisions of 7 Dec and every patient's name are released together
 
 **Start here.**
 1. `git log --oneline origin/main | head`. This release is on main: the C-1, C-2 and #706 mends, build 1 (built and held
