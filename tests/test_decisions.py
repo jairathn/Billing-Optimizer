@@ -8,9 +8,11 @@ actually arrived, in both places that record it (archive rule 3 and the settled-
 tab attributes it like any recovery. What the payer still owes for the service in that role (its allowed amount less the
 other payers' payments and the patient's share) stays listed, with its proof, whatever its size.
 
-Decision 2, rule 8's patient-group denials that are not the patient's deductible, coinsurance or copay (PR-288, PR-27,
-PR-26, PR-200, PR-49, PR-204): the item stays on Work now with the next step "Bill the patient $X"; a person records
-"Billed the patient" (it waits for the patient's payment in EMA) or "Done", and no run overwrites either.
+Decision 2, rule 8's patient-group denials that are not the patient's deductible, coinsurance or copay (PR-288, PR-49,
+PR-204, and until 7 Dec PR-27, PR-26 and PR-200): the item stays on Work now with the next step "Bill the patient $X"; a
+person records "Billed the patient" (it waits for the patient's payment in EMA) or "Done", and no run overwrites either.
+The owner's decision of 7 Dec 2026 takes the three coverage reasons out: no coverage on the date is the patient's and
+leaves Work now (tests/test_coverage_lapse.py), so the bill-the-patient tests below use PR-204.
 """
 from __future__ import annotations
 
@@ -317,20 +319,23 @@ def _state(s, today=TODAY2, fid="F1"):
     return state(s, fid, today=today)
 
 
-def test_d2_a_coverage_date_denial_is_billed_to_the_patient_past_the_payers_windows(sstore):
-    """PR-27 (the coverage had ended) put the visit's $150.00 on the patient. Past every payer window (Sep 24) it is still
-    Work now: billing the patient is the work, and no payer's window closes it. The next step bills the patient $150.00
-    and asks for the patient's current insurance; its buttons are Billed the patient and Done (and Mark sent, for the claim
-    sent to a plan that covered the day)."""
+def test_d2_a_not_covered_denial_is_billed_to_the_patient_past_the_payers_windows(sstore):
+    """PR-204 (a service the plan does not cover) put the visit's $150.00 on the patient. Past every payer window (Sep 24)
+    it is still Work now: billing the patient is the work, and no payer's window closes it. The next step bills the patient
+    $150.00 and offers a corrected claim where a covered code or diagnosis applies; its buttons are Billed the patient and
+    Done. Until 7 Dec this was PR-27, whose step also asked for the patient's current insurance and offered Mark sent for
+    the claim sent to a plan that covered the day; a coverage reason now leaves Work now (tests/test_coverage_lapse.py)."""
     from remitwatch import story
-    _patient_denial(sstore, "27")
+    _patient_denial(sstore, "204")
     st = _state(sstore)
     assert (st["work_state"], st["rule"], st["route"]) == ("work_now", "bill_patient_denial", "bill_patient"), st["state_basis"]
     n = story.next_step(sstore.conn, "F1", today=TODAY2)
-    assert n["action"] == ("Bill the patient $150.00: Anthem / BCBS put this service on the patient (PR-27 $150.00: the coverage had ended). "
-                           "Service year: 2026."), n["action"]      # the service year: decision 2's follow-up (fx-people)
-    assert any("current insurance" in x for x in n["steps"]) and n["expected_cents"] == 15000 and n["appeal_ok"] is False
-    assert {"billed_patient", "mark_done", "mark_sent", "let_go"} <= set(n["buttons"]) and "build_packet" not in n["buttons"]
+    assert n["action"] == ("Bill the patient $150.00: Anthem / BCBS put this service on the patient (PR-204 $150.00: a service the plan "
+                           "does not cover). Service year: 2026."), n["action"]      # the service year: decision 2's follow-up (fx-people)
+    assert any("$150.00 on the patient's next statement" in x for x in n["steps"]), n["steps"]
+    assert any("corrected claim" in x for x in n["steps"]) and n["expected_cents"] == 15000 and n["appeal_ok"] is False
+    assert {"billed_patient", "mark_done", "let_go"} <= set(n["buttons"]), n["buttons"]
+    assert "build_packet" not in n["buttons"] and "mark_sent" not in n["buttons"]
 
 
 def test_d2_the_amount_is_what_the_payer_put_on_the_patient_never_more_than_the_charge_less_what_any_payer_paid(sstore):
@@ -403,8 +408,10 @@ def test_d2_a_patient_share_ema_settled_on_the_patients_side_is_done_not_billed_
     """PR-204 put the visit's $150.00 on the patient. EMA shows the patient paid $40.00 and $110.00 taken off the
     patient's balance, and the line closed: the patient was billed and the practice settled the rest on the patient's
     account, so the item is done (settled by the patient), never "Bill the patient $150.00" again. The same $40.00 with the
-    rest written off as non-contractual is not the patient's side: the share was written off, so it is still work, for the
-    $110.00 the patient has not paid, after reversing the write-off."""
+    rest written off as non-contractual is not the patient's side: the share was written off. Review r1-6 kept that on Work
+    now for the $110.00; the owner's order of 8 Dec 2026 (tests/test_bill_patient_in_ema.py) takes it off: a bill to the
+    patient is work only while EMA holds the money on the insurance side, and a write-off with no person's decision on file
+    is counted with the money given up without a decision (the owner's rule 2), its next step saying how to collect it."""
     from remitwatch import story
     _patient_denial(sstore, "204", signal="DENIED_PLAN_EXCLUSION")
     _ema_patient(sstore, balance=0, pat_paid=4000, pat_adj=11000)
@@ -413,10 +420,12 @@ def test_d2_a_patient_share_ema_settled_on_the_patients_side_is_done_not_billed_
     assert "$40.00 paid by the patient" in st["state_basis"] and "$110.00 taken off the patient's balance" in st["state_basis"], st["state_basis"]
     _ema_patient(sstore, balance=0, pat_paid=4000, noncontractual=11000)
     st = _state(sstore)
-    assert (st["work_state"], st["rule"]) == ("work_now", "bill_patient_denial"), st["state_basis"]
+    assert (st["work_state"], st["rule"]) == ("done", "share_written_off_in_ema"), st["state_basis"]
+    assert st["written_off"] == {"cents": 11000, "on": None, "when": "at_posting", "kind": "patient_share"}, st.get("written_off")
+    assert "$110.00" in st["state_basis"] and "given up without a decision" in st["state_basis"], st["state_basis"]
     n = story.next_step(sstore.conn, "F1", today=TODAY2)
-    assert n["action"].startswith("Bill the patient $110.00 (the rest: EMA shows $40.00 of $150.00 paid by the patient):"), n["action"]
-    assert n["expected_cents"] == 11000 and any(x.startswith("EMA wrote $110.00 off on this line: reverse that write-off") for x in n["steps"]), n
+    assert n["action"].startswith("Nothing to do: EMA shows the patient's $110.00 written off"), n["action"]
+    assert any("reverse that write-off in EMA and bill the patient" in x for x in n["steps"]), n
 
 
 def test_d2_a_patient_who_paid_part_is_billed_the_rest_and_one_who_paid_it_all_is_done(sstore):
@@ -424,7 +433,7 @@ def test_d2_a_patient_who_paid_part_is_billed_the_rest_and_one_who_paid_it_all_i
     $150.00. Once EMA shows the patient paid all $150.00 the item is done, paid by the patient, even while EMA still shows
     money open on the line for another reason."""
     from remitwatch import story
-    _patient_denial(sstore, "27")
+    _patient_denial(sstore, "204")
     _ema_patient(sstore, balance=6000, pat_paid=9000)
     st = _state(sstore)
     assert (st["work_state"], st["rule"]) == ("work_now", "bill_patient_denial"), st["state_basis"]
@@ -509,7 +518,7 @@ XHR = {"X-Requested-With": "remitwatch"}
 
 @pytest.fixture
 def api_site(tmp_path, monkeypatch):
-    """The server's API over a store holding a patient-group denial (F1, PR-27) and an authorization denial (F2)."""
+    """The server's API over a store holding a patient-group denial (F1, PR-204) and an authorization denial (F2)."""
     from fastapi.testclient import TestClient
 
     import remitwatch.api as api
@@ -522,7 +531,7 @@ def api_site(tmp_path, monkeypatch):
     db = str(tmp_path / "store.sqlite")
     s = new_store(db)
     actions.ensure_fax_tables(s.conn)
-    _patient_denial(s, "27")
+    _patient_denial(s, "204")
     item(s, finding_id="F2", patient_control_number=F.claim_id(2))
     s.close()
     monkeypatch.setattr(api, "DB_PATH", db)

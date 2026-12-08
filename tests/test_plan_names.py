@@ -219,3 +219,17 @@ def test_both_hosts_show_the_plans_keyed_name_and_never_its_group_number(tmp_pat
         finally:
             copy.close()
     w.store.close()
+
+
+def test_the_dashboards_copy_is_built_again_for_the_maps_columns():
+    """The insurer map adds the plan each item's fees are read in (findings.plan_name) and how each clinician was typed
+    (provider_tiers.source) to what the dashboard's copy holds: a copy built before holds neither, so the build is raised
+    (cloud.SERVING_BUILD 20, one above the flags' 19). A label only: the decision log does not track it."""
+    from remitwatch import cloud, runlog
+    assert cloud.SERVING_BUILD == "20"
+    assert detect.EXTRA_FINDING_COLS["plan_name"] == "TEXT" and "plan_name" not in runlog.TRACKED
+    conn = sqlite3.connect(":memory:")
+    detect.ensure_schema(conn)
+    assert "source" in {r[1] for r in conn.execute("PRAGMA table_info(provider_tiers)")}
+    assert {"findings", "provider_tiers"} <= {t for t, _cols, _where in cloud.SERVING_TABLES}
+

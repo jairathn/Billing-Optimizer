@@ -407,7 +407,7 @@ def reread_837(store, *, data_dir: str | None = None, deadline: float | None = N
     """(F3a's need) Read again, once, each 837 file whose claims were read before x12_837.READ_VERSION, from the copy this
     server read it from (the path its files row names) or, when that copy has moved, from a file of the same name and the
     same bytes under the Dropbox mirror (REMITWATCH_DATA_DIR) or the kept uploads (uploads.upload_dir), or (the insurer
-    map's version 5: every 837 the server holds) from a member of that name and those bytes of a zip there. Only bytes
+    map's version 6: every 837 the server holds) from a member of that name and those bytes of a zip there. Only bytes
     whose SHA-256 is the file's are read; a file not found is counted ('missing') and kept as it was read, never guessed
     at. Returns {'listed', 'read', 'claims' (claims updated), 'missing', 'remaining' (left for the next cycle by the
     deadline)}; {} with nothing to do."""

@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-04 (the "Now" block of 4 Dec and the accuracy release below it: read both first).
+Last updated: 2026-12-08, afternoon (the "Now" block first, then the morning of 8 Dec, 7 Dec and 5 Dec below it).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,107 +22,1218 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (4 Dec 2026, 14:15 UTC, session on `claude/ecstatic-fermi-orfcgo`): the accuracy release is out; the insurer map is next
+### Now (8 Dec 2026, afternoon UTC, session on `claude/epic-davinci-imb6tj`): the billers' worklist release (bill the patient, red flags, most likely to win, paid on another claim) and Ask's page modules
 
-The owner's order (4 Dec): first, accuracy of everything Work now lists and no money left on the table; then the insurer
-map (units 2 to 9, the partner's ask). The accuracy release is on main (the block below).
-- In progress, each on its own local branch (not pushed: the owner's rule is to push only this session's branch and main):
-  - The insurer map, `wip/imap-integ`. The release is merged in (e3af756): the release's surgery-center pricing sits beside
-    the map's office state from the 837, and `Detector._claim_last_day` reads the line's payer group first, since a pattern's
-    key is now a rate base while windows stay on the payer group. Next: a test for that line; the rate audit (code added on
-    main since the map's base still reads some rates by payer group: `_product_keys`, `_paid_np_rate_by_837`, `mppr_pct` at
-    every call site, the office state taken from the group's name, `_unanswered_rate`'s basis check,
-    `price_unanswered_lines`, `stakes.settle_em25`); unit 4 (splits: the WIP commit fe8b5e1 on `wip/insurer-map2`,
-    unchecked); unit 5 (names people read: `display_label`, `keyed_label` with the store's salt). Units 6 to 9 wait for
-    the owner. Windows and routes stay on the payer group until the owner answers the map's open question 5.
-  - The scoreboard, `wip/rv-e4`: one rule for a loss's day used by every reader (the scoreboard, Today's "lost this week"
-    and "window closed in the last 30 days", the self-check's "given up", the weekly email); a frozen week never changes;
-    E-4 (an item put back in Work now after a loss is not also counted lost); Undo follow-ups (Mark billed's 'billed' line
-    and a report's Undo lines never count as work). Tests: the reviewers' tests/test_needs_lost_ahead_*.py and
-    tests/test_review_e4_*.py (untracked in that worktree until the fix commits them).
-- For the next release (found while checking this one; none blocks it):
-  1. A resend waits the 837-measured answer time (states._answer_wait, the 95th percentile of detect.ANSWER_DAYS_META).
-     Humana Medicaid measures 189 days (n=155) since F8 merged the MA Medicaid group into it; every other group measures 30
-     to 68. On world3, 9 waiting items ($696.08) sit more than 60 days after a resend. None is lost (the follow-up is capped
-     before the payer's last day), but they come back late. Fix idea: a ceiling on the measured wait, or measure only the
-     first answer to each send. The cause, measured on world3: of that group's 155 sends, 71 waited over 60 days and 70
-     of those had a later send of the same claim id before the answer, so a send nobody answered is paired with the
-     answer to the later resend. Fix: measure each answer from the latest send on or before it (_answer_days_837).
-     Failing test first, both store kinds.
-  2. Review C's leftovers (the release fixed the downcode rules' later-year mark, `_mppr_policy_gap`, the G8 and owner-split
-     pricing by the claim's setting, and the shared date helper `Detector._dated`). Still open, no Work now item on world3
-     today: a facility line whose office record is a later year's is never called short; the rate book lacks the
-     detector's allowed-equals-paid rule (AMT*B6); the owner split's pricing leaves out the clinician's tier and the
-     patient's EMA keys; the drawer's "Written off in EMA" note still reads our target date.
-  3. Rule 1 (every dollar visible): `detect.save`'s T-N4 never makes a new rate item once our target date has passed, even
-     while the payer's own window is open, and leaves no decision-log row or gap line for it. A new review's note now
-     counts the lines it leaves out; a one-off item left out this way is shown nowhere. Make it a visible gap with its
-     dollars (the owner's question below decides whether it is listed).
-  4. A repricing request (OLD_FEE_SCHEDULE) or PROVIDER_RATE_GAP made with claims on both sides of their due dates may
-     count claims as F1 did for reviews; untested.
-  5. From the #677 fixer, invented world only: Medicare denied the whole claim (claim status 4; the visit CO-109, a biopsy
-     CO-16) and the patient paid for the visit; detection raised the credit and no denial item, so the biopsy's CO-16 was
-     on no list. With claim status 1 it is listed. Not sized on world3: the auditor has no class of its own for it. Size
-     it with a probe first (a credit raised on a claim with status 4 whose other lines carry a denial no item names).
-  6. The release check's second round (on 054c869, before the owner switched the named-payer hold off) found five ways the
-     hold reads the named plan wrong. Four matter only with the hold on; fix them before anyone switches
-     `NAMED_PAYER_HOLDS` on: (a) the named plan's kind is taken from its name alone, so a Medicare Advantage plan named by
-     its bare company name reads as commercial and its own answer is never counted (the credit is held for good); (b) an
-     answer under a payer id the company shares between its commercial and Medicare Advantage plans counts as the named
-     plan's answer; (c) every Blue plan is one name group, so a commercial Blue answer counts as an answer from the other
-     Blue plan it named; (d) MEDICARE named to bill never matches the contractor answering under its own 835 name. The
-     fifth is live with the hold off: `states._names_medicaid` knows a Medicaid plan only by the word MEDICAID, so an
-     answer naming AETNA BETTER HEALTH, UNITEDHEALTHCARE COMMUNITY PLAN or HUMANA HEALTHY HORIZONS closes the patient's
-     credit as #677 instead of keeping it listed. World3 has no such case (none of the plans its 835s name to bill is a
-     Medicaid brand); it is the first fix after this release. The reviewer's five tests are kept in
-     plans/review_tests/relchk2_2026-12-04/ (named rt_*.py so the suite does not collect them; README.md there says how
-     to run them).
-  7. A test that passes or fails with the clock: tests/test_fx_people.py's
-     test_f1need_billed_the_patient_waits_for_the_patients_payment_not_a_payers_answer opens the drawer 70 days after
-     the person's Billed the patient with no run in between. The drawer shows the person's newer state only when their
-     status is stamped at or after the last run (story._state_of, by_person, compares two stamps to the second), and here
-     the run comes after the press, so the test passes only when both fall in the same second. It failed once in this
-     release's Python 3.11 shard. With the run started 1.2 seconds after the press it fails on both store kinds; with no
-     pause it passes. Main has the same test and the same code. The product does what it should (a run stores the state
-     and the drawer keeps it until the next run); fix the test: run the analysis on the later day before checking.
+**Start here.**
+1. `git log --oneline origin/main | head`. This release is on main: the merge of `wip/release-1208` (main 9b788da plus
+   `wip/paid-elsewhere`, `wip/bill-patient` and `wip/ask-int`, then a754925, 79311e8 and the brief's speed, 280e245 and
+   the commit after it). Each site's /api/health shows the commit it runs. Tests: the full suite passes on Python 3.13,
+   the pinned libraries and 3.12 (10,454 each) and both node checks; on 3.11 only the store-image tests fail, as allowed,
+   and the item panel's keyboard test (tests/test_panel.py) is timing-sensitive there under a loaded machine: the brief
+   came back 165 ms slower than main's on 3.11 until 280e245 counted the flags in one pass (now within about 30 ms).
+2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes. **The
+   serverless site needs one press after this release** (ask the owner): its dashboard copy was built by SERVING_BUILD 18
+   and this release's is 19. Until that run, its lists read each item's flags from its family and rule (flags.has_sql)
+   and rank a rate as if from 10 cases, and Ask answers every question with words saying it waits for the next analysis
+   (the copy has no names table to mask typed names with). The server rebuilds by itself at its next cycle: flags.py is in
+   the rules hash, so detection runs again and stores every item's flags and case counts.
+3. What is in it:
+   - **Bill the patient only while EMA still holds the money on the insurance side** (28f22b2). A bill-the-patient item
+     leaves Work now when EMA's own reports show the patient side handled: `patient_billed_in_ema` (the balance is on
+     the patient's account in EMA's A/R), `share_written_off_in_ema` (EMA's posting rule wrote the share off: Done, and
+     counted as given up without a decision), `patient_settled_in_ema`, `insurance_paid_after_denial`. The owner's
+     report of 8 Dec ("the first claim [the biller] opens is this one where the patient was billed") is this rule's test.
+   - **Red flags, one press, most likely to win** (a19d454, a754925; remitwatch/flags.py is the one definition).
+     SKIN SUB, 77600 RADIATION (UnitedHealthcare's own sentence on its items), RADIATION and BILL THE PATIENT are red
+     boxes on Today, the Worklist and the item's panel. Every flagged row has one press that takes it off the list as a
+     person's decision (Let go with the flag's reason, or Billed the patient), with Undo. "Hide flagged" says how many
+     items and dollars it hides. Flagged items come after every unflagged one. Today and the Worklist open on "Most
+     likely to win": money already received first, then the payer's recovery rate for the pattern ranked by the low end
+     of its 90% Wilson range (the run stores the cases, findings.recovery_n), so 2 paid of 2 never outranks 95 of 100. An
+     item no denial history speaks for (a short payment, a claim never answered, a second payer never billed) ranks as an
+     even chance on little evidence (the low end for 5 of 10, about 27%: a754925), never below a denial paid 0 times in
+     30. Nothing to win comes last. "Most likely money first" (rule 4's order) stays in the Order menu; every count,
+     total and figure is unchanged (docs/OPERATIONS.md, "Most likely to win").
+   - **Paid on another claim** (321a790, 91d912e): a denial its corrected claim paid, on a check EMA posted to the denied
+     service's own line, is Done when the 835 line paid exactly what EMA's postings under that check net to on the
+     service, it is the only such line, EMA took nothing back since, the payer is the same company in the same role
+     (CARC 22 or 23 means second payer whatever the status says), the item has a rate on file, and EMA does not hold the
+     same service again for the patient on another claim. A person's Reopen of it holds. Short of the rate: listed for
+     the rest.
+   - **Ask's page modules** (`wip/ask-int`: 3d82d2d, 8c8660e, c24f5ba, 79685de; 79311e8 calls a route by name): today,
+     health, alerts; item, payer rules, providers, provider; rates, breakdown; payments, policy; collections; and a
+     `pages` tool for twelve more pages (the Calculator, the Data tab, Appeal everything appealable, Progress, Results'
+     mistakes, spot checks and people, the uploads needed). Names typed into a question are masked however they are
+     typed, on both hosts, archived patients included (a new `archive_names` table); a stale feed is said beside every
+     worklist figure; an input a tool does not take is said, never dropped. Ask takes the Flags filter and the new order,
+     and says each item's flags and chance.
+4. **Measured on the 24 Nov private copy** (two server cycles of the release, plans/tools/world3/measure.sh, against
+   the names release, m_rel2):
+   - Work now 2,563 items ($275,225.67) becomes 2,520 ($270,905.61). All 43 moves are bill-the-patient items EMA already
+     handled: 30 shares EMA's posting rule wrote off ($2,333.26, now counted as given up), 6 bills already on the
+     patient's account ($1,711.15), 7 settled ($275.65). No other item changes state.
+   - The billers' gold of 5 Dec: one item the review marked as work (a $916.48 whole-claim denial the payer put on the
+     patient) is now Done as billed to the patient in EMA. For the owner or the biller to confirm. Nothing else moves.
+   - Paid on another claim closes nothing on the copy. Of 1,877 Work now denials, 61 have an EMA insurance posting
+     under a check number on their own line, 8 a line of the same date and code on another bill on that check, 7 pass
+     the same-service guard, and those 7 are another patient by the keys (6) or reversed (1). The 197 counted on the
+     morning of 8 Dec came from a looser test (any later insurance posting whose check is in our 835s, any payer, any
+     line). What those 197 are is to-do 3 below.
+   - The default Worklist's first 60 (Most likely to win): 32 payments EMA never posted ($17,580.91, "Money received"),
+     then 28 denials with a strong record (10 "Nearly always paid", 13 "Paid 9 times in 10", 5 "8 or 7 in 10"), no
+     flagged item. Three of them ($54.02, rules open and follow_up_due) are denials whose EMA line shows a later
+     insurance payment and nothing open: to-do 3. The old default's first 60 held 43 "Chance not known" items and two
+     flagged ones (a $13,848.48 skin substitute in 21st place, and a radiation item).
+   - Flags over all 16,372 items: RADIATION 2,836, 77600 RADIATION 779, SKIN SUB 170, BILL THE PATIENT 19.
+5. Left, in this order (the owner's six targets of 8 Dec: every claim has a patient name; Ask answers any question
+   Claude can; work ranked by the chance of a win; flags with one press; no money left on the table; the insurer map
+   to the spec the owner forwarded on 8 Dec):
+   1. Money on the table round 3: `wip/money-int` (`$SP/moneyint`, 0b08e9d), 21 defects left from its check; every gap
+      it cannot count is named on the page.
+   2. The insurer map: `wip/imap-r4` (`$SP/imap4`, 94dc2f8) with its check 4 scratch tests (hosts, identity), fix
+      round 5, then the merge (x12_837.READ_VERSION 6), #694, units 6 to 9 and phase 2 unit 10 to the spec of 8 Dec:
+      each insurer's every product, plan and network, what each pays for each procedure, down to one clinician at one
+      office. Owner questions Q3, Q5, Q7 and Q13, and RELEASE_ACCEPTANCES, wait on the owner.
+   3. The 197 denials EMA shows paid after the denial (and the 3 on the first screen): what they are. A judge read of a
+      sample needs the owner's yes.
+   4. Paid on another claim, older paths with the same gaps (found by its review; none is this rule's): detect.resolve_elsewhere
+      closes a short corrected claim under the patient's own member number as Paid with no rate check; a short item held
+      by work keeps the denial's deadline instead of the corrected claim's window; `paid_later_835` has the same EMA
+      takeback and Reopen gaps; detect's own-bill path closes on a token payment or one made after another payer; the
+      dashboard copy shows a reopened item of this rule in its own Work now words. Scratch tests: `$SP/paidel_review_scratch`.
+   5. A measured chance for the kinds no denial history speaks for (short payments, claims never answered, second payers
+      never billed) from the practice's own track record, so "Chance not known" becomes a rate with its basis.
+   6. Small leftovers: the first-visit guide's "Show me the first item" still opens the soonest item; the owner's list and
+      Results' similar-items link keep their old order; Ask's Providers and Provider tools say a stale feed but have no
+      test of their own; Ask masks a Title Case word next to a patient's name (a payer's name typed that way goes with it).
+   7. For the owner: should coverage lapses (PR-26, PR-27, PR-200) join the bill-the-patient category? They stay Done.
+
+**The owner's orders of 8 Dec 2026** (verbatim; the release above carries them):
+- "Bill the patient should stay in work but have a separate category that can be filtered out and have a separate flag
+  that indicates this very obviously."
+- "We also need to flag IN THE HOMEPAGE the ones I told you likely wouldn't get paid, like skin subs and radiation from
+  UHC, for example. Like some red box saying 'SKIN SUB' and '77600 RADIATION' so she knows to ignore or filter out. She has
+  like 10 minutes a day to go through this stuff. SHE CANNOT WASTE TIME ON USELESS ITEMS. We know UHC doesn't pay 77600,
+  and we know some skin sub claims are under audit. It doesn't mean they leave forever, but it should be obvious that this
+  is what it is, so a biller doesn't waste time clicking into it."
+- "And the default 'organization' on the homepage should be likely wins. Guaranteed wins. It should be ranked in order of
+  likelihood to win."
+- "Work is ranked by win probability and answers to 'is there anything left to do for the biller' / Flags exist for items
+  that are very unlikely to be won, but there is still potentially 'something to do' - every flagged item should have a
+  button that basically removes from the worklist with one click, obvious on that worklist / There's no money left on the
+  table"
+
+### Earlier on 8 Dec (morning UTC, session on `claude/epic-davinci-imb6tj`): the Work now mends, the owner's three decisions of 7 Dec and every patient's name are released together
+
+**Start here.**
+1. `git log --oneline origin/main | head`. This release is on main: the C-1, C-2 and #706 mends, build 1 (built and held
+   off), and the owner's three decisions of 7 Dec below. Each site's /api/health shows the commit it runs.
+2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes.
+3. Not in this release, each on a local branch (on no remote: the owner holds them in a git bundle,
+   `remitwatch-unfinished-2026-12-08.bundle`, restored as 5 Dec's "Start here" says), each with its independent review
+   done and its fix round running when this block was written:
+   - Money on the table 3a and 3c: `wip/money-int` (`$SP/moneyint`) = this release plus 3a (fabb99f) and 3c (879a10f).
+     The review found six defects (a service paid on two checks keeps only one check's dollars; the money EMA left
+     unposted put on the wrong service; a line with no usual payment said as $0; "Not measured this week" while the
+     weekly audit is on schedule, since the audit ran every 7 days and the table counts ISO weeks; a short payment on a
+     check EMA posted short dropped; the serverless planted-name test never ran the audit). Run wf_100c9cf9-28f fixes
+     them (the decisions: same-kind lines on one service summed, different kinds kept apart; unposted money placed
+     service by service; unsized lines named with their charge; the audit's cadence is the ISO week) and verifies
+     through three lenses. Then the private measure (the current release's audit on the 24 Nov copy, for the baseline:
+     coverage 44%, 1,457 of 3,849 lines listed, 1,853 missed, $185,160.23; possible waste 78 items, $21,291.23 of
+     2,233 Work now) and the four environments.
+   - Ask's page modules: `wip/ask-int` (`$SP/askint`) = this release plus the five modules (today, health, alerts;
+     item, payer_rules, providers, provider; rates, breakdown; payments, policy; collections), registered and open to
+     everyone (3d82d2d: the review's findings a to h mended, 504 tests in each of the four environments). Run
+     wf_c3654cf4-675 mends what the integrator left (a storage refusal said as an unknown filter, the collections
+     tool's 15 payers against the panel's 25, the doc's eight model calls against MAX_ROUNDS 10, dead code) and
+     reviews privacy, page parity and robustness.
+   - The insurer map: check 3 of fix round 3 (43dea2f) found round 3's three cases fixed but three new highs (D1: a
+     class with no schedule of its own read at the rate of the schedule that took its label, its network lines
+     included: false reviews; D2: one review across two schedules of one label; ownership moving between runs, which
+     lists a plan's review twice), and older highs (a review listed twice on upgrade at an exact half, a group named by
+     a few remittances, a time split, a corrected base, two named products in one type; a split plan's denial sized at
+     the network's rate and its review lost). Run wf_92cbf309-bbf makes fix round 4 on `wip/imap-r4` (`$SP/imap4`,
+     from 43dea2f; the decisions: an alias only for lines too few to judge; a vanished review whose lines this run
+     lists passes to its heir through finding_heirs, a person's work with it; no label shared across rate bases; a
+     group named only by 10 REF*1L lines; a split plan's two schedules back each other) and checks it three ways.
+     Then the merge of this release (x12_837.READ_VERSION becomes 6: this release's 5 is the names, the map's 5 its
+     group, office and taxonomy columns), #694, the private measure and the four environments. Accepting the
+     release's reviews the map no longer makes (selfcheck.RELEASE_ACCEPTANCES) is the owner's call: to-do 19.
+4. What waits on a person is the list at the end of this block. The plan after this release: finish money on the table
+   (what needs no person), then the insurer map (task #135), then the scoreboard.
+
+**The owner's decisions of 7 Dec 2026.**
+- A payer's no-coverage answer cannot be worked (PR-26 coverage not started, PR-27 ended, PR-200 lapsed): nothing is
+  recovered from a payer, and EMA bills the patient as any patient balance. Rule `patient_no_coverage` (states.py) makes
+  the item Done, sized at what the payer put on the patient, with the payer's answer as its proof row. The exception: a
+  claim for which EMA holds another company's plan as the primary payer still goes to that plan (`rebill_covering_payer`).
+  PR-288, PR-49 and PR-204 stay "bill the patient" (decision 2 of 26 Nov) until the owner says otherwise.
+- Ask is not locked to the owner ("Ask shouldn't be locked to Owners"): the clinicians' figures answer anyone signed in,
+  whatever password is sent. The Providers tab itself keeps the owner's password. Patients' names in Ask still follow
+  REMITWATCH_SHOW_PHI.
+- Patient names are shown, never scrambled ("We should not be scrambling any names, we should be showing ALL of them. It
+  makes it incredibly difficult for our billers to trace through EMA"). The 837 reader keeps the patient's name
+  (READ_VERSION 5: each site reads every 837 again once to fill it in) and EMA's A/R reader keeps the patient name beside
+  its key (it arrives with the next A/R export each site reads: an export read before is not read again, and the
+  snapshot's content id leaves the name out so it stays the same). A row with no remittance of its own takes the first
+  name a source gives (api._loose_people): a remittance of the same claim ID, its 837 (with the member ID it was billed
+  under), a remittance of another claim of the same EMA patient, EMA's A/R by claim ID or EMA's claim link, and last, on
+  the server, the 837 whose patient EMA's Production ledger keys the same way (name and birth date: ema_lines.person =
+  claims_837.person_key), for a line the ledger alone knows by its claim link (the name only: the member ID shown is
+  the one EMA holds for the row's own claim). Payers spell one patient several ways: the newest spelling is shown when
+  every two spellings have the same surname (letters only: O'TESTER is OTESTER) and the same first given name, with a
+  middle name or suffix only one record gives set aside and an initial agreeing with the name it starts (api._same_person);
+  anything else (a parent and a child, ERIC and ERICA, two sisters ALPHA BRAVO and ALPHA CHARLIE, middle initials E and
+  F, a second surname, JR and SR) names nobody. A row
+  about no one claim says "Many claims" (a payer's pattern) or "Payment of <day>" (a vendor's fee, a remittance EMA has
+  not posted). Birth dates, record numbers and notes stay out of the store; the log scrubber
+  learns the new names; the dashboard copy carries the 837's name and member ID; Ask reads them only with names on.
+
+**Measured on the private copy** (the 24 Nov data, two server cycles, each change against its own baseline):
+- The C-1, C-2 and #706 mends together (against the split's baseline): one item moves (the #706 DENIED_NONCOVERED item,
+  from Work now to waiting on the new claim EMA holds), 520 items' evidence changes, nothing else.
+- The coverage-lapse rule (against that): 40 items move to Done by `patient_no_coverage`, 28 from "can't be checked" and
+  12 from Work now ($5,981.32 off its shortfall). The judged sample's wrongly listed items fall from 80 to 75; one item the
+  judges had as rightly listed (a coverage-date denial, judged under decision 2) leaves Work now by the owner's new
+  decision. The measure also showed a done item falling from the patient's share to the claim's modelled rate; fixed
+  (sized at the share), with a test.
+- The release tree (against the coverage measure): no item changes state and Work now is unchanged; 26 done
+  whole-claim denials now carry the patient's share (together $6,873.98 more; the owner's example reads $2,374.77, the
+  whole charge the payer put on the patient).
+- Build 1 stays switched off (`detect.ON_PATIENT_RATE = False`) until the judges read its items: switched on, 25 items
+  differ (18 items, about $584, and six moves on the owner's line).
+- Names on the 24 Nov copy (the release's reader run over the copy's 5,383 source 837s on a scratch table: every one of
+  the 158,573 claims sent got its name, in about two minutes): of the billers' Work now rows, 598 showed no name before
+  and 8 do with this release (5 claims EMA says never went out, which the next A/R export names; one rejected before the
+  payer and one never answered, which nothing names; one remittance EMA has not posted whose remittances name two people
+  with nothing in common). 24 payment rows say which payment they are about. The owner's example of 7 Dec (a claim no
+  payer answered, whose name TriZetto shows) is named by its 837, the same name TriZetto shows. Measured again on the
+  release commit with the app's own lookup (api._with_patient, names on, every 837 read again on a copy): the billers'
+  Work now rows are 2,462 named ($254,354.51), 24 that say what they are about and 8 with no name ($5,664.20); the
+  stricter same-person rules of the two reviews name nobody fewer (the second-given-name rule unnames no row; the whole
+  check unnames one, whose remittances name two people with nothing in common).
+- The coverage-lapse items are saved at the patient's share: the save applied a state's size only to Work now and
+  Waiting, so a done item read the claim's modelled rate ($1,015.14 for the owner's $2,349.09 example). Fixed with
+  states.SIZED_DONE_RULES and a full-run test.
+
+**The independent review of the names change** (a fresh reader, code only; every finding probed on invented data, then
+fixed with a test that fails without its fix, and checked again by the same reader):
+- Ask's query, live since 51b4408, read EMA's policy number (the member ID), the record and authorization numbers and a
+  takeback's reference with names off; they now follow REMITWATCH_SHOW_PHI (ask_query.PHI_COLUMNS). A remittance's
+  free-form references (which can hold a Social Security number) and a payment's bank accounts and tax id are never
+  read (ask_query.NEVER_COLUMNS).
+- A shared word made one person of a family (TESTFAM, CHILDA and TESTFAM, PARENTB); the re-check then found a prefix
+  rule merging ERIC and ERICA, and nested surnames merging a mother and a daughter: now the same surname and first given
+  name, every two spellings (api._same_person, _one_person).
+- The re-check also found typed notes (spot_checks.note, hide_rules.note), EMA's batch name and plan group numbers
+  readable with names off (now gated), the practice's tax id under transactions.payee_id and the files' names (now never
+  read), and the same-patient 837 name missing from the search (now found). Its second re-check found the practice's tax
+  id and receiver numbers in the interchange's receiver columns (isa_receiver, gs_receiver, receiver_id: now never
+  read) and two sisters with one first name and different second names named as one (now nobody: second given names
+  both records give must agree). It refuses some real variants (nicknames, ANN and ANNE as first names, a married
+  surname, MUELLER and MÜLLER, typos): those rows say "Name not on file" rather than guess.
+- The ledger route showed another claim's member ID; the panel printed an empty Claim row for a claim named from another
+  source; the ledger lookups read the whole line table (indexes ix_el_claim, ix_el_person; no lookup for what an earlier
+  source named); the person index cost the serverless image memory (not built there).
+- An 837 a site has no copy of is never read again (TriZetto folder pulls; on Vercel the first load's zip members, which
+  the re-read leaves out): on the server its claim takes the name of another 837 of the same patient (keyed name and
+  birth date). Fetching those files again is not built: a to-do below.
+
+**After the release.** The server reads its 837s again from its mirror in its next cycles; Vercel reads them again from
+Dropbox in batches (`cloud.REREAD_837_BATCH`) within each run's time, so its rows fill in over the next presses of "Run the
+analysis now". Until a row's 837 is read again it says "Name not on file", with the reason on hover.
+
+**Tests.** On 79d7558, the whole suite in the four environments (plans/tools/four_envs.sh, three shards each): Python
+3.13 with SQLite 3.53, the pinned libraries and Python 3.12 with SQLite 3.45 each passed 9,596 tests (3 skipped, 1
+expected failure); Python 3.11.1 with SQLite 3.40.0 passed 9,050, and every one of its 385 failures and errors is that
+build's missing Connection.serialize or deserialize (allowed; checked one by one). The node checks: 79 and 143 checks,
+none false. The docs test with the private word list, and the scans of the diff for private words, the sites' addresses,
+em dashes and claim ids: clean.
+
+**What waits on a person** (the owner's rule of 7 Dec: where the work needs a person's input, take the default and list
+it here). Who, what, and what happens until then.
+
+The billers and the practice manager:
+1. A biller clears the 109 items the judges flagged (the owner named a biller on 7 Dec). The list is
+   billers_review_2026-12-05.csv in the owner's private package (never in git). On the server's site, open each with
+   `#item=<finding id>` and do what its "what_to_do" column says. About an hour. Until then those items stay as listed.
+2. Someone presses "Run the analysis now" on the Vercel site at least once a week (the self-audit runs in the run after a
+   press). Until then that site's money table says "Not measured this week". Who: the practice manager to name.
+3. Record work in an A/R note or in the app: a call or a portal fix nobody records is invisible to the rules (CLAUDE.md).
+
+The owner:
+4. A judge read of build 1's items (lines allowed below the payer's own rate, all of it on the patient's share). Built,
+   held off and measured; the read needs the owner's yes. It costs tens of thousands of tokens an item.
+5. Step 2e, the list's accuracy by category on the Results tab: showing 95% for about eight categories takes 9 to 14
+   spot checks a working day (45 to 135 minutes a week of staff time). Not built until the owner says yes to that cost.
+6. Step 3b, a daily check of one gap the self-audit found (owed, not owed, already settled): a person answers it. Built
+   with 2e, after the owner's yes.
+7. Step 3d, judge reads where the claim auditor and the self-audit disagree: the owner's yes first.
+8. CO-24 (capitation): which payer groups, if any, the practice has a capitation agreement with. Until then CO-24 counts
+   as a denial; the owner can accept the pattern on the Write-off policy page.
+9. Payment vendors' fees already taken: whether to ask the vendors for them back. Until then they show beside the money
+   on the table, never in it.
+10. CO-29 with no proof of a timely send: counted as lost (filed late), shown, never on the table. Confirm.
+11. The filing-window table's differences (34 on 26 Nov): some rows say a contract may set another period, which only the
+    owner's contracts answer. The test ships with them frozen.
+12. The rank of a whole claim's item the patient's credit holds only part of (C-1): sized at the part, still ranked by the
+    whole claim's codes. Narrowing the rank needs the part recorded in the evidence: the owner's choice.
+13. The insurer map's open questions 5 (do filing windows follow the contract class's line of business?) and 11 (the name
+    of an employer plan paid through two administrators), and its units 6 to 9, which wait for the owner.
+14. The modifier-25 rule text the owner was asked for (CMS), for the cut model's readings A and B.
+15. Ask on the Vercel site needs ANTHROPIC_API_KEY set there; the button shows only where the key is set.
+16. The other patient-group denials: still "bill the patient" in Work now, 50 items, $5,972.08 on the 24 Nov copy
+    (PR-49 routine service 33, $2,518.08; PR-288 no referral 5, $1,187.76; PR-204 not covered 6, $494.78; PR-227 2,
+    $1,140.13; four others, $631.33). Whether they too should leave Work now, as the coverage lapses did, is the owner's
+    call.
+17. Patient names show only where REMITWATCH_SHOW_PHI=1 is set; a site without it shows initials. Set on each site by
+    whoever runs it (the server: its administrator, in its environment file; Vercel: its environment variables).
+18. Not a person's: 837s a site has no copy of (pulled from TriZetto's folder; on Vercel the first load's zip) keep no
+    name until a build fetches them again. The server's Data tab says how many 837 files were not found when read
+    again; if that count is large, build the fetch.
+19. The owner: when the insurer map ships, its first run on each site keeps the reviews of the release before that the
+    map no longer makes (the self-check keeps every item that vanishes with no reason until a person accepts it). The
+    owner accepts them on the Data tab, or says yes to an acceptance written in the code (as for the 27 Nov release,
+    selfcheck.RELEASE_ACCEPTANCES). Fix round 4 counts how many in each test case; the private measure counts them on
+    the copy.
+
+### Earlier on 7 Dec (session on `claude/epic-davinci-imb6tj`): the service split is released; C-1, C-2 and #706 are built and measured, and their independent check sent all three back for a mend
+
+**Start here.**
+1. `git log --oneline origin/main | head`. The service split (task 718, section 1 of the 5 Dec block below) is on main
+   with this block. Each site's /api/health shows the commit it runs.
+2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes.
+3. The plan is section 2 of the 5 Dec block, in its order. Step 1 (the split) is done. Step 2: (a) still waits on the
+   owner's answer of who clears the 109 in the app; (b) #706 and (d) C-1 and C-2 are built and measured (below), and
+   their independent check found problems in each: a mend round is under way, and none ships before its mend passes its
+   own check; (c), build 1 against rt_chk703, is not started; (e) waits until the owner has heard its cost.
+4. C-1, C-2 and #706 are on local branches only (the owner's rule: push only this session's branch and main). Each is
+   one commit on main 0acc5ab: `wip/fix-c1` 5ba9387, `wip/fix-c2` daed81b, `wip/fix-706` 82aab6d.
+
+**The service split, as released.**
+- Built to the 5 Dec spec. The independent check (two lenses, every finding put to a second reader who tried to refute
+  it) found two things, both confirmed and fixed, each with a test that fails without its fix:
+  - The items the self-check keeps (selfcheck._keep_vanished) and the worklist a held run puts back (selfcheck._hold)
+    come back from the run's before-copy. On a store saved before the label they had none, and no later analysis would
+    give them one: Today would have shown a "Not labeled yet" part for good. One helper (selfcheck._label_put_back) now
+    labels both from the item's own codes. A label only; the hold test checks every other column is as it was.
+  - Today hid a figure's only part, even when it was radiation. Now only a lone "the rest" part is hidden, since it
+    repeats the figure.
+- Measured on the private copy (the 24 Nov data, two server cycles, counted as of 5 Dec with the app's own code): all
+  16,372 items are as before apart from the label (other 12,570, radiation 3,629, skin substitutes 173, none unlabeled);
+  the order of Work now and of the owner's line is unchanged; Today's parts equal the Worklist's filtered counts to the
+  cent. Work now: 2,216 items, $230,192.70: the rest 1,883, $182,351.02; radiation 330, $33,843.19; skin substitutes 3,
+  $13,998.49. The owner's line: 537 items, $949,690.12: the rest 517, $881,755.81; radiation 20, $67,934.31.
+- Why "the rest" is 8 items ($150.49) above the 5 Dec answer: not the split. The 5 Dec figures came from a chain of
+  release runs on one copy; a fresh copy run twice by the same code lists 9 work-now items ($196.89) differently: 8 in
+  Work now's rest and 1 takeback. No rule reads the machine's clock and no note was read on either copy, so it is the
+  path the copy took. Which version of those 9 is right is not settled. Measure a change against its own baseline on
+  the same copy, never against figures from a chain.
+- After the release the server shows the split after its next cycle (the rules version changed, so it analyses again);
+  Vercel after the next "Run the analysis now", which a person presses. Until then Today shows a "Not labeled yet" part.
+
+**C-1, C-2 and #706, measured on the private copy** (the same fresh two-cycle copy, each against that baseline):
+- C-1 (once.listed_once's F pass waits under a listed credit only when the credit holds every service the item is
+  about; tests/test_c1_credit_holds_all.py, 47 tests): moves nothing.
+- C-2 (detect._answer_days_837 reads each claim id's answers from the latest back, so a same-day answer is its own
+  send's unless that send has a later answer; tests/test_answer_wait_real_time.py, 14 cases): moves nothing.
+- #706 (a denial answered by a new claim to the payer it points to, shown as Payment Pending in EMA's A/R, waits on that
+  payer; a takeback a call note is working waits on the call; tests/test_706_worked_rules.py, 76 tests): one item moves
+  from Work now to waiting (a whole-claim denial, $112.80), one the judges had marked as wrongly listed. Nothing else
+  moves. Its takeback half cannot show on this copy, which has no A/R note readings.
+- The independent check (a reader per fix, a second reader per finding who tried to refute it; the readers' tests, on
+  invented data, are in the session's scratch folder, not in the repository) confirmed:
+  - #706, high: both new waits could run past the item's deadline, so an item went from Waiting straight to Expired,
+    never on Work now and never counted as at risk. Every other piece of work nobody can confirm falls due
+    FOLLOW_UP_MARGIN days before the deadline (states._follow); these two waits must too. Low: a whole-claim item waited
+    when only some of its services went to the new claim; a new claim that was never pending counts as a day of work
+    while the item's words still say nobody worked it; a Medicare takeback never matched, as EMA's Medicare name falls
+    in another payer group than the 835's contractor.
+  - C-1: a $0 line on the claim (a quality code) kept the item listed beside the credit, the same work twice (new with
+    the fix); an item kept beside the credit was sized with the visit's dollars, which the credit carries; a G2211 the
+    rules do pursue was exempted (older than the fix). Refuted: that the kept item's words alone mislead the bulk list.
+  - C-2: a resend on the denial's day that never gets an answer of its own makes the denial read 0 days for good (new
+    with the fix, and early rather than late); a reprocessing or a crossover answer still pairs with the wrong send
+    (older); one branch had no test. Where the payer sends the date it received the claim, that date decides.
+
+**The owner's question of 7 Dec: how much is left before the insurer map?** The answer given: by the owner's order of
+4 Dec, step 2 (the first 95) and step 3 (the second 95) of section 2 come first. 2a to 2d are close; 2e and step 3 are
+the bulk (several builds). The map does not need 2e or step 3 to start, so moving it up is the owner's call. Its branch
+`wip/imap-integ` (43dea2f, units 1 to 5 built) is in this clone under refs/bundle/ (from the owner's 5 Dec bundle). Its
+own path: the independent check of its fix round 3; a merge of main since 4 Dec (detect.py and cloud.py change on both
+sides); #694; the four environments and a run on a private copy. Units 6 to 9 wait for the owner (open questions 5 and
+11 in plans/progress/insurer-map.md on that branch). The map changes the rates short payments are measured against, so a
+category figure measured before it ships moves after.
+
+**Running the suite on a small disk.** The four environments once filled the container's disk: pytest kept every test's
+temporary folder, about 1.3 GB a shard. plans/tools/shard.sh now passes `-o tmp_path_retention_policy=failed`, so only a
+failed test keeps its folder. A private copy takes about 1.4 GB; delete a measured copy once its result is written down.
+
+### Earlier on 5 Dec (afternoon UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's goals are in CLAUDE.md; the plan that serves them; the service split specified (released on 7 Dec, the block above); the libraries pinned
+
+On 5 Dec the owner set out what the software is for, and asked for Claude's reading of it to be written into CLAUDE.md
+("What the software is for", near the top). Read that first: this block is the plan that serves it. The owner's newest
+line, word for word: "I want you to just be able to look at the dashboard and give me the answer, and I want your
+answer and the dashboard's answer to match." So every money answer Claude gives is read off the dashboard and checked
+against Claude's own count, and a question the dashboard cannot answer is a gap to build.
+
+**Start here.**
+1. `git log --oneline origin/main | head`. This block, CLAUDE.md's goals and the pinned libraries are on main. The
+   service split (1 below) was not built: it is the first thing to build.
+2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes.
+3. The owner holds a git bundle of every branch this session never pushed, `remitwatch-unfinished-2026-12-05.bundle`
+   (34 branches). One of them is the insurer map's `wip/imap-integ` (43dea2f, 42 commits that are on no remote). If this
+   container is gone, ask the owner for the file, then: `git bundle verify <file>` (it needs only commits that are on
+   origin), `git fetch <file> 'refs/heads/*:refs/remotes/bundle/*'`, and `git switch -c wip/imap-integ
+   bundle/wip/imap-integ` for each branch you need. The 3 Dec bundle (the 3 Dec block below) is older: use this one.
+4. Each site's /api/health shows the commit it runs (plain `curl` works from the container; the addresses come from the
+   owner and never go in the repository).
+
+**The owner's question of 5 Dec and the answer.** "Excluding radiation and skin subs, how much money is open to be
+worked on our current list." On the private copy of the 24 Nov data, release code 157b551, the dashboard counted as of
+5 Dec (plans/tools/dashboard/figures.py reads these with the app's own code):
+- Work now (Today's tile and the Worklist's default list, the billers' items): 2,208 items, $230,042.21. Without skin
+  substitutes and radiation: 1,875 items, $182,200.53. Radiation: 330 items, $33,843.19. Skin substitutes: 3 items,
+  $13,998.49.
+- The owner's line: 537 items, $949,690.12. Without radiation: 517 items, $881,755.81. Radiation: 20 items,
+  $67,934.31. No skin substitutes.
+- Checked two ways, and they agree on every billers' item: the app's own code readers (states._skin_label_codes,
+  codes.skin_substitute_kind, codes.code_category) and each item's bill lines. 71 billers' items have no code of their
+  own (whole-claim denials) and take their bill's codes: 69 other services ($12,927.31), 2 radiation ($400.04); no bill
+  mixes the two. The skin substitute policy holds back no item on this copy. The radiation rule counts any code that
+  starts with 77; every such code on this copy is 77261 or above (radiation oncology). At a practice that bills 77001 to
+  77092 (imaging guidance, mammography, bone density) the rule would count those as radiation: narrow it before then.
+- A correction. Claude first told the owner that the older 2,498 items, $278,313.47 (the fifth release block's
+  "billers' list") came from a run before the fifth release. That was wrong, and Claude corrected it with the owner on
+  5 Dec. Both figures come from the same rules on the same copy. The 2,498 counts every item in the work-now state
+  outside the owner's line. Work now counts the claim categories only (api_ema.MONEY_CATS: denial, bundling,
+  downcoding, underpayment, owner), so it leaves out 334 items, $54,159.58: credit balances to refund (267,
+  $34,503.43; Today's "credits to refund"), payments EMA never posted (39, $18,331.56) and takebacks (28, $1,324.59),
+  the last two on the Fees page. 2,498 less 334 is 2,164 on 24 Nov; 44 waiting items came due by 5 Dec ($5,888.32):
+  2,208. The block below gives Work now's expected money back (about $50,900 at the app's rates, about $126,900 if
+  every item is chased) on the 2,498, credits included: work them out again on Work now's own items before they feed
+  the pricing basis.
+- The live site has analysed newer data than the copy, so it shows its own figures.
+
+**The owner's other answers of 5 Dec (afternoon).**
+- "If a payment isn't posted within a certain amount of time, is that something we catch?" Yes, on the server only:
+  C4 (section 3 below has the rule, the 24 Nov copy's count and the gap to build).
+- Pin the libraries: yes, done. requirements.txt names all 42 runtime libraries at the exact versions the four
+  environments passed with (FastAPI 0.165.2, Starlette 1.10.0, anthropic 2.17.0, cryptography 51.0.1, pydantic
+  2.14.4), and requirements-dev.txt pins pytest, httpx and cfn-lint. Move a version only on purpose: the new version in
+  requirements.txt on a branch, a fresh virtual environment, the four environments, then main (CLAUDE.md, "Tests").
+  The commit that pinned them made the server rebuild its image once.
+- "Finish ASAP. You're burning too much usage." The owner stopped this session's agents to save usage. Use as few
+  agents as the work allows, and say what a large run will cost before starting it.
+
+**1. Next to build: the service split (task 718), so that the dashboard answers that question itself.** The spec:
+- remitwatch/codes.py: `is_radiation_code(code)`: the code's base (read the way `_SKIN_CODE` reads one, an `HC:` prefix
+  and modifiers dropped) is in `RADIATION_CODES` or starts with 77, today's `code_category(...) == "radiation"` rule in
+  one place. `service_family_of_code(code)`: "skin_substitute" when `skin_substitute_kind` names it, else "radiation",
+  else "other"; None for no code. `SERVICE_FAMILIES`. `code_category`, activity.py and story.py use it; story.py's own
+  shorter radiation list goes, so its bundled-radiation appeal wording covers every radiation code.
+- remitwatch/states.py: `service_family(item)`: "skin_substitute" when `skin_kind(item)` is set (so the two labels never
+  disagree), else "radiation" when any code `_skin_label_codes(item)` returns is radiation, else "other".
+- remitwatch/detect.py: a findings column `service_family`, set wherever skin_kind is set, on every save path on both
+  hosts (with no EMA reports too). A label only: no state, outcome, closure, ranking or decision reads it, and the
+  decision log does not track it. NULL means "not labeled yet": a part of its own until the next analysis, never
+  guessed or dropped. cloud.SERVING_BUILD becomes "18". The rules version changes, so the server analyses again once at
+  its next cycle, and Vercel at the next "Run the analysis now" press.
+- The API: `family` (a comma list of skin_substitute, radiation, other, unlabeled; an unknown name is a 400) on every
+  Worklist endpoint and on api_ema._where, so a count, its list, its CSV and any bulk action are the same items;
+  "Appeal everything appealable" takes the filter or is not offered under it. A split helper gives a figure's parts by
+  COALESCE(service_family, 'unlabeled'), each with its pattern delta and its own filter, and the parts add up exactly.
+  /api/ema/today's Work now and the owner's line carry their parts. The CSV gets a Service column.
+- The pages: under Work now on Today, one line such as "Without skin substitutes and radiation $182,201 (1,875) ·
+  Radiation $33,843 (330) · Skin substitutes $13,998 (3)", each part a link to its list, whole dollars rounded so the
+  parts add up to the whole shown, exact cents on hover, and a "Not labeled yet" part when there is one. The owner's
+  line shows its parts that are not zero. The Worklist gets a Service select.
+- Tests (invented data, both store kinds): edge codes ('77401 GC', 'HC:77401:GC', 'g6001', '0394T', '77336', 'Q4101',
+  'a2005', '15271', 'C5271', 'C9363' which is not a skin substitute, '99213', empty, None, junk), item shapes and the
+  invariant with skin_kind, every finding labeled after detection, the parts add up and a count equals its list on
+  both hosts, the 400, a store without the column, story's radiation wording for 77336.
+- State at this block's commit: not built. A build started in this session was stopped on the owner's word (to save
+  usage) before it wrote any code. Build it from this spec.
+- Before it ships: the new code's run on a private copy (plans/tools/world/cycle_run.py, TODAY 2026-11-24) changes
+  nothing but the label (no item's state, amounts, id or Work now place moves, and every finding is labeled), and the
+  dashboard's own parts as of 5 Dec (plans/tools/dashboard/figures.py) equal the figures above to the cent. Then the
+  four environments, the node checks, the private-words docs check, push to main, /api/health on both sites. Tell the
+  owner the server shows the split after its next cycle and Vercel after the next press, which a person makes.
+
+**2. The plan, in order.** The owner set the order of the first three on 4 Dec: what Work now lists is right and no
+money is left behind; then the insurer map; then the scoreboard. The 5 Dec goals add the rest; where they sit is
+Claude's proposal, not the owner's decision. Every step ships on its own the usual way: a failing test first with
+invented data on both store kinds, a before-and-after run on a private copy, the four environments, a release, both
+sites' health. Nothing waits for a big release.
+
+1. **Ship the service split** (1 above). Done when both sites run it and figures.py's parts equal the dashboard's.
+2. **What Work now lists is right (the first 95).** In this order:
+   a. People clear the 109 in the app (the fifth release block below says how; about an hour of a person's time). Ask
+      the owner who does it.
+   b. The two causes that repeat, as rules (#706; the fifth release block's step 2), each test first with a control.
+   c. Build 1 against rt_chk703 (seven high and six medium problems), then switch it on, measure on a private copy,
+      and have its items read again (a small read, but a read: the owner's yes first).
+   d. C-1 and C-2 (#702), tests already written (plans/review_tests/frchk_2026-12-04/).
+   e. **The list's own figure, by category, in the product** (CLAUDE.md, "How the goals are held"). Today Results has
+      five random spot checks a day (results.py:165-172 and 4553-4832, api_results.py:316-378, results.js:443-470),
+      drawn by state, not category, and only from RETURN_CATEGORIES (results.py:105): credits, takebacks, fees and the
+      owner's line are never checked. Agreement by signal is worked out (results.py:4816-4832) but never drawn, and a
+      wrong amount or deadline counts the same as already worked. The self-audit's looks-settled share
+      (selfcheck.py:5260-5306) is a rules cross-check, never the figure, and its denominator counts Started and Sent
+      items its numerator never checks (selfcheck.py:4754-4755 against 1366). Build:
+      - One category table both 95s share, beside selfcheck.CATEGORY_ORDER (selfcheck.py:4812): denials
+        (denial_in_window, auto_written_off_appealable; denial and bundling items), short payments
+        (short_vs_payer_rate; underpayment, downcoding, contract), never answered (unanswered_in_filing_limit;
+        NO_ANSWER, REJECTED_PRE_PAYER), second payer, payment not posted, open balance in EMA, credits, takebacks and
+        fees (the list figure only, until 3c gives them a money rule), the owner's line (OWNER_WORK_SIGNALS,
+        detect.py:1058, split by service family), and Other, shown and never dropped (a test fails when a signal has
+        no row).
+      - Each spot pick keeps its row (a column in spot_checks, results.py:250-252, and the same field in Vercel's
+        state-file picks, results.py:4748-4791). The same five a day, re-split: three listed picks rotating by row, one
+        closure pick, one gap pick (3b). Fixed meanings: not real work (already worked, already paid, paid right, the
+        patient's to pay, not owed: mistakes.REASONS, mistakes.py:64-72); needs work but the amount or step is wrong
+        (counted apart); a closure pick's answer counts against closures, not the list. Unanswered picks are shown,
+        never dropped (results.py:4818). A repeat pick is stopped by the item's heir chain, not its id (results.py:168).
+      - Per row, over 13 rolling weeks: checked, wrong, the share and the exact one-sided 95% lower bound (a binomial
+        sum in plain Python). "95% shown" only when the bound reaches it: 59 checks with none wrong, 93 with one, 124
+        with two, 153 with three. Otherwise the page says how many more checks would show it.
+      - Judge reads in development go into the same table, marked as judge reads, and only measure. Today a "disagree:
+        already worked or paid" takes the item off the lists (api_results.py:359-369); that must not run for them, and
+        no deployed figure rests on them.
+      - Tell the owner what it costs before building it. Five picks a day is about two checks per row a week: enough
+        to find a row near 80% within a quarter, never to show 95%. Showing 95% for about eight rows each quarter takes
+        9 to 14 picks a working day (45 to 135 minutes a week). Weight the picks toward the rows with the most money and
+        the rows headed for work all, and pool the small rows. At the 95.6% the judges measured, no practical sample
+        shows 95%: the page will show the range and "not shown yet" for months. Rules that raise the rate (a to d) fix
+        that; more checks do not.
+3. **No money left on the table (the second 95).** Today the weekly self-audit walks every 2025+ line its own rules
+   call recoverable, in seven categories (selfcheck.py:4699-4809, 4812-4813), and counts each as listed, held by a
+   person's decision, or a gap. The gaps open on the Data tab (static/ops.js:89-92, api_ops.py:201-205) and a new gap
+   raises an alert. The share is by count, with no dollars per category. It has no rule for credits, takebacks or fees;
+   with no usual payment it guesses 40% of the charge (selfcheck.py:5013); it misses partial postings (around 5100);
+   it leaves out four denial codes (EXCLUDED_DENIAL_CARCS, 4851); and it shares codes.py's windows with detection. So
+   money both miss is invisible, and a zero gap proves nothing. The claim auditor (plans/tools/claim_audit_a17.py) is
+   the independent pass, and it stays a development tool: it needs the Production ledger, which Vercel does not read;
+   it covers 2026+ services only; its outputs hold patient data; and its own error is large (#690: most of its $71,349
+   with no item was its own mistake). Build, in order:
+   a. Dollars by category from the rows self_audit already builds: listed, held and gap dollars per row of the table in
+      2e; the share is listed over listed plus gap, in dollars, with the count share beside it. One entry per ISO week
+      (a by-hand audit replaces the week's entry instead of adding one, 4741), 26 weeks in meta selfcheck:audit. The
+      matrix's listed cents become line cents only (4761). Each row shows its blind dollars (selfcheck.blindness, 3803)
+      and whether safe mode was on, and a week with no audit says "not measured this week". The server runs the audit
+      weekly (pipeline.py:933); on Vercel it runs in the tidy run after a press (cloud.py:2727), so someone presses at
+      least once a week. No new pass over the store and no ledger: Vercel's analysis already peaks at 1,933 MB and its
+      tidy run at 1,757 MB of the 2 GB function (plans/progress/hook.md:107-112).
+   b. Gap picks: one a day from the latest audit's gap rows (kept for three audits, 4799), chance in proportion to
+      dollars, answered "owed, and no item works it", "not owed", "already settled" or "other". Each needs a claim link
+      a person can open from the gap's key (gap rows carry no finding id, 5399-5409). The confirmed share corrects the
+      figure, and each "owed" is a rule to write. 59 picks with none owed shows that under 5% of the gap dollars are
+      real.
+   c. Money rules for credits, takebacks and fees in the self-audit, and the four holes above, each test first.
+   d. The auditor teaches. Run it on a private copy at each release; where its no-item money and the self-audit's gaps
+      disagree, a judge reads a sample (the owner's yes first); each pass it proves becomes a `_cov_*` rule with a test
+      first, as tests/test_left_on_table.py did for groups D1, D2, E1, E2 and N1. #690 and #711 (the closed money the
+      rules missed) belong here. The scopes differ (the self-audit 2025+, the auditor 2026+, the judges one day's list):
+      never read them as one figure.
+   e. One Results panel, "Is the list right?": a row per category with listed now (count, dollars), the list figure
+      (checked, wrong, range, bound), the rules' looks-settled share, the money figure (dollars, count, gap dollars),
+      gap checks and blind dollars, a 13-week strip, and each number opening its list and CSV (results.list_entries
+      4115, list_rows 4174, list_csv 4244). The rules' figures are worked out in the run and kept in meta, which the
+      dashboard's copy carries to Vercel; the people's part is worked out at page time from the spot rows
+      (api_results.py:174). The panel is not leave to send in batches (7).
+4. **The insurer map** (#683, #688, #694; the owner's second). wip/imap-integ (43dea2f) exists only in the bundle the
+   owner holds (Start here, 2): its fix round needs its own independent check, then the merge of every release since,
+   then units 6 to 9, which wait for the owner. Fold in #694. plans/progress/insurer-map.md on that branch has the
+   state; windows and routes stay on the payer group until the owner answers the map's open question 5.
+5. **The scoreboard** (the owner's third). Rule fixes 1, 7 and 8 first (the earlier 5 Dec block's list; they move the
+   lost count most), then 2 to 6, then the figures in 3 below in the order given there.
+6. **Pattern alerts.** POLICY_STALE first (the one gap that loses money with nobody seeing it), then COVERAGE_OPENED and
+   RATE_RISE (designs in the earlier 5 Dec block). Each a rule in alerts.py that saves alerts rows, so both hosts show
+   it.
+7. **Work all, one category at a time.** What exists: bulk appeal on the Worklist ("Appeal everything appealable",
+   desk.js appealEverything, behind REMITWATCH_BULK_APPEAL; the signals never sent in bulk are api.BULK_EXCLUDED_SIGNALS),
+   the fax line (fax.py), payer routes by payer and request type (#563) and appeal packets (appeals.py). Not mapped in
+   detail (the reader was stopped). The bar (CLAUDE.md): a category is switched on only once it measures 98 to 99% on the
+   panel in 3e and its packet has been checked, and a person still presses the button. Calls, portals that need a login
+   and payers that want their own form for each claim stay one by one, ranked by money.
+8. **The provider dashboard.** What exists: the provider tables (activity.py), the owner-only Providers tab, the
+   practice calculator (calculator.py) and the strategy lab. Not mapped against the owner's 5 Dec ask (the reader was
+   stopped). Next: list what each provider's page lacks against "insanely detailed data on the production and details of
+   every single provider, so we know their opportunities for growth" (the owner), each as a hardcoded figure from the
+   835s and EMA's Production report that updates every cycle, then build in that order. Only the server reads Production
+   today.
+9. **The rest.** The charge record (#680); the pricing basis (#712), with Work now's expected money back worked out
+   again on Work now's own items; the ModMed sandbox test of visit notes (#621).
+
+Parked until the owner says yes: the judge read of the owner's line (534 items) and of the rest of the closed money.
+
+**3. Money figures Claude gave the owner that the dashboard cannot show yet.** Each one is a gap to build (rules, tests,
+both hosts), in the plan where it fits. Until it is built, give the owner the figure and say plainly that the dashboard
+cannot show it yet. Read on 5 Dec against a5dfd99 (file:line as of that commit).
+- How a figure reaches both hosts: work it out in results.refresh (results.py:3879, which every cycle runs on both hosts)
+  and save it in meta `results:dashboard` or `results:lists` (results.py:94-96), or count it live from findings. A new
+  findings column goes in detect.EXTRA_FINDING_COLS (detect.py:281) and reaches Vercel's copy through
+  detect.ensure_schema (cloud.py:1668). results_items and results_snapshots are not in Vercel's copy.
+- Work now and the owner's line, split into skin substitutes, radiation and the rest. Not shown. The service split (1).
+- Work now's expected money back (the earlier 5 Dec block: about $50,900 at the app's rates, about $126,900 if every
+  item is chased). Partly: each item has expected_value_cents and Work shows "Worth about $X"; the only total is the
+  at-risk one (results.py:3002-3010). Build: that sum for Work now (billers' items) in results.live_figures, with how
+  much of it rests on a pattern rate (items with no history keep their full dollars), and Work now's dollars times the
+  chased rate (next).
+- The recovery rate when a person chases (62.9% of dollars). Partly: results.lift (results.py:2188) is a share of items
+  and counts only work done in RemitWatch; selfcheck.recovery_rates (selfcheck.py:4159) mixes worked and unworked items.
+  Build: a chased table in results.compute: items with work days between the payer's answer and the last day
+  (plans/tools/year_loss/rr.py:30-35), dollars back over dollars at stake, by payer group, code and reason, falling back
+  to group and reason below RATE_MIN_CASES, mature items only (RATE_MATURE_DAYS).
+- Lost this year by kind, by service year, worked or not. Partly: lost by the week it was lost (results.year_figures,
+  results.py:3438; Results' Week by week), with no kind, year or worked mark. Build: tag each lost row with its service
+  family, service year and worked-in-window, a lost_by table in meta, drawn under Week by week; after rule fixes 1, 7, 8.
+- Given up this year and what would have come back. Partly: by write-off week from 2026 (results.year_figures) and by
+  service from 2025 by payer, reason and month (selfcheck.given_up, selfcheck.py:3685): two definitions on two pages.
+  Build, after rule fix 8: the sum of the items' expected_value_cents and their dollars times the chased rate; name
+  both definitions on the page or pick one.
+- Never answered by payer group, and whether EMA still shows a balance. Partly: each item carries ema_balance_cents;
+  nothing sums it. Build: rule fix 7, then a never_answered table by payer group (open and lost, on EMA's A/R, EMA's
+  balance), on Results and the never-answered page.
+- The size bands (items, share worked, back when worked, back with no work) and closed unworked under $150, $200, $300
+  and $400. Not shown. Build: a size_bands table in results.compute with the bands of plans/tools/year_loss/bands.py,
+  billers' items by family, services from 2025, with running totals at the four cutoffs and the still-open count.
+- The monthly leak (lost unworked by month). Partly: lost by week, 2026 only. Build: a monthly total for services from
+  2025, by the month lost and by the month of the payer's answer, with the part under $150.
+- Patterns that never pay (prevention, such as no-authorization denials of one code). Partly: "Stop the leaks" by
+  signal (insights.denial_causes), the policy page for EMA write-offs and codes a payer rarely pays. Build: a never_pays
+  table from recovery_rates' payer group, code and reason levels (at least RATE_MIN_CASES cases, 5% or less paid), each
+  with dollars a month, months seen and a fixed prevention step per reason family (authorization, eligibility, coding).
+- The owner's line by kind (contract gaps, Medicare Advantage below Medicare). Partly: the Overview's Signals table
+  counts status open and mixes in the billers' signals. Build: by_signal from results.owner_work_figure and
+  api._owner_work_figure with the owner's own live filter, opened from the owner's line.
+- 95 and 95 by category. Not built: plan steps 2 and 3.
+- Payments the payer made that EMA never posted (C4, REMIT_NOT_POSTED, ema_checks.unposted_remits): caught for payments
+  of the last 365 days once EMA's Production report covers 21 days after the payment (UNPOSTED_SERVICE_LAG,
+  UNPOSTED_POSTED), when over $1 is missing or $25 or more was posted short. They are on the Fees page, not in Work
+  now's dollars (39 items, $18,331.56 on the 24 Nov copy), and only the server reads Production, so the Vercel site
+  cannot run the check. Build: show them beside Work now on Today, as credits to refund are, so a money answer that
+  counts them reads them off the dashboard.
+- Shown and right, the controls: the scoreboard (Results' Week by week, Today's strip; lost and given up run high until
+  rule fixes 1, 7 and 8) and rate cuts and rising denials (alerts.py).
+- Worked out but never drawn: results._denials by family (results.py:2802), win_by_pattern (results.py:2579), the
+  self-check's rates (meta selfcheck:rates). Results' lists show no EMA balance, family or worked mark.
+- Order inside this list: the service family first (the split, lost by kind and the size bands use it); the chased rate
+  next (expected back and given up use it); rule fixes 1, 7 and 8 before anyone trusts lost, given up, the leak or the
+  scoreboard.
+
+**4. How to answer a money question (the owner's rule of 5 Dec).**
+1. Read the figure with the dashboard's own code on a private copy (plans/tools/dashboard/figures.py, or the API call
+   the page makes, read-only: `api._ARCHIVED_DB.set("file:<store>?mode=ro")`, `runtime.practice_today` pinned with
+   `lambda offset=0: ...`, never the app's lifespan or scheduler).
+2. Count it a second way from the raw rows, without the app's code.
+3. The two agree to the cent, or one of them is wrong: find which, and fix it with a test.
+4. Say which copy and which day the figure is from: the live site has newer data.
+
+### Earlier on 5 Dec (06:50 UTC, session on `claude/ecstatic-fermi-orfcgo`): the owner's AI-light rule; the money that closed unworked, read in part; what to build next
+
+No code changed after the fifth release (157b551, live on both sites). This block adds the owner's rule of 5 Dec, the
+analysis of the money that closed this year without being worked, what reading that money found wrong in the rules, the
+pattern flags the owner asked about, and the order of work. The analysis ran in the session's scratchpad, which does not
+survive the container: every figure is copied here, and its scripts are in plans/tools/year_loss/ (README there). The
+private packs and verdicts were not kept.
+
+**The owner's rule (5 Dec): RemitWatch is AI-light.** It will be deployed to independent practices, so it has to run
+cheaply and quickly without a large model. In the owner's words, analysis like this "will have to be hardcoded and run
+locally without heavy AI. Haiku to read notes or something sure". Nobody can spend 10 million tokens on a practice. For
+the code this means:
+1. Every number a practice sees (Work now, the scoreboard, Results, the weekly email, pattern alerts) comes from rules
+   inside the cycle, on its host, from the store. No figure depends on a model reading items.
+2. A model is called only where CLAUDE.md already allows it: Haiku reads each A/R note once into fixed facts; a visit
+   note is reviewed for an appeal, an incoming fax is read and a template is drafted, each on a person's request.
+3. Judge reads (the billers' list, the closed money below) are a development tool. Each thing a read finds becomes a
+   rule with a test, so the next practice gets it without a read. For scale: the pilot of the closed-money read took
+   about 1.8 million tokens for 32 items in 47 minutes; all 547 items would have taken about 30 million.
+4. Quality at a new practice comes from people and rules: people's marks in the app, the weekly self-audit and the track
+   record (selfcheck), and a one-time sample a person checks in the app (under two minutes an item).
+
+**What closed unworked this year** (private copy of the 24 Nov data). "Closed" means past its last day: it can no longer
+be worked. For this analysis only, the owner treats skin substitutes and radiation as unrecoverable; the app keeps
+listing them. EMA's postings and notes start with services of January 2025, so for older services "worked" is
+undercounted.
+- The rules' lost list for the year: 1,179 items, $353,914. Skin substitutes 25 items $187,842; radiation 324 items
+  $46,200; the rest 830 items $119,872 (services from 2025: 175 items $18,560; older services: 655 items $101,312, of
+  which 213 items $39,703 were never answered).
+- Never answered, all kinds: 247 items, $45,345, and one Medicare Advantage payer group holds 188 of them ($38,283). EMA
+  shows an open balance on none of the 247, so most were probably settled outside the 835s and should not count as lost
+  (rule fix 7).
+- Given up this year (written off with no person's decision): $73,455. At the app's recovery rates about $13,400 of it
+  would have come back; at the rate when a person chases, about $53,600.
+- When a person chased an item, 62.9% of its dollars came back (all done items).
+- The billers' Work now (2,498 items, $278,313): about $50,900 back at the app's rates, about $126,900 if every item is
+  chased. This is a one-time backlog, not a monthly figure. (Corrected in the afternoon block: the 2,498 is the work-now
+  state outside the owner's line, credits, unposted payments and takebacks included; Today's Work now tile held 2,164 of
+  them.)
+
+**The owner's hunch about small claims: half right.** Services from 2025, all kinds but skin substitutes and radiation,
+billers' items, by the item's dollars:
+
+| | $0-25 | $25-50 | $50-100 | $100-150 | $150-200 | $200-300 | $300-400 | $400+ |
+|---|---|---|---|---|---|---|---|---|
+| Items | 766 | 812 | 2,898 | 857 | 203 | 211 | 229 | 281 |
+| Worked | 35% | 37% | 47% | 42% | 56% | 57% | 71% | 63% |
+| Back when worked | 69% | 67% | 69% | 76% | 68% | 78% | 79% | 60% |
+| Back with no work | 14% | 31% | 27% | 31% | 22% | 46% | 56% | 58% |
+
+- Small items are worked less. When worked they come back as often as big ones (people may pick the easy ones, so read
+  this as an upper bound). On their own they rarely come back. That is why they die: of what closed unworked, 87% of the
+  items and 54% of the dollars were under $150.
+- Closed unworked, 2025 services (386 items, $34,458): under $150, 334 items $18,535 (54%); under $200, 361 items
+  $23,234 (67%); under $300, 369 items $25,336 (74%); under $400, 376 items $27,709 (80%). 1,986 items of the same
+  period are still open.
+- No cutoff above about $25 is worth setting. A $50 item at 68% is worth about $34, about $135 for an hour of a biller's
+  time at 15 minutes an item.
+- Answers from February to September 2025: $13,719 lost unworked (153 items), about $1,700 a month by the rules; $6,930
+  of it (130 items) under $150. Older services: $281,769 (1,684 items) by the rules, not checked.
+
+**The read of the closed money (stopped at the owner's word, 5 Dec).** Judges read each item's raw rows (packs from
+plans/tools/world3/packs.py). The read set was 547 items, $78,244: the 2025 year list (175), the 2025 items given up and
+closed (71), the 2025 items closed earlier or written off (160), older items of $500 or more (41), and a random 100 of
+the other 614 older items. When it stopped, 184 had verdicts; 16 were checked by a second judge and none was overturned.
+- The 2025 year list: 158 of 175 read ($18,052 of $18,560). 40% of the decided dollars are really lost; $2,681 could not
+  be decided. Applied to all 175, about $7,400 of the $18,560 is lost. The year list overcounts lost about 2.5 times.
+- The 2025 items given up and closed: 15 of 71 read ($579), 99% lost. The given-up count looks right.
+- The 2025 items closed earlier or written off: none read.
+- Older items of $500 or more: 11 of 41 read, 34% lost. The random older sample: 6 read, too few to use.
+- Confirmed lost by size, 2025 services (157 decided items, $15,950 counted): under $150, 65 items $4,111; under $200,
+  70 items $4,932; under $300, 73 items $5,777; under $400, 75 items $6,497; all, 76 items $6,686.
+- So the leak of about $1,700 a month is about $700 a month once the year list's 40% is applied, before the rule fixes
+  below. Treat both as rough.
+
+**What the read found wrong in the rules** (none built; each needs a failing test first, on both store kinds, and a
+measure on a private copy).
+1. B13 restatement (#713): a reprocessed line where B13 plus CO-253 (2%) plus the patient's share equals the allowed
+   amount was paid, not lost. Older services: 42 lines, $18,030 read as paid before; $2,485 read as paid by another
+   payer. The scoreboard must not count as lost an item the rules themselves read as likely paid.
+2. A crossover (claim status 19, 20 or 21, or MA18 or N89) means the second payer was billed. Its window runs from that
+   answer.
+3. An 837 sent to the secondary or supplement inside the window is that item's work.
+4. CO-109 with N105: the work is a new claim to the right payer inside that payer's own filing limit.
+5. An A/R note's facts carry no date of their own: the note existed by its A/R row's as-of date.
+6. When another open item holds the same dollars, count them once.
+7. A never-answered item with no balance in EMA is not lost.
+8. Given up should leave out write-offs on items another payer paid later (about $4,500; about $6,300 among done items).
+
+The read also confirmed real losses the rules count right: G6001-59 denied CO-197 (no authorization; none of 314 such
+lines was ever paid, so the value is in getting the authorization first), E/M with modifier 25 denied CO-97 M144, CO-29
+timely filing, and CO-97 N525 after two corrected claims.
+
+**Patterns (the owner asked, 5 Dec, whether the app will flag opportunities and risks over time).** Already flagged by
+rules: ramps in downcoding, code changes, bundling, denials and underpayments, rising denials, one clinician targeted,
+swings, new reason codes, deadlines and stale feeds (alerts.py); rate cuts (rate_cut_rule: payer group, code, tier and
+place, 60 days against 180); denial patterns (selfcheck.pattern_watch, 30 days against 90), a batch the payer
+reprocessed (BATCH_REPROCESSED), clinicians below their group, credentialing, given up rising, wasted work, the track
+record and recovery rates by pattern (selfcheck). Missing (designs only, not built):
+- POLICY_STALE (build first): check each accepted write-off policy and each "rarely paid" code against what the payer
+  pays now. It is the cheapest, and it is the one gap that loses money with nobody seeing it.
+- COVERAGE_OPENED: a payer and code mostly denied in the base window and mostly paid now. Bill it again, reopen denials
+  still inside their window, and flag any policy that writes it off.
+- RATE_RISE: the mirror of rate_cut_rule. Shows which contracts got better.
+- Detail: detect where there is volume (payer group and code), then break the finding down by plan, network, clinician
+  and office once the insurer map gives those labels. Plan-level detail across practices needs de-identified pooling,
+  which client contracts have to allow.
+
+**Reports to hardcode** (not built; rules in the cycle, shown on Results): closed unworked by size band; lost unworked
+by month; recovery when worked by pattern (selfcheck already computes rates by pattern, at least 10 cases); patterns
+that never pay (repeat denials never paid later, such as the no-authorization ones), shown as prevention.
+
+**Pricing (#712, not done).** Inputs so far: the leak (about $1,700 a month by the rules, about $700 after the read);
+the one-time backlog ($50,900 to $126,900); prevention (the no-authorization pattern); the owner's line (534 items,
+$949,622.68: contract gaps 57 items $679,283.08, Medicare Advantage below Medicare 134 items $247,723.64), which is
+mostly contract terms to negotiate, not claims to work; biller hours saved. Price from the app's own scoreboard once
+rule fixes 1, 7 and 8 are in.
+
+Next, in this order (the owner's priorities of 4 Dec: what Work now lists is right and no money is left behind; then
+the insurer map; then the scoreboard):
+1. Work now: people clear the 109 in the app; the #706 rules; build 1 against rt_chk703; C-1 and C-2 (#702). Do not
+   start another judge read (the owner's 534 or the rest of the closed money) without the owner's yes: each costs tens
+   of millions of tokens.
+2. The insurer map (#683, #688, #694): `wip/imap-integ` (local) and plans/progress/insurer-map.md on it.
+3. The scoreboard: rule fixes 1, 7 and 8 first (they move the lost count most), then 2 to 6; then the hardcoded
+   reports.
+4. POLICY_STALE, then COVERAGE_OPENED and RATE_RISE.
+5. Pin the libraries; the charge record (#680); the pricing basis (#712).
+
+### Earlier on 5 Dec (05:30 UTC, session on `claude/ecstatic-fermi-orfcgo`): the fifth release is live; what stands between the owner's question and a yes
+
+The owner asked (5 Dec): has every item listed to be worked been traced, does each one need work, and is no money left
+on the table. On the private copy of the 24 Nov data the answer at this release is: traced, yes, for the billers' list;
+needs work, yes for all but 109 items that people now have to clear; money on the table, not proven zero. The figures:
+
+- Released (d2fb618 and this block's commit on top of it; `wip/acc10` local): the older C-3 and P1 findings [4] to [7] (`wip/acc7`; the block below
+  says how each works), the owner's build 2 (the E/M-25 owner item takes every E/M code the payer halves with modifier
+  25, priced at the clinician tier's rate) and build 1, held (below). Against the fourth release on the private copy, Work
+  now is identical: 3,032 items, $1,227,936.15. Five items gain or lose one Worked day and two items' state basis reads
+  differently (C-3 [4]). Build 2 moves nothing on the 24 Nov data: the E/M-25 item that existed keeps its amount, and the
+  wider coverage pays off on future visits.
+- Build 1 (the owner's rule of 5 Dec: a line allowed below the payer's own rate, with all of it on the patient's
+  deductible, coinsurance or copay, is listed at the gap) is built and held: `detect.ON_PATIENT_RATE = False`. The judges
+  read the 55 items it added on the copy: 47 were the patient's own plan's amount, not short. The plan rule now in the code
+  (`detect._plan_amount_repeats`, tests/test_rate_to_patient_plan.py) removes those 47 and keeps 6 of the 8 confirmed,
+  about $259. The independent check then found 7 high and 6 medium problems with the rule on
+  (plans/review_tests/chk703_2026-12-05/README.md; rt_chk703.py holds the tests). Turn it on only when all of them pass,
+  then measure on a private copy and have the items read again.
+- C-3's known limits: plans/review_tests/c3chk_2026-12-05/README.md, last paragraph (three shapes the fix leaves; a
+  candidate fix moved no Work now item on the copy and was not shipped).
+- The billers' list (Work now less the owner's line, `OWNER_WORK_SIGNALS`): 2,498 items, $278,313.47. Every item was read
+  by the judges against its raw rows. 2,389 items ($265,324.25) need the work shown. 32 ($4,130.76) need work at another
+  amount. 20 ($4,156.98) could not be settled from the data. 57
+  ($4,701.48) show the wrong thing: by cause, already worked or waiting on the payer (19, $1,428.33), paid later or
+  elsewhere (8, $876.73), the patient paid (5, $732.33), past the payer's last day (8, $595.84), nothing owed (8,
+  $569.76), duplicates (3, $118.54), written off on purpose (2, $56.40), other (4, $323.55). An earlier count split the
+  57 into 32 that should leave the list and 25 that need work but show the wrong step.
+- The 109 (57 + 32 + 20) are in a private review list in the session's scratchpad (finding ids, signal, payer group,
+  amount, what the judges found, what to do, the judges' note; no names or claim ids; never in git). A person opens each
+  with `#item=<finding id>` in the app and marks it. The file does not survive the container: rebuild it from
+  verdicts_all.json and the copy's findings (score57.py's join) if it is gone.
+- The owner's line (534 items, $949,622.68: contract rate gaps 57 items $679,283.08, Medicare Advantage below Medicare
+  134 items $247,723.64, fees taken out of payments 217 items $14,201.44, enrollment denials, second rates and the
+  rest) was not read item by item. Most of its dollars are contract terms to negotiate, not claims to work.
+- Money on the table is not proven zero: build 1's $259 is held, and the sample of services the auditor found with no
+  item (#690) put about $1,000 more within reach on the 24 Nov data.
+- The libraries: this release's newest-libraries run used a fresh install of that hour's releases (FastAPI 0.165.1,
+  anthropic 2.17.0, cryptography 51.0.1, reportlab 5.1.3). They are still not pinned.
+
+Next, in this order (the shortest way to a yes):
+1. People clear the 109 in the app (about an hour). Then every billers' item on the copy needs the work it shows.
+2. Two causes repeat and get rules, each test first with a control (#706): a denial for the wrong payer (CO-109) or for
+   coordination of benefits answered by a new claim id to the right primary, which EMA's A/R shows as Payment Pending,
+   counts as that denial's work (about 4 items, $426.10); an A/R note of a call to the payer after a takeback counts as
+   the takeback's work (2 items, $42.88). The rest are one-offs.
+3. Read the owner's 534 items as the billers' were read (packs from the release code on the private copy, judges that
+   only read, two runs).
+4. Pin the libraries (the next block down says why).
+5. Build 1 against rt_chk703; then C-1 and C-2, the insurer map (#683, #688, #694), the charge record (#680), the
+   scoreboard.
+
+### Earlier on 5 Dec (02:50 UTC, session on `claude/ecstatic-fermi-orfcgo`): the day's fourth release is live; next the older C-3 and P1 findings (fixed, in their check), the already-worked rule, the owner's two money questions, C-1 and C-2, then the insurer map
+
+The owner's order (4 Dec): first, accuracy of everything Work now lists and no money left on the table ("as close to 100%
+as possible with the data you have up to Nov 24"); then the insurer map (units 2 to 9, the partner's ask); then the
+scoreboard. The fourth release of 4 Dec (the block below) is on main. After the third release's deploy (21:15 UTC) Vercel
+answered HTTP 500 on every page until the next commit's deploy: a library's new release broke FastAPI, not our code (the
+third release's block says what happened; docs/TROUBLESHOOTING.md says how to spot and fix it).
+- Before the next push to main: pin the libraries (the fourth release did not; a fresh install of the newest libraries
+  was started and its health check passed before the push). requirements.txt names only the lowest versions, so each Vercel build
+  installs whatever was published that hour, while the server's image keeps what it installed when requirements.txt last
+  changed: the two hosts can run versions different from each other and from the test runs, and a broken release
+  reaches Vercel with no change of ours. Recommended: one file of exact versions, the set a full four-environment run
+  passed, installed by both hosts, and each upgrade made on purpose with its own full run.
+- Next, in this order:
+  1. The older C-3 and P1 findings of the second check (plans/review_tests/c3chk_2026-12-05/: README.md says what each
+     is; rt_c3chk_older.py holds their tests, 8 cases that fail on the release). [4] and [7] can keep a denial nobody
+     worked out of Work now: [4] a later bill of the claim id to the patient's other plan reads as a resend to the payer
+     that denied, because `answered` takes the payer id of every send of the claim id up to the payment date (in
+     _resends_837 and in P1's correction_lost); [7] two answers of one claim id on one day, where the replacement the
+     second answered still reads as the resend. [5] (P1 misses a corrected claim's answer received the day before its
+     837 date) and [6] (an older unanswered send of the claim id to the same payer blocks the day-after reading) are the
+     same lag on other paths. Measure each on the private copy first (items moved, counts and dollars, a hand trace of
+     each), then fix with its own before-and-after run.
+     In progress: all four are fixed on `wip/acc7` (local: eae2beb, then baf0baf and 5d3ec9f, on top of 873d311) with
+     tests/test_837_sends_older.py (54 cases on both store kinds; the target cases fail on 873d311, each clause was
+     broken on purpose and seen to fail). [6]'s bound comes from the private copy: 95% of answered claims are received
+     within a week of the latest file on or before the receipt, so a day-after file reads as the claim received when no
+     fitting send is on file on or before the receipt, or when the latest one is more than a week older than the
+     receipt and the payer never answered the day-after file on its own (RECEIPT_LAG_DAYS = 7 in states.py). Measured on
+     the private copy against 873d311: [5], [6] and [7] move nothing. eae2beb's [4] (leave out a send whose payer name
+     the rules place at another company) moved 5 items, all wrongly, because some of a Medicaid plan's claims go out
+     under the state program's name; baf0baf redoes [4] from the payer's received date (states._known_ids; the review
+     tests' README says how). With baf0baf no item changes state and Work now stays 3,032 items, $1,227,936.15. One bill
+     changes, each item traced by hand: 2 items' wording (its later bills went to Medicare, as Medicare's 835s prove) and
+     one day of Worked on 5 items (a bill to Medicare dated the denial's own day, which the release reads as a resend).
+     The release runs first and every run keeps the work days found before (detect.merge_work_days), so that day stays
+     on the server: one week's Worked holds up to 5 items of one bill that baf0baf alone would leave out. Still to do
+     before its release: the independent check (running on baf0baf), the four environments.
+  2. Already-worked items still in Work now (the fourth release block's list: 11 items, $795.58, none of them C-3). The
+     one group worth a rule: a denial for the wrong payer (CO-109) or for coordination of benefits that the practice
+     answered by sending a new claim id to the right primary, which EMA's A/R shows as Payment Pending, counts as that
+     denial's work (4 items, $426.10). Write the test first, with a control where the new claim went to the same payer.
+  3. The owner's two money questions below (deductible or copay below the payer's rate; modifier 25 denials at codes
+     the rule leaves out). Build only what the owner says yes to.
+  4. C-1 and C-2, tests written (plans/review_tests/frchk_2026-12-04/; the check's fix for each is in that folder's
+     README; C-3 shipped in the fourth release). C-1 (older, high): a whole claim's denial waits under the patient's
+     credit when the credit holds only part of its money, so another line's CO-16 is on no list (once.listed_once's F
+     pass; none on the private copy today, but it holds with every switch as shipped). C-2 (rated low): a payer that
+     answers the day a bill is sent reads two months of answer time when a few claim ids had an earlier send that
+     nothing answered, so a resend to it comes due a month late (detect._answer_days_837; no Work now item moved on the
+     private copy). Each gets its own before-and-after run on the private copy before it is merged.
+  5. The insurer map, `wip/imap-integ` at 43dea2f (local, not pushed: the owner's rule is to push only this session's
+     branch and main). Its second independent check (on 7f80409) found three highs, none live (the map is unreleased): a
+     plan's routine-rate review changed its id when the map read its lines by type or by an 837 group number (two ways),
+     and a product's claims with no 837 fell to the network's rate. 43dea2f is the fix round for all three; it needs its
+     own check, then the merge of this release, then units 6 to 9 (they wait for the owner). Fold in #694: a denial only
+     EMA shows is priced at the physician's office rate even for an NP or PA line or another setting (on the private
+     copy, 5 NP/PA items, $444.41, and 3 facility items, $212.20, in Work now; 47 Work-now EMA_DENIED items have no 837),
+     and the VA payer group is read from EMA's posting name instead of the 837's VACCN id. plans/progress/insurer-map.md on
+     that branch has the state. Windows and routes stay on the payer group until the owner answers the map's open
+     question 5.
+  6. The hand-check of the money the auditor finds with no item ($71,349 over 1,292 services; #690). Batches 1 to 4 are
+     read; most of that money is the auditor's own error (no unit reference: 145 rows, $29,265.20; the owner's hide rules
+     it cannot see: 28 rows, $13,197.52; a VA CO-29 filed late). RemitWatch's gaps found: G2211 (fixed in this release),
+     #694 (above), the code-change item's "later remittance" words on a -59 twin, the waiting list (one payer group's
+     70-day wait on 4 claims, $528.71; 1 settled claim on the waiting list). The blind check was stopped to free a slot;
+     resume it from its saved script with the same run id (batches 1 to 4 come back from cache).
+  7. Item 5 (the 837 in the whole equation; step 1 is the charge record, read-only, with its disagreement report); the
+     ModMed sandbox test of visit notes.
+- Money on the table (measured on the private copy for the owner's question of 4 Dec; nothing changed in the fourth
+  release, aggregates only):
+  - The rate check reads a line only when the payer paid something (detect.py, the gate before UNDERPAID_VS_OWN_RATE),
+    so a line whose whole allowed amount went to the deductible or a copay is never checked: 97 such lines were allowed
+    below the payer's own rate ($3,814.59 below it), mostly money the patient would have owed; $1,347.26 of it is on
+    lines of patients whose deductible was met later that year. The owner's question below.
+  - A visit with modifier 25 denied at a code the bundling rule leaves out: 4 lines, $242.49. The owner's question below.
+  - A paid line whose answer gives units of 0 is read as units not reported and never rate-checked: 21,222 paid lines,
+    mostly Medicare supplements paying the coinsurance; a hand-check of 50 of them found 1 short ($171.30).
+    Not worth a rule on that evidence; measure again with the insurer map.
+  - One payer group's 70-day wait on 4 claims ($528.71, item 6 above) is timing, not money lost.
+- How to work (the lesson of this release): a reviewer's claim about how payers send data is checked on the private copy
+  (aggregates only) before any code is written for it, and every fix gets its own before-and-after run on the private
+  copy before it is merged, not at release time. The NDC units change of this release's fix round rested on a claim the
+  private copy contradicted (339 of 339 answers) and was caught only by the release's own run.
+- Known and left as they are (no money on the private copy today; fix when one appears or with the next rate work):
+  - The fix round check's findings older than this release (the release block below, plans/review_tests/frchk_2026-12-04/
+    has their tests and the check's suggested fixes): a reversed top-up with no new answer listed at the whole rate; a
+    newer answer sized from the payer's earlier payments without a later provider-level takeback; a whole-claim denial
+    that adds nothing for its drug line (7 items in Work now, listed without their drug's value); a drug dose of several
+    units paid short a unit, on no list. The late count's two highs and its lows (Data tab only). The two tests that read
+    SVC05 under an NDC as a package count are kept as the record of that claim, not to be made to pass. Lens C's other
+    older ones: Medicaid names written with punctuation, or a plan's newer name (C-4, C-5; no such name on the private
+    copy).
+  - The G2211 check after its fix (the same folder): at a payer whose deductible answers name no allowed amount (no
+    AMT*B6), a listed G2211 is priced as any other denied line, so with few paid lines it has no amount (35 such answers
+    on the private copy; all 21 G2211 items in Work now have an amount); the same answers with a contractual write-down
+    beside the deductible are read as denials (older than this release; none on the private copy).
+  - Two answers of one payer to one billed line (an answer and a top-up that still left it short) can make two
+    UNDERPAID_VS_OWN_RATE items for one shortfall when the line has no control number and its code is billed twice that
+    day. With two lines of one code and a re-answer of one, an item of $0.00 short can land in Work now. Both are on the
+    live build since before this release; $0 on the private copy.
+  - The scoreboard check's lows (plans/progress/lost-ahead.md): two put-backs of one item by one person in the same second
+    pick the same put-back line, so the other stays 'manual' and counts as work until a later analysis; Mark billed's
+    'billed' line stays when its Sent is not applied, and an Undo of that press returns 'not_applied'; the Work list's
+    'missed' filter binds one parameter per closed id and builds a set for each (slow on a large store); results._lost
+    keeps one loss per chain key (the newest heir), so two lost items that ever shared one newest heir would count once; on
+    Vercel, Today's "window closed in the last 30 days" and the missed filter read the stored Results figures, which a
+    tidy run refreshes one run after an analysis that had no time left for them.
+  - The put-back fix's check (plans/review_tests/pbchk_2026-12-04/, with the check's fix): a put-back takes away the day
+    of a note read after the report once the next A/R holds only a newer note (medium, older than the fix; the
+    scoreboard's Worked loses that day), and three lows. Fix with the next scoreboard work.
 - Owner decisions of 4 Dec 2026 (recorded): #677 closes a self-pay credit also when the payer's answer names another
   plan to bill that never answered ("Refunds aren't something that adds value to the practice"); the hold is built and
   switched off (`states.NAMED_PAYER_HOLDS`). A denial the patient paid in full stays closed the same way. An answer that
-  names a Medicaid plan keeps the credit listed (none on world3).
+  names a Medicaid plan keeps the credit listed (by the word Medicaid or by its brand). Later on 4 Dec, on the judges'
+  still-wrong list: fix C-3; a write-off a person posted in the days before the answer's payment date is that person's
+  decision; credits that are posting problems say so in the worklist; and the 6 credits left are one-offs a person
+  looks at, no rule ($655.07: a refund the guard holds where up to $92 may be owed, the judge unsure; a charge EMA
+  never updated; an appeal in process; a PR-49 from an answer a later one replaced; a CO-29 from a reversal, $35.43
+  still open; a line whose EMA charge is $0). All four shipped or recorded in the fourth release.
 - Owner questions waiting (the defaults stay until answered):
+  - Deductible or copay below the payer's rate (above): list a line whose allowed amount is below the payer's own rate
+    when the patient's share took all of it? Most of that money is the patient's, and the payer has to reprocess the
+    line to change it. Default: not listed. Recommended: list them at the gap, with the next step to ask the payer to
+    reprocess at its rate (no dollar floor, the owner's rule).
+  - Modifier 25 denials at the codes the bundling rule leaves out (4 lines, $242.49): add those codes? Default: not
+    listed. Recommended yes, with a test per code.
+  - G2211: (a) a corrected claim sent without modifier 25 stays off the list when an earlier send of the same bill
+    carried 25; let only the newest send count? (b) each calendar year starts a new count, so a January denial at a payer
+    that paid G2211 all last year waits for 10 answers of the new year; count the last 12 months instead? (c) since 2025
+    Medicare pays G2211 beside a visit with modifier 25 when the other service that day is an annual wellness visit, a
+    vaccine or a Part B preventive service (the check's own knowledge, not checked against a source here); leave such a
+    visit out of the 25 check? Defaults: unchanged.
+  - Drug lines billed at a nominal charge: 15 denials of one drug billed at $1.50 a line are in Work now with no amount (12
+    before this release, 3 more now that NDC answers are read). Keep them in Work now? Default: listed (with no amount,
+    they sort among the $0 items).
   - #677: close the 4 credits left listed too (CO-45 $380.00, CO-252 $145.78, OA-A1 $185.59, CO-16 $156.64; $868.01)?
     Recommended no: a CO answer puts the amount on the practice by contract, so the patient's payment may be owed back,
     and CO-16 and CO-252 should be corrected and sent again.
   - T-N4: list a new rate item whose claims are past our target date but inside the payer's own last day (one-off items
-    and reviews alike; on world3 a federal plan's $160.70)? Default: not listed.
-  - A visit with a level remark paid exactly a lower level's own amount, sized by the next year's rate because the payer
-    has no rate of its own year (Option C): keep it listed? Default: listed, as its DOWNCODE_RATE item is.
+    and reviews alike)? Default: not listed; the Data tab counts them (LATE_LINE). Recommended: list them while the
+    payer's own window is open, dated by the payer's last day, as every other item is.
   - A new review mixing claims inside our target with claims past it but inside the payer's last day: count the late
-    claims in its dollars? Default: counted.
+    claims in its dollars? Default: not counted (054c869). A new clinician's rate gap or repricing request counts them.
+    Answer this with T-N4.
+  - The scoreboard's frozen weeks (#685): a frozen week keeps the loss of an item that came back to Work now, so the week
+    rows add up to more than Since by its amount while the item or its heir is listed; a loss taken back because the item
+    came back is not counted again if a person then lets it go, and is never counted on the Since line if a person decides
+    the item after its new last day with no analysis in between (rv-money-5's question and the check's low; one rule
+    should decide all three).
+  - A visit with a level remark paid exactly a lower level's own amount, sized by the next year's rate because the payer
+    has no rate of its own year (Option C): keep it listed? Default: listed.
   - A second payer's short answer and another payer's answer to work show one date, the later of our target and the
     payer's own last day; show our target first, as one-off items do? Default: unchanged.
   - CO-186 at least the gap to a later year's rate: the item is worth the gap to that rate ($9.00 for a $20.00 cut), never
     more than the payer's adjustment; or the payer's own adjustment? Default: the gap.
   - F7b: a denial EMA shows with a line that has no reason on file, on a service whose credit the patient settled, stays
     in Work now; wait under the settled credit instead? Default: Work now.
-  - The scoreboard's frozen weeks (#685, on `wip/rv-e4`): a frozen week keeps the loss of an item that came back to Work
-    now, so the week rows add up to more than Since by its amount; C60 still closes a Medicaid item as before.
   - Review C: (a) a service with no rate of its own year or the year before is never called short against the next year's
-    rate, even far below it; list a large gap anyway? (b) a service is held to the year before's rate when it has none of
-    its own year; keep? (c) pattern claims show the payer's own last day, not our earlier target (FEP 180 days); show both?
-    (d) the Rates tab's own-year median mixes physician and PA/NP lines.
+    rate; list a large gap anyway? (b) a service is held to the year before's rate when it has none of its own year; keep?
+    (c) pattern claims show the payer's own last day, not our earlier target (FEP 180 days); show both? (d) the Rates tab's
+    own-year median mixes physician and PA/NP lines.
   - B-3 ($0 item where a second payer paid part of the share), B-6 (a reversal with no line that finds no payment is not
     counted), B-7 (a positive L6 read as interest given back); the Results questions (E-1, E-6, "older rules" until the
     next press on Vercel).
-- Later: item 5 (the 837 in the whole equation; step 1 is the charge record, read-only, with its disagreement report);
-  the ModMed sandbox test of visit notes.
+- Still open from the list of 4 Dec: review C's leftovers (a facility line whose office record is a later year's is never
+  called short; the rate book lacks the detector's allowed-equals-paid rule; the owner split's pricing leaves out the
+  clinician's tier and the patient's EMA keys; the drawer's "Written off in EMA" note still reads our target date; no Work
+  now item on world3 today); the named-payer hold's four defects (fix before anyone switches `NAMED_PAYER_HOLDS` on,
+  plans/review_tests/relchk2_2026-12-04/); with status 4 the whole claim's item (rule patient_paid_co) says "appeal it, or
+  refund the patient" while the credit's verdict says no refund is due (no case on world3); 2 claims where a Medicaid plan
+  paying second denied CO-B7 and CO-96 (the provider is not enrolled with it; 4 lines, $297.18 billed, settled by the first
+  payer's payment): worth asking the practice whether it should enroll with that plan.
 
 This session took over from the handoff of 3 Dec below. The bundle's 30 branches are local branches of this session's
 container, not pushed (the owner's rule: push only to the session's own branch and to main); the private package is
 unpacked outside the repository. Released from this session: items 1, 2, 4 and 9 (the two "Released 2026-12-03" blocks),
-item 3's nine fixes ("Released 2026-12-04") and this accuracy release ("Released 2026-12-04 (second)"). Item 3 notes: in
-world3 no A/R note was read by the note reader (tests make no AI calls), so items whose answer turns on a note's words
-are judged `note_unread` and stay listed; on the live site the reader reads them.
+item 3's nine fixes ("Released 2026-12-04"), the accuracy release ("Released 2026-12-04 (second)"), the scoreboard with
+the next accuracy items ("Released 2026-12-04 (third)") and the owner's answers on the judges' still-wrong list
+("Released 2026-12-04 (fourth)"). Item 3 notes: in world3 no A/R note was read by the note reader
+(tests make no AI calls), so items whose answer turns on a note's words are judged `note_unread` and stay listed; on the
+live site the reader reads them.
+
+### Released 2026-12-04 (fourth): resends counted as work, early write-offs, credits that are posting problems (session on `claude/ecstatic-fermi-orfcgo`)
+
+Pushed to main as 873d311 with this handoff on top (`wip/acc6`: 8842897, then 5885195 and dd5a0bc after the first
+independent check and 873d311 after the second, on dbcf059). It carries the owner's answers of 4 Dec on the judges' still-wrong list: "Fix the C3 thing", "Yes to
+your write offs", "Identify the credits as posting problems in the worklist (wherever you say what needs to be done)",
+the one-offs handled as proposed, and "as close to 100% as possible with the data you have up to Nov 24".
+
+What the billers see:
+- C-3 (older than the third release): a corrected claim sent on the denial's own day or the day before now counts as the
+  work on that denial (states._resends_837), so Work now no longer says nobody has worked it. In those days a send counts
+  only when it went to the payer that answered (the same claim id billed to the patient's other plan is a bill elsewhere),
+  and with no received date on file a replacement claim of the answer's own claim id counts only when an earlier send of
+  it was still waiting for an answer. An 837 is dated by the day its file was made, and in about one claim in forty on file
+  that is the day after the payer's received date. A send dated that day after is the claim the payer answered, never a
+  resend, when it went to the payer that answered (the same company), no send of the claim id to that payer is dated on
+  or before the received date, and its frequency fits the answer's CLP09 (a replacement is not the original answered
+  unless its claim id is a newer submission of the bill; an original is not the replacement answered). After a same-day
+  answer that makes the day after the answer itself. States.answered_received holds this, read by this rule and by the
+  sweep's lost corrected-claim rule.
+- Early write-offs: an ERA reaches the practice up to SEND_LEAD_DAYS days before the payment date it carries, so a
+  write-off a person posted in EMA in those days is that person's decision, as one posted after the answer is
+  (settled._early_answer, settled.staff_writeoff). It counts only when it is of the kind of reason the answer gave the
+  line (bundling for bundling; a contractual write-down is the payer's price, never its reason) and every payment EMA
+  posted on the line from those days on is its posting of an 835 on file. The item is accepted (staff_writeoff), its
+  proof the write-off and the answer.
+- Credits that are posting problems: a credit EMA shows only because it posted a payer's reason 23, 18 or B13 as an
+  adjustment (reasons that report an earlier payer's processing or a copy of a claim, never money off it) is a posting
+  problem in EMA, not money owed back (once.credit_posted_off, read only when no 835 sizes the credit). The adjustments,
+  netted across the claim's lines, must hold the whole credit, and insurance and the patient together must have paid no
+  more than the charge. An 18 or a B13 explains a credit only when the credit is the whole of it: a smaller credit is money
+  paid twice on a copy (the patient's or the payer's), a refund to decide as before. Where EMA posted the adjustment and
+  took part of it back on another line, the item names both and the next step reverses only what is still posted. The
+  item stays in Work now for the payment poster (credit_posting_gap), worth $0, with no clock; its next step is to
+  reverse the adjustment and not refund it. The Work list row, the drawer and the panel name every credit whose rule is
+  a posting rule (this one and a takeback EMA never posted) "Posting problem in EMA", and the verdict and next step say
+  so too.
+
+Measured on the private copy of 24 Nov (plans/tools/world, one server cycle of each build, compared item by item,
+dbcf059 against dd5a0bc; 873d311's run equals dd5a0bc's in every item and column):
+- Work now goes from 3,033 items ($1,228,011.92 short) to 3,032 ($1,227,936.15). No item appears or vanishes; 1 changes
+  state and 8 change rule.
+- C-3 moves no Work now item. One item already lost ($100.31) was sent again the day before the payment date and the
+  payer answered that send as a duplicate a week later: its reason now says the work was done (work_unanswered_expired;
+  its words say never answered, though the answer was a duplicate denial; it was lost either way). 8842897 alone had
+  moved 4 Work now items and changed 3 lost ones, and all but that one were misreads: 4 ($915.86) were the same claim id
+  billed to the patient's other plan in those days (the independent check's finding), 2 ($223.44) the claim's own send
+  dated the day after the payer received it (found checking the items the fixed build still moved). The third release's
+  rough upper bound for C-3 (41 items, $4,151.68) matched no payer.
+- The early write-off rule accepted 1 item ($75.77).
+- 6 credits ($374.23) went from refund to posting problem. The judges had called 4 of them not owed and the other 2 a
+  posting error to reverse, which is the new next step. Work now holds 226 credits to refund or decide ($17,612.82),
+  18 credits EMA's own postings made ($2,344.34 of credit) and 23 takebacks EMA never posted ($14,546.27).
+
+What is left of the judges' still-wrong list (126 items; the list is in the private folder, never in git):
+- 11 items ($795.58) already worked and waiting for an answer, still in Work now. None is C-3 (the owner was told on 4
+  Dec they were mostly C-3; that was wrong): 4 sent to the right payer under a new claim id after a wrong-payer or
+  coordination-of-benefits denial ($426.10; the Now block's item 2); 1 billed again as its two components ($98.00); 1
+  sent again 8 days before the copy's date, its answer not yet due ($127.80); 1 sent again to the second payer ($63.89);
+  2 takebacks with a billing note of a call after them ($42.88); 1 crossed over to a secondary that has not answered
+  ($14.30); 1 credit whose lines EMA shows as an appeal in process ($22.61).
+- 4 items ($204.70) a later answer settled, still in Work now: a second payer's deductible answer, a visit the payer
+  reprocessed and the patient paid, a Medicaid denial settled once Medicare paid as primary, a duplicate denial the
+  payer's final answer settled.
+- The 6 credits left as one-offs (the Now block's owner decisions, $655.07).
+
+Known limits (no Work now item on the private copy):
+- The credit rule reads one claim: a copy sent under another claim id and answered 18 there does not explain a credit on
+  the first claim, which stays a refund to decide.
+- A send after the payment date to a payer id the claim went to before the answer reads as a resend to the payer that
+  answered, whatever plan that id is (older than this release; the second check's [4], below, with a test).
+- Only the one-day lag is read as the received claim: 24 claims on file have their only sends 3 to 10 days after the
+  receipt (none 2 days), and they read as resends.
+
+The independent check of 8842897 (one reviewer: the diff, the rules it touches and the private copy) found five problems
+and one low, all fixed in 5885195, its cases ported as tests with invented data on both store kinds
+(tests/test_credit_posted_off_check.py, tests/test_837_sends_check.py), each fix broken on purpose and seen to fail, then
+restored exactly:
+- An 18 or a B13 read as holding a smaller credit: the patient's payment on a copy, and the payer's second payment on a
+  copy it later answered B13. Both are money paid twice: refunds to decide.
+- A posting partly taken back on another line: the next step said to reverse all of it.
+- The same claim id billed to the patient's other plan in the days before the payment date, read as a resend to the
+  payer that answered.
+- A replacement claim the denial itself answers (no received date on file), read as that denial's work.
+- The low: a reason line cut mid-amount at 300 characters (it now picks the fullest words that fit).
+Checking the items the fixed build still moved against the release found the 837 date lag (dd5a0bc). Measured on the
+private copy: of the 835 claims with a received date and a send on file, 4,821 have every send after the received
+date, 4,645 of them exactly one day after, 24 three to ten days after and 152 later. dd5a0bc's tests fail on the old rule
+for both store kinds and pass on the new one; each half of the fix was broken on purpose and restored exactly. On the
+private copy it puts the 2 bundling items back to open, as live, and stops counting the original claim's day as a day of
+work on 17 items (14 of them closed), as live.
+
+Checked on 873d311 with this handoff before the push (the handoff commit on top changes only plans/HANDOFF.md): newest
+Python and libraries (3.13 with SQLite 3.53, FastAPI 0.165.0, Starlette 1.10.0) pass in full (4,642 and 4,217 passed in two
+shards); Python 3.12 with SQLite 3.45 passes in full (4,642 and 4,217 passed); system Python 3.13 with SQLite 3.53 passes in
+full (4,641 and 4,191 passed); Python 3.11.1 with SQLite 3.40.0 fails only the store-image tests that need
+Connection.serialize (343 failures and errors, none new against the earlier releases' runs); the two node checks pass;
+tests/test_docs.py with the private words passes; the private-words scan of the diff finds nothing. The first run of
+the newest, 3.12 and 3.11 suites was cut short by its time limit and run again in full. A fresh install of the newest
+libraries (FastAPI 0.165.1, Starlette 1.10.0, uvicorn 0.55.0, pydantic 2.14.4, opentelemetry-api 1.46.1) serves
+/api/health with 200 on this tree and logs no traceback.
+
+The second independent check, of dd5a0bc (two reviewers: one read the code and wrote invented cases, each of its findings
+then put to its own verifier; the other re-derived every changed item on the private copy from the raw rows):
+- On the private copy each of the 17 items dd5a0bc changes against 5885195 was re-derived from the raw 835 and 837 rows,
+  and all 17 are right. The premise holds: of the 4,646 claims whose first send is dated the day after the received
+  date, all went to the same payer company, 99.6% carry the answer's charge and all are originals, and those files are
+  dated Tuesday to Saturday, never Monday (an evening batch whose file date rolls to the next day).
+- The code review found three new flaws in states.answered_received, fixed in 873d311 with 40 cases on both store kinds
+  (tests/test_837_sends_check.py, tests/test_sweep_fix.py), each part broken on purpose and seen to fail, then restored
+  exactly: [0] a send to another payer read as the claim this payer received; [1] a send of the other frequency read so;
+  [3] P1's proof said "none after the answer" beside a send dated after it. The reviewer's own cases for these pass on
+  873d311. On the private copy 873d311 changes nothing.
+- [2] was refuted by its verifier (plans/review_tests/c3chk_2026-12-05/README.md says why).
+- Four older findings, [4] to [7], are open, with tests in plans/review_tests/c3chk_2026-12-05/ (the Now block's item 1).
+- The private review's lows, none in Work now: a resend dated the day after its own receipt still counts as work when
+  an older send of the claim id exists (33 answers; 1 closed item gets a day of work on the scoreboard); the day-after
+  reading does not compare the send's charge with the answer's (99.6% match; nothing moves); detect.merge_work_days
+  keeps every run's work days for good, so C-3 must never run without the day-after reading (this push carries both);
+  runlog.TRACKED records neither state_rule nor closes_on, so a change of only those leaves no "Why did this change?"
+  row; 595 open Work now reasons say "nobody worked it" twice.
+
+### Released 2026-12-04 (third): the scoreboard and the next accuracy items (session on `claude/ecstatic-fermi-orfcgo`)
+
+Pushed to main as ef1e517 with this handoff on top (`wip/next-b`: the scoreboard, `wip/rv-e4` up to 10df11b; the items of the
+4 Dec list marked "in the release"; G2211; and the fix round after the two independent checks, on top of 731d855).
+
+Vercel answered HTTP 500 on every page, even an address that does not exist, from this release's deploy (21:15 UTC)
+until the next commit's deploy (handoff only); the server was fine. Not the release's code: Vercel's build installed
+opentelemetry-api 1.46.0 (published at 17:20 UTC that day; FastAPI and the Anthropic SDK require it), and FastAPI's request
+telemetry calls its get_logger() with arguments that version does not take, so every request raised a TypeError before
+reaching the app. Checked locally: this release and the one before it (731d855) fail every request with 1.46.0 and
+answer with 1.46.1 (published at 21:25 UTC). The server's image reuses the libraries it installed when requirements.txt
+last changed, so it never had 1.46.0. The next commit's deploy rebuilt Vercel with the fixed release.
+
+What the billers see:
+- The scoreboard (#685, #691): one rule for the day of a loss, read by the scoreboard, Today's "lost this week" and "window
+  closed in the last 30 days", the self-check's "given up" and the weekly email. A week that has passed is frozen and never
+  changes. An item put back in Work now after a loss is not also counted lost (E-4). Mark billed's 'billed' line and a
+  report's Undo lines never count as work. An item and the ids its money had before are one item: its loss counts once.
+  "Put it back on the list" no longer takes a day off an item's days of work when that day was real work from another
+  source (a biller's EMA note that day, a person's Sent or Started, a fax); a day only the report gave still goes
+  (f626556; item_reports gains work_days_before, added to older stores and copies on their next run).
+- Answer waits (item 1, 3a3d945 and this round): an answer is measured from the latest send of its claim id before it; a
+  send dated the day of the answer counts only when no send came before it, so a bill sent again the day its denial is
+  dated never turns the denial into a 0-day answer.
+- Drug lines (#692, aceffaf and 279a18f): a drug line the payer answered under its NDC is read as the billed J-code with
+  its modifiers, so its denials are listed, at the units the payer sends, as under the J-code (SVC05 the units paid, SVC07
+  the units billed). The independent check took SVC05 under an NDC to count the drug's package; the private copy says
+  otherwise (all 339 NDC answers carry the J-code's units, none with SVC07, at the same amount a unit as the same payer's
+  J-code answers). Read the check's way, a J7345 denial paid in full on a later answer recovered $1.43 of $286.40 (21
+  closed items) and 15 false done items appeared, so the fix round's units change was taken back (279a18f).
+- G2211 (#693, 074f161 and baaf100): at a payer that paid G2211 on more than half of at least 10 answers in the line's
+  year, a G2211 denied for missing or invalid information (CO-16 and its kin, the diagnosis pointer among them) is listed
+  to correct and send again, at the payer's usual G2211 rate (with no usual rate yet, the middle of what the payer allowed
+  for G2211, never above the charge). It is not listed when the visit carries modifier 25 on any answer the payer gave for
+  that patient and day (Medicare does not pay G2211 with such a visit), or when no answer shows an office visit that day.
+  A payer is its payer group, except the self-funded plans' administrators and the Medicare supplement carriers: there
+  each payer is counted on its own. Any other G2211 denial stays the owner's question (G2211_DENIED, one per payer and
+  year, once it has 25 answers). An item the rule stops listing leaves by a named rule in its decision log, unless a
+  person worked it.
+- Medicaid brands (3704cd0 and this round): an answer naming a Medicaid plan by its brand keeps the patient's credit
+  listed, whatever the spacing between the brand's words; Healthy Blue Living and Healthy Blue Outcomes (a Blue plan's
+  commercial products) are not read as Medicaid.
+- The Data tab counts the rate items made too late to list (c47d9fd, T-N4), by signal and payer group, with the dollars
+  still inside the payer's own last day apart. It counts payments, not items (a clinician's rate gap on 12 claims is 12
+  payments), and leaves out a line that is on a list through a newer answer of the payer, a line paid in full since, and
+  an item with nothing short.
+
+Measured on the private copy of 24 Nov (plans/tools/world, one server cycle of each build, compared item by item):
+- Against the live build (731d855): Work now goes from 3,004 items ($1,227,521.69 short) to 3,033 ($1,228,011.92). The 29
+  more are 21 G2211 lines denied for missing information at payers that pay G2211 ($288.89); 4 claims sent again to one
+  Medicaid plan that has not answered, now due a follow-up ($201.32: measured from the latest send before each answer, that
+  plan answers a resend within 30 days, the 95th percentile of 82 answers, where the live build measured 189 days over 155
+  answers, some of them from an earlier send of the same claim id); 3 drug lines answered under their NDC, billed at a
+  nominal $1.50 and listed with no amount (12 such lines were listed before); and the G2211 owner question per payer (2)
+  in place of one for a payer group. One item moved $0.02 (a payer with no rate of its own is priced by the share of
+  charges it allows, and that share now counts the drug lines read under their J-code). Outside Work now, 34 more denials
+  for missing information are on file as done ($6,591.73), and the Data tab's late count reads 2,032 items (3,851
+  payments, $54,749.13), 1 of them ($32.14) still inside the payer's own last day.
+- The fix round alone (074f161 against the release): Work now goes from 3,032 items to 3,033 with the same dollars; the
+  group-wide G2211 question left by its named rule and two per-payer questions came in. The 47 G2211 lines in Work now
+  ($1,603.00), the answer waits (123,979 answers; middle 10 days, 90th percentile 24) and the 53 payer groups are
+  unchanged. With the units change taken back (279a18f) the private copy reads exactly as on 074f161.
+
+Checked on ef1e517 before the push: newest Python and libraries pass in full (4,684 and 4,098 passed in two shards);
+Python 3.12 with SQLite 3.45 passes in full (4,684 and 4,098 passed); system Python 3.13 with SQLite 3.53 passes in full
+(4,683 and 4,072 passed); Python 3.11.1 with SQLite 3.40.0 fails only the store-image tests that need
+Connection.serialize (the known list, plus the new Vercel cases of the scoreboard's tests, the same error); test_panel's
+[server-1400] case, which failed in the earlier 3.11.1 runs, passed in this one; the two node checks pass;
+tests/test_docs.py with the private words passes; the private-words scan of the diff finds nothing. The handoff commit
+on top changes only README's G2211 passage, one sentence of docs/OPERATIONS.md (the put-back check's medium, below) and
+plans/ files; tests/test_docs.py and tests/test_owner_work.py pass on it.
+
+Independent checks before the push:
+- The scoreboard (731d855..10df11b): one medium, fixed (a put-back took away a day of real work another source gave the
+  item that day). A second medium was judged not a bug (the relabel of an older put-back writes no decision row: it
+  changes history lines and work days, not the item's state). Seven lows, recorded in the Now block.
+- The rest (10df11b..074f161): twelve findings. Fixed in this release: the Data tab's late count (lines a list holds
+  through another answer, payments not items, nothing short), a send dated the day of its answer, Medicaid brand spacing and Healthy Blue's commercial products, and the five G2211 findings (one count per payer in a group of many payers, the visit's modifier 25 read on every
+  answer that day, a price for a payer with no usual rate, no item without a visit that day, and a named rule for an item
+  the rule stops listing). Its test
+  names were reworded to say the rules. One was judged against the data and not taken: NDC answers' units (Drug lines
+  above).
+- The fix round (074f161..7324fe5, the units change before 279a18f), in three lenses: nineteen findings, each
+  verified by a second agent (eighteen confirmed, one refuted); none is a money error in Work now on the private copy. Lens A's and B's: the first high (a one-unit dose answered under
+  its NDC stopped making the payer's rate) is what 279a18f took back. Three rest on reading SVC05 under an NDC as a package
+  count, which the practice's data contradicts (Drug lines above): a drug denied under its NDC valued at SVC05, a J-code
+  denial paid in full under its NDC left partly paid, and the self-audit's usual rate for a drug. Four are older than this release, sized on the private copy:
+  a reversed top-up with no new answer listed at the whole rate (none in Work now); a newer answer sized from the payer's
+  earlier payments without a later provider-level takeback (16 such items in Work now, 1 with a later adjustment naming
+  its claim); a whole-claim denial that adds nothing for its drug line (7 such items in Work now, $933.74 listed); a drug
+  dose of several units paid short a unit, on no list (a rough count gives 158 lines and $173,350.79, but 13 lines,
+  $166,032.80, are one biologic billed at a nominal $1.00, and most of the rest were allowed at the practice's own charge;
+  services of 2026: 15 lines, $233.94). The late count's findings (a late line dropped because a newer answer's item lists
+  $0.00; a top-up the payer took back by a provider-level adjustment; the other line of a claim answered in two parts;
+  $5.00 counted twice; a stale comment) change the Data tab's count, not Work now. Lens C's:
+  one is new in this release (C-2: a payer that answers the day a bill is sent reads two months of answer time when a few
+  claim ids had an earlier send that nothing answered, so a resend to it comes due for a follow-up a month late; no Work
+  now item moved on the private copy, 074f161 against the release; its verifier rated it low, since it needs a payer
+  whose payment date equals the bill's send date on at least 5 percent of its answers). Four are older: a replacement claim sent on the
+  denial's own day or the day before is not counted as its work (C-3; a rough upper bound on the private copy, payer not
+  matched: 41 Work now denials, $4,151.68, 9 of them saying nobody has worked it, $1,315.95); a whole claim's denial waits
+  under the patient's credit when the credit holds only part of its money (C-1, high: it holds with every switch as
+  shipped; none on the private copy, where the 11 items waiting under a credit are all held by it); Medicaid names written with punctuation, and Healthy Blue's commercial
+  products written that way (C-4, C-5; no such name on the private copy). The tests are in
+  plans/review_tests/frchk_2026-12-04/.
+- The G2211 fix (baaf100), checked on its own: findings 2, 3, 4 and 9 fixed, and 5 fixed where the payer sends an allowed
+  amount. Where it does not (AMT*B6): a listed G2211 can have no amount (35 such answers on the private copy; all 21 G2211
+  items in Work now have an amount), and an answer with a contractual write-down beside the deductible is read as a
+  denial (none on the private copy). README now says the first, and that a line a person worked stays listed beside the
+  owner's question. Its three questions are in the Now block.
+- The put-back fix (f626556), checked on its own: one medium and three lows, none in Work now
+  (plans/review_tests/pbchk_2026-12-04/, 8 fail on the release). The medium, older than the fix: a put-back takes away
+  the day of a note a run read after the report once the next A/R holds only a newer note; docs/OPERATIONS.md said the
+  day stays and now says it stays while the A/R still shows the note. The lows: a put-back of a report that stood on an
+  earlier report keeps only the first report's record; a put-back of a report an older release made does not read the
+  evidence on file; safe mode brings back a day a put-back took away while the held run ran (older). Its two questions
+  (a server run saving back a day a put-back took, older; 0.4 s inside the write lock on a large invented store) are in
+  that folder's README.
 
 ### Released 2026-12-04 (second): the accuracy release (session on `claude/ecstatic-fermi-orfcgo`)
 
@@ -855,7 +1966,7 @@ own, never through `plans/tools/shard.sh` or `four_envs.sh` (they unset every RE
 there): `REMITWATCH_PRIVATE_WORDS=<the list> python3 -m pytest -q tests/test_docs.py tests/test_style.py`.
 
 The four environments: `plans/tools/four_envs.sh <tree> <tag>` with `PY_NEWEST`, `PY312` and `PY311` naming the three
-interpreters. Build them with `uv venv -p <python> <dir>` and `uv pip install -p <dir>/bin/python --upgrade -r
+interpreters. Build them with `uv venv -p <python> <dir>` and `uv pip install -p <dir>/bin/python -r
 requirements-dev.txt` (Python 3.12 with SQLite 3.45: `/usr/bin/python3.12`; Python 3.11.1 with SQLite 3.40.0: `uv python
 install 3.11.1`). A full python3 run takes about 15 minutes in three shards and about 3 GB of temporary space.
 
@@ -1579,8 +2690,8 @@ shares the volume). Also the chaos round 0 backlog in `wip/plans:plans/wire/chao
 
 ## 5. How to work here
 
-- **Test environments**: `python3` (newest Python, SQLite 3.5x); a fresh venv with `pip install --upgrade -r
-  requirements-dev.txt` (newest libraries); Python 3.12 with SQLite 3.45 (Ubuntu's `python3.12`); Python 3.11.1 with SQLite
+- **Test environments**: `python3` (newest Python, SQLite 3.5x); a fresh venv with `pip install -r
+  requirements-dev.txt` (the pinned libraries both sites run); Python 3.12 with SQLite 3.45 (Ubuntu's `python3.12`); Python 3.11.1 with SQLite
   3.40.0 (`uv python install 3.11.1`, then a venv). Unset `ANTHROPIC_BASE_URL` and every `SRFAX_`, `DROPBOX_`, `TRIZETTO_`,
   `SMTP_`, `MODMED_` variable before running tests. `plans/tools/shard.sh` runs the suite in three parallel shards (about
   5 minutes per environment on 4 CPUs).

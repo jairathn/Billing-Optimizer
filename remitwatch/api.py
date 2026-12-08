@@ -39,9 +39,9 @@ from fastapi.staticfiles import StaticFiles
 import asyncio
 from contextvars import ContextVar
 
-from . import __version__, runlog, runtime
+from . import __version__, flags, runlog, runtime
 from .actions import STATUSES, apply_alert_ack, apply_status
-from .codes import CARC, RARC, member_core, member_number
+from .codes import CARC, RARC, SERVICE_FAMILIES, member_core, member_number
 from .detect import (DOWNCODE_SIGNALS, EM_SQL, OWNER_OPEN_STATES, OWNER_WORK_SIGNALS, OWNER_WORK_SQL, OWNER_WORK_WORDS, PATTERN_SQL,
                      ensure_schema, owner_work_sql, pattern_windows)
 
@@ -506,20 +506,22 @@ _ARCHIVED_DB: ContextVar[str | None] = ContextVar("_ARCHIVED_DB", default=None)
 
 
 def db() -> sqlite3.Connection:
+    """The store (a server) or the dashboard's copy (Vercel), with the likelihood the default order ranks by as an SQL
+    function (remitwatch.flags.register)."""
     held = _ARCHIVED_DB.get()
     if held is not None:
         conn = sqlite3.connect(held, uri=True, timeout=30, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        return conn
+        return flags.register(conn)
     if runtime.serverless():
         from .cloud import SERVING_COPY, StorageUnavailable
         try:
-            return SERVING_COPY.connection()    # the dashboard's copy, fetched from the state folder and kept fresh
+            return flags.register(SERVING_COPY.connection())    # the dashboard's copy, fetched from the state folder and kept fresh
         except StorageUnavailable:
             raise HTTPException(status_code=503, detail="The site could not reach its storage in Dropbox just now. Reload the page in a minute.")
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
-    return conn
+    return flags.register(conn)
 
 
 def rows(sql: str, params: tuple = ()) -> list[dict]:
@@ -724,7 +726,13 @@ FINDING_COLS = ("finding_id, signal, category, severity, actionable, title, pati
                 # every count does, merge review m-1)
                 "closes_on, "
                 # the Skin substitute label (the owner's decision of 29 Nov 2026): product, application or none (_with_skin)
-                "skin_kind")
+                "skin_kind, "
+                # the item's service family as the newest analysis stored it (states.service_family): skin_substitute,
+                # radiation or other; None for a row saved before the label (never guessed: _finding_cols)
+                "service_family, "
+                # the flags the run stored (remitwatch.flags: the red boxes) and the past cases the recovery rate rests on
+                # (the default order's likelihood)
+                "item_flags, recovery_n")
 
 
 def _day(offset: int) -> str:
@@ -786,6 +794,17 @@ def _pattern_cents(w: str, params: list, deadline: str | None) -> tuple[int, dic
 _WINDOWS_MEMO: ContextVar[dict | None] = ContextVar("_WINDOWS_MEMO", default=None)
 
 
+def _closed_days() -> dict[str, str]:
+    """The day each loss was dated on where it is not the item's own last day (results.closed_days, from the newest
+    figures on either host): the missed deadlines date a closing by it, as the scoreboard and Today do."""
+    from .results import closed_days
+    conn = db()
+    try:
+        return closed_days(conn)
+    finally:
+        conn.close()
+
+
 def _windows(statuses: tuple = ("open",), target: bool = False) -> list[tuple]:
     """The claims of the findings that stand for many claims (detect.pattern_windows), each dated as a one-off item of it
     is: by the last day its money can be asked for on the practice's day (_last_day), or by our target date (`target`:
@@ -814,6 +833,9 @@ def _finding_cols() -> str:
         at = {c: i for i, c in enumerate(cols)}
         for name, expr in zip(("work_state", "follow_up_on", "state_basis"), _state_cols(have)):
             cols[at[name]] = expr
+    if "service_family" in have:
+        # the family the filters count it under (_family_expr): a stored value that is no family is none, as NULL is
+        cols[cols.index("service_family")] = f"NULLIF({_family_expr(have)}, 'unlabeled') AS service_family"
     return ", ".join(cols)
 
 
@@ -1143,6 +1165,149 @@ def _list_sql(column: str, value: str | None, cols: set[str]) -> tuple[str, list
     return f"{column} IN ({','.join('?' * len(vals))})", vals
 
 
+# The service split (the owner's goal of 5 Dec 2026: the dashboard shows skin substitutes and radiation as parts of their
+# own, the money the owner counts as not coming back, for the owner's own analysis only). An item's family is the label
+# the newest analysis stored (findings.service_family, states.service_family); 'unlabeled' is a row saved before the label
+# (NULL, or a copy with no column at all): a part of its own until the next analysis, never guessed. A filter and parts
+# only: no state, closure, ranking or decision reads it
+FAMILY_FILTERS = SERVICE_FAMILIES + ("unlabeled",)
+SPLIT_ORDER = ("other", "radiation", "skin_substitute", "unlabeled")        # the parts in the order the pages show them
+FAMILY_WORDS = {"other": "Without skin substitutes and radiation", "radiation": "Radiation", "skin_substitute": "Skin substitutes",
+                "unlabeled": "Not labeled yet"}                             # a part's words (today.js SERVICE_WORDS)
+SERVICE_CSV_COLUMN = "Service"              # the family's column in both exports, in one item's words
+SERVICE_ROW_WORDS = {"skin_substitute": "Skin substitute", "radiation": "Radiation", "other": "Other", "unlabeled": "Not labeled yet"}
+FAMILY_REFUSED = "Unknown service filter: use skin_substitute, radiation, other or unlabeled."
+FAMILY_MAX = 200                            # a filter longer than every name together is refused unread
+
+
+def family_names(family: str | None) -> list[str]:
+    """The families a `family` filter names: a comma list of FAMILY_FILTERS (an empty one names none and filters nothing).
+    An unknown name is refused with a 400 that never says the value back."""
+    if family is None:
+        return []
+    if len(family) > FAMILY_MAX:
+        raise HTTPException(400, FAMILY_REFUSED)
+    names = [x.strip() for x in family.split(",") if x.strip()]
+    if any(n not in FAMILY_FILTERS for n in names):
+        raise HTTPException(400, FAMILY_REFUSED)
+    return list(dict.fromkeys(names))
+
+
+def _family_expr(cols: set[str]) -> str:
+    """An item's family as SQL: the label the newest analysis stored when it is one of the three, else 'unlabeled' (NULL, a
+    value that is no family, or a copy with no column at all)."""
+    if "service_family" not in cols:
+        return "'unlabeled'"
+    known = ",".join(f"'{f}'" for f in SERVICE_FAMILIES)
+    return f"(CASE WHEN service_family IN ({known}) THEN service_family ELSE 'unlabeled' END)"
+
+
+def _family_sql(family: str | None, cols: set[str]) -> tuple[str, list] | None:
+    """The items of the families a filter names (family_names), or None for a filter that names none."""
+    names = family_names(family)
+    if not names:
+        return None
+    return f"{_family_expr(cols)} IN ({','.join('?' * len(names))})", names
+
+
+def flag_value(flag: str | None) -> str:
+    """A `flag` filter checked (remitwatch.flags.filter_names): '' for none; an unknown one is refused with a 400 that never
+    says the value back."""
+    try:
+        return flags.filter_names(flag)
+    except ValueError:
+        raise HTTPException(400, flags.REFUSED) from None
+
+
+def _flag_sql(flag: str | None) -> str | None:
+    """The `flag` filter as one condition over findings (remitwatch.flags.filter_sql), the item's state read as every list
+    reads it (_state_expr: BILL THE PATIENT only while in Work now)."""
+    v = flag_value(flag)
+    if not v:
+        return None
+    cols = _columns()
+    return flags.filter_sql(v, cols, _state_expr(cols, anchor=_run_anchor()))
+
+
+def _flagged_sql() -> str:
+    """'This item carries a flag' as SQL (remitwatch.flags.any_sql): the default order and flags_last put these last."""
+    cols = _columns()
+    return flags.any_sql(cols, _state_expr(cols, anchor=_run_anchor()))
+
+
+def _with_flags(items: list[dict]) -> list[dict]:
+    """Each item's red boxes (flags: [{key, label, words}]), the one press that takes it off the list (flag_action, or
+    None), and its chance in words with the basis (likely), by the one definition (remitwatch.flags), from the columns
+    the list read (its state as the lists read it)."""
+    for r in items:
+        if not isinstance(r, dict):
+            continue
+        keys = flags.keys_of(r)
+        r["flags"] = [{"key": k, "label": flags.LABELS[k], "words": flags.words_of(k, r)} for k in keys]
+        r["flag_action"] = flags.flag_action(r, keys)
+        r["likely"] = flags.likelihood(r)
+    return items
+
+
+def flag_counts(w: str, params: list, deadline: str | None) -> dict:
+    """Under a list's filter (`w`, `params`, without its own flag filter): the flagged items ('only') and each kind of flag,
+    each {n, cents} as the list's count line counts it (a routine-rate pattern by its claims in range: _pattern_cents),
+    so each is the list that flag filter opens. Each kind carries its label (the Worklist's Flags filter says it).
+    One pass over the list's rows counts every kind (a condition each, summed): Today's plan and the Worklist's counts ask
+    for it after every change, so five queries a kind each would slow the panel's next item. Only a list that holds a
+    routine-rate pattern (which counts its claims in range, _pattern_cents) counts each kind under its own filter."""
+    return _flag_split(w, params, deadline)[1]
+
+
+def _flag_split(w: str, params: list, deadline: str | None) -> tuple[dict, dict]:
+    """(the list's own {n, cents}, flag_counts' kinds) under one filter, read together: one pass over the list's rows and
+    one look for routine-rate patterns, which a list holding one counts each kind under its own filter instead (its
+    claims in range, as _bucket and the list's count line do)."""
+    keys = ("only",) + flags.KEYS
+    cols = _columns()
+    st = _state_expr(cols, anchor=_run_anchor())           # one state expression for every kind (_flag_sql builds it each call)
+    conds = [flags.filter_sql(v, cols, st) for v in keys]
+    out = {}
+    delta, each = _pattern_cents(w, params, deadline)
+    if each:
+        r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) c FROM findings{w}", tuple(params))
+        total = {"n": r["n"], "cents": (r["c"] or 0) + (delta if r["n"] else 0)}
+        for v, fl in zip(keys, conds):
+            ww = f"{w}{' AND' if w else ' WHERE'} {fl}"
+            r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) c FROM findings{ww}", tuple(params))
+            d, _each = _pattern_cents(ww, params, deadline)
+            out[v] = {"n": r["n"], "cents": (r["c"] or 0) + (d if r["n"] else 0)}
+    else:
+        sel = ", ".join(f"COALESCE(SUM(CASE WHEN {fl} THEN 1 ELSE 0 END),0) n{i}, COALESCE(SUM(CASE WHEN {fl} THEN shortfall_cents END),0) c{i}"
+                        for i, fl in enumerate(conds))
+        r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) c, {sel} FROM findings{w}", tuple(params))
+        total = {"n": r["n"] or 0, "cents": r["c"] or 0}
+        for i, v in enumerate(keys):
+            out[v] = {"n": r[f"n{i}"] or 0, "cents": r[f"c{i}"] or 0}
+    for v in flags.KEYS:
+        out[v]["label"] = flags.LABELS[v]
+    return total, out
+
+
+def family_parts(w: str, params: list, deadline: str | None, go: dict, each: dict | None = None) -> list[dict]:
+    """A figure's parts by service, under the very filter that counts the figure (`w`, `params`) and its date range
+    (`deadline`): for each family with an item, in SPLIT_ORDER, its count and dollars (a routine-rate pattern by its claims
+    in range, as the figure counts it: _pattern_cents, whose `each` a caller that has it passes), its words, and its own
+    filter (`go` with the family), so its link opens exactly that part. The parts add up to the figure to the cent."""
+    expr = _family_expr(_columns())
+    got = {r["fam"]: [r["n"], r["c"]] for r in rows(
+        f"SELECT {expr} fam, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) c FROM findings{w} GROUP BY 1", tuple(params))}
+    if each is None:
+        _delta, each = _pattern_cents(w, params, deadline)
+    if each and deadline in DEADLINE_RANGES:
+        for r in rows(f"SELECT finding_id, {expr} fam, COALESCE(shortfall_cents,0) c FROM findings{w}{' AND' if w else ' WHERE'} "
+                      f"signal IN {PATTERN_SQL}", tuple(params)):
+            if r["finding_id"] in each and r["fam"] in got:
+                got[r["fam"]][1] += each[r["finding_id"]][0] - r["c"]
+    return [{"family": f, "label": FAMILY_WORDS[f], "n": got[f][0], "cents": got[f][1], "go": dict(go, family=f)}
+            for f in SPLIT_ORDER if got.get(f, [0])[0]]
+
+
 def _same_patient_claims(claim_key: str) -> list[str]:
     """The 835 claims of the patient on this claim, for "this patient's items": the same last and first name as written,
     and the same member number (the patient's, else the insured's), compared by its core (codes.member_core: one number
@@ -1171,12 +1336,22 @@ def _member_search_forms(number: str) -> list[str]:
 def _filters(signal, category, payer, year, status, severity, actionable, q, provider, code, deadline, handling=None, extra: dict | None = None,
              patient_of: str | None = None, kind: str | None = None, live: bool = False, paid_days: int = 0, min_dollars: int = 0, *,
              ema: str | None = None, state: str | None = None, ema_outcome: str | None = None, source: str | None = None,
-             today: str | None = None, owner: str | None = None, pattern: str | None = None):
+             today: str | None = None, owner: str | None = None, pattern: str | None = None, family: str | None = None,
+             flag: str | None = None):
     """The WHERE clause every list, count and export shares. `owner`: 'out' leaves the owner's work out (the billers'
     counts and money), 'only' keeps nothing else (the owner's own line and its list); detect.OWNER_WORK_SIGNALS says which
     items those are. The category 'owner' stands for every item of the owner's work whatever its own category, so the
-    Worklist and the Contracts page can list them after the claims."""
+    Worklist and the Contracts page can list them after the claims. `family`: the services (family_names; an unknown
+    name is a 400). `flag`: the flags (remitwatch.flags: 'out' hides every flagged item, 'only' keeps nothing else, a
+    flag's key keeps that kind alone; an unknown one is a 400)."""
     where, params = [], []
+    fam = _family_sql(family, _columns()) if family is not None else None
+    if fam is not None:
+        where.append(fam[0])
+        params += fam[1]
+    fl = _flag_sql(flag)
+    if fl is not None:
+        where.append(fl)
     if owner in ("out", "only"):
         where.append(("NOT " if owner == "out" else "") + owner_work_sql())
     if pattern:
@@ -1289,8 +1464,21 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
         # decision 2). The soon and the closed ranges go by the last day the money can be asked for (_last_day)
         last = "appeal_deadline" if deadline == "valid" else _last_day()
         dated = f"{last} >= ?" + ("" if hi is None else f" AND {last} < ?")
+        dparams = [lo] + ([] if hi is None else [hi])
+        if deadline == "missed":
+            # an item the rules closed before its own last day closed on the day the scoreboard dates its loss
+            # (results.closed_days), as Today's "Window closed in the last 30 days" counts it (insights.missed)
+            closed = _closed_days()
+            inside = sorted(f for f, d in closed.items() if d >= lo and (hi is None or d < hi))
+            outside = sorted(f for f in closed if f not in set(inside))
+            if outside:
+                dated += f" AND finding_id NOT IN ({','.join('?' * len(outside))})"
+                dparams += outside
+            if inside:
+                dated = f"(({dated}) OR finding_id IN ({','.join('?' * len(inside))}))"
+                dparams += inside
         where.append(f"((COALESCE(signal,'') NOT IN {PATTERN_SQL} AND {dated})" + (f" OR finding_id IN ({','.join('?' * len(ids))})" if ids else "") + ")")
-        params.extend([lo] + ([] if hi is None else [hi]) + ids)
+        params.extend(dparams + ids)
     elif deadline == "none":
         where.append("appeal_deadline IS NULL")
     elif deadline == "followup":
@@ -1343,6 +1531,15 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
                     who_params += [f"%{n}%"] * 2
             clause += f" OR claim_key IN (SELECT c.claim_key FROM claims c WHERE {who})"
             params += who_params
+            # an item EMA made names a claim ID and no remittance, and its row shows the name a remittance of that claim ID
+            # gives (_remit_people): the search finds it by that name and member number too
+            clause += f" OR (claim_key IS NULL AND patient_control_number IN (SELECT c.patient_control_number FROM claims c WHERE {who}))"
+            params += who_params
+            # ... or the name the 837s sent for it give (_sent_people), or EMA's A/R report (_ar_people), by claim ID or link
+            loose = _loose_search(words, number if has_digit else "")
+            if loose:
+                clause += f" OR (claim_key IS NULL AND ({loose[0]}))"
+                params += loose[1]
             if has_table("ema_rows"):
                 # a claim no payer has answered has no remittance (no claim_key). Its row shows the member ID EMA holds for
                 # it and the name from a remittance for another claim of the same EMA patient (_ema_people): the search finds
@@ -1387,18 +1584,307 @@ def _with_patient(items: list[dict]) -> list[dict]:
         for c in rows("SELECT claim_key, patient_last, patient_first, patient_middle, patient_id, patient_id_qual, insured_id, insured_id_qual "
                       f"FROM claims WHERE claim_key IN ({','.join('?' * len(part))})", tuple(part)):
             who[c["claim_key"]] = c
-    # a claim no payer has answered (Chase, Fix and resubmit) has no remittance: EMA's rows say who it is about
-    ema = _ema_people([r.get("patient_control_number") for r in items if not r.get("claim_key")])
+    # an item with no remittance of its own (a claim no payer has answered: Chase, Fix and resubmit; an item EMA made: a
+    # credit balance, a remittance EMA has not posted, a denial EMA shows) takes who it is about from the next source that
+    # names the patient (_loose_people)
+    loose_items = [r for r in items if not r.get("claim_key")]
+    loose = _loose_people([(r.get("patient_control_number"), r.get("ema_link")) for r in loose_items])
+    found = {id(r): e for r, e in zip(loose_items, loose)}
     for r in items:
         c = who.get(r.get("claim_key"))
-        if c is None and r.get("patient_control_number") in ema:
-            r.update(_who_ema(ema[r["patient_control_number"]]))
+        e = found.get(id(r))
+        if c is None and e is not None and e.get("from") == "remit":
+            c = e
+        if c is None and e is not None:
+            r.update(_who_ema(e))
         elif SHOW_PHI:
             r["patient"] = _name(c["patient_last"], c["patient_first"], c["patient_middle"]) if c else ""
             r["member_id"] = _member(c) if c else ""
         else:
             r["patient"] = _initials(c["patient_last"], c["patient_first"]) if c else ""
     return items
+
+
+_NAME_SUFFIXES = frozenset({"JR", "SR", "II", "III", "IV"})
+
+
+def _letters(text: Any) -> list[str]:
+    """A name part's words in order, letters only, accents dropped, upper case."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(text or ""))
+    return re.findall(r"[A-Z]+", "".join(ch for ch in t if not unicodedata.combining(ch)).upper())
+
+
+def _spelling(last: Any, first: Any, middle: Any = None) -> tuple:
+    """One record's spelling of a patient: the surname as its letters run together (O'TESTER, O TESTER and OTESTER read
+    the same, as do MC TESTER and MCTESTER), the first given name, the suffixes either part carries (JR, SR, II...), and
+    the other given names, whether the record writes them in the first name's field or as the middle name."""
+    lw, fw = _letters(last), _letters(first) + _letters(middle)
+    sfx = frozenset(w for w in lw + fw if w in _NAME_SUFFIXES)
+    given = [w for w in fw if w not in _NAME_SUFFIXES]
+    return ("".join(w for w in lw if w not in _NAME_SUFFIXES), (given[0] if given else ""), sfx,
+            frozenset(given[1:]))
+
+
+def _same_person(a: tuple, b: tuple) -> bool:
+    """Whether two spellings are one patient, as payers and sends write one patient: the same surname and the same first
+    given name; a middle name only one of them gives changes nothing, an initial agrees with the name it starts (E and
+    ECHO), and a suffix only one of them gives changes nothing. A first name written two ways (ERIC and ERICA, BILL and
+    WILLIAM), a surname written two ways (a second surname added), two second given names (ALPHA BRAVO and ALPHA
+    CHARLIE, middle initials E and F) and two suffixes (JR and SR) are two people, or may be: nobody is named (the reviews
+    of 7 Dec 2026)."""
+    (la, fa, sa, ma), (lb, fb, sb, mb) = a, b
+    if not (bool(la) and la == lb and fa == fb and not (sa and sb and sa != sb)):
+        return False
+    return not (ma and mb) or any(x.startswith(y) or y.startswith(x) for x in ma for y in mb)
+
+
+def _one_person(newest: tuple | None, spellings: set) -> bool:
+    """Whether the spellings the records of one claim (or one EMA patient) give are one person: every two of them are
+    (_same_person). Not one person: nobody is named, never a guess (a remittance that echoed a family member's claim
+    number, say)."""
+    from itertools import combinations
+    every = set(spellings) | ({newest} if newest else set())
+    return bool(newest and newest[0]) and all(_same_person(x, y) for x, y in combinations(every, 2))
+
+
+def _remit_people(claim_ids: list) -> dict[str, dict]:
+    """Who each claim ID is about, from the remittances of that same claim ID, for an item that names the claim ID but no
+    remittance (EMA made it: a credit balance, a remittance EMA has not posted). The newest remittance's spelling of the
+    name and its member number, where every spelling is one person (_one_person); else nobody: never a guess.
+    {claim ID: {patient_last, patient_first, patient_middle, patient_id, ...}}"""
+    ids = sorted({str(x) for x in claim_ids if x})
+    out: dict[str, dict] = {}
+    people: dict[str, set] = {}
+    newest: dict[str, tuple] = {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for c in rows(f"""SELECT patient_control_number pcn, patient_last, patient_first, patient_middle, patient_id, patient_id_qual,
+                          insured_id, insured_id_qual FROM claims WHERE patient_control_number IN ({','.join('?' * len(part))})
+                          AND COALESCE(patient_last, '') != '' ORDER BY payment_date, claim_key""", tuple(part)):
+            t = _spelling(c["patient_last"], c["patient_first"], c["patient_middle"])
+            people.setdefault(c["pcn"], set()).add(t)
+            out[c["pcn"]], newest[c["pcn"]] = c, t          # the newest remittance's spelling wins
+    return {k: v for k, v in out.items() if _one_person(newest.get(k), people.get(k) or set())}
+
+
+def _sent_people(claim_ids: list) -> dict[str, dict]:
+    """Who each claim ID is about from the 837s the practice sent for it (x12_837 keeps the patient's name since its
+    READ_VERSION 5, the owner's decision of 7 Dec 2026), for a claim no remittance names: the newest send's spelling and
+    the member ID it was billed under, where every send's spelling is one person (_one_person); else nobody.
+    An 837 a site could not read again (one pulled from TriZetto's folder, or a first load's zip) keeps no name, but
+    keeps its patient's keyed name and birth date (person_key, since READ_VERSION 2): another 837 of that same patient
+    that keeps the name names it, with the member ID of the claim's own send (where the copy keeps that key: the server).
+    A store or dashboard copy made before the name was kept has none. {claim ID: {patient_last, patient_first,
+    patient_middle, member_id}}"""
+    ids = sorted({str(x) for x in claim_ids if x})
+    cols = {r["name"] for r in rows("PRAGMA table_info(claims_837)")} if has_table("claims_837") else set()
+    if not ids or "patient_last" not in cols:
+        return {}
+    out: dict[str, dict] = {}
+    people: dict[str, set] = {}
+    newest: dict[str, tuple] = {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for c in rows(f"""SELECT patient_control_number pcn, patient_last, patient_first, patient_middle, subscriber_id FROM claims_837
+                          WHERE patient_control_number IN ({','.join('?' * len(part))}) AND COALESCE(patient_last, '') != ''
+                          ORDER BY bht_created, claim_837_key""", tuple(part)):
+            t = _spelling(c["patient_last"], c["patient_first"], c["patient_middle"])
+            people.setdefault(c["pcn"], set()).add(t)
+            newest[c["pcn"]] = t
+            out[c["pcn"]] = {"patient_last": c["patient_last"], "patient_first": c["patient_first"],
+                             "patient_middle": c["patient_middle"], "member_id": (c["subscriber_id"] or "").strip()}
+    found = {k: v for k, v in out.items() if _one_person(newest.get(k), people.get(k) or set())}
+    left = [x for x in ids if x not in out]
+    if left and "person_key" in cols:
+        own: dict[str, tuple] = {}
+        for i in range(0, len(left), 500):
+            part = left[i:i + 500]
+            for c in rows(f"""SELECT patient_control_number pcn, person_key, subscriber_id FROM claims_837
+                              WHERE patient_control_number IN ({','.join('?' * len(part))}) AND person_key IS NOT NULL
+                              ORDER BY bht_created, claim_837_key""", tuple(part)):
+                own[c["pcn"]] = (c["person_key"], (c["subscriber_id"] or "").strip())     # the claim's newest send
+        keys = sorted({k for k, _m in own.values()})
+        named: dict = {}
+        spell: dict = {}
+        latest: dict = {}
+        for i in range(0, len(keys), 500):
+            part = keys[i:i + 500]
+            for c in rows(f"""SELECT person_key k, patient_last, patient_first, patient_middle FROM claims_837
+                              WHERE person_key IN ({','.join('?' * len(part))}) AND COALESCE(patient_last, '') != ''
+                              ORDER BY bht_created, claim_837_key""", tuple(part)):
+                t = _spelling(c["patient_last"], c["patient_first"], c["patient_middle"])
+                spell.setdefault(c["k"], set()).add(t)
+                latest[c["k"]], named[c["k"]] = t, c
+        for pcn, (k, member) in own.items():
+            n = named.get(k)
+            if n and _one_person(latest.get(k), spell.get(k) or set()):
+                found[pcn] = {"patient_last": n["patient_last"], "patient_first": n["patient_first"],
+                              "patient_middle": n["patient_middle"], "member_id": member}
+    return found
+
+
+def _loose_search(words: list[str], number: str) -> tuple[str, list] | None:
+    """The search's clause for items with no remittance of their own, by the names the 837s and EMA's A/R report give
+    (every word typed in the name, any letter case a word may be stored in) and, from the 837s, the member ID it was
+    billed under. None on a copy that keeps neither name."""
+    parts: list[str] = []
+    params: list = []
+
+    def every(expr: str) -> tuple[str, list]:
+        conds, ps = [], []
+        for w in words:
+            forms = list(dict.fromkeys([w, w.upper()]))
+            conds.append("(" + " OR ".join(f"{expr} LIKE ?" for _ in forms) + ")")
+            ps += [f"%{x}%" for x in forms]
+        return " AND ".join(conds), ps
+    if words and has_table("claims_837") and "patient_last" in {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
+        cond, ps = every("(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))")
+        if number:
+            # or part of the member ID the claim was billed under, with or without the plan's prefix (_member_search_forms)
+            forms = _member_search_forms(number)
+            cond = f"({cond})" + "".join(" OR REPLACE(REPLACE(s.subscriber_id,'-',''),' ','') LIKE ?" for _ in forms)
+            ps = ps + [f"%{n}%" for n in forms]
+        parts.append(f"patient_control_number IN (SELECT s.patient_control_number FROM claims_837 s WHERE {cond})")
+        params += ps
+    if words and has_table("ema_ar") and "patient_name" in {r["name"] for r in rows("PRAGMA table_info(ema_ar)")}:
+        cond, ps = every("COALESCE(a.patient_name,'')")
+        parts.append(f"patient_control_number IN (SELECT a.claim_id FROM ema_ar a WHERE {cond})")
+        params += ps
+        if "ema_link" in _columns():
+            parts.append(f"ema_link IN (SELECT a.link FROM ema_ar a WHERE a.link IS NOT NULL AND {cond})")
+            params += ps
+    # ... and the name of another 837 of the same patient, for a send read before the name was kept (_sent_people)
+    if words and has_table("claims_837") and {"person_key", "patient_last"} <= {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
+        cond, ps = every("(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))")
+        parts.append("patient_control_number IN (SELECT o.patient_control_number FROM claims_837 o JOIN claims_837 s "
+                     f"ON s.person_key = o.person_key WHERE o.person_key IS NOT NULL AND {cond})")
+        params += ps
+    # ... and the 837's name of the patient EMA's Production ledger keys the same way (_ledger_people)
+    if words and has_table("ema_lines") and has_table("claims_837") \
+            and "person" in {r["name"] for r in rows("PRAGMA table_info(ema_lines)")} \
+            and {"person_key", "patient_last"} <= {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
+        cond, ps = every("(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))")
+        who = f"SELECT l.{{col}} FROM ema_lines l JOIN claims_837 s ON s.person_key = l.person WHERE l.person IS NOT NULL AND {cond}"
+        parts.append(f"patient_control_number IN ({who.format(col='claim_id')})")
+        params += ps
+        if "ema_link" in _columns():
+            parts.append(f"ema_link IN ({who.format(col='link')})")
+            params += ps
+    return (" OR ".join(parts), params) if parts else None
+
+
+def _split_name(name: str | None) -> tuple[str | None, str | None, str | None]:
+    """A name as EMA writes it ("Last, First M" or "First Last") as (last, first, middle)."""
+    t = " ".join(str(name or "").split())
+    if not t:
+        return None, None, None
+    if "," in t:
+        last, rest = t.split(",", 1)
+        words = rest.split()
+        return last.strip() or None, (words[0] if words else None), (" ".join(words[1:]) or None)
+    words = t.split()
+    return (words[-1], words[0], " ".join(words[1:-1]) or None) if len(words) > 1 else (words[0], None, None)
+
+
+def _ar_people(claim_ids: list, links: list) -> tuple[dict, dict]:
+    """Who each claim ID or EMA claim link is about from EMA's A/R report (ema_ar.patient_name, kept since 7 Dec 2026),
+    for a claim no remittance or 837 names (one EMA says never went out, a denial EMA shows): the newest snapshot's
+    spelling, where every spelling is one person (_one_person). ({claim ID: who}, {link: who})"""
+    if not has_table("ema_ar") or "patient_name" not in {r["name"] for r in rows("PRAGMA table_info(ema_ar)")}:
+        return {}, {}
+    out: tuple[dict, dict] = ({}, {})
+    people: tuple[dict, dict] = ({}, {})
+    newest: tuple[dict, dict] = ({}, {})
+    for k, (col, vals) in enumerate((("claim_id", sorted({str(x) for x in claim_ids if x})),
+                                     ("link", sorted({int(x) for x in links if x is not None and str(x).lstrip("-").isdigit()})))):
+        for i in range(0, len(vals), 500):
+            part = vals[i:i + 500]
+            for a in rows(f"""SELECT {col} v, patient_name FROM ema_ar WHERE {col} IN ({','.join('?' * len(part))})
+                              AND COALESCE(patient_name, '') != '' ORDER BY as_of, file_id, row_no""", tuple(part)):
+                last, first, middle = _split_name(a["patient_name"])
+                t = _spelling(last, " ".join(x for x in (first, middle) if x))
+                people[k].setdefault(a["v"], set()).add(t)
+                newest[k][a["v"]] = t
+                out[k][a["v"]] = {"patient_last": last, "patient_first": first, "patient_middle": middle, "member_id": ""}
+    return tuple({v: e for v, e in out[k].items() if _one_person(newest[k].get(v), people[k].get(v) or set())} for k in (0, 1))
+
+
+def _ledger_people(claim_ids: list, links: list) -> tuple[dict, dict]:
+    """Who a claim ID or EMA claim link is about from EMA's Production ledger, for a claim nothing else names (a denial
+    EMA's postings show under its claim link alone, a claim EMA says never went out). The ledger keeps each line's patient
+    as a keyed value of the name with the birth date (ema_lines.person), made with the same key as an 837's patient
+    (claims_837.person_key, ema_reports.person_key): an 837 that holds the same key names the patient, where every such
+    837 is one person (_one_person). That 837 is another claim's, of any payer: it gives the name only, never its member
+    ID (the claim's own EMA rows give that, _loose_people). The dashboard copy holds neither key, so this answers where
+    the ledger is read (the server). ({claim ID: who}, {link: who})"""
+    if not has_table("ema_lines") or not has_table("claims_837"):
+        return {}, {}
+    if "person" not in {r["name"] for r in rows("PRAGMA table_info(ema_lines)")} or \
+            not {"person_key", "patient_last"} <= {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
+        return {}, {}
+    out: tuple[dict, dict] = ({}, {})
+    people: tuple[dict, dict] = ({}, {})
+    newest: tuple[dict, dict] = ({}, {})
+    for k, (col, vals) in enumerate((("claim_id", sorted({str(x) for x in claim_ids if x})),
+                                     ("link", sorted({int(x) for x in links if x is not None and str(x).lstrip("-").isdigit()})))):
+        for i in range(0, len(vals), 500):
+            part = vals[i:i + 500]
+            for a in rows(f"""SELECT l.{col} v, s.patient_last, s.patient_first, s.patient_middle
+                              FROM ema_lines l JOIN claims_837 s ON s.person_key = l.person
+                              WHERE l.{col} IN ({','.join('?' * len(part))}) AND l.person IS NOT NULL
+                              AND COALESCE(s.patient_last, '') != '' ORDER BY s.bht_created, s.claim_837_key""", tuple(part)):
+                t = _spelling(a["patient_last"], a["patient_first"], a["patient_middle"])
+                people[k].setdefault(a["v"], set()).add(t)
+                newest[k][a["v"]] = t
+                out[k][a["v"]] = {"patient_last": a["patient_last"], "patient_first": a["patient_first"],
+                                  "patient_middle": a["patient_middle"], "member_id": ""}
+    return tuple({v: e for v, e in out[k].items() if _one_person(newest[k].get(v), people[k].get(v) or set())} for k in (0, 1))
+
+
+def _loose_people(pairs: list[tuple]) -> list[dict | None]:
+    """Who each item with no remittance of its own is about, for its (claim ID, EMA claim link), in the order the sources
+    know the patient: a remittance of the same claim ID (_remit_people; from 'remit', the claims row), the 837s sent for
+    that claim ID (_sent_people; 'sent'), a remittance of another claim of the same EMA patient (_ema_people; 'ema'),
+    EMA's A/R report by the claim ID, then by the link (_ar_people; 'ar'), and last the 837 whose patient EMA's
+    Production ledger keys the same way, by the claim ID, then by the link (_ledger_people; 'ledger'). A source that names
+    nobody passes to the next;
+    the member ID EMA holds for the claim stands in where the source that names the patient has none, and is all an
+    item shows when nothing names the patient. None where nothing says who."""
+    ids = [p for p, _l in pairs if p]
+    remit = _remit_people(ids)
+    rest = [p for p in ids if p not in remit]
+    sent = _sent_people(rest)
+    ema = _ema_people(rest)
+    ema_named = {p for p in rest if (ema.get(p) or {}).get("patient_last")}
+    ar_id, ar_link = _ar_people([p for p in rest if p not in sent], [l for p, l in pairs if p not in remit and p not in sent])
+    # the ledger is asked only about what no earlier source named (it reads the ledger's lines: review of 7 Dec 2026)
+    before = set(sent) | ema_named | set(ar_id)
+    lg_id, lg_link = _ledger_people([p for p in rest if p not in before],
+                                    [l for p, l in pairs if p not in remit and p not in before and l not in ar_link])
+    out: list[dict | None] = []
+    for pcn, link in pairs:
+        if pcn and pcn in remit:
+            out.append(dict(remit[pcn], **{"from": "remit"}))
+            continue
+        e_ema = ema.get(pcn) if pcn else None
+        named = next(((src, e) for src, e in (("sent", sent.get(pcn) if pcn else None),
+                                               ("ema", e_ema if e_ema and e_ema.get("patient_last") else None),
+                                               ("ar", ar_id.get(pcn) if pcn else None),
+                                               ("ar", ar_link.get(link) if link is not None else None),
+                                               ("ledger", lg_id.get(pcn) if pcn else None),
+                                               ("ledger", lg_link.get(link) if link is not None else None)) if e), None)
+        if named:
+            src, e = named
+            e = dict(e, **{"from": src})
+            if not e.get("member_id") and e_ema and e_ema.get("member_id"):
+                e["member_id"] = e_ema["member_id"]
+            out.append(e)
+        elif e_ema is not None:
+            out.append(dict(e_ema, **{"from": "ema"}))
+        else:
+            out.append(None)
+    return out
 
 
 def _ema_people(claim_ids: list) -> dict[str, dict]:
@@ -1420,13 +1906,19 @@ def _ema_people(claim_ids: list) -> dict[str, dict]:
                 d["ema_patient"] = e["patient_id"].strip()
     pids = sorted({d["ema_patient"] for d in newest.values() if d.get("ema_patient")})
     names: dict[str, dict] = {}
+    people: dict[str, set] = {}
+    latest: dict[str, tuple] = {}
     for i in range(0, len(pids), 500):
         part = pids[i:i + 500]
         for n in rows(f"""SELECT e.patient_id pid, c.patient_last, c.patient_first, c.patient_middle FROM ema_rows e
                           JOIN claims c ON c.patient_control_number = e.claim_id
                           WHERE e.patient_id IN ({','.join('?' * len(part))}) AND COALESCE(c.patient_last,'') != ''
                           ORDER BY c.payment_date""", tuple(part)):
-            names[n["pid"]] = n                 # the newest remittance's spelling wins
+            t = _spelling(n["patient_last"], n["patient_first"], n["patient_middle"])
+            people.setdefault(n["pid"], set()).add(t)
+            names[n["pid"]], latest[n["pid"]] = n, t        # the newest remittance's spelling wins
+    # remittances of one EMA patient that are not one person (_one_person) name nobody: never a guess
+    names = {k: v for k, v in names.items() if _one_person(latest.get(k), people.get(k) or set())}
     out = {}
     for cid, d in newest.items():
         n = names.get(d.get("ema_patient") or "") or {}
@@ -1460,10 +1952,15 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
              state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
              ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
              owner_last: int = Query(0, ge=0, le=1), owner: Optional[str] = Query(None, pattern="^(only|out)?$"),
-             pattern: Optional[str] = Query(None, max_length=1000), request: Request = None, _: str = Depends(require_auth)):
+             pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
+             flags_last: int = Query(0, ge=0, le=1), request: Request = None, _: str = Depends(require_auth)):
+    """A list. sort: likely (the default the pages open on: remitwatch.flags, the likeliest win first, then dollars, then the
+    day due; flagged items last), value, shortfall, deadline, payer_money, payer, date, paid, sent. owner_last: the owner's
+    work after every item a biller works; flags_last: flagged items after every unflagged one in any order (Today's plan
+    lists). flag: the flags filter (remitwatch.flags). Each item carries its flags, its one press and its chance in words."""
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source, owner=owner or None, pattern=pattern)
+                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag)
     own = owner_work_sql()
     delta, each = _pattern_cents(w, params, deadline)
     # the last day the money can be asked for (_last_day): an item past our target and inside the payer's own limit sorts
@@ -1490,7 +1987,19 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
               # one payer in one sitting (CRITIQUE_biller change 8): the payers by the money the list holds for each, most
               # first; inside a payer, soonest due first
               "payer_money": f"SUM({payer_cents}) OVER (PARTITION BY COALESCE(payer_group,'')) DESC, COALESCE(payer_group,''), {by_due}, shortfall_cents DESC"}
+    cols = _columns()
+    if sort == "likely" or flags_last:
+        flagged = _flagged_sql()
+    if sort == "likely":
+        # the default order (the owner's order (4) of 8 Dec 2026, remitwatch.flags): every unflagged item before every
+        # flagged one; certain wins, then the likelihood (a rate on record by the low end of its likely range, a chance not
+        # known as an even chance on little evidence, nothing to win last); then the dollars; then the day the work must
+        # be done by
+        orders["likely"] = f"({flagged}), {flags.likely_score_sql(cols)} DESC, shortfall_cents DESC, {by_due}"
     order = orders.get(sort, orders["shortfall"])
+    if flags_last and sort != "likely":
+        # Today's plan: flagged items after every unflagged one, the list's own order otherwise unchanged
+        order = f"({flagged}), " + order
     if owner_last:
         # the owner's work (detect.OWNER_WORK_SIGNALS: a contract question, a fee schedule, a payment vendor's fees) after
         # every item a biller works, whatever the order: counted, listed and findable, never ranked among the claims
@@ -1502,6 +2011,7 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
                                          tuple(params) + tuple(order_params) + (limit, offset))))
     _with_worked_by(data)               # "Sent by <name>": who set each status, where a person did (ui-words)
     _with_similar_reports(data)         # the hint on a still-listed item like one a person reported (remitwatch.mistakes)
+    _with_flags(data)                   # its red boxes, its one press and its chance in words (remitwatch.flags)
     for r in data:
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
             r["window_cents"], r["next_deadline"], r["window_lines"] = each[r["finding_id"]]
@@ -1527,6 +2037,7 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
 
 
 SKIN_CSV_COLUMN = "Skin substitute"         # the Skin substitute label's column in both exports: product, application or blank
+FLAGS_CSV_COLUMN = "Flags"                  # the flags' column in both exports: their labels (remitwatch.flags), or blank
 
 
 def _csv_cell(v: Any) -> Any:
@@ -1548,11 +2059,16 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
                  view: str = Query("raw", pattern="^(raw|worklist)$"), ema: Optional[str] = Query(None, max_length=40),
                  state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
                  ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
-                 owner: Optional[str] = Query(None, pattern="^(only|out)?$"), pattern: Optional[str] = Query(None, max_length=1000), request: Request = None, _: str = Depends(require_auth)):
+                 owner: Optional[str] = Query(None, pattern="^(only|out)?$"), pattern: Optional[str] = Query(None, max_length=1000),
+                 family: Optional[str] = None, flag: Optional[str] = None, request: Request = None, _: str = Depends(require_auth)):
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source, owner=owner or None, pattern=pattern)
+                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag)
     data = _with_skin(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
+    for r in data:
+        # the flags in their labels (remitwatch.flags), never the stored keys
+        r[FLAGS_CSV_COLUMN] = ", ".join(flags.LABELS[k] for k in flags.keys_of(r))
+        r.pop("item_flags", None)
     if view == "worklist":
         return _worklist_csv(data, deadline, w, params)
     for r in data:
@@ -1561,6 +2077,8 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
         r[SKIN_CSV_COLUMN] = r.pop("skin_kind", None) or ""
         for k in SKIN_WORDS[1:]:
             r.pop(k, None)
+        # the service family in one item's words; a row saved before the label is "Not labeled yet", never guessed
+        r[SERVICE_CSV_COLUMN] = SERVICE_ROW_WORDS[r.pop("service_family", None) or "unlabeled"]
     # a routine-rate finding is about many claims: list them, each with its own filing deadline
     pattern = {r["finding_id"]: r["evidence"] for r in rows(f"SELECT finding_id, evidence FROM findings WHERE signal IN {PATTERN_SQL}")} \
         if any(r.get("signal") in ("SECOND_RATE", "OLD_FEE_SCHEDULE") for r in data) else {}
@@ -1614,7 +2132,8 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
     data.sort(key=lambda r: (r.get("signal") in OWNER_WORK_SIGNALS,
                              (each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")) is None,
                              each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline") or "", -(r.get("shortfall_cents") or 0)))
-    cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", SKIN_CSV_COLUMN, "Date of service", "Claim ID"] \
+    cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", SKIN_CSV_COLUMN, SERVICE_CSV_COLUMN, FLAGS_CSV_COLUMN,
+            "Date of service", "Claim ID"] \
         + (["Patient", "Member ID"] if SHOW_PHI else []) + ["Amount ($)", "Status", "Payer's reason", "Filing window"]
 
     def chunks():
@@ -1627,7 +2146,8 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
             kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc")), "")
             row = [due or r.get("appeal_deadline") or "", kind, label,
-                   next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", r.get("service_date"), r.get("patient_control_number")] \
+                   next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+                   r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
                    " ".join(x for x in (r.get("carc"), r.get("carc_text") if "carc_text" in r else None, r.get("rarc")) if x), r.get("deadline_basis")]
@@ -1759,11 +2279,14 @@ def finding_detail(finding_id: str, _: str = "ok"):
         if pcn:
             out["history"] = rows(f"SELECT c.claim_key, c.claim_status_code, c.charge_cents, c.paid_cents, c.payment_date, c.payer_name, c.trace_number FROM claims c JOIN transactions t ON t.transaction_key=c.transaction_key WHERE c.patient_control_number=? AND t.superseded=0 ORDER BY {PAYER_ORDER}", (pcn,))
             out["ema"] = rows("SELECT family, source_name, service_date, cpt, modifiers, units, charges_cents, payments_cents, adjustments_cents, allowed_cents, claim_status, activity_type, carc, rarc, adjustment_status, adjustment_subtype, provider, payer, denial_category, previously_denied FROM ema_rows WHERE claim_id=? ORDER BY family, service_date, row_index", (pcn,))
-    elif f.get("patient_control_number"):
-        # a claim no payer has answered has no remittance: who it is about comes from EMA's rows (no payer claim number yet)
-        e = _ema_people([f["patient_control_number"]]).get(f["patient_control_number"]) or {}
-        if e.get("patient_last") or (SHOW_PHI and e.get("member_id")):
-            out["claim"] = dict(_who_ema(e), from_ema=True)
+    elif f.get("patient_control_number") or f.get("ema_link") is not None:
+        # an item with no remittance of its own: the first source that names the patient says who it is about
+        # (_loose_people: a remittance of the same claim ID, the 837s sent for it, EMA's rows, EMA's A/R report)
+        e = _loose_people([(f.get("patient_control_number"), f.get("ema_link"))])[0] or {}
+        if e.get("from") == "remit":
+            out["claim"] = dict(_who(e), from_remit=True)
+        elif e.get("patient_last") or (SHOW_PHI and e.get("member_id")):
+            out["claim"] = dict(_who_ema(e), **{f"from_{e['from']}": True})
     from .detect import bill_of
     bill = bill_of(f["patient_control_number"]) if f.get("patient_control_number") else (_bill_of_reference((f["evidence"] or {}).get("reference")) if f.get("signal") == "TAKEBACK" else None)
     if bill and _bill_ok(bill):
@@ -1818,6 +2341,7 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     if anchor and "work_state" in f and str(f.get("status_changed_at") or "") > anchor:
         now = _report_state(rep, f)
         f.update(work_state=now[0], follow_up_on=now[1], state_basis=now[2], state_by_status=True)
+    _with_flags([f])                    # its red boxes at the top of the panel, its one press, its chance (remitwatch.flags)
     # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
     # item still on a list, whether it can be reported and the hint of a similar item a person reported
     from . import mistakes
@@ -1828,6 +2352,15 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     if story:
         out.update(_explained(out["finding"]))
     return out
+
+
+def _effective_state(f: dict) -> str | None:
+    """One item's state as every list reads it (_state_expr), from its row read whole: a person's status set since the
+    newest run decides it (their report, where that is the newest change), else the state the run stored."""
+    anchor = _run_anchor()
+    if anchor and "work_state" in f and str(f.get("status_changed_at") or "") > anchor:
+        return _report_state(_report_of(f), f)[0]
+    return f.get("work_state")
 
 
 def _report_of(f: dict) -> dict | None:
@@ -2026,7 +2559,8 @@ PAID_LATER = "The payer paid {amount} for this on {day} (the remittance on file)
 ZERO_PAID_BLOCKS = ("post", "credit", "paid")
 ZERO_PAID_RULES = ("post_payment", "credit_unposted_takeback", "credit_posting_gap")
 # a proof of payment that came after the item was listed, with the amount that arrived (remitwatch.story.CLOSE_RECOVERED)
-RECOVERED_PROOFS = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forwarded_paid", "second_payer_paid", "claim_paid_in_ema")
+RECOVERED_PROOFS = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forwarded_paid", "second_payer_paid", "claim_paid_in_ema",
+                    "paid_on_corrected_claim")
 # A person's Done (the owner's decision 2): a patient-group denial closed with $0 recovered, with who and when, by the
 # strict JSON true 'done' on a Paid; its note starts with states.DONE_NOTE so the item's history and state say Done
 DONE_ONLY = ("Done is for a service the payer put on the patient (no referral, coverage dates, a plan exclusion). Mark this "
@@ -3535,9 +4069,32 @@ def brief(_: str = Depends(require_auth)):
             _todo_soon(out.get("work") or {})
             # the owner's open questions, once, on a line of their own: never in the plan, its steps or the badges above
             out["owner_work"] = _owner_work_figure()
+            # the list Today's plan leads with (the likeliest wins first) and its flagged part, which Hide flagged hides
+            out["likely"], out["flags"] = _likely_figure()
         finally:
             _WINDOWS_MEMO.reset(token)
     return out
+
+
+# the Worklist's default list as Today's plan leads with it: Work now and the follow-ups due, the billers' items, the
+# likeliest win first (remitwatch.flags)
+LIKELY_GO = {"state": "todo", "status": "all", "deadline": "", "sort": "likely"}
+
+
+def _likely_figure() -> tuple[dict, dict]:
+    """Today's plan: (the list it leads with, its flagged part). The list is the Worklist's default list (LIKELY_GO, the
+    billers' items: Today's Work now) with its count and dollars; the flagged part counts its flagged items and each kind
+    of flag (remitwatch.flags), each the list its own link opens, so Hide flagged says exactly what it hides."""
+    base = {k: v for k, v in LIKELY_GO.items() if k != "sort"}
+    # the list's own filter (as _bucket(WORKLIST_CATEGORIES, None, "all", None, state="todo") reads it): its count and
+    # dollars and its flags in one pass (_flag_split), since the panel asks for the brief again after every change
+    w, params = _filters(None, WORKLIST_CATEGORIES, None, None, "all", None, None, None, None, None, None, None, None, None, None, True, 0, 0,
+                         state="todo", owner="out")
+    whole, split = _flag_split(w, params, None)
+    kinds = [dict(split[f["key"]], key=f["key"], label=f["label"], words=f["words"], go=dict(base, flag=f["key"]))
+             for f in flags.FLAGS if split[f["key"]]["n"]]
+    only = {"n": split["only"]["n"], "cents": split["only"]["cents"]}
+    return dict(whole, go=dict(LIKELY_GO)), dict(only, kinds=kinds, go=dict(base, flag="only"))
 
 
 def _todo_soon(work: dict) -> None:
@@ -3569,7 +4126,8 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
                     state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
                     ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
                     owner: Optional[str] = Query("out", pattern="^(only|out|all)?$"),
-                    pattern: Optional[str] = Query(None, max_length=1000), request: Request = None, _: str = Depends(require_auth)):
+                    pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
+                    request: Request = None, _: str = Depends(require_auth)):
     """Items and dollars for each kind of work under the worklist's other filters, so each tab counts what a click on it
     opens, and for each reason (signal), so a reason chip counts what it opens too. Counts only: no patient, claim or date.
     The billers' items (owner=out, as the page's counts are): the owner's work is counted on its own line (owner=only, or
@@ -3577,7 +4135,7 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
     from .insights import WORK_TYPES, work_type
     w, params = _filters(signal, category, payer, year, status, None, None, _search_text(request, q), None, None, deadline, handling or None, None,
                          None, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome, source=source,
-                         owner=None if owner == "all" else (owner or None), pattern=pattern)
+                         owner=None if owner == "all" else (owner or None), pattern=pattern, family=family, flag=flag)
     out = {t["key"]: {"key": t["key"], "n": 0, "cents": 0} for t in WORK_TYPES}
     by_signal: dict[str, dict] = {}
     for r in rows(f"SELECT signal, actionable, carc, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} GROUP BY 1,2,3", tuple(params)):
@@ -3631,8 +4189,9 @@ OWNER_GO = {"state": OWNER_STATES, "status": "all", "deadline": "", "owner": "on
 def _owner_work_figure() -> dict:
     """The owner's open questions in one line ("Contract questions for the owner: N, $X"): the owner's work of any category
     (detect.OWNER_WORK_SIGNALS) in Work now or Waiting, counted with the Worklist's own filter, so the count is the list
-    its link opens (OWNER_GO). Today, the Overview and Progress show it once, beside the billers' money and never in it."""
-    got = _bucket(WORKLIST_CATEGORIES, None, "all", None, state=OWNER_STATES, owner="only")
+    its link opens (OWNER_GO). Today, the Overview and Progress show it once, beside the billers' money and never in it.
+    `parts`: the same figure by service (family_parts), each part opening its own list."""
+    got = _bucket(WORKLIST_CATEGORIES, None, "all", None, state=OWNER_STATES, owner="only", parts_go=dict(OWNER_GO))
     return dict(got, label=OWNER_WORK_WORDS, go=dict(OWNER_GO))
 
 
@@ -3651,25 +4210,31 @@ STATE_TILES = (
 
 
 def _bucket(category, payer, status, deadline, min_dollars=0, signal=None, kind=None, year=None, handling=None, ema=None, state=None,
-            pattern=None, owner: str | None = "out") -> dict:
+            pattern=None, owner: str | None = "out", family: str | None = None, parts_go: dict | None = None,
+            flag: str | None = None) -> dict:
     """Items and dollars under exactly the filter /api/findings uses for the same choices (live findings only): the
     count line of the list a click opens. A routine-rate pattern counts its claims in range, as the list does. The
     billers' items unless `owner` says otherwise ('only': the owner's own line; None: both): every count a biller works
-    by leaves the owner's work out (detect.OWNER_WORK_SIGNALS), and the list it opens counts them apart (owner_work)."""
+    by leaves the owner's work out (detect.OWNER_WORK_SIGNALS), and the list it opens counts them apart (owner_work).
+    `family`: the services (_filters). `parts_go`: the figure's parts by service too, each opening `parts_go` with its
+    family (family_parts). `flag`: the flags (remitwatch.flags)."""
     w, params = _filters(signal, category, payer, year, status, None, None, None, None, None, deadline, handling, None, None, kind, True, 0, min_dollars,
-                         ema=ema, state=state, owner=owner, pattern=pattern)
+                         ema=ema, state=state, owner=owner, pattern=pattern, family=family, flag=flag)
     r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}", tuple(params))
-    delta, _each = _pattern_cents(w, params, deadline)
-    return {"n": r["n"], "cents": (r["cents"] or 0) + (delta if r["n"] else 0)}
+    delta, each = _pattern_cents(w, params, deadline)
+    out = {"n": r["n"], "cents": (r["cents"] or 0) + (delta if r["n"] else 0)}
+    if parts_go is not None:
+        out["parts"] = family_parts(w, params, deadline, parts_go, each)
+    return out
 
 
 def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, paid_days=0, q=None, year=None, handling=None, ema=None,
-                state=None, pattern=None, owner: str | None = "out") -> dict:
+                state=None, pattern=None, owner: str | None = "out", family: str | None = None, flag: str | None = None) -> dict:
     """The kinds of work under one filter, largest dollars first, each with its three biggest payer piles; a pile's count
     and dollars are what the list shows for that kind and payer. The billers' work: the owner's is a line of its own."""
     from .insights import WORK_TYPES, work_type
     w, params = _filters(signal, category, payer, year, status, None, None, q, None, None, deadline, handling, None, None, None, True, paid_days, min_dollars,
-                         ema=ema, state=state, owner=owner, pattern=pattern)
+                         ema=ema, state=state, owner=owner, pattern=pattern, family=family, flag=flag)
     kinds = {t["key"]: {"key": t["key"], "n": 0, "cents": 0, "payers": {}} for t in WORK_TYPES}
     for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}
                       GROUP BY 1,2,3,4""", tuple(params)):
@@ -3761,7 +4326,8 @@ def desk(category: str = Query(..., max_length=80), payer: Optional[str] = Query
          year: Optional[str] = Query(None, max_length=4), handling: Optional[str] = Query(None, max_length=40),
          ema: Optional[str] = Query(None, max_length=40), state: Optional[str] = Query(None, max_length=120),
          tileset: str = Query("all", pattern="^(all|state)$"), owner: Optional[str] = Query(None, pattern="^(only)?$"),
-         pattern: Optional[str] = Query(None, max_length=1000), request: Request = None, _: str = Depends(require_auth)):
+         pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
+         request: Request = None, _: str = Depends(require_auth)):
     """A category page in one call: its tiles (closes in 7 and 30 days, window open, to decide, older with no date, window
     closed, every item to do, sent and waiting, follow-ups due, closed in the last 30 days), its state tiles (STATE_TILES:
     work now with the follow-ups due, of those what closes in 7 days, waiting, follow-ups due, done, accepted, expired,
@@ -3769,23 +4335,35 @@ def desk(category: str = Query(..., max_length=80), payer: Optional[str] = Query
     their payer piles. `signal` and `ema` narrow the whole page; the chosen kind of work and reason narrow the tiles only (a
     tile click keeps them, and the kinds of work stay listed so another can be chosen). Every number is the count line of
     the list it opens: the billers' items, with the owner's open questions as one tile of their own (tiles.owner); on the
-    owner's own list (owner=only) the kinds of work are the owner's. Counts only: no patient, claim or date."""
+    owner's own list (owner=only) the kinds of work are the owner's. Counts only: no patient, claim or date. `family`: the
+    services (the Worklist's Service select) narrow the whole page, as the list. `flag`: the flags filter (remitwatch.flags)
+    narrows the whole page too; `flags` counts the flagged items and each kind under the page's other filters, each the
+    list its own flag filter opens."""
+    family_names(family)                # an unknown service is refused before anything is counted
+    flag_value(flag)                    # and so is an unknown flag filter
     token = _WINDOWS_MEMO.set({})
     try:
         out = {"category": category, "scope": _desk_kinds(category, payer, status, deadline or None, min, signal, paid, _search_text(request, q), year,
-                                                         handling or None, ema or None, state or None, pattern or None, owner="only" if owner == "only" else "out")}
+                                                         handling or None, ema or None, state or None, pattern or None, owner="only" if owner == "only" else "out",
+                                                         family=family, flag=flag)}
+        # the counts beside the Worklist's Flags filter: the list's own filter (its count line's: the billers' items, or the
+        # owner's on their own list) without the flag filter itself
+        fw, fparams = _filters(reason or signal, category, payer, year, status, None, None, _search_text(request, q), None, None, deadline or None,
+                               handling or None, None, None, kind, True, paid, min, ema=ema or None, state=state or None,
+                               owner="only" if owner == "only" else "out", pattern=pattern or None, family=family)
+        out["flags"] = flag_counts(fw, fparams, deadline or None)
         if tiles:
             # tileset=state: the state tiles the pages draw, and every item to do (the page's "any window" line); all: the
             # filing-date tiles too, as an earlier page and the counts elsewhere read them. Each counts the billers' items
             # (_bucket); the owner's open questions are one count of their own ("owner", the page's "For the owner")
             out["tiles"] = {name: _bucket(category, payer, st, dl, min, reason or signal, kind, year, handling or None, ema or None,
-                                          pattern=pattern or None)
+                                          pattern=pattern or None, family=family, flag=flag)
                             for name, st, dl in DESK_TILES if tileset == "all" or name == "all"}
             out["tiles"].update({name: _bucket(category, payer, None, dl, min, reason or signal, kind, year, handling or None, ema or None, sv,
-                                               pattern=pattern or None)
+                                               pattern=pattern or None, family=family, flag=flag)
                                  for name, sv, dl in STATE_TILES})
             out["tiles"]["owner"] = _bucket(category, payer, None, None, min, reason or signal, kind, year, handling or None, ema or None,
-                                            OWNER_STATES, owner="only")
+                                            OWNER_STATES, owner="only", family=family, flag=flag)
         return out
     finally:
         _WINDOWS_MEMO.reset(token)
@@ -5788,7 +6366,7 @@ def _left_out_reason(r: dict) -> str:
     block = r.get("appeal_block")
     if block in ("paid", "credit", "reprocessed", "waiting", "likely_paid", "never_payable"):
         return block
-    if block in ("settled_in_ema", "patient_paid"):
+    if block in ("settled_in_ema", "patient_paid", "patient_no_coverage"):
         return "settled"
     ws = r.get("work_state")
     if ws == "done":
@@ -6118,41 +6696,48 @@ def _yes_ai(v: Any) -> bool:
 
 
 @app.get("/api/appeals/appealable")
-def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit: int = Query(2000, ge=1, le=5000), _: str = Depends(require_auth)):
+def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit: int = Query(2000, ge=1, le=5000), family: Optional[str] = None,
+                       flag: Optional[str] = None, _: str = Depends(require_auth)):
     """What "Appeal everything appealable" sends: unit B's rule exactly (BULK_RULE: open, work now, nothing blocking an
     appeal, an appeal by its action, inside its window, no refund and no claim to chase, fix, post, bill or decide) for the
     items an appeal letter settles, soonest window first; each is checked again against its own next step when it is sent.
     With it, what is left out and why ("Left out: N items (paid M, waiting K, credit C, reprocessed R)", each item listed)
-    and what stands in the way (payers with no fax number yet, the fax line, the practice's details, EMA)."""
+    and what stands in the way (payers with no fax number yet, the fax line, the practice's details, EMA). `family`: the
+    Worklist's Service filter, so the list is the services the page shows (an unknown one is a 400); `flag`: its Flags
+    filter (remitwatch.flags), the same way."""
     from . import fax, modmed
     from .insights import work_type
+    fam = _family_sql(family, _columns())       # refused before anything else, paused or not
+    fl = _flag_sql(flag)
     if not bulk_appeals_on():
         return {"paused": BULK_PAUSED, "items": [], "payers": [], "fax": fax.configured(),
                 "practice_missing": [], "modmed": False, "review": False}
     cond, params = _appealable_cond()
     cols = _columns()
-    by_payer = " AND payer_group=?" if payer else ""
+    # the payer and the services chosen on the Worklist: what it lists, sends and leaves out are theirs alone
+    by_choice = (" AND payer_group=?" if payer else "") + (f" AND {fam[0]}" if fam else "") + (f" AND {fl}" if fl else "")
+    chosen = ([payer] if payer else []) + (list(fam[1]) if fam else [])
     today = _day(0)
     if _bulk_ready(cols):
         items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline FROM findings
-                         WHERE {cond} AND {BULK_RULE} AND claim_key IS NOT NULL{by_payer}
+                         WHERE {cond} AND {BULK_RULE} AND claim_key IS NOT NULL{by_choice}
                          ORDER BY appeal_deadline, COALESCE(shortfall_cents, 0) DESC, finding_id LIMIT ?""",
-                      (*params, today, *([payer] if payer else []), limit))
+                      (*params, today, *chosen, limit))
         # the open items in their windows a letter would settle that the rule leaves out, each with why
         out_rows = rows(f"""SELECT finding_id, payer_group, signal, category, shortfall_cents, appeal_deadline, work_state, appeal_block FROM findings
                             WHERE {cond} AND status IN ('open','in_progress') AND COALESCE(stale,0)=0
-                            AND (appeal_deadline IS NULL OR appeal_deadline >= ?){by_payer}
+                            AND (appeal_deadline IS NULL OR appeal_deadline >= ?){by_choice}
                             AND NOT COALESCE(({BULK_RULE} AND claim_key IS NOT NULL), 0)
                             ORDER BY COALESCE(shortfall_cents, 0) DESC, finding_id""",
-                        (*params, today, *([payer] if payer else []), today))
+                        (*params, today, *chosen, today))
     else:
         # a store analysed before the states: nothing goes in bulk until the next run has worked them out
         items = []
         out_rows = [dict(r, work_state=None, appeal_block=None) for r in rows(
             f"""SELECT finding_id, payer_group, signal, category, shortfall_cents, appeal_deadline FROM findings
                 WHERE {cond} AND status IN ('open','in_progress') AND COALESCE(stale,0)=0
-                AND (appeal_deadline IS NULL OR appeal_deadline >= ?){by_payer} ORDER BY COALESCE(shortfall_cents, 0) DESC, finding_id""",
-            (*params, today, *([payer] if payer else [])))]
+                AND (appeal_deadline IS NULL OR appeal_deadline >= ?){by_choice} ORDER BY COALESCE(shortfall_cents, 0) DESC, finding_id""",
+            (*params, today, *chosen))]
     numbers = {r["payer_group"]: fax.digits(r["number"]) for r in rows("SELECT payer_group, number FROM payer_fax WHERE purpose='appeal'")
                if not fax.shared_group(r["payer_group"])} if has_table("payer_fax") else {}
     sent = {r["finding_id"] for r in rows("SELECT DISTINCT finding_id FROM faxes WHERE direction='out' AND COALESCE(status,'')!='failed'")} if has_table("faxes") else set()
@@ -7420,3 +8005,5 @@ from . import api_results  # noqa: E402  (unit R: the Results tab, the scoreboar
 app.include_router(api_results.router)
 from . import api_ops  # noqa: E402  (the Data tab's operations panels, the diagnostic bundle, the decision log, the archive)
 app.include_router(api_ops.router)
+from . import api_chat  # noqa: E402  (Ask: questions about the data, answered from the app's own figures: 7 Dec 2026)
+app.include_router(api_chat.router)

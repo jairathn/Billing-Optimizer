@@ -353,19 +353,11 @@ def retire_remainders(det: Any) -> None:
 
 
 # ------------------------------------------------------------------------------------- the same patient's other claims
-def _person_lines(det: Any) -> dict[str, list]:
-    """{claim key: the 835 lines of the same patient on the patient's other claims}, for the claims K9's rule asks about:
-    the same member id as written and the same first name (a family member under the subscriber's number has a first
-    name of their own). Built once a run, for those claims only."""
-    got = det.__dict__.get("_jlm_people")
-    if got is not None:
-        return got
-    from .codes import EM_CODES
-    want = sorted({l["claim_key"] for l in det.lines if l.get("procedure_code") in EM_CODES and not l.get("modifiers_list")
-                   and not (l.get("paid_cents") or 0) and not (l.get("allowed_cents") or 0)
-                   and l.get("claim_status_code") in ("1", "19")})
-    out: dict[str, list] = {}
-    det.__dict__["_jlm_people"] = out
+def patient_claims(det: Any, want: list[str], table: str) -> dict[str, list[str]]:
+    """{claim key: the keys of the same patient's other claims}, for the claims in `want` whose patient the store knows: the
+    same member id as written and the same first name (a family member under the subscriber's number has a first name of
+    their own). `table` names the temporary table the lookup uses (one per rule)."""
+    out: dict[str, list[str]] = {}
     if not want:
         return out
     c = det.conn
@@ -378,14 +370,31 @@ def _person_lines(det: Any) -> dict[str, list]:
                 who[ck] = (str(pid).strip(), first or "")
     if not who:
         return out
-    _temp(c, "jl_pp", ["pid TEXT PRIMARY KEY"], [(p,) for p in sorted({v[0] for v in who.values()})])
+    _temp(c, table, ["pid TEXT PRIMARY KEY"], [(p,) for p in sorted({v[0] for v in who.values()})])
     claims_of: dict[tuple, list] = defaultdict(list)
-    for ck, pid, first in c.execute("""SELECT c.claim_key, c.patient_id, UPPER(TRIM(COALESCE(c.patient_first, '')))
-                                       FROM claims c JOIN temp.jl_pp p ON p.pid = TRIM(c.patient_id)"""):
+    for ck, pid, first in c.execute(f"""SELECT c.claim_key, c.patient_id, UPPER(TRIM(COALESCE(c.patient_first, '')))
+                                        FROM claims c JOIN temp.{table} p ON p.pid = TRIM(c.patient_id)"""):
         claims_of[(str(pid).strip(), first or "")].append(ck)
-    _drop(c, "jl_pp")
+    _drop(c, table)
     for ck, key in who.items():
-        out[ck] = [x for other in claims_of.get(key, ()) if other != ck for x in det.lines_by_claim.get(other, ())]
+        out[ck] = [other for other in claims_of.get(key, ()) if other != ck]
+    return out
+
+
+def _person_lines(det: Any) -> dict[str, list]:
+    """{claim key: the 835 lines of the same patient on the patient's other claims}, for the claims K9's rule asks about
+    (patient_claims). Built once a run, for those claims only."""
+    got = det.__dict__.get("_jlm_people")
+    if got is not None:
+        return got
+    from .codes import EM_CODES
+    want = sorted({l["claim_key"] for l in det.lines if l.get("procedure_code") in EM_CODES and not l.get("modifiers_list")
+                   and not (l.get("paid_cents") or 0) and not (l.get("allowed_cents") or 0)
+                   and l.get("claim_status_code") in ("1", "19")})
+    out: dict[str, list] = {}
+    det.__dict__["_jlm_people"] = out
+    for ck, others in patient_claims(det, want, "jl_pp").items():
+        out[ck] = [x for other in others for x in det.lines_by_claim.get(other, ())]
     return out
 
 
@@ -454,6 +463,7 @@ EM25_TOLERANCE = 0.01               # within 1 percent of it
 EM25_MIN_LINES = 3
 EM25_MIN_SHARE = 0.4                # of the payer's visits with 25 beside a minor procedure that year
 EM25_SIGNAL = "EM25_REDUCTION_POLICY"
+EM25_THIN_MIN_LINES = 3             # a usual rate fewer than 20 lines back joins the payer's routine cut on this many at least
 
 
 def _minor_procedure_beside(det: Any, l: dict) -> bool:
@@ -463,9 +473,23 @@ def _minor_procedure_beside(det: Any, l: dict) -> bool:
                for o in det.lines_by_claim.get(l["claim_key"], []))
 
 
-def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tuple) -> bool:
+def em25_thin(det: Any, l: dict, r: dict) -> bool:
+    """Whether a line whose usual rate fewer than 20 lines back (detect's _backed: such a rate calls no line short, T-N4) may
+    still join its payer's routine cut of visits with 25 (the owner, 5 Dec 2026: the owner's question takes every E/M code
+    the payer halves with 25 beside a minor procedure, priced at the clinician tier's own rate): an E/M with 25 beside a
+    same-claim 0- or 10-day procedure, a rate of the service's own year or the year before on EM25_THIN_MIN_LINES lines or
+    more, and no one-off a person works. Whether it was halved is read on the rate the line is held to (detect)."""
+    from .codes import EM_CODES
+    return (l.get("procedure_code") in EM_CODES and "25" in (l.get("modifiers_list") or [])
+            and (r.get("n") or 0) >= EM25_THIN_MIN_LINES and not r.get("later_year")
+            and l["line_key"] not in det.worked_underpaid and _minor_procedure_beside(det, l))
+
+
+def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tuple, thin: bool = False) -> bool:
     """K14: an E/M with 25 beside a same-claim 0- or 10-day procedure allowed at half the payer's own rate: held until the
-    payer's whole year is seen (settle_em25 decides between one owner's question and one-offs)."""
+    payer's whole year is seen (settle_em25 decides between one owner's question and one-offs). A line on a rate fewer than
+    20 lines back (`thin`, em25_thin) is held apart: it joins the owner's question the payer's backed codes raise, and is
+    never a one-off."""
     from .codes import EM_CODES
     code = l.get("procedure_code")
     if code not in EM_CODES or "25" not in (l.get("modifiers_list") or []) or not rate:
@@ -476,7 +500,7 @@ def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tupl
         return False
     if abs(allowed / rate - EM25_SHARE) > EM25_TOLERANCE or not _minor_procedure_beside(det, l):
         return False
-    det.__dict__.setdefault("_jlm_em25", []).append((l, allowed, rate, r, one_off))
+    det.__dict__.setdefault("_jlm_em25_thin" if thin else "_jlm_em25", []).append((l, allowed, rate, r, one_off))
     return True
 
 
@@ -488,24 +512,37 @@ def settle_em25(det: Any) -> None:
     one code can be read wrong (a plan's own schedule), and its lines must not hide another code's routine cut. A code the
     payer halved now and then: each line stays a one-off, as before. A one-off a person already worked was never held: it
     keeps its own item and dollars, and counts here only as one of the payer's halved visits (lines_worked_apart).
+    A line on a rate fewer than 20 lines back (em25_thin: a new-patient visit, a PA's or NP's) joins the owner's question
+    its payer's backed codes raise that year, at its own gap (the owner, 5 Dec 2026), whatever its code; with no such
+    question it stays unlisted, as a thin rate calls no line short, and is counted (em25_thin_unlisted).
     The visits are pooled by their rate base (the insurer map: the payer group with the line of business its contract class
     names), as the rate they are halved from is read: a Medicare Advantage plan filed as a commercial PPO is weighed with
-    the plan's own visits, never against the commercial plans' visits paid in full. Where the base is the payer group (most
-    lines), the item is the one it was: the same id, words and dollars. Its payer group is the one most of its claims carry
-    (Detector._payer_of: windows, routes and filters stay on the payer group until the owner answers question 5)."""
+    the plan's own visits, never against the commercial plans' visits paid in full, and a thin rate's line joins the
+    question of its own base. Where the base is the payer group (most lines), the item is the one it was: the same id,
+    words and dollars. Its payer group is the one most of its claims carry (Detector._payer_of: windows, routes and filters
+    stay on the payer group until the owner answers question 5)."""
     held = det.__dict__.pop("_jlm_em25", None) or []
+    thin = det.__dict__.pop("_jlm_em25_thin", None) or []
+    thin_by: dict[tuple, list] = defaultdict(list)
+    for t in thin:
+        thin_by[(det._base(t[0]), t[0].get("year"))].append(t)
     if not held:
+        _thin_unlisted(det, thin)
         return
     from .codes import EM_CODES
     groups = {(det._base(h[0]), h[0].get("year")) for h in held}
-    # every visit with 25 beside a minor procedure the payer paid that year, by code, and those it allowed at half its own
-    # rate (whatever list they are on: a routine amount of five lines or more is already the owner's own question)
+    # every visit with 25 beside a minor procedure the payer answered that year, by code, and those it allowed at half its
+    # own rate (whatever list they are on: a routine amount of five lines or more is already the owner's own question). A
+    # visit the payer allowed and put wholly on the patient's deductible, coinsurance or copay is one of them as a paid one
+    # is (detect's pt_lines, build 1: the check of 5 Dec, problem 8, read 3 halved of 6 where the payer halved 3 of 9)
+    pt_lines = getattr(det, "pt_lines", None) or ()
     seen: dict[tuple, int] = defaultdict(int)
     cut: dict[tuple, int] = defaultdict(int)
     apart: dict[tuple, int] = defaultdict(int)         # halved lines a person works as one-offs (em25_hold leaves them be)
     for l in det.lines:
         if (det._base(l), l.get("year")) not in groups or l.get("procedure_code") not in EM_CODES \
-                or "25" not in (l.get("modifiers_list") or []) or (l.get("paid_cents") or 0) <= 0 \
+                or "25" not in (l.get("modifiers_list") or []) \
+                or ((l.get("paid_cents") or 0) <= 0 and l["line_key"] not in pt_lines) \
                 or l.get("claim_status_code") not in ("1", "19") or not _minor_procedure_beside(det, l):
             continue
         rate, _b, _r = det.usual_rate(l, l["procedure_code"])
@@ -534,8 +571,18 @@ def settle_em25(det: Any) -> None:
             n += nc
             den += dc
             per[code] = [nc, dc]
+        tl = thin_by.pop((grp, year), [])
         if not hs:
+            _thin_unlisted(det, tl)
             continue
+        for code in sorted({t[0]["procedure_code"] for t in tl}):
+            # the thin rate's lines join, code by code: with a backed code's own count where they share it
+            tm = [t for t in tl if t[0]["procedure_code"] == code]
+            nc0, dc0 = per.get(code, (0, 0))
+            nc = max(nc0, sum(1 for h in hs if h[0]["procedure_code"] == code) + len(tm))
+            dc = max(dc0, seen.get((grp, year, code), 0), nc)
+            n, den, per[code] = n + nc - nc0, den + dc - dc0, [nc, dc]
+            hs += tm
         from .detect import _fid
         for l, allowed, rate, _r, _o in hs:
             # the line's one-off leaves by rule: its dollars are on the owner's question (key below)
@@ -558,6 +605,16 @@ def settle_em25(det: Any) -> None:
         det._emit(EM25_SIGNAL, "contract", "medium", "renegotiate",
                   f"{grp} {year}: a visit with modifier 25 beside a minor procedure allowed at half the payer's own rate on {n} "
                   f"of {den} such visits", None, None, gap, None, None, ev, key_parts=(EM25_SIGNAL, grp, year), claim=base)
+    for tl in thin_by.values():
+        _thin_unlisted(det, tl)
+
+
+def _thin_unlisted(det: Any, thin: list) -> None:
+    """Halved visits with 25 on a rate fewer than 20 lines back that no owner's question took: unlisted (a thin rate calls
+    no line short), counted with their dollars so the run's log shows what is left."""
+    for _l, allowed, rate, _r, _o in thin:
+        det.ema_counts["em25_thin_unlisted"] += 1
+        det.ema_counts["em25_thin_unlisted_cents"] += rate - allowed
 
 
 # --------------------------------------------------------------------------------------------- K17, K19, K20: read right
@@ -622,15 +679,29 @@ def g2211_answer(l: dict, adj: list) -> str | None:
     return None
 
 
-def g2211_route(det: Any, grp: str, year: str, d: dict, tot: int) -> None:
+def g2211_who(l: dict) -> tuple[str, str]:
+    """A: the payer a G2211 answer counts for: (its payer group, ''); in a group that holds many payers (detect.MANY_PAYER_GROUPS:
+    the Medicare supplement carriers, the self-funded plans' administrators) each payer is its own, told apart by its own
+    name as the rest of the code tells them apart (payer_family, _one_payer), else its payer id: (group, that name). One
+    administrator's G2211 payments say nothing of whether another pays G2211."""
+    from .detect import MANY_PAYER_GROUPS
+    grp = str(l.get("payer_group") or "")
+    if grp not in MANY_PAYER_GROUPS:
+        return grp, ""
+    own = " ".join(re.findall(r"[A-Z0-9]+", str(l.get("payer_name") or "").upper()))
+    return grp, (own or str(l.get("payer_id") or "").strip().upper() or "?")
+
+
+def g2211_route(det: Any, key_parts: tuple, d: dict, tot: int) -> None:
     """A: a payer's G2211 question the earlier count raised (every zero line a denial) that the new count no longer raises
-    leaves with its rule named (det.retired), never kept as vanished."""
+    leaves with its rule named (det.retired), never kept as vanished. `key_parts` are the question's own (payer group and
+    year)."""
     old_tot = int(d.get("old_tot") or 0)
     was = old_tot >= 25 and int(d.get("old_zero") or 0) / max(old_tot, 1) >= 0.5
     now = tot >= 25 and d["zero"] / max(tot, 1) >= 0.5
     if was and not now:
         from .detect import _fid
-        retire(det, _fid("G2211_DENIED", grp, year), "g2211_not_denials", 0)
+        retire(det, _fid("G2211_DENIED", *key_parts), "g2211_not_denials", 0)
 
 
 # ---------------------------------------------------------------------------------------------- N, C23: enrollment

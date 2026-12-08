@@ -15,6 +15,9 @@ The Results tab: what RemitWatch brings back (remitwatch.results does the work; 
     GET  /api/results/spot?day=           the day's five spot checks with their answers
     POST /api/results/spot                {day, finding_id, answer, reason, note, name}: one person's check of one item
     GET  /api/results/denials/clinicians  denial rates by clinician (the owner's password when one is set)
+    GET  /api/collections?from=&to=       the Collections panel (remitwatch.practice_collections): the practice's money by
+                                          posted month and payer from EMA's Production report, and EMA's A/R by age, by
+                                          party and by payer group, with the reports' as-of dates (months YYYY-MM)
 
 Every route needs the sign-in (api.require_auth); the ones that change something also need api.require_xhr. On a server
 the page works the figures out itself before the first run that does (once, in the request) and, after a newer analysis,
@@ -31,7 +34,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from . import results, runtime
+from . import practice_collections, results, runtime
 
 router = APIRouter()
 _security = HTTPBasic(auto_error=False)
@@ -375,6 +378,21 @@ def results_spot_answer(body: dict = Body(default={}), user: str = Depends(_user
             conn.close()
     except results.ResultsError as exc:
         return _refused(exc)
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/collections")
+def collections_page(month_from: Optional[str] = Query(None, alias="from", pattern=practice_collections.MONTH_PATTERN),
+                     month_to: Optional[str] = Query(None, alias="to", pattern=practice_collections.MONTH_PATTERN),
+                     _: str = Depends(_user)):
+    """The Results tab's Collections panel: the practice's money by the month EMA posted it and by payer, and EMA's A/R
+    by age (practice_collections.figures), read from the store on a server and from the dashboard's copy on a serverless
+    host (both hold the summaries whole). Everyone signed in, as the rest of the tab; nothing is worked out here."""
+    conn = _api().db()
+    try:
+        out = practice_collections.figures(conn, month_from, month_to)
+    finally:
+        conn.close()
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 

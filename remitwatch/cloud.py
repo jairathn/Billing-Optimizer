@@ -57,7 +57,7 @@ LOCK = "lock.json"
 CURSOR = "cursor.json"
 SERVING_MARK = "serving.json"       # which version of the store the dashboard's copy was built from, and by which build
 RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run with at least this much time left
-SERVING_BUILD = "17"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
+SERVING_BUILD = "20"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
                                     # release's heirs, or push 2's EMA reports; 8: what the A/R's billing notes say, and the
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
                                     # self-check's lists and the archive's index; 11: what the payers' recoupments took from
@@ -66,7 +66,16 @@ SERVING_BUILD = "17"                # bump when SERVING_TABLES changes: a copy m
                                     # window and the Skin substitute label, one release; 15: the A/R rows' note readings,
                                     # note_said and note_by, the note reader's; 16: each open item's trace,
                                     # findings.trace, which the drawer shows: remitwatch.hindsight; 17: what a person's
-                                    # Undo puts back, finding_events.undo: actions.undo_change)
+                                    # Undo puts back, finding_events.undo: actions.undo_change; 18: each item's service
+                                    # family, findings.service_family, the dashboard's parts: states.service_family; 19:
+                                    # each item's flags and the cases its recovery rate rests on, findings.item_flags and
+                                    # recovery_n, the red boxes and the default order: remitwatch.flags; and the patients'
+                                    # names Ask masks with, hashed, ask_mask: a copy built before it holds none, and Ask
+                                    # waits for the run that makes it again. Bump with name_mask.MASK_VERSION too: a copy
+                                    # folded another way is read as none; 20: the insurer map, the plan each item's fees
+                                    # are read in, findings.plan_name (a '#' label or words, never a raw group number or
+                                    # contract class; the map's pages to come name it), and how each clinician was typed,
+                                    # provider_tiers.source: a copy built before holds neither)
 MARKS = "notified.json"             # which alerts have been mailed, and when the last report went out
 PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                     # fingerprint), so a second press before the run has taken its lock starts nothing
@@ -1161,7 +1170,7 @@ def reread_837(store, client, *, deadline: float, log=print) -> dict:
     """(F3a's need) This host's once-only read again of the 837 files whose claims were read before x12_837.READ_VERSION
     (pipeline.reread_837 is the server's): each is fetched from Dropbox by the name it was read under (the folder's files
     this store has seen, dropbox_seen), and its bytes are read only when their SHA-256 is the file's. A file read from the
-    first load's archive (ingest_zip) with no loose copy left is read from that archive (the insurer map's version 5:
+    first load's archive (ingest_zip) with no loose copy left is read from that archive (the insurer map's version 6:
     every 837 this host holds is read again), streamed to the scratch folder once per run, never held in memory. Stops at
     the deadline ('remaining': the next run of the chain goes on). A file Dropbox no longer has, or holds under that name
     with other bytes, is counted ('missing') and kept as it was read; a download that may work next time
@@ -1662,11 +1671,13 @@ def _bills_837() -> str:
 
 
 BILLS_837 = _bills_837()
-# what the pages read of a send (story's 837 rows, states' resends): no keyed hash of a patient (patient_key, person_key,
-# first_key), no file it came from, no member id or claim reference the pages do not show
+# what the pages read of a send (story's 837 rows, states' resends, and who a claim no payer answered is about: the
+# patient's name and the member id it was billed under, shown where the site shows names): no keyed hash of a patient
+# (patient_key, person_key, first_key), no file it came from, no claim reference the pages do not show
 CLAIMS_837_COLUMNS = ("claim_837_key,bht_created,patient_control_number,total_charge_cents,frequency_code,place_of_service,"
                       "payer_name,payer_id,service_date,line_count,payer_resp,filing_indicator,other_payer_name,other_payer_id,"
-                      "other_payer_resp,other_paid_cents,other_left_cents,other_pr_cents,read_version")
+                      "other_payer_resp,other_paid_cents,other_left_cents,other_pr_cents,read_version,patient_last,patient_first,"
+                      "patient_middle,subscriber_id")
 LINES_837_COLUMNS = ("line_837_key,claim_837_key,patient_control_number,line_seq,procedure_code,modifiers,charge_cents,units,"
                      "service_date")
 SERVING_TABLES: list[tuple[str, str | None, str | None]] = [
@@ -1774,6 +1785,16 @@ def build_serving(conn: sqlite3.Connection, path: str) -> int:
     empty_serving(path)
     summary = meta_summary(conn)
     have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    # the whole store's patient names, as Ask masks a typed question with them where the site hides names: the copy holds
+    # only the claims of the items, so a serverless host learns the rest from here (hashed: remitwatch/name_mask.py)
+    from . import name_mask, runlog
+    try:
+        masked: tuple | None = name_mask.learn(conn)
+    except sqlite3.Error as exc:
+        # a read that failed while the names were learned: the copy carries none, so Ask waits for a run that reads them
+        # (name_mask.NoTable) instead of masking with part of them; the dashboard's copy is made all the same
+        runlog.caught(exc, "cloud.serving_names", level="warning")
+        masked = None
     conn.execute("ATTACH DATABASE ? AS s", (path,))
     try:
         for table, cols, where in serving_tables(conn):
@@ -1794,6 +1815,8 @@ def build_serving(conn: sqlite3.Connection, path: str) -> int:
             conn.execute(f"DELETE FROM s.{table}")
             conn.execute(f"INSERT OR REPLACE INTO s.{table} ({','.join(use)}) SELECT {','.join(use)} FROM main.{table}"
                          + (f" WHERE {where}" if where else ""))
+        if masked is not None:
+            name_mask.write_table(conn, "s", masked)
         conn.execute("INSERT OR REPLACE INTO s.meta (key, value) VALUES ('cache:meta', ?)", (json.dumps(summary, default=str),))
         conn.execute("INSERT OR REPLACE INTO s.meta (key, value) VALUES ('cache:built', ?)", (_now(),))
         conn.commit()

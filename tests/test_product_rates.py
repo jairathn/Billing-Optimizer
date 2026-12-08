@@ -268,7 +268,7 @@ def test_a_new_pa_with_no_medicare_lines_is_typed_by_its_medicare_advantage_paym
 
 def test_the_clinicians_type_medicare_first_then_medicare_advantage_then_the_837_never_a_group(tmp_path, kind):
     """A physician with Medicare lines at the full amount keeps Medicare's vote though the plan pays him 85 percent of the
-    top. A PA and a physician with neither kind of line are typed by the taxonomy their 837s state (READ_VERSION 5's
+    top. A PA and a physician with neither kind of line are typed by the taxonomy their 837s state (READ_VERSION 6's
     rendering_taxonomy). The group's NPI (no person's name on the remittance) stays unknown whatever its Medicare
     Advantage amounts and its 837 say, and so does a PA the only clinician its plan paid. Two runs on the same store type
     every clinician the same."""

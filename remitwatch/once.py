@@ -19,7 +19,8 @@ The review of 1,200 Work now items found the same money listed as work it was no
   TAKEBACK beside the denial of its reprocessing or beside the credit its posted takeback made, a denial beside the
   credit balance on its line. One item carries it; the other waits under it, named, worth $0 in the totals, and is
   decided on its own again once the item carrying it leaves the lists (listed_once). A person's status on either item
-  is never overwritten.
+  is never overwritten. A denial the credit holds only part of stays listed, worth the services outside the credit
+  (C-1, and C1-2 of the review of 7 Dec 2026).
 - A credit balance sized from the payers' 835s, not from EMA's postings alone (wave 2a C03): where every insurer dollar
   EMA holds on the claim is on an 835, each payer's processings are netted against its newest answer (a payment it made
   twice and never took back is its overpayment), the patient's payments against the share the 835s left on them, and
@@ -491,6 +492,141 @@ def _svc_keys(f: dict, ev: dict | None = None) -> set[tuple]:
     return {(b, d, str(c)) for c in (f.get("procedure_code"), f.get("original_procedure_code")) if c} if d else set()
 
 
+_LISTS_LINES = ("EMA_DENIED", "NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT")   # items whose evidence 'lines' are [code, date, ...]
+
+
+def _alone(f: dict, ev: dict) -> set[tuple] | None:
+    """The services a whole claim's denial lists unpaid that detect's whole-claim pass named as never pursued on their own
+    (evidence 'not_pursued_alone', [code, date] each: a post-op visit, a G2211 the line rule would not list, a service
+    charged $1 or less), as keys (bill, date, code); None for an item saved before the pass named them (no such list)."""
+    from .detect import NOT_PURSUED_ALONE
+    got = ev.get(NOT_PURSUED_ALONE)
+    if not isinstance(got, (list, tuple)):
+        return None
+    b, d = _bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10]
+    return {(b, str(x[1] or d)[:10], str(x[0])) for x in got if isinstance(x, (list, tuple)) and len(x) >= 2 and x[0]}
+
+
+def _services(f: dict, ev: dict | None = None) -> list[set[tuple]]:
+    """The services an item's money is on (C-1, the fix round check of 4 Dec 2026), each as the keys (bill, date, code) it is
+    known by: one line's item, its one service under its code and the code it was billed as; a whole claim's denial, each
+    service it lists unpaid, on its own date; an item about a claim's lines (a denial EMA alone shows, a claim nobody
+    answered), each line its evidence lists; else each code _svc_keys gives it. Among several, a line the rules never pursue
+    on its own is left out: for a whole claim's denial, each service detect's whole-claim pass named so (_alone: C1-1 and
+    C1-3, the review of 7 Dec 2026); for any other item, and one saved before the pass named them, a post-op visit or G2211
+    and a line billed under $1. A credit holds all of the item's money when each of these is one of the credit's lines."""
+    whole_claim = f.get("signal") in ("NO_ANSWER", "CREDIT_BALANCE") or not f.get("line_key")
+    keys = _svc_keys(f, ev if whole_claim else None)
+    if not whole_claim or not keys:
+        return [keys] if keys else []
+    b, d, ev = _bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10], ev or {}
+
+    def pairs_of(name: str) -> list:                # [code, date, ...] entries; anything else is skipped
+        got = ev.get(name)
+        return [x for x in got if isinstance(x, (list, tuple)) and len(x) >= 2 and x[0]] if isinstance(got, (list, tuple)) else []
+    pairs = pairs_of("unpaid") or (pairs_of("lines") if f.get("signal") in _LISTS_LINES else [])
+    if pairs:
+        # (a line's third entry, where it has one, is its charge or its open balance in cents: 'lines' of a claim nobody
+        # answered, of a denial EMA alone shows and of a claim never sent; a whole claim's 'unpaid' names code and date only)
+        out = [((b, str(x[1] or d)[:10], str(x[0])), x[2] if len(x) > 2 else None) for x in pairs]
+    elif f.get("signal") == "NO_ANSWER" or ev.get("codes"):
+        out = [(k, None) for k in sorted(keys)]         # every code it lists is a service of its own
+    else:
+        return [keys]
+    # a line the rules never pursue on its own holds none of the item's money, so no credit needs to hold it. A whole claim's
+    # denial names those services itself (its 'unpaid' list names no charge, and a G2211 a payer pays once corrected is money
+    # of its own: C1-1, C1-3); for any other item, and one saved before it named them: a post-op visit or G2211
+    # (archive_rules.NO_CODE, as detect.py: nothing to appeal) and a line whose known charge or balance is under $1
+    # (detect._no_charge: nothing is owed on it). A charge that is not known is money
+    named = _alone(f, ev)
+    if named is not None:
+        return [{k} for k, _amount in out if k not in named]
+    from .archive_rules import NO_CODE
+    from .detect import _no_charge
+    return [{k} for k, amount in out
+            if k[2] not in NO_CODE and not (type(amount) in (int, float) and _no_charge(amount))]
+
+
+def _service_worth(f: dict, ev: dict) -> dict[tuple, int | None]:
+    """What each service an item lists is worth on its own, by its key (bill, date, code), from the item's own evidence: a
+    whole claim's denial, the payer's own rate for each service it lists unpaid ('rate_expected', 'code date'; detect keeps
+    none for a service only an estimate prices); a denial EMA alone shows, each line's expected amount ('line_expected', in
+    the lines' order); a claim nobody answered, each line's price (its fourth entry). None where the evidence names no worth,
+    and for a service partly paid ('units_unpaid': its rate is of every unit billed); two lines of one service add up. {} for
+    any other item."""
+    b, d = _bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10]
+    out: dict[tuple, int | None] = {}
+
+    def add(code: Any, day: Any, v: Any) -> None:
+        k = (b, str(day or d)[:10], str(code))
+        v = int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        out[k] = None if v is None or (k in out and out[k] is None) else out.get(k, 0) + v
+    unpaid = ev.get("unpaid")
+    if not f.get("line_key") and isinstance(unpaid, (list, tuple)) and unpaid:
+        rates = ev.get("rate_expected") if isinstance(ev.get("rate_expected"), dict) else {}
+        part = ev.get("units_unpaid") if isinstance(ev.get("units_unpaid"), dict) else {}
+        for x in unpaid:
+            if isinstance(x, (list, tuple)) and len(x) >= 2 and x[0]:
+                add(x[0], x[1], None if str(x[0]) in part else rates.get(f"{x[0]} {x[1] or ''}".strip()))
+        return out
+    lines = ev.get("lines")
+    if f.get("signal") in ("EMA_DENIED", "NO_ANSWER") and isinstance(lines, (list, tuple)):
+        per = ev.get("line_expected") if isinstance(ev.get("line_expected"), list) else None
+        for i, x in enumerate(lines):
+            if isinstance(x, (list, tuple)) and len(x) >= 2 and x[0]:
+                if f.get("signal") == "EMA_DENIED":
+                    add(x[0], x[1], per[i] if per is not None and i < len(per) else None)
+                else:
+                    add(x[0], x[1], x[3] if len(x) > 3 else None)
+    return out
+
+
+CREDIT_PART = "credit_part"     # the size_by of an item sized at the services a credit beside it does not hold (C1-2)
+
+
+def _beside_credit(f: dict, ev: dict, st: dict, keep: str, need: list[set[tuple]], credit_keys: set[tuple]) -> None:
+    """C1-2 (the review of 7 Dec 2026): an item decided as the credit on its line that stays listed because the listed credit
+    `keep` holds only some of its services is worth the services outside that credit, never those the credit carries (worked
+    and counted there once): its size (st['size_cents'], size_by CREDIT_PART, which detect's save stores as its dollars) is
+    their worth (_service_worth), at most its own dollars; when a service outside has none on file, its dollars less the
+    worth of those the credit holds; when neither is known, its dollars stay whole and its basis says why. A service billed
+    again under another code and paid (states' recoded_part) is no longer owed: left out of the part, its money taken off
+    here, so the save takes nothing more off for it ('in_size'). A size a state set (a share, never a rate) is that rule's
+    own and stays; so does an item the credit holds none of, and one with nothing of its own left outside the credit. The
+    basis names the part and the credit."""
+    held = [s for s in need if s & credit_keys]
+    rest = [s for s in need if not s & credit_keys]
+    cents = f.get("shortfall_cents")
+    if not held or not rest or st.get("size_cents") is not None or cents is None:
+        return
+    recoded = st.get("recoded_part") or {}
+    skip = {str(c) for c in recoded.get("codes") or ()}
+    own = [s for s in rest if not any(k[2] in skip for k in s)]         # what is left to work outside the credit
+    if not own:
+        return
+    worth = _service_worth(f, ev)
+
+    def value(s: set[tuple]) -> int | None:
+        return next((worth[k] for k in sorted(s) if worth.get(k) is not None), None)
+    own_v = [value(s) for s in own]
+    held_v = [value(s) for s in held if not any(k[2] in skip for k in s)]
+    size = None
+    if all(v is not None for v in own_v):
+        size = min(sum(own_v), max(int(cents), 0))
+    elif all(v is not None for v in held_v):
+        size = max(int(cents) - sum(held_v) - (int(recoded.get("cents") or 0) if skip else 0), 0)
+    names = lambda ss: ", ".join(sorted({k[2] for s in ss for k in s}))      # noqa: E731
+    if size is not None:
+        st["size_cents"], st["size_by"] = size, CREDIT_PART
+        if skip:
+            st["recoded_part"] = dict(recoded, in_size=True)
+        text = f"Counted here for {names(own)} only ({_usd(size)}). The credit balance item ({keep}) carries {names(held)}."
+    else:
+        text = (f"Listed here for {names(own)}. The credit balance item ({keep}) carries {names(held)}, but no rate on file "
+                "splits the claim's dollars, so all of them are counted here.")
+    st["state_basis"] = f"{text} {st.get('state_basis') or ''}".strip()
+
+
 def _is_denial(f: dict) -> bool:
     return f.get("signal") == "EMA_DENIED" or (f.get("category") in ("denial", "bundling") and f.get("signal") not in ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT"))
 
@@ -529,7 +665,10 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
     money on the same service (bill, date and code) waits under it: state waiting, rule 'listed_under', the kept item
     named, worth $0 in the totals (selfcheck.expected_value). In this order:
       F    a denial whose state is the credit on its line (credit_refund, patient_paid_co) under the credit balance item of
-           that line: the credit item carries the refund or the appeal; when the patient's own payment settled that credit
+           that line: the credit item carries the refund or the appeal, when it holds all of the item's money (each service
+           _services gives the item is one of its lines: C-1), and one it stays listed beside because a listed credit holds
+           only some of its services is worth the services outside that credit (_beside_credit: C1-2, the review of 7 Dec
+           2026), its basis naming them; when the patient's own payment settled that credit
            (credit_settled_by_patient, #677), under that verdict an item of that line decided as the credit on its line
            that is no denial, and a denial of that line whose every reason is one of NOT_OURS_OR_NOT_COVERED
            (_not_ours_only): nothing is left on the line;
@@ -627,9 +766,13 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
     for fid in sorted(rows):                                            # F: an item the credit on its line carries
         if rows[fid].get("signal") == "CREDIT_BALANCE" or not may_wait(fid):
             continue
-        # a denial, or any other item (an underpayment) decided as the credit on its line: the refund is one piece of work
+        # a denial, or any other item (an underpayment) decided as the credit on its line: the refund is one piece of work,
+        # when the credit holds all of the item's money: each of its services is one of the credit's lines (C-1, the fix
+        # round check of 4 Dec 2026). A whole claim's denial of the visit the patient paid for and of a biopsy to correct
+        # and send again holds the biopsy's money too, which the visit's credit never carries: it stays listed on its own
         yields = (got.get(fid) or {}).get("rule") in YIELD_RULES
-        keep = find(fid, "credit", lambda k: True) if yields else None
+        need = _services(rows[fid], ev(fid)) if yields else []
+        keep = find(fid, "credit", lambda k: all(s & _svc_keys(k, ev(k["finding_id"])) for s in need)) if yields else None
         if keep:
             wait(fid, keep)
         elif (yields and not _is_denial(rows[fid])) or (_is_denial(rows[fid]) and _not_ours_only(rows[fid], got.get(fid) or {}, ev(fid))):
@@ -641,6 +784,12 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
             keep = find(fid, "credit", lambda k: (got.get(k["finding_id"]) or {}).get("rule") == SETTLED_CREDIT_RULE, there=decided)
             if keep:
                 wait(fid, keep, SETTLED_CREDIT_WORDS.format(keep=keep))
+        if yields and fid not in under:
+            # kept listed because the listed credit holds only some of its services: worth the services outside that credit,
+            # never the ones it carries (C1-2, the review of 7 Dec 2026), as the same claim processed would list them
+            part = find(fid, "credit", lambda k: any(s & _svc_keys(k, ev(k["finding_id"])) for s in need))
+            if part:
+                _beside_credit(rows[fid], ev(fid), got[fid], part, need, _svc_keys(rows[part], ev(part)))
     for fid in sorted(rows):                                            # C10: a takeback EMA posted, the credit it made
         f = rows[fid]
         if f.get("signal") != "TAKEBACK" or not f.get("line_key") or not may_wait(fid):
@@ -1274,3 +1423,107 @@ def credit_decided(ev: dict, whole: int, res: dict, put, due: str = "") -> dict 
         text += f" The other {_usd(gap)} is EMA's own posting: fix it; nobody is owed it."
     res["credit_cents"] = payer_over + pat_over
     return put("work_now", "credit_refund", (text + due).rstrip())
+
+
+# #700 (4 Dec 2026): an answer's reasons that never take money off what a claim is owed. Reason 23 is the earlier payer's own
+# payment and adjustments, which a later payer's 835 only reports; 18 and B13 answer a copy of a claim, or a service the payer
+# paid before. EMA posting any of them as an adjustment makes a credit nobody is owed.
+POSTED_NOT_OWED = {"23": "the earlier payer's own payment and adjustments", "18": "a copy of a claim the payer already answered",
+                   "B13": "a service the payer paid before"}
+
+
+def credit_posted_off(det, link: Any, credit: int, money_in: int, charge: int, pat: int = 0, share: int | None = None) -> dict | None:
+    """#700: a credit (cents above zero) the payers' 835s could not size that EMA's own postings explain. The adjustments EMA
+    posted on the claim with a reason of POSTED_NOT_OWED (each code netted across the claim's lines, so a posting moved or
+    taken back on another line nets out) hold the whole credit; insurance and the patient paid no more than the charge
+    between them; and the patient no more than the share the 835s set, where they set it on every line. None otherwise."""
+    if credit <= TOLERANCE_CENTS or money_in > charge + TOLERANCE_CENTS:
+        return None
+    if share is not None and pat > share + TOLERANCE_CENTS:
+        return None
+    try:
+        rows = det.conn.execute("""SELECT svc, cpt, grp, code, payer, SUM(COALESCE(contractual,0) + COALESCE(noncontractual,0)),
+                                          MIN(first_posted) FROM ema_line_reasons WHERE link = ? GROUP BY svc, cpt, grp, code, payer""",
+                                (link,)).fetchall()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "once.credit_posted_off", level="warning")
+        return None
+    net: dict = defaultdict(int)
+    posted: dict = defaultdict(int)
+    for _s, _c, _g, code, _p, cents, _f in rows:
+        net[str(code or "")] += int(cents or 0)
+        posted[str(code or "")] += max(0, int(cents or 0))
+    held = sum(max(0, net[c]) for c in POSTED_NOT_OWED)
+    if not held or credit > held + TOLERANCE_CENTS:
+        return None
+    # the independent check of 4 Dec 2026: an 18 or a B13 rightly takes a copy's charge off the claim (the service was
+    # answered on another claim, or paid before), so it explains a credit only when the claim was settled without it (the
+    # credit is the whole of it). A credit smaller than it is money paid on the copy (the patient's, or the payer's paid
+    # twice): a refund to decide as before, never nobody's money
+    dup = sum(max(0, net[c]) for c in ("18", "B13"))
+    if dup and credit + TOLERANCE_CENTS < dup:
+        return None
+    # every posting of a code still standing, its takebacks too (negative), the largest code first and its largest posting
+    # at the head: what is still posted is the code's net, the part to reverse, never a posting already taken back
+    out = [{"svc": s, "cpt": c, "grp": g, "code": str(code), "payer": p, "cents": int(cents or 0), "first": f}
+           for s, c, g, code, p, cents, f in rows if str(code or "") in POSTED_NOT_OWED and int(cents or 0) and net[str(code or "")] > 0]
+    out.sort(key=lambda r: (-net[r["code"]], r["cents"] <= 0, -abs(r["cents"]), str(r["first"] or ""), str(r["cpt"] or "")))
+    stand = [c for c in POSTED_NOT_OWED if net[c] > 0]
+    return {"cents": held, "rows": out[:8], "money_in_cents": money_in, "charge_cents": charge,
+            "net": {c: net[c] for c in stand}, "posted": {c: posted[c] for c in stand}}
+
+
+def posted_off_taken(p: dict) -> tuple[int, int]:
+    """What EMA posted of credit_posted_off's reasons (before any takeback) and how much of that it took back since, in
+    cents: (posted, taken back). Taken back is 0 within the tolerance."""
+    held = int(p.get("cents") or 0)
+    gross = sum(int(v or 0) for v in (p.get("posted") or {}).values()) or held
+    back = gross - held
+    return gross, back if back > TOLERANCE_CENTS else 0
+
+
+def credit_posted_decided(ev: dict, whole: int, res: dict, put) -> dict | None:
+    """states._decide's hook for a CREDIT_BALANCE item whose credit EMA's own postings explain (credit_posted_off on its
+    evidence): a posting to fix in EMA (credit_posting_gap), nothing owed back, so no clock and no last day."""
+    p = ev.get("posted_off")
+    if not isinstance(p, dict) or not p.get("rows"):
+        return None
+    pos = [r for r in p["rows"] if int(r.get("cents") or 0) > 0]
+    if not pos:
+        return None
+    top = pos[0]
+    more = len(pos) - 1
+    held = int(p.get("cents") or 0)
+    gross, back = posted_off_taken(p)
+
+    def what(r: dict) -> str:
+        return "-".join(x for x in (str(r.get("grp") or ""), r["code"]) if x)
+
+    res["credit_cents"] = 0
+    res["deadline"] = res["deadline_basis"] = res["last_window"] = res["late_window"] = res["legal_deadline"] = None
+    # the independent check of 4 Dec 2026: part of it taken back since, only what is still posted is reversed (reversing
+    # the whole would leave the claim owing what was taken back)
+    extra = ([f"and {more} more such adjustment{'s' if more > 1 else ''}, {_usd(gross)} in all"] if more else []) \
+        + ([f"{_usd(back)} of it since taken back"] if back else [])
+    paren = f" ({', '.join(extra)})" if extra else ""
+    posting = f"{what(top)} of {_usd(top['cents'])} as an adjustment{paren}"
+    why = f"that reason reports {POSTED_NOT_OWED[top['code']]}, never money off the claim"
+    fix = (f"Reverse the {_usd(held)} still posted in EMA" if back else "Reverse it in EMA") + "; nobody is owed the credit"
+    # the fullest words that fit the state's 300 characters (states._fit), the shortest last
+    said = [f"EMA shows a credit of {_usd(whole)} on this claim only because it posted {top.get('payer') or 'a payer'}'s {posting}: {why}. {fix}",
+            f"EMA shows a credit of {_usd(whole)} only because it posted {top.get('payer') or 'a payer'}'s {posting}: {why}. {fix}",
+            f"EMA shows a credit of {_usd(whole)} only because it posted the payer's {posting}: {why}. {fix}",
+            f"EMA's credit of {_usd(whole)} is only a payer's {what(top)} of {_usd(top['cents'])} posted as an adjustment{paren}; that "
+            f"reason never takes money off a claim. {fix}"]
+    text = next((x for x in said if len(x) <= 300), said[-1][:300].rsplit(" ", 1)[0])
+    rows = [{"source": "production", "kind": "adjustment", "date": r.get("first"), "cents": r["cents"],
+             "text": (f"EMA posted {r.get('payer') or 'a payer'}'s {what(r)} of {_usd(r['cents'])} as an adjustment" if r["cents"] > 0 else
+                      f"EMA took back {_usd(-r['cents'])} of {r.get('payer') or 'a payer'}'s {what(r)} adjustment")
+                     + (f" on {r['cpt']}" if r.get("cpt") else "")} for r in p["rows"]]
+    rows.append({"source": "production", "kind": "money_in", "date": None, "cents": int(p.get("money_in_cents") or 0),
+                 "text": f"Insurance and the patient paid {_usd(p.get('money_in_cents'))} in all, no more than the charge of "
+                         f"{_usd(p.get('charge_cents'))}"})
+    rows.append({"source": "production", "kind": "credit", "date": ev.get("ema_as_of"), "cents": whole,
+                 "text": f"EMA shows a credit of {_usd(whole)}"})
+    return put("work_now", POSTING_GAP_RULE, text, rows)

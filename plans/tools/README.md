@@ -9,6 +9,10 @@
 - `dlx.py`: lets an agent download Dropbox files through the connector's single-use links without re-typing listings or
   links (it reads the agent's own transcript; set RW_TRANSCRIPTS). Steps are in its docstring.
 Run anything that opens real data with `python3 -I`, in a private folder, and print aggregates only.
+- `dashboard/figures.py <tree> <world.sqlite> [day]`: the dashboard's own Work now and owner's line on a private copy, read
+  read-only with the app's own code as of a chosen day, each split into skin substitutes, radiation and the rest, and
+  what the work-now state holds that neither figure counts. Check every money answer for the owner against it (CLAUDE.md,
+  "The dashboard is the answer").
 - `claim_audit.py` (rules A15) and `claim_audit_a16.py` (rules A16, the current one): the independent every-claim auditor.
   It imports nothing from remitwatch. It builds each unit of service's truth from the raw 835, 837 and EMA tables of a
   private store copy, then judges every item against it (correct, already done, already worked, duplicate, wrong amount,

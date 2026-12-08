@@ -13,11 +13,14 @@ Read since READ_VERSION 2 (the fix wave's F3a), per claim:
   claim filing indicator (SBR09) and the patient's relationship to the subscriber (SBR02 18 when the subscriber is the
   patient, else PAT01 of the patient loop);
 - the patient: the dependent of the patient loop (2000C/2010CA, NM1*QC and its DMG) where the 837 has one, else the
-  subscriber (2010BA, NM1*IL and its DMG). The store keeps only keyed values of the patient's name (patient_key), of
-  the name with the birth date (person_key) and, since READ_VERSION 3, of the first name alone (first_key: one person's
-  name written two ways, O'TESTER and OTESTER, keeps one first name), made with the store's own key salt as EMA's
-  reports' are (ema_reports.name_key_parts and person_key), never the name or the birth date: a dependent's claim
-  carries the subscriber's member id, and only the patient tells two family members on one id apart;
+  subscriber (2010BA, NM1*IL and its DMG). The store keeps keyed values of the patient's name (patient_key), of the
+  name with the birth date (person_key) and, since READ_VERSION 3, of the first name alone (first_key: one person's name
+  written two ways, O'TESTER and OTESTER, keeps one first name), made with the store's own key salt as EMA's reports'
+  are (ema_reports.name_key_parts and person_key), for matching: a dependent's claim carries the subscriber's member id,
+  and only the patient tells two family members on one id apart. Since READ_VERSION 5 it also keeps the patient's name
+  itself (patient_last, patient_first, patient_middle), so a claim no payer has answered shows who it is about (the
+  owner's decision of 7 Dec 2026: "we should be showing ALL of them", for the billers to find the claim in EMA). Never
+  the birth date;
 - for a claim sent to a payer after another payer answered it (2320/2330B): the other payer that answered just before
   it (its name, id and responsibility), what the payers before it paid (AMT*D), and what that payer left to the patient
   (AMT*EAF of its claim loop, else, since READ_VERSION 4, the sum of its lines' AMT*EAF (2430), else its CAS*PR
@@ -32,7 +35,7 @@ The segments of the other payer's loops (2320 to 2330G) never change the claim's
 clinician, as they did before (a second claim of the same subscriber loop took the other payer as its payer); reading a
 file again (reread_837_bytes) rewrites what the reader before took from those loops.
 
-Read since READ_VERSION 5 (the insurer map), per claim: the plan's group number and name of the subscriber loop (2000B
+Read since READ_VERSION 6 (the insurer map), per claim: the plan's group number and name of the subscriber loop (2000B
 SBR03 and SBR04: an employer plan; another payer's 2320 SBR never), the office (the billing provider's state and
 five-digit ZIP, 2010AA N4; the service facility's NPI, name, state and five-digit ZIP, 2310C NM1*77 and its N4) and the
 rendering clinician's taxonomy (2310B PRV*PE; the billing provider's PRV*BI of 2000A is not the clinician's). Only those
@@ -52,9 +55,10 @@ from .x12_835 import Seg, cents, iso_date, iter_segments, sniff_delims, split_en
 
 # claims read since the patient loop, SBR01/SBR09 and the other payer's loop were read (2), since the other payer is
 # the one before the claim's own place, with the patient's keyed first name (3), since what that payer left the
-# patient is read from the lines' AMT*EAF (2430) when its claim loop has none (4), and since the plan's group, the office
-# and the rendering clinician's taxonomy are read (5: the insurer map)
-READ_VERSION = 5
+# patient is read from the lines' AMT*EAF (2430) when its claim loop has none (4), with the patient's name (5), and since
+# the plan's group, the office and the rendering clinician's taxonomy are read (6: the insurer map, built as a version 5 of
+# its own beside the names; a store read under either 5 is read again once, and then holds both)
+READ_VERSION = 6
 
 DDL = """
 CREATE TABLE IF NOT EXISTS claims_837 (
@@ -78,7 +82,8 @@ EXTRA_CLAIM_COLS = {
     "payer_resp": "TEXT", "relationship": "TEXT", "filing_indicator": "TEXT", "patient_key": "INTEGER", "person_key": "INTEGER",
     "other_payer_name": "TEXT", "other_payer_id": "TEXT", "other_payer_resp": "TEXT", "other_paid_cents": "INTEGER",
     "other_left_cents": "INTEGER", "other_pr_cents": "INTEGER", "read_version": "INTEGER", "first_key": "INTEGER",
-    # READ_VERSION 5 (the insurer map). The group's name (SBR04) and the office's state and ZIP are kept by the design's
+    "patient_last": "TEXT", "patient_first": "TEXT", "patient_middle": "TEXT",
+    # READ_VERSION 6 (the insurer map). The group's name (SBR04) and the office's state and ZIP are kept by the design's
     # default; the owner's question 13 (keep employer group names and each office's state and ZIP in the store?) is open,
     # and a "no" drops sbr_group_name and the two ZIP columns here. The dashboard's copy never carries any of these.
     "sbr_group_number": "TEXT", "sbr_group_name": "TEXT", "billing_state": "TEXT", "billing_zip5": "TEXT", "facility_npi": "TEXT",
@@ -102,6 +107,13 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     for col, typ in EXTRA_CLAIM_COLS.items():
         if col not in have:
             conn.execute(f"ALTER TABLE claims_837 ADD COLUMN {col} {typ}")
+    # the patient as EMA's Production ledger keys it (name and birth date): api._ledger_people and api._sent_people find
+    # the 837 that names a line known to the ledger alone, or a send read before the name was kept. After the columns,
+    # which a store made before them lacks. Not on the serverless store image, kept small in memory, whose dashboard
+    # copy holds no key to look up (review of 7 Dec 2026)
+    from . import runtime
+    if not runtime.serverless():
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_c837_person ON claims_837(person_key)")
 
 
 def _state(v: str | None) -> str | None:
@@ -178,9 +190,9 @@ def _svd_owner(others: list[dict], svd_payer: str | None, own: str | None) -> di
 
 
 def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) -> dict[str, list[dict]]:
-    """The claims and lines of an 837P file. With the store's key salt, each claim carries its patient's keyed name
-    (patient_key) and keyed name and birth date (person_key); without one (a preview of an upload) they are None. No name
-    or birth date is ever returned."""
+    """The claims and lines of an 837P file. Each claim carries its patient's name (patient_last, patient_first,
+    patient_middle); with the store's key salt, also its keyed name (patient_key) and keyed name and birth date
+    (person_key), else (a preview of an upload) those are None. The birth date itself is never returned."""
     text = data.decode("utf-8", errors="replace").lstrip("﻿")
     sha = hashlib.sha256(data).hexdigest()
     claims: list[dict] = []
@@ -204,7 +216,8 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
         owner = None
         fac_private = False     # the 2310C just read is the patient's home or names a person: its state only is kept
         # the subscriber loop's (2000B/2010BA) and the patient loop's (2000C/2010CA) own fields: never the other payer's
-        sub = {"resp": None, "rel": None, "cfi": None, "last": None, "first": None, "dob": None, "group": None, "group_name": None}
+        sub = {"resp": None, "rel": None, "cfi": None, "last": None, "first": None, "middle": None, "dob": None, "group": None,
+               "group_name": None}
         pat: dict | None = None
         where = ""          # inside a claim: "claim" (2300/2310), "other" (2320/2330), "line" (2400/2420), "line_other" (2430)
         level = ""          # the HL level the segments before a claim belong to: "subscriber" or "patient"
@@ -262,19 +275,19 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     level, where = "subscriber", ""
                     # a new subscriber: none of the previous one's payer, member id or names carries over
                     payer_name = payer_id = subscriber_id = None
-                    sub = {"resp": None, "rel": None, "cfi": None, "last": None, "first": None, "dob": None, "group": None,
-                           "group_name": None}
+                    sub = {"resp": None, "rel": None, "cfi": None, "last": None, "first": None, "middle": None, "dob": None,
+                           "group": None, "group_name": None}
                     pat = None
                 elif hl == "23":
                     finish_claim()
                     level, where = "patient", ""
-                    pat = {"rel": None, "last": None, "first": None, "dob": None}
+                    pat = {"rel": None, "last": None, "first": None, "middle": None, "dob": None}
             elif sid == "SBR":
                 if claim is None:
                     # 2000B: this payer's responsibility for the claims below, the relationship (18: the subscriber is the
                     # patient) and the claim filing indicator
                     sub["resp"], sub["rel"], sub["cfi"] = seg.get(1) or None, seg.get(2) or None, seg.get(9) or None
-                    # the plan's group number and name (READ_VERSION 5): an employer plan the insurer map reads apart
+                    # the plan's group number and name (READ_VERSION 6): an employer plan the insurer map reads apart
                     sub["group"], sub["group_name"] = (seg.get(3) or "").strip() or None, (seg.get(4) or "").strip() or None
                 else:
                     # 2320: another payer of this claim (its responsibility); its loops follow until the service lines
@@ -298,10 +311,10 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                 if ent == "85":
                     billing_npi = seg.get(9) if seg.get(8) == "XX" else billing_npi
                     if claim is None:
-                        # 2010AA: its N4 is the billing address, where a claim with no 2310C was seen (READ_VERSION 5)
+                        # 2010AA: its N4 is the billing address, where a claim with no 2310C was seen (READ_VERSION 6)
                         owner, billing_state, billing_zip5 = "billing", None, None
                 elif ent == "77" and claim is not None and line is None and where == "claim":
-                    # 2310C, the service facility (READ_VERSION 5). Its name and NPI are an office's, except at a visit in
+                    # 2310C, the service facility (READ_VERSION 6). Its name and NPI are an office's, except at a visit in
                     # the patient's home or for a facility named as a person: then only the N4's state is kept
                     owner = "facility"
                     fac_private = seg.get(2) == "1" or claim.get("place_of_service") == "12"
@@ -313,9 +326,9 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     payer_id = seg.get(9) or payer_id
                 elif ent == "IL" and claim is None:
                     subscriber_id = seg.get(9) or subscriber_id
-                    sub["last"], sub["first"] = seg.get(3) or None, seg.get(4) or None
+                    sub["last"], sub["first"], sub["middle"] = seg.get(3) or None, seg.get(4) or None, seg.get(5) or None
                 elif ent == "QC" and claim is None and pat is not None:
-                    pat["last"], pat["first"] = seg.get(3) or None, seg.get(4) or None
+                    pat["last"], pat["first"], pat["middle"] = seg.get(3) or None, seg.get(4) or None, seg.get(5) or None
                 elif ent == "82":
                     npi = seg.get(9) if seg.get(8) == "XX" else None
                     if line is not None:
@@ -332,6 +345,7 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                 where = "claim"
                 pos = seg.comp(5, d)
                 rel, pk, prk, fk = keys()
+                who = pat if pat is not None else sub
                 claim = {
                     "claim_837_key": f"{sha[:16]}:{env_index}:{st_control}:{claim_seq}", "file_sha256": sha,
                     "source_name": os.path.basename(source) if source else None, "st_control": st_control, "bht_created": bht_created,
@@ -342,7 +356,8 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     "line_count": 0, "payer_resp": sub["resp"], "relationship": rel, "filing_indicator": sub["cfi"],
                     "patient_key": pk, "person_key": prk, "other_payer_name": None, "other_payer_id": None, "other_payer_resp": None,
                     "other_paid_cents": None, "other_left_cents": None, "other_pr_cents": None, "read_version": READ_VERSION,
-                    "first_key": fk, "sbr_group_number": sub["group"], "sbr_group_name": sub["group_name"],
+                    "first_key": fk, "patient_last": who.get("last"), "patient_first": who.get("first"),
+                    "patient_middle": who.get("middle"), "sbr_group_number": sub["group"], "sbr_group_name": sub["group_name"],
                     "billing_state": billing_state, "billing_zip5": billing_zip5, "facility_npi": None, "facility_name": None,
                     "facility_state": None, "facility_zip5": None, "rendering_taxonomy": None,
                 }

@@ -1,9 +1,11 @@
-"""The 837 at READ_VERSION 5 (the insurer map, build unit 2): each claim's plan group (2000B SBR03 and SBR04), its office
+"""The 837 at READ_VERSION 6 (the insurer map, build unit 2, built as a version 5 of its own beside the release's version 5,
+the patient's name): each claim's plan group (2000B SBR03 and SBR04), its office
 (the billing provider's state and ZIP, 2010AA N4; the service facility's NPI, name, state and ZIP, 2310C NM1*77 and N4)
 and its rendering clinician's taxonomy (2310B PRV*PE). No street line of anyone, and no N4 of the subscriber, the
 patient, the payer or another payer's loops, ever reaches the store. Each host reads again every 837 file it holds at
 the new version: the server from the copy it read, a file of the same name and bytes in its Dropbox mirror or its kept
-uploads, or a zip it holds; Vercel from the Dropbox folder or from the first load's archive.
+uploads, or a zip it holds; Vercel from the Dropbox folder or from the first load's archive. A store read under either
+version 5 (the release's names, or the map's columns on a copy the map was measured on) is read again once.
 
 Everything here is invented: names, addresses, member numbers, NPIs, group numbers, claim ids and amounts."""
 from __future__ import annotations
@@ -99,18 +101,18 @@ def _store(tmp_path, kind: str) -> Store:
 
 
 def _as_version_4(conn) -> None:
-    """The claims as the reader of READ_VERSION 4 left them: none of what version 5 reads."""
+    """The claims as the reader of READ_VERSION 4 left them: none of what versions 5 and 6 read."""
     conn.execute(f"UPDATE claims_837 SET read_version=4, {', '.join(c + '=NULL' for c in V5_COLS)}")
     conn.commit()
 
 
 # =============================================================================================== what the reader keeps
-def test_the_reader_is_version_5_and_its_new_columns_are_on_every_store():
-    assert x12_837.READ_VERSION == 5
+def test_the_reader_is_version_6_and_its_new_columns_are_on_every_store():
+    assert x12_837.READ_VERSION == 6
     for col in V5_COLS:
         assert x12_837.EXTRA_CLAIM_COLS.get(col) == "TEXT", col
     conn = Store(":memory:").conn
-    conn.executescript(x12_837.DDL)                     # a store made before version 5 gains the columns
+    conn.executescript(x12_837.DDL)                     # a store made before version 6 gains the columns
     x12_837.ensure_schema(conn)
     assert set(V5_COLS) <= {r[1] for r in conn.execute("PRAGMA table_info(claims_837)")}
 
@@ -121,7 +123,7 @@ def test_a_claim_with_a_service_facility_fills_the_facility_columns():
     c = got[0]
     assert (c["facility_npi"], c["facility_name"], c["facility_state"], c["facility_zip5"]) == (FACILITY_NPI, "TEST OFFICE NORTH", "IN", "46204")
     assert (c["billing_state"], c["billing_zip5"]) == ("KY", "40202")
-    assert c["read_version"] == 5
+    assert c["read_version"] == 6
 
 
 def test_a_claim_with_no_service_facility_leaves_it_empty_and_keeps_the_billing_state():
@@ -216,7 +218,7 @@ def test_a_store_read_at_version_4_is_filled_by_reading_its_837_again(tmp_path, 
     r = x12_837.reread_837_bytes(s.conn, p.read_bytes())
     assert r["updated"] == 1
     c = _claims(s.conn)["CB0000T06C017"]
-    assert c["read_version"] == 5 and (c["facility_state"], c["billing_state"], c["sbr_group_number"], c["rendering_taxonomy"]) == \
+    assert c["read_version"] == 6 and (c["facility_state"], c["billing_state"], c["sbr_group_number"], c["rendering_taxonomy"]) == \
         ("IN", "KY", "G0000001", PA_TAXONOMY), c
     assert not x12_837.files_to_reread(s.conn)
     s.close()
@@ -290,13 +292,71 @@ def test_the_server_stops_looking_in_its_zips_at_the_deadline_and_goes_on_later(
     assert out == {"listed": 1, "read": 0, "claims": 0, "missing": 0, "remaining": 1}, out
     monkeypatch.setattr(os, "walk", real)
     out = pipeline.reread_837(s, data_dir=str(data_dir), deadline=time.time() + 60, log=lambda *a: None)
-    assert out["read"] == 1 and _claims(s.conn)["CB0000T06C017"]["read_version"] == 5, out
+    assert out["read"] == 1 and _claims(s.conn)["CB0000T06C017"]["read_version"] == 6, out
     s.close()
 
 
-def _vercel_from_archive(box):
+NAME_COLS = ("patient_last", "patient_first", "patient_middle")
+
+
+def _as_the_release_5(conn) -> None:
+    """The claims as the release's reader of version 5 left them: the patient's name, none of the map's columns."""
+    conn.execute(f"UPDATE claims_837 SET read_version=5, {', '.join(c + '=NULL' for c in V5_COLS)}")
+    conn.commit()
+
+
+def _as_the_maps_5(conn) -> None:
+    """The claims as the map's own reader of version 5 left them (a copy the map was built and measured on): its columns,
+    no patient's name."""
+    conn.execute(f"UPDATE claims_837 SET read_version=5, {', '.join(c + '=NULL' for c in NAME_COLS)}")
+    conn.commit()
+
+
+def _both(conn) -> dict:
+    cols = ["read_version", "patient_last", "patient_first", "facility_state", "sbr_group_number", "rendering_taxonomy"]
+    return dict(zip(cols, conn.execute(f"SELECT {', '.join(cols)} FROM claims_837").fetchone()))
+
+
+WANT_BOTH = {"read_version": 6, "patient_last": "TESTKID", "patient_first": "CHILD", "facility_state": "IN",
+             "sbr_group_number": "G0000001", "rendering_taxonomy": PA_TAXONOMY}
+
+
+@pytest.mark.parametrize("as_left", [_as_the_release_5, _as_the_maps_5], ids=["release_5", "maps_5"])
+@pytest.mark.parametrize("kind", ["file", "compact"])
+def test_the_server_reads_a_store_read_under_either_version_5_again_once(tmp_path, kind, as_left):
+    """Version 5 is two readers: the release's (the patient's name) and the map's own (its group, office and taxonomy
+    columns). A claim either left is read again at version 6, once, and then holds both."""
+    data_dir = tmp_path / "mirror"
+    (data_dir / "837s").mkdir(parents=True)
+    s = _store(tmp_path, kind)
+    p = data_dir / "837s" / "c0001.txt"
+    p.write_bytes(one_claim_file())
+    s.ingest_835_paths([str(p)])
+    as_left(s.conn)
+    assert x12_837.files_to_reread(s.conn)
+    out = pipeline.reread_837(s, data_dir=str(data_dir), deadline=time.time() + 60, log=lambda *a: None)
+    assert out == {"listed": 1, "read": 1, "claims": 1, "missing": 0, "remaining": 0}, out
+    assert _both(s.conn) == WANT_BOTH
+    assert pipeline.reread_837(s, data_dir=str(data_dir), deadline=time.time() + 60, log=lambda *a: None) == {}
+    s.close()
+
+
+@pytest.mark.parametrize("as_left", [_as_the_release_5, _as_the_maps_5], ids=["release_5", "maps_5"])
+def test_vercel_reads_a_store_read_under_either_version_5_again_once(box, as_left):
+    root, client, state = _vercel_from_archive(box, as_left)
+    out = cycle(state, client)
+    assert out.get("reread_837", {}).get("read") == 1 and out["reread_837"]["missing"] == 0, out.get("reread_837")
+    store, _ = cloud.load_raw(state)
+    assert _both(store.conn) == WANT_BOTH
+    store.close()
+    again = cycle(state, client)
+    assert "reread_837" not in again, again.get("reread_837")
+
+
+def _vercel_from_archive(box, as_left=None):
     """Vercel's first load read one invented 837 from the first load's archive (Trizetto.zip; no loose copy in the folder),
-    then the store image is set back to how the reader of version 4 left its claim. (root, client, state)."""
+    then the store image is set back to how an earlier reader left its claim (`as_left`, the reader of version 4 by
+    default). (root, client, state)."""
     root, client, state = box
     (root / DATA).mkdir(parents=True)
     buf = io.BytesIO()
@@ -306,8 +366,8 @@ def _vercel_from_archive(box):
     out = cycle(state, client)
     assert out["ingest"].get("from_archive") == 1, out["ingest"]
     store, existed = cloud.load_raw(state)
-    assert existed and _claims(store.conn)["CB0000T06C017"]["read_version"] == 5
-    _as_version_4(store.conn)
+    assert existed and _claims(store.conn)["CB0000T06C017"]["read_version"] == 6
+    (as_left or _as_version_4)(store.conn)
     cloud.save_raw(state, store, lambda *a: None)
     store.close()
     return root, client, state
@@ -319,7 +379,7 @@ def test_vercel_reads_again_an_837_that_came_in_the_first_loads_archive(box):
     assert out.get("reread_837", {}).get("read") == 1 and out["reread_837"]["missing"] == 0, out.get("reread_837")
     store, _ = cloud.load_raw(state)
     c = _claims(store.conn)["CB0000T06C017"]
-    assert c["read_version"] == 5 and (c["facility_state"], c["facility_zip5"], c["sbr_group_number"]) == ("IN", "46204", "G0000001"), c
+    assert c["read_version"] == 6 and (c["facility_state"], c["facility_zip5"], c["sbr_group_number"]) == ("IN", "46204", "G0000001"), c
     assert not x12_837.files_to_reread(store.conn)
     store.close()
     again = cycle(state, client)

@@ -947,3 +947,77 @@ def test_the_work_on_a_claim_follows_it_when_the_weekly_exports_start_to_chase_i
     assert len(live) == 1 and live[0]["finding_id"] == _fid("EMA_OPEN_CLAIM", "CB0000C01C017")
     assert live[0]["status"] == "in_progress" and "no record of it" in (live[0]["notes"] or ""), live[0]
     s.close()
+
+
+# --------------------------------------------------------------------------- a corrected claim sent before the denial's date
+
+V814 = [("99214", "223.65", "20260814")]
+
+
+def _denied(claim_id: str, received: str | None = None) -> str:
+    """Anthem's denial (CO-16) of the claim for D01's visit of August 14, with the date Anthem received the claim (DTM*050)
+    when given."""
+    a = answer(claim_id, paid="0.00", dos="20260814", cas="CAS*CO*16*223.65~")
+    return a.replace("DTM*232*20260814~", f"DTM*232*20260814~DTM*050*{received}~") if received else a
+
+
+def _d01_states(s: Store) -> list[dict]:
+    Detector(s, run_id="t1", today="2026-09-20").run()
+    return [dict(r) for r in s.query("""SELECT work_state, state_rule FROM findings
+                                        WHERE patient_control_number='CB0000D01C017' AND COALESCE(stale,0)=0""")]
+
+
+@pytest.mark.parametrize("sent_on", ["20260915", "20260914", "20260912", "20260916"],
+                         ids=["answer_day", "day_before", "three_days_before", "day_after"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_corrected_claim_sent_as_the_denial_came_is_its_work(tmp_path, kind, sent_on):
+    """C-3 (the fix round check of 4 Dec 2026). Visit D01 billed to Anthem on August 20 (claim CB0000D01C017); Anthem denies
+    it CO-16 in a remittance whose payment date is September 15, with no received date on file. The practice reads an ERA a
+    day or three before the payment date it carries, and sends a replacement claim (frequency 7, claim CB0000D01C024) on
+    `sent_on`. On September 20 the denial was worked: it waits for the replacement's answer. Before this fix a send dated
+    on or before the payment date was not seen, and the denial stayed in Work now as if nobody had corrected it."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000D01C017", V814)], "20260820")
+    _remits(s, tmp_path, [_denied("CB0000D01C017")], "20260915")
+    send(s, tmp_path, [clm837("CB0000D01C024", V814, freq="7")], sent_on)
+    _remits(s, tmp_path, _visits(), "20260918")
+    rows = _d01_states(s)
+    assert rows and all(r["work_state"] == "waiting" for r in rows), rows
+    s.close()
+
+
+@pytest.mark.parametrize("claim_id, freq, sent_on, state", [("CB0000D01C017", "1", "20260914", "waiting"),
+                                                          ("CB0000D01C024", "7", "20260913", "work_now")],
+                         ids=["after_received", "on_received"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_send_after_the_date_the_payer_received_the_claim_is_work_and_one_before_it_is_not(tmp_path, kind, claim_id, freq,
+                                                                                             sent_on, state):
+    """The denial carries the date Anthem received the claim it answers (DTM*050, September 13). A claim sent after that
+    date and before the payment date is the denial's work, whatever its frequency or claim id: Anthem had not received it
+    when it answered. One sent on or before the received date is the claim Anthem answered (or a copy of it): no work.
+    Anthem's own claim went on Sep 8, within a week of the receipt (states.RECEIPT_LAG_DAYS): with only a send older than
+    that on file, the file dated the day after the receipt is the claim Anthem received (tests/test_837_sends_older.py)."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000D01C017", V814)], "20260908")
+    _remits(s, tmp_path, [_denied("CB0000D01C017", received="20260913")], "20260915")
+    send(s, tmp_path, [clm837(claim_id, V814, freq=freq)], sent_on)
+    _remits(s, tmp_path, _visits(), "20260918")
+    rows = _d01_states(s)
+    assert rows and all(r["work_state"] == state for r in rows), rows
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_original_of_the_same_claim_sent_the_day_before_with_no_received_date_is_not_work(tmp_path, kind):
+    """With no received date on file, a claim of the same id sent as an original the day before the payment date may be the
+    claim the payer answered (a payer that answers within a day): it is not counted as the denial's work, and the denial
+    stays in Work now. A send that old (more than three days before the payment date) is never read as an answer's work."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [clm837("CB0000D01C017", V814)], "20260820")
+    _remits(s, tmp_path, [_denied("CB0000D01C017")], "20260915")
+    send(s, tmp_path, [clm837("CB0000D01C017", V814)], "20260914")
+    send(s, tmp_path, [clm837("CB0000D01C024", V814, freq="7")], "20260911")
+    _remits(s, tmp_path, _visits(), "20260918")
+    rows = _d01_states(s)
+    assert rows and all(r["work_state"] == "work_now" for r in rows), rows
+    s.close()

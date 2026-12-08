@@ -1092,6 +1092,49 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                                  "withholding) took part of the payment and left the rest paid: the payer repriced the service. A "
                                  "service it took in full is on the work list; this part is not."),
                       "who": "Billing lead: match each recoupment to the payer's letter, and dispute it if the first payment was right."})
+    # A payment below the payer's own rate found after our target date for it had passed: the analysis makes no item (trace
+    # finding T-N4) and counts its dollars instead (detect.RATE_PAST_DUE_META), the part still inside the payer's own last day
+    # apart, until the owner says whether those are listed
+    from .detect import RATE_PAST_DUE_META
+    late = _meta(conn, RATE_PAST_DUE_META) or {}
+    if isinstance(late, dict) and int(late.get("items") or 0) > 0:
+        n, cents = int(late.get("items") or 0), int(late.get("cents") or 0)
+        open_n, open_cents = int(late.get("open_items") or 0), int(late.get("open_cents") or 0)
+        # the words count payments, not items: a clinician's rate gap or a second rate stands for many claims (a count an
+        # older build saved has items only, one payment each)
+        pays = int(late.get("payments") or 0) or n
+        open_pays = int(late.get("open_payments") or 0) or open_n
+        by = [r for r in late.get("by") or [] if isinstance(r, dict)]
+        top = "; ".join(f"{SHORT_LABELS.get(r.get('signal') or '', r.get('signal') or '')} at {r.get('payer_group') or 'an unnamed payer'}: "
+                        f"{int(r.get('payments') or r.get('items') or 0):,} (${int(r.get('cents') or 0) / 100:,.2f})" for r in by[:3])
+        them = "it" if pays == 1 else "them"
+        most = f" Most dollars: {top}." if top else ""
+        if not open_n:
+            # nothing of it can still be raised: shown with its dollars, so no dollar is out of sight, but no one's work
+            items.append({"key": "rate_past_due", "ok": True, "n": n, "payments": pays, "cents": cents, "open_items": 0,
+                          "open_cents": 0, "by": by[:20],
+                          "title": (("A payment" if pays == 1 else f"{pays:,} payments") + " below the payer's own rate "
+                                    + ("was" if pays == 1 else "were") + " found only after every window to ask had closed "
+                                    f"(${cents / 100:,.2f})"),
+                          "detail": (f"RemitWatch found {them} only after the payer's own last day to ask, so it made no item and "
+                                     f"nothing can be raised. {'It is' if pays == 1 else 'They are'} counted here so the dollars "
+                                     f"stay in sight.{most}"),
+                          "who": "Nobody: nothing of it can still be raised."})
+        else:
+            if open_pays >= pays:
+                window = f"{'It is' if pays == 1 else 'All of them are'} still inside the payer's own last day to ask."
+            else:
+                window = (f"{open_pays:,} {'is' if open_pays == 1 else 'are'} still inside the payer's own last day to ask "
+                          f"(${open_cents / 100:,.2f}); the rest {'is' if pays - open_pays == 1 else 'are'} past every window.")
+            items.append({"key": "rate_past_due", "ok": False, "n": n, "payments": pays, "cents": cents, "open_items": open_n,
+                          "open_cents": open_cents, "by": by[:20],
+                          "title": (("A payment" if pays == 1 else f"{pays:,} payments") + " below the payer's own rate "
+                                    + ("was" if pays == 1 else "were") + " found after our target date and "
+                                    + ("is" if pays == 1 else "are") + f" on no list (${cents / 100:,.2f})"),
+                          "detail": (f"RemitWatch found {them} only after the day it aims to ask the payer by, so it made no "
+                                     f"item. {window}{most}"),
+                          "who": ("Owner: decide whether RemitWatch should list these while the payer's own window is still "
+                                  "open. Until then they are counted here and not listed.")})
     info = _meta(conn, "activity:info") or {}
     gaps = info.get("gaps") or []
     if gaps:
@@ -1235,16 +1278,22 @@ def to_decide(conn: sqlite3.Connection, newest: str | None, days: int = 120, tod
 def missed(conn: sqlite3.Connection, today: str, days: int = 30) -> dict:
     """Open items whose filing window closed in the last `days` days without anyone working them: the billers' work only
     (_billers; what the owner's work lost is on the owner's own line in Results). An item that stands for many claims
-    would count when one of its claims closed then, with those claims' cents."""
+    would count when one of its claims closed then, with those claims' cents. An item the rules closed before its own
+    last day (states C60) closed on the day the scoreboard dates its loss (results.closed_days): the same week on every
+    page, never weeks after the scoreboard counted it lost."""
+    from .results import closed_days
     from .states import last_day
     since = (date.fromisoformat(today) - timedelta(days=days)).isoformat()
     wins = claim_windows(conn, ("open",), today)
+    closed = closed_days(conn)
     n = cents = 0
     legal = _last_day_cols(conn)
     for fid, dl0, lg, cl, c in conn.execute(f"""SELECT finding_id, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings WHERE status='open'
                                        AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""",
                                         MONEY_CATEGORIES):
-        dl = last_day(dl0, lg, today, cl)   # a last-chance item closes on its last window (states.last_day, e-1)
+        # a last-chance item closes on its last window (states.last_day, e-1); a loss the scoreboard dated on another day
+        # (the run that saw the item closed recorded it) closed that day
+        dl = closed.get(fid) or last_day(dl0, lg, today, cl)
         if fid in wins:
             got = [x for d, x, _l in wins[fid] if d and since <= d < today]
             if got:

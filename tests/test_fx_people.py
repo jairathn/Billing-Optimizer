@@ -1079,6 +1079,10 @@ def test_f1need_billed_the_patient_waits_for_the_patients_payment_not_a_payers_a
         assert nxt["action"].startswith("Wait for the patient's payment") and "marked Sent" not in nxt["action"], nxt["action"]
         assert nxt["expected_cents"] == 1600 and "share the second payer took back" in nxt["expected_basis"], (nxt["expected_cents"], nxt["expected_basis"])
     later = (dt.date.fromisoformat(today) + dt.timedelta(days=S.PATIENT_WAIT_DAYS + 10)).isoformat()
+    # the analysis runs on the later day: the drawer shows a person's state over the stored one only when the person's
+    # stamp is not older than the last run (story._state_of compares the two to the second), so with no run on the later
+    # day the check passed only when the press and the run above fell in the same second
+    w.run("r3", today=later)
     out = story.explain(w.store.conn, fid, today=later)
     assert out["state"]["rule"] == "patient_unpaid" and "Follow up with" not in out["next_step"]["action"], (out["state"], out["next_step"]["action"])
     w.store.close()

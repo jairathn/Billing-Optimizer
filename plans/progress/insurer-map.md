@@ -581,3 +581,28 @@ test_handoff_started_is_judged_by_the_rules.py, test_listed_by_mistake.py, test_
 test_rv_f_hosts.py, test_status_and_sends.py, test_runlog.py): 1,377 passed, 1 skipped; test_docs.py and test_style.py: 52
 passed, 1 skipped. The new file on Python 3.11 with SQLite 3.40: 38 passed, 1 failed (the serverless image round trip asks
 for `Connection.serialize`, which that build lacks: allowed). No page changed.
+
+## The merge of main (e98b798, released 8 Dec) into `wip/imap-r4`
+
+Conflicts in detect.py, stakes.py and x12_837.py; ARCHITECTURE.md, README.md, docs/OPERATIONS.md, archive.py, cloud.py,
+runlog.py and selfcheck.py merged by themselves. Both sides' intent is kept; main's behaviour wins where they clash.
+
+- detect.py: RULE_FILES holds flags.py and insurer_key.py; the findings keep main's service_family and item_flags and the
+  map's plan_name; a fee below the payer's rate keeps main's floor (none for a line the payer put on the patient) and its
+  words for the patient's share, and names the plan read apart, as the map does.
+- stakes.py: the routine half rate of a visit with 25 (settle_em25) keeps main's thin-rate lines and the visits the payer
+  put wholly on the patient (build 1), pooled by the map's rate base; a thin rate's line joins the question of its own base.
+- x12_837.py: READ_VERSION is 6. Main's 5 keeps the patient's name; the map's columns (the plan's group, the office and the
+  rendering taxonomy), built as a version 5 of its own, are version 6, so a store read under either 5 is read again once on
+  each host and then holds both (tests/test_837_v5.py: the server and Vercel, a store left by either 5). The map's
+  comments, docs and tests that said version 5 say 6.
+- cloud.SERVING_BUILD is 20, one above main's 19: the map adds findings.plan_name and provider_tiers.source to what the
+  dashboard's copy holds (tests/test_plan_names.py pins it; tests/test_flags.py now asks for 19 or later).
+- tests/test_ema_wiring.py pinned DETECT_RULES "2.12"; the map's rules are "2.13" (test_product_rates.py), so the pin moves.
+
+Suites on the merged tree (python3, 3.13 with SQLite 3.53): the map's tests, the heir route's, the self-check's and the
+decision log's, with every file the conflicts touched (test_em25_thin.py, test_build1_chk703.py, test_flags.py,
+test_fx_837.py, test_837_sends.py, test_cloud.py, test_fx_hosts.py, test_rvneed_serving_copy_ledger_taken.py,
+test_service_split.py, test_docs.py, test_style.py): 1,988 passed, 2 skipped, 1 failed (test_flags.py's pin of the serving
+build, fixed above); every other test file main changed since the map's base, with the three test files fixed here (64
+files): 2,733 passed.

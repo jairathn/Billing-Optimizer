@@ -1183,8 +1183,9 @@ def test_the_dashboards_copy_shows_every_send_in_an_items_story(tmp_path, kind):
 @pytest.mark.parametrize("kind", ["file", "compact"])
 def test_the_dashboards_copy_carries_no_keyed_patient_or_file_of_an_837_and_only_the_items_bills(tmp_path, kind):
     """The copy's 837 rows hold what the pages read: no keyed hash of the patient (patient_key, person_key, first_key),
-    no file they came from, no member id; and only the sends of bills that have an item (bill CB0000T05 has one; bill
-    CB0000T10, sent and paid, has none)."""
+    no file they came from, no claim reference; and only the sends of bills that have an item (bill CB0000T05 has one;
+    bill CB0000T10, sent and paid, has none). Since 7 Dec 2026 they carry the patient's name and the member ID the claim
+    was billed under (the owner's decision: names are shown), which the pages show only where the site shows names."""
     from tests.test_837_sends import V, _remits, _store, _visits, answer, send
     from tests.test_fx_837 import clm837
     s = _store(tmp_path, kind)
@@ -1196,7 +1197,7 @@ def test_the_dashboards_copy_carries_no_keyed_patient_or_file_of_an_837_and_only
     copy = str(tmp_path / "serving.sqlite")
     cloud.build_serving(s.conn, copy)
     c = sqlite3.connect(copy)
-    for table, banned in (("claims_837", {"patient_key", "person_key", "first_key", "file_sha256", "source_name", "subscriber_id",
+    for table, banned in (("claims_837", {"patient_key", "person_key", "first_key", "file_sha256", "source_name",
                                           "original_reference_number", "prior_auth", "relationship", "st_control"}),
                           ("lines_837", {"diagnosis_pointers", "line_control_number"})):
         filled = {col for col in [r[1] for r in c.execute(f"PRAGMA table_info({table})")]
@@ -1204,6 +1205,9 @@ def test_the_dashboards_copy_carries_no_keyed_patient_or_file_of_an_837_and_only
         assert not filled & banned, (table, filled & banned)
     assert [r[0] for r in c.execute("SELECT patient_control_number FROM claims_837")] == ["CB0000T05C017"]
     assert [r[0] for r in c.execute("SELECT DISTINCT patient_control_number FROM lines_837")] == ["CB0000T05C017"]
+    # the dependent's own name, never the subscriber's, and the member ID it was billed under
+    assert c.execute("SELECT patient_last, patient_first FROM claims_837").fetchone() == ("SAMPLE", "KID")
+    assert c.execute("SELECT subscriber_id FROM claims_837").fetchone()[0]
     c.close()
     s.close()
 

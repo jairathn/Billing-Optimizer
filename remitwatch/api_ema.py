@@ -259,7 +259,8 @@ def _where(c: sqlite3.Connection, go: dict) -> tuple[str, list]:
     """The WHERE clause of the Worklist (desk.js: category = the four claim pages and the owner's work, live items) under
     a goWork filter, built by api._filters itself so the count equals the list. `state` and `ema` go to api._filters when it
     takes them, else they are added with condition(). Every count here is the billers' (owner 'out': the count line's
-    billers part, api.findings' work) unless the filter asks for the owner's own line (owner 'only')."""
+    billers part, api.findings' work) unless the filter asks for the owner's own line (owner 'only'). `family` (the
+    services, api.family_names) and `flag` (the flags, remitwatch.flags) go to api._filters: an unknown one is a 400."""
     a = _api()
     takes = inspect.signature(a._filters).parameters
     kw = {"signal": go.get("signal") or None, "category": go.get("category") or MONEY_CATS, "payer": go.get("payer") or None,
@@ -268,7 +269,7 @@ def _where(c: sqlite3.Connection, go: dict) -> tuple[str, list]:
           "deadline": go.get("deadline", "valid") or None, "handling": go.get("handling") or None, "extra": None,
           "patient_of": None, "kind": go.get("kind") or None, "live": True, "paid_days": 0, "min_dollars": 0}
     more, more_params = [], []
-    for name in ("state", "ema", "owner"):
+    for name in ("state", "ema", "owner", "family", "flag"):
         val = (go.get("owner") or "out") if name == "owner" else go.get(name)
         if not val:
             continue
@@ -307,6 +308,17 @@ def count(go: dict) -> dict:
     if r[0]:
         delta, _each = a._pattern_cents(w, params, go.get("deadline", "valid") or None)
     return {"n": r[0], "cents": (r[1] or 0) + delta, "upper_n": upper[0] or 0, "upper_cents": upper[1] or 0, "go": go}
+
+
+def split(go: dict) -> list[dict]:
+    """The parts of count(go) by service (the owner's goal of 5 Dec 2026: skin substitutes and radiation apart): each
+    family with an item, with its count and dollars counted exactly as count() counts the whole (the routine-rate
+    patterns by their claims in range), its words and its own filter (`go` with the family), which opens its own list.
+    The parts add up to count(go) to the cent (api.family_parts)."""
+    a = _api()
+    with _conn() as c:
+        w, params = _where(c, go)
+    return a.family_parts(w, params, go.get("deadline", "valid") or None, dict(go))
 
 
 # ------------------------------------------------------------------------------------------------- the blind spot
@@ -486,9 +498,13 @@ def today(user: str = Depends(_user)):
             # page's title (api._todo_soon), counted with the Worklist's own filter: a click opens that list, soonest
             # first. A follow-up due on an item already sent is in Work now, but its filing window no longer closes on it
             out["states"]["todo"]["due7"] = count({"state": "todo", "status": TODO, "deadline": "week", "sort": "deadline"})
+            # Work now by service (skin substitutes and radiation apart, the owner's goal of 5 Dec 2026): the line under the
+            # tile, each part opening its own list
+            out["states"]["todo"]["parts"] = split(dict(TODO_GO))
             # the owner's open questions (a contract question, a payment vendor's fees: detect.OWNER_WORK_SIGNALS), in Work
-            # now or Waiting: in none of the counts above, said once on a line of their own, opening their own list
-            out["owner"] = dict(count(dict(a.OWNER_GO)), label=a.OWNER_WORK_WORDS)
+            # now or Waiting: in none of the counts above, said once on a line of their own, opening their own list, with
+            # its parts by service
+            out["owner"] = dict(count(dict(a.OWNER_GO)), label=a.OWNER_WORK_WORDS, parts=split(dict(a.OWNER_GO)))
         if has_outcome:
             out["auto_written_off"] = count({"ema": "auto_written_off", "status": TODO, "deadline": "valid", "sort": "shortfall"})
         if has_outcome and through:

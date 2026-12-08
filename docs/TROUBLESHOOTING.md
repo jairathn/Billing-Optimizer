@@ -144,8 +144,11 @@ while it waits or its payer sends no ERA and the store has no EMA report; `unsee
 `open_claim_second_nothing_left` and `open_claim_second_patient_paid`, a claim to the visit's second payer with nothing
 left for it, or a share the patient paid; `837_paid_under_another_bill`, `export_paid_under_another_bill` and
 `visit_answered_on_newer_bill`, a claim whose visit a payer paid, or answered as primary with nothing left to work, on
-another bill (a bill made again); the unseen claims are counted in meta ema:unanswered_unseen and on the Data tab, the
-others in meta ema:wiring). A claim whose payer's remittances stop before its due day is counted unseen too,
+another bill (a bill made again); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
+`g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
+paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer); the unseen claims
+are counted in meta ema:unanswered_unseen and on the Data tab, the others in meta ema:wiring). A claim whose payer's
+remittances stop before its due day is counted unseen too,
 but it is not retired: a listed one stays on Work now and an expired one is counted by `left_record`, so an outage of a
 payer's remittances never empties the list in silence. Detection hands the check the ids it retired, and the decision
 log names the same counter as the rule of the item's "gone" row (`detect:snb_past_limit`, where it used to say
@@ -188,6 +191,18 @@ no proof, money that does not add up, items that vanished between runs) and hold
 the code marks ERROR (a file that failed and was skipped) also makes the run partial, and the panel counts those lines
 with the errors. To do: the bundle, a copy, a failing test, the fix, the four environments.
 
+**Every page of one site answers HTTP 500 right after a deploy, and the other site is fine** (the answer is the bare
+words "Internal Server Error", even for an address that does not exist). The request never reached RemitWatch's code: a
+library the build installed is broken. Since 5 Dec 2026 requirements.txt names every library at an exact version, the
+set the four test environments passed with, so this should follow only a change to that file (or a Python the host
+changed under it). Before that it named only the lowest versions, and each Vercel build installed whatever was
+published that hour: on 4 Dec 2026, opentelemetry-api 1.46.0 (FastAPI requires it) made every request fail with a
+TypeError about get_logger() in FastAPI's request telemetry; 1.46.1, out four hours later, fixed it. To confirm: install
+requirements.txt in a fresh virtual environment and ask /api/health through FastAPI's TestClient, which shows the error
+and the library at once. To fix: put the last version that worked back in requirements.txt (or a fixed release, once
+there is one), run the four environments and push to main, which rebuilds both sites. Going back to the last
+deployment that worked brings back its libraries too.
+
 **Items changed and nobody knows why.** Every automatic change to an item is in item_decisions with its rule, the rule
 version (the rules hash of detect.py and the files it reads), the evidence keys, and before and after: raised, closed
 with proof, reopened, hidden by a rule, signal changed, folded into another, no longer raised, state, outcome,
@@ -227,6 +242,23 @@ closed (the first loss keeps its week); while it is listed again, 'at risk in th
 still inside their windows. A person's Started or Sent keeps it listed. The self-check past_window names one still Work
 now past its last window.
 
+**A loss sits in a week you did not expect.** Each loss gets its day once, from the run that first saw the item closed,
+and keeps it (Results' "Lost to deadlines"; docs/OPERATIONS.md says the rule). Where to look: the item's row in the
+store's `results_items`. `lost_on` is the day of a loss a run saw leave Work now. In `flag_info`, `closed_on` is the day
+an item no run saw leave Work now closed (it was Waiting, or already closed when first flagged, an heir too): a person's
+decision made after it takes no loss back. `lost_moved` is the day a loss counts on when the week of its own day froze
+without it (`results._frozen_rule`: the day of the run that first counted it after, recorded by that run's Results
+step), or the day an older build's row was moved to. `reopened` marks an item back in Work now while a frozen week
+counts its loss: the frozen week keeps it, and it counts nowhere else until it closes again. An item back in Work now
+that no frozen week holds loses all of these. The figures carry these days to both hosts (`year_parts.closed_days` in
+the dashboard's figures, only where a day differs from the item's own last day; `year_parts.window_days`, the day the
+window closed where the loss counts on another; `year_parts.frozen` and `year_parts.held` name the frozen weeks and the
+losses each holds). A loss dated after its item's own last day was not lost when the week of that day froze (paid then
+and taken back, sent in time and marked Started later, or let go after its window closed), so it counts in the week of
+the run that first counted it. A week frozen before the scoreboard kept its own columns holds the registry's losses
+only, with today's reading beside it: a loss dated in it stays in that reading. The self-check `given_up` counts a
+write-off on an item the rules closed as already lost, whatever the item's own date says, as the scoreboard does.
+
 **Reports of "listed by mistake" pile up.** The billers press "Already worked or paid?" on many items: the rules list
 work that was already done. Where to look: the Results tab's "Listed by mistake" panel (by reason, week by week and by
 pattern, each with the rule that listed the items), and `listed_by_mistake.json` in the diagnostic bundle (the same
@@ -247,7 +279,21 @@ changed the item after that change (another person, a second change, an analysis
 change, or while a fax for the item is going out; nothing changes then. On Vercel an instance can take an Undo on a copy
 drawn before a run that analysed the item: the next run keeps the item as it is, writes a `not_applied` line ("Undo
 pressed: not applied, ...") in the item's history and an `undo_refused` event (finding id and reason) in its log. An
-undone change stays in the history as `undone` beside its `undo` line; neither counts as work or as a decision.
+undone change stays in the history as `undone` beside its `undo` line; neither counts as work or as a decision. Mark
+billed writes two lines, its own `billed` line and then the Sent that says who was billed: the Undo of that Sent keeps the
+`billed` line as `undone` too (its kind is kept in its `undo` column), so the press counts as work nowhere. The pairing is
+`results.repeated_line`: the same rule that counts the two lines once as work, and only the same person's line nearest the
+Sent. "Put it back on the list" is an Undo the same way: the report's line stays as `undone`, the put-back's line is
+`undo`, and the day the report's line gave the item's work days goes with it. A day that was real work stays: one
+among the item's work days just before the report (`item_reports.work_days_before`, written with each report), or one
+the item's evidence on file gives without the report's lines (a note of that day read after the report). A report made
+before this record has that column empty: its day goes unless a person's status or a fax that day keeps it, and the
+next run keeps the day again if the evidence on file still gives it. A put-back an older release made (before
+4 Dec 2026) left both as `manual` lines. `detect.ensure_schema` relabels them the same way, once
+(`mistakes.relabel_older_put_backs`): at a server's start and at the start of every run on both hosts. A run that
+relabels any logs an `older_put_backs_taken_back` event with the count; a server's start logs nothing. Such a put-back's
+`undo` line has an empty `restored` (safe mode puts nothing back for it). On Vercel the dashboard's copy shows them as
+work until the next run saves the store and makes the copy again.
 
 **Billing notes read by keywords only** (the Data tab's line under EMA's reports: "... read by the AI, ... by keywords
 only"). The A/R note reader (remitwatch/note_reader.py) reads each new billing note once, when the A/R report is read,

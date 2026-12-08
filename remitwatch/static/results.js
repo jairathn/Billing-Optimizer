@@ -625,9 +625,10 @@ function rsDraw(v, d, score){
     ${rsSumHtml()}${RS_BOARD_HEAD}<div id="rsBoard"></div>
     ${(d.errors || []).length ? `<div class="warnbox">Part of these figures could not be worked out: ${esc(d.errors[0])}</div>` : ''}
     ${d.update_error ? `<div class="warnbox">The figures could not be brought up to date (${esc(d.update_error)}): these are the last ones worked out.</div>` : ''}
-    ${rsDueHtml(d)}${rsMoneyHtml(d)}${rsRoiHtml(d)}${rsScoreHtml(score)}${rsLiftHtml(d)}${rsWorkHtml(d)}${rsOutcomesHtml(d)}${rsHoursHtml(d)}${rsDenialsHtml(d)}${rsSpotHtml(d)}<div id="rsMistakes"></div>${rsCostsHtml(d)}</div>`;
+    ${rsDueHtml(d)}${rsMoneyHtml(d)}${rsRoiHtml(d)}${rsScoreHtml(score)}${rsLiftHtml(d)}${rsWorkHtml(d)}${rsOutcomesHtml(d)}${rsHoursHtml(d)}${rsDenialsHtml(d)}<div id="rsColl"></div>${rsSpotHtml(d)}<div id="rsMistakes"></div>${rsCostsHtml(d)}</div>`;
   rsBind(v, d);
   rsMistakesLoad(v);
+  rsCollLoad(v);
   // the money scoreboard and the items by state, under the week (moved here from Today: static/today.js tdBoard)
   if(typeof tdBoard === 'function') tdBoard(v.querySelector('#rsBoard'));
   state.rsScore = score; rsSumFill(v, score); rsChartWatch(); rsChartDraw(v.querySelector('#rsChart'), score, d.money);
@@ -797,4 +798,86 @@ async function rsMistakesLoad(v){
     state.filt.worklist = {pattern: a.dataset.pattern, state: 'todo', status: 'all', deadline: '', sort: 'value'};
     state.lim = state.lim || {}; state.lim.worklist = 20;
     state.tab = 'worklist'; location.hash = 'worklist'; render(); });
+}
+
+
+// ---------------------------------------------------------------- Collections (remitwatch.practice_collections)
+// The practice's money by the month EMA posted it and by payer (EMA's Production report), and EMA's A/R by age, by who owes
+// it and by payer group (EMA's A/R report), with each report's as-of date: GET /api/collections, the same figures Ask's
+// collections tool gives. What cannot be had on this site (a site that does not read Production, a report not read yet,
+// months outside what the reports hold) is said in words, never shown as $0; a stale report is said in words above its
+// figures. The labels are the server's (the module that writes the figures); whole dollars, the exact amount on hover.
+const RS_COLL_COLS = [['charges_cents', 'charges'], ['ins_paid_cents', 'insurance_paid'], ['pat_paid_cents', 'patient_paid'],
+  ['collected_cents', 'collected'], ['contractual_cents', 'contractual'], ['written_off_cents', 'written_off'], ['late_filing_cents', 'late_filing']];
+const RS_COLL_PAYERS = 25;
+const RS_COLL_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+function rsCollCap(s){ s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
+function rsCollCell(c){ return `<td class="num" title="Exactly ${esc(rsM(c))}">${esc(money(c))}</td>`; }
+function rsCollTable(head, words, rows){
+  return `<div class="scroll"><table class="small"><thead><tr><th>${esc(head)}</th>${RS_COLL_COLS.map(([, k]) => `<th class="num">${esc(words[k] || k)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function rsCollRow(label, r){ return `<tr><td>${label}</td>${RS_COLL_COLS.map(([k]) => rsCollCell(r[k])).join('')}</tr>`; }
+function rsCollArTable(head, bands, rows){
+  const cols = bands.map(b => `<th class="num">${esc(b.label)}</th>`).join('');
+  const body = rows.map(([label, r]) => `<tr><td>${label}</td>${bands.map(b => rsCollCell((r.bands || {})[b.key] || 0)).join('')}${rsCollCell(r.total_cents)}</tr>`).join('');
+  return `<div class="scroll"><table class="small"><thead><tr><th>${esc(head)}</th>${cols}<th class="num">Total</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+function rsCollArHtml(ar){
+  if(!ar) return '';
+  const head = '<h3 class="small">EMA\'s A/R by age</h3>';
+  if(!ar.available) return `${head}<div class="note">${esc(ar.why || 'The A/R cannot be shown on this site.')}</div>`;
+  const bands = ar.bands || [];
+  const when = ar.as_of ? `Pulled ${esc(rsDate(ar.as_of))}${ar.days != null ? ` (${rsPl(ar.days, 'day')} ago)` : ''}.` : '';
+  const ins = (ar.by_payer || []).filter(r => r.party === 'insurance');
+  const shown = ins.slice(0, RS_COLL_PAYERS), rest = ins.slice(RS_COLL_PAYERS);
+  const restLine = rest.length ? `<div class="small muted">${rsPl(rest.length, 'more payer')} hold ${esc(money(rest.reduce((a, r) => a + (r.total_cents || 0), 0)))} of the insurance A/R.</div>` : '';
+  const w4 = ar.data_tab;
+  return `${head}<div class="small muted">${when} ${esc(ar.basis || '')}</div>
+    ${ar.stale_words ? `<div class="warnbox">${esc(ar.stale_words)}</div>` : ''}${ar.window_words ? `<div class="warnbox">${esc(ar.window_words)}</div>` : ''}
+    ${rsCollArTable('Who owes it', bands, (ar.by_party || []).map(r => [esc(r.label || r.party), r]))}
+    ${(ar.by_party || []).some(r => r.denied_cents) ? `<div class="small muted">Of these, on lines EMA shows as denied: ${(ar.by_party || []).filter(r => r.denied_cents).map(r => `${esc(r.label || r.party)} ${esc(money(r.denied_cents))}`).join(', ')}.</div>` : ''}
+    ${shown.length ? `<h3 class="small">Insurance A/R by payer</h3>${rsCollArTable('Payer', bands, shown.map(r => [esc(r.payer), r]))}${restLine}` : ''}
+    ${ar.adds_up ? '' : '<div class="warnbox">The age bands do not add up to the A/R total: the Data tab\'s checks say where.</div>'}
+    ${w4 ? (w4.matches ? '<div class="small muted">The insurance total is the Data tab\'s A/R accounted for, to the cent.</div>'
+      : `<div class="warnbox">The insurance A/R here is not the Data tab's A/R accounted for (${esc(money(w4.total_cents))}): the next analysis run counts them again.</div>`) : ''}`;
+}
+function rsCollHtml(c){
+  const head = '<div class="panel-head"><h2>Collections</h2><span class="small muted">what EMA posted, by month and payer, and the A/R by age</span></div>';
+  if(!c) return `<div class="panel" id="rs-coll">${head}<div class="note">These figures could not be read just now. Reload the page in a minute.</div></div>`;
+  const p = c.production || {}, words = c.words || {}, reasons = c.reasons || {}, t = c.totals;
+  const span = `<form class="filters rs-coll-span"><label class="small">From <input type="month" class="rs-coll-from" value="${esc(c.from)}" aria-label="First month posted"></label>
+    <label class="small">To <input type="month" class="rs-coll-to" value="${esc(c.to)}" aria-label="Last month posted"></label> <button>Show</button>
+    <span class="small sev-medium rs-coll-msg" role="alert"></span></form>`;
+  let months = '';
+  if(!p.available) months = `<div class="note">${esc(p.why || 'The practice\'s money by month cannot be shown on this site.')}</div>`;
+  else {
+    const asOf = p.as_of ? `Newest posting ${esc(rsDate(p.as_of))}${p.days != null ? ` (${rsPl(p.days, 'day')} ago)` : ''}.` : '';
+    const rows = (c.months || []).map(m => rsCollRow(`${esc(rsMonth(m.month))}${m.partial ? ` <span class="muted">(to ${esc(rsDate(p.as_of))})</span>` : ''}`, m)).join('');
+    const payers = c.payers || [], pShown = payers.slice(0, RS_COLL_PAYERS), pRest = payers.slice(RS_COLL_PAYERS);
+    const wo = t ? (t.by_reason || []).map(r => `<tr><td>${esc(rsCollCap(reasons[r.reason] || 'another reason'))}</td>${rsCollCell(r.cents)}</tr>`).join('') : '';
+    const sum = t ? `<p>From ${esc(rsMonth(c.months.length ? c.months[c.months.length - 1].month : c.from))} to ${esc(rsMonth(c.months.length ? c.months[0].month : c.to))}: <b>${esc(money(t.collected_cents))} collected</b>
+      (insurance ${esc(money(t.ins_paid_cents))}, patients ${esc(money(t.pat_paid_cents))}) on charges of ${esc(money(t.charges_cents))}${t.products_cents ? ` (products ${esc(money(t.products_cents))})` : ''}.
+      Contractual ${esc(money(t.contractual_cents))}; written off ${esc(money(t.written_off_cents))}, of which late filing ${esc(money(t.late_filing_cents))}.</p>` : '';
+    months = `<div class="small muted">${asOf}</div>
+      ${p.stale_words ? `<div class="warnbox">${esc(p.stale_words)}</div>` : ''}${p.outside_words ? `<div class="note">${esc(p.outside_words)}</div>` : ''}
+      ${c.reconciled && c.reconciled.adds_up === false ? `<div class="warnbox">${esc(c.reconciled.words)}</div>` : ''}
+      ${t ? `${sum}${rsCollTable('Month posted', words, rows)}
+      <h3 class="small">By payer, over these months</h3>${rsCollTable('Payer', words, pShown.map(r => rsCollRow(esc(r.payer), r)).join(''))}
+      ${pRest.length ? `<div class="small muted">${rsPl(pRest.length, 'more payer')} collected ${esc(money(pRest.reduce((a, r) => a + (r.collected_cents || 0), 0)))}.</div>` : ''}
+      ${wo ? `<h3 class="small">Written off, by the payer's reason (late filing apart)</h3><div class="scroll"><table class="small"><tbody>${wo}<tr><td>${esc(words.late_filing || 'Late filing')}</td>${rsCollCell(t.late_filing_cents)}</tr></tbody></table></div>` : ''}` : ''}
+      <div class="note">${esc(c.basis || '')} ${esc(p.coverage_words || '')} ${c.reconciled && c.reconciled.adds_up ? esc(c.reconciled.words) : ''}</div>
+      ${(c.checks || []).length ? `<div class="small muted">The last run's money checks: ${(c.checks || []).map(x => esc(x.text)).join('; ')}.</div>` : ''}`;
+  }
+  return `<div class="panel" id="rs-coll">${head}${span}${months}${rsCollArHtml(c.ar)}<div class="small muted mt-2">${esc(c.clinicians || '')}</div></div>`;
+}
+async function rsCollLoad(v, from, to){
+  const slot = v.querySelector('#rsColl'); if(!slot) return;
+  let c = null; try { c = await api('/api/collections' + (from || to ? '?' + qs({from: from || '', to: to || ''}) : '')); } catch(e){ c = null; }
+  if(!slot.isConnected) return;
+  slot.innerHTML = rsCollHtml(c);
+  const f = slot.querySelector('.rs-coll-span'); if(!f) return;
+  f.onsubmit = e => { e.preventDefault();
+    const a = f.querySelector('.rs-coll-from').value.trim(), b = f.querySelector('.rs-coll-to').value.trim();
+    if((a && !RS_COLL_MONTH.test(a)) || (b && !RS_COLL_MONTH.test(b))){ f.querySelector('.rs-coll-msg').textContent = 'Write the months as YYYY-MM, for example 2026-01.'; return; }
+    rsCollLoad(v, a, b); };
 }

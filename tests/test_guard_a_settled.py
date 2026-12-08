@@ -327,8 +327,9 @@ def test_s2_control_an_open_patient_share_is_billed(store, ledger, tmp_path):
 
 def test_j_a_coverage_denial_while_emas_primary_is_another_payer_is_rebilled_never_billed_to_the_patient(store, ledger, tmp_path):
     """a07b09c3, 4c769e87 (judged right, its step changed): a plan said coverage had ended (PR-27) but EMA holds another
-    company's plan as the claim's primary: send the claim to that plan; never 'bill the patient'. Control: no other payer
-    on file keeps rule 8's 'bill the patient' (1a6034d8)."""
+    company's plan as the claim's primary: send the claim to that plan; never 'bill the patient'. Control: with no other
+    payer on file it was rule 8's 'bill the patient' (1a6034d8); since the owner's decision of 7 Dec 2026 no coverage on
+    the date is the patient's and leaves Work now (patient_no_coverage)."""
     denial(store, code="99214", reason=("PR", "27"), amount=180, signal="DENIED_COVERAGE_DATES", cat="denial",
            carc_group="PR", evidence={"carc_group": "PR"})
     load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99214", amount=180, primary=P["medicare"], payer=P["medicare"]), later()])
@@ -343,7 +344,7 @@ def test_j_a_coverage_denial_while_emas_primary_is_another_payer_is_rebilled_nev
         assert (x["work_state"], x["rule"], x["route"]) == ("work_now", "rebill_covering_payer", "cob"), x["state_basis"]
     store.conn.execute("UPDATE ema_lines SET payer_group='Anthem / BCBS'")
     store.conn.commit()
-    assert st(store, "2026-06-01")["rule"] == "bill_patient_denial"
+    assert st(store, "2026-06-01")["rule"] == "patient_no_coverage"
 
 
 # ==================================================================================================== P and K10
@@ -1004,11 +1005,14 @@ def test_a_patients_share_a_person_wrote_off_by_hand_after_the_answer_is_that_pe
 
 
 @pytest.mark.parametrize("case", ["at_posting", "part_of_the_share", "work_after", "switch_off", "owners_to_do", "bulk_posting"])
-def test_a_patients_share_written_off_by_nobodys_decision_is_still_the_patients_bill(store, ledger, tmp_path, case):
-    """Controls: EMA's posting rule wrote the share off the day it posted the answer (nobody's decision: the patient's bill,
-    the owner's rule 2); a write-off of part of the share leaves the rest open; work on file after it (a corrected claim)
-    reopened it; the owner's switch staff_writeoffs is off; a person set the item back to To do after it; one patient-group
-    reason posted that day on many patients' lines (a bulk posting, nobody's decision on the item)."""
+def test_a_patients_share_written_off_by_nobodys_decision_is_never_read_as_a_persons(store, ledger, tmp_path, case):
+    """Controls: EMA's posting rule wrote the share off the day it posted the answer (nobody's decision, the owner's rule 2);
+    a write-off of part of the share leaves the rest open; work on file after it (a corrected claim) reopened it; the
+    owner's switch staff_writeoffs is off; a person set the item back to To do after it; one patient-group reason posted
+    that day on many patients' lines (a bulk posting, nobody's decision on the item). None is a person's decision. Until
+    8 Dec 2026 the two that are nobody's decision stayed "bill the patient"; the owner's order of that day
+    (tests/test_bill_patient_in_ema.py) takes a share EMA wrote off with no decision off Work now and counts it with the
+    money given up without a decision."""
     extra = []
     if case == "bulk_posting":
         for i in range(1, settled.BATCH_PATIENTS + 1):
@@ -1031,8 +1035,12 @@ def test_a_patients_share_written_off_by_nobodys_decision_is_still_the_patients_
         assert ("2026-09-01", "PR", "49") in settled.batch_days(store.conn)
     x = st(store, "2026-10-05")
     assert x["rule"] != "patient_share_written_off", (case, x["work_state"], x["rule"], x["state_basis"])
-    if case in ("at_posting", "part_of_the_share", "switch_off", "bulk_posting"):
+    if case in ("part_of_the_share", "switch_off"):
         assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial"), (case, x["state_basis"])
+    if case in ("at_posting", "bulk_posting"):
+        assert (x["work_state"], x["rule"]) == ("done", "share_written_off_in_ema"), (case, x["state_basis"])
+        assert "given up without a decision" in x["state_basis"] and (x["written_off"] or {}).get("when") == "at_posting", x
+        assert ("many patients' lines" in x["state_basis"]) == (case == "bulk_posting"), x["state_basis"]
 
 
 # ================================================== sweep 3: a later payer's answer never bills more than the first payer left
@@ -1107,3 +1115,35 @@ def test_the_bill_after_a_first_payers_answer_says_why_it_is_smaller(store, ledg
     words = " ".join([nxt["action"]] + list(nxt["steps"]))
     assert "Bill the patient $63.89" in nxt["action"], nxt["action"]
     assert "Anthem / BCBS processed the claim first and left $63.89 on the patient (99214 $63.89 (PR-1), G2211 $0)" in words, words
+
+
+@pytest.mark.parametrize("wo_day,reason,between,decided", [
+    (D(2026, 9, 1), "CO-236", False, True),     # three days before the answer's date, bundling as the answer said
+    (D(2026, 9, 3), "CO-97", False, True),      # the day before, the answer's own reason
+    (D(2026, 8, 31), "CO-236", False, False),   # four days before: made before the answer reached the practice
+    (D(2026, 9, 1), "CO-16", False, False),     # another kind of reason than the answer gave
+    (D(2026, 9, 1), "CO-236", True, False),     # EMA posted another payment between the write-off and the answer
+])
+def test_k1_a_write_off_posted_as_the_answer_came_with_its_kind_of_reason_is_that_persons_decision(
+        store, ledger, tmp_path, wo_day, reason, between, decided):
+    """The judges of 4 Dec 2026: the payer answered again with the visit bundled (CO-97, dated Sep 4) and a person wrote the
+    visit off as bundled in EMA on Sep 1; EMA posted the answer on Sep 8. An ERA reaches the practice a day or three before
+    the payment date it carries, so the write-off was made on that answer: that person's decision, with the answer as
+    proof. A write-off four days before, one of another kind of reason, or one with another payment EMA posted between it
+    and the answer stays on the billers' list."""
+    denial(store)
+    remit(store, trace=F.check_no(2), paid_on="2026-09-04", claims=[{"pcn": F.claim_id(1), "received": "2026-08-20",
+                                                                    "lines": [ln("99213", 150, 0, [("CO", "97", 150)], lcn="1")]}])
+    rows = [charge(F.link_no(1), amount=150), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 31)),
+            adj(F.link_no(1), reason, 150, posted=wo_day, status="Resolved/Other"),
+            pay(F.link_no(1), F.check_no(2), 0, posted=D(2026, 9, 8)), later(posted=D(2026, 10, 1))]
+    if between:
+        rows.append(pay(F.link_no(1), F.check_no(3), 0, posted=D(2026, 9, 2)))
+    load(store, ledger, tmp_path, rows)
+    x = st(store, "2026-10-05")
+    assert (x["rule"] == "staff_writeoff") is decided, x["state_basis"]
+    if decided:
+        assert x["work_state"] == "accepted"
+        ans = next(r for r in x["evidence"] if r["kind"] == "answer")
+        assert ans["date"] == "2026-09-04" and ans["source"] == "835" and "bundling" in ans["text"], ans
+        assert "before the payment date of the payer's answer of" in x["state_basis"]

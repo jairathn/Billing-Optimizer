@@ -780,6 +780,10 @@ td.day sup.muted { display: none; } /* the unexplained asterisk: the estimate is
 .td-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }
 .td-strip a.td-due { display: inline-block; margin-top: var(--sp-2); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); color: var(--danger); }
 .td-strip a.td-due:hover { text-decoration: underline; }
+/* the line under Work now: its parts by service (skin substitutes and radiation apart), each a link to its own list */
+.td-strip .td-split { margin-top: var(--sp-2); }
+.td-strip .td-split a { display: inline; color: var(--text-2); }
+.td-strip .td-split a:hover, .td-strip .td-split a:focus-visible { color: var(--text); text-decoration: underline; }
 #tdMoreSlot .oneline { margin: 0 0 var(--sp-2); }
 /* What changed and Bigger wins side by side; each change row is its own link */
 .td-pair { margin-top: var(--sp-6); }
@@ -2016,3 +2020,105 @@ tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left
 .w-6rem{width:6rem}
 .w-8rem{width:8rem}
 .minw-16rem{min-width:16rem}
+
+/* Ask: questions about the data (remitwatch/api_chat.py, static/chat.js) */
+.rw-ask-btn{position:fixed;right:16px;bottom:16px;z-index:60;padding:8px 18px;border-radius:20px;border:1px solid #1f4f99;background:#1f5fbf;color:#fff;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.rw-ask-panel{position:fixed;right:16px;bottom:64px;z-index:61;width:min(420px,calc(100vw - 32px));max-height:min(70vh,560px);display:flex;flex-direction:column;background:#fff;color:#1a1a1a;border:1px solid #c8c8c8;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.rw-ask-panel[hidden]{display:none}
+.rw-ask-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #ddd}
+.rw-ask-close{border:0;background:none;font-size:20px;line-height:1;cursor:pointer;color:inherit}
+.rw-ask-tools{display:flex;gap:8px;align-items:center}
+.rw-ask-clear{border:1px solid #c8c8c8;background:none;border-radius:6px;padding:2px 8px;cursor:pointer;color:inherit;font-size:.85em}
+.rw-ask-file{display:block;margin-top:6px;font-weight:600}
+.rw-ask-log{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.rw-ask-hint{color:#555;font-size:.9em}
+.rw-ask-q{align-self:flex-end;background:#e8f0fe;padding:6px 10px;border-radius:8px;max-width:85%;white-space:pre-wrap}
+.rw-ask-a{align-self:flex-start;padding:6px 10px;border-radius:8px;max-width:95%;white-space:pre-wrap;border:1px solid #e2e2e2}
+.rw-ask-wait{color:#555;font-style:italic}
+.rw-ask-err{color:#b00020}
+.rw-ask-form{display:flex;gap:6px;padding:8px;border-top:1px solid #ddd}
+.rw-ask-form textarea{flex:1;resize:none;font:inherit;padding:6px}
+
+/* 27. The flags and the likeliest wins (remitwatch/flags.py, the owner's orders of 8 Dec 2026). An item a biller with ten
+   minutes a day should not open first carries a red box in words on every row and panel that shows it (SKIN SUB, 77600
+   RADIATION, RADIATION, BILL THE PATIENT): white on the danger fill (5.5:1 in both themes), never color alone. Beside it,
+   the one press that takes it off the list: a secondary button in the danger's ink, never a fill (it is a decision, with
+   Undo, not a deletion). */
+.flag-box { display: inline-block; flex: none; padding: 0 6px; border-radius: var(--r-xs); background: var(--danger-solid); color: #fff;
+  font-size: 11px; line-height: 18px; font-weight: var(--fw-semibold); letter-spacing: .02em; white-space: nowrap; vertical-align: 1px; }
+.flag-box + .flag-box { margin-left: 4px; }
+button.flag-off { flex: none; height: 30px; padding: 0 10px; font-size: var(--fs-sm); border-radius: var(--r-sm); background: var(--surface);
+  border-color: var(--danger-border); color: var(--danger); }
+button.flag-off:hover { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+/* Today: the likeliest wins (today.js twFill), one card of rows on fixed columns: the chance in words, what and where, the
+   amount with its deadline mark, the one press; the flagged rows last, under a heading of their own */
+.tw-head { flex-wrap: wrap; align-items: center; }
+.tw-head h2 { margin: 0; }
+.tw-hint { flex: 1 1 16rem; min-width: 0; }
+.tw-ctl { display: inline-flex; flex-wrap: wrap; gap: var(--sp-2); margin-left: auto; }
+button.tw-hide[aria-pressed="true"] { background: var(--surface-3); border-color: var(--border-control); }
+.tw { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; }
+.tw-wait, .tw-more { padding: var(--sp-3) var(--sp-5); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.tw-more { border-top: 1px solid var(--border); }
+.tw > .tw-more:first-child { border-top: 0; }
+.tw-row { display: grid; grid-template-columns: 10rem minmax(0, 1fr) 8rem 10rem; grid-template-areas: "chance open amt off"; align-items: center;
+  gap: var(--sp-2) var(--sp-4); padding: 10px var(--sp-5); border-top: 1px solid var(--border); }
+.tw > .tw-row:first-child { border-top: 0; }
+.tw-chance { grid-area: chance; min-width: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-medium); color: var(--text); }
+.tw-row.is-flagged .tw-chance { font-weight: var(--fw-regular); color: var(--text-3); }
+.tw-open { grid-area: open; display: flex; flex-direction: column; gap: 2px; min-width: 0; color: inherit; text-decoration: none; }
+.tw-open:hover .tw-what, .tw-open:focus-visible .tw-what { text-decoration: underline; text-decoration-color: var(--border-control); text-underline-offset: 3px; }
+.tw-flags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tw-flags .flag-box + .flag-box { margin-left: 0; }
+.tw-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-medium); color: var(--text); }
+.tw-l1 .kind { flex: none; }
+.tw-what, .tw-l2 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tw-l2 { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); }
+.tw-amt { grid-area: amt; display: flex; flex-direction: column; align-items: flex-end; text-align: right; font-variant-numeric: tabular-nums; }
+.tw-amt b { font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); }
+.tw-due { font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); color: var(--danger); white-space: nowrap; }
+.tw-row > button.flag-off { grid-area: off; justify-self: end; }
+.tw-flagged-head { padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--danger-border); background: var(--danger-soft);
+  font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text); }
+.tw-kinds a { white-space: nowrap; }
+/* the Worklist: the red boxes first on a flagged row's What line, and under the row a line of its own, the width of the list,
+   with what each flag means and the one press (whole beside the docked panel and on a phone's card) */
+table.wl.wk .wk-boxes { margin-right: 6px; }
+table.wl.wk .wk-boxes .flag-box { line-height: 16px; vertical-align: 0; }
+/* the row's own boxes only where the What column holds them whole (one box is 115 px at most, two 182 px); beside the docked
+   panel on a narrow laptop and on a phone's card the line under the row carries them, whole */
+@container wk-what (max-width: 7.5rem) { table.wl.wk .wk-boxes { display: none; } }
+@container wk-what (max-width: 12rem) { table.wl.wk .wk-boxes.wk-two { display: none; } }
+table.wl.wk tr.wk-flag td { height: auto; padding: 0 var(--sp-4) 8px 52px; border-top: 0; white-space: normal; font-size: var(--fs-xs);
+  line-height: var(--lh-xs); color: var(--text-2); }
+.wk-flag-in { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--sp-3); }
+.wk-flag-one { display: inline-flex; align-items: baseline; gap: 6px; flex: 1 1 18rem; min-width: 0; }
+table.wl.wk tr.wk-flag button.flag-off { height: 26px; margin-left: auto; font-size: var(--fs-xs); }
+table.wl.wk .lk { color: var(--text-2); }
+.lk-ph { display: none; }
+.wk-bar .lh-tools select[data-f="flag"] { max-width: 12rem; }
+@media (min-width: 1280px) {
+  body:has(#drawer.open) .wk-bar .lh-tools select[data-f="flag"], body.drawer-open .wk-bar .lh-tools select[data-f="flag"] { display: none; }
+}
+/* the item's panel: its red boxes at the top, each with what it means, and the same one press */
+.dr-flags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--danger-border); border-radius: var(--r-md); background: var(--danger-soft); }
+.dr-flag { flex: 1 1 16rem; min-width: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text); }
+@media (max-width: 640px) {
+  .tw-ctl { width: 100%; margin-left: 0; }
+  .tw-ctl > button { flex: 1 1 auto; }
+  .tw-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "open amt" "chance off"; gap: 4px var(--sp-3); padding: 10px var(--sp-4); }
+  .tw-chance { font-size: var(--fs-xs); line-height: var(--lh-xs); }
+  .tw-row > button.flag-off { height: 36px; }
+  .tw-flagged-head, .tw-wait, .tw-more { padding: var(--sp-3) var(--sp-4); }
+  /* a flagged card's line: under the card, the card's width, its press 36 px tall */
+  table.wl.wk tr.group-row.wk-flag { margin: -2px 0 var(--sp-2); }
+  table.wl.wk tr.wk-flag td { width: auto; padding: 0; }
+  .wk-flag-in { padding: 6px var(--sp-3); border: 1px solid var(--danger-border); border-radius: var(--r-md); background: var(--danger-soft); }
+  table.wl.wk tr.wk-flag button.flag-off { height: 36px; }
+  table.wl.wk td.num .lk-ph { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-xs);
+    line-height: var(--lh-xs); color: var(--text-3); text-align: right; }
+}
+/* the chance in words under the amount: the cell's own left padding gives way, so the longest words ("Nearly always paid",
+   "Chance not known") are whole in its 128 px at a desk's width, beside the docked panel too (a phone's card has its own) */
+@media (min-width: 641px) { table.wl.wk td.num { padding-left: 4px; } }

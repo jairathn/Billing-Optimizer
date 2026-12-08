@@ -555,7 +555,53 @@ def test_the_real_detector_with_a_dropped_rule_keeps_its_items(kind, monkeypatch
     assert c.execute("SELECT COUNT(*) FROM findings WHERE work_state IN ('work_now','waiting')").fetchone()[0] == n0
 
 
+def test_an_item_the_self_check_keeps_gets_its_service_label(kind, monkeypatch):
+    """The service split (task 718): an item the self-check puts back after the analysis stopped listing it is the row as it
+    was before the run (_keep_vanished). On a store saved before the label (service_family NULL, as every store is on the
+    day the split ships) it would stay "Not labeled yet" for good, since no later analysis lists it again: it gets its label
+    as it is put back, from its own codes (states.service_family), as every listed item does. Invented data."""
+    c = kind.conn
+    remit(c, "2026-10-20", "ZZ00R0001C001", [("77401", 300, 0, [("CO", "197", 300)], "2026-10-01")])
+    remit(c, "2026-10-21", "ZZ00R0002C001", [("99213", 150, 0, [("CO", "197", 150)], "2026-10-02")])
+    Detector(kind.store, "d1", today=TODAY).run()
+    fam = dict(c.execute("SELECT finding_id, service_family FROM findings WHERE COALESCE(stale,0)=0").fetchall())
+    assert set(fam.values()) == {"radiation", "other"}, fam
+    c.execute("UPDATE findings SET service_family = NULL")                   # a store saved before the label
+    c.commit()
+    kind.reopen()
+    c = kind.conn
+    monkeypatch.setattr(Detector, "run_line_rules", lambda self: None)       # the analysis stops listing them
+    det = Detector(kind.store, "d2", today=TODAY)
+    det.run()
+    assert det.selfcheck["kept"] == len(fam)
+    got = dict(c.execute("SELECT finding_id, service_family FROM findings WHERE COALESCE(stale,0)=0").fetchall())
+    assert got == fam, got
+
+
 # =================================================================================================== 4. the track record
+
+def test_a_held_run_labels_the_worklist_it_puts_back(kind):
+    # a store saved before the service label (task 718): no item has one. The first run of the new code is held, so safe
+    # mode puts back the last good worklist from the snapshot, unlabeled, and does so again on every run it holds: each
+    # item gets its label there from its own codes, and nothing else about it changes
+    c = kind.conn
+    add_item(c, "F-1", line_key="L1", procedure_code="77401")
+    add_item(c, "F-2", line_key="L2")
+    add_item(c, "F-3", line_key="L3", procedure_code="Q4186")
+    assert not run(c, None, "r1")["held"]
+    c.execute("UPDATE findings SET service_family = NULL")
+    c.commit()
+    cols = [r[1] for r in c.execute("PRAGMA table_info(findings)") if r[1] != "service_family"]
+    rows = lambda cn: {r[0]: r for r in cn.execute(f"SELECT {', '.join(cols)} FROM findings ORDER BY finding_id")}  # noqa: E731
+    before = rows(c)
+    want = {"F-1": "radiation", "F-2": "other", "F-3": "skin_substitute"}
+    for rid in ("r2", "r3"):
+        kind.reopen()
+        c = kind.conn
+        assert run(c, bad_closure, rid)["held"]
+        assert dict(c.execute("SELECT finding_id, service_family FROM findings").fetchall()) == want
+        assert rows(c) == before
+
 def test_the_track_record_follows_waits_closures_reopenings_missed_deadlines_and_let_go(store):
     c = store.conn
     add_item(c, "F-wait", work_state="waiting", follow_up_on="2026-12-15")

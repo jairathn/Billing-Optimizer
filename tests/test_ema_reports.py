@@ -360,12 +360,17 @@ def test_a_200k_row_csv_streams_in_little_memory(tmp_path):
 
 
 # --------------------------------------------------------------------------------------------------------- 4. privacy
-def _text_cells(conn: sqlite3.Connection) -> list[str]:
+# the one place a patient's name is kept from EMA's reports (the owner's decision of 7 Dec 2026: names are shown, never
+# scrambled): the A/R report's patient name, beside its key
+NAME_COLUMN = {("ema_ar", "patient_name")}
+
+
+def _text_cells(conn: sqlite3.Connection, skip: set = frozenset()) -> list[str]:
     out = []
     for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'"):
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({t})")]
         for row in conn.execute(f"SELECT * FROM {t}"):
-            out += [str(v) for v in row if isinstance(v, str)]
+            out += [str(v) for c, v in zip(cols, row) if isinstance(v, str) and (t, c) not in skip]
         out += cols
     return out
 
@@ -377,18 +382,22 @@ def _assert_clean(texts: list[str], allow_salt: bool = False):
     assert "://" not in blob.replace("https://" + F.TEST_HOST + "/ema/ws/v9/qlikRedirect/claim/", ""), "an address other than the prefix"
 
 
-def test_no_name_dob_mrn_note_or_staff_reaches_the_store_or_the_logs(store, tmp_path):
+def test_no_dob_mrn_note_or_staff_reaches_the_store_a_name_only_its_own_column_and_nothing_the_logs(store, tmp_path):
+    """Birth dates, record numbers, billing notes, staff and clinicians never reach the store; the A/R's patient name is
+    kept in ema_ar.patient_name only (the owner's decision of 7 Dec 2026), and nothing of any of them reaches a log."""
     log = Log()
     a = put(tmp_path, "AR 2026.xlsx", F.ar_xlsx(ar_rows()))
     assert er.ingest_file(store, a, via="test", log=log)["status"] == "current"
     for r in er.iter_production(put(tmp_path, "p.csv", F.production_csv(prod_rows())), er.recognize(tmp_path / "p.csv", "p"),
                                 salt=SALT, account={}):
         _assert_clean([str(v) for v in r])
-    cells = _text_cells(store.conn)
+    cells = _text_cells(store.conn, skip=NAME_COLUMN)
     meta_prefix = [c for c in cells if c.startswith("https://")]
     assert meta_prefix == [F.CLAIM_PREFIX]           # the validated prefix in meta is the only address kept
     _assert_clean(cells)
     _assert_clean(log)
+    names = {r[0] for r in store.conn.execute("SELECT patient_name FROM ema_ar")}
+    assert names and names <= {p[0] for p in F.PATIENTS}, names
     initials = {r[0] for r in store.conn.execute("SELECT initials FROM ema_ar WHERE initials IS NOT NULL")}
     assert initials <= {"AT", "BS", "CE", "DF"}
     notes = store.conn.execute("SELECT has_note, note_chars, note_hash FROM ema_ar WHERE has_note=1").fetchall()
@@ -419,7 +428,9 @@ def test_the_dashboard_copy_has_no_salt_and_no_keys(store, tmp_path, monkeypatch
         assert c.execute(f"SELECT COUNT(*) FROM ema_ar WHERE {col} IS NOT NULL").fetchone()[0] == 0
     assert c.execute("SELECT COUNT(*) FROM ema_report_files WHERE origin IS NOT NULL").fetchone()[0] == 0
     assert c.execute("SELECT COUNT(*) FROM ema_ar_items WHERE last_note_hash IS NOT NULL").fetchone()[0] == 0
-    _assert_clean(_text_cells(c))
+    _assert_clean(_text_cells(c, skip=NAME_COLUMN))
+    # the copy carries the A/R's patient names for the pages that show names (REMITWATCH_SHOW_PHI), nothing else of them
+    assert {r[0] for r in c.execute("SELECT patient_name FROM ema_ar")} <= {p[0] for p in F.PATIENTS}
     c.close()
     assert "origin" not in json.dumps(er.catalog(store.conn)["files"])
 
@@ -1209,7 +1220,8 @@ def test_a_shifted_ar_row_is_left_out_and_its_note_never_reaches_the_copy(store,
     r = er.ingest_file(store, put(tmp_path, "ar.csv", text.encode()), via="test")
     assert r["status"] == "current" and r["rows_kept"] == 49 and r["account"]["left"]["misaligned"] == 1
     assert one(store.conn, "SELECT COUNT(*) FROM ema_ar WHERE claim_id=?", F.claim_id(77)) == (0,)
-    assert not [t for t in _text_cells(store.conn) if "spoke with" in t or "Testpatient" in t]
+    assert not [t for t in _text_cells(store.conn) if "spoke with" in t]          # the shifted row's note: nowhere
+    assert not [t for t in _text_cells(store.conn, skip=NAME_COLUMN) if "Testpatient" in t]
 
 
 def test_a_report_never_replaces_an_exports_ema_sources_row(store, tmp_path):

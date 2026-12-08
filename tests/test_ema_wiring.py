@@ -169,7 +169,7 @@ def one(store, where="1=1", *args):
 
 # ------------------------------------------------------------------------------------------------- the run itself
 def test_the_rules_version_the_hashed_files_and_the_new_columns():
-    assert DETECT_RULES == "2.12"
+    assert DETECT_RULES == "2.13"           # the insurer map's (2.12: push 2's EMA reports, which this file tests)
     for name in ("ema_reports.py", "ema_ledger.py", "ema_checks.py", "states.py", "story.py", "archive_rules.py"):
         assert name in RULE_FILES
     for col in ("written_off_source", "written_off_kind", "written_off_when", "ema_link", "ema_status", "ema_status_src", "ema_as_of",

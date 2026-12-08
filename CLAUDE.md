@@ -8,8 +8,65 @@ must not cost anyone time. It runs itself every day on two hosts from the same c
 disk) and a serverless site (Vercel, store image in a private Dropbox folder). The billers and the practice manager use
 it in a browser; the software is meant to become the source of truth, so a silent mistake is the worst kind.
 
-Read this file first, then docs/TROUBLESHOOTING.md when something is wrong. README.md and ARCHITECTURE.md describe the
-product and the design in full; docs/OPERATIONS.md, docs/SERVER_RUNBOOK.md and docs/VERCEL_SETUP.md run the hosts.
+Read this file first, then plans/HANDOFF.md (its newest block says where the work stands and the plan), and
+docs/TROUBLESHOOTING.md when something is wrong. README.md and ARCHITECTURE.md describe the product and the design in
+full; docs/OPERATIONS.md, docs/SERVER_RUNBOOK.md and docs/VERCEL_SETUP.md run the hosts.
+
+## What the software is for (the owner's goals, 5 Dec 2026)
+
+The owner set these goals on 5 Dec 2026 and asked for Claude's reading of them to be written here, so that every
+session starts from it. The owner's rules below serve them.
+
+- **Catch the money that slips through the cracks, for almost no staff time.** Denials nobody appealed, underpayments,
+  claims never answered, second payers never billed, takebacks and credits. Working an item should take a few clicks,
+  so that "recouping even $1 is worth it" (the owner). Where many items need the same work, one "work all" press has
+  the software prepare and send the faxes, appeals or corrected claims, and a person approves the batch.
+- **95 and 95.** At least 95% of what the lists show truly needs work: not already worked, not settled, the right
+  amount and the right next step. At least 95% of the money that can still be recovered is on the lists. The edge cases
+  left are named on the page, never silent.
+- **Rules, not a model.** RemitWatch will run at independent practices, so it has to be cheap and fast without a large
+  model: the analysis "will have to be hardcoded and run locally without heavy AI" (the owner). Every figure a practice
+  sees comes from rules in the cycle, on its own host, from the store. The only model calls are the ones the owner's
+  rules below allow.
+- **The judge teaches the rules.** In development Claude reads items against their raw rows as the gold standard (a
+  judge read). Every read ends as rules with tests, so that the rules give the answer the judge would; wherever the two
+  disagree is the next fix. A deployed practice gets the same answers from the rules alone.
+- **The dashboard is the answer.** "I want you to just be able to look at the dashboard and give me the answer, and I
+  want your answer and the dashboard's answer to match" (the owner). Claude's own calculation checks the dashboard; it
+  never replaces it. A money question the dashboard cannot answer is a gap to build (rules, tests, both hosts). When the
+  two figures differ, one of them is wrong: find which, and fix it with a test. For example, the owner counts skin
+  substitutes and radiation as money that will not come back, for their own analysis only; the app keeps listing and
+  working them, so the dashboard has to show them as parts of their own.
+- **Everything the remittances can tell.** The insurer map: each insurer's products, plans and networks and what each
+  pays, down to one clinician at one office, so the practice knows where it is underpaid and where it stands in a
+  negotiation. The provider dashboard: each provider's production in full detail and where each one can grow. Pattern
+  alerts: risks and opportunities as payers change how they pay. All of it hardcoded, updating itself as data arrives.
+- **It stands on its own.** It will run with no Claude watching. It has to be right, and when it is not sure it says so
+  instead of guessing.
+
+How the goals are held (Claude's reading, which the owner asked to have here; change it only with the owner):
+- The product measures 95 and 95 itself, by category, on the Results tab. What runs today: the weekly self-audit
+  (selfcheck.self_audit), with rules of its own, gives one overall figure for each: the share of Work now items with no
+  sign of being settled, and the share of lines with money still recoverable that have an item or a person's decision.
+  Results also draws five random spot checks a day, by state. Not built yet (plans/HANDOFF.md has the plan): both
+  figures by category and in dollars, the list's checked against a random sample of each category (judge reads in
+  development, people's spot checks once deployed; what billers record on the items they chose to work is a
+  cross-check, not a sample), and a pass that accounts for every dollar of every remittance and shows the money no item
+  covers. One overall 95% can hide a category at 60%. Showing at least 95% for one category takes 59 random checks with
+  none wrong, or 93 with one wrong, so the sample builds up over weeks, and the page shows how many checks each figure
+  rests on and says "not shown yet" until there are enough.
+- A judge read costs tens of thousands of tokens an item, so reads never trace every remittance: the rules make the
+  full pass, and reads cover where the rules and the money check disagree, the samples above and each new pattern.
+  Never start one without the owner's yes.
+- "Work all" has a higher bar than a list. A wrong item on a list wastes a minute; a wrong appeal in a batch of 200
+  costs goodwill with the payer and can become a compliance problem. Batch sending is switched on one category at a
+  time, only once that category measures 98 to 99% and its packet has been checked, and a person still presses the
+  button. Calls, portals that need a login and payers that want their own form for each claim cannot be batched; there,
+  ranking by money still matters.
+- The rules see only what is recorded. A call with no A/R note, or a fix made in a payer's portal, is invisible to the
+  rules and to a judge, so "not already worked" depends on billers recording their work in an A/R note or in the app.
+- The rules have been tuned and checked at this practice only (its EMA exports, its 835s, its payers, its dermatology
+  codes). Measure a sample of a new practice's own data before promising 95 and 95 there.
 
 ## The owner's rules (non-negotiable)
 
@@ -26,7 +83,13 @@ product and the design in full; docs/OPERATIONS.md, docs/SERVER_RUNBOOK.md and d
 And: every verdict carries its proof (dated evidence reconciled to the cent and the rule that decided it); a person
 can hand-check any item in under two minutes; detection, outcomes, states, closures and audits are rules only (AI only
 reviews a visit note for an appeal, reads an incoming fax, or drafts a template on request, and always waits for a
-person; and it reads an A/R note's text into fixed facts (the owner's decision of 2 Dec 2026), and the rules decide);
+person; and it reads an A/R note's text into fixed facts (the owner's decision of 2 Dec 2026), and the rules decide; and
+it answers a signed-in person's question about the data, from the dashboard's own figures where a page has them and
+from read-only queries over the store where none does, and makes a document of them on request: it reads what the
+person asking may see on the pages (patients' names only where REMITWATCH_SHOW_PHI shows them; the clinicians' figures
+for everyone signed in, though the Providers tab keeps the owner's password: "Ask shouldn't be locked to Owners"), under
+SQLite's own authorizer, and decides, changes and logs nothing (Ask, remitwatch/api_chat.py and ask_query.py, the
+owner's decisions of 7 Dec 2026: "any data you have access to, Ask should have access to"));
 nothing is closed by EMA's claim status alone; a person's decision is never overwritten by an automatic one.
 
 ## Privacy (hard rules)
@@ -55,8 +118,8 @@ Feeds and readers
 - dropbox_sync.py: the Dropbox client and the router that sends each new file to its reader. trizetto.py: 835s straight
   from TriZetto's SFTP. uploads.py, api_uploads.py, intake.py: files people upload in the app (chunked, resumable) and
   the hand-off to the cycle. x12_835.py, x12_837.py: the X12 parsers. ema_exports.py: EMA's weekly exports.
-  ema_reports.py: EMA's A/R and Production reports (recognition, streaming readers, keyed hashes for names, the report
-  catalog). note_reader.py: the A/R's billing notes read once each into fixed facts (Claude Haiku; the rules decide).
+  ema_reports.py: EMA's A/R and Production reports (recognition, streaming readers, keyed hashes for matching, the A/R's
+  patient names, the report catalog). note_reader.py: the A/R's billing notes read once each into fixed facts (Claude Haiku; the rules decide).
   ema_ledger.py: the Production postings ledger and the summaries the store keeps. link.py: 835 lines to EMA rows.
 The store
 - store.py: the SQLite store (a file on a server; a compact in-memory image on Vercel). state.py: the serverless state
@@ -126,8 +189,10 @@ its check is rebuilt once, a lock left by a dead run is removed). It never edits
 ## Tests: four environments, all must pass
 
 - `python3 -m pytest -q`: the newest Python with a recent SQLite (3.5x).
-- The same with the newest libraries (a fresh virtual environment with `pip install --upgrade -r requirements-dev.txt`):
-  FastAPI and Starlette change behaviour between versions.
+- The same in a fresh virtual environment with `pip install -r requirements-dev.txt`: the exact libraries both sites
+  install (requirements.txt pins every one, the owner's decision of 5 Dec 2026; install the same file in the two
+  environments below). To move a version, change it in requirements.txt on a branch and run all four with it: FastAPI
+  and Starlette change behaviour between versions.
 - Python 3.12 with SQLite 3.45: what the AWS image (python:3.12-slim) and CI run. SQL must not name an outer table
   inside a subquery's ORDER BY.
 - Python 3.11 with SQLite 3.40.0: Vercel's SQLite (`uv python install 3.11.1`; that build carries SQLite 3.40.0). No SQL

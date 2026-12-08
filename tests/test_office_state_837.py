@@ -4,7 +4,7 @@ Unit 2b, the office's state from the 837: a visit's office state is its claim's 
 first sent, then the newest file, as the setting is read): the service facility's state (2310C), else, where that 837
 names no service facility, the billing provider's (2010AA: X12 leaves 2310C out when the service was at the billing
 address). Only then today's rule (the Medicare carrier of the clinician's day, then the claim's EMA location). A claim
-whose latest 837 was read before x12_837.READ_VERSION 5 keeps today's rule. A payer that pays PAs and NPs by the office's
+whose latest 837 was read before x12_837.READ_VERSION 6 keeps today's rule. A payer that pays PAs and NPs by the office's
 state learns that rule from every visit whose state the 837 names, not only from days with a Medicare claim.
 
 Everything here is invented: names, member numbers, NPIs, claim ids, offices and amounts. Each test runs on both kinds of

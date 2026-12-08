@@ -51,6 +51,9 @@ The same as on Vercel, wherever Vercel has them:
   `REMITWATCH_ALERT_BASELINE_DAYS`, `REMITWATCH_NOTE_MODEL`, `REMITWATCH_NOTE_SCRUB`, `REMITWATCH_NOTE_SEND_SCANS`,
   `REMITWATCH_AR_NOTE_MODEL`, `REMITWATCH_AR_NOTES_PER_RUN` (the A/R note reader: the model, default `claude-haiku-5-5`,
   and how many new billing notes one run reads at most, default 400; it reads only where `ANTHROPIC_API_KEY` is set),
+  `REMITWATCH_CHAT`, `REMITWATCH_CHAT_MODEL`, `REMITWATCH_CHAT_EFFORT` (Ask, the question box on every page: `0` turns it
+  off; the model, default `claude-sonnet-5-5`; how hard it thinks, default `medium`; it answers only where
+  `ANTHROPIC_API_KEY` is set),
   `REMITWATCH_EMA_CLOSES`, `REMITWATCH_STALE_APPEAL_DAYS`, `REMITWATCH_FRESHEN_HOURS`, `REMITWATCH_WEBHOOK_DEBOUNCE_SECONDS`,
   `REMITWATCH_NO_ANSWER_DAYS`
 - `REMITWATCH_EMA_STALE_DAYS`: only if Vercel sets it, with the same value. The age in days past which EMA's A/R or
@@ -289,9 +292,8 @@ not parse, and the copy that runs stays as it was.
 - Only docs changed (files under `docs/` and `*.md`): the files are checked out; nothing is rebuilt or restarted.
 - Anything else: build first, swap second. The files are checked out, Caddy's image is refreshed, `docker compose build
   --pull` runs (fresh base images, so security fixes in them arrive), and Caddy checks its file with the image about to
-  run (`caddy validate`). A new base image also installs every Python package again, at its newest version
-  (`requirements.txt` sets lower bounds only), and only the site answering checks them. Pinning the versions is the
-  owner's decision. A failed build, or a Caddy file Caddy cannot load, puts the files and images back, leaves the
+  run (`caddy validate`). A new base image also installs every Python package again, at the exact version
+  `requirements.txt` names (it pins every library), and only the site answering checks them. A failed build, or a Caddy file Caddy cannot load, puts the files and images back, leaves the
   running site as it was, and is logged with its output. The next tick tries again, and after three failures of the same
   commit it is tried once an hour (a new commit on main is tried at once).
 - No swap while a data cycle, a fax run or a backup is going in the app (each holds a lock in the store). A deploy waits
@@ -336,8 +338,8 @@ built from; on the Vercel site, the commit Vercel built. So the two sites can be
   (which builds every commit) shows the newer one. `git diff --stat <server's> <Vercel's>` then lists only docs.
 - It is `null` for an image built without it: a plain `sudo docker compose build`, a server first booted from an older
   template, and the first deploy made by an older deploy script. The next deploy, or configure.sh, names it again.
-- The same commit means the same code, not the same library versions: `requirements.txt` sets lower bounds only, and each
-  site installs what is newest when it builds.
+- The same commit means the same code and the same Python libraries: `requirements.txt` names each one at an exact
+  version (since 5 Dec 2026). Python itself and the system under it are each host's own.
 
 ## System updates
 

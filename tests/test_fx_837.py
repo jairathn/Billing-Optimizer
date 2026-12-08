@@ -630,7 +630,9 @@ def test_the_837_reader_reads_the_patient_the_payers_place_and_the_other_payer()
     - CB0000P03 sent to Humana as secondary (SBR01 S) after Anthem paid $94.08 (2320: AMT*D, AMT*EAF $23.52; 2430: the
       line's SVD and its CAS*PR $23.52) and
       CB0000P04 in the same subscriber loop after it: P04 keeps its own payer (Humana), not the other payer's loop's.
-    No name or birth date reaches the parsed claims; keys are made only with the store's salt."""
+    The patient's name reaches the parsed claims (since READ_VERSION 5, the owner's decision of 7 Dec 2026: names are
+    shown, never scrambled): the subscriber's where the subscriber is the patient, the child's for a dependent. No birth
+    date ever does; keys are made only with the store's salt."""
     from remitwatch.ema_reports import name_key_parts, person_key
     from remitwatch.x12_837 import parse_837_bytes
     salt = bytes(range(32))
@@ -659,8 +661,12 @@ def test_the_837_reader_reads_the_patient_the_payers_place_and_the_other_payer()
     assert (p4["payer_name"], p4["payer_id"], p4["subscriber_id"]) == ("HUMANA", "61101", "WSEC000001"), (
         "the other payer's loop of the claim before it changed this claim's payer or member")
     assert p4["other_payer_name"] is None and p4["other_paid_cents"] is None
+    assert (c["CB0000P01C017"]["patient_last"], c["CB0000P01C017"]["patient_first"]) == ("TESTLAST", "ALPHA")
+    assert (c["CB0000P02C017"]["patient_last"], c["CB0000P02C017"]["patient_first"]) == ("TESTLAST", "CHARLIE"), (
+        "a dependent's claim names the child, never the subscriber")
     flat = json.dumps(out, default=str).upper()
-    for word in ("ALPHA", "BRAVO", "CHARLIE", "TESTLAST", "1980-01-02", "2015-05-06", "19800102", "20150506"):
+    assert "BRAVO" not in flat, "the subscriber of a dependent's claim is not the patient"
+    for word in ("1980-01-02", "2015-05-06", "19800102", "20150506"):
         assert word not in flat, f"{word} reached the parsed claims"
     nokey = parse_837_bytes(data)
     assert all(x["patient_key"] is None and x["person_key"] is None for x in nokey["claims"])
@@ -670,7 +676,9 @@ def test_the_837_reader_reads_the_patient_the_payers_place_and_the_other_payer()
 def test_an_837_read_before_the_patient_loop_was_read_is_filled_in_when_read_again(tmp_path, kind):
     """A store whose 837 tables were made by the first release (no patient, payer's place or other payer columns): the
     columns are added on the next read, a file read before keeps NULLs (read_version NULL) and is listed to be read again,
-    and reading its bytes again fills them in by each claim's key without touching anything else. No name is stored."""
+    and reading its bytes again fills them in by each claim's key without touching anything else: the patient's name too
+    (READ_VERSION 5, the owner's decision of 7 Dec 2026), so a store read before shows who each claim is about once its
+    837s are read again. No birth date is stored."""
     from remitwatch import x12_837 as X
     s = _store(tmp_path, kind)
     c = s.conn
@@ -693,8 +701,9 @@ def test_an_837_read_before_the_patient_loop_was_read_is_filled_in_when_read_aga
     assert row["relationship"] == "19" and row["read_version"] == X.READ_VERSION and row["patient_key"] is not None
     assert row["subscriber_id"] == "WFAM000002" and row["bht_created"] == "2026-09-15"
     assert X.files_to_reread(c) == []
+    assert (row["patient_last"], row["patient_first"]) == ("TESTLAST", "DELTA")
     blob = json.dumps([list(r) for r in c.execute("SELECT * FROM claims_837")], default=str).upper()
-    assert "DELTA" not in blob and "TESTLAST" not in blob and "2016-07-07" not in blob
+    assert "2016-07-07" not in blob and "20160707" not in blob
     s.close()
 
 
@@ -1676,3 +1685,21 @@ def test_a_store_no_837_was_read_into_logs_no_error_from_the_837_pass(tmp_path, 
     _chased(s, "t1")
     assert not [x for x in seen if "837" in str(x) or "waiting" in str(x)], seen
     s.close()
+
+
+def test_the_837_patient_key_is_indexed_where_the_ledger_is_read_and_not_on_the_serverless_image(monkeypatch):
+    """Review of 7 Dec 2026: the index the server's name lookups use (claims_837.person_key, the ledger lines' person and
+    claim ID) costs the serverless store image memory and serves no query there (its dashboard copy holds no key)."""
+    import sqlite3
+    from remitwatch import ema_reports, x12_837
+    def indexes(conn, table):
+        return {r[1] for r in conn.execute(f"PRAGMA index_list({table})")}
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    c = sqlite3.connect(":memory:")
+    x12_837.ensure_schema(c)
+    ema_reports.ensure_schema(c)
+    assert "ix_c837_person" in indexes(c, "claims_837") and {"ix_el_claim", "ix_el_person"} <= indexes(c, "ema_lines")
+    monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+    v = sqlite3.connect(":memory:")
+    x12_837.ensure_schema(v)
+    assert "ix_c837_person" not in indexes(v, "claims_837")

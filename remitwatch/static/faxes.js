@@ -188,7 +188,9 @@ async function appealEverything(opts){
   opts = opts || {};
   const box = faxModal('Appeal everything appealable', '<div class="muted small">Counting…</div>');
   let a;
-  try { a = await api('/api/appeals/appealable' + (opts.payer ? '?payer=' + encodeURIComponent(opts.payer) : '')); }
+  // under the Worklist's payer, Service and Flags filters: what it lists, leaves out and sends is theirs alone
+  const asked = qs({payer: opts.payer || '', family: opts.family || '', flag: opts.flag || ''});
+  try { a = await api('/api/appeals/appealable' + (asked ? '?' + asked : '')); }
   catch(e){ box.querySelector('.muted').textContent = 'Could not count them: ' + e.message; return; }
   if(a.paused){ box.querySelector('.muted').textContent = a.paused; return; }
   const ready = a.items.filter(i => i.ready), all$ = a.items.reduce((s,i)=>s+i.cents,0), ready$ = ready.reduce((s,i)=>s+i.cents,0);
@@ -203,7 +205,7 @@ async function appealEverything(opts){
   if(needNote && !a.review) warn.push('The AI review of visit notes is off: letters that rest on the note keep their blanks and are held. Ask your administrator to switch it on.');
   // what the list leaves out and why (paid, waiting, a credit, reprocessed): one click lists them, each opening its own panel
   const lo = a.left_out || {};
-  const body = `<div class="small" style="margin:6px 0"><b>${pl(a.items.length, 'item')}</b> · ${money(all$)}: every open item to work now that a letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. Each is checked again against its own next step when it is sent.</div>
+  const body = `<div class="small" style="margin:6px 0"><b>${pl(a.items.length, 'item')}</b> · ${money(all$)}: every open item to work now that a letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. Each is checked again against its own next step when it is sent.${opts.family ? ` Service: ${esc(typeof serviceWords === 'function' ? serviceWords(opts.family) : opts.family)} only (the Worklist's filter).` : ''}${opts.flag ? ` ${opts.flag === 'out' ? 'Flagged items left out' : 'Flagged items only'} (the Worklist's Flags filter).` : ''}</div>
     ${lo.n ? `<div class="small" style="margin:4px 0"><a href="#" id="fxLeft">${esc(lo.line)}</a><span class="muted">: never appealed in bulk.</span></div><div id="fxLeftList"></div>` : ''}
     ${warn.map(w=>`<div class="small sev-medium">${esc(w)}</div>`).join('')}
     <table class="small mt-2"><thead><tr><th>Payer</th><th class="num">Items</th><th>Appeal fax number</th></tr></thead><tbody>
