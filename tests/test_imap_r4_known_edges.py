@@ -9,7 +9,11 @@ can see what a person would see.
    as one schedule at A's rate and B's 12 visits, each paid B's own $53.30, were listed as one routine-rate review against
    A's $60.92 ($91.44). Round 4: a named product with enough clean lines of its own (10, with a rate of its own) is measured
    on its own schedule, never held to another product's rate in its type: a type that holds two such products, or one whose
-   rates differ from the rest of the type, leaves them to the named-product pass.
+   rates differ from the rest of the type, leaves them to the named-product pass. Round 6 (the map's check 4): only one
+   whose rates differ from the rest of the type, another such product's among them. Two products paying the type's one rate
+   stay in it (taken out, the type's small products, its thin codes and its backing were lost:
+   tests/test_imap_r6_rates.py), so the type takes A's label and B's review an id made with it; the upgrade lists each
+   review once, B's old one replaced by the review of its own claims (decision 2's heir route).
 
 2. Ownership moving between runs. A plan's older claims (no 837 on file) hold more of it than the group its newer claims'
    837s name; a late 837 file (no new 835) names the group on more of the plan's claims. In the check's case (the group and
@@ -31,7 +35,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from tests.imap_r4_helpers import (  # noqa: E402
-    at_share, claims_of, folded_ids, heir_of, network, release_id, reviews, sbr03, work_now, world)
+    as_the_release_saved, at_share, claims_of, folded_ids, heir_of, network, release_id, reviews, sbr03, work_now, world)
 from tests.test_plan_rates import many, pcn  # noqa: E402
 
 
@@ -40,15 +44,27 @@ def kind(request):
     return request.param
 
 
-def test_two_named_products_in_one_hmo_type_keep_their_reviews_ids(tmp_path, kind):
+def test_two_named_products_in_one_hmo_type_are_each_listed_once_on_the_upgrade(tmp_path, kind):
     a, b = "TEST HMO ONE", "TEST HMO TWO"
     w = world(tmp_path, kind)
     w.remit(network(1000, 100) + at_share(600, (4, 30, 4), 0.8, cls=a) + many(660, 6, "99213", "156.66", "42.64", cls=a)
             + at_share(2000, (4, 20, 4), 0.8, cls=b) + many(2060, 6, "99213", "156.66", "40.00", cls=b),
             "20260601", payer="ANTHEM", payer_id="ANTTEST")
     w.run(today="2026-06-15")
-    got = sorted((r["ev"]["key_parts"][6], r["finding_id"], r["shortfall_cents"]) for r in reviews(w))
-    assert got == sorted([(4264, release_id(a, 4264), 10968), (4000, release_id(b, 4000), 12552)]), got
+    first = {r["ev"]["key_parts"][6]: r for r in reviews(w)}
+    assert sorted((k, r["shortfall_cents"]) for k, r in first.items()) == [(4000, 12552), (4264, 10968)], first
+    assert first[4264]["finding_id"] == release_id(a, 4264)     # the type took A's label: A's review keeps its id
+    old = as_the_release_saved(w, first[4000], b)               # the upgrade's first step: B's review as the release saved it
+    assert old == release_id(b, 4000) != first[4000]["finding_id"]
+    w.run(today="2026-06-16")
+    now = {r["ev"]["key_parts"][6]: r for r in reviews(w)}
+    assert sorted(now) == [4000, 4264], [(r["finding_id"], r["hint"]) for r in reviews(w)]
+    assert now[4264]["finding_id"] == release_id(a, 4264)
+    assert claims_of(now[4000]) == {pcn(2060 + k) for k in range(6)} and now[4000]["shortfall_cents"] == 12552
+    # B's old review left as replaced: its heir lists its claims and names it as its proof; Work now counts each once
+    assert heir_of(w, old) == now[4000]["finding_id"] and old in folded_ids(now[4000])
+    assert not w.store.conn.execute("SELECT 1 FROM findings WHERE finding_id = ?", (old,)).fetchone()
+    assert work_now(w) == (2, 23520), work_now(w)
     w.store.close()
 
 

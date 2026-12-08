@@ -367,14 +367,22 @@ def patients_per_cc(pairs: Iterable[tuple[str | None, str | None]]) -> dict[str,
 
 
 # ------------------------------------------------------------------------------------------------------------ schedules
+def local_type(p: InsurerProduct) -> str | None:
+    """The product type whose local network fees a product's lines follow in its rate base: its own type, except for a
+    BlueCard plan's, which the host plan prices by its own local contract whatever the home plan's type (the map's check 4:
+    a BlueCard member's HMO was read in the local plan's HMO type and its denial sized at the local HMO's rate)."""
+    return None if p.lob == "bluecard" else p.ptype
+
+
 def split_keys(p: InsurerProduct) -> tuple[tuple, ...]:
     """The keys a product's lines can be read apart under, in the order detection reads them: its employer
     group (one plan across the payers of its family and line of business when the number is long enough, else within its
-    rate base), its product type within its rate base, its contract class within its rate base."""
+    rate base), its product type within its rate base (local_type: none for a BlueCard plan), its contract class within its
+    rate base."""
     out = []
     if p.employer_label:
         out.append(("g", p.family, p.lob, p.employer_label) if p.employer_pooled else ("g", p.rate_base, p.employer_label))
-    if p.ptype:
+    if local_type(p):
         out.append(("t", p.rate_base, p.ptype))
     if p.cc_label:
         out.append(("c", p.rate_base, p.cc_label))

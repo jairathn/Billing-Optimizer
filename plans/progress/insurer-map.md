@@ -503,7 +503,7 @@ produce. All eight are real; their cases are in tests/test_imap_r5_check4.py (in
 where the step differs), and those scratch files are deleted. Check 4's rates lens left seven more
 (tests/test_zz_chk4_rates_*.py: bluecard_type, group_merge, judged_sets_base, pooled_label_flip, siblings_reach,
 type_out_two_indicators, type_two_large; 26 of their 30 cases fail on this round). They were not part of this round and
-stay in the worktree, untracked, for their own round.
+stay in the worktree, untracked, for their own round (round 6, below).
 
 1. The decision log. "Why did this change?" wrote the heir as a new item raised from nothing (To do) and the old review as
    folded by archive_rules' fold, a rule that did not decide it. `runlog.record_decisions` now pairs a raised item with the
@@ -644,6 +644,80 @@ read by the map as `l.rate_base` (an attribute only a loaded line has). `_mppr_p
 `_base` as every other rule does (a line's own, its payer group where it has none); test_code_policy.py: 46 passed. On
 Python 3.11 with SQLite 3.40: the new file and test_code_policy.py, 54 passed, 1 failed (`Connection.serialize`, allowed).
 test_docs.py and test_style.py: 53 passed, 1 skipped.
+
+## Fix round 6: check 4's rates lens (on a47e0c1, branch `wip/imap-r4`)
+
+Check 4's rates lens left seven scratch tests (30 cases, 26 failing). Each claim was judged against the map's decisions and
+CLAUDE.md on invented data a practice could produce. All seven are real; their cases are in tests/test_imap_r6_rates.py
+(invented data, both store kinds: the rules are the same code on both hosts), and the scratch files are deleted.
+
+1. BlueCard (bluecard_type). The type key was the rate base and the type word only, so a BlueCard member's HMO plan (the
+   home plan's, another state's) was read in the local plan's HMO type and its denial sized at the local HMO's $90.19, not
+   the network's $112.74. The host plan prices a BlueCard claim by its own local contract, whatever the home plan's type:
+   `insurer_key.local_type` gives a BlueCard plan no type, so it has no type key, counts toward no base's types and is
+   never too new to judge (`_too_new`). Test: `test_a_bluecard_hmo_claim_is_not_held_to_the_local_hmo_products_rate`.
+2. Decision 1 (judged_sets_base). A class with 10 clean lines and a rate of its own counted as judged though the pass
+   compared it with the base on no code (the base bills its codes too rarely): its lines stayed in the base, and where
+   they were most of a code's lines they set the network's rate for it (a network denial sized at the plan's $88.00, not the
+   network's own $110.00). The pass judged a class only where it compared it on a code or more, or where its lines are most
+   of the base (a product name on nearly every claim, round 4's guard); a class it did not judge is read at the plan's rate
+   (the alias). Test: `test_a_plans_lines_compared_on_no_code_never_set_the_networks_rate_for_it`.
+3. Decision 3 in one family (pooled_label_flip). Round 4 dropped a pooled 837 group's plan label where the plan had a
+   schedule under that label at another administrator, though the group had no line there: its review took a new id for no
+   reason of its own. Round 5's labels carried within a base (`spans`) fixed it; the test is kept as its guard:
+   `test_a_pooled_group_with_no_line_in_another_base_keeps_the_plans_label`.
+4. Decision 5's merge (group_merge). A group read with its plan stopped being a schedule, and only its lines of the plan
+   went with the plan: its lines of no contract class, or of a second plan of the employer, fell to the base or to the
+   other plan's schedule and were measured against rates the group does not pay (a denial $112.74 for $90.19, a visit
+   $26.15 short for $10.92, false routine-rate reviews of $132.00 and $68.58). The merged group's lines at home are now all
+   the plan's (the named-product pass reads them under the plan's key, `with_plan`); its lines in another administrator's
+   base stay there. Tests: `test_a_merged_groups_other_lines_keep_the_groups_rate` (no class, a small second plan),
+   `test_a_merged_groups_visits_of_no_contract_class_are_no_routine_rate_review`,
+   `test_a_merged_groups_lines_of_a_second_plan_are_not_held_to_that_plans_other_rate`, and the other side,
+   `test_a_merged_groups_lines_at_another_administrator_stay_in_that_base`.
+5. Decision 5's siblings (siblings_reach). The siblings were every schedule holding a product of the plan's class, so a
+   plan's line was sized at the rate of a product type (other products' 70 percent, for a plan paying 105 percent) or of a
+   group the remittances name (an employer's 120 percent, for a plan paying 80). The siblings are now decision 5's own: an
+   837-only group read apart from its own plan, and that plan's schedule (`plan_parts`). Tests:
+   `test_a_plans_line_is_not_sized_at_the_hmo_types_rate_of_other_products`,
+   `test_a_plans_line_is_not_sized_at_a_named_employer_groups_rate`.
+6. Decision 6 (type_two_large, type_out_two_indicators). A type holding two large products took both out even when both
+   paid the type's one rate. A second product the named-product pass could not read apart fell to the base (its denial
+   $112.74 for $90.19, its visit listed against the network's rate), the type's small products were too few to read (a
+   denial $76.15 for $60.92), a thin code lost the type's rate, a routine-rate review lost the lines behind its rate, and
+   a product filed HM and 12 met its 12-filed lines in the named-product pass and was read in the base (its 6 visits listed
+   against $76.15, $201.06, for $109.68 against the type's $60.92). Decision 6's aim is that a product is never held to
+   another product's rate in its type; `_own_products_out` now takes a large product out only where its rates differ from
+   the rest of the type, another large product's among them, so products paying alike stay. Tests: the five decision 6
+   tests in the new file. **For the owner:** this narrows decision 6's letter ("a type holding two such products leaves
+   them to the named-product pass"). Check 3's edge 1 (two products paying alike) is now one type schedule under the larger
+   product's label, so the other product's review takes an id made with that label; the upgrade lists each review once
+   (decision 2's heir route). tests/test_imap_r4_known_edges.py's edge 1 test now builds that upgrade, as round 4's tests
+   of moving ids do: `test_two_named_products_in_one_hmo_type_are_each_listed_once_on_the_upgrade`.
+
+On a47e0c1 the new file's 28 cases (30 with claim 4's other side, added with the fix): 26 fail, each for the reason above;
+the 2 that pass are claim 3's (round 5 fixed it). All pass now.
+
+Break checks (`r6work/breaks.py` in the session's scratchpad: one change at a time, the guarding tests run, the file
+copied back byte for byte; `git diff` the same hash after all of them), each caught: BlueCard read in its type (2); judged
+without a comparison (2); judged only by a comparison (round 4's product name on every line, 2); labels compared across
+bases (claim 3, 2); a merged group's other lines not read with its plan (8); a merged group's lines read with it in every
+base (2); siblings from every schedule of the class (4; decision 5's own tests pass); a type holding two large products
+leaves both (12, edge 1's upgrade among them).
+
+Suites (python3, 3.13 with SQLite 3.53): the map's files (tests/test_imap_*.py, test_plan_names.py, test_837_v5.py) and the
+files the fixes touch (test_insurer_key.py, test_product_rates.py, test_plan_rates.py, test_sizes_and_rates.py,
+test_office_state_837.py, test_rvC_rates.py, test_review_rates.py, test_expected_amounts.py,
+test_rate_reviews_expire_past_every_window.py, test_selfcheck.py, test_docs.py, test_style.py; 30 files): 1,052 passed, 1
+skipped. The same on Python 3.11 with SQLite 3.40: 1,015 passed, 32 skipped, 6 failed, each for the missing
+`Connection.serialize` (the serverless image: test_837_v5.py's five Vercel runs and round 5's image round trip; allowed).
+No page changed.
+
+Left:
+- A product whose lines in one type are taken out (their rates differ from the rest of the type) meets its lines filed
+  under another type in the named-product pass (its key is the contract class in the rate base, whatever the filing
+  indicator); where the two filings pay differently, the pass can read them in the base. No harness scenario has one.
+- Round 4's left items stand (decision 1's letter for a class differing on one code only, and the others above).
 
 ## The owner's open questions (units 6 to 9 and phase 2 not started; they wait on these)
 

@@ -2441,13 +2441,14 @@ class Detector:
           group only the 837s name (fewer than PLAN_UNIT_MIN of its clean lines at home carry it on the remittance) whose
           own plan (the contract class of more than half its clean lines at home) has PLAN_UNIT_MIN clean lines of its
           own outside any group large enough to read, paying what the group pays (they agree on at least as many codes as
-          they differ), is never read apart from its plan: the plan is one schedule, as fix7c read it (round 4, the
-          owner's decision 5);
+          they differ), is never read apart from its plan: the plan is one schedule, as fix7c read it, holding all the
+          group's lines at home (round 4, the owner's decision 5; round 6: of no contract class or another plan too);
         - t, the product type within the rate base: an HMO type reads apart together products each too small alone. The
-          base's own commonest type never: it is what the rest of the base stands for. A named product with enough clean
-          lines of its own (PLAN_UNIT_MIN, a rate of its own) is measured on its own schedule, never held to another
-          product's rate in its type: a type holding two such products, or one whose rates differ from the rest of the type
-          (fix7c's test), leaves them to the named-product pass (decision 6);
+          base's own commonest type never: it is what the rest of the base stands for; nor a BlueCard plan's type
+          (insurer_key.local_type). A named product with enough clean lines of its own (PLAN_UNIT_MIN, a rate of its own) is
+          measured on its own schedule, never held to another product's rate in its type: one whose rates differ from the
+          rest of the type (fix7c's test), another such product's among them, is left to the named-product pass (decision
+          6, _own_products_out);
         - c, the named product (or a coded contract class) within the rate base.
         fix7c's hand-check found one large employer plan paying its own amounts beside the payer's network rate, a product
         with amounts of its own, a group paying Medicare's. A value with PLAN_UNIT_MIN clean lines shows its own rate for a
@@ -2469,10 +2470,12 @@ class Detector:
         ck_of = [next((x for x in ks if x[0] == "c"), None) for ks in keys_of]       # each product's named-product key
         # each base's types by its clean lines not known to be a PA's or NP's: its commonest (ties by name), and how many
         # lines each (base, type) has (_too_new)
+        # (a BlueCard plan's lines are priced by the local network whatever their type: insurer_key.local_type)
         type_n: Counter = Counter()
         for i, l in enumerate(lines):
-            if per_of[i] and l.provider_tier != "nonphysician" and prods[l.iprod].ptype:
-                type_n[(l.rate_base, prods[l.iprod].ptype)] += 1
+            t = ik.local_type(prods[l.iprod]) if per_of[i] and l.provider_tier != "nonphysician" else None
+            if t:
+                type_n[(l.rate_base, t)] += 1
         by_base: dict[str, Counter] = defaultdict(Counter)
         for (b, t), n in type_n.items():
             by_base[b][t] = n
@@ -2483,10 +2486,18 @@ class Detector:
         spans: dict[tuple, set] = defaultdict(set)  # split key -> the rate bases its lines lie in (decision 3, below)
         holder: list = [None] * len(prods)          # the split key whose schedule holds each product's lines
         c_judged: set = set()                       # the named-product keys whose lines the c pass could judge (decision 1)
+        with_plan: dict[tuple, tuple] = {}          # an 837 group read with its own plan -> that plan's key (decision 5)
+        plan_parts: dict[tuple, tuple] = {}         # an 837 group read apart from its own plan -> that plan's key (decision 5)
         for dim in ("g", "t", "c"):
             want = []
-            for ks in keys_of:
+            for pi, ks in enumerate(keys_of):
                 k = next((x for x in ks if x[0] == dim), None)
+                g = ks[0] if dim == "c" and ks and ks[0][0] == "g" else None
+                if g in with_plan and prods[pi].rate_base == with_plan[g][1]:
+                    # decision 5: a group read with its plan is no schedule of its own, and all its lines at home are the
+                    # plan's, those of no contract class or of another plan of the employer too (the map's check 4: they
+                    # fell to the payer's base and were measured against the network's fees though the group pays its own)
+                    k = with_plan[g]
                 want.append(None if k is None or (dim == "t" and self._base_type.get(k[1]) == k[2]) else k)
             if dim == "t":
                 want = self._own_products_out(want, ck_of, per_of, comp_of, held)
@@ -2495,8 +2506,10 @@ class Detector:
             units: Counter = Counter()
             where: dict[tuple, Counter] = defaultdict(Counter)
             named_at: dict[tuple, Counter] = defaultdict(Counter)       # g: its lines whose remittance names it (REF*1L)
+            base_n: Counter = Counter()             # c: each base's clean lines no schedule holds yet (decision 1, below)
             for i, l in enumerate(lines):
                 if per_of[i] and not held[i]:
+                    base_n[l.rate_base] += 1
                     k = want[l.iprod]
                     if k is not None:
                         units[k] += 1
@@ -2554,11 +2567,11 @@ class Detector:
             for u, ck in own_cls.items():
                 if u in own and plan_n[ck] >= PLAN_UNIT_MIN and _rates_agree(own[u], plan_amt[ck]):
                     merged.add(u)
+                    with_plan[u] = ck
             del plan_amt
-            if dim == "c":
-                c_judged.update(own)        # PLAN_UNIT_MIN clean lines and a rate of their own: the pass judged them
             removed: dict[tuple, Counter] = defaultdict(Counter)
             apart: set[tuple] = set()
+            compared: set[tuple] = set()            # the values compared with the rest of their base on a code or more
             while True:
                 best = None
                 for u, rates in own.items():
@@ -2579,6 +2592,8 @@ class Detector:
                             agree += 1
                         elif abs(mode / rr["mode"] - 1) >= PLAN_GAP and abs(mode - rr["mode"]) >= 200:
                             differ += 1     # by as much as an underpayment is: a smaller gap is never called short anyway
+                    if agree or differ:
+                        compared.add(u)
                     if differ >= PLAN_DIFFER_MIN and differ > agree:
                         score = (differ - agree, -units[u], u)
                         if best is None or score > best[0]:
@@ -2590,7 +2605,14 @@ class Detector:
                 for b, codes in part[u].items():
                     for kk, cnt in codes.items():
                         removed[(b,) + kk].update(cnt)
-            del total, part, own, removed
+            if dim == "c":
+                # PLAN_UNIT_MIN clean lines and a rate of their own, compared with the rest of the base on a code or more, or
+                # most of the base's lines (a product name a payer puts on nearly every claim: nothing else to compare with):
+                # the pass judged them (decision 1). A class it compared on nothing (the base bills its codes too rarely) was
+                # not judged: in the base its few lines would set the network's rate for such a code (the map's check 4)
+                c_judged.update(u for u in own if u in compared or units[u] * 2 > base_n[home[u]])
+            plan_parts.update((u, ck) for u, ck in own_cls.items() if u in apart)
+            del total, part, own, removed, base_n
             # what each schedule read apart holds in its home base, for its label (chosen once every dimension is read)
             for i, l in enumerate(lines):
                 if held[i]:
@@ -2632,8 +2654,9 @@ class Detector:
         # (decision 3: its lines in that schedule's base would share its reviews' keys, and two schedules' lines would be
         # one review measured at one rate). Where the review's id moves all the same, the review that lists its claims is
         # its heir (save). The class's lines no schedule holds that the named-product pass could not judge (fewer than
-        # PLAN_UNIT_MIN clean lines, or no rate of their own: a few claims with no 837 on file) are read in the schedule that
-        # took its label, at the plan's own rate, as fix7c read them (_split_of). Lines it could judge never are (decision 1):
+        # PLAN_UNIT_MIN clean lines, or no rate of their own: a few claims with no 837 on file; or compared with the rest of
+        # the base on no code while not most of it) are read in the schedule that took its label, at the plan's own rate, as
+        # fix7c read them (_split_of). Lines it judged never are (decision 1):
         # they stay where it read them, paying the base's fees or being the base (a product name a payer puts on nearly every
         # claim); in the schedule they would make its rate the network's, and its own lines would be listed short.
         owner: dict[tuple, tuple] = {}
@@ -2695,11 +2718,17 @@ class Detector:
                             for pi, p in enumerate(prods)]
         # the schedules of one plan read apart from each other (a group only the 837s name that pays a schedule of its own
         # beside the plan's other claims): a code one shows no rate for is sized at the other's rate before the base's, and
-        # a rate both pay counts both's lines toward the 20 a routine-rate review needs (decision 5; _yardstick, _backed)
+        # a rate both pay counts both's lines toward the 20 a routine-rate review needs (decision 5; _yardstick, _backed).
+        # Only those: a product type or a group the remittances name is no part of the plan, and its rate is other plans'
+        # (the map's check 4: a plan's denial was sized at the rate of the HMO type its other filing sat in, or of a named
+        # employer's group paying 120 percent)
         sched_of: dict[tuple, set] = defaultdict(set)
-        for pi, ck in enumerate(ck_of):
-            if ck is not None and PLAN_SEP in self._rg_by_prod[pi]:
-                sched_of[ck].add(self._rg_by_prod[pi])
+        for u, ck in plan_parts.items():
+            if u in self.splits:
+                sched_of[ck].add(self.splits[u].rate_group)
+        for ck, rgs in sched_of.items():
+            if ck in self.splits:
+                rgs.add(self.splits[ck].rate_group)
         self._siblings = {(rg, ck): sorted(rgs - {rg}) for ck, rgs in sched_of.items() if len(rgs) > 1 for rg in rgs}
         self._ck_by_prod = ck_of
         self._near_splits: dict[tuple, list] = {}
@@ -2727,12 +2756,15 @@ class Detector:
     def _own_products_out(self, want: list, ck_of: list, per_of: array, comp_of: bytearray, held: bytearray) -> list:
         """The t pass's keys with the named products a type leaves to the named-product pass taken out (decision 6). A
         product with PLAN_UNIT_MIN clean lines in a type and a rate of its own (PLAN_MIN lines at one amount, a clear
-        majority) is measured on its own schedule where the type holds another such product, or where its rates differ
-        from the rest of the type's lines (fix7c's test: PLAN_DIFFER_MIN codes or more, on more codes than agree): the
-        type's schedule would hold it to another product's rate (the map's check 3: two HMO products, one paid 70 percent
-        on 20 lines, the other 80 percent on 60, read as one schedule at 80 percent, and the first's visits listed short).
-        A product alone in its type with lines that pay alike stays: the type's rates are its own (and the type takes its
-        label where it is more than half of it)."""
+        majority) is measured on its own schedule where its rates differ from the rest of the type's lines, another such
+        product's among them (fix7c's test: PLAN_DIFFER_MIN codes or more, on more codes than agree): the type's schedule
+        would hold it to another product's rate (the map's check 3: two HMO products, one paid 70 percent on 20 lines, the
+        other 80 percent on 60, read as one schedule at 80 percent, and the first's visits listed short). A product whose
+        lines pay what the rest of its type pays stays, beside another such product too: the type's rates are its own (and
+        the type takes its label where it is more than half of it). Taken out, two products paying the type's one rate left
+        its small products too few lines to be read, its thin codes no rate, its rates fewer lines than a routine-rate
+        review needs, and a product the named-product pass could not read apart in the base at the network's fees (the
+        map's check 4)."""
         lines = self.lines
         n_of: Counter = Counter()
         amt: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))     # (type, product key or None) -> code -> amounts
@@ -2760,18 +2792,15 @@ class Detector:
                 large[tk][ck] = rates
         out: set = set()
         for tk, members in large.items():
-            if len(members) > 1:
-                out.update((tk, ck) for ck in members)
-                continue
-            ((ck, rates),) = members.items()
-            rest: dict[tuple, Counter] = defaultdict(Counter)
-            for (tk2, ck2), codes in amt.items():
-                if tk2 == tk and ck2 != ck:
-                    for kk in rates:
-                        if kk in codes:
-                            rest[kk].update(codes[kk])
-            if _rates_differ(rates, rest):
-                out.add((tk, ck))
+            for ck, rates in members.items():
+                rest: dict[tuple, Counter] = defaultdict(Counter)
+                for (tk2, ck2), codes in amt.items():
+                    if tk2 == tk and ck2 != ck:
+                        for kk in rates:
+                            if kk in codes:
+                                rest[kk].update(codes[kk])
+                if _rates_differ(rates, rest):
+                    out.add((tk, ck))
         if not out:
             return want
         return [None if k is not None and (k, ck_of[pi]) in out else k for pi, k in enumerate(want)]
@@ -2814,11 +2843,13 @@ class Detector:
         i = l.get("iprod")
         if i is None:
             return False
+        from . import insurer_key as ik
         p = self.products[i]
-        if p.ptype not in ("HMO", "EPO"):
+        ptype = ik.local_type(p)        # a BlueCard plan is priced by the local network: no narrow network of its own here
+        if ptype not in ("HMO", "EPO"):
             return False
-        commonest = (self.__dict__.get("_base_type") or {}).get(p.rate_base, p.ptype)
-        return commonest != p.ptype and (self.__dict__.get("_type_n") or {}).get((p.rate_base, p.ptype), 0) < PLAN_UNIT_MIN
+        commonest = (self.__dict__.get("_base_type") or {}).get(p.rate_base, ptype)
+        return commonest != ptype and (self.__dict__.get("_type_n") or {}).get((p.rate_base, ptype), 0) < PLAN_UNIT_MIN
 
     def _key_salt(self) -> bytes | None:
         """The store's key salt for the '#' labels a page shows (ema_reports.stored_salt: read, never made; None for a store
