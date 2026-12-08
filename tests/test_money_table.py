@@ -128,7 +128,7 @@ def test_the_self_audit_counts_listed_decided_and_missing_dollars_by_row(kind):
     assert t["share_cents"] == 0.375 and t["share_n"] == 0.25
     assert t["by_kind"]["collect"]["on_table_cents"] == 19000 and t["by_kind"]["post"]["on_table_cents"] == 5000
     assert t["beside"] == {"owed_back_cents": 0, "withheld_cents": 0}
-    assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "2"
+    assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "3"
     # the counts by category and the coverage read as before
     assert a["covered_by_category"]["denial_in_window"] == {"lines": 3, "listed": 1, "reason": 1, "gap": 1}
     assert a["covered_by_category"]["short_vs_payer_rate"] == {"lines": 1, "listed": 0, "reason": 0, "gap": 1}

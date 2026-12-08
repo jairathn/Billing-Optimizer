@@ -739,10 +739,18 @@ dropped.
   payment for the code less what came in (up to EMA's own amount, said beside it: the owner's choice 2, so these figures
   dropped when 3c shipped), a short payment below the payer's rate, a second payer's share as the first payer's 835 names
   it (the patient's share and the CO-209 money, never more than EMA's balance; EMA's balance where no 835 answered the
-  service), an open balance's, a payment EMA never posted, what a payer took back and never paid again. A line with no
+  service, never cut by a first payer's line EMA wrote off by its posting rule, which that balance never held), an open
+  balance's, a payment EMA never posted, what a payer took back and never paid again. A line with no
   usual payment on file (fewer than three paid one-unit lines of the code from the payer group) is never sized by a guess:
   it is counted in the lines with its charge, never in the dollars ("U lines have no usual payment on file to size them
   ($C charged)"), and a denial of such a code that was part paid is counted apart, never judged.
+- **Denials.** The payer's newest answer pays nothing with a denial reason, on the line or written at the claim's level
+  for a line with none of its own (a claim denied as a whole, status 4, too). Each unit the answer denied counts at the
+  usual payment (two lesions of one code on one date are two units), and money the same answer paid on another line of
+  the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is no unit of its own). A second
+  payer's denial of the share the first payer left it (CO-16, information missing, for one) is a denial too, worth that
+  share less what any later payer paid, dated by the second payer's window. Detection's whole-claim denial item (no code
+  on it) holds the claim's lines.
 - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again: what
   was taken, up to what the payments left short of the largest one; nothing when the payments left reach half of it (paid
   again, or a duplicate payment returned). Dated by the window of the payer that took it back, from the day it did.
@@ -757,17 +765,26 @@ dropped.
   one named bucket: fees (AH, or CS, 72 or J1 whose reference names a fee), recouped (WO, FB, J1 above $0), returned (WO
   or FB below $0), interest (L6), claim adjustments (CS, 72), and every other reason by its code with its dollars, said on
   the takebacks and fees rows so no dollar is silent (text a file holds where a code belongs is counted as a reason that
-  could not be read, never shown). The fees make one line per payer and month: withheld, never money
+  could not be read, never shown). The entries naming one claim are one net, as detection's ledger nets them: a recoupment
+  and the payer's own adjustment naming the same claim cancel, and nothing is said taken back. The fees make one line per payer and month: withheld, never money
   on the table (recoverable $0: what to do about future payments is the owner's decision, choice 6); the owner's payment
   fee item for that payer and month (on the owner's line) lists it.
 - **Money to post, bill by bill.** A check EMA never posted (matched to none of its checks) and a check EMA posted only in
   part are judged together, bill by bill, once, so a dollar EMA holds is credited once whatever check it came on (a check
   EMA posted that RemitWatch could not match, money EMA posted on another line of the bill). A bill's 835 money is every
-  remittance from Production's first posting: a payment inside three weeks of EMA's newest posting counts when it takes
-  money back or when EMA posted its check (a second payer's recent payment never hides the primary's shortfall), less
-  what a payer took back from a whole payment naming the bill (the 835's PLB, which EMA applies to the claim's line)
-  beyond what the bill's own reversals took back. EMA's money is its insurance money on the bill's lines, less what a
-  payer that sent no remittance for the bill posted (a second payer that paid on paper). What is missing, up to what the
+  remittance from Production's first posting, and every check EMA posted whatever day the payer paid it (a check paid
+  days before Production's first posting and posted on it is checked like any other): a payment inside three weeks of
+  EMA's newest posting counts when it takes money back or when EMA posted its check (a second payer's recent payment
+  never hides the primary's shortfall), less what a payer took back from a whole payment naming one of the bill's claims
+  (the 835's PLB, which EMA applies to the claim's line) beyond what that claim's own reversals took back (a takeback
+  naming the corrected claim counts whole). A remittance a recoupment netted to $0 still paid its claims: its money is
+  checked like a check's. Money a payer paid at the claim's level is a service of the bill with no code: all of a claim
+  answered with no service line (such a claim is never counted as never answered), and the part above the lines
+  (interest, for one) on a check EMA never posted. EMA's money is its insurance money on the bill's lines, less what a
+  payer that sent no remittance for the bill posted (a second payer that paid on paper), and less what EMA holds on a
+  service as one of that service's own payments keyed twice when no other payment of the bill has that amount (a posting
+  to correct, never a payment of another service's). Detection's item for a payment EMA never posted (one per payment,
+  no code on it) holds the lines of the money that payment paid. What is missing, up to what the
   checks paid, is placed service by service: a service one payer paid the same amount twice while EMA holds one is
   counted apart (a possible refund, on a check EMA never posted too; a payment of another amount is a supplement, to
   post); then what the checks EMA never posted paid each service ("check never posted"), then what EMA left short on each
@@ -798,13 +815,19 @@ dropped.
   the audit runs): the claims with no answer since the newest remittance when the kind rests on the 835s, plus the
   largest stale EMA report's when it rests on Production. The total is blindness's own figure, once. The figure leaves
   them out; the words give the day of the reading. Payments EMA never posted also counts, apart, the 835 payments it cannot check against EMA's postings: too
-  recent (inside three weeks of EMA's newest posting) or outside the span the Production report covers.
+  recent (inside three weeks of EMA's newest posting) or outside the span the Production report covers, with their
+  dollars. A recent payment RemitWatch could not match is never guessed into EMA's money: what is short for sure is on
+  the table, and the recent payment is named apart until EMA's postings reach three weeks past it. A rule the audit
+  could not run, or EMA's lines missing, is said with what it leaves out ("Left out of these figures, never counted as
+  none: ..."), and a rule that could not run is said on Today's line too.
 - **Safe mode.** When safe mode held the lists as the audit ran, the panel says so: the lists were the ones kept from
   before the last run.
 - **Week by week.** One entry per ISO week, 26 weeks, the newest audit of each week (a run by hand that week replaces the
   week's figure; every audit stays in the history). A week the audit did not run is a hole that says "not measured",
   never filled. New gaps are counted against the newest audit of an earlier week, so a run by hand in the same week keeps
-  the week's new gaps and their alert (AUDIT_GAPS, keyed by the week).
+  the week's new gaps and their alert (AUDIT_GAPS, keyed by the week). A rerun that finds a line no mail named mails the
+  week's alert again, a second press the same day included; on the Vercel site the record of what was mailed keeps each
+  alert's mail figure, so it never marks as mailed an alert that now names more.
 - **When it runs.** Once per ISO week (Monday to Sunday): the audit is due when no audit of the week exists, and a run by
   hand counts for its week. A server audits by itself in the first cycle of each week, before that cycle's weekly email,
   so the email carries the week's figure. On Vercel the audit runs in the run that follows a press of Run the analysis

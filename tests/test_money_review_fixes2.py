@@ -13,6 +13,13 @@ note or past their window.
 Each scenario states the money it holds; the audit's lines, notes and lines past their window must hold exactly those
 dollars, on the right row, on the server's file store, the compact store of the serverless host and that store's image.
 
+Section 7 holds what the verification of the second round found: a check EMA posted is checked whatever day the payer
+paid it (Production's first days), a check a recoupment netted to $0 still paid its claims, money a payer paid at the
+claim's level is money to post (and answers the claim), a recoupment its own adjustment cancels took nothing, a takeback
+naming a corrected claim is taken from it even beside a reversal, a second payer's paper money never hides the primary's,
+one of a service's payments EMA keyed twice never pays another service's check, EMA's write-off never cuts the second
+payer's balance, and detection's item for an unposted payment holds the audit's line for it.
+
 Invented data only: made-up claim ids, payers and amounts (the builders of tests/test_selfcheck.py and
 tests/test_audit_money_rules.py).
 """
@@ -517,3 +524,298 @@ def test_each_figure_opens_its_own_lines_and_dollars_when_two_kinds_share_a_serv
                 assert (len(rows), got) == (n, cents), (key, lst, rows)
     finally:
         copy.close()
+
+
+# ===================================================== 7. what the verification of the second round found (bills 901 to 992)
+def primary_paid_just_before_the_span_then_second_payer_never_posted(c) -> dict:
+    """Bill 901's 99213 (service May 4). The primary paid $90 on May 28 on a check EMA posted on Jun 1 (the first posting
+    Production holds: its check is matched), so EMA's line holds that $90. The second payer paid $30 on Sep 2 on a check
+    EMA never posted. EMA holds none of the $30: $30 to post."""
+    lk = remit(c, "2026-05-28", "ZZ00T0901C001", [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], "2026-05-04")])[0]
+    ema_check(c, "CHK-901", "2026-06-01", "2026-06-01", trace_key=tk_of(c, lk))
+    remit(c, "2026-09-02", "ZZ00T0901C001", [("99213", 150, 30, [("OA", "23", 120)], "2026-05-04")], status="2",
+          payer="AETNA", payer_id="AE001")
+    ema_line(c, 901, svc="2026-05-04", cpt="99213", bill="ZZ00T0901", secondary_payer="AETNA", ins_paid=9000, balance=3000,
+             last_ins_paid="2026-06-01", status_class="pending", first_charge_posted="2026-05-05")
+    return {"not_posted": 3000}
+
+
+def paid_before_the_span_taken_back_in_it_and_paid_again_never_posted(c) -> dict:
+    """Bill 902's 99213. Paid $90 on May 28 (check posted Jun 1), taken back on Jul 10 on a check EMA posted (EMA holds $0
+    now), paid $90 again on Sep 2 on a check EMA never posted. The payers net paid $90; EMA holds $0: $90 to post."""
+    lk = remit(c, "2026-05-28", "ZZ00T0902C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-05-04")])[0]
+    ema_check(c, "CHK-902a", "2026-06-01", "2026-06-01", trace_key=tk_of(c, lk))
+    lk = remit(c, "2026-07-10", "ZZ00T0902C001", [("99213", -150, -90, [("CO", "45", -60)], "2026-05-04")], status="22")[0]
+    tk = tk_of(c, lk)
+    c.execute("UPDATE transactions SET payment_amount_cents = 5000 WHERE transaction_key = ?", (tk,))
+    ema_check(c, "CHK-902b", "2026-07-12", "2026-07-12", trace_key=tk)
+    remit(c, "2026-09-02", "ZZ00T0902C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-05-04")])
+    ema_line(c, 902, svc="2026-05-04", cpt="99213", bill="ZZ00T0902", ins_paid=0, balance=15000, status_class="pending",
+             first_charge_posted="2026-05-05")
+    return {"not_posted": 9000}
+
+
+def primary_paid_inside_the_span_then_second_payer_never_posted(c) -> dict:
+    """As bill 901, the primary's $90 paid Jun 20, inside the span: $30 to post."""
+    lk = remit(c, "2026-06-20", "ZZ00T0903C001", [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], "2026-05-04")])[0]
+    ema_check(c, "CHK-903", "2026-06-25", "2026-06-25", trace_key=tk_of(c, lk))
+    remit(c, "2026-09-02", "ZZ00T0903C001", [("99213", 150, 30, [("OA", "23", 120)], "2026-05-04")], status="2",
+          payer="AETNA", payer_id="AE001")
+    ema_line(c, 903, svc="2026-05-04", cpt="99213", bill="ZZ00T0903", secondary_payer="AETNA", ins_paid=9000, balance=3000,
+             last_ins_paid="2026-06-25", status_class="pending", first_charge_posted="2026-05-05")
+    return {"not_posted": 3000}
+
+
+def posted_short_on_a_check_paid_just_before_the_span(c) -> dict:
+    """One check, paid May 28, pays bill 904's 99213 $90 and bill 905's 99212 $60. EMA posted it on Jun 1 (the first day
+    Production holds: the check is matched) and holds bill 904's $90 and $0 on bill 905: $60 to post."""
+    tk = check(c, "2026-05-28", [("ZZ00T0904", "2026-05-04", "99213", 90), ("ZZ00T0905", "2026-05-04", "99212", 60)])
+    ema_check(c, "CHK-904", "2026-06-01", "2026-06-01", trace_key=tk)
+    ema_line(c, 904, svc="2026-05-04", cpt="99213", bill="ZZ00T0904", ins_paid=9000, balance=0, status_class="paid",
+             first_charge_posted="2026-05-05")
+    ema_line(c, 905, svc="2026-05-04", cpt="99212", bill="ZZ00T0905", charges=10000, ins_charges=10000, ins_paid=0,
+             balance=10000, status_class="pending", first_charge_posted="2026-05-05")
+    return {"not_posted": 6000}
+
+
+def _netted_to_zero(method: str):
+    def build(c) -> dict:
+        """Bill 921's 99213 is paid $90 on a remittance whose PLB WO recoups $90 of bill 922's earlier overpayment: the check
+        is $0. EMA never posted bill 921's $90 (its line holds $0, balance open): $90 to post."""
+        lk = remit(c, "2026-09-02", "ZZ00T0921C001", [("99213", 150, 90, [("CO", "45", 60)], SVC2)], method=method)[0]
+        tk = tk_of(c, lk)
+        c.execute("UPDATE transactions SET payment_amount_cents = 0 WHERE transaction_key = ?", (tk,))
+        plb(c, tk, "WO", "ZZ00T0922C001", 9000, "TESTCARE HEALTH", "2026-09-02")
+        ema_line(c, 921, svc=SVC2, cpt="99213", bill="ZZ00T0921", ins_paid=0, balance=15000, status_class="pending",
+                 first_charge_posted="2026-08-21")
+        c.commit()
+        return {"not_posted": 9000}
+    return build
+
+
+def claim_answered_at_its_level_only_on_a_check_never_posted(c) -> dict:
+    """Bill 991's claim is paid $90 with no service line (the payer answered the claim at its level only), on a check EMA
+    never posted. EMA's 99213 holds $0: $90 to post, never "never answered"."""
+    lk = remit(c, "2026-09-02", "ZZ00T0991C001", [("99213", 150, 90, [("CO", "45", 60)], SVC2)])[0]
+    c.execute("DELETE FROM adjustments WHERE line_key = ?", (lk,))
+    c.execute("DELETE FROM lines WHERE line_key = ?", (lk,))
+    c.execute("""UPDATE claims SET line_count = 0, line_charge_total_cents = 0, line_paid_total_cents = 0,
+                 claim_paid_minus_lines_cents = 9000 WHERE patient_control_number = 'ZZ00T0991C001'""")
+    c.commit()
+    ema_line(c, 991, svc=SVC2, cpt="99213", bill="ZZ00T0991", ins_paid=0, balance=15000, status_class="pending",
+             first_charge_posted="2026-08-21")
+    return {"not_posted": 9000}
+
+
+def claim_answered_at_its_level_only_on_a_check_ema_posted(c) -> dict:
+    """The same claim on a check EMA matched and posted on its 99213: nothing to post, and never "never answered"."""
+    lk = remit(c, "2026-09-02", "ZZ00T0993C001", [("99213", 150, 90, [("CO", "45", 60)], SVC2)])[0]
+    tk = tk_of(c, lk)
+    c.execute("DELETE FROM adjustments WHERE line_key = ?", (lk,))
+    c.execute("DELETE FROM lines WHERE line_key = ?", (lk,))
+    c.execute("UPDATE claims SET line_count = 0 WHERE patient_control_number = 'ZZ00T0993C001'")
+    c.commit()
+    ema_check(c, "CHK-993", "2026-09-05", "2026-09-05", trace_key=tk)
+    ema_line(c, 993, svc=SVC2, cpt="99213", bill="ZZ00T0993", ins_paid=9000, contractual=6000, balance=0, status_class="paid",
+             first_charge_posted="2026-08-21")
+    return {}
+
+
+def claim_paid_above_its_lines_on_a_check_never_posted(c) -> dict:
+    """Bill 992's claim is paid $95 ($90 on its 99213 and $5 of interest at the claim's level), on a $95 check EMA never
+    posted: $95 to post."""
+    lk = remit(c, "2026-09-02", "ZZ00T0992C001", [("99213", 150, 90, [("CO", "45", 60)], SVC2)])[0]
+    tk = tk_of(c, lk)
+    c.execute("""UPDATE claims SET paid_cents = 9500, line_count = 1, line_paid_total_cents = 9000, claim_paid_minus_lines_cents = 500
+                 WHERE transaction_key = ?""", (tk,))
+    c.execute("UPDATE transactions SET payment_amount_cents = 9500, claim_paid_total_cents = 9500 WHERE transaction_key = ?", (tk,))
+    c.commit()
+    ema_line(c, 992, svc=SVC2, cpt="99213", bill="ZZ00T0992", ins_paid=0, balance=15000, status_class="pending",
+             first_charge_posted="2026-08-21")
+    return {"not_posted": 9500}
+
+
+def recoupment_cancelled_by_its_own_adjustment(c) -> dict:
+    """Bill 931's 99213 is paid $90 on a check EMA matched, and EMA holds $0 on it (posted short). A later payment carries a
+    PLB WO of $90 naming bill 931 and a PLB CS of -$90 naming bill 931: the payer's own adjustment cancels the recoupment.
+    Nothing was taken back: $90 to post."""
+    tk = check(c, "2026-09-01", [("ZZ00T0931", SVC2, "99213", 90)])
+    ema_check(c, "CHK-931", "2026-09-05", "2026-09-05", trace_key=tk)
+    ema_line(c, 931, svc=SVC2, cpt="99213", bill="ZZ00T0931", ins_paid=0, balance=15000, status_class="pending",
+             first_charge_posted="2026-08-21")
+    lk = remit(c, "2026-09-10", "ZZ00T0932C001", [("99212", 100, 60, [("CO", "45", 40)], SVC2)])[0]
+    tk2 = tk_of(c, lk)
+    plb(c, tk2, "WO", "ZZ00T0931C001", 9000, "TESTCARE HEALTH", "2026-09-10")
+    plb(c, tk2, "CS", "ZZ00T0931C001", -9000, "TESTCARE HEALTH", "2026-09-10")
+    ema_check(c, "CHK-932", "2026-09-12", "2026-09-12", trace_key=tk2)
+    ema_line(c, 932, svc=SVC2, cpt="99212", bill="ZZ00T0932", charges=10000, ins_charges=10000, ins_paid=6000, balance=0,
+             status_class="paid", first_charge_posted="2026-08-21")
+    return {"not_posted": 9000}
+
+
+def _claim_on(c, tk: str, n: int, pcn: str, status: str, code: str, dos: str, charge: int, paid: int) -> None:
+    """One more claim (one line, cents) on an existing remittance: a reversal (status 22) and its corrected claim on the
+    same check, as a payer sends them."""
+    paid_on, trace = c.execute("SELECT payment_date, trace_number FROM transactions WHERE transaction_key = ?", (tk,)).fetchone()
+    ck = f"{tk}-X{n}"
+    c.execute("""INSERT INTO claims (claim_key, transaction_key, patient_control_number, claim_status_code, charge_cents, paid_cents,
+                 claim_filing_indicator, payer_name, payer_id, payment_date, trace_number, statement_from, statement_to)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (ck, tk, pcn, status, charge, paid, "CI", "TESTCARE HEALTH", "TC001", paid_on,
+                                                        trace, dos, dos))
+    c.execute("""INSERT INTO lines (line_key, claim_key, transaction_key, procedure_code, charge_cents, paid_cents, allowed_cents,
+                 paid_units, service_date, patient_control_number, claim_status_code, payer_name, payer_id, payment_date)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (f"{ck}-L0", ck, tk, code, charge, paid, paid, 1, dos, pcn, status,
+                                                            "TESTCARE HEALTH", "TC001", paid_on))
+    c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
+                 VALUES (?,?,?,?,?,?,?)""", (tk, ck, f"{ck}-L0", "line", "CO", "45", charge - paid))
+    c.commit()
+
+
+def plb_recoupment_on_a_bill_whose_reversal_was_paid_again(c) -> dict:
+    """Bill 851's 99213. Jul 1: paid $90 on a check EMA matched and posted. Aug 3: on one check EMA matched and posted (it
+    also pays bill 853's 99212 $100), the payer reversed the claim (-$90) and paid the corrected claim (C002) $70. Sep 10:
+    the payer took $30 of the corrected payment back from another check (a PLB WO naming the corrected claim), and EMA
+    applied the -$30 to bill 851's line. The payers paid the bill $40 net and EMA holds $40: nothing to post (the $30 is
+    the PLB account's)."""
+    first = remit(c, "2026-07-01", "ZZ00T0851C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-06-20")])[0]
+    ema_check(c, "CHK-851A", "2026-07-06", "2026-07-06", trace_key=tk_of(c, first))
+    lk = remit(c, "2026-08-03", "ZZ00T0853C001", [("99212", 150, 100, [("CO", "45", 50)], "2026-07-20")])[0]
+    tk = tk_of(c, lk)
+    _claim_on(c, tk, 1, "ZZ00T0851C001", "22", "99213", "2026-06-20", -15000, -9000)
+    _claim_on(c, tk, 2, "ZZ00T0851C002", "1", "99213", "2026-06-20", 15000, 7000)
+    c.execute("UPDATE transactions SET payment_amount_cents = 8000 WHERE transaction_key = ?", (tk,))
+    c.commit()
+    ema_check(c, "CHK-851B", "2026-08-06", "2026-08-06", trace_key=tk)
+    ema_line(c, 853, svc="2026-07-20", cpt="99212", bill="ZZ00T0853", ins_paid=10000, contractual=5000, balance=0,
+             status_class="paid", first_charge_posted="2026-07-21")
+    other = remit(c, "2026-09-10", "ZZ00T0852C001", [("99212", 150, 100, [("CO", "45", 50)], "2026-08-20")])[0]
+    tk = tk_of(c, other)
+    c.execute("UPDATE transactions SET payment_amount_cents = 7000 WHERE transaction_key = ?", (tk,))
+    plb(c, tk, "WO", "ZZ00T0851C002", 3000, "TESTCARE HEALTH", "2026-09-10")
+    ema_check(c, "CHK-852", "2026-09-14", "2026-09-14", trace_key=tk)
+    ema_line(c, 851, svc="2026-06-20", cpt="99213", bill="ZZ00T0851", ins_paid=4000, contractual=8000, balance=3000,
+             status_class="pending", first_charge_posted="2026-06-21")
+    ema_line(c, 852, svc="2026-08-20", cpt="99212", bill="ZZ00T0852", ins_paid=10000, contractual=5000, balance=0,
+             status_class="paid", first_charge_posted="2026-08-21")
+    return {}
+
+
+def posted_short_and_a_second_payer_on_paper(c) -> dict:
+    """Bill 850's 99213. The primary paid $90 on Sep 1 on a check EMA matched; EMA posted $60 of it. Aetna, the second
+    payer, paid $30 on paper (no remittance) and EMA posted it as Aetna's. EMA holds $90 = $60 of the primary's and $30 of
+    Aetna's: the primary's other $30 is still to post."""
+    posted = check(c, "2026-09-01", [("ZZ00T0850", SVC2, "99213", 90)])
+    ema_check(c, "CHK-850", "2026-09-05", "2026-09-05", trace_key=posted)
+    ema_line(c, 850, svc=SVC2, cpt="99213", bill="ZZ00T0850", secondary_payer="AETNA", ins_paid=9000, contractual=6000,
+             balance=0, last_ins_paid="2026-09-25", status_class="paid", first_charge_posted="2026-08-21")
+    payment(c, 850, "2026-09-05", 6000, svc=SVC2, cpt="99213", check="CHK-850")
+    payment(c, 850, "2026-09-25", 3000, svc=SVC2, cpt="99213", check="PAPER-850", role="secondary", payer="Aetna")
+    return {"not_posted": 3000}
+
+
+def posted_twice_by_ema_beside_a_check_never_posted(c) -> dict:
+    """Bill 862. A check EMA matched pays its 99212 $60, and EMA keyed that payment twice ($120 on the 99212). A check EMA
+    never posted pays its 99213 $90; EMA's 99213 holds $0. The $90 is to post: the $60 EMA holds beyond the 835 on the
+    99212 is that service's own payment over again, never a payment of the 99213's (bill 768's case, where EMA's extra is
+    the other check's amount, stays nothing to post)."""
+    posted = check(c, "2026-09-01", [("ZZ00T0862", SVC2, "99212", 60)])
+    ema_check(c, "CHK-862", "2026-09-05", "2026-09-05", trace_key=posted)
+    check(c, "2026-09-02", [("ZZ00T0862", SVC2, "99213", 90)])
+    ema_line(c, 862, svc=SVC2, cpt="99212", bill="ZZ00T0862", charges=10000, ins_charges=10000, ins_paid=12000, contractual=0,
+             balance=-2000, status_class="paid")
+    ema_line(c, 862, svc=SVC2, cpt="99213", bill="ZZ00T0862", ins_paid=0, balance=15000, status_class="pending")
+    return {"not_posted": 9000}
+
+
+def written_off_in_part_and_a_second_payer_only_ema_names(c) -> dict:
+    """Bill 853's 99213 (no remittance on file: the primary answered on paper). The primary paid $30 and denied the rest
+    (CO-197) on Sep 5; EMA posted the $30, wrote the denied $60 off by its posting rule that day, and its balance is the
+    $20 coinsurance, for Aetna, the second payer on file, never billed. Two payers' money: the primary's $60 (usual $90 less
+    the $30 paid: an appeal) and Aetna's $20 (EMA's balance never held the $60 it wrote off)."""
+    ema_line(c, 853, svc=SVC2, cpt="99213", bill="ZZ00T0853", secondary_payer="AETNA", charges=15000, ins_charges=15000,
+             ins_paid=3000, contractual=4000, nonroutine=6000, noncontractual=6000, balance=2000,
+             denial_first_posted="2026-09-05", last_ins_paid="2026-09-05", first_charge_posted="2026-08-21",
+             status_class="pending")
+    payment(c, 853, "2026-09-05", 3000, svc=SVC2, cpt="99213", check="PAPER-853")
+    c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
+                 first_posted, last_posted) VALUES (853, ?, '99213', 'CO', '197', 'auth', 'TESTCARE HEALTH', 0, 6000, 1, ?, ?)""",
+              (SVC2, "2026-09-05", "2026-09-05"))
+    c.commit()
+    return {"denials": 6000, "second_payer": 2000}
+
+
+def never_posted_and_posted_short_on_one_service(c) -> dict:
+    """Bill 858's 99213 is paid $60 on a check EMA matched (but did not post to the bill) and $40 on a check EMA never
+    posted. EMA's line holds $0: $100 to post, on one line."""
+    posted = check(c, "2026-09-01", [("ZZ00T0858", SVC2, "99213", 60)])
+    ema_check(c, "CHK-858", "2026-09-05", "2026-09-05", trace_key=posted)
+    check(c, "2026-09-02", [("ZZ00T0858", SVC2, "99213", 40)])
+    ema_line(c, 858, svc=SVC2, cpt="99213", bill="ZZ00T0858", ins_paid=0, balance=15000, status_class="pending")
+    return {"not_posted": 10000}
+
+
+def posted_short_on_the_service_ema_left_empty(c) -> dict:
+    """One check pays bill 860's 99213 $90 (EMA posted it) and its 99212 $60 (EMA's line holds $0): $60 to post."""
+    posted = check(c, "2026-09-01", [("ZZ00T0860", SVC2, "99213", 90), ("ZZ00T0860", SVC2, "99212", 60)])
+    ema_check(c, "CHK-860", "2026-09-05", "2026-09-05", trace_key=posted)
+    ema_line(c, 860, svc=SVC2, cpt="99213", bill="ZZ00T0860", ins_paid=9000, balance=0, status_class="paid")
+    ema_line(c, 860, svc=SVC2, cpt="99212", bill="ZZ00T0860", charges=10000, ins_charges=10000, ins_paid=0, balance=10000,
+             status_class="pending")
+    return {"not_posted": 6000}
+
+
+VERIFIED = {f.__name__: f for f in (primary_paid_just_before_the_span_then_second_payer_never_posted,
+                                    paid_before_the_span_taken_back_in_it_and_paid_again_never_posted,
+                                    primary_paid_inside_the_span_then_second_payer_never_posted,
+                                    posted_short_on_a_check_paid_just_before_the_span,
+                                    claim_answered_at_its_level_only_on_a_check_never_posted,
+                                    claim_answered_at_its_level_only_on_a_check_ema_posted,
+                                    claim_paid_above_its_lines_on_a_check_never_posted,
+                                    recoupment_cancelled_by_its_own_adjustment,
+                                    plb_recoupment_on_a_bill_whose_reversal_was_paid_again,
+                                    posted_short_and_a_second_payer_on_paper,
+                                    posted_twice_by_ema_beside_a_check_never_posted,
+                                    written_off_in_part_and_a_second_payer_only_ema_names,
+                                    never_posted_and_posted_short_on_one_service,
+                                    posted_short_on_the_service_ema_left_empty)}
+VERIFIED.update({f"claim_paid_on_a_check_a_recoupment_took_to_zero_{m}": _netted_to_zero(m) for m in ("NON", "ACH")})
+
+
+@pytest.mark.parametrize("name", list(VERIFIED))
+def test_every_dollar_the_verification_named_is_counted_once_on_its_row(kind, name):
+    a, want = run(kind, VERIFIED[name])
+    assert accounted(a) == want, (accounted(a), want, lines_of(kind.conn))
+    if name == "posted_short_on_the_service_ema_left_empty":
+        assert [x[0] for x in lines_of(kind.conn)] == ["ZZ00T0860|2026-08-20|99212"], lines_of(kind.conn)
+    if name == "plb_recoupment_on_a_bill_whose_reversal_was_paid_again":
+        assert a["plb"]["recouped_cents"] == 3000, a["plb"]
+
+
+def test_a_recoupment_its_own_adjustment_cancels_is_never_said_taken_back(kind):
+    a, want = run(kind, recoupment_cancelled_by_its_own_adjustment)
+    assert accounted(a) == want
+    assert (a["plb"]["recouped_cents"], a["plb"]["adjustment_cents"], a["plb"]["total_cents"]) == (0, 0, 0), a["plb"]
+    notes = " ".join(n for r in sc.money_table(kind.conn, AFTER)["latest"]["rows"] for n in r["notes"])
+    assert "took back" not in notes, notes
+
+
+def test_detections_not_posted_item_holds_the_line_of_the_payment_it_lists(kind):
+    """A check EMA never posted pays bill 911's 99213 $90. Detection lists that payment on Work now the way
+    ema_checks.unposted_remits makes its item (one per 835 payment: the payment's key, its one claim's id and first date of
+    service, no code). It is the same money as the audit's line: on the lists, never a gap and never a new alert."""
+    c = kind.conn
+    span(c)
+    audit(c, "2026-11-12")                          # last week's audit: nothing to post yet
+    lk = remit(c, "2026-09-01", "ZZ00T0911C001", [("99213", 150, 90, [("CO", "45", 60)], SVC2)])[0]
+    tk = tk_of(c, lk)
+    ema_line(c, 911, svc=SVC2, cpt="99213", bill="ZZ00T0911", ins_paid=0, balance=15000, status_class="pending",
+             first_charge_posted="2026-08-21")
+    add_item(c, "F-rnp-911", signal="REMIT_NOT_POSTED", category="fees", actionable="review", transaction_key=tk,
+             patient_control_number="ZZ00T0911C001", service_date=SVC2, procedure_code=None, payment_date="2026-09-01",
+             shortfall_cents=9000, expected_cents=9000, carc=None, title="Paid $90.00 by TESTCARE HEALTH: not posted in EMA")
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    r = a["rows"]["not_posted"]
+    assert (r["listed_n"], r["listed_cents"], r["gap_n"], r["gap_cents"]) == (1, 9000, 0, 0), (r, lines_of(kind.conn))
+    assert not a["alert"] and a["new_big_gaps"] == 0, (a["alert"], a["new_big_gaps"])
+    assert [x["finding_id"] for x in gaps(kind.conn, lst="listed")] == ["F-rnp-911"]

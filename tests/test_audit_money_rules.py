@@ -678,7 +678,7 @@ def test_the_first_audit_with_the_new_rules_names_them_and_the_gaps_stay_money_t
     kind.reopen()
     c = kind.conn
     a = audit(c)
-    assert a["audit_version"] == "2" and a["new_rules"] is True and a["alert"]
+    assert a["audit_version"] == sc.AUDIT_VERSION and a["new_rules"] is True and a["alert"]
     # the new gaps' figures mean what gaps_n and gaps_cents mean (money to recover: the denial and the takeback); every new
     # gap of any kind raises the alert (decision 9) and is counted in it, the credit and the fees by kind beside them
     assert (a["gaps_n"], a["gaps_cents"]) == (2, 18000)
@@ -691,9 +691,30 @@ def test_the_first_audit_with_the_new_rules_names_them_and_the_gaps_stay_money_t
     assert "2 new lines with money to recover" in title and "$180" in title
     assert "1 credit to refund or fix" in title and "$45" in title and "payment fees" in title and "$15" in title
     assert "first audit with its new rules" in title
+    # every version's new rules since the one it is counted against: 2's and 3's
+    assert "takebacks, credits" in title and "claims denied as a whole" in title, title
     assert "—" not in title and "_" not in title
     nxt = audit(c, "2026-11-29")
     assert nxt["new_rules"] is False and nxt["new_gaps_n"] == nxt["new_big_gaps"] == 0
+
+
+def test_the_first_audit_after_the_verification_rules_names_only_them(kind):
+    """An audit by version 2's rules, then this build's: the new lines are named as counted for the first time by version
+    3's rules only (a whole claim's denial among them)."""
+    c = kind.conn
+    usual(c)
+    audit(c, "2026-11-15")
+    s = json.loads(c.execute("SELECT summary FROM selfcheck_audits").fetchone()[0])
+    s["audit_version"] = "2"
+    c.execute("UPDATE selfcheck_audits SET summary = ?", (json.dumps(s),))
+    c.commit()
+    remit(c, "2026-10-01", "ZZ00T0951C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)], status="4")
+    kind.reopen()
+    c = kind.conn
+    a = audit(c)
+    assert a["new_rules"] is True and a["rules_since"] == "2" and a["new_gaps_n"] == 1
+    title = next(x for x in sc.alert_candidates(c, today=TODAY) if x["kind"] == "AUDIT_GAPS")["title"]
+    assert "claims denied as a whole" in title and "takebacks, credits" not in title, title
 
 
 def test_a_new_credit_alone_raises_the_alert_with_no_money_to_recover(kind):
@@ -928,7 +949,7 @@ def test_the_server_cycle_counts_a_credit_a_takeback_and_a_fee(tmp_path, monkeyp
         meta = sc.meta_get(conn, sc.K_AUDIT)
         rows = meta["latest"]["rows"]
         assert _kinds_counted(rows) == {"credits": 1, "takebacks": 1, "fees": 1}, {k: rows[k] for k in ("credits", "takebacks", "fees")}
-        assert meta["latest"]["audit_version"] == "2" and meta["latest"]["plb"]["fee_cents"] == 1250
+        assert meta["latest"]["audit_version"] == sc.AUDIT_VERSION and meta["latest"]["plb"]["fee_cents"] == 1250
         # privacy: the cycle's own figures and meta hold counts, dollars, codes and row keys only, never a line's key
         for blob in (json.dumps(meta), json.dumps(au)):
             assert "|" not in blob and "ZZ00T0901" not in blob and "credit|" not in blob, blob[:300]
@@ -1059,3 +1080,124 @@ def test_the_data_tab_says_a_payers_reason_in_words_and_never_a_lines_own_dates(
     timely = page["timely"]
     assert "denied as filed late, with a timely send on file" in timely, timely
     assert not re.search(r"\d{4}-\d{2}-\d{2}", timely), timely
+
+
+# ============================================================================== 12. denials no line held (the verification of 0b08e9d)
+def _denied_lines(c) -> list[tuple]:
+    return sorted((x["key"], x["category"], x["cents"]) for lst in ("gap", "listed", "held") for x in gaps(c, lst=lst))
+
+
+def _whole_claim(c, how: str) -> None:
+    """Bill 951's 99213 (usual $90 for this payer) is denied outright, CO-197 (no authorization), and nothing came since. EMA
+    shows it denied with its $150 open. The payer said so in one of two usual ways: the claim's status 4 (denied), or status
+    1 with the CO-197 written at the claim's level (the line paid $0 with no reason of its own)."""
+    usual(c)
+    if how == "status_4":
+        remit(c, "2026-10-01", "ZZ00T0951C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)], status="4")
+    else:
+        lk = remit(c, "2026-10-01", "ZZ00T0951C001", [("99213", 150, 0, [], SVC)], status="1")[0]
+        ck, tk = c.execute("SELECT claim_key, transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()
+        c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
+                     VALUES (?,?,?,?,?,?,?)""", (tk, ck, None, "claim", "CO", "197", 15000))
+        c.commit()
+    ema_line(c, 951, svc=SVC, cpt="99213", bill="ZZ00T0951", balance=15000, status_class="denied",
+             first_charge_posted="2026-09-21")
+
+
+@pytest.mark.parametrize("how", ["status_4", "claim_level_reason"])
+def test_a_whole_claim_denial_is_money_to_collect(kind, how):
+    """A claim the payer denied as a whole (status 4, detection's CLAIM_DENIED_UNPAID) or with its reason at the claim's
+    level is a denial: $90 to collect, never "answered, so nothing" (the never-answered rule sees the answer)."""
+    _whole_claim(kind.conn, how)
+    kind.reopen()
+    a = audit(kind.conn)
+    d = a["rows"]["denials"]
+    assert (d["gap_n"], d["gap_cents"]) == (1, 9000), (d["gap_n"], d["gap_cents"], _denied_lines(kind.conn))
+    assert a["totals"]["on_table_cents"] == 9000
+
+
+def test_a_whole_claim_denial_detection_lists_is_on_the_lists(kind):
+    """The same status-4 denial with detection's whole-claim item (CLAIM_DENIED_UNPAID: the claim, no code) on Work now:
+    the item holds the line (selfcheck._line_entries), so the $90 is on the lists."""
+    c = kind.conn
+    _whole_claim(c, "status_4")
+    add_item(c, "F-cdu-951", signal="CLAIM_DENIED_UNPAID", patient_control_number="ZZ00T0951C001", service_date=SVC,
+             procedure_code=None, payment_date="2026-10-01", shortfall_cents=15000, expected_cents=15000)
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    assert (d["listed_n"], d["listed_cents"], d["gap_n"]) == (1, 9000, 0), (d["listed_n"], d["gap_n"], _denied_lines(kind.conn))
+
+
+def test_a_line_denial_is_still_a_gap(kind):
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-10-01", "ZZ00T0951C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)], status="1")
+    ema_line(c, 951, svc=SVC, cpt="99213", bill="ZZ00T0951", balance=15000, status_class="denied",
+             first_charge_posted="2026-09-21")
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    assert (d["gap_n"], d["gap_cents"]) == (1, 9000)
+
+
+def _second_payer_world(c, second_answer: list | None) -> None:
+    """Bill 961's 99213: the primary paid $90 on Sep 1, leaving $30 coinsurance (PR-2) for the second payer on file
+    (Aetna); EMA posted the $90 and holds $30 open. second_answer: the second payer's remittance lines (status 2) or None."""
+    usual(c)
+    remit(c, "2026-09-01", "ZZ00T0961C001", [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC2)], method="NON")
+    if second_answer is not None:
+        remit(c, "2026-09-20", "ZZ00T0961C001", second_answer, status="2", payer="AETNA", payer_id="AE001", method="NON")
+    ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", secondary_payer="AETNA", ins_paid=9000, balance=3000,
+             last_ins_paid="2026-09-05", status_class="pending", first_charge_posted="2026-08-21")
+    payment(c, 961, "2026-09-05", 9000, svc=SVC2, cpt="99213", in_835=1)
+
+
+@pytest.mark.parametrize("answer", ["denied", "not_yet", "paid"])
+def test_the_second_payers_denied_share_is_money_to_collect(kind, answer):
+    """The second payer answered the $30 with a denial it can be asked to correct (CO-16, information missing; OA-23 for
+    the primary's part): $30 to collect from it, one line. Before it answered, the same $30 is a second-payer line; once it
+    paid, nothing."""
+    c = kind.conn
+    second = {"denied": [("99213", 150, 0, [("OA", "23", 120), ("CO", "16", 30)], SVC2)], "not_yet": None,
+              "paid": [("99213", 150, 30, [("OA", "23", 120)], SVC2)]}[answer]
+    _second_payer_world(c, second)
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    lines = _denied_lines(kind.conn)
+    if answer == "paid":
+        assert a["totals"]["on_table_cents"] == 0 and lines == [], lines
+        return
+    assert a["totals"]["on_table_cents"] == 3000, (a["totals"]["on_table_cents"], lines)
+    assert [(k, cat) for k, cat, _c in lines] == [("ZZ00T0961|2026-08-20|99213",
+                                                   "denial_in_window" if answer == "denied" else "secondary_not_billed")], lines
+
+
+def test_two_denied_lines_of_one_code_on_one_date_are_both_counted(kind):
+    """Bill 971: two excisions of the same size on one date, 11402 and 11402-59 (usual $100 each), both denied CO-197:
+    $200, each unit its own usual amount."""
+    c = kind.conn
+    usual(c, code="11402", paid=100, charge=250, n=3)
+    remit(c, "2026-10-01", "ZZ00T0971C001", [("11402", 250, 0, [("CO", "197", 250)], SVC),
+                                              ("11402", 250, 0, [("CO", "197", 250)], SVC, {"mods": '["59"]'})])
+    ema_line(c, 971, svc=SVC, cpt="11402", bill="ZZ00T0971", charges=50000, ins_charges=50000, balance=50000,
+             status_class="denied", first_charge_posted="2026-09-21")
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    assert (d["gap_n"], d["gap_cents"]) == (1, 20000), (d["gap_n"], d["gap_cents"], _denied_lines(kind.conn))
+
+
+@pytest.mark.parametrize("second_line", ["denied_16", "copy_18"])
+def test_a_second_lesion_denied_beside_a_paid_one_of_the_same_code_is_counted(kind, second_line):
+    """Bill 972: 11402 paid $100 and 11402-59 (a second lesion) denied CO-16 (information missing, correctable): the first
+    lesion's $100 pays the first, never the second, so $100 is to collect. A copy of the paid line denied CO-18 (an exact
+    duplicate) is no lesion of its own: nothing."""
+    c = kind.conn
+    usual(c, code="11402", paid=100, charge=250, n=3)
+    reason = ("CO", "16", 250) if second_line == "denied_16" else ("CO", "18", 250)
+    remit(c, "2026-10-01", "ZZ00T0972C001", [("11402", 250, 100, [("CO", "45", 150)], SVC),
+                                              ("11402", 250, 0, [reason], SVC, {"mods": '["59"]'})])
+    ema_line(c, 972, svc=SVC, cpt="11402", bill="ZZ00T0972", charges=50000, ins_charges=50000, ins_paid=10000, balance=25000,
+             status_class="pending", first_charge_posted="2026-09-21")
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    want = (1, 10000) if second_line == "denied_16" else (0, 0)
+    assert (d["gap_n"], d["gap_cents"]) == want, (d["gap_n"], d["gap_cents"], _denied_lines(kind.conn))

@@ -517,7 +517,8 @@ def test_a_cell_with_no_line_reads_none_never_0(kind, tmp_path, on_day):
     """Only bill 871's $90.60, which an item lists: the not-posted row's No item and Decided cells hold no line, and nothing
     on the table is decided by a person (the All row's Decided cell). They read "none", never "$0"."""
     listed_90_60_and_a_gap_of_60_cents(kind.conn)
-    kind.conn.execute("DELETE FROM lines WHERE patient_control_number = 'ZZ00T0870C001'")
+    for table in ("lines", "claims"):           # bill 870's answer gone whole (a claim with no line is paid at its level)
+        kind.conn.execute(f"DELETE FROM {table} WHERE patient_control_number = 'ZZ00T0870C001'")
     kind.conn.commit()
     kind.reopen()
     audit(kind.conn, AFTER)
@@ -627,3 +628,28 @@ def test_the_data_tab_page_stands_on_a_damaged_audit_summary(kind, tmp_path, on_
     ops = _node(tmp_path, {"s": sc.panel(kind.conn)})["ops"]
     assert "NaN" not in ops and "[object Object]" not in ops, ops[:2000]
     assert "of an unknown day" in ops, ops[:2000]
+
+
+# ======================================= 13. what the audit could not measure is named, never counted as none
+def test_a_rule_that_could_not_run_and_emas_lines_missing_are_said_as_left_out(kind, monkeypatch, on_day):
+    """The denials rule raises (a store it cannot read) and EMA's lines are not on file: the money table's lines and the
+    email say what is left out of the figures, and Today's line that part could not be checked, never "none found" alone.
+    The error itself is never said (the bundle carries it)."""
+    import sqlite3
+
+    def broken(facts, idx):
+        raise sqlite3.OperationalError("no such column")
+    monkeypatch.setattr(sc, "_cov_denials", broken)
+    _usual_99213(kind.conn)
+    denial(kind.conn, 45)
+    kind.reopen()
+    audit(kind.conn)
+    w = sc.money_table(kind.conn, TODAY)["words"]
+    said = [x for x in w["lines"] if x.startswith("Left out of these figures")]
+    assert said == ["Left out of these figures, never counted as none: the self-audit's rule for denials could not run. The "
+                    "diagnostic bundle on the Data tab says why.",
+                    "Left out of these figures, never counted as none: EMA's lines are not on file, so EMA's automatic "
+                    "write-offs, claims never answered, second payers and credits were not checked."], w["lines"]
+    assert all(x in w["email"] for x in said)
+    assert w["today"].endswith("Part of it could not be checked: Results says which."), w["today"]
+    assert "OperationalError" not in " ".join(w["lines"]) and "no such column" not in " ".join(w["lines"])
