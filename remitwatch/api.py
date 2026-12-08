@@ -2437,7 +2437,8 @@ PAID_LATER = "The payer paid {amount} for this on {day} (the remittance on file)
 ZERO_PAID_BLOCKS = ("post", "credit", "paid")
 ZERO_PAID_RULES = ("post_payment", "credit_unposted_takeback", "credit_posting_gap")
 # a proof of payment that came after the item was listed, with the amount that arrived (remitwatch.story.CLOSE_RECOVERED)
-RECOVERED_PROOFS = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forwarded_paid", "second_payer_paid", "claim_paid_in_ema")
+RECOVERED_PROOFS = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forwarded_paid", "second_payer_paid", "claim_paid_in_ema",
+                    "paid_on_corrected_claim")
 # A person's Done (the owner's decision 2): a patient-group denial closed with $0 recovered, with who and when, by the
 # strict JSON true 'done' on a Paid; its note starts with states.DONE_NOTE so the item's history and state say Done
 DONE_ONLY = ("Done is for a service the payer put on the patient (no referral, coverage dates, a plan exclusion). Mark this "

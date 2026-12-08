@@ -15089,12 +15089,17 @@ class Detector:
                                                                     "answer": t.get("answer")}]
             self._payer_work_size(r, st, states)
             size = st.get("size_cents")
-            if size is not None and (st.get("work_state") in ("work_now", "waiting") or st.get("rule") in states.SIZED_DONE_RULES) \
+            kept = st.get("size_by") in states.RATE_KEPT_SIZES
+            if size is not None and (st.get("work_state") in ("work_now", "waiting") or st.get("rule") in states.SIZED_DONE_RULES or kept) \
                     and r.get("shortfall_cents") != int(size):
                 # sweep fix 3: a denial the payer's own reversed answer put on the patient's deductible is worth the share to
                 # bill the patient (P5); a second payer's denial, the share the first payer left (B): never the payer's rate,
-                # also while work already on file holds it (states sets the size whatever rule then decides the state)
-                r["shortfall_cents"] = r["expected_cents"] = int(size)
+                # also while work already on file holds it (states sets the size whatever rule then decides the state). What
+                # a corrected claim paid short left (states.CORRECTED_REST) is the item's dollars in any state, and its
+                # expected amount stays the payer's rate, the yardstick its panel measures the same rest by again
+                r["shortfall_cents"] = int(size)
+                if not kept:
+                    r["expected_cents"] = int(size)
                 self.ema_counts["state_sized_" + str(st.get("size_by") or st.get("rule"))] += 1
             gp = st.get("global_part") or {}
             if st.get("work_state") != "done" and gp.get("left_cents") is not None and r.get("shortfall_cents") is not None \

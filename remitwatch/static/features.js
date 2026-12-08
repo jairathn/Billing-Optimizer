@@ -518,7 +518,8 @@ function paidCents(typed, charge, zeroOk){
 // step says to close it as Paid with $0.00 recovered), or a line whose state shows a payment that settles it. A payment
 // that came after the item was listed is typed: it is what was recovered.
 const PAID_ZERO_BLOCKS = new Set(['post', 'credit', 'paid']), PAID_ZERO_RULES = new Set(['post_payment', 'credit_unposted_takeback']);
-const PAID_RECOVERED = new Set(['paid_later_ema', 'paid_later_835', 'rebilled_paid', 'forwarded_paid', 'second_payer_paid', 'claim_paid_in_ema']);
+const PAID_RECOVERED = new Set(['paid_later_ema', 'paid_later_835', 'rebilled_paid', 'forwarded_paid', 'second_payer_paid', 'claim_paid_in_ema',
+  'paid_on_corrected_claim']);
 function paidZeroOk(f, x){
   f = f || {};
   if(PAID_ZERO_BLOCKS.has(f.appeal_block) || PAID_ZERO_RULES.has(f.state_rule)) return true;

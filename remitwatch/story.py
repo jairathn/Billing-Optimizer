@@ -210,6 +210,40 @@ def _rows_835(fx: dict) -> list[dict]:
     return out
 
 
+def _corrected(conn: sqlite3.Connection, fx: dict) -> dict | None:
+    """states.paid_on_corrected_claim read on the store as the state read it (its 837 units included), so the panel's row,
+    verdict and next step name the payment the state named."""
+    had = "_conn" in fx
+    fx.setdefault("_conn", conn)
+    try:
+        return S.paid_on_corrected_claim(fx)
+    finally:
+        if not had:
+            fx.pop("_conn", None)
+
+
+def _rows_paid_elsewhere(conn: sqlite3.Connection, fx: dict) -> list[dict]:
+    """The payer's answer under another claim id (the corrected claim) on the check EMA posted to this service
+    (states.paid_on_corrected_claim): a row of its own, never counted in this line's balance, which EMA's postings make."""
+    out: list[dict] = []
+    cc = _corrected(conn, fx)
+    if cc:
+        x = cc["row"]
+        label = _line_label(x.get("code"), x.get("svc"), x.get("modifiers"))
+        st = STATUS_WORDS.get(str(x.get("status") or ""), f"claim status {x.get('status')}")
+        bits = [label, f"billed {usd(x.get('charge'))}"] + ([f"allowed {usd(x.get('allowed'))}"] if x.get("allowed") is not None else []) \
+            + [f"paid {usd(x.get('paid'))}"]
+        if x.get("adj"):
+            bits.append("; ".join(f"{g}-{c} {usd(a)}" + (f" ({_meaning(f'{g}-{c}')})" if _meaning(f'{g}-{c}') else "") for g, c, a in x["adj"]))
+        out.append(_row(x.get("date"), "835", "payment",
+                        f"{x.get('payer')} answered ({st}) under claim {x.get('pcn')}, the corrected claim of this service, on the check EMA "
+                        f"posted to it: " + "; ".join(bits) + f" (check ending {x.get('check_tail')}).",
+                        payer=S.row_group(x)[0], amount=x.get("paid"), codes=_codes(x.get("adj") or [], x.get("rmk") or [], x.get("status")),
+                        tags=[f"r835:{x.get('line_key')}", "paid_elsewhere"], line=label, claim_id=x.get("pcn"),
+                        check_tail=x.get("check_tail"), status=x.get("status"), counted=False))
+    return out
+
+
 def _rows_837(conn: sqlite3.Connection, fx: dict) -> tuple[list[dict], list[str]]:
     """Each send of the item's bill in the 837 claim files (every submission, every payer: what the practice sent, and
     when): the day it went out, the claim id, the payer and its place on the claim (SBR01; the payer before it and what it
@@ -995,6 +1029,7 @@ def _story(conn: sqlite3.Connection, fx: dict, ledger: Any) -> dict:
     sends, notes837 = _rows_837(conn, fx)
     rows += sends
     rows += _rows_835(fx)
+    rows += _rows_paid_elsewhere(conn, fx)
     prod, itemized, notes = _rows_production(conn, fx, ledger)
     notes += notes837
     rows += prod
@@ -1220,7 +1255,10 @@ def _state_of(conn: sqlite3.Connection, fx: dict, today: str | None) -> dict:
         # overrides. A status of the run's own second counts as newer: the run read the statuses after it started, so the
         # state of the person's action is the newest either way. Any other status (a reopen) keeps the stored state
         return dict(live, by_person=True)
-    if stored["work_state"] == live["work_state"]:
+    # a rule the dashboard's copy cannot work out again (it keeps no keyed name to tie another claim's answer to the patient:
+    # states.COPY_BLIND_RULES): the copy shows the state the run stored, in its words, as it does when the states differ
+    blind = _is_copy(conn) and f.get("state_rule") in S.COPY_BLIND_RULES and f.get("state_rule") != live.get("rule")
+    if stored["work_state"] == live["work_state"] and not blind:
         if (not f.get("state_rule") or f.get("state_rule") == live.get("rule")) and live.get("rule") not in DATED_WORDS:
             return dict(live, stored=True, follow_up_on=stored.get("follow_up_on") or live.get("follow_up_on"),
                         state_basis=stored.get("state_basis") or live.get("state_basis"))
@@ -1323,6 +1361,15 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
             ns = _decide_rows(rows, [r["n"] for r in rows if r["source"] == "835" and proof.get("date") and r["date"] == proof.get("date")])
             sent = proof.get("text", st.get("state_basis") or "No coverage on the date of service") + f" {_refs(ns)}."
             strength = "proven" if ns else "one_source"
+        elif rule == S.CORRECTED_RULE:
+            # the owner's order of 8 Dec 2026: the corrected claim's own 835 line (another claim id) and EMA's posting of its
+            # check to this service, two sources that agree (states.paid_on_corrected_claim)
+            paid = _mark(rows, "paid_elsewhere")
+            posted = _decide_rows(rows, [r["n"] for r in rows if r["source"] == "production" and r["kind"] == "payment"
+                                         and proof.get("posted") and r["date"] == proof.get("posted")])
+            ns = paid + posted + _mark(rows, "own_remit")
+            sent = proof.get("text", st.get("state_basis") or "Paid on the corrected claim") + f" {_refs(ns)}."
+            strength = "proven" if paid and posted else "one_source"
         else:
             sent = (st.get("state_basis") or "Done") + "."
     elif state == "waiting":
@@ -1560,6 +1607,15 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
     if rule == "person_reopened":
         ns = _mark(rows, "own_remit")
         return done(f"{st.get('state_basis')}" + (f" {_refs(ns)}" if ns else "") + ".", ns)
+    if rule == S.CORRECTED_SHORT_RULE:
+        # the corrected claim paid in part (states._corrected_short): its 835 line under its own claim id and EMA's posting of
+        # that check to this service are the proof of what came; the rest is what is left to ask for
+        paid = _mark(rows, "paid_elsewhere")
+        posted = _decide_rows(rows, [r["n"] for r in rows if r["source"] == "production" and r["kind"] == "payment"
+                                     and (r["date"] or "") > (f.get("payment_date") or "")])
+        ns = paid + posted
+        return done(f"{st.get('state_basis')}" + (f" {_refs(ns)}" if ns else "") + f".{window}", ns,
+                    "proven" if paid and posted else "one_source")
     if rule == "check_first":
         h = S._archive_hint(f) or {}
         ns = _mark(rows, "own_remit")
@@ -2281,7 +2337,8 @@ def _recovery_step(f: dict, rec: dict) -> str | None:
     return None
 
 
-CLOSE_RECOVERED = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forwarded_paid", "second_payer_paid", "claim_paid_in_ema")
+CLOSE_RECOVERED = ("paid_later_ema", "paid_later_835", "rebilled_paid", "forwarded_paid", "second_payer_paid", "claim_paid_in_ema",
+                   S.CORRECTED_RULE)
 # an accepted item a person's Reopen sets back to To do: their own status, a hide rule, and a decision a person recorded in
 # EMA's billing note (states._decided, P2 of the sweep)
 ACCEPT_REOPENS = ("person_let_go", "person_lost", "hidden_rule", "decided_no_appeal")
@@ -2296,6 +2353,7 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
               "second_payer_share": "the share the first payer left: EMA's charges less its payment and write-downs and what the "
                                     "patient paid",
               "patient_share": "what the payer put on the patient, less what EMA shows the patient paid",
+              S.CORRECTED_REST: "the payer's rate for this service less what it allowed on the corrected claim it paid short",
               "patient_open": "what the payer put on the patient when it reprocessed the claim, at most what EMA shows still open"}
 
 
@@ -3316,6 +3374,26 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
                 "issued, on what date, for how much, under what EFT trace or check number?",
                 [facts, "Issued: find it on the bank statement and post it in EMA under that trace. Not issued: ask them to send it.",
                  "Post nothing until the money arrives."], "A/R follow-up biller")
+    if rule == S.CORRECTED_SHORT_RULE:
+        # the corrected claim paid short of the payer's rate (states._corrected_short): the rest is asked of the payer on that
+        # claim's own answer, never a first appeal of the denial the corrected claim answered
+        cc = _corrected(conn, fx)
+        if not cc:
+            # the dashboard's copy keeps no keyed name to tie the corrected claim's answer to the patient: the analysis's own
+            # words, which name that answer and what it left
+            return ((st.get("state_basis") or f"Ask {grp} for what the corrected claim left") + ".", [facts], "A/R follow-up biller")
+        pcn = cc.get("pcn") or "the corrected claim"
+        # an answer after another payer's: its allowed amount holds that payer's share, so what it covered is its own payment
+        # and the patient's share (states.paid_on_corrected_claim)
+        got = (f"it allowed {usd(cc.get('covered'))} and paid {usd(cc.get('cents'))}" if cc.get("by_allowed", True) else
+               f"it answered after another payer and paid {usd(cc.get('cents'))}, {usd(cc.get('covered'))} with the patient's share")
+        steps = [f"Open {_poss(grp)} answer to the corrected claim {pcn} of {day(cc.get('date'))} (check ending {cc.get('check_tail') or '?'}): "
+                 f"{got}; EMA posted that check to this service.",
+                 f"Its rate for this service is {usd(cc.get('rate'))}: ask {grp} to reprocess claim {pcn} at that rate (a reconsideration "
+                 f"of that answer) for the {usd(cc.get('rest'))} left.",
+                 "If its contract pays less for this service, let it go with that reason.", facts]
+        return (f"Ask {grp} for the rest of the corrected claim {pcn}: it " + ("allowed" if cc.get("by_allowed", True) else "covered")
+                + f" {usd(cc.get('covered'))} of its {usd(cc.get('rate'))} rate, {usd(cc.get('rest'))} left.", steps, "A/R follow-up biller")
     if rule == "second_role_short":
         # the owner's decision 3: what the payer that denied it as primary still owes as secondary (states._second_role_short)
         sr = ev.get("second_role") or {}
