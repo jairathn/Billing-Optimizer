@@ -4132,6 +4132,14 @@ def list_entries(conn: sqlite3.Connection, key: str, today: Any = None, lists: d
         # "Listed by mistake" (remitwatch.mistakes): counted on the reports at the moment of asking, on both hosts
         from . import mistakes
         return mistakes.list_entries(conn, key, spot_rows)
+    if key.startswith("audit:"):
+        # money on the table (Results' panel, selfcheck.money_table): the newest weekly self-audit's lines of one kind of
+        # money, as the audit kept them ('audit:<listed|held|gap>:<row>'); its count is the panel's figure
+        from . import selfcheck
+        parts = key.split(":")
+        if len(parts) != 3 or parts[1] not in ("listed", "held", "gap") or parts[2] not in selfcheck.ROWS:
+            raise KeyError(key)
+        return selfcheck.audit_entries(conn, parts[1], parts[2])
     if key == "given_up":
         g = _given_up_selfcheck(conn, t)
         if g and g.get("ids") is not None:
@@ -4193,6 +4201,12 @@ def list_rows(conn: sqlite3.Connection, key: str, *, today: Any = None, page: in
     per = max(1, min(int(per or 50), 500))
     page = max(0, int(page or 0))
     part = entries[page * per:(page + 1) * per]
+    if key.startswith("audit:gap:"):
+        # the self-audit's gaps are lines, not items: their rows say how RemitWatch holds each (selfcheck.audit_rows), the
+        # month of service only, and the bill as the claim id only when the names switch is on
+        from . import selfcheck
+        return {"key": key, "total": total, "page": page, "per": per,
+                "items": selfcheck.audit_rows(conn, part, show_phi=show_phi)}
     ids = [e[0] for e in part]
     found: dict[str, dict] = {}
     if ids and _fx(conn):
@@ -4208,7 +4222,9 @@ def list_rows(conn: sqlite3.Connection, key: str, *, today: Any = None, page: in
     detail = stored.get("detail") or {}
     gone = stored.get("gone") or {}
     rows = []
-    for fid, cents in part:
+    audit = key.startswith(("audit:listed:", "audit:held:"))
+    for e in part:
+        fid, cents = e[0], e[1]
         f = found.get(fid)
         d = detail.get(fid) or {}
         g = gone.get(fid) or {}
@@ -4226,6 +4242,12 @@ def list_rows(conn: sqlite3.Connection, key: str, *, today: Any = None, page: in
         if d:
             row.update(a=d.get("a"), b=d.get("b"), c=d.get("c"), returned=d.get("returned"), taken_back=d.get("taken_back"),
                        events=d.get("events") or [], members=d.get("members") or [])
+        if audit and len(e) > 2 and not e[2]:
+            # a line of money on the table no usual payment sizes (selfcheck.audit_entries): its dollars are blank, never
+            # "$0" nor the item's own figure, and its row names its charge, as the figure that opened the list does
+            from .selfcheck import unsized_words
+            row.update(cents=None, sized=False, charge_cents=e[3],
+                       events=[{"rule": unsized_words(e[3])}] + list(row.get("events") or []))
         if show_phi and f:
             row["claim_id"] = f.get("patient_control_number")
         rows.append(row)

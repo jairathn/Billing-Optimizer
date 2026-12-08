@@ -39,6 +39,7 @@ from .store import Store
 LOCK_KEY = "pipeline:lock"
 LAST_KEY = "pipeline:last_cycle"
 REPORT_KEY = "pipeline:last_report"
+REPORT_DAY_KEY = "pipeline:last_report_day"     # the practice's day of the cycle that sent it (report.report_due)
 SERVERS_KEY = "pipeline:servers"        # the containers (host names) the web server started in on this store, newest last
 SERVERS_KEPT = 10
 CHILD_TIMEOUT_SECONDS = 170 * 60        # a cycle the scheduler started is stopped after this long
@@ -690,7 +691,9 @@ def drop_kept_copies(store, ledger, db_path: str, log=print) -> int:
 
 def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str | None = None, force_detect: bool = False,
               report: bool | None = None, email: bool = True, report_dir: str = "data/reports", log=print) -> dict:
-    """Run one cycle. `report=None` sends the summary report when the last one is at least REMITWATCH_REPORT_EVERY_DAYS old.
+    """Run one cycle. `report=None` sends the summary report when it is due (report.report_due: the first cycle of each ISO
+    week of the practice's day, after that week's self-audit; REMITWATCH_REPORT_EVERY_DAYS set to another number spaces it
+    that many days instead).
 
     EMA's reports (remitwatch.ema_reports, ema_ledger) take part on the way: the once-per-host clean-up of report rows an
     older build read as exports, the uploads handed to the intake folder (remitwatch.intake), the report files the
@@ -734,6 +737,9 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
     if rl.manifest["sections"].get("killed_runs"):
         repair.note_killed_runs(reg, rl.manifest["sections"]["killed_runs"])
     log = rl.echo_to(log).log
+    # the cycle's own day where the practice is, taken once: the weekly self-audit's check, its week, the Results figures and
+    # the weekly summary all read it, so a cycle that crosses midnight never checks one week and says another
+    day = sc.today_of()
     # (G) self-regulation: the last cycle's figures (and a cycle the platform killed) decide what this one spreads or sheds
     t_cycle = time.time()
     killed = rl.manifest["sections"].get("killed_runs") or None     # their open markers; else a lock this cycle took over
@@ -993,7 +999,7 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
                 out["notes_matched"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
         # (G) the track record, money given up without a decision, what the app cannot see (in dollars), the weekly
         # self-audit, housekeeping; then what this cycle shed and ran
-        today = sc.today_of()
+        today = day
         for step, fn in (("selfcheck_track", lambda: sc.track_record(store.conn, today=today)),
                          ("selfcheck_given_up", lambda: sc.given_up(store.conn, today=today)),
                          ("selfcheck_blind", lambda: sc.blindness(store.conn, today=today))):
@@ -1001,7 +1007,7 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
         if sc.audit_due(store.conn, today) and "audit" not in plan["skip"]:
             audit = _ema_step(out, "selfcheck_audit", sc.self_audit, store.conn, today=today)
             if audit and not audit.get("skipped"):
-                out["self_audit"] = {k: audit.get(k) for k in ("gaps_n", "gaps_cents", "wasted_n", "alert")}
+                out["self_audit"] = sc.audit_figures(audit)
                 ran.append("audit")
         out["housekeeping"] = _ema_step(out, "housekeeping_error", sc.housekeeping, mode="server", db_path=db_path,
                                         conn=store.conn, archive_result=out.get("archive_compact"), uploads=False)
@@ -1018,18 +1024,21 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
         with rl.step("alerts"):
             out["alerts"] = run_alerts(store.conn, run_id=rl.run_id, today=practice_today())   # deadlines close at midnight where the practice is
         out["notified"] = notify(store.conn, log=log) if email else {"sent": 0, "skipped": True}
-        every = int(os.environ.get("REMITWATCH_REPORT_EVERY_DAYS", "7"))
-        last_report = _meta_get(store.conn, REPORT_KEY)
-        due = not last_report or (datetime.now(timezone.utc) - datetime.fromisoformat(last_report)) >= timedelta(days=every)
+        from .report import report_due
+        # once per ISO week of the practice's day, the week the self-audit counts (report.report_due): this cycle audited
+        # the week above when it was due, so its summary carries this week's money on the table
+        due = report_due(_meta_get(store.conn, REPORT_KEY), _meta_get(store.conn, REPORT_DAY_KEY), day)
         # (G) a cycle under pressure leaves the weekly report for a calm one (never more than a week: plan_next); asked
         # for by hand, it goes out
         if report or (report is None and due and "report" not in plan["skip"]):
             from .report import build_report, email_report, save_report
-            text = build_report(store, sync_stats=out.get("sync") if isinstance(out.get("sync"), dict) else None, ingest_stats=ingested)
+            text = build_report(store, sync_stats=out.get("sync") if isinstance(out.get("sync"), dict) else None, ingest_stats=ingested,
+                                today=day)
             out["report"] = save_report(build_report(store, sync_stats=out.get("sync") if isinstance(out.get("sync"), dict) else None,
-                                                     ingest_stats=ingested, detail=True), report_dir)
+                                                     ingest_stats=ingested, detail=True, today=day), report_dir)
             out["report_emailed"] = email_report(text) if email else False
             _meta_set(store.conn, REPORT_KEY, _now())
+            _meta_set(store.conn, REPORT_DAY_KEY, day)
             ran.append("report")
         _ema_step(out, "selfcheck_did", sc.record_did, store.conn, {"shed": plan["skip"], "level": plan["level"], "ran": ran})
         if isinstance(out.get("sync"), dict) and out["sync"].get("error"):

@@ -8,14 +8,46 @@ from __future__ import annotations
 import json
 import os
 import smtplib
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
+from typing import Any
 
 from .store import Store
+
+WEEKLY = 7          # REMITWATCH_REPORT_EVERY_DAYS's default: the weekly summary goes out once per ISO week (report_due)
 
 
 def money(c) -> str:
     return f"${(c or 0) / 100:,.0f}"
+
+
+def report_due(last_at: Any, last_day: Any, today: str, *, now: datetime | None = None) -> bool:
+    """Whether the weekly summary is due in a run whose own day (where the practice is) is `today`, the same rule on both
+    hosts. By default once per ISO week, Monday to Sunday, the week the self-audit counts (selfcheck.audit_due): due when
+    the last one went out on a day of an earlier week (`last_day`; for a record kept before the day was, the practice's day
+    of `last_at`, the time it went out), so the first run of each week that may send it does, with that week's money on
+    the table, however early in the week it comes. REMITWATCH_REPORT_EVERY_DAYS set to another number spaces it that many
+    days from the last one instead (0: every run). Never sent: due."""
+    try:
+        every = int(os.environ.get("REMITWATCH_REPORT_EVERY_DAYS", str(WEEKLY)))
+    except ValueError:
+        every = WEEKLY
+    if not last_at and not last_day:
+        return True
+    if every != WEEKLY:
+        try:
+            at = datetime.fromisoformat(str(last_at).replace("Z", "+00:00"))
+        except ValueError:
+            return True
+        at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        return (now or datetime.now(timezone.utc)) - at >= timedelta(days=every)
+    from .runtime import practice_date
+    day = str(last_day or "")[:10] or practice_date(str(last_at or ""))
+    try:
+        last, cur = date.fromisoformat(day), date.fromisoformat(str(today)[:10])
+    except ValueError:
+        return True
+    return last.isocalendar()[:2] < cur.isocalendar()[:2]
 
 
 # The words of the weekly summary (DESIGN 2.2 and P14, unit ui-words): a status as the pages say it, what an item is in
@@ -40,8 +72,13 @@ def say_when(d: str | None, none: str = "") -> str:
 
 
 def build_report(store: Store, run_id: str | None = None, sync_stats: dict | None = None, ingest_stats: dict | None = None,
-                 detail: bool = False) -> str:
-    """Summary report. The emailed version (detail=False) carries payer names, counts and dollars only; the saved file adds claim-level rows."""
+                 detail: bool = False, today: str | None = None) -> str:
+    """Summary report. The emailed version (detail=False) carries payer names, counts and dollars only; the saved file adds claim-level rows.
+    `today`: the run's own day, taken once when it started (both cycles pass it), so the summary, the self-audit's check
+    and its "this week" are of one day even when the run crosses midnight; the practice's day by the clock when none is
+    passed."""
+    from . import runtime
+    today = str(today)[:10] if today else runtime.practice_today()
     q = store.query
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     last_run = q("SELECT * FROM detection_runs ORDER BY started_at DESC LIMIT 1")
@@ -81,10 +118,9 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         if st in by:
             lines.append(f"| {STATUS_WORDS[st]} | {by[st]['n']:,} | {money(by[st]['rec'] if st == 'resolved' else by[st]['cents'])} |")
     lines.append("")
-    from . import runtime
-    yr = _year(store, runtime.practice_today())
-    lines += year_section(store, yr)
-    lines += mistakes_section(store)
+    yr = _year(store, today)
+    lines += year_section(store, yr, today)
+    lines += mistakes_section(store, today)
     # stale rows (worked findings the rules no longer produce, kept for their notes) are left out of every count here
     new = q("""SELECT category, signal, COUNT(*) n, SUM(shortfall_cents) cents FROM findings
                WHERE first_seen = (SELECT MAX(first_seen) FROM findings WHERE COALESCE(stale,0)=0) AND COALESCE(stale,0)=0
@@ -99,8 +135,8 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     else:
         lines.append("Nothing new.")
     lines.append("")
-    # the practice's day (runtime.practice_today): a window is open until midnight where the practice is
-    today, horizon = runtime.practice_today(), runtime.practice_today(45)
+    # the practice's day (runtime.practice_today, or the run's own): a window is open until midnight where the practice is
+    horizon = (date.fromisoformat(today) + timedelta(days=45)).isoformat()
     from .detect import OWNER_WORK_SQL
     from .insights import _not_skin
     # the owner's skin substitute policy holds some items out of the work (remitwatch.states.SKIN_RULE): never in what is
@@ -151,7 +187,8 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines += owner_section(store, today, yr)
     lines += skin_section(store, today)
     lines += owner_rule_section(store, today)
-    lines += ema_section(store)
+    lines += ema_section(store, today)
+    lines += table_section(store, today)
     lines += misses_section(store, today)
     info = q("SELECT title FROM findings WHERE category='info' AND COALESCE(stale,0)=0 ORDER BY signal, year")
     if info:
@@ -173,17 +210,17 @@ def _year(store: Store, today: str) -> dict | None:
         return None
 
 
-def year_section(store: Store, yr: dict | None = None) -> list[str]:
+def year_section(store: Store, yr: dict | None = None, today: str | None = None) -> list[str]:
     """What RemitWatch recovered (money after work in it) and, apart, what came back with no work in it inside the payer's
     answer time (results.recovered_lines, the owner's decision of 29 Nov 2026: "RemitWatch hasn't saved us any money
     because nothing has been worked on the platform yet"), then the scoreboard's totals from Jan 1, 2026, one line each:
     items worked, money back with its part after RemitWatch flagged it, lost to deadlines, given up without a decision.
-    The figures Results shows, as read today (one definition each); nothing when they cannot be read. yr: the year's
-    figures already read (_year)."""
+    The figures Results shows, as read today (the run's day when passed, else the practice's by the clock; one definition
+    each); nothing when they cannot be read. yr: the year's figures already read (_year)."""
     from . import runlog, runtime
     from .results import recovered_lines, year_lines
     try:
-        today = runtime.practice_today()
+        today = today or runtime.practice_today()
         got = recovered_lines(store.conn, today) + year_lines(store.conn, today, yr=yr)
     except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
         runlog.caught(exc, "report.year_section")
@@ -214,13 +251,13 @@ def mistakes_sql(store: Store) -> str:
     return mistakes.reported_sql("findings.") if has else "0"
 
 
-def mistakes_section(store: Store) -> list[str]:
+def mistakes_section(store: Store, today: str | None = None) -> list[str]:
     """One line: the items people reported as listed by mistake this week ("Already worked or paid?"), by reason, and the
     top patterns, in counts and dollars (remitwatch.mistakes.week_line: no patient, claim, person or note). Nothing when
-    it cannot be read."""
+    it cannot be read. today: the run's day (else the practice's by the clock)."""
     from . import mistakes, runlog, runtime
     try:
-        return [f"- {mistakes.week_line(store.conn, runtime.practice_today())}", ""]
+        return [f"- {mistakes.week_line(store.conn, today or runtime.practice_today())}", ""]
     except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
         runlog.caught(exc, "report.mistakes_section")
         return []
@@ -281,6 +318,19 @@ def owner_rule_section(store: Store, today: str) -> list[str]:
     return out
 
 
+def table_section(store: Store, today: str) -> list[str]:
+    """Money on the table (remitwatch.selfcheck.money_table, the one reader Results, Today and the Data tab use): the
+    weekly self-audit's figure with its date and its parts by kind, or that it was not measured this week and the last
+    figure, never a figure without its date. Counts and dollars only."""
+    from . import runlog, selfcheck
+    try:
+        words = selfcheck.money_table(store.conn, today)["words"]
+    except Exception as exc:        # noqa: BLE001  (the rest of the report stands; the error is logged)
+        runlog.caught(exc, "report.table_section")
+        return []
+    return ["## Money on the table"] + list(words["email"]) + [""]
+
+
 def misses_section(store: Store, today: str) -> list[str]:
     """The week's items listed but already handled (remitwatch.hindsight's miss record), by the evidence that showed it
     and by pattern, in counts and dollars (the weekly self-audit keeps the same figures): for people to fix the rules."""
@@ -300,10 +350,11 @@ def _meta(store: Store, key: str):
         return None
 
 
-def ema_section(store: Store) -> list[str]:
+def ema_section(store: Store, today: str | None = None) -> list[str]:
     """What EMA's A/R and Production reports add (counts and dollars only): the work nobody has touched, what EMA showed
     paid this week (items closed), claims that never left EMA, payments EMA never posted, automatic write-offs still
-    appealable, and the A/R accounted for. Empty until the practice sends the reports."""
+    appealable, and the A/R accounted for. Empty until the practice sends the reports. today: the run's day (else the
+    practice's by the clock)."""
     wiring = _meta(store, "ema:wiring") or {}
     if not wiring.get("on"):
         return []
@@ -314,7 +365,7 @@ def ema_section(store: Store) -> list[str]:
     out = ["## From EMA's reports"]
     from . import runtime
     from .states import todo_sql
-    today = runtime.practice_today()
+    today = today or runtime.practice_today()
     # counts of work read what Work now lists, never an item the rules closed or put in Waiting (review E-3)
     todo = todo_sql(store.conn, today)
     unworked = _meta(store, "ema:unworked") or {}

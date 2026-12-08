@@ -7,7 +7,10 @@ also need api.require_xhr, and accepting the self-check's findings is the owner'
                                                 and diagnostics" (runlog.panel), "Store size and memory" (archive.panel)
     GET  /api/ops/selfcheck                     "Running on its own"
     GET  /api/ops/selfcheck/offenders/{check}   every item behind a red check of the latest run, largest first
-    GET  /api/ops/selfcheck/audit/{list}        the weekly self-audit's gaps (gap) or possibly wasted work (wasted)
+    GET  /api/ops/selfcheck/audit/{list}        the weekly self-audit's gaps (gap), possibly wasted work (wasted), the
+                                                money on the table the lists hold (listed) or a person decided (held), or
+                                                the lines past their window of the last 90 days (past_window);
+                                                ?row= one kind of money (selfcheck.CATEGORY_ROWS)
     POST /api/ops/selfcheck/audit               run the self-audit now (a server) or ask the next run (Vercel)
     POST /api/ops/selfcheck/accept              {checks, run_id}: the owner accepts what that run found (exactly that)
     GET  /api/ops/logs                          "Logs and diagnostics"
@@ -169,11 +172,25 @@ def press_run(request: Request, user: str, trigger: str) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------------- panels
+SELFCHECK_UNREAD = "The self-checks could not be read just now. Reload the page in a minute."
+
+
+def _selfcheck_panel(c) -> dict:
+    """The Data tab's "Running on its own" (selfcheck.panel), or the words that it could not be read (logged): a summary
+    the panel cannot read never takes the other panels down with it."""
+    from . import selfcheck
+    try:
+        return selfcheck.panel(c)
+    except Exception as exc:        # noqa: BLE001  (logged; the logs and the store panels stand)
+        runlog.caught(exc, "ops:selfcheck")
+        return {"error": SELFCHECK_UNREAD}
+
+
 @router.get("/api/ops/panels")
 def ops_panels(_: str = Depends(_user)):
-    from . import archive, selfcheck
+    from . import archive
     with _Conn() as c:
-        out: dict = {"selfcheck": selfcheck.panel(c), "archive": archive.panel(c), "analysis": analysis_status(c)}
+        out: dict = {"selfcheck": _selfcheck_panel(c), "archive": archive.panel(c), "analysis": analysis_status(c)}
         try:
             out["logs"] = dict(runlog.panel(c, _logs()), bundle={"what": BUNDLE_WHAT})
         except Exception as exc:        # noqa: BLE001  (the logs folder could not be read: the other panels stand)
@@ -185,9 +202,8 @@ def ops_panels(_: str = Depends(_user)):
 
 @router.get("/api/ops/selfcheck")
 def ops_selfcheck(_: str = Depends(_user)):
-    from . import selfcheck
     with _Conn() as c:
-        return selfcheck.panel(c)
+        return _selfcheck_panel(c)
 
 
 @router.get("/api/ops/selfcheck/offenders/{check}")
@@ -199,10 +215,16 @@ def ops_offenders(check: str = Path(..., pattern=r"^[a-z_0-9]{2,40}$"), _: str =
 
 
 @router.get("/api/ops/selfcheck/audit/{list_name}")
-def ops_audit_list(list_name: str = Path(..., pattern=r"^(gap|wasted)$"), _: str = Depends(_user)):
+def ops_audit_list(list_name: str = Path(..., pattern=r"^(gap|wasted|listed|held|past_window)$"),
+                   row: Optional[str] = Query(None, pattern=r"^[a-z_]{2,30}$"), _: str = Depends(_user)):
+    """The newest self-audit's list (largest first, 500 at most): its gaps, its possibly wasted work, the money on the
+    table the lists hold (listed) or a person decided (held), or the lines past their window by RemitWatch's window rules
+    that closed in the last 90 days (past_window); ?row= one kind of money only (selfcheck.CATEGORY_ROWS)."""
     from . import selfcheck
+    if row is not None and row not in selfcheck.ROWS:
+        raise HTTPException(400, "That kind of money is not one the self-audit counts.")
     with _Conn() as c:
-        return {"list": list_name, "items": selfcheck.audit_lists(c, list_name)}
+        return {"list": list_name, "row": row, "items": selfcheck.audit_lists(c, list_name, row=row)}
 
 
 @router.post("/api/ops/selfcheck/audit")

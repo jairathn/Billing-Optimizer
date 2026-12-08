@@ -805,7 +805,7 @@ def test_every_figure_but_the_default_order_is_what_it_was_without_the_flags(wor
 
 def test_the_dashboards_copy_is_built_again_for_the_flags_and_the_cases():
     from remitwatch import cloud
-    assert int(cloud.SERVING_BUILD) >= 19          # 19: the flags and the cases; a later build carries them too
+    assert int(cloud.SERVING_BUILD) >= 19           # 19 made the copy again for the flags; a later build keeps it
     assert detect.EXTRA_FINDING_COLS["item_flags"] == "TEXT" and detect.EXTRA_FINDING_COLS["recovery_n"] == "INTEGER"
     # a change to the flags' rule is saved on every item by the next analysis (the rules hash moves with flags.py)
     assert "flags.py" in detect.RULE_FILES

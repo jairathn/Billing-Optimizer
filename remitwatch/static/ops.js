@@ -11,10 +11,80 @@
 
 const OP_STATUS = {ok: ['Passed', 'ok'], fail: ['Failing', 'sev-high'], error: ['Could not run', 'sev-high'], skip: ['Not checked', 'muted'],
   warn: ['Warning', 'sev-medium']};
+// the self-audit's categories in plain words (selfcheck.CATEGORY_WORDS says the same; selfcheck.CATEGORY_ROWS names the
+// kinds of money they count in)
+const OP_CATEGORY = {era_payment_not_posted: 'an 835 payment EMA never posted', auto_written_off_appealable: 'written off by EMA, still appealable',
+  denial_in_window: 'a denial inside its window', short_vs_payer_rate: 'paid below the payer\'s own rate',
+  secondary_not_billed: 'a second payer never billed', open_balance_in_window: 'an open balance nobody answered',
+  unanswered_in_filing_limit: 'never answered, still inside the filing limit', taken_back_in_window: 'a payment taken back, never paid again',
+  credit_owed_back: 'a credit to refund or fix', fee_withheld: 'payment fees withheld'};
+// the reason a line with no item is on the list, in plain words (any other: its code with spaces)
+const OP_REASON = {check_not_posted: 'a check EMA never posted', posted_short: 'EMA posted less than the check paid',
+  below_own_rate: 'paid below the payer\'s own rate', taken_back: 'taken back', credit_balance: 'a credit on the claim',
+  fee: 'fees kept from the payments', '209_to_second_payer': 'the payer says the patient cannot be billed: bill the second payer',
+  second_payer: 'the second payer was never billed', crossover_no_answer: 'crossed over, no answer', posting_rule: 'EMA\'s posting rule'};
+// a line's reason in words: a payer's reason codes as codes; a timely-filing denial with its proof as words (the day the
+// 837 went out stays in the store: exact dates of one claim show nowhere on this tab)
+function opReasonWords(r){
+  const s = String(r);
+  if(OP_REASON[s]) return OP_REASON[s];
+  // one line, several reasons (a check EMA never posted and one it posted short, on one service): each in words
+  if(s.includes('+')) return s.split('+').filter(Boolean).map(opReasonWords).join(' and ');
+  if(/: sent \d{4}-\d{2}-\d{2}$/.test(s)) return 'denied as filed late, with a timely send on file';
+  if(/^[A-Z]{0,2}\d{1,3}(,[A-Z]{0,2}\d{1,3})*$/.test(s)) return (s.includes(',') ? 'reasons ' : 'reason ') + s.split(',').join(', ');
+  return s.replace(/_/g, ' ');
+}
 const OP_OUTCOME = {ok: 'finished', partial: 'finished with errors it contained', failed: 'failed', killed: 'was stopped before it finished',
   skipped: 'was skipped', safe_mode: 'finished in safe mode', running: 'is running'};
 
 function opPl(n, word){ return typeof pl === 'function' ? pl(n, word) : `${n} ${word}${n === 1 ? '' : 's'}`; }
+// a figure of money on n lines, the un lines no usual payment sizes named with their charge uc, never "$0" (the server's
+// selfcheck._figure): '$X on N lines', 'U lines with no usual payment on file ($C charged)', or both joined by "and"
+// whole dollars as words (the server's selfcheck._dollars): an amount that is not zero but rounds to no dollar is "under $1"
+function opDollars(c){ return c && Math.abs(c) < 50 ? 'under $1' : money(c || 0); }
+function opFig(c, n, un, uc, onLines){
+  un = un || 0; n = n || 0;
+  const sized = Math.max(0, n - un), dollars = onLines === false ? opDollars(c) : `${opDollars(c)} on ${opPl(sized, 'line')}`;
+  if(!un) return dollars;
+  const none = `${opPl(un, 'line')} with no usual payment on file (${opDollars(uc)} charged)`;
+  return sized ? `${dollars} and ${none}` : none;
+}
+// the self-audit's money on the table in one line (its totals; Results' panel shows it by kind): the share rounded down
+function opTableLine(au, s){
+  const t = au && au.totals;
+  if(!t || t.on_table_cents == null) return '';
+  const pct = t.share_cents == null ? null : Math.floor(Math.round(t.share_cents * 10000) / 100);
+  const un = t.unsized_n || 0, fig = t.on_table_n ? opFig(t.on_table_cents, t.on_table_n, un, t.unsized_charge_cents, false) : 'nothing';
+  // an audit of an earlier ISO week than the practice's day (selfcheck.panel's audit_this_week): its figure is last week's
+  if(s && s.audit_this_week === false)
+    return `<div class="small"><a href="#results" data-op-table="1">${esc(`Not measured this week (the last self-audit${s.audit_day ? ', of ' + s.audit_day : ''}, found ${fig} on the table)`)}</a></div>`;
+  if(!t.on_table_n) return `<div class="small"><a href="#results" data-op-table="1">No money on the table (Results shows it by kind)</a></div>`;
+  return `<div class="small"><a href="#results" data-op-table="1">${esc(fig)} on the table${pct == null ? '' : `, ${pct}% of ${un ? 'its dollars' : 'it'} on the lists`} (Results shows it by kind)</a></div>`;
+}
+// the self-audit's gaps of money to recover: a line no usual payment sizes is named with its charge, never as $0
+function opGapWords(au){
+  const unsized = au.gaps_unsized_n || 0, sized = Math.max(0, (au.gaps_n || 0) - unsized);
+  const more = `with no usual payment on file (${opDollars(au.gaps_unsized_charge_cents)} charged)`;
+  if(sized && unsized) return `${opPl(sized, 'line')} with money to recover and no item (${opDollars(au.gaps_cents)}), and ${unsized} more ${more}`;
+  if(unsized) return `${opPl(unsized, 'line')} with money to recover and no item, ${more}`;
+  return `${opPl(au.gaps_n, 'line')} with money to recover and no item (${opDollars(au.gaps_cents)})`;
+}
+// credits owed back and payment fees withheld with no item: said beside the money to recover, never added to it
+function opBesideLine(au){
+  const parts = [au.gaps_owed_back_n ? `${opPl(au.gaps_owed_back_n, 'credit')} to refund or fix (${opDollars(au.gaps_owed_back_cents)})` : '',
+    au.gaps_withheld_n ? `${opPl(au.gaps_withheld_n, 'month')} of payment fees withheld (${opDollars(au.gaps_withheld_cents)})` : ''].filter(Boolean);
+  if(!parts.length) return '';
+  const words = esc(parts.join(' and '));
+  return `<div class="small">Beside it, with no item: ${au.gaps_n ? words : `<button class="linkish" data-op-audit="gap">${words}</button>`}. Never in the money on the table.</div>`;
+}
+// the lines past their window by RemitWatch's own window rules: counted, never dropped; the last 90 days' open as a list
+function opPastLine(au){
+  const pw = (au.totals || {}).past_window || {};
+  if(!pw.n) return '';
+  const all = ['n', 'cents', 'unsized_n', 'unsized_charge_cents'].every(f => (pw['recent_' + f] || 0) === (pw[f] || 0));
+  const recent = !pw.recent_n ? 'none' : all ? 'all' : opFig(pw.recent_cents, pw.recent_n, pw.recent_unsized_n, pw.recent_unsized_charge_cents, false);
+  return `<div class="small"><button class="linkish" data-op-audit="past_window">${esc(`Past its window by RemitWatch's window rules: ${opFig(pw.cents, pw.n, pw.unsized_n, pw.unsized_charge_cents)} (${recent} closed in the last 90 days)`)}</button></div>`;
+}
 function opWhen(iso){ return iso ? esc(String(iso).slice(0, 16).replace('T', ' ')) : ''; }
 function opNarrow(){ return typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 640; }
 
@@ -64,6 +134,8 @@ function opBindRun(el){
 }
 
 function opSelfcheckHtml(s){
+  // a summary the server could not read (api_ops._selfcheck_panel): said, never drawn as "has not run yet"
+  if(s.error) return `<div class="panel" id="opRunning"><div class="panel-head"><h2>Running on its own</h2></div><div class="note">${esc(s.error)}</div></div>`;
   const checks = s.checks || [], safe = s.safe_mode || {}, au = (s.audit || {}).latest || {}, last = s.last_check || {};
   const rows = checks.map(c => {
     const st = OP_STATUS[c.status] || [c.status || '', ''];
@@ -87,9 +159,10 @@ function opSelfcheckHtml(s){
       <button class="btn" data-op-accept="${esc(acceptable.join(','))}" data-op-run="${esc(last.run_id)}">Accept what run ${esc(last.run_id)} found</button>
       <div class="small" data-op-owner></div></div>` : '';
   const audit = au.today ? `<div class="check"><div><b>The weekly self-audit</b> <span class="small muted">of ${esc(au.today)}</span>
-      <div class="small">${au.gaps_n ? `<button class="linkish" data-op-audit="gap">${esc(opPl(au.gaps_n, 'line'))} with money to recover and no item (${money(au.gaps_cents)})</button>` : 'Every line with money to recover has an item.'}
+      <div class="small">${au.gaps_n ? `<button class="linkish" data-op-audit="gap">${esc(opGapWords(au))}</button>` : 'Every line with money to recover has an item.'}
       ${au.wasted_n ? ` · <button class="linkish" data-op-audit="wasted">${esc(opPl(au.wasted_n, 'item'))} on Work now that look settled</button>` : ''}</div>
-      <div class="op-list" data-op-list="audit"></div></div></div>` : '<div class="small muted">The weekly self-audit has not run yet: it runs in the first run of the week that does not analyse.</div>';
+      ${opBesideLine(au)}${opTableLine(au, s)}${opPastLine(au)}
+      <div class="op-list" data-op-list="audit"></div></div></div>` : `<div class="small muted">${esc(`The weekly self-audit has not run yet: it runs once a week${s.audit_when ? ' ' + s.audit_when : ''}.`)}</div>`;
   return `<div class="panel" id="opRunning"><div class="panel-head"><h2>Running on its own</h2>
       <span class="small muted">After every run RemitWatch checks its own work: nothing closed without proof, nothing dropped without a reason, every dollar accounted for.</span></div>
     ${safe.on ? `<div class="warnbox"><b>Safe mode.</b> ${esc(safe.text || '')}</div>` : ''}
@@ -143,9 +216,12 @@ function opItemsHtml(items, label){
   if(!items || !items.length) return '<div class="small muted">Nothing to list.</div>';
   return `<div class="small muted">${esc(label)}</div>` + items.slice(0, 200).map(x => {
     const fid = x.finding_id || (/^[0-9a-f]{24}$/.test(String(x.key || '')) ? x.key : null);
-    const cents = x.cents != null ? money(x.cents) : (x.shortfall_cents != null ? money(x.shortfall_cents) : '');
-    const what = x.category ? esc(String(x.category).replace(/_/g, ' ')) : (x.accepted ? 'accepted' : '');
-    return `<div class="small">${fid ? `<button class="linkish" data-op-open="${esc(fid)}">Open the item</button>` : esc(x.reason || 'a line with no item')} ${cents} ${what}</div>`;
+    // a line its rule could not size (no usual payment on file) says so with its charge, never "$0"
+    const cents = x.sized === 0 || x.sized === false ? esc(`no usual payment on file (${money(x.charge_cents)} charged)`)
+      : x.cents != null ? money(x.cents) : (x.shortfall_cents != null ? money(x.shortfall_cents) : '');
+    const what = x.category ? esc(OP_CATEGORY[x.category] || String(x.category).replace(/_/g, ' ')) : (x.accepted ? 'accepted' : '');
+    const why = x.reason ? opReasonWords(x.reason) : 'a line with no item';
+    return `<div class="small">${fid ? `<button class="linkish" data-op-open="${esc(fid)}">Open the item</button>` : esc(why)} ${cents} ${what}</div>`;
   }).join('') + (items.length > 200 ? `<div class="small muted">and ${esc(opPl(items.length - 200, 'more'))}</div>` : '');
 }
 
@@ -162,9 +238,15 @@ function opBind(el, p){
     const which = b.getAttribute('data-op-audit'), box = el.querySelector('[data-op-list="audit"]');
     if(!box) return;
     box.innerHTML = '<div class="small muted">loading…</div>';
-    try { const r = await api('/api/ops/selfcheck/audit/' + which); box.innerHTML = opItemsHtml(r.items, which === 'gap' ? 'Lines with money to recover and no item working them:' : 'Items on Work now that look settled already: check them before working them.'); opBindOpen(box); }
+    const label = which === 'gap' ? 'Lines with no item working them (money to recover, and beside it credits and payment fees):'
+      : which === 'past_window' ? 'Lines past their window by RemitWatch\'s window rules, closed in the last 90 days: never on the table. A window that is too short shows here.'
+      : 'Items on Work now that look settled already: check them before working them.';
+    try { const r = await api('/api/ops/selfcheck/audit/' + which); box.innerHTML = opItemsHtml(r.items, label); opBindOpen(box); }
     catch(e){ box.innerHTML = `<div class="small sev-high">The list did not come back (${esc(e.message || 'no answer')}).</div>`; }
   }));
+  // money on the table: Results' panel shows it by kind (results.js rsTableHtml)
+  el.querySelectorAll('[data-op-table]').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault(); state.resultsOpen = 'table'; state.tab = 'results'; location.hash = 'results'; if(typeof render === 'function') render(); }));
   const now = el.querySelector('[data-op-audit-now]');
   if(now) now.addEventListener('click', async () => {
     const said = el.querySelector('[data-op-audit-said]'); now.disabled = true; if(said) said.textContent = 'Checking…';

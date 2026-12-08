@@ -57,7 +57,7 @@ LOCK = "lock.json"
 CURSOR = "cursor.json"
 SERVING_MARK = "serving.json"       # which version of the store the dashboard's copy was built from, and by which build
 RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run with at least this much time left
-SERVING_BUILD = "20"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
+SERVING_BUILD = "21"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
                                     # release's heirs, or push 2's EMA reports; 8: what the A/R's billing notes say, and the
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
                                     # self-check's lists and the archive's index; 11: what the payers' recoupments took from
@@ -72,10 +72,12 @@ SERVING_BUILD = "20"                # bump when SERVING_TABLES changes: a copy m
                                     # recovery_n, the red boxes and the default order: remitwatch.flags; and the patients'
                                     # names Ask masks with, hashed, ask_mask: a copy built before it holds none, and Ask
                                     # waits for the run that makes it again. Bump with name_mask.MASK_VERSION too: a copy
-                                    # folded another way is read as none; 20: the insurer map, the plan each item's fees
-                                    # are read in, findings.plan_name (a '#' label or words, never a raw group number or
-                                    # contract class; the map's pages to come name it), and how each clinician was typed,
-                                    # provider_tiers.source: a copy built before holds neither)
+                                    # folded another way is read as none; 20: the self-audit's unsized lines,
+                                    # selfcheck_audit_items.sized and charge_cents, which a copy main's 19 made lacks; 21:
+                                    # the insurer map, the plan each item's fees are read in, findings.plan_name (a '#'
+                                    # label or words, never a raw group number or contract class; the map's pages to come
+                                    # name it), and how each clinician was typed, provider_tiers.source: a copy built
+                                    # before holds neither)
 MARKS = "notified.json"             # which alerts have been mailed, and when the last report went out
 PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                     # fingerprint), so a second press before the run has taken its lock starts nothing
@@ -570,14 +572,15 @@ def read_actions(state, skip: set[str] | None = None) -> list[tuple[str, dict]]:
 
 
 def apply_actions(conn: sqlite3.Connection, entries: list[tuple[str, dict]], *, results: list | None = None,
-                  copy: bool = False) -> tuple[list[str], list[str], bool]:
+                  copy: bool = False, today: str | None = None) -> tuple[list[str], list[str], bool]:
     """Apply journal entries to a copy of the store. Returns (names applied, names left over, whether anything was
     written). An entry is left over when a finding it names is not in this copy: that happens when the dashboard showed
     a finding the copy does not hold yet, and such an entry must be kept and tried again, never dropped. A bulk entry
     with one finding missing is left over too, though its other findings were written. Applying an entry twice is
     harmless and writes nothing the second time. `results` collects what the Data tab's requests came to (the run's
     status says it); `copy`: the dashboard's copy, where a request for the self-audit waits for the run (the copy holds
-    only part of the store, so an audit worked out on it would show figures that are not the practice's)."""
+    only part of the store, so an audit worked out on it would show figures that are not the practice's). `today`: the
+    run's own day, the week a requested self-audit counts for."""
     done, left = [], []
     before = conn.total_changes
     for name, a in entries:
@@ -592,7 +595,7 @@ def apply_actions(conn: sqlite3.Connection, entries: list[tuple[str, dict]], *, 
                 # (a later run's offenders nobody has seen are never accepted: remitwatch.selfcheck.apply_request)
                 from . import selfcheck
                 if not (copy and a.get("what") == "audit"):
-                    got = selfcheck.apply_request(conn, a) or {}
+                    got = selfcheck.apply_request(conn, a, today=today) or {}
                     if results is not None:
                         results.append({"what": a.get("what"), "stale": bool(got.get("stale")),
                                         "accepted": got.get("accepted"), "text": got.get("text"),
@@ -2277,8 +2280,9 @@ def unchecked_note(conn, *, pending: bool, waiting_files: bool, plan: dict | Non
                                           "analysis now.") if x))
     if skipped_audit:
         au = (sc.meta_get(conn, sc.K_AUDIT, {}) or {}).get("latest") or {}
-        last = (f" The last one found {sc._n(int(au.get('gaps_n') or 0), 'line')} with money to recover and no item "
-                f"({sc.usd0(au.get('gaps_cents') or 0)})." if au.get("today") else "")
+        # the Data tab's words: a line no usual payment sizes by its charge (never "$0"), credits and fees beside the money
+        last = (f" The last one found {sc._money_gap_words(au, 'with money to recover and no item')}.{sc._beside_sentence(au)}"
+                if au.get("today") else "")
         parts.append("The weekly self-audit (money on lines no item is working) was not checked in this run, to keep within "
                      f"memory: a calmer run does it, within a week.{last}")
     return {"n": int(n), "cents": int(cents), "pending": bool(pending or waiting_files), "audit_skipped": skipped_audit,
@@ -2455,7 +2459,7 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
     `delay_s` is a wait taken after the lock, used when a notification arrives with the first file of a batch."""
     from . import repair, runlog
     from . import selfcheck as sc
-    from .alerts import ALERTS_DDL, notify, run_alerts
+    from .alerts import ALERTS_DDL, mail_token, notify, run_alerts
     from .detect import Detector, ensure_schema
 
     budget = budget_s or runtime.max_seconds()
@@ -2472,6 +2476,10 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
     rl = runlog.start_run("cycle", trigger=trigger, state=state, host="serverless", run_id=rid)
     out["run_id"] = rl.run_id
     log = rl.log
+    # the run's own day where the practice is, taken once: the weekly self-audit's check, its week, the Results figures, the
+    # weekly summary and what the chain's tidy run is for all read it, so a run that crosses midnight never checks one week
+    # and says another
+    day = sc.today_of()
     if trigger in PRESS_TRIGGERS:
         _answer_press(state, rl.run_id)     # the run a press asked for has the lock: a later press asks for its own
     reg = None
@@ -2582,7 +2590,7 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
         if journal:
             # the names on the journal's changes, learned before the fold: a warning logged while folding is masked too
             runlog.SCRUB.add_people(a.get("actor") for _n, a in journal if isinstance(a, dict))
-        done, left, wrote = apply_actions(conn, journal, results=requests_done) if journal else ([], [], False)
+        done, left, wrote = apply_actions(conn, journal, results=requests_done, today=day) if journal else ([], [], False)
         done, wrote = done + taken, wrote or bool(taken)
         if journal:
             # the names of the people whose changes the journal just brought in (a name new since the scrubber learned the
@@ -2783,7 +2791,7 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
 
         if left and ran_detect:
             # entries that named a finding this store did not hold: detection may just have brought it back
-            again, left, wrote_more = apply_actions(conn, [(n, a) for n, a in journal if n in set(left)])
+            again, left, wrote_more = apply_actions(conn, [(n, a) for n, a in journal if n in set(left)], today=day)
             done += again
             wrote = wrote or wrote_more
         folded = wrote              # the store and the dashboard's copy are saved when something was really written
@@ -2797,7 +2805,7 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
         if settled:
             # (G) the track record, money given up without a decision, what the app cannot see (in dollars), the weekly
             # self-audit (in a run that did not analyse: its tables never meet detection's peak), housekeeping
-            today = sc.today_of()
+            today = day
             for step, fn in (("selfcheck_track", lambda: sc.track_record(conn, today=today)),
                              ("selfcheck_given_up", lambda: sc.given_up(conn, today=today)),
                              ("selfcheck_blind", lambda: sc.blindness(conn, today=today))):
@@ -2811,7 +2819,7 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
                     with rl.step("self_audit"):
                         audit = sc.self_audit(conn, today=today)
                     if audit and not audit.get("skipped"):
-                        out["self_audit"] = {k: audit.get(k) for k in ("gaps_n", "gaps_cents", "wasted_n", "alert")}
+                        out["self_audit"] = sc.audit_figures(audit)
                         ran.append("audit")
                         ema_dirty = True        # its lists and figures are saved with the store
                 except Exception as exc:       # noqa: BLE001
@@ -2843,9 +2851,14 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
             with rl.step("alerts"):
                 out["alerts"] = run_alerts(conn, run_id=rl.run_id, today=runtime.practice_today())   # deadlines close at midnight where the practice is
             # What was mailed is recorded outside the store (the store is not saved on an idle run): put it back. The
-            # record names the alert as it was raised then; one that cleared and has been raised again is a new alert.
+            # record names the alert as it was raised then; one that cleared and has been raised again is a new alert,
+            # and one that now names what its mail did not (its 'mail' figure moved: the self-audit's rerun found a new
+            # line, so the alert engine set it to be mailed again) is not put back as mailed. A record of an older build
+            # (no figure kept) is put back as it was.
+            now_mail = {aid: mail_token(d) for aid, d in conn.execute("SELECT alert_id, detail FROM alerts WHERE notified_at IS NULL")}
             conn.executemany("UPDATE alerts SET notified_at=? WHERE alert_id=? AND first_seen=? AND notified_at IS NULL",
-                             [(m[0], aid, m[1]) for aid, m in marks["alerts"].items() if isinstance(m, list) and len(m) == 2])
+                             [(m[0], aid, m[1]) for aid, m in marks["alerts"].items() if isinstance(m, list)
+                              and (len(m) == 2 or (len(m) == 3 and m[2] == now_mail.get(aid)))])
             conn.commit()
 
         # Save only what changed, the store first: it is the record, and the dashboard's copy is made from it. An idle
@@ -2860,20 +2873,31 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
             data_rev = str(int(data_rev or 0) + 1)
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('cloud:data_rev', ?)", (data_rev,))
             conn.commit()
-        # (G) what this run shed and ran; the weekly report is due when it goes out after the saves below
-        every = int(os.environ.get("REMITWATCH_REPORT_EVERY_DAYS", "7"))
-        last_report = marks.get("last_report") or (conn.execute("SELECT value FROM meta WHERE key='pipeline:last_report'").fetchone() or [None])[0]
-        report_due = bool(settled and (not last_report or _age_seconds(last_report) >= every * 86400) and "report" not in plan["skip"]
-                          and conn.execute("SELECT 1 FROM detection_runs LIMIT 1").fetchone())
+        # (G) what this run shed and ran; the weekly report is due when it goes out after the saves below: once per ISO week
+        # of the practice's day, the week the self-audit counts (report.report_due), so the first press of each week sends
+        # it, after the audit of that week, however early in the week the press comes
+        from .report import report_due as weekly_due
+        meta_of = lambda k: (conn.execute("SELECT value FROM meta WHERE key=?", (k,)).fetchone() or [None])[0]   # noqa: E731
+        report_due = bool(settled and weekly_due(marks.get("last_report") or meta_of("pipeline:last_report"),
+                                                 marks.get("last_report_day") or meta_of("pipeline:last_report_day"), day)
+                          and "report" not in plan["skip"] and conn.execute("SELECT 1 FROM detection_runs LIMIT 1").fetchone())
         if report_due and ran_detect:
             # the report reads the Results figures (Recovered through work in RemitWatch): when this run had no time left to
             # work them out after its analysis, they wait for the chain's next run and the report goes out with that run, after
             # them (review rv3-hosts-1). A check that fails holds nothing back: the report says the day its figures were
             # worked out (results.recovered_lines)
+            # The same for the weekly self-audit: it runs only in a run that does not analyse (the chain's tidy run, which
+            # tidy_due starts when it is due: no audit of this ISO week yet, selfcheck.audit_due), so a report sent by the
+            # first press of a week would carry last week's money on the table; it waits and goes out with the tidy run,
+            # after the audit. A later press that week finds the week audited and sends it at once, with this week's figure
+            # (money_table's this_week reads the same ISO week). Shed by the self-regulation, it does not wait.
             try:
-                if results_mod.stale(conn, sc.today_of()):
+                if results_mod.stale(conn, day):
                     report_due = False
                     out["report_waits"] = "results"
+                elif "audit" not in plan["skip"] and sc.audit_due(conn, day):
+                    report_due = False
+                    out["report_waits"] = "audit"
             except Exception as exc:       # noqa: BLE001
                 runlog.caught(exc, "report_waits", level="warning")
         if report_due:
@@ -2959,19 +2983,21 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
             with rl.step("mail"):
                 out["notified"] = notify(conn, log=log) if email else {"sent": 0, "skipped": True}
             if out["notified"].get("sent"):
-                marks["alerts"] = {r[0]: [r[1], r[2]] for r in conn.execute(
-                    "SELECT alert_id, notified_at, first_seen FROM alerts WHERE notified_at IS NOT NULL AND status != 'cleared'")}
+                marks["alerts"] = {r[0]: [r[1], r[2], mail_token(r[3])] for r in conn.execute(
+                    "SELECT alert_id, notified_at, first_seen, detail FROM alerts WHERE notified_at IS NOT NULL AND status != 'cleared'")}
                 _write_json(state, MARKS, marks)
             if report_due:             # (G) under pressure the weekly report waits for a calm run (never past a week)
                 from .report import build_report, email_report
                 try:
-                    text = build_report(store, ingest_stats=ingest if "remits" in ingest else None)
-                    state.put(f"reports/remitwatch-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M')}.md", build_report(store, detail=True).encode())
+                    text = build_report(store, ingest_stats=ingest if "remits" in ingest else None, today=day)
+                    state.put(f"reports/remitwatch-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M')}.md",
+                              build_report(store, detail=True, today=day).encode())
                     out["report_emailed"] = email_report(text) if email else False
                 except Exception as exc:
                     runlog.caught(exc, "report")
                     out["report_error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
                 marks["last_report"] = _now()
+                marks["last_report_day"] = day          # the week it carries (report.report_due)
                 _write_json(state, MARKS, marks)
         out["more"] = bool(remaining or "deferred" in out or left_pairs)
         # a forced analysis handed to the next run is progress: the chain goes on to it (else a press would end there)
@@ -2980,7 +3006,7 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
         # analyse does (the archive, the provider tables it had no time left for, the weekly self-audit): nothing else
         # starts a run on this host, so without it they would never run here (next_run 'tidy')
         if ran_detect and not out["more"]:
-            tidy = tidy_due(conn, plan, today=sc.today_of())
+            tidy = tidy_due(conn, plan, today=day)
             if tidy:
                 out["tidy"] = tidy
         out["changed"] = bool(shown_changed or progressed)

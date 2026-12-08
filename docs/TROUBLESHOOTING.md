@@ -321,6 +321,47 @@ never the real note's words, which are patient data.
 alerts, and the pages say in dollars what cannot be checked. To do: the weekly EMA routine (docs/OPERATIONS.md), the
 TriZetto download, the Dropbox folder.
 
+**Money on the table says "Not measured this week"** (Results' panel, Today's line, the Data tab, the weekly email). The
+weekly self-audit did not run in this ISO week (Monday to Sunday), so the figure shown is the last one, with its date.
+The audit runs once per ISO week, and the words read the same week: a server audits in the first cycle of each week, so
+on a server this means that cycle's audit failed or was shed. On Vercel the audit runs only in the run that follows a
+press of Run the analysis now (the chain's tidy run; the first press of a week has its email wait for it): nobody
+pressed this week, or the chain ended before its tidy run (the Data tab's "Analysis on this site" says why). On either
+host the self-regulation may have left the audit for a calmer run under memory pressure (the Data tab's "Running on its
+own" says "Working lighter", and the run's `shed` lists `audit`); it never waits more than a week. A run that tried and
+failed logs the step `self_audit` (Vercel) or `selfcheck_audit` (server) with its stack. To do: press Run the analysis
+now on Vercel (or "Run the self-audit now" on the Data tab, which the next run applies); on a server, `python -m
+remitwatch.cli self-audit`. A run by hand replaces this week's figure, and counts the week's new gaps against the last
+week's audit, so it never clears their alert. "Not measured yet: the weekly self-audit has not run" means no audit ran
+since this build: the first one fills it.
+
+**A large AUDIT_GAPS alert after a release.** The first audit made by newer money rules (its alert says "the first audit
+with its new rules" and names them) counts lines the old rules never looked at: takebacks, credits, payment fees, checks
+EMA posted only in part, CO-209, CO-24 and CO-29 (version 2); claims denied as a whole, a second payer's denial, each
+lesion of one code denied, money paid at the claim's level, checks paid before EMA's Production report begins and checks a
+recoupment took to $0 (version 3). Most were there before. Read the Data tab's gap list by kind; a kind
+that should not count is a rule to fix, and the next week's audit counts its new gaps against this one, so the alert
+does not repeat. Lines with no usual payment on file show with their charge, not in the dollars; lines past RemitWatch's
+own windows are counted apart ("Past its window"), never on the table.
+
+**The weekly email did not come this week, or came twice.** It goes out once per ISO week (Monday to Sunday where the
+practice is), in the first run of the week that may send it, after that week's self-audit (`report.report_due`; meta
+`pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). On Vercel nobody
+pressed Run the analysis now this week, or the chain ended before the run that sends it. A run that started before
+Sunday midnight sends the week it started in; the next run of the new week sends that week's. Two in one week means
+`REMITWATCH_REPORT_EVERY_DAYS` is set to another number than 7 (it then spaces the email that many days).
+
+**The Data tab says "The self-checks could not be read just now"** in "Running on its own" while the other panels show.
+The stored self-check summary could not be read; the error is logged under the step `ops:selfcheck` with its stack.
+The next run writes the summary again; if it stays, the diagnostic bundle has the error for the maintainer.
+
+**Money on the table looks wrong.** The figure is the self-audit's own rules over the raw tables, never detection's, so
+it can disagree with the lists: that is what it is for. Open the kind's "No item" list: each line says how RemitWatch
+holds it (no item, or the item it closed or let expire by itself, which opens). A line no item works that should not
+count is a rule to fix in remitwatch/selfcheck.py (`_cov_*`), test first with invented data on the three store kinds
+(tests/test_money_table.py, tests/test_audit_money_rules.py); one the lists should hold is a detection rule to fix. A kind whose feed is behind shows its
+blind dollars in "Cannot check": bring the feed up to date before reading its share.
+
 ## 4. Reproduce on a copy
 
 Never on the live store, and never with the live feeds, the fax line or mail on. The copy holds patient data: it stays
