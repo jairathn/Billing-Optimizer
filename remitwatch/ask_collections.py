@@ -14,9 +14,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from .api_chat import MAX_LIST, ToolError, _api, _dollars, _text
+from .api_chat import ToolError, _api, _dollars, _text
 
-TOP = 15                    # payer groups one answer lists (the rest are counted, with their dollars)
+# payer groups one answer lists, as the Collections panel draws them (static/results.js RS_COLL_PAYERS, which
+# tests/test_ask_collections.py reads), and the rest in the panel's own line: how many, and what they collected or hold
+PAYERS = 25
+# months one answer lists, newest first. The panel lists every month of the span, and the Production ledger keeps about
+# three years (ema_ledger.RETAIN_DAYS), so only a longer span is cut: the tool says how many older months the panel lists
+# besides, never a sum of them, which the panel does not show
+MAX_MONTHS = 60
 BY = ("month", "payer")
 TAKES = ("from", "to", "by")
 PARTY_WORDS = ("The A/R by payer group is insurance's only, as the Results tab's Collections panel draws it; patients' A/R is "
@@ -84,9 +90,9 @@ def _ar(ar: dict) -> dict:
     if ar["data_tab"] is not None:
         out["same_as_the_data_tabs_insurance_a_r"] = bool(ar["data_tab"]["matches"])
     rows = [r for r in ar["by_payer"] if r["party"] == "insurance"]           # as the panel draws it: insurance's only
-    out["by_payer"] = [dict(_ar_row(r), party=r["party"], payer=r["payer"]) for r in rows[:TOP]]
-    if len(rows) > TOP:
-        rest = rows[TOP:]
+    out["by_payer"] = [dict(_ar_row(r), party=r["party"], payer=r["payer"]) for r in rows[:PAYERS]]
+    if len(rows) > PAYERS:
+        rest = rows[PAYERS:]          # the panel's line: "N more payers hold $X of the insurance A/R"
         out["other_payers"] = {"payers": len(rest), "total": _dollars(sum(r["total_cents"] for r in rest))}
     return out
 
@@ -133,17 +139,19 @@ def tool_collections(args: dict, ctx: dict) -> dict:
             out["does_not_add_up"] = d["reconciled"]["words"]
         if by == "month":
             months = d["months"]           # newest first, as the panel lists them
-            out["months"] = [dict(_money(m, words), month=m["month"], partial=bool(m["partial"])) for m in months[:MAX_LIST]]
-            if len(months) > MAX_LIST:
-                rest = months[MAX_LIST:]
-                out["older_months_left_out"] = {"months": len(rest), "collected": _dollars(sum(m["collected_cents"] for m in rest))}
+            out["months"] = [dict(_money(m, words), month=m["month"], partial=bool(m["partial"])) for m in months[:MAX_MONTHS]]
+            if len(months) > MAX_MONTHS:
+                n = len(months) - MAX_MONTHS
+                out["older_months_left_out"] = {
+                    "months": n, "words": (f"The Collections panel lists {n:,} older month{'s' if n != 1 else ''} of this span "
+                                           f"too. To have {'them' if n != 1 else 'it'}, ask again with "
+                                           f"to={months[MAX_MONTHS]['month']}.")}
         else:
-            payers = d["payers"]           # most collected first
-            out["payers"] = [dict(_money(r, words), payer=r["payer"]) for r in payers[:TOP]]
-            if len(payers) > TOP:
-                rest = payers[TOP:]
-                out["other_payers"] = {"payers": len(rest), "collected": _dollars(sum(r["collected_cents"] for r in rest)),
-                                       "charges": _dollars(sum(r["charges_cents"] for r in rest))}
+            payers = d["payers"]           # most collected first, as the panel lists them
+            out["payers"] = [dict(_money(r, words), payer=r["payer"]) for r in payers[:PAYERS]]
+            if len(payers) > PAYERS:
+                rest = payers[PAYERS:]     # the panel's line: "N more payers collected $X"
+                out["other_payers"] = {"payers": len(rest), "collected": _dollars(sum(r["collected_cents"] for r in rest))}
     checks = [{"check": c["id"], "status": c["status"], "words": c["text"]} for c in d["checks"]]
     if checks:
         out["ledger_checks"] = checks

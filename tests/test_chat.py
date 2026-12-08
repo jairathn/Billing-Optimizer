@@ -126,6 +126,34 @@ def test_the_pages_tools_are_registered_once_each_and_offered_to_the_model(site)
             assert re.search(rf"\b{name}\b", words), name
 
 
+def test_each_tool_is_defined_in_one_module_and_every_tool_function_is_one_a_call_reaches():
+    """api_chat kept its own item, providers and provider after ask_items' took their place at registration: copies no
+    call reached, free to drift from the pages (the review of 8 Dec 2026). Each tool is defined in one module, api_chat's
+    own or one of TOOL_MODULES, and every tool function a module defines is the one a call reaches (api_chat.RUN)."""
+    import ast
+    import importlib
+    import inspect
+
+    from remitwatch import api_chat
+    mods = [importlib.import_module(f"remitwatch.{m}") for m in api_chat.TOOL_MODULES]
+    theirs = {name for m in mods for name in m.RUN} | {t["name"] for m in mods for t in m.TOOLS}
+    # api_chat's own definitions as written (registration has replaced any a module also defines)
+    tree = ast.parse(inspect.getsource(api_chat))
+    own = set()
+    for node in tree.body:
+        targets = {getattr(t, "id", "") for t in node.targets} if isinstance(node, ast.Assign) else set()
+        if "RUN" in targets:
+            own |= {k.value for k in node.value.keys}
+        if "TOOLS" in targets:
+            own |= {v.value for d in ast.walk(node.value) if isinstance(d, ast.Dict)
+                    for k, v in zip(d.keys, d.values) if getattr(k, "value", None) == "name" and isinstance(v, ast.Constant)}
+    assert {"count", "list_items", "make_document"} <= own and not own & theirs, sorted(own & theirs)
+    for m in [api_chat] + mods:
+        fns = [f for name, f in inspect.getmembers(m, inspect.isfunction) if name.startswith("tool_") and f.__module__ == m.__name__]
+        assert fns and not [f.__name__ for f in fns if f not in api_chat.RUN.values()], \
+            (m.__name__, [f.__name__ for f in fns if f not in api_chat.RUN.values()])
+
+
 @pytest.mark.parametrize("first", sorted(PAGE_TOOLS))
 def test_a_page_module_imported_before_ask_is_still_plugged_in(first):
     """A module imported before api_chat (its own tests, run alone) imports api_chat, whose registration then meets that
@@ -356,6 +384,67 @@ def test_a_filter_the_worklist_cannot_take_is_told_to_the_model(site, call):
     assert r.status_code == 200, r.text
     (err, got), = tool_results(fake.sent)
     assert err is True and got["error"]
+
+
+# the words api.db gives when a serverless host cannot reach its state folder: what every page shows then
+STORAGE_AWAY = "The site could not reach its storage in Dropbox just now. Reload the page in a minute."
+
+
+def _logged(monkeypatch) -> list:
+    """Every runlog.caught call from here on, as (step, the refusal's HTTP status)."""
+    from remitwatch import runlog
+    seen = []
+    real = runlog.caught
+    monkeypatch.setattr(runlog, "caught", lambda exc, step=None, **kw: seen.append((step, getattr(exc, "status_code", None)))
+                        or real(exc, step, **kw))
+    return seen
+
+
+@pytest.mark.parametrize("call", [("results", {}), ("collections", {}), ("query", {"sql": "SELECT COUNT(*) FROM findings"}),
+                                  ("schema", {}), ("count", {"list": "work_now"})])
+def test_the_sites_storage_out_of_reach_is_said_in_the_pages_own_words(tmp_path, monkeypatch, call):
+    """A serverless host that cannot reach its state folder answers every page with api.db's words (a 503). run_tool told
+    any refusal a tool met as "The Worklist does not know that filter." (the review of 8 Dec 2026): the Results,
+    Collections, query and schema tools say what happened in the pages' own words, as the Worklist's count does, and the
+    refusal is logged."""
+    from remitwatch import cloud
+    site = bare_site(tmp_path, monkeypatch, "serverless")
+
+    class Away:
+        def connection(self):
+            raise cloud.StorageUnavailable("the state folder is out of reach")
+    monkeypatch.setattr(cloud, "SERVING_COPY", Away())
+    logged = _logged(monkeypatch)
+    out, err = site.chat.run_tool(*call, {"files": []})
+    assert err is True and out == {"error": STORAGE_AWAY}, out
+    assert ("chat.tool", 503) in logged, logged
+
+
+@pytest.mark.parametrize("status,detail,want", [
+    (400, "Unknown state filter.", "The Worklist does not know that filter."),
+    (422, "The month is YYYY-MM.", "The Worklist does not know that filter."),
+    (404, "No EMA Production report has been read yet.", "No EMA Production report has been read yet."),
+    (409, "The weekly self-audit is running just now. Try again in a few minutes.",
+     "The weekly self-audit is running just now. Try again in a few minutes."),
+    (429, "Too many wrong tries.\nWait ten minutes.", "Too many wrong tries. Wait ten minutes."),
+    (503, {"why": "a structured refusal"}, "The site could not read its figures just now. Try again in a minute."),
+    (500, {"why": "a structured refusal"}, "The page could not answer just now."),
+    (502, "x" * 400, "The page could not answer just now.")])
+def test_a_pages_refusal_is_said_as_what_happened_and_logged(site, status, detail, want):
+    """What a page's own function refuses inside a tool is said as what happened: a filter the page does not know (400,
+    422) as before, in the Worklist's words; anything else in the page's own sentence, as the pages show it, or in words
+    where it has none (a structured or overlong detail). Each refusal is logged (runlog.caught)."""
+    from fastapi import HTTPException
+
+    from remitwatch import api_ema
+
+    def refuse(*a, **k):
+        raise HTTPException(status, detail)
+    site.monkeypatch.setattr(api_ema, "count", refuse)          # the Worklist's own count, as count calls it
+    logged = _logged(site.monkeypatch)
+    out, err = site.chat.run_tool("count", {"list": "work_now"}, {"files": []})
+    assert err is True and out == {"error": want}, out
+    assert logged == [("chat.tool", status)], logged
 
 
 def test_a_bad_conversation_is_a_400_and_never_reaches_the_model(site):

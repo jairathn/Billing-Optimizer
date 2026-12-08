@@ -560,7 +560,21 @@ def test_the_tool_gives_the_panels_figures_in_dollars(world, monkeypatch):
     assert tool["input_schema"]["additionalProperties"] is False and "Patient payments by clinician cannot be had" in tool["description"]
 
 
-def test_long_lists_are_cut_with_what_was_left_out_counted(world, tmp_path, monkeypatch):
+STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remitwatch", "static")
+
+
+def panel_payers() -> int:
+    """How many payer groups the Collections panel draws before its one line for the rest (static/results.js)."""
+    import re
+    with open(os.path.join(STATIC, "results.js"), encoding="utf-8") as fh:
+        return int(re.search(r"const RS_COLL_PAYERS = (\d+);", fh.read()).group(1))
+
+
+def test_long_lists_are_the_panels_own_with_its_line_for_the_rest(world, tmp_path, monkeypatch):
+    """The Collections panel draws every month of the span, its first RS_COLL_PAYERS payer groups (static/results.js) and
+    one line for the rest: "8 more payers collected $X", "N more payers hold $X of the insurance A/R". The tool listed 15
+    payer groups, summed the rest's charges too, and cut the months at 25 with their sum: figures the panel does not show
+    (the review of 8 Dec 2026). It lists what the panel lists, in the panel's order, with the panel's line for the rest."""
     db = copied(world, tmp_path)
     conn = sqlite3.connect(db)
     try:
@@ -569,21 +583,59 @@ def test_long_lists_are_cut_with_what_was_left_out_counted(world, tmp_path, monk
                          [(f"2026-1{i % 2}", f"Invented Plan {i:02d}", ) for i in range(30)])
         conn.executemany("INSERT INTO ema_months (month, payer, measure, detail, cents, rows) VALUES (?, ?, 'ins_paid', '', 100, 1)",
                          [(f"{2023 + i // 12}-{i % 12 + 1:02d}", P["bcbs"]) for i in range(30)])
+        # and thirty more invented insurance payer groups owed on the A/R, $1 to $30 each, ten days old when it was pulled
+        file_id, as_of, last = conn.execute("SELECT file_id, as_of, MAX(row_no) FROM ema_ar").fetchone()
+        conn.executemany("""INSERT INTO ema_ar (file_id, row_no, as_of, svc_year, svc, party, payer_group, balance_cents,
+                                                exposure_cents, aging_date)
+                            VALUES (?, ?, ?, '2026', '2026-11-02', 'Insurance', ?, ?, ?, '2026-11-07')""",
+                         [(file_id, last + 1 + i, as_of, f"Invented Plan {i:02d}", 100 * (i + 1), 100 * (i + 1)) for i in range(30)])
         conn.commit()
     finally:
         conn.close()
     site = _site(monkeypatch, db)
-    (e1, months), (e2, payers) = ask(site, [("collections", {"from": "2023-01", "to": "2026-11"}),
-                                            ("collections", {"from": "2023-01", "to": "2026-11", "by": "payer"})])[0]
+    span = {"from": "2023-01", "to": "2026-11"}
+    (e1, months), (e2, payers) = ask(site, [("collections", span), ("collections", dict(span, by="payer"))])[0]
     page = site.c.get("/api/collections?from=2023-01&to=2026-11").json()
-    assert not e1 and not e2
-    assert len(months["months"]) == site.chat.MAX_LIST and months["months"][0]["month"] == "2026-11"
-    left = page["months"][site.chat.MAX_LIST:]
-    assert months["older_months_left_out"] == {"months": len(left), "collected": dollars(sum(m["collected_cents"] for m in left))}
-    assert len(payers["payers"]) == 15
-    rest = page["payers"][15:]
-    assert payers["other_payers"]["payers"] == len(rest) and payers["other_payers"]["collected"] == dollars(sum(r["collected_cents"] for r in rest))
+    assert not e1 and not e2, (months, payers)
+    n = panel_payers()
+    # every month the panel lists, newest first, none left out
+    assert len(page["months"]) == 47 and [m["month"] for m in months["months"]] == [m["month"] for m in page["months"]]
+    assert "older_months_left_out" not in months
+    # the panel's first n payer groups in its order, then its line for the rest: how many, and what they collected
+    rest = page["payers"][n:]
+    assert rest and [r["payer"] for r in payers["payers"]] == [r["payer"] for r in page["payers"][:n]]
+    assert payers["other_payers"] == {"payers": len(rest), "collected": dollars(sum(r["collected_cents"] for r in rest))}
     assert round(sum(r["collected"] for r in payers["payers"]) + payers["other_payers"]["collected"], 2) == payers["totals"]["collected"]
+    # the insurance A/R by payer group: the panel's first n in its order, then its line for the rest
+    ins = [r for r in page["ar"]["by_payer"] if r["party"] == "insurance"]
+    assert len(ins) > n
+    for got in (months, payers):
+        assert [(r["payer"], r["total"]) for r in got["ar"]["by_payer"]] == [(r["payer"], dollars(r["total_cents"])) for r in ins[:n]]
+        assert got["ar"]["other_payers"] == {"payers": len(ins[n:]), "total": dollars(sum(r["total_cents"] for r in ins[n:]))}
+
+
+def test_a_span_longer_than_one_answer_lists_names_the_months_left_out_never_their_sum(world, tmp_path, monkeypatch):
+    """A span of more months than one answer lists (ask_collections.MAX_MONTHS: more than the Production ledger keeps):
+    the newest, as the panel lists them, and how many older months the panel lists besides, in words; never a sum of
+    them, which the panel does not show. The totals are the whole span's, as the panel's are."""
+    from remitwatch import ask_collections
+    db = copied(world, tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("INSERT INTO ema_months (month, payer, measure, detail, cents, rows) VALUES ('2010-01', ?, 'ins_paid', '', 100, 1)",
+                     (P["bcbs"],))
+        conn.commit()
+    finally:
+        conn.close()
+    site = _site(monkeypatch, db)
+    (err, got), = ask(site, [("collections", {"from": "2010-01", "to": "2026-11"})])[0]
+    page = site.c.get("/api/collections?from=2010-01&to=2026-11").json()
+    cap = ask_collections.MAX_MONTHS
+    assert not err and len(page["months"]) == 203 > cap, got
+    assert [m["month"] for m in got["months"]] == [m["month"] for m in page["months"][:cap]]
+    left = got["older_months_left_out"]
+    assert left["months"] == 203 - cap and set(left) == {"months", "words"} and "panel" in left["words"], left
+    assert got["totals"]["collected"] == dollars(page["totals"]["collected_cents"])
 
 
 def test_nothing_patient_level_reaches_the_model(world, monkeypatch):

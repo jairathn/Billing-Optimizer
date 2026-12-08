@@ -2,15 +2,14 @@
 
 A signed-in person types a question in the Ask panel, which stays at the bottom right on every screen; a Claude model
 (REMITWATCH_CHAT_MODEL, default claude-sonnet-5-5, at REMITWATCH_CHAT_EFFORT, default medium: the owner's choice) answers it
-by calling the read-only tools below. Each figure tool runs the dashboard's own code: the Worklist's counts and lists
-(api_ema.count, api_ema.split, api.findings, under api_ema._where's filters), the Providers tab's clinician figures
-(activity.overview, activity.detail: for everyone signed in, since Ask is not locked to the owner, the owner's decision of
-7 Dec 2026, though the Providers tab itself keeps the owner's password) and the Results
-tab's figures (what RemitWatch's work brought back, by payer, finding type, action and person; the scoreboard). The other
+by calling the read-only tools below. Each figure tool runs the dashboard's own code: this module's run the Worklist's
+counts and lists (api_ema.count, api_ema.split, api.findings, under api_ema._where's filters) and the Results tab's
+figures (what RemitWatch's work brought back, by payer, finding type, action and person; the scoreboard). The other
 pages' tools are modules of their own, registered in TOOL_MODULES below: Today, the Data tab and the Alerts page
-(ask_status); one item in full, a payer's rules and the Providers tab (ask_items, whose item, providers and provider take
-the place of this module's); the Rates tab, the Contracts table, Bigger wins and the analysis pages' counts (ask_rates);
-Fees & takebacks and the Write-off policy page (ask_money); the Results tab's Collections panel (ask_collections); and the
+(ask_status); one item in full, a payer's rules and the Providers tab's clinician figures (ask_items: for everyone signed
+in, since Ask is not locked to the owner, the owner's decision of 7 Dec 2026, though the Providers tab itself keeps the
+owner's password); the Rates tab, the Contracts table, Bigger wins and the analysis pages' counts (ask_rates); Fees &
+takebacks and the Write-off policy page (ask_money); the Results tab's Collections panel (ask_collections); and the
 read-only query where no page has the figure (ask_query). So every
 figure it gives is the one the pages show (CLAUDE.md, "The dashboard is the answer"). On request it makes a document of those figures (Word, Excel, CSV or PDF), which goes
 back to the browser to save and is kept nowhere. It knows which screen the person is on. It decides nothing: no state,
@@ -135,23 +134,6 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": dict(_FILTERS, sort={"type": "string", "enum": list(SORTS)},
                                                            limit={"type": "integer", "minimum": 1, "maximum": MAX_LIST}),
                       "required": ["list"], "additionalProperties": False}},
-    {"name": "item", "description": "One item by its id (24 letters and digits, as list_items gives it or as the screen the "
-                                    "person is on names it): its finding type, category, payer group, code, reason codes, "
-                                    "dollars, state, the rule that set the state, and days left to act. No patient details.",
-     "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}},
-    {"name": "providers", "description": "Every clinician (provider) for a span of months of service, as the Providers tab "
-                                         "shows them: clinic days, visits, new visits, patients seen, charges, what payers "
-                                         "allowed, what insurers paid (from the payers' remittances; patient payments are not "
-                                         "in it), paid as a share of allowed, downcoding, and the payer mix. Use it for any "
-                                         "question about a clinician's production or collections. Months are YYYY-MM; the "
-                                         "default is this year to date. Recent months are incomplete until the payers answer.",
-     "input_schema": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}},
-                      "additionalProperties": False}},
-    {"name": "provider", "description": "One clinician in detail for a span of months (YYYY-MM; default this year to date): "
-                                        "their codes, payers, offices, weekdays and clinic days. Give the clinician's name "
-                                        "(or part of it) or the id the providers tool gives.",
-     "input_schema": {"type": "object", "properties": {"who": {"type": "string"}, "from": {"type": "string"},
-                                                       "to": {"type": "string"}}, "required": ["who"], "additionalProperties": False}},
     {"name": "results", "description": "The Results tab: the money RemitWatch's work has brought back (in total and by payer, "
                                        "finding type, action and the person who worked it), what was lost, the outcomes of "
                                        "the worked items, and the scoreboard (recovered, lost to deadlines, at risk in the "
@@ -188,6 +170,25 @@ class ToolError(Exception):
 
 
 NOT_ANALYSED = "Nothing is analysed yet: the first analysis run has not finished (the pages say the same)."
+FILTER_WORDS = "The Worklist does not know that filter."
+STORAGE_WORDS = "The site could not read its figures just now. Try again in a minute."
+PAGE_WORDS = "The page could not answer just now."
+
+
+def _refused(exc: HTTPException) -> str:
+    """What a page's refusal met inside a tool (an HTTPException the page's own function raised) tells the model: a filter
+    the page does not know (400, 422) in the Worklist's words; anything else in the page's own sentence, as the pages show
+    it (index.html's api() shows the refusal's detail), such as the words every page shows when a serverless host cannot
+    reach its storage (api.db's 503); in words where it has no sentence (a structured or overlong detail). Logged, as
+    every exception caught is (CLAUDE.md). The detail is the code's own sentence, never a value read from a file."""
+    from . import runlog
+    runlog.caught(exc, "chat.tool", level="warning")
+    if exc.status_code in (400, 422):
+        return FILTER_WORDS
+    said = " ".join(exc.detail.split()) if isinstance(exc.detail, str) else ""
+    if not said or len(said) > 300 or any(ord(ch) < 32 for ch in said):
+        return STORAGE_WORDS if exc.status_code == 503 else PAGE_WORDS
+    return said
 
 
 def _need_analysis(*tables: str) -> None:
@@ -195,8 +196,8 @@ def _need_analysis(*tables: str) -> None:
     reads them says so in words, as Today does (ask_status._analysed), instead of failing the whole question."""
     try:
         conn = _api().db()
-    except HTTPException as exc:     # the site's storage out of reach (a serverless host): said in the page's own words
-        raise ToolError(exc.detail if isinstance(exc.detail, str) else "The site could not read its figures just now.") from None
+    except HTTPException as exc:     # the site's storage out of reach (a serverless host): said in the pages' own words
+        raise ToolError(_refused(exc)) from None
     try:
         have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     finally:
@@ -355,24 +356,7 @@ def _owner_signals() -> tuple:
     return tuple(detect.OWNER_WORK_SIGNALS)
 
 
-def tool_item(args: dict, ctx: dict) -> dict:
-    fid = str(args.get("id") or "").strip().lower()
-    if not FID.fullmatch(fid):
-        raise ToolError("An item id is 24 letters and digits, as list_items gives it.")
-    with _ema()._conn() as c:
-        cur = c.execute("SELECT * FROM findings WHERE finding_id = ?", (fid,))
-        names = [d[0] for d in cur.description]
-        r = cur.fetchone()
-    if r is None:
-        raise ToolError("No item has that id on this site.")
-    it = dict(zip(names, r))
-    out = _row(it)
-    out.update({"reason_codes": it.get("carc"), "rule": it.get("state_rule"), "status": it.get("status"),
-                "owner_line": bool(it.get("signal") in _owner_signals())})
-    return out
-
-
-# ----------------------------------------------------------------------------- the clinicians and the Results tab
+# ------------------------------------------------- the clinicians (helpers for ask_items' tools) and the Results tab
 MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 DROP = ("lists", "spot", "settings", "labels", "minute_labels", "cost_labels", "errors", "snapshots", "baseline")
 # a money row's bare amounts (results._sum_rows, _by_event: {key, n, cents, a, b, c}) are cents too
@@ -432,30 +416,6 @@ def _activity(fn, *args) -> dict:
     return out
 
 
-def tool_providers(args: dict, ctx: dict) -> dict:
-    from . import activity
-    a, b = _months(args)
-    out = _activity(activity.overview, a, b)
-    rows = []
-    for p in out.get("providers") or []:
-        allowed, paid = p.get("allowed_cents") or 0, p.get("paid_cents") or 0
-        down = p.get("downcoded") or {}
-        rows.append({"id": p.get("provider_id"), "name": p.get("name"), "role": p.get("role"), "tier": p.get("tier"),
-                     "kind": p.get("kind"), "clinic_days": p.get("clinic_days"), "visits": p.get("visits"),
-                     "new_visits": p.get("new_visits"), "patients": p.get("patients"),
-                     "charges": _dollars(p.get("charge_cents")), "allowed": _dollars(allowed), "insurer_paid": _dollars(paid),
-                     "paid_share_of_allowed": round(paid / allowed, 3) if allowed else None,
-                     "allowed_share_of_charge": p.get("allowed_share_of_charge"),
-                     "allowed_per_clinic_day": _dollars(p.get("allowed_per_clinic_day")),
-                     "downcoded": {"items": down.get("n", 0), "dollars": _dollars(down.get("cents"))},
-                     "payers": {k: {"encounters": v.get("encounters"), "allowed": _dollars(v.get("allowed_cents"))}
-                                for k, v in (p.get("payers") or {}).items()}})
-    return {"from": out.get("from"), "to": out.get("to"), "providers": rows,
-            "incomplete_months": [m.get("month") for m in out.get("incomplete_months") or []],
-            "basis": "By month of service, from the payers' remittances (835s): insurer_paid is what payers paid on each "
-                     "clinician's services; patient payments are not in it. A month is incomplete until its claims are answered."}
-
-
 def _who(who: Any) -> str:
     """A clinician's id from a name, part of a name, or an id. The Providers tab's own readiness first (api._activity):
     before the provider tables are built there is no roster to look in, and the tab's words say so."""
@@ -478,15 +438,6 @@ def _who(who: Any) -> str:
     if not hits:
         raise ToolError("No clinician by that name on this site; the providers tool lists them.")
     raise ToolError("More than one clinician matches: " + "; ".join(str(roster[k].get("name")) for k in hits[:8]) + ".")
-
-
-def tool_provider(args: dict, ctx: dict) -> dict:
-    from . import activity
-    pid = _who(args.get("who"))
-    a, b = _months(args)
-    out = _activity(activity.detail, pid, a, b)
-    out.pop("ready", None)
-    return _trim(out)
 
 
 def tool_results(args: dict, ctx: dict) -> dict:
@@ -719,13 +670,13 @@ def tool_document(args: dict, ctx: dict) -> dict:
     return out
 
 
-RUN = {"count": tool_count, "group": tool_group, "list_items": tool_list, "item": tool_item, "providers": tool_providers,
-       "provider": tool_provider, "results": tool_results, "make_document": tool_document}
+RUN = {"count": tool_count, "group": tool_group, "list_items": tool_list, "results": tool_results,
+       "make_document": tool_document}
 
 
 # the tools of the other pages, each in a module of its own (ask_*.py): TOOLS (definitions) and RUN ({name: fn(args,
-# ctx)}), using this module's helpers; a module's tool replaces one of the same name here (ask_items' item, providers and
-# provider take the place of tool_item, tool_providers and tool_provider)
+# ctx)}), using this module's helpers. Each tool is defined in one module (tests/test_chat.py keeps it so): one item, the
+# Providers tab and a payer's rules are ask_items'
 TOOL_MODULES: tuple = ("ask_query", "ask_status", "ask_items", "ask_rates", "ask_money", "ask_collections")
 
 
@@ -753,7 +704,8 @@ def _plug(names: tuple = ()) -> None:
 
 
 def run_tool(name: str, args: Any, ctx: Optional[dict] = None) -> tuple[dict, bool]:
-    """One tool call: (result, is_error). A filter the Worklist cannot take is told to the model in words."""
+    """One tool call: (result, is_error). A filter the Worklist cannot take, and a page's refusal, are told to the model in
+    words (_refused says what happened)."""
     if _PENDING:
         _plug(tuple(_PENDING))
     if name not in RUN or not isinstance(args, dict):
@@ -762,8 +714,8 @@ def run_tool(name: str, args: Any, ctx: Optional[dict] = None) -> tuple[dict, bo
         return RUN[name](args, ctx if ctx is not None else {"files": []}), False
     except ToolError as exc:
         return {"error": str(exc)}, True
-    except HTTPException:
-        return {"error": "The Worklist does not know that filter."}, True
+    except HTTPException as exc:
+        return {"error": _refused(exc)}, True
 
 
 # ----------------------------------------------------------------------------------------------------------- the model

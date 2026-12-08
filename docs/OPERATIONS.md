@@ -501,7 +501,8 @@ associate agreement with Anthropic covers it), behind the site's sign-in. `REMIT
 button. `REMITWATCH_CHAT_MODEL` names the model (`claude-sonnet-5-5`, the owner's choice: about 1 to 5 cents a
 question, 5 to 10 cents with a document) and `REMITWATCH_CHAT_EFFORT` how hard it thinks (`medium` by default; `low` is
 quicker, `high` slower). A question the model declines is answered by Anthropic's fallback model in the same call. A
-question takes at most eight calls to the model and three files; ask a narrower one for the rest.
+question takes at most eleven calls to the model (ten that may look things up, then one that answers with what it has)
+and three files; ask a narrower one for the rest.
 
 ### No appeal on old data
 
