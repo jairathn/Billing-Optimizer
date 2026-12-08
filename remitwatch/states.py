@@ -1221,12 +1221,20 @@ def _keys_837(conn: sqlite3.Connection, pcns: Iterable[str]) -> dict[str, tuple[
 def _paid_elsewhere(conn: sqlite3.Connection, items: list[dict], ema: dict[str, dict]) -> dict[str, list]:
     """For paid_on_corrected_claim: the 835 lines on the checks EMA posted to an unpaid denied service's own line. For each
     item _paid_elsewhere_item takes whose service is one EMA line: every insurance payment EMA posted to that line under a
-    check number; the 835s on file, not superseded, whose trace is that check (ema_ledger.check_key: leading zeros
-    ignored); on them, the lines of the service's date and code on another bill (the item's own bill is the base's to read:
-    paid_proof), each read with every answer of its own bill (a reversal paired, what a recoupment took: _r835), whether it
-    names the item's patient and whether EMA's own maps put its claim id on another EMA claim. The patient is compared by
-    the store's keyed names and person keys only (of the 835 claims, EMA's line and posting, the 837s), never by a name,
-    and no key leaves this function: a line carries 'same_patient' and 'patient_by' ('person' or 'name').
+    check number, netted check by check (a posting EMA took back under the same check leaves nothing of it: only a check
+    whose postings on the line still add up to money counts); the 835s on file, not superseded, whose trace is that check
+    (ema_ledger.check_key: leading zeros ignored); on them, the lines of the service's date and code on another bill (the
+    item's own bill is the base's to read: paid_proof), each read with every answer of its own bill (a reversal paired, what
+    a recoupment took: _r835), whether it names the item's patient and whether EMA's own maps put its claim id on another
+    EMA claim. Each line carries what EMA's postings under its check net to on this service ('ema_net': it is this
+    service's payment only when it paid exactly that, the link map's own vote by amount), whether EMA took insurance money
+    back on the item's EMA claims under another check since it posted that one ('ema_taken_back': a recoupment whose
+    remittance is not on file, or EMA's own posting moved), and which of the item's checks it is on ('check_ord', an ordinal:
+    no check number leaves this function). An item EMA holds the same service of again for the same patient on another of
+    its claims has no lines: the check's payment may be that claim's (a second lesion billed on a claim of its own, a second
+    EMA claim of the visit). The patient is compared by the store's keyed names and person keys only (of the 835 claims,
+    EMA's lines and postings, the 837s), never by a name, and no key leaves this function: a line carries 'same_patient' and
+    'patient_by' ('person' or 'name').
     {finding id: [line, ...]}; [] wherever the store holds no such posting (a serverless store image reads EMA's A/R only,
     so it holds none), the posting has no check number, or no 835 on file carries its check."""
     out: dict[str, list] = {f["finding_id"]: [] for f in items}
@@ -1240,15 +1248,23 @@ def _paid_elsewhere(conn: sqlite3.Connection, items: list[dict], ema: dict[str, 
             continue
         ln = lines[0]
         here = (ln.get("link"), ln.get("svc"), ln.get("cpt"))
-        pays = [p for p in e.get("pays") or [] if (p.get("cents") or 0) > 0 and str(p.get("check") or "").strip()
+        # every insurance posting under a check, a takeback too: EMA's money on the line under that check is what they net to
+        pays = [p for p in e.get("pays") or [] if (p.get("cents") or 0) != 0 and str(p.get("check") or "").strip()
                 and (p.get("link"), p.get("svc"), p.get("cpt")) == here]
-        if pays:
+        if any((p.get("cents") or 0) > 0 for p in pays):
             cand[f["finding_id"]] = (f, ln, pays)
     if not cand or not all(_table(conn, t) for t in ("transactions", "claims", "lines")):
         return out
     from .ema_ledger import check_key
-    keys = {check_key(p["check"]) for _f, _ln, ps in cand.values() for p in ps}
-    keys = {k for k in keys if k and k.strip("0")}          # a check number of zeros names no check
+    nets: dict[str, dict] = {}          # finding id -> {check: what EMA's postings under it net to on the line, above $0}
+    for fid, (_f, _ln, ps) in cand.items():
+        per: dict[str, int] = {}
+        for p in ps:
+            k = check_key(p["check"])
+            per[k] = per.get(k, 0) + int(p.get("cents") or 0)
+        # a check number of zeros names no check
+        nets[fid] = {k: v for k, v in per.items() if k and k.strip("0") and v > 0}
+    keys = {k for v in nets.values() for k in v}
     digits = sorted(k for k in keys if k.isascii() and k.isdigit())
     sup = "COALESCE(t.superseded, 0) = 0" if "superseded" in _cols(conn, "transactions") else "1 = 1"
     _temp(conn, "st_pek", ["k TEXT PRIMARY KEY"], [(k,) for k in digits])
@@ -1279,25 +1295,73 @@ def _paid_elsewhere(conn: sqlite3.Connection, items: list[dict], ema: dict[str, 
                 by_check.setdefault(txs[tk], []).append((lk, pcn, str(svc or "")[:10], code, oc))
         _drop(conn, "st_pex")
     _drop(conn, "st_ped")
-    hits: dict[str, list] = {}          # finding id -> [(line key, claim id, date, code, its code billed, EMA's postings)]
+    # finding id -> [(line key, claim id, date, code, its code billed, EMA's postings under its check, what they net to,
+    # EMA took money back since, the check's ordinal)]
+    hits: dict[str, list] = {}
     for fid, (f, ln, pays) in cand.items():
         bill, svc = bill_of(f.get("patient_control_number")), str(ln.get("svc") or "")[:10]
         codes = {c for c in [ln.get("cpt")] + _item_codes(f) if c}
-        for ck in sorted({check_key(p["check"]) for p in pays}):
+        negs = [n for n in (ema.get(fid) or {}).get("link_negs") or [] if (n.get("cents") or 0) < 0]
+        for i, ck in enumerate(sorted(nets[fid])):
             posted = [p for p in pays if check_key(p["check"]) == ck]
+            first = min(str(p.get("posted") or "") for p in posted if (p.get("cents") or 0) > 0)
+            # insurance money EMA took back on the item's EMA claims (any line: EMA posts a recoupment on whichever line it
+            # chose) under another check, on or after the day it posted this one: the payment may not stand
+            back = any(check_key(n.get("check")) != ck and str(n.get("posted") or "") >= first for n in negs)
             for lk, pcn, lsvc, code, oc in by_check.get(ck, []):
                 if lsvc == svc and {code, oc} & codes and bill_of(pcn) != bill:
-                    hits.setdefault(fid, []).append((lk, pcn, lsvc, code, oc, posted))
+                    hits.setdefault(fid, []).append((lk, pcn, lsvc, code, oc, posted, nets[fid][ck], back, i))
     if not hits:
         return out
+    ecols, pcols = _cols(conn, "ema_lines"), _cols(conn, "ema_line_payments")
+    ema_keys: dict[tuple, tuple] = {}
+    post_keys: dict[tuple, Any] = {}
+    links = sorted({cand[fid][1].get("link") for fid in hits if cand[fid][1].get("link") is not None})
+    for part in _chunks(links):
+        q = ",".join("?" * len(part))
+        if {"name_key", "person"} <= ecols:
+            for lk, svc, cpt, nk, pk in conn.execute(f"SELECT link, svc, cpt, name_key, person FROM ema_lines WHERE link IN ({q})", part):
+                ema_keys[(lk, svc, cpt)] = (nk, pk)
+        if "name_key" in pcols:
+            for lk, svc, cpt, chk, posted, payer, nk in conn.execute(
+                    f"SELECT link, svc, cpt, check_no, posted, payer, name_key FROM ema_line_payments WHERE link IN ({q}) AND name_key IS NOT NULL",
+                    part):
+                post_keys[(lk, svc, cpt, chk or "", posted, payer or "")] = nk
+    # EMA holds the same service (date and code) for the same patient again on another of its claims, with a charge: the
+    # check's payment may be that claim's, so EMA's posting here ties no line on the check to this service alone. The
+    # patient by EMA's own keys: the keyed name with the birth date where the item's line has one (a parent and a child of
+    # one name differ), else the keyed name. Never the ASC's own facility claim of the service (a line the ledger marks a
+    # facility's) or a line whose charge is gone
+    if {"name_key", "person", "charges"} <= ecols:
+        svc_keys = {fid: (cand[fid][1],) + ema_keys.get((cand[fid][1].get("link"), cand[fid][1].get("svc"), cand[fid][1].get("cpt")),
+                                                        (None, None)) for fid in hits}
+        pks = sorted({k[2] for k in svc_keys.values() if k[2] is not None})
+        nks = sorted({k[1] for k in svc_keys.values() if k[2] is None and k[1] is not None})
+        fac = "COALESCE(facility, 0) = 0" if "facility" in ecols else "1 = 1"
+        again: dict[tuple, list] = {}
+        for col, ks in (("person", pks), ("name_key", nks)):
+            for part in _chunks(ks):
+                for lk, svc, cpt, nk, pk in conn.execute(
+                        f"""SELECT link, svc, cpt, name_key, person FROM ema_lines WHERE {col} IN ({','.join('?' * len(part))})
+                            AND {fac} AND COALESCE(charges, 0) > 0""", part):
+                    again.setdefault((svc, cpt), []).append((lk, nk, pk))
+        for fid, (ln, enk, epk) in svc_keys.items():
+            for lk, nk, pk in again.get((ln.get("svc"), ln.get("cpt")), []):
+                if lk == ln.get("link"):
+                    continue
+                if (pk == epk) if epk is not None else (enk is not None and nk == enk):
+                    del hits[fid]
+                    break
+        if not hits:
+            return out
     # every answer of each paying line's own bill, reversals paired and recoupments read (the base's own reading, _r835)
     pseudo, at = [], {}
     for fid, hs in hits.items():
-        for i, (lk, pcn, lsvc, code, oc, posted) in enumerate(hs):
+        for i, (lk, pcn, lsvc, code, oc, posted, net, back, ck_i) in enumerate(hs):
             pid = f"{fid}|{i}"
             pseudo.append({"finding_id": pid, "patient_control_number": pcn, "service_date": lsvc, "procedure_code": code,
                            "original_procedure_code": oc, "billed_code": None, "line_key": lk})
-            at[pid] = (fid, lk, posted)
+            at[pid] = (fid, lk, posted, net, back, ck_i)
     answers = _r835(conn, pseudo)
     # the patients' keys: of the 835 claims (the item's own and each paying line's), EMA's line and posting, the 837s
     from . import ema_reports as er
@@ -1325,21 +1389,7 @@ def _paid_elsewhere(conn: sqlite3.Connection, items: list[dict], ema: dict[str, 
                                                 WHERE l.line_key IN ({','.join('?' * len(part))})""", part):
             line_names[lk] = {nk, cnk} - {None}
             line_mid[lk] = _initial(mi)
-    ecols, pcols = _cols(conn, "ema_lines"), _cols(conn, "ema_line_payments")
-    ema_keys: dict[tuple, tuple] = {}
-    post_keys: dict[tuple, Any] = {}
-    links = sorted({ln.get("link") for _f, ln, _p in cand.values() if ln.get("link") is not None})
-    for part in _chunks(links):
-        q = ",".join("?" * len(part))
-        if {"name_key", "person"} <= ecols:
-            for lk, svc, cpt, nk, pk in conn.execute(f"SELECT link, svc, cpt, name_key, person FROM ema_lines WHERE link IN ({q})", part):
-                ema_keys[(lk, svc, cpt)] = (nk, pk)
-        if "name_key" in pcols:
-            for lk, svc, cpt, chk, posted, payer, nk in conn.execute(
-                    f"SELECT link, svc, cpt, check_no, posted, payer, name_key FROM ema_line_payments WHERE link IN ({q}) AND name_key IS NOT NULL",
-                    part):
-                post_keys[(lk, svc, cpt, chk or "", posted, payer or "")] = nk
-    k837 = _keys_837(conn, [f.get("patient_control_number") for f, _ln, _p in cand.values()]
+    k837 = _keys_837(conn, [cand[fid][0].get("patient_control_number") for fid in hits]
                      + [h[1] for hs in hits.values() for h in hs])
     # the EMA claims EMA's own maps put each paying claim id on: the A/R's claim links, the bill map (no conflict)
     on_link: dict[str, set] = {}
@@ -1357,7 +1407,7 @@ def _paid_elsewhere(conn: sqlite3.Connection, items: list[dict], ema: dict[str, 
                 for p in part:
                     if bill_of(p) == b:
                         on_link.setdefault(p, set()).add(lk)
-    for pid, (fid, lk, posted) in at.items():
+    for pid, (fid, lk, posted, net, back, ck_i) in at.items():
         x = next((r for r in answers.get(pid, {}).get("rows") or [] if r.get("line_key") == lk), None)
         if x is None:
             continue                # its remittance was superseded by a later copy: the base reads that copy
@@ -1385,10 +1435,12 @@ def _paid_elsewhere(conn: sqlite3.Connection, items: list[dict], ema: dict[str, 
             "date": x.get("date"), "payer": x.get("payer"), "cfi": x.get("cfi"), "status": x.get("status"), "svc": x.get("svc"),
             "code": x.get("code"), "ocode": x.get("ocode"), "modifiers": x.get("modifiers"), "charge": x.get("charge"),
             "paid": x.get("paid") or 0, "allowed": x.get("allowed"), "units": x.get("units"), "adj": list(x.get("adj") or []),
-            "rmk": list(x.get("rmk") or []), "freq": x.get("freq"),
+            "cadj": list(x.get("cadj") or []), "rmk": list(x.get("rmk") or []), "freq": x.get("freq"), "pccn": x.get("pccn"),
+            "read": x.get("read"),
             "taken": x.get("taken") or 0, "taken_listed": x.get("taken_listed") or 0, "reversed": bool(x.get("reversed_by")),
             "same_patient": same, "patient_by": by,
             "other_link": any(k != ln.get("link") for k in on_link.get(x.get("pcn") or "", ())),
+            "check_ord": ck_i, "ema_net": int(net), "ema_taken_back": bool(back),
             "posted": [{"posted": p.get("posted"), "check_tail": p.get("check_tail"), "cents": int(p.get("cents") or 0),
                         "payer": p.get("payer") or "", "link": p.get("link"), "svc": p.get("svc"), "cpt": p.get("cpt")}
                        for p in sorted(posted, key=lambda p: (p.get("posted") or "", p.get("check") or ""))]})
@@ -3186,7 +3238,7 @@ def paid_proof(fx: dict) -> dict | None:
         cc = paid_on_corrected_claim(fx)
         if cc and cc["full"]:
             return {"rule": CORRECTED_RULE, "cents": cc["cents"], "date": cc["date"], "payer": cc["payer"], "check_tail": cc["check_tail"],
-                    "source": "835", "watch": False, "text": cc["text"], "rows": cc["rows"], "posted": cc["posted"]}
+                    "source": "835", "watch": False, "text": cc["text"], "rows": cc["rows"], "posted": cc["posted"], "read": cc["read"]}
     # reprocessed to the patient: a reversal of the denial and a new answer with the patient's share and no payment
     if cat in ("denial", "bundling"):
         reproc = [x for x in stand if (x["date"] or "") > mine and (x["paid"] or 0) == 0 and x["status"] in ("1", "19")
@@ -4505,17 +4557,26 @@ def paid_on_corrected_claim(fx: dict) -> dict | None:
     it a line of another bill pays the same patient (a keyed name or a person key, never a name: _paid_elsewhere), the
     same date of service and the same procedure code (the code billed or the code paid; modifiers may differ, the same part
     of the service: codes.part_fits), with money, after the denial, by the payer that denied it (its company) in the role it
-    denied it in (as the payer that pays first, unless its own answer was as the second payer), still standing (a later
-    reversal of it brings the item back) and on no other EMA claim by EMA's own maps. The item's service must be one unit of
-    one EMA line, billed once that day (a second unit or lesion's payment is never this one's), and its own answer paid
-    nothing. Never on EMA's status or balance alone: no posting under a check an 835 carries, no closure.
+    denied it in (as the payer that pays first, unless its own answer was as the second payer: by its claim status, or
+    processed after another payer's answer, CARC 22 or 23, whatever status it reports), still standing (a later reversal of
+    it, of any standing copy of it, brings the item back) and on no other EMA claim by EMA's own maps. That line must be the
+    payment EMA posted here: it paid exactly what EMA's postings under its check net to on this service (the link map's
+    vote by amount), and it must be the only such line (two lines that fit, a father's and a son's of one name, or two
+    checks, and it is not known which paid this service: no closure). EMA must still hold the money: its postings under
+    that check net to it, and EMA took no insurance money back on the item's EMA claims under another check since it posted
+    it. The item's service must be one unit of one EMA line, billed once that day, never billed again for the patient on
+    another EMA claim (a second unit or lesion's payment is never this one's: _paid_elsewhere), and its own answer paid
+    nothing. An item with no rate on file is not decided here: with nothing to measure the payment by, a token payment of
+    a drug or a skin substitute would read as full. Never on EMA's status or balance alone: no posting under a check an 835
+    carries, no closure.
     {'rule', 'full', 'cents' (what the 835 line paid, less what a recoupment no item of its own carries took), 'covered'
-    (what the payer allowed there, else its payment and the patient's share), 'rate' (the item's expected amount, the
-    payer's own rate for it), 'rest', 'date', 'payer', 'check_tail', 'pcn' (the claim id it was paid under), 'line_key',
-    'posted' (the day EMA posted the check to this service), 'row' (the 835 line), 'rows' (the proof), 'lead', 'text'},
-    or None. 'full': it brought the payer's rate for the item, within CORRECTED_SLACK_CENTS or 1 percent (an item with no
-    rate on file is measured by the payer's own answer on the corrected claim). Short of that it is no proof of payment:
-    _decide keeps it listed for the rest (_corrected_short)."""
+    (what the payer allowed there, else its payment and the patient's share; an answer processed after another payer's,
+    whose allowed amount holds that payer's share too: its payment and the patient's share), 'rate' (the item's expected
+    amount, the payer's own rate for it), 'rest', 'date', 'payer', 'check_tail', 'pcn' (the claim id it was paid under),
+    'line_key', 'read' (when RemitWatch read that line's remittance), 'posted' (the day EMA posted the check to this
+    service), 'row' (the 835 line), 'rows' (the proof), 'lead', 'text'}, or None. 'full': it brought the payer's rate for
+    the item, within CORRECTED_SLACK_CENTS or 1 percent. Short of that it is no proof of payment: _decide keeps it listed
+    for the rest (_corrected_short)."""
     f = fx["item"]
     cands = fx.get("paid_elsewhere") or []
     if not cands or not _paid_elsewhere_item(f):
@@ -4532,44 +4593,63 @@ def paid_on_corrected_claim(fx: dict) -> dict | None:
     since = _denied_on(fx)
     if not since:
         return None
+    rate = int(f.get("expected_cents") or 0)
+    if rate <= 0:
+        return None                 # no rate on file to measure the payment by: the base's rules decide
     from .codes import component_of, part_fits
     from .settled import same_company
     denier = f.get("payer_group") or _grp_kind(f.get("payer_name"))[0]
     want = component_of(f.get("modifiers") or next((x.get("modifiers") for x in own if x.get("line_key")), None))
+
+    def as_second(x: dict) -> bool:
+        """Answered as the second payer: by its claim status, or processed after another payer's answer whatever status it
+        reports (_after_other_payer: a supplement paying its share with claim status 1)."""
+        return str(x.get("status") or "") in SECOND_STATUS or _after_other_payer(x)
+
+    def answer(c: dict) -> tuple:
+        """One answer of the payer however many standing versions of its remittance carry it (Store.mark_superseded keeps
+        two when each holds a claim the other lacks): the same check, claim id, payer's claim number, code, charge and
+        payment."""
+        return (c.get("check_ord"), c.get("pcn"), c.get("pccn"), c.get("code"), c.get("charge"), c.get("paid"))
     # the role the payer denied it in: as the payer that pays first, unless its own answer was as the second payer
-    second = any(str(x.get("status") or "") in SECOND_STATUS for x in own)
-    ok = []
+    second = any(as_second(x) for x in own)
+    gone = {answer(c) for c in cands if c.get("reversed")}         # a reversal of one copy of an answer reverses them all
+    ok: dict[tuple, tuple] = {}
     for c in cands:
-        if c.get("reversed") or str(c.get("status") or "") == "22" or not c.get("same_patient") or c.get("other_link"):
+        if c.get("reversed") or str(c.get("status") or "") == "22" or answer(c) in gone or not c.get("same_patient") \
+                or c.get("other_link"):
             continue
         if str(c.get("date") or "")[:10] <= since:
             continue                # an answer on or before the denial is no payment after it
         if not same_company(row_group(c)[0], denier):
             continue                # another payer's money is never the denying payer's answer to its corrected claim
-        if (str(c.get("status") or "") in SECOND_STATUS) != second:
+        if as_second(c) != second:
             continue                # paid in another role (as the second payer after another plan's answer): not its rate's money
         if not part_fits(want, {component_of(c.get("modifiers"))}):
             continue                # one part of the service (a TC payment for a 26 denial, a 26 for the whole service)
+        if int(c.get("paid") or 0) != int(c.get("ema_net") or 0) or c.get("ema_taken_back"):
+            # not the payment EMA posted to this service (another lesion's or a relative's line of the same day and code
+            # pays another amount), or EMA no longer holds it here: taken back under its check or since under another
+            continue
         taken = int(c.get("taken") or 0) if c.get("taken") and not c.get("taken_listed") else 0
         net = int(c.get("paid") or 0) - taken
         if net > 0:
-            ok.append((c, net, taken))
-    if not ok:
-        return None
-
-    def covered(c: dict, net: int, taken: int) -> int:
-        share = sum(a for g, code, a in c.get("adj") or [] if g == "PR" and code in PATIENT_SHARE and a > 0)
-        alw = int(c.get("allowed") or 0)
-        return max(0, (alw if alw > 0 else int(c.get("paid") or 0) + share) - taken)
-    c, net, taken = max(ok, key=lambda t: (covered(*t), str(t[0].get("date") or ""), t[0].get("line_key") or ""))
-    cov = covered(c, net, taken)
-    rate = int(f.get("expected_cents") or 0)
-    rest = max(0, rate - cov) if rate > 0 else 0
+            ok.setdefault(answer(c), (c, net, taken))
+    if len(ok) != 1:
+        return None                 # no line, or more than one, is the payment EMA posted here: not known which paid it
+    c, net, taken = next(iter(ok.values()))
+    pr = sum(a for g, code, a in c.get("adj") or [] if g == "PR" and code in PATIENT_SHARE and a > 0)
+    alw = int(c.get("allowed") or 0)
+    # what the payer covered: its allowed amount, unless it answered after another payer (its allowed amount then holds that
+    # payer's share too): then its own payment and the patient's share
+    by_allowed = alw > 0 and not _after_other_payer(c)
+    cov = max(0, (alw if by_allowed else int(c.get("paid") or 0) + pr) - taken)
+    rest = max(0, rate - cov)
     full = rest <= max(CORRECTED_SLACK_CENTS, rate // 100)
     posts = c.get("posted") or []
-    posted = min((str(p.get("posted") or "") for p in posts), default="") or None
-    ema_cents = sum(int(p.get("cents") or 0) for p in posts)
-    ema_payer = next((p.get("payer") for p in posts if p.get("payer")), "") or "insurance"
+    posted = min((str(p.get("posted") or "") for p in posts if (p.get("cents") or 0) > 0), default="") or None
+    ema_cents = int(c.get("ema_net") or 0)
+    ema_payer = next((p.get("payer") for p in posts if p.get("payer") and (p.get("cents") or 0) > 0), "") or "insurance"
     payer = c.get("payer") or denier or "The payer"
     code, svc, tail_ = c.get("code") or ln.get("cpt"), c.get("svc") or ln.get("svc"), c.get("check_tail") or "?"
     what = f"{code}{_mods_text(c.get('modifiers'))}"
@@ -4581,9 +4661,7 @@ def paid_on_corrected_claim(fx: dict) -> dict | None:
                      + (f"; {usd(taken)} of its payment taken back since" if taken else "") + _taken_note([c])},
             {"source": "production", "kind": "proof", "date": posted,
              "text": f"EMA posted {usd(ema_cents)} from {ema_payer} to {ln.get('cpt')} of {day(ln.get('svc'))} on {day(posted)} under the "
-                     f"same check (check ending {tail_})" + (f", in {len(posts)} postings" if len(posts) > 1 else "")
-                     + ("" if ema_cents == int(c.get("paid") or 0) else
-                        f"; the 835 line paid {usd(c.get('paid'))}, so EMA's posting differs by {usd(ema_cents - int(c.get('paid') or 0))}")}]
+                     f"same check (check ending {tail_})" + (f", in {len(posts)} postings" if len(posts) > 1 else "")}]
     # the words stay short: a person's own state (Sent, Started) carries them after its own, inside the 300 characters a
     # basis keeps, so the person sees the payment to mark Paid
     if full:
@@ -4591,14 +4669,17 @@ def paid_on_corrected_claim(fx: dict) -> dict | None:
                 f"and EMA posted it to this service on {day(posted)}")
         text = lead + _taken_note([c])
     else:
+        came = "allowed on the corrected claim" if by_allowed else "paid on the corrected claim and put on the patient"
         rows.append({"source": "remitwatch", "kind": "rate", "date": None,
-                     "text": f"{denier}'s rate for this item: {usd(rate)}; allowed on the corrected claim: {usd(cov)}; left: {usd(rest)}"})
-        lead = (f"Paid in part on the corrected claim {c.get('pcn')}: {payer} allowed {usd(cov)} on {day(c.get('date'))} (check ending "
-                f"{tail_}, posted by EMA to this service on {day(posted)}), {usd(rest)} under its rate of {usd(rate)}")
+                     "text": f"{denier}'s rate for this item: {usd(rate)}; {came}: {usd(cov)}; left: {usd(rest)}"})
+        lead = (f"Paid in part on the corrected claim {c.get('pcn')}: {payer} " + (f"allowed {usd(cov)}" if by_allowed else f"paid {usd(cov)}"
+                                                                                     + (" with the patient's share" if pr else ""))
+                + f" on {day(c.get('date'))} (check ending {tail_}, posted by EMA to this service on {day(posted)}), {usd(rest)} under its "
+                f"rate of {usd(rate)}")
         text = lead + ": ask it for the rest"
-    return {"rule": CORRECTED_RULE if full else CORRECTED_SHORT_RULE, "full": full, "cents": net, "covered": cov, "rate": rate,
-            "rest": 0 if full else rest, "date": c.get("date"), "payer": payer, "check_tail": c.get("check_tail"), "pcn": c.get("pcn"),
-            "line_key": c.get("line_key"), "posted": posted, "row": c, "rows": rows, "lead": lead, "text": text}
+    return {"rule": CORRECTED_RULE if full else CORRECTED_SHORT_RULE, "full": full, "cents": net, "covered": cov, "by_allowed": by_allowed,
+            "rate": rate, "rest": 0 if full else rest, "date": c.get("date"), "payer": payer, "check_tail": c.get("check_tail"), "pcn": c.get("pcn"),
+            "line_key": c.get("line_key"), "read": c.get("read"), "posted": posted, "row": c, "rows": rows, "lead": lead, "text": text}
 
 
 def _corrected_held(cc: dict, work: list, decided: list) -> list[dict]:
@@ -5893,15 +5974,19 @@ def _decide(fx: dict, today: str) -> dict:
     rejected = o_.get("rejected_payment") if o_.get("person_reopened") else None
     reopen_at = _pday((last_manual or {}).get("at"))           # the practice's day: a payment dated the next day is newer
     reopen_moment = _moment((last_manual or {}).get("at"))
+    # a closure by the corrected claim's payment (paid_on_corrected_claim) is a state, never a status: the item stays To do,
+    # so the drawer's Reopen of it (and Back to To do) is recorded as a change from To do to To do
+    by_corrected = (proof or {}).get("rule") == CORRECTED_RULE
     auto_reopened = (st == "open" and last_manual is not None and last_manual.get("to") == "open"
-                     and last_manual.get("from") in ("resolved", "dismissed", "lost"))
+                     and (last_manual.get("from") in ("resolved", "dismissed", "lost") or (by_corrected and last_manual.get("from") == "open")))
     # a payment that came after the person's reopen is new money: the usual rules decide. An 835 counts by when its file
     # was read, never by the payment date it carries: a remittance read on Nov 24 for an EFT dated Nov 25 was on file when
     # the person reopened that evening, and is the payment they rejected. EMA dates a posting the day it is made, so a
-    # posting dated after the reopen's day was made after it.
+    # posting dated after the reopen's day was made after it. The corrected claim's 835 line is another bill's: it counts too
     newer = bool(reopen_at) and (any((x["paid"] or 0) > 0 and _came_after(x.get("read"), x["date"], reopen_moment, reopen_at)
                                      for x in standing_rows(fx["r835"]["rows"]) if x.get("line_key") and x.get("code") == f.get("procedure_code"))
-                                 or any((p["cents"] or 0) > 0 and (p["posted"] or "") > reopen_at for p in fx["ema"]["pays"]))
+                                 or any((p["cents"] or 0) > 0 and (p["posted"] or "") > reopen_at for p in fx["ema"]["pays"])
+                                 or (by_corrected and _came_after(proof.get("read"), proof.get("date"), reopen_moment, reopen_at)))
     if (rejected or (auto_reopened and proof)) and not newer:
         res["person"] = True
         r_ = rejected if isinstance(rejected, dict) else {}

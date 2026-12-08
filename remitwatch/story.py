@@ -3383,13 +3383,17 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
             # words, which name that answer and what it left
             return ((st.get("state_basis") or f"Ask {grp} for what the corrected claim left") + ".", [facts], "A/R follow-up biller")
         pcn = cc.get("pcn") or "the corrected claim"
+        # an answer after another payer's: its allowed amount holds that payer's share, so what it covered is its own payment
+        # and the patient's share (states.paid_on_corrected_claim)
+        got = (f"it allowed {usd(cc.get('covered'))} and paid {usd(cc.get('cents'))}" if cc.get("by_allowed", True) else
+               f"it answered after another payer and paid {usd(cc.get('cents'))}, {usd(cc.get('covered'))} with the patient's share")
         steps = [f"Open {_poss(grp)} answer to the corrected claim {pcn} of {day(cc.get('date'))} (check ending {cc.get('check_tail') or '?'}): "
-                 f"it allowed {usd(cc.get('covered'))} and paid {usd(cc.get('cents'))}; EMA posted that check to this service.",
+                 f"{got}; EMA posted that check to this service.",
                  f"Its rate for this service is {usd(cc.get('rate'))}: ask {grp} to reprocess claim {pcn} at that rate (a reconsideration "
                  f"of that answer) for the {usd(cc.get('rest'))} left.",
                  "If its contract pays less for this service, let it go with that reason.", facts]
-        return (f"Ask {grp} for the rest of the corrected claim {pcn}: it allowed {usd(cc.get('covered'))} of its {usd(cc.get('rate'))} "
-                f"rate, {usd(cc.get('rest'))} left.", steps, "A/R follow-up biller")
+        return (f"Ask {grp} for the rest of the corrected claim {pcn}: it " + ("allowed" if cc.get("by_allowed", True) else "covered")
+                + f" {usd(cc.get('covered'))} of its {usd(cc.get('rate'))} rate, {usd(cc.get('rest'))} left.", steps, "A/R follow-up biller")
     if rule == "second_role_short":
         # the owner's decision 3: what the payer that denied it as primary still owes as secondary (states._second_role_short)
         sr = ev.get("second_role") or {}

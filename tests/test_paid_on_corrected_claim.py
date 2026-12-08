@@ -20,6 +20,13 @@ EMA claim or a submission of the item's own bill; never over a person's decision
 holds no EMA postings (a serverless store image reads EMA's A/R only) or where the posting carries no check. The
 dashboard's copy, which keeps no keyed name, shows the state the run stored.
 
+The review of 8 Dec 2026 (the last section): the line must be the payment EMA posted here, the only line that paid
+exactly what EMA's postings under its check net to on the service; EMA must still hold that money (no takeback under the
+check, none on the claim under another check since); EMA must hold the service for the patient on no other of its
+claims; an answer processed after another payer's (CARC 22 or 23) is a second payer's whatever its claim status; an item
+with no rate on file is not decided by this rule; a reversal of one standing copy of an answer reverses it; and a person's
+Reopen of the Done (recorded as To do to To do: the Done is a state) holds until newer money comes.
+
 Every row is invented (tests/ema_fixtures.py). The states run on both store kinds: the server's file store and the
 compact in-memory image a serverless run holds.
 """
@@ -30,7 +37,7 @@ import json
 
 import pytest
 
-from remitwatch import cloud, detect as Dt, ema_checks as ec, ema_ledger as el, ema_reports as er, states, story
+from remitwatch import actions, cloud, detect as Dt, ema_checks as ec, ema_ledger as el, ema_reports as er, states, story
 from remitwatch.store import Store
 from tests import ema_fixtures as F
 from tests import test_states as TS
@@ -479,14 +486,14 @@ def test_work_or_a_decision_since_the_corrected_claims_answer_decides_the_rest(w
 def test_a_persons_decision_is_never_overwritten(world, tmp_path, decision):
     """A person's status decides the item whatever this rule finds: Sent (it waits on the work, the payment named so the
     person can mark it Paid), Started (work now, the same), Let go (accepted), Paid (their own Paid), and a Reopen of an
-    item RemitWatch had closed (worked as open, the payment named: they said it does not pay this line)."""
+    item RemitWatch had closed (worked as open, the payment named: they said it does not pay this line). This rule's Done
+    is a state, never a status, so the page records that Reopen as a change from To do to To do (the review of 8 Dec 2026)."""
     store, lg = world
     at = "2026-04-25T15:00:00"
     status = {"sent": "appealed", "started": "in_progress", "let_go": "dismissed", "paid": "resolved", "reopened": "open"}[decision]
     denial(store, status=status, status_changed_at=at, appealed_at=at if decision == "sent" else None,
            recovered_cents=9000 if decision == "paid" else None)
-    frm = "resolved" if decision == "reopened" else "open"
-    TS.event(store, "F1", "manual", at=at, frm=frm, to=status, actor="Biller One", note="not this line" if decision == "reopened" else None)
+    TS.event(store, "F1", "manual", at=at, frm="open", to=status, actor="Biller One", note="not this line" if decision == "reopened" else None)
     corrected(store)
     TS.load(store, lg, tmp_path, postings())
     st = TS.state(store)
@@ -663,3 +670,400 @@ def test_the_site_and_the_panel_take_the_corrected_claims_payment_as_money_that_
     page = set(re.findall(r"'([a-z_0-9]+)'", m.group(1)))
     assert RULE in story.CLOSE_RECOVERED and RULE in api.RECOVERED_PROOFS and RULE in page
     assert set(story.CLOSE_RECOVERED) == set(api.RECOVERED_PROOFS) == page, (story.CLOSE_RECOVERED, api.RECOVERED_PROOFS, page)
+
+
+# ----------------------------------------------------------------------------------------- the review of 8 Dec 2026
+# An independent review proved false closures in the rule's first version; each test below failed on it for the reason its
+# docstring gives (the controls excepted).
+FATHER_DOB = D(1925, 5, 5)          # tests/ema_fixtures.py PATIENTS[0], the son, was born 1950-01-02
+MOHS = "17311"
+
+
+def father_claim(store, *, paid=90, allowed=90, member="MEMBER-TEST-7") -> str:
+    """Claim 3 on check 2: the father of the same name (TESTPATIENT, ALPHA on the remittance, no middle initial on either
+    claim), under another member number, seen the same day for a 99213."""
+    return TS.remit(store, trace=F.check_no(2), paid_on=PAID_ON, claims=[{
+        "pcn": F.claim_id(3), "status": "1", "pccn": "PCN-C", "received": "2026-04-02", "patient_id": member,
+        "lines": [TS.ln("99213", 150, paid, [("CO", "45", 150 - allowed)], allowed=allowed, mods=MOD25, lcn="1")]}])
+
+
+def father_ema(posted_check=None) -> list:
+    """EMA's claim 3, the father's (his own birth date): his charge, and his payment under `posted_check` when given."""
+    who = {"patient": "Testpatient, Alpha", "dob": FATHER_DOB}
+    rows = [TS.charge(F.link_no(3), svc=TS.SVC, **who)]
+    if posted_check:
+        rows += [TS.pay(F.link_no(3), posted_check, 90, svc=TS.SVC, posted=POSTED, **who),
+                 TS.adj(F.link_no(3), "CO-45", 60, svc=TS.SVC, posted=POSTED, contractual=True, **who)]
+    return rows
+
+
+def _named(st: dict, n: int) -> bool:
+    """The state's words or its evidence name claim n's id."""
+    return F.claim_id(n) in (st.get("state_basis") or "") + json.dumps(st.get("evidence") or [])
+
+
+@pytest.mark.parametrize("case", ["both_lines", "both_lines_father_charge_in_ema", "both_lines_father_paid_in_ema",
+                                  "only_father_line", "only_father_line_father_charge_in_ema"])
+def test_only_the_line_that_paid_what_ema_posted_is_this_services_payment(world, tmp_path, case):
+    """Review 1: EMA posted $60.00 of check 2 to the denied service and wrote $60.00 off, $30.00 still open on its line. On
+    check 2 the same keyed name has a $90.00 99213 of the same day under claim 3 and another member number (a father of
+    the same name), with or without the son's own corrected claim ($60.00, claim 2) beside it. The first version took the
+    line with the most money, the father's, and closed the son's denial as paid in full, its own proof row saying EMA's
+    posting differed by $30.00. Only the line that paid exactly what EMA posted here is this service's: the son's own
+    $60.00 (listed for the $30.00 left), and with no such line on the check, none."""
+    store, lg = world
+    denial(store)
+    if case.startswith("both_lines"):
+        corrected(store, paid=60, allowed=60)
+    father_claim(store)
+    rows = postings(paid=60, contractual=60)
+    if case.endswith("father_charge_in_ema"):
+        rows = rows[:-1] + father_ema() + rows[-1:]
+    elif case.endswith("father_paid_in_ema"):
+        rows = rows[:-1] + father_ema(posted_check=F.check_no(2)) + rows[-1:]
+    TS.load(store, lg, tmp_path, rows)
+    st = TS.state(store)
+    assert not _named(st, 3), (case, st["rule"], st["state_basis"])
+    if case.startswith("both_lines"):
+        assert (st["work_state"], st["rule"], st.get("size_cents")) == ("work_now", SHORT, 3000), (case, st["rule"], st["state_basis"])
+        assert _named(st, 2) and "$60.00" in st["state_basis"], st["state_basis"]
+    else:
+        assert st["rule"] not in (RULE, SHORT), (case, st["work_state"], st["rule"], st["state_basis"])
+
+
+def test_two_lines_that_each_paid_what_ema_posted_close_nothing(world, tmp_path):
+    """Review 1: the son's corrected claim (claim 2) and his father's claim of the same name, day and code (claim 3) each paid
+    $90.00 on check 2, and EMA posted $90.00 to the son's denied service. Either line could be the one EMA posted: it is
+    not known which paid this service, so no closure and no payment named as its own."""
+    store, lg = world
+    denial(store)
+    corrected(store)
+    father_claim(store)
+    TS.load(store, lg, tmp_path, postings())
+    st = TS.state(store)
+    assert st["rule"] not in (RULE, SHORT) and not _named(st, 2) and not _named(st, 3), (st["rule"], st["state_basis"])
+
+
+@pytest.mark.parametrize("father", [False, True])
+def test_a_run_never_takes_a_fathers_payment_for_the_sons_short_corrected_claim(tmp_path, kind, father):
+    """Review 1 through a detection run: Blue Cross's rate is $90.00 (25 visits), and the corrected claim allowed $60.00 under
+    a new member number (detect.resolve_elsewhere leaves a hint; this rule decides): the run lists the $30.00 left. With
+    the father of the same name paid $90.00 on the same check under claim 3 (EMA holds his claim, his payment not posted
+    yet), the first version closed the son's denial as paid in full on the father's $90.00, EMA showing $30.00 open on the
+    son's line. The run lists the same $30.00 either way."""
+    s = new_store(tmp_path, kind)
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    try:
+        _volume(s)
+        denial_835(s)
+        corrected(s, paid=60, allowed=60, member="MEMBER-TEST-9")
+        rows = postings(paid=60, contractual=60)
+        if father:
+            father_claim(s)
+            rows = rows[:-1] + father_ema() + rows[-1:]
+        TS.load(s, lg, tmp_path, rows)
+        _run(s, "r1")
+        (f,) = _denials(s)
+        assert (f["work_state"], f["state_rule"], f["shortfall_cents"]) == ("work_now", SHORT, 3000), (f["state_rule"], f["state_basis"])
+        assert F.claim_id(3) not in (f["state_basis"] or ""), f["state_basis"]
+    finally:
+        lg.close()
+        s.close()
+
+
+def _mohs_volume(store) -> None:
+    """Blue Cross's usual 17311: 25 other patients' Mohs days of Apr 20 allowed and paid $600.00 a lesion, 3 of them with
+    two lesions that day (a code often paid twice a day)."""
+    for n in range(25):
+        lines = [TS.ln(MOHS, 900, 600, [("CO", "45", 300)], svc="2026-04-20", allowed=600, lcn="1")]
+        if n < 3:
+            lines.append(TS.ln(MOHS, 900, 600, [("CO", "45", 300)], svc="2026-04-20", allowed=600, lcn="2", mods='["59"]'))
+        tk = TS.remit(store, trace=f"BC{n:05d}", paid_on="2026-05-01", claims=[{
+            "pcn": F.claim_id(200 + n), "status": "1", "patient_id": f"MV{n:08d}", "lines": lines}])
+        store.conn.execute("UPDATE claims SET patient_last='VOLUMETEST', patient_first=? WHERE transaction_key=?", (f"P{n:02d}X", tk))
+    store.conn.commit()
+
+
+def test_a_run_never_takes_a_second_lesions_payment_for_the_first(tmp_path, kind):
+    """Review 1 through a detection run: Blue Cross denied lesion one's 17311 (claim 1). Its corrected claim (claim 2) allowed
+    $400.00 of the $600.00 rate on check 2, and EMA posted the $400.00 to the denied service. Lesion two (17311-59 on claim
+    3, which EMA's claim 3 holds) was paid $600.00 on the same check, not posted yet. The first version took lesion two's
+    $600.00 as this service's payment: Done, paid in full. The denial stays on Work now."""
+    s = new_store(tmp_path, kind)
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    try:
+        _mohs_volume(s)
+        TS.remit(s, trace=F.check_no(1), paid_on=DENIED_ON, claims=[{
+            "pcn": F.claim_id(1), "status": "1", "pccn": "PCN-A", "received": "2026-03-05",
+            "lines": [TS.ln(MOHS, 900, 0, [("CO", "16", 900)], lcn="1", rmk=["N519"])]}])
+        TS.remit(s, trace=F.check_no(2), paid_on=PAID_ON, claims=[
+            {"pcn": F.claim_id(2), "status": "1", "pccn": "PCN-B", "received": "2026-04-02",
+             "lines": [TS.ln(MOHS, 900, 400, [("CO", "45", 500)], allowed=400, mods=MOD25, lcn="1")]},
+            {"pcn": F.claim_id(3), "status": "1", "pccn": "PCN-C", "received": "2026-04-02",
+             "lines": [TS.ln(MOHS, 900, 600, [("CO", "45", 300)], allowed=600, mods='["59"]', lcn="1")]}])
+        TS.load(s, lg, tmp_path, [TS.charge(F.link_no(1), cpt=MOHS, amount=900, svc=TS.SVC),
+                                  TS.pay(F.link_no(1), F.check_no(1), 0, cpt=MOHS, svc=TS.SVC, posted=D(2026, 3, 31)),
+                                  TS.pay(F.link_no(1), "000" + F.check_no(2), 400, cpt=MOHS, svc=TS.SVC, posted=POSTED),
+                                  TS.adj(F.link_no(1), "CO-45", 300, cpt=MOHS, svc=TS.SVC, posted=POSTED, contractual=True),
+                                  TS.charge(F.link_no(3), cpt=MOHS, amount=900, svc=TS.SVC), TS.later()])
+        _run(s, "r1")
+        (f,) = _denials(s)
+        assert f["work_state"] == "work_now" and f["state_rule"] != RULE, (f["state_rule"], f["state_basis"])
+        assert F.claim_id(3) not in (f["state_basis"] or ""), f["state_basis"]
+    finally:
+        lg.close()
+        s.close()
+
+
+@pytest.mark.parametrize("ema_holds_lesion_two", [True, False])
+def test_ema_holding_the_service_again_for_the_patient_ties_no_line_to_this_one(world, tmp_path, ema_holds_lesion_two):
+    """Review 1: on check 2, lesion one's corrected claim (claim 2) was paid $400.00 and lesion two of the same day (17311-59,
+    claim 3) $600.00, and EMA posted lesion two's $600.00 to lesion one's denied line by mistake, while its claim 3 holds
+    lesion two's own charge (with two claims of the patient's day on the check, EMA's map ties neither to its claim 3).
+    The amount fits lesion two's line, and the first version took it: Done on lesion two's payment. EMA holding the same
+    service for the patient again on another of its claims says the check's payment may be that claim's: no closure.
+    Control: with no such claim in EMA nothing on file tells the lesions apart, and the line that paid what EMA posted to
+    this service is taken, as EMA's posting says."""
+    store, lg = world
+    denial(store, code=MOHS, expected_cents=60000, shortfall_cents=60000)
+    TS.remit(store, trace=F.check_no(2), paid_on=PAID_ON, claims=[
+        {"pcn": F.claim_id(2), "status": "1", "pccn": "PCN-B", "received": "2026-04-02",
+         "lines": [TS.ln(MOHS, 900, 400, [("CO", "45", 500)], allowed=400, mods=MOD25, lcn="1")]},
+        {"pcn": F.claim_id(3), "status": "1", "pccn": "PCN-C", "received": "2026-04-02",
+         "lines": [TS.ln(MOHS, 900, 600, [("CO", "45", 300)], allowed=600, mods='["59"]', lcn="1")]}])
+    rows = [TS.charge(F.link_no(1), cpt=MOHS, amount=900, svc=TS.SVC),
+            TS.pay(F.link_no(1), F.check_no(1), 0, cpt=MOHS, svc=TS.SVC, posted=D(2026, 3, 31)),
+            TS.pay(F.link_no(1), "000" + F.check_no(2), 600, cpt=MOHS, svc=TS.SVC, posted=POSTED),
+            TS.adj(F.link_no(1), "CO-45", 300, cpt=MOHS, svc=TS.SVC, posted=POSTED, contractual=True)]
+    if ema_holds_lesion_two:
+        rows.append(TS.charge(F.link_no(3), cpt=MOHS, amount=900, svc=TS.SVC))
+    TS.load(store, lg, tmp_path, rows + [TS.later()])
+    st = TS.state(store)
+    if ema_holds_lesion_two:
+        assert st["rule"] not in (RULE, SHORT) and not _named(st, 3), (st["rule"], st["state_basis"])
+    else:
+        assert (st["work_state"], st["rule"]) == ("done", RULE) and _named(st, 3), (st["rule"], st["state_basis"])
+
+
+def test_an_answer_processed_after_another_payer_is_never_the_primarys_payment(world, tmp_path):
+    """Review 2: Blue Cross denied the 99213 as the payer that pays first. Its answer to the corrected claim reports claim
+    status 1 but was processed after another payer's (OA-23 $72.00, that payer's part): it allowed $90.00 and paid its
+    $18.00 share. The first version read the role by the claim status alone and took it as Blue Cross's own payment at its
+    rate: Done, paid in full, $72.00 still open in EMA. An answer after another payer's is a second payer's whatever its
+    claim status (states._after_other_payer), never the primary's payment."""
+    store, lg = world
+    denial(store)
+    TS.remit(store, trace=F.check_no(2), paid_on=PAID_ON, claims=[{
+        "pcn": F.claim_id(2), "status": "1", "pccn": "PCN-B", "received": "2026-04-02",
+        "lines": [TS.ln("99213", 150, 18, [("CO", "45", 60), ("OA", "23", 72)], allowed=90, mods=MOD25, lcn="1")]}])
+    TS.load(store, lg, tmp_path, postings(paid=18, contractual=60))
+    st = TS.state(store)
+    assert st["rule"] not in (RULE, SHORT) and not _named(st, 2), (st["rule"], st["state_basis"])
+
+
+@pytest.mark.parametrize("after_another_payer", [True, False])
+def test_a_run_never_closes_a_primary_denial_on_a_share_paid_after_another_payer(tmp_path, kind, after_another_payer):
+    """Review 2 through a detection run (a new member number on the corrected claim, so resolve_elsewhere leaves a hint and
+    this rule decides): Blue Cross's answer allowed $90.00 and paid $18.00, its other $72.00 the prior payer's part (OA-23).
+    The first version closed the denial as paid in full on it. Control: the same $18.00 with $72.00 of the patient's
+    coinsurance (PR-2) is Blue Cross's own answer at its rate: done."""
+    s = new_store(tmp_path, kind)
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    try:
+        _volume(s)
+        denial_835(s)
+        adj = [("CO", "45", 60), ("OA", "23", 72)] if after_another_payer else [("CO", "45", 60), ("PR", "2", 72)]
+        TS.remit(s, trace=F.check_no(2), paid_on=PAID_ON, claims=[{
+            "pcn": F.claim_id(2), "status": "1", "pccn": "PCN-B", "received": "2026-04-02", "patient_id": "MEMBER-TEST-9",
+            "lines": [TS.ln("99213", 150, 18, adj, allowed=90, mods=MOD25, lcn="1")]}])
+        TS.load(s, lg, tmp_path, postings(paid=18, contractual=60))
+        _run(s, "r1")
+        (f,) = _denials(s)
+        if after_another_payer:
+            assert f["work_state"] == "work_now" and f["state_rule"] not in (RULE, SHORT), (f["state_rule"], f["state_basis"])
+        else:
+            assert (f["work_state"], f["state_rule"]) == ("done", RULE), (f["state_rule"], f["state_basis"])
+    finally:
+        lg.close()
+        s.close()
+
+
+def test_a_second_payers_answer_after_another_payer_covers_its_payment_and_the_patients_share(world, tmp_path):
+    """Review 2: Blue Cross denied the 99213 as the second payer (claim status 2). Its answer to the corrected claim, also as
+    the second payer, was processed after the other payer's (OA-23 $72.00): it allowed $90.00 and paid $18.00. That
+    allowed amount holds the other payer's part; what Blue Cross covered is its own $18.00 and the patient's share (none).
+    The first version measured the allowed $90.00 against the rate: Done, paid in full. Short of the rate it stays listed,
+    worth the $72.00 under it, its words saying what was paid, never what was allowed."""
+    store, lg = world
+    tk = TS.remit(store, trace=F.check_no(1), paid_on=DENIED_ON, claims=[{
+        "pcn": F.claim_id(1), "status": "2", "pccn": "PCN-A", "received": "2026-03-05",
+        "lines": [TS.ln("99213", 150, 0, [("CO", "16", 150)], lcn="1", rmk=["N519"])]}])
+    TS.item(store, signal="DENIED_MISSING_MODIFIER", carc="16", rarc="N519", actionable="correct_and_resubmit",
+            line_key=TS.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, payment_date=DENIED_ON, ema_link=F.link_no(1))
+    TS.remit(store, trace=F.check_no(2), paid_on=PAID_ON, claims=[{
+        "pcn": F.claim_id(2), "status": "2", "pccn": "PCN-B", "received": "2026-04-02",
+        "lines": [TS.ln("99213", 150, 18, [("CO", "45", 60), ("OA", "23", 72)], allowed=90, mods=MOD25, lcn="1")]}])
+    TS.load(store, lg, tmp_path, postings(paid=18, contractual=60))
+    st = TS.state(store)
+    assert (st["work_state"], st["rule"], st.get("size_cents")) == ("work_now", SHORT, 7200), (st["rule"], st["state_basis"])
+    assert "paid $18.00" in st["state_basis"] and "allowed" not in st["state_basis"], st["state_basis"]
+    x = story.explain(store.conn, "F1", today=TODAY)
+    assert "covered $18.00 of its $90.00 rate" in x["next_step"]["action"], x["next_step"]["action"]
+
+
+@pytest.mark.parametrize("how", ["same_check", "recouping_check", "posted_again_under_the_same_check"])
+def test_emas_takeback_of_the_corrected_claims_payment_keeps_it_listed(world, tmp_path, how):
+    """Review 3: the corrected claim paid $90.00 on check 2 and EMA posted it to the denied service on Apr 20. On Apr 27 EMA
+    posted -$90.00 on the same line: the payer recouped it on check 5, whose remittance is not on file, or EMA took its own
+    posting back under check 2 (posted to the wrong service). EMA's line is open again. The first version read EMA's
+    positive postings alone: Done on money EMA no longer holds. Control: EMA took its posting back under check 2 and posted
+    it again the next day (a correction of its own): the check's postings still net to $90.00, and the item is done."""
+    store, lg = world
+    denial(store)
+    corrected(store)
+    rows = postings()
+    check = F.check_no(5) if how == "recouping_check" else "000" + F.check_no(2)
+    back = [TS.pay(F.link_no(1), check, -90, svc=TS.SVC, posted=D(2026, 4, 27)),
+            TS.adj(F.link_no(1), "CO-45", -60, svc=TS.SVC, posted=D(2026, 4, 27), contractual=True)]
+    if how == "posted_again_under_the_same_check":
+        back += [TS.pay(F.link_no(1), check, 90, svc=TS.SVC, posted=D(2026, 4, 28)),
+                 TS.adj(F.link_no(1), "CO-45", 60, svc=TS.SVC, posted=D(2026, 4, 28), contractual=True)]
+    TS.load(store, lg, tmp_path, rows[:-1] + back + rows[-1:])
+    st = TS.state(store)
+    if how == "posted_again_under_the_same_check":
+        assert (st["work_state"], st["rule"]) == ("done", RULE), (st["rule"], st["state_basis"])
+        assert any(r["source"] == "production" and "$90.00" in r["text"] and "in 3 postings" in r["text"] for r in st["evidence"]), st["evidence"]
+    else:
+        assert st["rule"] not in (RULE, SHORT) and st["work_state"] == "work_now", (how, st["rule"], st["state_basis"])
+
+
+def test_the_drawers_reopen_of_this_rules_done_holds_through_the_next_runs(tmp_path, kind):
+    """Review 4 through detection runs: the run's Done is a state, never a status, so the item stays To do. A person opens it,
+    sees the corrected claim's payment is another visit's and presses Reopen: the page records a change from To do to To
+    do (actions.apply_status with the status it showed). The first version read only a change from Paid, Let go or Lost
+    as a reopen, so the next run closed it again on the very payment the person rejected. It stays on Work now, that
+    payment named, run after run."""
+    s = new_store(tmp_path, kind)
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    try:
+        denial_835(s)
+        corrected(s)
+        TS.load(s, lg, tmp_path, postings())
+        _run(s, "r1")
+        (f,) = _denials(s)
+        assert (f["work_state"], f["state_rule"], f["status"]) == ("done", RULE, "open"), (f["state_rule"], f["state_basis"])
+        assert actions.apply_status(s.conn, f["finding_id"], "open", "Reopened", actor="Biller One", at="2026-04-25T15:00:00+00:00",
+                                    seen="open")
+        s.conn.commit()
+        for run in ("r2", "r3"):
+            _run(s, run)
+            (f,) = _denials(s)
+            assert (f["work_state"], f["state_rule"], f["status"]) == ("work_now", "person_reopened", "open"), (run, f["state_rule"],
+                                                                                                                f["state_basis"])
+            assert f["state_basis"].startswith("Reopened by Biller One on Apr 25, 2026 after RemitWatch closed it: Paid on the corrected "
+                                               "claim"), f["state_basis"]
+    finally:
+        lg.close()
+        s.close()
+
+
+def _read_at(store, tk: str, at: str) -> None:
+    """The remittance file that carried payment `tk`, read by RemitWatch at `at`."""
+    sha = f"file-of-{tk}"
+    store.conn.execute("INSERT OR REPLACE INTO files (sha256, source_path, source_name, kind, ingested_at, status) VALUES (?,?,?,?,?,?)",
+                       (sha, f"in/{tk}.835", f"{tk}.835", "835", at, "ok"))
+    store.conn.execute("UPDATE transactions SET file_sha256=? WHERE transaction_key=?", (sha, tk))
+    store.conn.commit()
+
+
+@pytest.mark.parametrize("read", ["before_the_to_do", "after_the_to_do"])
+def test_a_to_do_rejects_only_a_corrected_claims_payment_on_file_when_it_was_set(world, tmp_path, read):
+    """Review 4, both sides: a person set the item back to To do on Apr 16 at 10:00 AM Eastern. EMA had posted check 2 to the
+    service on Apr 14. When the corrected claim's remittance was read before that (Apr 13), the payment was on file when
+    the person decided: they rejected it, and the item stays on Work now. When RemitWatch read it only on Apr 17, it came
+    after the person's change: new money, and the rule closes the item on it."""
+    store, lg = world
+    denial(store)
+    tk = corrected(store, paid_on="2026-04-10")
+    _read_at(store, tk, "2026-04-13T15:00:00+00:00" if read == "before_the_to_do" else "2026-04-17T15:00:00+00:00")
+    TS.event(store, "F1", "manual", at="2026-04-16T14:00:00+00:00", frm="open", to="open", note="Reopened")
+    TS.load(store, lg, tmp_path, postings(posted=D(2026, 4, 14)))
+    st = TS.state(store)
+    want = ("work_now", "person_reopened") if read == "before_the_to_do" else ("done", RULE)
+    assert (st["work_state"], st["rule"]) == want, (read, st["work_state"], st["rule"], st["state_basis"])
+
+
+@pytest.mark.parametrize("expected", [None, 0])
+def test_an_item_with_no_rate_on_file_is_never_closed_by_this_rule(world, tmp_path, expected):
+    """Review, medium: a denial with no rate on file (no yardstick for its code). The corrected claim paid $1.00 of the
+    $150.00 charge (no allowed amount on the line) and EMA posted it. The first version called any payment of an item with
+    no rate full: Done on $1.00. With nothing to measure the payment by, this rule decides nothing; the base's rules do."""
+    store, lg = world
+    denial(store, expected_cents=expected, shortfall_cents=expected)
+    TS.remit(store, trace=F.check_no(2), paid_on=PAID_ON, claims=[{
+        "pcn": F.claim_id(2), "status": "1", "pccn": "PCN-B", "received": "2026-04-02",
+        "lines": [TS.ln("99213", 150, 1, [("CO", "45", 149)], allowed=None, mods=MOD25, lcn="1")]}])
+    TS.load(store, lg, tmp_path, postings(paid=1, contractual=149))
+    st = TS.state(store)
+    assert st["rule"] not in (RULE, SHORT), (st["rule"], st["state_basis"])
+
+
+@pytest.mark.parametrize("code,charge,paid", [("J3301", 400, 1), ("Q4186", 3000, 5)])
+def test_a_run_never_closes_a_drug_or_skin_substitute_denial_on_a_token_payment(tmp_path, kind, code, charge, paid):
+    """Review, medium, through a detection run: Blue Cross denied one unit of a drug (J3301) or a skin substitute (Q4186);
+    the run sizes such a line with no rate (detect.line_expected: their units are doses). The corrected claim, another
+    claim id, paid a token $1.00 or $5.00 (no allowed amount on the line), and EMA posted it. The first version closed the
+    denial as paid in full on it."""
+    s = new_store(tmp_path, kind)
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    try:
+        TS.remit(s, trace=F.check_no(1), paid_on=DENIED_ON, claims=[{
+            "pcn": F.claim_id(1), "status": "1", "pccn": "PCN-A", "received": "2026-03-05",
+            "lines": [TS.ln(code, charge, 0, [("CO", "16", charge)], lcn="1", rmk=["N519"])]}])
+        TS.remit(s, trace=F.check_no(2), paid_on=PAID_ON, claims=[{
+            "pcn": F.claim_id(2), "status": "1", "pccn": "PCN-B", "received": "2026-04-02",
+            "lines": [TS.ln(code, charge, paid, [("CO", "45", charge - paid)], allowed=None, mods=MOD25, lcn="1")]}])
+        TS.load(s, lg, tmp_path, [TS.charge(F.link_no(1), cpt=code, amount=charge, svc=TS.SVC),
+                                  TS.pay(F.link_no(1), F.check_no(1), 0, cpt=code, svc=TS.SVC, posted=D(2026, 3, 31)),
+                                  TS.pay(F.link_no(1), "000" + F.check_no(2), paid, cpt=code, svc=TS.SVC, posted=POSTED),
+                                  TS.adj(F.link_no(1), "CO-45", charge - paid, cpt=code, svc=TS.SVC, posted=POSTED, contractual=True),
+                                  TS.later()])
+        _run(s, "r1")
+        (f,) = _denials(s)
+        assert not (f["work_state"] == "done" and f["state_rule"] == RULE), (f["state_rule"], f["state_basis"])
+    finally:
+        lg.close()
+        s.close()
+
+
+def _version(store, other: int, fingerprint: str) -> str:
+    """One version of check 2's remittance: the corrected claim (claim 2) and another patient's claim `other`."""
+    tk = TS.remit(store, trace=F.check_no(2), paid_on=PAID_ON, claims=[
+        {"pcn": F.claim_id(2), "status": "1", "pccn": "PCN-B", "received": "2026-04-02",
+         "lines": [TS.ln("99213", 150, 90, [("CO", "45", 60)], allowed=90, mods=MOD25, lcn="1")]},
+        {"pcn": F.claim_id(other), "status": "1", "pccn": f"PCN-{other}", "received": "2026-04-02",
+         "patient_id": f"MEMBER-OTHER-{other}", "lines": [TS.ln("99212", 100, 50, [("CO", "45", 50)], allowed=50, lcn="1")]}])
+    store.conn.execute("UPDATE claims SET patient_last='OTHERTEST', patient_first='ECHO' WHERE patient_control_number=?", (F.claim_id(other),))
+    store.conn.execute("UPDATE transactions SET content_fingerprint=?, balanced=1, payment_amount_cents=14000 WHERE transaction_key=?",
+                       (fingerprint, tk))
+    store.conn.commit()
+    return tk
+
+
+def test_a_reversal_of_one_standing_copy_of_the_answer_brings_the_item_back(world, tmp_path):
+    """Review, medium: check 2's remittance came twice, each version with a claim the other lacks, so both stand
+    (Store.mark_superseded keeps both). Their two copies of the corrected claim's answer are one answer: done on it. Blue
+    Cross then reversed that answer on check 3; the reversal pairs with one copy, and the first version let the other copy
+    keep paying: still Done. A reversal of one copy reverses the answer: the item is back."""
+    store, lg = world
+    denial(store)
+    _version(store, 5, "fpA")
+    _version(store, 6, "fpB")
+    assert store.mark_superseded() == 0
+    TS.load(store, lg, tmp_path, postings())
+    assert TS.state(store)["rule"] == RULE
+    TS.remit(store, trace=F.check_no(3), paid_on="2026-04-28", claims=[{
+        "pcn": F.claim_id(2), "status": "22", "pccn": "PCN-B", "received": "2026-04-02",
+        "lines": [TS.ln("99213", -150, -90, [("CO", "45", -60)], allowed=-90, mods=MOD25, lcn="1")]}])
+    st = TS.state(store)
+    assert st["work_state"] == "work_now" and st["rule"] not in (RULE, SHORT), (st["rule"], st["state_basis"])
