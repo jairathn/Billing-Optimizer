@@ -1061,6 +1061,10 @@ PATTERN_SQL = "('" + "','".join(PATTERN_SIGNALS) + "')"
 # _review_heirs). The old one leaves the list, named in the heir's evidence (folded: the self-check's route out) and in
 # finding_heirs; what was recorded on it goes with it. The heir's history says so.
 REVIEW_REPLACED_NOTE = "The same claims, listed under another review number before: this review replaces it"
+# ... and one nobody worked whose claims this run's review lists with others (or several reviews list): it is kept on file off
+# the lists, never paired with the review, so work recorded for it after the run stays with its own claims (check 4)
+REVIEW_REPLACED_PART_NOTE = ("Its claims were listed under another review number before, with fewer claims: that review is "
+                             "off the lists, and work recorded on it stays with its own claims")
 REVIEW_HEIR_NOTE = "the same claims were listed under another review number before; that review's work carries on here"
 
 # The owner's work, the one definition every list, count and total reads (CRITIQUE_biller change 19, widened on 1 Dec
@@ -2316,6 +2320,7 @@ class Detector:
         self._type_n = type_n
         held = bytearray(len(lines))
         made: dict[tuple, dict] = {}                # split key -> what it holds (its label, below)
+        spans: dict[tuple, set] = defaultdict(set)  # split key -> the rate bases its lines lie in (decision 3, below)
         holder: list = [None] * len(prods)          # the split key whose schedule holds each product's lines
         c_judged: set = set()                       # the named-product keys whose lines the c pass could judge (decision 1)
         for dim in ("g", "t", "c"):
@@ -2428,10 +2433,13 @@ class Detector:
             del total, part, own, removed
             # what each schedule read apart holds in its home base, for its label (chosen once every dimension is read)
             for i, l in enumerate(lines):
-                if not per_of[i] or held[i]:
+                if held[i]:
                     continue
                 u = want[l.iprod]
                 if u not in apart:
+                    continue
+                spans[u].add(l.rate_base)
+                if not per_of[i]:
                     continue
                 info = made.get(u)
                 if info is None:
@@ -2483,13 +2491,18 @@ class Detector:
         for _ck, (_rank, u, cc) in owner.items():
             spell = made[u]["spell"][cc]
             label_of[u] = ik.split_label("c", min(spell.items(), key=lambda kv: (-kv[1], kv[0]))[0])
+        # A review's key is the line's own rate base and its schedule's label, so two schedules share a review only where they
+        # share a base: a label is carried within the base of a schedule of one base (its key's second part), and within
+        # every base a pooled group's lines lie in (the map's check 4: a product of an unrelated payer spelt as the plan is
+        # spelt shares no base with the plan's group, and never moves the plan's review to a new id)
         pooled = sorted(u for u in label_of if len(u) == 4 and u[0] == "g")
-        carried = {label_of[u] for u in label_of if u not in pooled}      # each within its own base: never one review key
+        carried = {(u[1], label_of[u]) for u in label_of if u not in pooled}
         for u in pooled:
-            if label_of[u] in carried:
-                del label_of[u]             # another schedule carries the label: the group keeps its own
+            mine = {(b, label_of[u]) for b in spans.get(u) or (made[u]["home"],)}
+            if mine & carried:
+                del label_of[u]             # another schedule of one of its bases carries the label: the group keeps its own
             else:
-                carried.add(label_of[u])
+                carried |= mine
         for u in sorted(made, key=lambda k: ("gtc".index(made[k]["dim"]), k)):     # by dimension, then key, as read
             info = made[u]
             dim = info["dim"]
@@ -2514,7 +2527,7 @@ class Detector:
             p = next((prods[pi] for pi, k in enumerate(ck_of) if k == ck), None)
             if p is not None:
                 self._split_of[ck] = alias[ck] = ik.Split(self.splits[u].rate_group, "c", ik.split_display(base, "c", p))
-        del made, owner, label_of
+        del made, owner, label_of, spans
         # each product's rate group: the schedule that holds its lines, else its class's alias, else its rate base (never a
         # type it was left out of: decision 6)
         self._rg_by_prod = [self.splits[holder[pi]].rate_group if holder[pi] is not None
@@ -13533,22 +13546,68 @@ class Detector:
         ev["folded"] = folded
         f["evidence"] = json.dumps(ev, default=str)
 
-    def _review_heirs(self, existing: dict[str, dict], worked) -> tuple[dict[str, dict], list[tuple[str, dict]]]:
-        """The routine-rate reviews on the list (open, not stale) this run no longer makes whose claims still short this
-        run's reviews list, every one of them (by its line, or its claim row: a remittance delivered again has new line keys;
-        a claim the payer took back or paid more since, named in a review's 'left', is short no more), each with its heir:
-        the review of this run that lists the most of them. The insurer map reads a plan's lines in another schedule, or
-        under another label or rate base, than the release before did: under a new number the same claims were listed twice,
-        the self-check keeping the old review beside the new one (the map's check 3; decision 2 of its round 4).
-        Returns ({heir id: old review}: a review new to this run takes the old one's place, its status, notes, history and
-        records, as a line's heir does, a review a person worked first; [(heir id, old review)]: an old review folded into
-        an heir that is on file already, or whose place another old review took: its records and its number follow the
-        heir, whose own status and notes stay). A person's work (a fax, their status or decision) passes only to a review
-        that lists exactly its claims still short: one that also lists others would carry it onto claims nobody worked, and
-        one of several would leave the others' claims looking unworked. Such a review stays, as detection keeps any item a
-        person worked, and the self-check lists it with its note until a person decides. A review a person gave a status
-        other than To do, a note or an appeal never vanishes: it keeps its own lines and number whatever the rules now say
-        (the worked-review rule, emit_second_rates), so none of its claims is listed in another review."""
+    def _keep_replaced(self, existing: dict[str, dict]) -> None:
+        """An item keeps naming the items the heir route folded into it (its evidence's 'folded' entries of rule
+        review_replaced) on the runs after the one that folded them, as it names them in that run: its proof of what it
+        replaced, the reason a review left off the lists is kept on file (save), and Results' repeat listings folded into one
+        item stay the same run after run while nothing changes (the map's check 4). An entry whose item is made again (a
+        person's work brought it back) is dropped."""
+        for fid, f in self.findings.items():
+            prev = existing.get(fid)
+            if prev is None or f.get("signal") not in PATTERN_SIGNALS or "review_replaced" not in (prev.get("evidence") or ""):
+                continue
+            try:
+                was = json.loads(prev["evidence"]).get("folded") or []
+                ev = json.loads(f.get("evidence") or "{}")
+            except ValueError as exc:
+                from . import runlog
+                runlog.caught(exc, "save.keep_replaced", level="warning")
+                continue
+            have = {x.get("finding_id") for x in ev.get("folded") or [] if isinstance(x, dict)}
+            keep = [x for x in was if isinstance(x, dict) and x.get("rule") == "review_replaced"
+                    and x.get("finding_id") not in have and x.get("finding_id") not in self.findings]
+            if keep:
+                ev["folded"] = keep + list(ev.get("folded") or [])
+                f["evidence"] = json.dumps(ev, default=str)
+
+    def _replaced_by_listed(self) -> set[str]:
+        """The ids this run's items name as replaced by the heir route (their 'folded' entries of rule review_replaced)."""
+        out: set[str] = set()
+        for f in self.findings.values():
+            raw = f.get("evidence") or ""
+            if f.get("signal") not in PATTERN_SIGNALS or "review_replaced" not in raw:
+                continue
+            try:
+                out.update(x["finding_id"] for x in json.loads(raw).get("folded") or []
+                           if isinstance(x, dict) and x.get("rule") == "review_replaced" and x.get("finding_id"))
+            except ValueError as exc:
+                from . import runlog
+                runlog.caught(exc, "save.replaced_by_listed", level="warning")
+        return out
+
+    def _review_heirs(self, existing: dict[str, dict], worked) -> tuple[dict[str, dict], list[tuple[str, dict]],
+                                                                       list[tuple[str, dict]]]:
+        """The routine-rate reviews and repricing requests on the list (open, not stale; PATTERN_SIGNALS) this run no longer
+        makes whose claims still short this run's items of the same signal list, every one of them (by its line, or its
+        claim row: a remittance delivered again has new line keys; a claim the payer took back, repriced or paid more since,
+        named in a review's 'left' or a request's 'repriced' and 'taken_back', is short no more), each with its heir: the
+        item of this run that lists the most of them. The insurer map reads a plan's lines in another schedule, or under
+        another label or rate base, than the release before did: under a new number the same claims were listed twice, the
+        self-check keeping the old item beside the new one (the map's check 3; decision 2 of its round 4; check 4 for a
+        repricing request the corrected rate base moves).
+        Returns ({heir id: old item}: an item new to this run takes the old one's place, its status, notes, history and
+        records, as a line's heir does, a worked one first; [(heir id, old item)]: an old item folded into an heir that is on
+        file already, or whose place another old item took: its records and its number follow the heir, whose own status
+        and notes stay; [(heir id, old item)]: an old item nobody worked whose claims the heir lists with others, or several
+        items list: folded into the heir, kept off the lists as a stale row and never paired with it, so a person's work
+        recorded for it after this run (a page drawn before the run, a journal entry folded in after it) lands on it and on
+        its own claims, never on claims it did not list, and the worked-review rule lists it again with them).
+        A person's work (a fax, their status or decision) passes only to an heir that lists exactly the old item's claims
+        still short: one that also lists others would carry it onto claims nobody worked, and one of several would leave the
+        others' claims looking unworked. Such an item stays, as detection keeps any item a person worked, and the self-check
+        lists it with its note until a person decides. One a person gave a status other than To do, a note or an appeal
+        never vanishes: it keeps its own lines and number whatever the rules now say (the worked-review rule,
+        emit_second_rates and emit_old_schedules), so none of its claims is listed in another item."""
         def ev_of(raw) -> dict:
             try:
                 ev = json.loads(raw) if isinstance(raw, str) else (raw or {})
@@ -13557,53 +13616,76 @@ class Detector:
                 runlog.caught(exc, "save.review_heirs", level="warning")
                 return {}
             return ev if isinstance(ev, dict) else {}
-        by_line: dict[str, tuple[str, str]] = {}        # this run's line key -> (the review that lists it, the line key)
-        by_row: dict[tuple, tuple[str, str]] = {}       # (claim, code, date, allowed) -> the same
-        listed: dict[str, set] = {}                     # each review of this run -> its line keys
-        left: set[str] = set()
+
+        def row_key(signal, code, row) -> tuple | None:
+            """A claim row's (signal, claim, code, date, allowed): a review's rows are [claim, date, allowed] for its code,
+            a request's [claim, date, code, allowed, ...]."""
+            if not isinstance(row, list):
+                return None
+            if signal == "OLD_FEE_SCHEDULE":
+                return (signal, row[0], row[2], row[1], row[3]) if len(row) >= 4 else None
+            return (signal, row[0], code, row[1], row[2]) if len(row) >= 3 else None
+
+        def left_of(signal, ev) -> set:
+            """The line keys an item names as short no more."""
+            if signal == "OLD_FEE_SCHEDULE":
+                return ({x[6] for x in ev.get("repriced") or [] if isinstance(x, list) and len(x) >= 7}
+                        | {x[4] for x in ev.get("taken_back") or [] if isinstance(x, list) and len(x) >= 5})
+            return {x[4] for x in ev.get("left") or [] if isinstance(x, list) and len(x) >= 5}
+        by_line: dict[tuple, tuple[str, str]] = {}      # (signal, this run's line key) -> (the item that lists it, the line key)
+        by_row: dict[tuple, tuple[str, str]] = {}       # (signal, claim, code, date, allowed) -> the same
+        listed: dict[str, set] = {}                     # each item of this run -> its line keys
+        left: set[tuple] = set()
         for fid in sorted(self.findings):
             f = self.findings[fid]
-            if f.get("signal") != "SECOND_RATE":
+            sig = f.get("signal")
+            if sig not in PATTERN_SIGNALS:
                 continue
             ev = ev_of(f.get("evidence"))
             mine = listed[fid] = set()
             for lk, row in zip(ev.get("line_keys") or [], ev.get("claims") or []):
-                by_line.setdefault(lk, (fid, lk))
+                by_line.setdefault((sig, lk), (fid, lk))
                 mine.add(lk)
-                if isinstance(row, list) and len(row) >= 3:
-                    by_row.setdefault((row[0], f.get("procedure_code"), row[1], row[2]), (fid, lk))
-            left.update(x[4] for x in ev.get("left") or [] if isinstance(x, list) and len(x) >= 5)
+                rk = row_key(sig, f.get("procedure_code"), row)
+                if rk is not None:
+                    by_row.setdefault(rk, (fid, lk))
+            left.update((sig, lk) for lk in left_of(sig, ev))
         heirs: dict[str, dict] = {}
         folds: list[tuple[str, dict]] = []
+        partial: list[tuple[str, dict]] = []
         if not by_line:
-            return heirs, folds
-        gone = [r for fid, r in existing.items() if fid not in self.findings and r.get("signal") == "SECOND_RATE"
+            return heirs, folds, partial
+        gone = [r for fid, r in existing.items() if fid not in self.findings and r.get("signal") in PATTERN_SIGNALS
                 and not r.get("stale") and r.get("status") in ("open", "in_progress", "appealed")]
         for old in sorted(gone, key=lambda r: (not worked(r), r["finding_id"])):
+            sig = old["signal"]
             ev = ev_of(old.get("evidence"))
             hits: Counter = Counter()
-            found: set = set()          # this run's lines that list the old review's claims
+            found: set = set()          # this run's lines that list the old item's claims
             whole = True
             for lk, row in zip(ev.get("line_keys") or [], ev.get("claims") or []):
-                got = by_line.get(lk)
-                if got is None and isinstance(row, list) and len(row) >= 3:
-                    got = by_row.get((row[0], old.get("procedure_code"), row[1], row[2]))
+                got = by_line.get((sig, lk))
+                if got is None:
+                    rk = row_key(sig, old.get("procedure_code"), row)
+                    got = by_row.get(rk) if rk is not None else None
                 if got is not None:
                     hits[got[0]] += 1
                     found.add(got[1])
-                elif lk not in left:
-                    whole = False           # a claim still short that no review of this run lists: not this route
+                elif (sig, lk) not in left:
+                    whole = False           # a claim still short that no item of this run lists: not this route
                     break
             if not whole or not hits:
                 continue
             heir = min(hits, key=lambda f: (-hits[f], f))
-            if worked(old) and (len(hits) > 1 or listed[heir] != found):
-                continue                    # a person's work goes to no review that lists other claims too, or part of its own
+            if len(hits) > 1 or listed[heir] != found:
+                if not worked(old):
+                    partial.append((heir, old))     # its claims are listed, with others: folded, never paired (above)
+                continue                    # a person's work goes to no item that lists other claims too, or part of its own
             if heir not in existing and heir not in heirs:
                 heirs[heir] = old
             else:
                 folds.append((heir, old))
-        return heirs, folds
+        return heirs, folds, partial
 
     def _prior_work(self, fids: set) -> dict[str, dict]:
         """What the store holds for these items before this run's save: {finding id: {'worked': a person recorded something
@@ -16189,9 +16271,16 @@ class Detector:
         # a routine-rate review this run no longer makes whose claims this run's reviews list (the insurer map reads them in
         # another schedule, or under another label or rate base): the review that lists them is its heir (_review_heirs), so
         # one set of claims is one review on the list, and what was recorded on the old one goes with it
-        review_heir, review_folds = self._review_heirs(existing, worked)
+        review_heir, review_folds, review_part = self._review_heirs(existing, worked)
+        self._keep_replaced(existing)
         for new_id, old in list(review_heir.items()) + review_folds:
-            self._fold_into(new_id, old["finding_id"], "review_replaced", REVIEW_REPLACED_NOTE, signal="SECOND_RATE", gone_item=old)
+            self._fold_into(new_id, old["finding_id"], "review_replaced", REVIEW_REPLACED_NOTE, signal=old["signal"], gone_item=old)
+        for new_id, old in review_part:
+            self._fold_into(new_id, old["finding_id"], "review_replaced", REVIEW_REPLACED_PART_NOTE, signal=old["signal"],
+                            gone_item=old)
+        # a held run puts a review folded into a review on file back as it was, with what the save moves from it (the review
+        # on file has records of its own, which stay): selfcheck._unmove_heirs reads which rows moved
+        note_fold_moves(c, [(old["finding_id"], new_id) for new_id, old in review_folds], self.run_id, have_tables)
         for new_id, old in review_folds:
             # folded into a review on file, or one whose place another old review took: its records and its number follow the
             # heir (never kept beside it as a stale row), and so does a person's decision on it; the heir's own status and
@@ -16358,8 +16447,11 @@ class Detector:
         # Any item a person wrote on is kept, even while open, so no note is lost; an unanswered claim's item stays after its
         # notes moved on, so it comes back with its own status if its claim id is listed again. One a person marked Paid stays
         # counted (a recovery on the record), not stale.
+        # ... and a review or request nobody worked whose claims an item of this run lists with others stays on file off the
+        # lists while an item names it as replaced (_review_heirs): work recorded for it later lands on it and its own claims
+        kept_off = self._replaced_by_listed() - inherited
         for fid, prev in existing.items():
-            if fid in self.findings or fid in inherited or not worked(prev):
+            if fid in self.findings or fid in inherited or not (worked(prev) or fid in kept_off):
                 continue
             prev["stale"] = 0 if (prev.get("signal") in EMA_CLAIM_SIGNALS and prev["status"] == "resolved") else 1
             out_rows.append(prev)
@@ -16602,6 +16694,34 @@ class Detector:
 
 
 HEIRS_DDL = "CREATE TABLE IF NOT EXISTS finding_heirs (old_id TEXT PRIMARY KEY, new_id TEXT, at TEXT, run_id TEXT)"
+# the rows a save moves from a review it folds into a review on file, and the payer's letters that named it (temp tables:
+# the run's own, read by its self-check on the same connection, never saved with the store)
+FOLD_MOVES_DDL = "CREATE TEMP TABLE IF NOT EXISTS heir_fold_moves (run_id TEXT, tbl TEXT, rid INTEGER, old_id TEXT, new_id TEXT)"
+FOLD_DOCS_DDL = "CREATE TEMP TABLE IF NOT EXISTS heir_fold_docs (run_id TEXT, fax_key TEXT, doc TEXT)"
+FOLD_TABLES = ("faxes", "appeal_packets", "finding_events", "item_reports")
+
+
+def note_fold_moves(c: sqlite3.Connection, pairs: list[tuple[str, str]], run_id: str | None, have: set) -> None:
+    """Before a save moves what was recorded on a review it folds into a review on file (old id, heir id), note which rows
+    move: a held run puts the old review back on the list and these rows back with it, and only these (the review on file
+    keeps its own; selfcheck._unmove_heirs). A line's heir needs none of this: it is new to the run, so every row it holds
+    came from its one old id."""
+    c.execute(FOLD_MOVES_DDL)
+    c.execute(FOLD_DOCS_DDL)
+    c.execute("DELETE FROM temp.heir_fold_moves")
+    c.execute("DELETE FROM temp.heir_fold_docs")
+    if not pairs:
+        return
+    for old, new in pairs:
+        for tbl in FOLD_TABLES:
+            if tbl in have:
+                c.execute(f"INSERT INTO temp.heir_fold_moves (run_id, tbl, rid, old_id, new_id) "
+                          f"SELECT ?, ?, rowid, ?, ? FROM main.{tbl} WHERE finding_id = ?", (run_id, tbl, old, new, old))
+    if "faxes" in have:
+        olds = {o for o, _n in pairs}
+        for key, doc in c.execute("SELECT fax_key, doc FROM faxes WHERE direction='in' AND doc IS NOT NULL").fetchall():
+            if any(o in doc for o in olds):
+                c.execute("INSERT INTO temp.heir_fold_docs (run_id, fax_key, doc) VALUES (?, ?, ?)", (run_id, key, doc))
 
 
 def carry_to_heirs(c: sqlite3.Connection, moved: list[tuple[str, str]], at: str, run_id: str | None) -> None:

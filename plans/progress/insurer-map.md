@@ -494,3 +494,90 @@ lacks (allowed). No SQL changed, and no page (the node checks do not apply).
 - The owner's decision on the release's reviews the map no longer makes (above), and on a release acceptance for them.
 - The four environments in full, the node checks (no page changed) and a measurement on a private copy come with the
   integration, as for round 3.
+
+## Fix round 5: check 4's claims (on 94dc2f8, branch `wip/imap-r4`)
+
+Check 4's hosts and identity lenses left eight scratch tests (tests/test_zz_chk4_hosts_determinism.py and
+test_zz_chk4_identity_*.py). Each was judged against the map's decisions and CLAUDE.md on invented data a practice could
+produce. All eight are real; their cases are in tests/test_imap_r5_check4.py (invented data, both store kinds, both hosts
+where the step differs), and those scratch files are deleted. Check 4's rates lens left seven more
+(tests/test_zz_chk4_rates_*.py: bluecard_type, group_merge, judged_sets_base, pooled_label_flip, siblings_reach,
+type_out_two_indicators, type_two_large; 26 of their 30 cases fail on this round). They were not part of this round and
+stay in the worktree, untracked, for their own round.
+
+1. The decision log. "Why did this change?" wrote the heir as a new item raised from nothing (To do) and the old review as
+   folded by archive_rules' fold, a rule that did not decide it. `runlog.record_decisions` now pairs a raised item with the
+   review its evidence names as replaced (rule review_replaced) as a line's heir is paired (`signal_changed`, rule
+   `detect:review_replaced`, the change the two ids), and a review folded into a review on file, or kept off the lists
+   beside one, is logged under that rule. Tests: `test_the_decision_log_says_the_heir_replaced_the_review`,
+   `test_the_decision_log_names_the_rule_of_a_review_folded_into_one_on_file`.
+2. A held run's folds. The save moves a folded review's fax, history, packets and reports to the review on file before the
+   self-check; a held run (safe mode) put the old review back on the list without them (its appeal not chased, the guard
+   against a second appeal blind), and `_unmove_heirs` could not tell its rows from the review on file's own.
+   `detect.note_fold_moves` now notes which rows move (temp tables, the run's own connection), and
+   `selfcheck._unmove_folds` puts exactly those back, with the payer's letters that named it. Test:
+   `test_a_held_run_puts_a_folded_review_back_with_its_fax_and_its_history` (server with the file store, serverless with
+   the compact store).
+3. Decision 3 across unrelated payers. The labels another schedule carries were compared across every rate base, so a
+   product of an unrelated payer spelt as the plan is spelt took the plan's label from its pooled 837 group and moved the
+   plan's review to a new id. A label is now carried within a base: the base of a schedule of one base, and every base a
+   pooled group's lines lie in (`spans` in `_plan_schedules`). Test:
+   `test_a_pooled_groups_label_does_not_depend_on_an_unrelated_payers_product`.
+4. Decision 8 and the day's remittances. The self-check fingerprinted a review (no bill of its own) by the remittance feed
+   as a whole, so any new 835 on the upgrade run excused every review that vanished: the release's reviews the map no
+   longer makes left the list with no note, and a worked one was left as a stale row on no list. A routine-rate review or
+   a repricing request is now fingerprinted by the 835 answers on the bills of the claims it lists
+   (`selfcheck._pattern_bills`), with a version of its own (`FACTS_PATTERN_VERSION`, as the payment part has), so the
+   release's stored fingerprints are not compared on the map's first run. Tests:
+   `test_the_releases_review_the_map_no_longer_makes_is_kept_on_the_upgrade_run`,
+   `test_the_releases_own_fingerprints_keep_its_reviews_on_the_upgrade_run`,
+   `test_a_worked_review_the_map_no_longer_makes_stays_on_a_list_on_the_upgrade_run`, and the other side,
+   `test_a_payment_on_a_reviews_own_claim_is_new_facts_on_it`.
+5. A repricing request moved to the corrected rate base was listed twice on the upgrade (the release's kept beside the
+   map's). The heir route covers both pattern signals now (`_review_heirs`: a request's claim rows, and its repriced and
+   taken-back claims as short no more). Test:
+   `test_a_repricing_request_the_map_moves_to_the_medicare_advantage_base_is_listed_once`.
+6. A worked review whose review grows by a claim in the run that moves its label (edge 2 with a new visit): the same root
+   as 4, fixed by it. Decision 2 says the review stays and the self-check lists it with its note until a person decides;
+   the scratch test's second assertion (no claim in two listed reviews) asked for more than decision 2 and is not kept: the
+   committed test checks the fax is on the listed review of its 6 visits, with the self-check's note. Tests:
+   `test_a_worked_review_is_never_left_on_no_list_when_its_review_grows_by_a_claim`, and its control
+   `test_control_the_fax_passes_when_the_label_moves_back_with_the_same_claims`.
+7. Work recorded after the run. A status, a note or a fax recorded for a replaced review after the run (a page drawn before
+   it, a journal entry folded in after it) followed `finding_heirs` to its heir even where the heir lists other claims too,
+   so Sent or Let go for 6 visits took 4 visits nobody worked off Work now; and an appeal letter built before the run moved
+   with the review to a review of 10 visits, where the send route would reuse it. Decision 2's own condition now holds for
+   this route too: an old review nobody worked whose claims the heir lists with others (or several reviews list) is folded
+   into it (named in its evidence, so the self-check keeps nothing beside it) but never paired, and it stays on file as a
+   stale row, off the lists, while an item names it as replaced. Work recorded for it later lands on it, and the
+   worked-review rule lists it again with its own claims, taking them out of the other review. Tests:
+   `test_a_status_recorded_for_the_replaced_review_never_reaches_claims_it_did_not_list` (Sent and Let go),
+   `test_a_fax_queued_for_the_replaced_review_is_not_filed_under_a_review_of_other_claims`,
+   `test_an_appeal_packet_built_before_the_run_is_not_moved_to_a_review_of_other_claims`.
+8. Hosts. The same store gives the same answer on the file store, the compact store and the serverless image round trip,
+   in other processes and hash seeds (check 4 found no difference there); but a second run with nothing new dropped the
+   heir's proof of the review it replaced (its 'folded' entry), so the evidence and Results' repeat listings folded into one
+   item changed with nothing new. An item now keeps the heir route's entries on the runs after (`_keep_replaced`), and
+   drops one whose item is made again. Tests: `test_the_same_store_gives_the_same_answer_on_every_host_and_hash_seed`,
+   `test_a_second_run_with_nothing_new_changes_nothing`.
+
+On 94dc2f8 the new file's tests: 31 of 39 fail, each for the reason above (the release's-fingerprints test cannot run
+there: the pattern part's version is new); the 8 that pass are the controls (no other payer, no new 835, the fax passing
+to the same claims) and the hosts' own answer. All 39 pass now.
+
+Break checks (`r5work/breaks.py` in the session's scratchpad: one change at a time, the guarding tests run, the file copied
+back; `git diff` of the code the same hash after every one), each caught: the review pairing off (the log test fails, 2);
+the fold's rule named archive_rules' (2); `_unmove_folds` off (the held test, 2); `note_fold_moves` off (the held test, 2);
+labels compared across bases (the pooled test, 2); the pattern fingerprint the feed again (the upgrade, worked, growth and
+own-claim tests, 8); the pattern version not read (the release's fingerprints test, 2); the heir route for reviews only
+(the repricing test, 4); round 4's partial heirs (the three work-after-the-run tests, 8); no review kept off the lists (the
+status tests, 4); no folded entry kept on later runs (the second-run test, 1).
+
+Suites (round 5's code): on python3 (3.13, SQLite 3.53), every insurer map, plan rate and product test with the self-check,
+the heir route's tests and the decision log (tests/test_imap_*.py, test_insurer_key.py, test_product_rates.py,
+test_plan_rates.py, test_office_state_837.py, test_sizes_and_rates.py, test_rvC_*.py, test_rv_check_*.py, test_837_v5.py,
+test_plan_names.py, test_expected_amounts.py, test_selfcheck.py, test_hotfix2d.py, test_fx_people.py,
+test_handoff_started_is_judged_by_the_rules.py, test_listed_by_mistake.py, test_reads_log_their_errors.py,
+test_rv_f_hosts.py, test_status_and_sends.py, test_runlog.py): 1,377 passed, 1 skipped; test_docs.py and test_style.py: 52
+passed, 1 skipped. The new file on Python 3.11 with SQLite 3.40: 38 passed, 1 failed (the serverless image round trip asks
+for `Connection.serialize`, which that build lacks: allowed). No page changed.

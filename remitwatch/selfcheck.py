@@ -467,6 +467,10 @@ FACTS_VERSION = "3"
 # leaves out only those items' stored fingerprints, and its first run still compares every other item's (byte for byte
 # the same). 1: EMA's checks of the payment (2026-11-28)
 FACTS_PAYMENT_VERSION = "1"
+# ... and of the part only a routine-rate review or a repricing request has (_pattern_bills: the 835 answers on the bills of
+# the claims it lists, in place of the feed as a whole). 1: the insurer map's check 4 (2026-12-08)
+K_FACTS_PATTERN = "selfcheck:facts_pattern_version"
+FACTS_PATTERN_VERSION = "1"
 
 
 def ensure_tables(conn: sqlite3.Connection) -> None:
@@ -1996,11 +2000,14 @@ def _facts_of(conn: sqlite3.Connection, items: list[dict]) -> dict[str, str]:
     """A fingerprint of what each item's own claim shows in the data now: the 835 answers on its bill (how many, the
     newest date, the money), and for its EMA claim number EMA's lines (count, insurer paid, balance, newest posting, status
     classes) and the newest A/R rows (claim status, balance), or with no EMA claim number EMA's lines on file for its bill,
-    date and code; for an item with no bill, the remittance feed as a whole. An item about an 835 payment itself (a
-    transaction and no line or claim: a payment EMA did not post, a takeback) adds EMA's checks of that payment (how many,
-    the money posted, the first and newest posting), once any check holds it: EMA posting it is new facts on its subject.
-    Two runs that see the same fingerprint saw the same facts, so an item that left between them left because a rule
-    changed, not because its claim did."""
+    date and code; for an item with no bill, the remittance feed as a whole, except a routine-rate review or a repricing
+    request (detect.PATTERN_SIGNALS), which lists its claims: the 835 answers on each of their bills (_pattern_bills; the
+    feed as a whole made any day's remittance, about any claim, new facts on every review, so on a release's first run the
+    self-check kept none of the reviews its rules no longer make, and a review a person worked was left on no list: the
+    insurer map's check 4). An item about an 835 payment itself (a transaction and no line or claim: a payment EMA did not
+    post, a takeback) adds EMA's checks of that payment (how many, the money posted, the first and newest posting), once any
+    check holds it: EMA posting it is new facts on its subject. Two runs that see the same fingerprint saw the same facts,
+    so an item that left between them left because a rule changed, not because its claim did."""
     out: dict[str, str] = {}
     if not items:
         return out
@@ -2013,15 +2020,21 @@ def _facts_of(conn: sqlite3.Connection, items: list[dict]) -> dict[str, str]:
     by_bill: dict[str, list] = {}
     by_link: dict[int, list] = {}
     by_service: dict[tuple, list | None] = {}
-    for it in items:
-        b = bill_of(it.get("patient_control_number"))
-        if b and has_835 and b not in by_bill:
+
+    def bill_facts(b: str) -> list:
+        if b not in by_bill:
             mine = [(pd, paid) for pcn, pd, paid in conn.execute(
                 """SELECT c.patient_control_number, c.payment_date, COALESCE(c.paid_cents, 0) FROM claims c
                    JOIN transactions t ON t.transaction_key = c.transaction_key
                    WHERE c.patient_control_number >= ? AND c.patient_control_number < ? AND COALESCE(t.superseded, 0) = 0""",
                 (b, b + "~")) if bill_of(pcn) == b]
             by_bill[b] = [len(mine), max((str(pd or "") for pd, _p in mine), default=""), sum(int(p or 0) for _pd, p in mine)]
+        return by_bill[b]
+    for it in items:
+        b = bill_of(it.get("patient_control_number"))
+        if b and has_835:
+            bill_facts(b)
+        own = _pattern_bills(it) if not b and has_835 else None
         link = it.get("ema_link")
         try:
             link = int(link) if link is not None else None
@@ -2038,7 +2051,8 @@ def _facts_of(conn: sqlite3.Connection, items: list[dict]) -> dict[str, str]:
                                                        WHERE link = ? AND as_of = (SELECT MAX(as_of) FROM ema_ar WHERE link = ?)
                                                        GROUP BY 1 ORDER BY 1""", (link, link))]
             by_link[link] = [ema, ar]
-        parts = [by_bill.get(b) if b else feed, by_link.get(link) if link is not None else None]
+        parts = [by_bill.get(b) if b else ([bill_facts(x) for x in own] if own else feed),
+                 by_link.get(link) if link is not None else None]
         svc, code = str(it.get("service_date") or "")[:10], it.get("procedure_code")
         if link is None and b and has_lines and svc and code:
             # an item raised before EMA's line was on file (the item makes the next summary keep the line): the line's
@@ -2056,6 +2070,23 @@ def _facts_of(conn: sqlite3.Connection, items: list[dict]) -> dict[str, str]:
         raw = json.dumps(parts, default=str)
         out[it["finding_id"]] = hashlib.sha1(raw.encode()).hexdigest()[:16]
     return out
+
+
+def _is_pattern(it: dict) -> bool:
+    """A routine-rate review or a repricing request (detect.PATTERN_SIGNALS): an item of many claims, with no bill of its
+    own."""
+    from .detect import PATTERN_SIGNALS
+    return it.get("signal") in PATTERN_SIGNALS and not it.get("patient_control_number")
+
+
+def _pattern_bills(it: dict) -> list[str] | None:
+    """The bills of the claims a routine-rate review or a repricing request lists (its evidence's claim rows, the claim id
+    first), in order: the subject of its fingerprint (_facts_of). None for any other item, or one that lists none."""
+    if not _is_pattern(it):
+        return None
+    bills = sorted({b for row in (_ev(it.get("evidence")).get("claims") or []) if isinstance(row, list) and row
+                    for b in (bill_of(row[0]),) if b})
+    return bills or None
 
 
 def _about_payment(it: dict) -> bool:
@@ -2096,6 +2127,10 @@ def _stored_facts(conn: sqlite3.Connection, before: dict[str, dict] | None = Non
         # made before this build's payment part: an item about a payment is not compared (kept once if it left on new
         # facts alone), every other item's fingerprint is made the same way and still is
         facts = {f: fp for f, fp in facts.items() if f in (before or {}) and not _about_payment(before[f])}
+    if facts and meta_get(conn, K_FACTS_PATTERN) != FACTS_PATTERN_VERSION:
+        # made before this build's pattern part: a review or request is not compared (kept once if it left on new facts
+        # alone: on the insurer map's first run, the release's reviews its rules no longer make, decision 8)
+        facts = {f: fp for f, fp in facts.items() if f in (before or {}) and not _is_pattern(before[f])}
     return facts
 
 
@@ -2108,6 +2143,7 @@ def _save_facts(conn: sqlite3.Connection) -> int:
     conn.executemany("INSERT OR REPLACE INTO selfcheck_facts (finding_id, fp) VALUES (?, ?)", list(fps.items()))
     meta_set(conn, K_FACTS_VERSION, FACTS_VERSION)
     meta_set(conn, K_FACTS_PAYMENT, FACTS_PAYMENT_VERSION)
+    meta_set(conn, K_FACTS_PATTERN, FACTS_PATTERN_VERSION)
     meta_set(conn, K_FACTS_INPUT, _input_position(conn))
     return len(fps)
 
@@ -2388,14 +2424,18 @@ def _unmove_heirs(conn: sqlite3.Connection, run_id: str) -> int:
     self-check runs), the payer's letters tied to the item, and the older ids that pointed at the item. Else, while safe
     mode holds, the item shows no fax and no history, its appeal is not chased, and the guard against a second appeal does
     not see the first (catch-up review F-held). Only the run's own pairs (finding_heirs.run_id) whose old id is listed again
-    and whose heir is in no list; the save makes each heir once, from one old id. Returns the pairs put back."""
+    and whose heir is in no list; the save makes each heir once, from one old id. A review the save folded into a review on
+    file (the heir route) gets back the rows the save noted as moved from it, and only those (_unmove_folds). Returns the
+    pairs put back."""
+    folds = _unmove_folds(conn, run_id)
     if not _has_table(conn, "finding_heirs"):
-        return 0
+        return folds
     pairs = conn.execute("""SELECT old_id, new_id FROM finding_heirs WHERE run_id = ? AND old_id <> new_id
                             AND old_id IN (SELECT finding_id FROM findings)
                             AND new_id NOT IN (SELECT finding_id FROM findings)""", (run_id,)).fetchall()
     if not pairs:
-        return 0
+        conn.execute("DELETE FROM finding_heirs WHERE old_id = new_id OR old_id IN (SELECT finding_id FROM findings)")
+        return folds
     back = {n: o for o, n in pairs}
     for table in ("faxes", "appeal_packets", "finding_events", "item_reports"):
         if _has_table(conn, table):
@@ -2421,7 +2461,29 @@ def _unmove_heirs(conn: sqlite3.Connection, run_id: str) -> int:
     # an older id the run pointed at the heir points at the item again; the item, listed again, is nobody's heir
     conn.executemany("UPDATE finding_heirs SET new_id = ? WHERE new_id = ? AND old_id <> ?", [(o, n, o) for n, o in back.items()])
     conn.execute("DELETE FROM finding_heirs WHERE old_id = new_id OR old_id IN (SELECT finding_id FROM findings)")
-    return len(pairs)
+    return len(pairs) + folds
+
+
+def _unmove_folds(conn: sqlite3.Connection, run_id: str) -> int:
+    """The rows a held run's save moved from a review it folded into a review on file (detect.note_fold_moves noted them,
+    on this connection): back to the old review, which the hold lists again, and the payer's letters that named it as they
+    were. The review on file keeps its own rows: it was on the list before the run, with records of its own (the map's
+    check 4). Returns the reviews put back."""
+    if not _has_table(conn, "heir_fold_moves", "temp"):
+        return 0
+    rows = conn.execute("""SELECT tbl, rid, old_id, new_id FROM temp.heir_fold_moves WHERE run_id = ?
+                           AND old_id IN (SELECT finding_id FROM main.findings)""", (run_id,)).fetchall()
+    from .detect import FOLD_TABLES
+    for tbl, rid, old, new in rows:
+        if tbl in FOLD_TABLES and _has_table(conn, tbl):
+            conn.execute(f"UPDATE main.{tbl} SET finding_id = ? WHERE rowid = ? AND finding_id = ?", (old, rid, new))
+    if rows and _has_table(conn, "heir_fold_docs", "temp") and _has_table(conn, "faxes"):
+        for key, doc in conn.execute("SELECT fax_key, doc FROM temp.heir_fold_docs WHERE run_id = ?", (run_id,)).fetchall():
+            conn.execute("UPDATE main.faxes SET doc = ? WHERE fax_key = ?", (doc, key))
+    conn.execute("DELETE FROM temp.heir_fold_moves WHERE run_id = ?", (run_id,))
+    if _has_table(conn, "heir_fold_docs", "temp"):
+        conn.execute("DELETE FROM temp.heir_fold_docs WHERE run_id = ?", (run_id,))
+    return len({(old, new) for _t, _r, old, new in rows})
 
 
 # The owner's acceptance of a release's changes, written in the code because the owner asked for it instead of pressing

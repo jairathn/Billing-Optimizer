@@ -2228,9 +2228,11 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
             kinds[f] = _kind_of(ch, b, a)
     need = list(changed) + raised + [f for f in gone if f not in moved_from]
     det = _details(conn, need) if need else {}
-    # where folded items went: the carriers' evidence lists them
+    # where folded items went: the carriers' evidence lists them, with the rule that folded each (the heir route's
+    # review_replaced is detection's own: an item that took a review's place, or a review kept off the lists beside it)
     folded_into: dict[str, str] = {}
-    if gone:
+    folded_rule: dict[str, str] = {}
+    if gone or changed:
         cur = conn.cursor()
         cur.row_factory = None
         try:
@@ -2238,8 +2240,22 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
                 for x in _ev_json(raw).get("folded") or []:
                     if isinstance(x, dict) and x.get("finding_id"):
                         folded_into[x["finding_id"]] = fid
+                        folded_rule[x["finding_id"]] = str(x.get("rule") or "")
         except sqlite3.Error:
             pass
+    # a review the heir route replaced and the review that took its place (its status, first day and history): paired as a
+    # line's heir is, never written up as a new item raised from nothing (the insurer map's check 4)
+    gone_set = set(gone) - moved_from
+    review_pairs: dict[str, str] = {}
+    for f in raised:
+        if f in pairs:
+            continue
+        for x in _ev_json(det.get(f, {}).get("evidence")).get("folded") or []:
+            old = x.get("finding_id") if isinstance(x, dict) and x.get("rule") == "review_replaced" else None
+            if old in gone_set and old not in review_pairs.values():
+                review_pairs[f] = old
+                break
+    moved_from |= set(review_pairs.values())
 
     def add(fid: str, kind: str, rule: str, change: dict, evidence: list) -> None:
         counts[kind] += 1
@@ -2260,6 +2276,12 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
             add(f, "signal_changed", "detect:signal_changed", ch, refs)
             add(old, "signal_changed", "detect:signal_changed", ch, refs)
             continue
+        if f in review_pairs:
+            old = review_pairs[f]
+            ch = {"finding_id": [old, f]}
+            add(f, "signal_changed", "detect:review_replaced", ch, refs)
+            add(old, "signal_changed", "detect:review_replaced", ch, refs)
+            continue
         ar = ev.get("archive_rule") if isinstance(ev.get("archive_rule"), dict) else {}
         rule = f"archive_rules:{_slug(ar.get('rule'))}" if ar.get("action") == "raise_item" else f"detect:{_slug(r.get('signal'))}"
         raised_by[r.get("signal") or "none"] += 1
@@ -2270,7 +2292,8 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
             continue
         b = rowd(bcols, before.rows[f])
         if f in folded_into:
-            add(f, "folded", "archive_rules:fold_into", {"folded_into": [None, folded_into[f]], "status": [b.get("status"), None]},
+            add(f, "folded", "detect:review_replaced" if folded_rule.get(f) == "review_replaced" else "archive_rules:fold_into",
+                {"folded_into": [None, folded_into[f]], "status": [b.get("status"), None]},
                 [{"source": "item", "line_key": b.get("line_key"), "claim_key": b.get("claim_key")}])
         else:
             why = (retired or {}).get(f)
@@ -2308,6 +2331,8 @@ def record_decisions(conn: sqlite3.Connection, run_id: str, before: Snapshot, af
         elif kind == "hidden":
             rule = ("hide_rule:every payer|the owner's code rule" if f in by_owner else
                     f"hide_rule:{a.get('payer_group') or 'payer'}|{a.get('signal') or 'signal'}")
+        elif kind in ("state", "stale") and "stale" in ch and (ch["stale"][1] or 0) and folded_rule.get(f) == "review_replaced":
+            rule = "detect:review_replaced"     # a review kept off the lists beside the one that lists its claims with others
         elif kind == "state" and "stale" in ch:
             # the run took the item off the lists (or listed it again): the state change follows from that, not a state rule
             rule = "detect:no_longer_listed" if (ch["stale"][1] or 0) else "detect:listed_again"
