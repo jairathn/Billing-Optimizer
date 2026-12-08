@@ -56,13 +56,14 @@ def _p5_paid_in_part(store, lg, tmp_path, *, n: int, pat: float) -> str:
     return cid
 
 
-def test_q1_p5_still_decides_a_line_ema_shows_settled_and_bills_the_share_its_posting_rule_wrote_off(world, tmp_path, monkeypatch):
+def test_q1_p5_still_decides_a_line_ema_shows_settled_and_counts_the_share_its_posting_rule_wrote_off(world, tmp_path, monkeypatch):
     """Guard (passes on dd0700d). EMA shows the line closed and the patient paid $80.00, so the base's settlement rule
     (settled_in_ema, 'patient_pr') would close it as 'Settled by the patient' (done, moved_to_patient), and settled_first
-    is true: guard JLM steps aside. P5 decides first and lists the $18.00 of the patient's $98.00 deductible share that
-    EMA's posting rule took off with nobody's decision: bill the patient $18.00, a person's step (the owner's rule 2:
-    every write-off has an owner). Gating P5 behind settled_first would close this item and leave that write-off with
-    no owner."""
+    is true: guard JLM steps aside. P5 decides first and finds the $18.00 of the patient's $98.00 deductible share that
+    EMA's posting rule took off with nobody's decision. Gating P5 behind settled_first would close this item and leave that
+    write-off with no owner. Until 8 Dec 2026 it was "bill the patient $18.00"; the owner's order of that day
+    (tests/test_bill_patient_in_ema.py) takes a share EMA's posting rule wrote off off Work now and counts it with the money
+    given up without a decision (the owner's rule 2: the write-off is counted, never dropped), sized at its $18.00."""
     store, lg = world
     seen: list[bool] = []
     real = states.settled_first
@@ -71,6 +72,7 @@ def test_q1_p5_still_decides_a_line_ema_shows_settled_and_bills_the_share_its_po
     SF.run(store, SF.TODAY_P5)
     r = SF.p5_item(store, cid)
     assert seen and all(seen), seen                       # the money looks settled: guard JLM stepped aside
-    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "bill_patient", 1800), (
+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("done", "share_written_off_in_ema", 1800), (
         r["work_state"], r["state_rule"], r["shortfall_cents"], r["state_basis"])
-    assert "$18.00" in r["state_basis"] and "nobody's decision" in r["state_basis"], r["state_basis"]
+    assert "$18.00" in r["state_basis"] and "given up without a decision" in r["state_basis"], r["state_basis"]
+    assert r["written_off_when"] == "at_posting" and r["written_off_cents"] >= 1800, (r["written_off_cents"], r["written_off_when"])

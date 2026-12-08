@@ -155,18 +155,34 @@ PATIENT_DENIAL_CODES = frozenset({"288", "27", "26", "200", "49", "204"})
 # decision of 7 Dec 2026: nothing can be recovered from a payer, and EMA bills the patient as any patient balance, so it is
 # never Work now (unless EMA holds another plan as the claim's primary payer: that plan gets the claim)
 COVERAGE_LAPSE_CODES = frozenset({"26", "27", "200"})
+# The owner's order of 8 Dec 2026 (the first claim a biller opened said "bill the patient" for a patient EMA had already
+# billed): the bill-the-patient category, in one constant. route_of sends these rules, and only these, to "bill_patient"
+# (tests/test_bill_patient_in_ema.py fails when a rule of the category is missing), and none of them is put in Work now
+# before what EMA's own reports hold is read (patient_side_in_ema): only money EMA still holds on the insurance side is
+# work. A person's own decision (their Billed the patient and its unpaid follow-up, patient_unpaid there) is never re-read
+BILL_PATIENT_RULES = frozenset({"bill_patient", "bill_patient_denial", "patient_unpaid"})
+# what EMA's reports showed instead, each done with its dated proof (patient_side_in_ema): an insurance payment after the
+# denial left nothing open, nothing written off beside it (insurance_paid_after_denial); EMA's newest A/R holds the balance
+# on the patient's own account (patient_billed_in_ema); EMA's posting rule wrote the patient's share off the day it posted
+# a remittance, nobody's decision, so counted with the money given up without a decision (share_written_off_in_ema; a
+# person's write-off is patient_share_written_off, on the owner's report of staff write-offs: settled.STAFF_RULES); EMA's
+# line closed and its newest A/R holds nothing for the service on either side (patient_settled_in_ema)
+EMA_PATIENT_SIDE_RULES = frozenset({"insurance_paid_after_denial", "patient_billed_in_ema", "share_written_off_in_ema",
+                                    "patient_settled_in_ema"})
 # done states whose own size (_size) is the money the item is about, so the save stores it as a Work now item's is
-# (detect._set_states): a no-coverage answer is worth what the payer put on the patient, as its proof says
-SIZED_DONE_RULES = frozenset({"patient_no_coverage"})
+# (detect._set_states): a no-coverage answer is worth what the payer put on the patient, as its proof says; so is a bill EMA
+# already put on the patient's account, and a share EMA's posting rule wrote off with no decision (what was given up)
+SIZED_DONE_RULES = frozenset({"patient_no_coverage", "patient_billed_in_ema", "share_written_off_in_ema"})
 BILLED_PATIENT = "Billed the patient"
 DONE_NOTE = "Done"
 PATIENT_WAIT_DAYS = 60
 # the rules of a patient-group denial whose work is on the patient's side (billing the patient, waiting on the patient's
-# payment, checking the patient's account, settled by the patient, or a person's Done): sized at the patient's share. Any
-# other work on it (a corrected claim or a resubmission sent to the payer, its follow-up) is with the payer and is worth
-# what the payer pays for the service (review r1-4)
+# payment, checking the patient's account, settled by the patient, billed or written off in EMA, or a person's Done): sized
+# at the patient's share. Any other work on it (a corrected claim or a resubmission sent to the payer, its follow-up) is with
+# the payer and is worth what the payer pays for the service (review r1-4)
 PATIENT_SIDE_RULES = frozenset({"bill_patient_denial", "patient_unpaid", "billed_patient", "cant_check_patient", "patient_paid",
-                                "patient_no_coverage",
+                                "patient_no_coverage", "patient_billed_in_ema", "share_written_off_in_ema",
+                                "patient_share_written_off", "patient_settled_in_ema",
                                 "moved_to_patient", "person_done"})
 # the rules a person's own decision-2 action leads to (Billed the patient, then the patient's payment or its absence; Done):
 # when that action is newer than the run that stored the item's state, the state it gives is the item's (story._state_of)
@@ -1180,8 +1196,9 @@ def _ar(conn: sqlite3.Connection, items: list[dict], links: dict[str, list]) -> 
     icols = _cols(conn, "ema_ar_items") if _table(conn, "ema_ar_items") else set()
     extra = [c for c in ("note_kind", "note_date", "note_wait", "note_said", "note_by", "note_hash") if c in acols]
     # the line's own balance on its coverage and the payer group the row names (the second payer's on a Secondary row): what
-    # EMA holds on the second payer's claim (settled.second_pending_in_ema)
-    more = [(c, n) for c, n in (("balance_cents", "balance"), ("payer_group", "ar_payer_group")) if c in acols]
+    # EMA holds on the second payer's claim (settled.second_pending_in_ema); a debit or a credit (patient_side_in_ema)
+    more = [(c, n) for c, n in (("balance_cents", "balance"), ("payer_group", "ar_payer_group"), ("balance_type", "balance_type"))
+            if c in acols]
     sel = ["a.claim_id", "a.link", "a.svc", "a.cpt", "a.as_of", "a.exposure_cents" if "exposure_cents" in acols else "a.balance_cents",
            "a.denial_cents", "a.claim_status", "a.status_class", "a.claim_action", "a.follow_up", "a.has_note", "a.denial_category",
            "a.party", "a.coverage", "a.item_key"] + [f"a.{c}" for c in extra] + [f"a.{c}" for c, _n in more]
@@ -1228,6 +1245,73 @@ def _ar(conn: sqlite3.Connection, items: list[dict], links: dict[str, list]) -> 
             rows.append(dict(d, **{f"hist_{a}": b for a, b in (hist.get(d.get("item_key")) or {}).items() if a != "item_key"}))
         rows.sort(key=lambda d: (d.get("as_of") or "", d.get("svc") or "", d.get("cpt") or ""))
         out[fid] = rows
+    return out
+
+
+def _ar_patient(conn: sqlite3.Connection, ema: dict[str, dict]) -> dict[str, list]:
+    """Each item's rows on EMA's A/R that hold its services on the patient's side (a Patient party row): what EMA moved to the
+    patient's own account (patient_side_in_ema). EMA's A/R names no claim on a patient's row, so a row is the item's when it
+    names the same patient as EMA's own Production report names the item's line (the keyed name, compared inside the store
+    and never read out), the same date of service and the same code, and that names one patient: one record number among
+    the A/R's patient rows of that name, day and code, and one patient (the keyed name and birth date) among EMA's lines of
+    them. Two people of one name seen the same day for the same code cannot be told apart, so neither row is tied to an item
+    (never a bill closed on a guess). The dashboard's copy keeps no keyed name: nothing is tied there, and the state the
+    run saved stands (story._state_of). `ema`: _ema's answer for the items."""
+    out: dict[str, list] = {fid: [] for fid in ema}
+    if not (_table(conn, "ema_ar") and _table(conn, "ema_lines")) or "name_key" not in _cols(conn, "ema_ar") \
+            or "name_key" not in _cols(conn, "ema_lines"):
+        return out
+    want: dict[tuple, list] = {}
+    for fid, e in ema.items():
+        for ln in e["lines"]:
+            if ln.get("link") is not None and ln.get("svc") and ln.get("cpt"):
+                want.setdefault((int(ln["link"]), str(ln["svc"]), str(ln["cpt"])), []).append(fid)
+    if not want:
+        return out
+    acols, lcols = _cols(conn, "ema_ar"), _cols(conn, "ema_lines")
+    sel = [c for c in ("as_of", "party", "coverage", "balance_type", "balance_cents", "exposure_cents", "denial_cents", "aging_date",
+                       "claim_status", "item_key") if c in acols]
+    mrn = "a.mrn_key" if "mrn_key" in acols else "NULL"
+    who = "COALESCE(l.person, -l.link)" if "person" in lcols else "-l.link"
+    patient_row = "lower(COALESCE(a.party, '')) NOT LIKE 'insur%'"
+    # the keyed names, days and codes of the items' lines that the A/R's patient rows carry, kept to those that name one
+    # patient (one record number on the A/R, one patient on EMA's lines): worked out inside the store, the keys never read
+    # out. EMA's lines are read in full only when such a row exists
+    _drop(conn, "st_apk", "st_apu")
+    conn.execute("CREATE TEMP TABLE st_apk (nk INTEGER, svc TEXT, cpt TEXT, PRIMARY KEY (nk, svc, cpt))")
+    try:
+        for part in _chunks(sorted(want)):
+            _temp(conn, "st_ap", ["link INTEGER", "svc TEXT", "cpt TEXT"], part)
+            conn.execute(f"""INSERT OR IGNORE INTO temp.st_apk SELECT l.name_key, l.svc, l.cpt FROM temp.st_ap k
+                             JOIN ema_lines l ON l.link = k.link AND l.svc = k.svc AND l.cpt = k.cpt
+                             JOIN ema_ar a ON a.name_key = l.name_key AND a.svc = l.svc AND a.cpt = l.cpt
+                             WHERE l.name_key IS NOT NULL AND {patient_row}""")
+        _drop(conn, "st_ap")
+        if conn.execute("SELECT 1 FROM temp.st_apk LIMIT 1").fetchone() is None:
+            return out
+        conn.execute(f"""DELETE FROM temp.st_apk WHERE rowid IN (
+                             SELECT k.rowid FROM temp.st_apk k JOIN ema_ar a ON a.name_key = k.nk AND a.svc = k.svc AND a.cpt = k.cpt
+                             WHERE {patient_row} GROUP BY k.rowid HAVING COUNT(DISTINCT {mrn}) > 1)""")
+        conn.execute(f"""CREATE TEMP TABLE st_apu AS SELECT k.nk AS nk, k.svc AS svc, k.cpt AS cpt FROM temp.st_apk k
+                         JOIN ema_lines l ON l.name_key = k.nk AND l.svc = k.svc AND l.cpt = k.cpt
+                         GROUP BY k.nk, k.svc, k.cpt HAVING COUNT(DISTINCT {who}) = 1""")
+        for part in _chunks(sorted(want)):
+            _temp(conn, "st_ap", ["link INTEGER", "svc TEXT", "cpt TEXT"], part)
+            for r in conn.execute(f"""SELECT k.link, k.svc, k.cpt, {', '.join('a.' + c for c in sel)} FROM temp.st_ap k
+                                      JOIN ema_lines l ON l.link = k.link AND l.svc = k.svc AND l.cpt = k.cpt
+                                      JOIN temp.st_apu u ON u.nk = l.name_key AND u.svc = l.svc AND u.cpt = l.cpt
+                                      JOIN ema_ar a ON a.name_key = l.name_key AND a.svc = l.svc AND a.cpt = l.cpt
+                                      WHERE l.name_key IS NOT NULL AND {patient_row}"""):
+                d = dict(zip(sel, r[3:]))
+                d.update(svc=r[1], cpt=r[2], balance=d.pop("balance_cents", None), exposure=d.pop("exposure_cents", None),
+                         denial=d.pop("denial_cents", None))
+                for fid in want[(r[0], r[1], r[2])]:
+                    if all(x.get("item_key") != d.get("item_key") or x.get("as_of") != d.get("as_of") for x in out[fid]):
+                        out[fid].append(dict(d))
+    finally:
+        _drop(conn, "st_ap", "st_apk", "st_apu")
+    for rows in out.values():
+        rows.sort(key=lambda d: (d.get("as_of") or "", d.get("svc") or "", d.get("cpt") or "", d.get("item_key") or ""))
     return out
 
 
@@ -1624,7 +1708,7 @@ def _answer_wait(ctx: dict, group: Any) -> int | None:
 def _context(conn: sqlite3.Connection, today: str) -> dict:
     """What every item's state shares: the reports' dates, freshness, the first report of each kind, the write-off policy."""
     ctx: dict = {"today": today, "prod_as_of": None, "prod_fresh": False, "ar_as_of": None, "first_prod": None, "first_ar": None,
-                 "newest_835": None, "boxes": [], "group_last_835": {}}
+                 "newest_835": None, "boxes": [], "group_last_835": {}, "ar_years": {}}
     if _table(conn, "ema_report_files"):
         for report, lo, hi in conn.execute("""SELECT report, MIN(as_of), MAX(as_of) FROM ema_report_files
                                               WHERE status IN ('current','partly_replaced','replaced','superseded') GROUP BY report"""):
@@ -1639,6 +1723,9 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
             ctx["prod_fresh"] = bool(fr.get("production_fresh"))
             ctx["ar_as_of"] = fr.get("ar_as_of") or ctx["ar_as_of"]
             ctx["boxes"] = fr.get("boxes") or []
+            # the newest A/R of each service year (ema_ar keeps one snapshot a year): what it can tell of a service's
+            # money after an answer (patient_side_in_ema)
+            ctx["ar_years"] = fr.get("ar_years") or {}
         except Exception as exc:      # noqa: BLE001  (a store without the reports' catalog: no EMA freshness, read as not fresh)
             from . import runlog
             runlog.caught(exc, "states:freshness", level="warning")
@@ -1693,9 +1780,9 @@ def _outcomes(conn: sqlite3.Connection, items: list[dict], today: str) -> dict:
 
 def facts_of(conn: sqlite3.Connection, items: list[dict], *, outcomes: dict | None = None, today: str | None = None,
              context: dict | None = None) -> dict[str, dict]:
-    """Every fact the states (and the story) rest on, for each item: {'r835', 'ema', 'ar', 'rw', 'exports', 'outcome'},
-    gathered in chunks. outcomes: ema_checks.line_outcomes' answer for these items when the caller has it (the detection
-    run); otherwise worked out here with the store's own rules."""
+    """Every fact the states (and the story) rest on, for each item: {'r835', 'ema', 'ar', 'ar_patient', 'rw', 'exports',
+    'outcome'}, gathered in chunks. outcomes: ema_checks.line_outcomes' answer for these items when the caller has it (the
+    detection run); otherwise worked out here with the store's own rules."""
     t = _today(today)
     items = [dict(f) for f in items if f.get("finding_id")]
     if outcomes is None:
@@ -1705,6 +1792,7 @@ def facts_of(conn: sqlite3.Connection, items: list[dict], *, outcomes: dict | No
     ema = _ema(conn, items, outcomes)
     links = {fid: v["links"] for fid, v in ema.items()}
     ar = _ar(conn, items, links)
+    arp = _ar_patient(conn, ema)
     gone = _ar_gone(conn, items)
     rw = _rw(conn, items)
     ex = _export_rows(conn, items)
@@ -1712,7 +1800,8 @@ def facts_of(conn: sqlite3.Connection, items: list[dict], *, outcomes: dict | No
     from . import stakes
     jl = stakes.facts(conn, items)          # guard JLM: the few facts its rules add (remitwatch.stakes.facts)
     return {f["finding_id"]: {"item": f, "outcome": outcomes.get(f["finding_id"]), "r835": r835[f["finding_id"]],
-                              "ema": ema[f["finding_id"]], "ar": ar[f["finding_id"]], "ar_gone": gone[f["finding_id"]],
+                              "ema": ema[f["finding_id"]], "ar": ar[f["finding_id"]], "ar_patient": arp[f["finding_id"]],
+                              "ar_gone": gone[f["finding_id"]],
                               "rw": rw[f["finding_id"]],
                               "exports": ex[f["finding_id"]], "s837": s8[f["finding_id"]], "jlm": jl[f["finding_id"]],
                               "ctx": ctx} for f in items}
@@ -4440,6 +4529,294 @@ def _size(res: dict, cents: int, by: str) -> None:
         res["recoded_part"] = dict(rp, in_size=True)
 
 
+# ------------------------------------------------------------------------------------------ the patient's side in EMA
+# The owner's order of 8 Dec 2026 (the first claim a biller opened said "bill the patient" for a patient EMA had already
+# billed). Before a rule of the bill-the-patient category (BILL_PATIENT_RULES) puts an item in Work now, or a
+# patient-group denial stays there as EMA's settled line, what EMA's own reports hold is read, in this order, each with its
+# dated proof: an insurance payment after the denial that leaves nothing open with nothing written off beside it (settled,
+# done); the patient's payment (the rules that bill already take it off: done, or the rest); the patient's share written
+# off in EMA (not Work now: a person's decision, or with no decision counted with the money given up without one, the
+# owner's rule 2); EMA's newest A/R holding the balance on the patient's own account (billed in EMA, done); EMA's line
+# closed, a Production report of a day after the answer showing it, with nothing for the service on its newest A/R
+# (settled in EMA, done). Only money EMA still holds on the insurance side is the work; where the reports cannot tell, the
+# item is decided as before. EMA's claim status word never decides any of it.
+SLACK_CENTS = 100           # a dollar: what EMA's rounding and a cent-level posting leave either way
+
+
+def bill_owed(fx: dict, res: dict) -> int:
+    """What a bill to the patient asks: the size its rule set (the share less what EMA shows the patient paid: patient_share,
+    patient_open, reversed_share), else the patient's share the rule weighed, else the item's own share."""
+    if res.get("size_cents") is not None and res.get("size_by") in ("patient_share", "patient_open", "reversed_share"):
+        return int(res["size_cents"])
+    sh = res.get("patient_share")
+    if isinstance(sh, dict) and sh.get("left") is not None:
+        return int(sh["left"])
+    return int(patient_share(fx).get("left") or 0)
+
+
+def bill_since(fx: dict) -> str:
+    """The day the money was put on the patient: the item's payment date, the payer's answer (a second payer's share taken
+    back is dated on the takeback's day: detect._emit_taken_back)."""
+    return str(fx["item"].get("payment_date") or "")[:10]
+
+
+def _remit_days(fx: dict) -> set[str]:
+    """The days a remittance was posted on the item's lines in EMA (a payment, or a $0 answer under a check)."""
+    return {str(p["posted"])[:10] for p in fx["ema"]["pays"] if p.get("posted") and (p.get("cents") or p.get("check"))}
+
+
+def paid_after(fx: dict, since: str) -> list[dict]:
+    """EMA's insurance postings on the item's lines after `since` (the day the money was put on the patient), other than
+    the item's own remittance (its 835's check): payments, and takebacks as negative amounts."""
+    f = fx["item"]
+    own_tk = f.get("transaction_key")
+    own = {x.get("trace") for x in own_rows(fx) if x.get("trace")}
+    return [p for p in fx["ema"]["pays"] if int(p.get("cents") or 0) and since and str(p.get("posted") or "")[:10] > since
+            and not (own_tk and p.get("trace_key") == own_tk) and not any(_same_check(p.get("check"), c) for c in own)]
+
+
+def write_offs(fx: dict) -> list[dict]:
+    """EMA's adjustments on the item's lines that took money off rather than reduced the charge by contract: every reason
+    but a payer's routine contractual reduction (CO-45 and the like): a patient-group reason EMA posted as an adjustment,
+    EMA's own kinds (Courtesy, Small Balance), a payer's denial reason."""
+    return [z for z in fx["ema"]["reasons"] if (z.get("contr") or 0) + (z.get("nonc") or 0) > 0 and z.get("cls") != "routine"]
+
+
+def _ar_cents(a: dict) -> int:
+    """What an A/R row holds open: its current balance; a row of an export with more aging buckets holds their open total
+    (the export's exposure) when it carries no denial amount (a denied line's exposure is its denial amount once nothing
+    is open: ema_reports.iter_ar); a credit holds nothing."""
+    if str(a.get("balance_type") or "").strip().lower() == "credit":
+        return 0
+    bal, exp = a.get("balance"), a.get("exposure")
+    if bal is None:
+        return max(int(exp or 0), 0)
+    if exp is not None and not a.get("denial") and int(exp) > int(bal or 0):
+        return int(exp)
+    return max(int(bal or 0), 0)
+
+
+def ar_sides(fx: dict, since: str) -> dict:
+    """What EMA's newest A/R holds for the item's services once the money was put on the patient: {'as_of': the A/R's day,
+    or None when no A/R of the service's year is as of `since` or later (the A/R cannot tell what happened after), 'patient':
+    the rows with a balance on the patient's own account, 'insurance': the rows of the service with a balance on a payer's
+    claim}. A row of another service of the claim is not this one's."""
+    f = fx["item"]
+    keys = {(str(ln.get("svc") or "")[:10], str(ln.get("cpt") or "")) for ln in fx["ema"]["lines"]}
+    keys |= {(str(s or "")[:10], str(c or "")) for s, c in _service_keys(f)}
+    svc = str(f.get("service_date") or "")[:10] or min((k[0] for k in keys if k[0]), default="")
+    snap = ((fx.get("ctx") or {}).get("ar_years") or {}).get(svc[:4]) or {}
+    as_of = str(snap.get("as_of") or "")[:10]
+    out: dict = {"as_of": None, "patient": [], "insurance": []}
+    if not since or not as_of or as_of < since:
+        return out
+    out["as_of"] = as_of
+    # (ema_ar keeps one snapshot of a service year: every row of the service is of that A/R's day)
+    for a in fx.get("ar") or []:
+        if (str(a.get("party") or "").lower().startswith("insur") and (str(a.get("svc") or "")[:10], str(a.get("cpt") or "")) in keys
+                and _ar_cents(a) > 0):
+            out["insurance"].append(a)
+    out["patient"] = [a for a in fx.get("ar_patient") or [] if _ar_cents(a) > 0]
+    return out
+
+
+def _ar_row(a: dict, side: str) -> dict:
+    """An A/R row as proof: the day of the A/R, the side, what it holds."""
+    who = ("on the patient's own account" if side == "patient" else
+           f"on the insurance side ({a.get('coverage') or 'coverage not named'}" + (f", claim status {a['status']}" if a.get("status") else "") + ")")
+    return {"source": "ar", "kind": f"ar_{side}", "date": str(a.get("as_of") or "")[:10] or None,
+            "text": f"EMA's A/R of {day(a.get('as_of'))} holds {usd(_ar_cents(a))} for {a.get('cpt') or 'the service'} on "
+                    f"{day(a.get('svc'))} {who}"}
+
+
+def patient_side_in_ema(fx: dict, res: dict, owed: int, put, held: list | tuple = (), medicaid: bool = False,
+                        settled_only: bool = False) -> tuple[dict | str | None, list[dict]]:
+    """What EMA's reports say of a bill to the patient before it is put in Work now (the order above). `owed`: what the
+    bill asks (the patient's share less what EMA shows the patient paid). `held`: work or a decision on file after the answer
+    (guard A's exits for a person's write-off). `medicaid`: a Medicaid member's missing referral, fixed with the plan: only
+    an insurance payment settles it here. `settled_only`: EMA's settled line of a patient-group denial (settled_in_ema): only
+    what settles it is read. Returns (the state, or 'keep' for the bill as it stands because the owner or a person's exit
+    holds, or None for the bill as it stands; the A/R rows its Work now carries as proof)."""
+    tot = _ema_line_totals(fx)
+    ctx = fx.get("ctx") or {}
+    since = bill_since(fx)
+    remit = _remit_days(fx)
+    # the write-offs posted once the money was on the patient (an earlier answer's are that answer's, never this share's)
+    wo = [z for z in write_offs(fx) if since and str(z.get("first") or "")[:10] >= since]
+    one = bool(tot["n"]) and not tot["several"]
+    closed = bool(tot["n"]) and tot["balance"] <= 0
+    pat_adj = max(tot["pat_adj"], 0) if one else 0
+    # with no posting of the line's adjustments on file, EMA's own summary of the line is all there is: undated, nobody named
+    undated = max(tot["noncontractual"], 0) if one and not fx["ema"]["reasons"] else 0
+    # what was written off the line once the money was on the patient, whoever did it (a cent-level rest is no write-off)
+    taken = sum((z.get("contr") or 0) + (z.get("nonc") or 0) for z in wo) + undated + pat_adj
+    # a write-off posted after the answer on a day no remittance was posted is a person's doing (settled.staff_writeoff),
+    # unless EMA posted the same reason that day on many patients' lines (settled.bulk_days: nobody's decision on the item)
+    batch = ctx.get("batch_days") or set()
+    by_person = [z for z in wo if str(z["first"])[:10] > since and str(z["first"])[:10] not in remit
+                 and (str(z["first"])[:10], z.get("grp"), z.get("code")) not in batch]
+    # 1: an insurance payment after the denial left nothing open, with nothing written off beside it (a share written off
+    # beside a payment is that write-off's, step 3). A Medicaid member is never billed: any payment that closes the line
+    # settles it
+    later = paid_after(fx, since)
+    net = sum(int(p["cents"]) for p in later)
+    if closed and net > 0 and (taken <= SLACK_CENTS or medicaid):
+        return _settled_by_insurance(fx, res, tot, later, net, since, put), []
+    if medicaid:
+        return None, []
+    # 3: the patient's share written off in EMA (2, the patient's payment, is the bill's own rule: `owed` leaves it out)
+    if one and closed and owed > SLACK_CENTS and taken > SLACK_CENTS:
+        got = _share_written_off(fx, res, tot, wo, by_person, pat_adj, undated, min(owed, taken), since, remit, put, held)
+        return got, []
+    ar = ar_sides(fx, since)
+    rows = [_ar_row(a, "patient") for a in ar["patient"]] + [_ar_row(a, "insurance") for a in ar["insurance"]]
+    on_patient = sum(_ar_cents(a) for a in ar["patient"])
+    # 4: the balance on the patient's own account on EMA's newest A/R, none of it on a payer's claim: billed in EMA. What it
+    # must hold is the bill, or, when payments alone (no write-off) brought the line below it since, what the line has open
+    left = max(tot["balance"], 0) if one else 0
+    need = min(max(owed, 0), left) if (0 < left and taken <= SLACK_CENTS) else max(owed, 0)
+    if not settled_only and ar["patient"] and not ar["insurance"] and on_patient + SLACK_CENTS >= need:
+        return _billed_in_ema(fx, res, ar, rows, min(max(owed, 0), on_patient) or on_patient, since, put), []
+    # 5: EMA's line closed, a charge on it and EMA's Production report of a day after the answer (so the line shows what
+    # happened since), and its newest A/R holds nothing for the service on either side: settled in EMA
+    if (ar["as_of"] and closed and tot["charges"] > 0 and str(ctx.get("prod_as_of") or "")[:10] >= since
+            and not ar["patient"] and not ar["insurance"]):
+        return _settled_in_ema_line(fx, res, tot, ar["as_of"], since, put), []
+    # 6: money still on the insurance side (or the reports cannot tell): the bill stands, the A/R rows among its proof
+    if ar["insurance"]:
+        a = max(ar["insurance"], key=lambda r: (_ar_cents(r), str(r.get("as_of") or "")))
+        res["ar_side"] = {"side": "insurance", "as_of": str(a.get("as_of") or "")[:10], "cents": sum(_ar_cents(r) for r in ar["insurance"]),
+                          "coverage": a.get("coverage"), "status": a.get("status"), "patient_cents": on_patient}
+    return None, rows
+
+
+def _settled_by_insurance(fx: dict, res: dict, tot: dict, later: list[dict], net: int, since: str, put) -> dict:
+    """Step 1: insurance money posted after the denial, and EMA's line has nothing open. The payments are the proof, with
+    EMA's line reconciled to the cent; the words name the payer (another payer's money is "settled by another payer")."""
+    from . import settled as G
+    f = fx["item"]
+    grp = f.get("payer_group")
+    pos = [p for p in later if int(p["cents"]) > 0]
+    first = min(pos, key=lambda p: (str(p.get("posted") or ""), p.get("check") or ""))
+    other = any(not G.same_company(p.get("group") or _grp_kind(p.get("payer"))[0], grp) for p in pos if p.get("payer") or p.get("group"))
+    who = " and ".join(sorted({p.get("payer") or "insurance" for p in pos}))
+    lead = "Settled by another payer after the denial" if other else "Paid after the denial"
+    text = (f"{lead}: EMA shows {usd(net)} paid by {who} from {day(first.get('posted'))}, after {grp or 'the payer'}'s answer of "
+            f"{day(since)}, and nothing open on the line: nothing to bill")
+    rows = []
+    for p in later:
+        c = int(p["cents"])
+        tail_ = f"check ending {p.get('check_tail') or '?'}" + ("" if p.get("in_835") else ", no 835")
+        rows.append({"source": "production", "kind": "payment" if c > 0 else "takeback", "date": str(p.get("posted") or "")[:10] or None,
+                     "text": (f"EMA posted {usd(c)} from {p.get('payer') or 'insurance'} on {day(p.get('posted'))} ({tail_})" if c > 0 else
+                              f"EMA posted {usd(-c)} taken back by {p.get('payer') or 'insurance'} on {day(p.get('posted'))} ({tail_})")})
+    rows.append(G._reconcile(tot))
+    res["proof"] = {"rule": "insurance_paid_after_denial", "cents": 0, "date": first.get("posted"), "payer": first.get("payer"),
+                    "check_tail": first.get("check_tail"), "source": "production", "text": text}
+    res["appeal_block"] = "paid"
+    return put("done", "insurance_paid_after_denial", text, rows)
+
+
+def _share_written_off(fx: dict, res: dict, tot: dict, wo: list[dict], by_person: list[dict], pat_adj: int, undated: int, cents: int,
+                       since: str, remit: set, put, held: list | tuple) -> dict | str:
+    """Step 3: EMA's line closed with the patient's share taken off. Who and when as EMA's rows say: a write-off posted on a
+    day no remittance was posted (or taken off the patient's balance) is a person's decision not to bill the patient, on the
+    owner's report of staff write-offs, unless guard A's exits hold (the owner's switch, the owner's To do or Pursue, a bulk
+    posting, work after it: 'keep'). One EMA's posting rule made the day it posted a remittance, or one EMA's summary shows
+    with no posting on file (`undated`: no person's decision is on file either), is nobody's decision: done, and carried on
+    the item (res['written_off']) so the money given up without a decision counts it (the owner's rule 2), unless the owner
+    chose Pursue for its pattern ('keep')."""
+    from . import settled as G
+    f = fx["item"]
+    grp = f.get("payer_group") or "the payer"
+    batch = (fx.get("ctx") or {}).get("batch_days") or set()
+    dated = sorted(wo, key=lambda z: (str(z.get("first") or ""), z.get("grp") or "", z.get("code") or ""))
+    rows = []
+    for z in dated:
+        d = str(z.get("first") or "")[:10]
+        what = f"{z['grp']}-{z['code']}" if z.get("grp") else (z.get("code") or "no reason given")
+        where = ("the day a remittance was posted on this line" if d in remit else
+                 "in a posting of the same reason on many patients' lines that day" if (d, z.get("grp"), z.get("code")) in batch else
+                 "on a day no remittance was posted on this line")
+        rows.append({"source": "production", "kind": "write_off", "date": d or None,
+                     "text": f"Written off in EMA on {day(d)}: {usd((z.get('contr') or 0) + (z.get('nonc') or 0))} ({what}), {where}"})
+    if undated > 0:
+        rows.append({"source": "production", "kind": "write_off", "date": None,
+                     "text": f"Written off in EMA: {usd(undated)} as a non-contractual adjustment (EMA's report on file does not date it "
+                             "or say who posted it)"})
+    if pat_adj > 0:
+        rows.append({"source": "production", "kind": "write_off", "date": None,
+                     "text": f"Taken off the patient's balance in EMA: {usd(pat_adj)} (EMA's report does not date it)"})
+    rows.append(G._reconcile(tot))
+    codes = ", ".join(sorted({f"{z['grp']}-{z['code']}" if z.get("grp") else str(z.get("code") or "an adjustment") for z in wo}
+                             | ({"non-contractual"} if undated > 0 else set())
+                             | ({"taken off the patient's balance"} if pat_adj > 0 else set())))
+    if by_person or (pat_adj > 0 and not dated and not undated):
+        when = max(str(z["first"])[:10] for z in by_person) if by_person else None
+        if not G.switch_on(fx, "staff_writeoffs") or (when and _later_write_off_held(fx, when, held)):
+            return "keep"
+        res["appeal_block"] = "paid"
+        text = (f"A person wrote the patient's share off in EMA on {day(when)} ({codes}, {usd(cents)}), on a day no remittance was "
+                f"posted, after {grp}'s answer of {day(since)}, and the line closed: a person's decision not to bill the patient, on "
+                "the owner's report of staff write-offs" if when else
+                f"A person took the patient's {usd(cents)} off the patient's balance in EMA and the line closed: a person's decision "
+                "not to bill the patient, on the owner's report of staff write-offs")
+        return put("done", "patient_share_written_off", text, rows)
+    on = max((str(z["first"])[:10] for z in dated if z.get("first")), default=None)
+    if G._owner_pursues(fx, wo) or G._manual_since(fx, on or since):
+        return "keep"           # the owner's Pursue for its pattern, or a person's To do since: their decision to work it
+    _size(res, cents, "share_written_off")
+    res["written_off"] = {"cents": int(cents), "on": on, "when": "at_posting", "kind": "patient_share"}
+    res["appeal_block"] = "settled_in_ema"
+    bulk = any((str(z.get("first") or "")[:10], z.get("grp"), z.get("code")) in batch for z in dated)
+    when = ("" if not on else f" on {day(on)}, in a posting of the same reason on many patients' lines that day" if bulk else
+            f" on {day(on)}, the day it posted a remittance on this line")
+    who = "EMA's posting rule wrote" if on else "EMA shows"
+    off = "off" if on else "written off, with no person's decision on file"
+    text = (f"{who} the patient's {usd(cents)} {off}{when} ({codes}), after {grp}'s answer of {day(since)}: nobody decided it, so "
+            "it is counted with the money given up without a decision, not worked here")
+    return put("done", "share_written_off_in_ema", text, rows)
+
+
+def _billed_in_ema(fx: dict, res: dict, ar: dict, rows: list[dict], worth: int, since: str, put) -> dict:
+    """Step 4: EMA's newest A/R holds the balance on the patient's own account and none of it on a payer's claim: the
+    patient was billed in EMA, whose statements collect it. Done, the A/R rows and their day as proof, worth what moved to
+    the patient (`worth`: the bill, at most what the patient's account holds for the service)."""
+    f = fx["item"]
+    held = sum(_ar_cents(a) for a in ar["patient"])
+    _size(res, max(int(worth), 0), "patient_share")
+    res["appeal_block"] = "settled_in_ema"
+    text = (f"Billed to the patient in EMA: EMA's A/R of {day(ar['as_of'])} holds {usd(held)} for this service on the patient's own "
+            f"account and none on a payer's claim, after {f.get('payer_group') or 'the payer'}'s answer of {day(since)} put it on the "
+            "patient; EMA's statements collect it, nothing to bill from here")
+    res["proof"] = {"rule": "patient_billed_in_ema", "cents": 0, "date": ar["as_of"], "payer": None, "source": "ar", "text": text}
+    return put("done", "patient_billed_in_ema", text, rows)
+
+
+def _settled_in_ema_line(fx: dict, res: dict, tot: dict, as_of: str, since: str, put) -> dict:
+    """Step 5: EMA's line has nothing open, and EMA's newest A/R, of a day after the answer, holds nothing for the service on
+    the insurance side or the patient's: settled in EMA. Done, EMA's postings on the line, the line reconciled to the cent
+    and the A/R's day as proof (EMA's claim status word never decides it)."""
+    from . import settled as G
+    rows = [{"source": "production", "kind": "payment", "date": str(p.get("posted") or "")[:10] or None,
+             "text": f"EMA posted {usd(p['cents'])} from {p.get('payer') or 'insurance'} on {day(p.get('posted'))}"}
+            for p in fx["ema"]["pays"] if int(p.get("cents") or 0)]
+    rows += [{"source": "production", "kind": "adjustment", "date": str(z.get("first") or "")[:10] or None,
+              "text": f"EMA took {usd((z.get('contr') or 0) + (z.get('nonc') or 0))} off on {day(z.get('first'))} "
+                      f"({z['grp'] + '-' + z['code'] if z.get('grp') else z.get('code') or 'no reason given'})"}
+             for z in fx["ema"]["reasons"] if (z.get("contr") or 0) + (z.get("nonc") or 0)]
+    rows.append(G._reconcile(tot))
+    rows.append({"source": "ar", "kind": "ar_none", "date": as_of,
+                 "text": f"EMA's A/R of {day(as_of)} holds nothing for this service, on the insurance side or the patient's"})
+    res["appeal_block"] = "settled_in_ema"
+    text = (f"Settled in EMA: EMA's line has nothing open (charge {usd(tot['charges'])}, insurance {usd(tot['ins_paid'])}, the patient "
+            f"{usd(tot['pat_paid'])}, taken off {usd(tot['contractual'] + tot['noncontractual'] + tot['pat_adj'])}) and its A/R of "
+            f"{day(as_of)} holds nothing for it on either side, after {fx['item'].get('payer_group') or 'the payer'}'s answer of "
+            f"{day(since)}: nothing to bill")
+    res["proof"] = {"rule": "patient_settled_in_ema", "cents": 0, "date": as_of, "payer": None, "source": "production", "text": text}
+    return put("done", "patient_settled_in_ema", text, rows)
+
+
 def _later_write_off_held(fx: dict, when: str | None, held: list | tuple) -> bool:
     """Guard A's exits (settled.staff_writeoff) for EMA's reading of a later write-off as a person's: the owner's switch of
     staff write-offs off; a person's status set on or after it (the owner's To do); the owner's Pursue on the Write-off
@@ -5028,7 +5405,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "post"
     if rule in ("credit_refund", "possible_overpayment", "overpaid_refund") or sig == "CREDIT_BALANCE" or cat == "refund":
         return "refund"
-    if rule in ("bill_patient", "bill_patient_denial", "patient_unpaid"):
+    if rule in BILL_PATIENT_RULES:
         return "bill_patient"
     if rule == "second_payer_share":
         return "corrected"
@@ -5382,8 +5759,33 @@ def _decide(fx: dict, today: str) -> dict:
 
     handed: list = []           # a Started the run handed on (below): the sentence its basis ends with, and its row
     noted: list = []            # what a rule adds to whichever state decides the item (P5's partial recode): words, rows
+    ema_read: list = []         # the bill to the patient EMA's reports were read for (once: their own states come back here)
 
-    def put(state: str, rule: str, basis: str, rows: list | None = None, follow: str | None = None) -> dict:
+    def put(state: str, rule: str, basis: str, rows: list | None = None, follow: str | None = None, size: int | None = None) -> dict:
+        """Every state of the item comes through here. A bill to the patient (BILL_PATIENT_RULES), and a patient-group
+        denial EMA shows settled (settled_in_ema), is first read against what EMA's reports hold (patient_side_in_ema): it
+        is Work now only while EMA still holds the money on the insurance side or its reports cannot tell. Never where a
+        person's status decides the item. `size`: the bill's own size (the share it asks), set before that reading."""
+        if size is not None:
+            _size(res, size, "patient_share")
+        if state == "work_now" and not res.get("person") and not ema_read and (
+                rule in BILL_PATIENT_RULES or (rule == "settled_in_ema" and (patient_denial(f) or _claim_on_patient(fx)))):
+            ema_read.append(rule)
+            seen, decided_ = _work_seen(f, ev, manual)
+            medicaid = ((rule == "bill_patient" and f.get("payer_kind") == "medicaid")
+                        or (rule == "bill_patient_denial" and referral_member(fx) == "yes"))
+
+            def instead(state_: str, rule_: str, basis_: str, rows_: list | None = None, follow_: str | None = None) -> dict:
+                # what EMA showed decides; the bill's own proof (the answer that put the money on the patient) follows it
+                return _put(state_, rule_, basis_, list(rows_ or []) + list(rows or []), follow_)
+            got, more = patient_side_in_ema(fx, res, bill_owed(fx, res), instead, held=[e for e in seen if not e.get("crossover")] + decided_,
+                                            medicaid=medicaid, settled_only=rule == "settled_in_ema")
+            if isinstance(got, dict):
+                return got
+            rows = list(rows or []) + more
+        return _put(state, rule, basis, rows, follow)
+
+    def _put(state: str, rule: str, basis: str, rows: list | None = None, follow: str | None = None) -> dict:
         if noted:
             tail = f". {noted[0]}"
             basis = basis.rstrip(" .")[:max(300 - len(tail), 0)] + tail
@@ -5796,14 +6198,14 @@ def _decide(fx: dict, today: str) -> dict:
         pr, left = int(proof.get("patient_cents") or 0), int(proof.get("patient_open") or 0)
         ask = left if 0 < left < pr else pr
         share = f" ({usd(pr)})" if pr else ""
-        out = put("work_now", "bill_patient", f"{proof['text']}: " + (f"bill the patient the {usd(ask)} still open (their share was {usd(pr)})"
-                                                                     if ask < pr else f"bill the patient their share{share}"),
-                  [{"source": "835", "kind": "proof", "text": proof["text"]}])
         if ask and f.get("payer_kind") != "medicaid":
             # worth what the bill asks: the share, at most what EMA shows still open (sweep 3's judges: a $4.95 share with $0.67
-            # open was listed and ranked at the denial's $156.64). A Medicaid member is not billed beyond the copay (the step)
+            # open was listed and ranked at the denial's $156.64). A Medicaid member is not billed beyond the copay (the step).
+            # Sized before the bill is put, so EMA's reading of the patient's side weighs what it asks (patient_side_in_ema)
             _size(res, ask, "patient_open")
-        return out
+        return put("work_now", "bill_patient", f"{proof['text']}: " + (f"bill the patient the {usd(ask)} still open (their share was {usd(pr)})"
+                                                                      if ask < pr else f"bill the patient their share{share}"),
+                   [{"source": "835", "kind": "proof", "text": proof["text"]}])
     fwd = _forwarded(fx)
     if fwd and cat in MONEY:
         follow = _add(fwd["date"], FORWARD_WAIT_DAYS)

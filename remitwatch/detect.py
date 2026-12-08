@@ -15096,6 +15096,14 @@ class Detector:
                 # also while work already on file holds it (states sets the size whatever rule then decides the state)
                 r["shortfall_cents"] = r["expected_cents"] = int(size)
                 self.ema_counts["state_sized_" + str(st.get("size_by") or st.get("rule"))] += 1
+            wo = st.get("written_off") or {}
+            if int(wo.get("cents") or 0) > int(r.get("written_off_cents") or 0):
+                # the patient's share EMA's posting rule wrote off with no person's decision (states.patient_side_in_ema): kept
+                # on the item as EMA's write-offs are (C2: the larger figure, never a sum), so the money given up without a
+                # decision counts it every week with when it happened (the owner's rule 2: selfcheck.given_up, results)
+                r["written_off_cents"], r["written_off_on"], r["written_off_when"] = int(wo["cents"]), wo.get("on"), wo.get("when")
+                r["written_off_kind"], r["written_off_source"] = wo.get("kind"), "production"
+                self.ema_counts["state_written_off_share"] += 1
             gp = st.get("global_part") or {}
             if st.get("work_state") != "done" and gp.get("left_cents") is not None and r.get("shortfall_cents") is not None \
                     and int(gp["left_cents"]) < int(r["shortfall_cents"]):
