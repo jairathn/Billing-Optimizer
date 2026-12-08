@@ -714,8 +714,9 @@ Waiting holds it), decided by a person (let go, accepted by the owner's policy, 
 item (a gap). Results' panel "Money on the table" shows it by kind of money (`selfcheck.CATEGORY_ROWS`, one table the
 two 95s share): denials (a denial in its window and EMA's automatic write-offs still appealable), short payments (under
 the payer's own consistent rate), claims never answered, a second payer never billed, an open balance in EMA nobody
-answered, payments EMA never posted (whole checks, and the part of a check EMA posted short), takebacks, credits to
-refund or fix, payment fees withheld and the owner's line. A kind the rows do not name lands in Other, shown and never
+answered, payments EMA never posted (whole checks, and the part of a check EMA posted short), money EMA posted under
+the right check to other lines (a posting to move, beside the figure), takebacks, credits to refund or fix, payment fees
+withheld and the owner's line. A kind the rows do not name lands in Other, shown and never
 dropped.
 
 - **What the figure adds up.** Money on the table is the money to collect and the money to post (paid by the payer,
@@ -793,6 +794,16 @@ dropped.
   takeback EMA posted on a code no remittance names, for one) is spread over the services the checks paid, largest first.
   Every cent is placed. A bill EMA has no lines for: a check EMA never posted is to post, one EMA posted is counted apart,
   not checked line by line.
+- **Each check judged whole.** Then each check is judged whole, as detection's own check of unposted payments (C4) judges
+  a payment: what the 835's claims under the check's number paid against EMA's insurance postings under that number. A
+  line's money is money to post only as far as the checks that paid it are short, after what their claims explain (C4's
+  own claim-by-claim reading, where the bill has an EMA claim on file: taken back since, the payer's newer word, a
+  recoupment of another claim, money posted under another number, a payment made twice, the payment's own fee). A check
+  EMA posted in full (within C4's rounding) to other lines or claims holds no money to post: its lines are counted on
+  their own row, "Posted by EMA to other lines of the same check", with their lines and dollars: a posting to move in
+  EMA, not money to recover, said beside the money on the table and never in it. A check posted short overall is money
+  to post up to its shortfall, the rest on that row; one EMA holds nothing under stays money to post. What the claims
+  explain is counted apart on the payments row, with its dollars.
 - **The four denial codes it left out.** 246 (a code reported for information) stays out. 209 (the patient cannot be
   billed; it may go to a next payer) is counted as a second payer never billed when a second payer that is not Medicaid
   is on file and nobody else answered, even when EMA wrote the balance off. 24 (capitation) is a denial like any other,

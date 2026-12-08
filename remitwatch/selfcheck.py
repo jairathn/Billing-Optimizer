@@ -5097,8 +5097,10 @@ CATEGORY_WORDS = {"era_payment_not_posted": "an 835 payment EMA never posted", "
 
 # Money on the table, by kind of money: one row per kind, the one table the two 95s share (plans/HANDOFF.md 2e and 3a).
 # key: never changes once stored (the weekly entries keep their rows by it): add a row, never rename one. kind: money to
-# collect from a payer, money paid that EMA must post, money owed back (a credit to refund or fix) or money withheld (a
-# payment vendor's fees); only collect and post are money on the table, the other two are said beside it and never added.
+# collect from a payer, money paid that EMA must post, money owed back (a credit to refund or fix), money withheld (a
+# payment vendor's fees) or money to move (EMA posted it under the right check to other lines); only collect and post are
+# money on the table, the other three are said beside it and never added. since: the audit version a row came with (an
+# audit stored before it has no rule for it: never "none").
 # audit: the self-audit's own categories the row counts (the owner's line is counted on Today, with no money rule of the
 # audit's). feeds: the data the row's rules read, for its blind dollars (selfcheck.blindness's sources: the 835s, EMA's
 # Production report). Other: any category no row names, shown and never dropped.
@@ -5114,6 +5116,10 @@ CATEGORY_ROWS: tuple[dict, ...] = (
      "feeds": ("production", "835")},
     {"key": "not_posted", "label": "Payments EMA never posted", "kind": "post", "audit": ("era_payment_not_posted",),
      "feeds": ("835", "production")},
+    # a service's money that EMA posted under its check to other lines or claims (the check holds no shortfall for it):
+    # a posting to move in EMA, said beside the money on the table and never in it (counted apart, as a note: no list)
+    {"key": "posted_elsewhere", "label": "Posted by EMA to other lines of the same check", "kind": "move",
+     "audit": ("era_payment_posted_elsewhere",), "feeds": ("835", "production"), "since": "3"},
     {"key": "takebacks", "label": "Takebacks", "kind": "collect", "audit": ("taken_back_in_window",), "feeds": ("835",)},
     {"key": "credits", "label": "Credits to refund or fix", "kind": "owed_back", "audit": ("credit_owed_back",),
      "feeds": ("production",)},
@@ -5144,7 +5150,8 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
 # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
 # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
 NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
-                "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents")
+                "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                "explained_n", "explained_cents", "moved_n", "moved_cents")
 PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
 PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
 WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
@@ -5408,7 +5415,10 @@ def _money_rows(uniq: list[dict], idx: dict, blind: dict, unchecked: list[dict],
         tot["by_kind"][k] = {"listed_n": sum(r["listed_n"] for r in part), "gap_n": sum(r["gap_n"] for r in part),
                              "listed_cents": listed_c, "gap_cents": gap_c, "on_table_cents": listed_c + gap_c}
     beside = lambda k: sum(r["listed_cents"] + r["gap_cents"] for r in rows.values() if r["kind"] == k)     # noqa: E731
-    tot["beside"] = {"owed_back_cents": beside("owed_back"), "withheld_cents": beside("withheld")}
+    tot["beside"] = {"owed_back_cents": beside("owed_back"), "withheld_cents": beside("withheld"),
+                     # what EMA posted under the same check to other lines: counted apart on its own row, never a line
+                     "moved_n": sum(r["moved_n"] for r in rows.values() if r["kind"] == "move"),
+                     "moved_cents": sum(r["moved_cents"] for r in rows.values() if r["kind"] == "move")}
     tot["blind_cents"] = int(blind.get("cents") or 0)          # blindness's own figure, once: never a sum of the rows'
     return rows, tot, kept
 
@@ -6196,21 +6206,23 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
                 else:
                     # a line no bill names: never compared with EMA's lines, its money is to post as it is
                     key = (bill_of(pcn) or "", str(svc)[:10], code or "")
-                    w = odd.setdefault(key, [0, Counter(), set()])
+                    w = odd.setdefault(key, [0, Counter(), set(), Counter()])
                     w[0] += paid
                     w[2].add(tk)
                     if paid > 0:
                         w[1][_group_kind(unposted.get(tk))[0]] += paid
+                        w[3][tk] += paid
         finally:
             conn.execute("DROP TABLE IF EXISTS temp.sc_tk")
-        for key, (cents, groups, tks) in sorted(odd.items()):
+        for key, (cents, groups, tks, by_tk) in sorted(odd.items()):
             if cents > 0:
                 lines.append(_line_held(idx, {"key": "|".join(key), "category": "era_payment_not_posted", "reason": "check_not_posted",
                                               "payer_group": groups.most_common(1)[0][0] if groups else None, "month": key[1][:7],
-                                              "cents": int(cents), "deadline": None, "tks": sorted(tks)}))
+                                              "cents": int(cents), "deadline": None, "tks": sorted(tks),
+                                              "pay_by": dict(by_tk)}))
     if np_bills or checked:
         lines += _bill_postings(facts, idx, np_bills, set(unposted), checked, recent, recent_by_bill, lo, cut, early)
-    return lines + note
+    return _by_whole_check(facts, lines) + note
 
 
 PAID_STATUSES = frozenset({"1", "2", "3", "19", "20", "21", "22"})     # the claim statuses whose lines carry a payer's money
@@ -6401,7 +6413,8 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
         for b, svc, code, paid, st, tk, paid_on, payer, cfi, mods, pcn in rows:
             d = per.setdefault(b, {"net": 0, "rev": 0, "rev_by": defaultdict(int), "groups": set(), "svc": {}})
             s = d["svc"].setdefault((str(svc)[:10], code or ""), {"net": 0, "all": 0, "np": 0, "ck": 0, "by": Counter(),
-                                                                    "pays": defaultdict(list), "tks": set()})
+                                                                    "pays": defaultdict(list), "tks": set(),
+                                                                    "np_by": Counter(), "ck_by": Counter()})
             paid = int(paid or 0)
             grp = _group_kind(payer, cfi)[0]
             s["all"] += paid
@@ -6419,10 +6432,12 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
                 if paid > 0:
                     s["by"][grp] += paid
                     s["tks"].add(tk)
+                    s["np_by"][tk] += paid
             elif tk in checked and paid > 0:
                 s["ck"] += paid
                 s["by"][grp] += paid
                 s["tks"].add(tk)
+                s["ck_by"][tk] += paid
             if paid > 0 and st != "22":
                 s["pays"][(grp, _first_mod(mods))].append(paid)
     finally:
@@ -6567,9 +6582,155 @@ def _post_line(idx: dict, b: str, sc: tuple, s: dict, np_cents: int, ck_cents: i
     held by its service's items or by the items of the payments that paid it (detection's REMIT_NOT_POSTED: _line_entries)."""
     key = (b,) + tuple(sc)
     reason = "+".join(r for r, c in (("check_not_posted", np_cents), ("posted_short", ck_cents)) if c > 0)
+    pay_by = Counter(s.get("np_by") or {})
+    pay_by.update(s.get("ck_by") or {})
     return _line_held(idx, {"key": "|".join(key), "category": "era_payment_not_posted", "reason": reason,
                             "payer_group": s["by"].most_common(1)[0][0] if s["by"] else None, "month": str(sc[0])[:7],
-                            "cents": int(np_cents + ck_cents), "deadline": None, "tks": sorted(s.get("tks") or ())})
+                            "cents": int(np_cents + ck_cents), "deadline": None, "tks": sorted(s.get("tks") or ()),
+                            "pay_by": dict(pay_by)})
+
+
+def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[str, str], dict[str, dict]]:
+    """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
+    C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
+    superseded) against EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
+    matched or paired to one of its payments). A check EMA posted within max($1, 0.5%) of it (C4's DIFF_MIN, DIFF_SHARE)
+    holds no money to post: EMA posted it, to other lines or claims where the bill-by-bill comparison sees a line short
+    ('full'). One posted short, or not at all, holds at most what it is short by, less what its payments' claims explain
+    (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
+    of another claim, money posted under another number, a payment made twice, the payment's own fee), read for a payment
+    whose every bill has an EMA claim on file (the claim-link map C4 reads: without it C4 sees nothing of EMA's side, and
+    the bill-by-bill comparison has already netted the payer's own takebacks). Returns ({payment: its check's key},
+    {check's key: {'paid', 'posted', 'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment
+    with no check number has no check."""
+    from . import ema_reports as er
+    from .ema_checks import DIFF_MIN, DIFF_SHARE, payment_shortfalls
+    from .ema_ledger import check_key
+    want = {str(t) for t in tks if t}
+    out_tk: dict[str, str] = {}
+    checks: dict[str, dict] = {}
+    if not want or not _has_table(conn, "transactions"):
+        return out_tk, checks
+    rows = [(tk, check_key(trace), str(day or "")[:10]) for tk, trace, day in conn.execute(
+        """SELECT transaction_key, trace_number, payment_date FROM transactions
+           WHERE COALESCE(superseded, 0) = 0 AND trace_number IS NOT NULL AND trim(trace_number) <> ''""")]
+    keys = {k for tk, k, _d in rows if tk in want and k}
+    if not keys:
+        return out_tk, checks
+    members: dict[str, list] = defaultdict(list)        # check's key -> [(payment, its day)]
+    for tk, k, day in rows:
+        if k in keys:
+            members[k].append((tk, day))
+            out_tk[tk] = k
+    del rows
+    paid: dict[str, int] = defaultdict(int)
+    bills_of: dict[str, set] = defaultdict(set)
+    conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
+    conn.execute("CREATE TEMP TABLE sc_wc (tk TEXT PRIMARY KEY)")
+    try:
+        conn.executemany("INSERT OR IGNORE INTO temp.sc_wc VALUES (?)", [(tk,) for tk in sorted(out_tk)])
+        for tk, pcn, cents in conn.execute("""SELECT c.transaction_key, c.patient_control_number, COALESCE(c.paid_cents, 0)
+                                              FROM temp.sc_wc w JOIN claims c ON c.transaction_key = w.tk"""):
+            paid[tk] += int(cents or 0)
+            bills_of[tk].add(er.bill_of_claim(pcn) if pcn else "")
+    finally:
+        conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
+    posted: dict[str, int] = defaultdict(int)
+    if _has_table(conn, "ema_checks"):
+        pair = "pair_trace" if "pair_trace" in set(_cols(conn, "ema_checks")) else "NULL"
+        for chk, ins, trace_key, pair_trace in conn.execute(
+                f"SELECT check_no, COALESCE(ins_paid, 0), trace_key, {pair} FROM ema_checks"):
+            k = check_key(chk)
+            k = k if k in keys else out_tk.get(str(trace_key or "")) or out_tk.get(str(pair_trace or ""))
+            if k:
+                posted[k] += int(ins or 0)
+    for k, ms in members.items():
+        p = sum(paid.get(tk, 0) for tk, _d in ms)
+        short = p - posted.get(k, 0)
+        # within C4's rounding of what EMA posted under it (a check EMA holds nothing under is never posted, whatever its size:
+        # the audit has no dollar floor)
+        full = posted.get(k, 0) != 0 and short <= max(DIFF_MIN, DIFF_SHARE * abs(p))
+        checks[k] = {"paid": p, "posted": posted.get(k, 0), "short": max(0, short), "cap": 0 if full else short, "full": full}
+    short_ones = {tk: day for k, ms in members.items() if not checks[k]["full"] for tk, day in ms}
+    linked: set[str] = set()
+    if short_ones and _has_table(conn, "ema_link_map"):
+        bills = sorted({b for tk in short_ones for b in bills_of.get(tk, ()) if b})
+        have: set[str] = set()
+        conn.execute("DROP TABLE IF EXISTS temp.sc_wb")
+        conn.execute("CREATE TEMP TABLE sc_wb (bill TEXT PRIMARY KEY)")
+        try:
+            conn.executemany("INSERT OR IGNORE INTO temp.sc_wb VALUES (?)", [(b,) for b in bills])
+            have = {b for (b,) in conn.execute("""SELECT DISTINCT m.bill FROM temp.sc_wb w JOIN ema_link_map m ON m.bill = w.bill
+                                                  WHERE COALESCE(m.conflict, 0) = 0 AND COALESCE(m.facility, 0) = 0""")}
+        finally:
+            conn.execute("DROP TABLE IF EXISTS temp.sc_wb")
+        linked = {tk for tk in short_ones if bills_of.get(tk) and all(b and b in have for b in bills_of[tk])}
+    missing: dict[str, int] = {}
+    if linked:
+        try:
+            missing = payment_shortfalls(conn, [{"tk": tk, "paid_on": short_ones[tk]} for tk in sorted(linked)])
+        except sqlite3.Error as exc:
+            _caught(exc, "whole_check")
+            missing = {}
+    for k, ms in members.items():
+        c = checks[k]
+        if not c["full"]:
+            c["cap"] = max(0, min(c["short"], sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms)))
+    return out_tk, checks
+
+
+def _by_whole_check(facts: _Facts, lines: list[dict]) -> list[dict]:
+    """The money to post judged by whole check (_whole_checks), as C4 judges it: a line's money is money to post only as far
+    as the checks that paid it (its 'pay_by': what each payment paid the line's service) are short after what their claims
+    explain. Lines are taken largest first; each draws on its checks' shortfalls (the largest left first, never more than a
+    check paid it), then on what its checks' claims explain. The rest is counted apart, never a line: what the payments'
+    claims explain on the money to post's row (explained), and what EMA posted under the same checks to other lines or
+    claims on the row of its own (era_payment_posted_elsewhere: a posting to move in EMA, not money to recover). A line all
+    of whose money is counted apart leaves the lists; a payment with no check number keeps what it paid as it is."""
+    tks = {tk for ln in lines for tk in (ln.get("pay_by") or {})}
+    if not tks:
+        return lines
+    of, checks = _whole_checks(facts.conn, tks)
+    if not checks:
+        return lines
+    room = {k: [c["cap"], 0 if c["full"] else max(0, c["short"] - c["cap"])] for k, c in checks.items()}
+    out = []
+    for ln in sorted(lines, key=lambda x: (-int(x.get("cents") or 0), str(x["key"]))):
+        cents = int(ln.get("cents") or 0)
+        by: dict[str, int] = defaultdict(int)       # check's key -> what its payments paid the line's service
+        free = 0                                    # what payments with no check number paid it
+        for tk, c in (ln.get("pay_by") or {}).items():
+            if of.get(tk) in checks:
+                by[of[tk]] += int(c or 0)
+            else:
+                free += int(c or 0)
+        if not by:
+            out.append(ln)
+            continue
+        keep = min(cents, free)
+        left = cents - keep
+        explained = 0
+        for part in (0, 1):                         # the checks' shortfalls first, then what their claims explain
+            for k in sorted(by, key=lambda k: (-room[k][part], k)):
+                take = min(left, by[k], room[k][part])
+                if take <= 0:
+                    continue
+                by[k] -= take
+                room[k][part] -= take
+                left -= take
+                if part == 0:
+                    keep += take
+                else:
+                    explained += take
+        if explained:
+            facts.note("era_payment_not_posted", explained_n=1, explained_cents=explained)
+        if left:
+            facts.note("era_payment_posted_elsewhere", moved_n=1, moved_cents=left)
+        if keep > 0:
+            ln["cents"] = keep
+            out.append(ln)
+    out.sort(key=lambda x: str(x["key"]))
+    return out
 
 
 def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
@@ -7270,7 +7431,7 @@ def _table_row(r: dict, stored: Any, la: dict | None = None) -> dict:
     s = stored if isinstance(stored, dict) else {}
     la = la if isinstance(la, dict) else {}
     out = {"key": r["key"], "label": r["label"], "kind": r["kind"],
-           "has_rule": bool(s.get("has_rule")) if "has_rule" in s else bool(r["audit"])}
+           "has_rule": bool(s.get("has_rule")) if "has_rule" in s else bool(r["audit"]) and not r.get("since")}
     for f in ("listed_n", "listed_cents", "listed_owner_n", "listed_owner_cents", "held_n", "held_cents", "gap_n", "gap_cents",
               "unsized_n", "unsized_charge_cents") + UNSIZED_FIGURES + NOTE_FIGURES:
         out[f] = _num(s.get(f))
@@ -7331,6 +7492,14 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
     if r.get("nolines_n"):
         out.append(f"{_n(r['nolines_n'], 'bill')} paid on checks EMA posted with no lines in EMA to compare "
                    f"({_dollars(r['nolines_cents'])}): not checked line by line.")
+    if r.get("explained_n"):
+        out.append(f"{_lines_word(r['explained_n'])} short in EMA that the payments' own claims explain "
+                   f"({_dollars(r['explained_cents'])}: taken back since, the payer's newer word, a recoupment, posted under "
+                   "another number, paid twice, or the payment's fee): not money to post.")
+    if r.get("moved_n"):
+        out.append(f"{_dollars(r['moved_cents'])} on {_lines_word(r['moved_n'])}: EMA posted this money under the right check, "
+                   "but to other lines or claims. Move the postings to the right lines in EMA; it is not money to recover "
+                   "and is never counted in the money on the table.")
     p = r.get("past") or {}
     if p.get("n"):
         out.append(f"Past its window: {_past_words(p)}.")
@@ -7351,7 +7520,8 @@ def _table_totals(t: Any) -> dict:
     out["by_kind"] = {k: {f: _num((bk.get(k) or {}).get(f) if isinstance(bk.get(k), dict) else 0)
                           for f in ("listed_n", "gap_n", "listed_cents", "gap_cents", "on_table_cents")} for k in ON_TABLE_KINDS}
     bs = t.get("beside") if isinstance(t.get("beside"), dict) else {}
-    out["beside"] = {"owed_back_cents": _num(bs.get("owed_back_cents")), "withheld_cents": _num(bs.get("withheld_cents"))}
+    out["beside"] = {"owed_back_cents": _num(bs.get("owed_back_cents")), "withheld_cents": _num(bs.get("withheld_cents")),
+                     "moved_n": _num(bs.get("moved_n")), "moved_cents": _num(bs.get("moved_cents"))}
     return out
 
 
@@ -7474,6 +7644,10 @@ def _table_words(latest: dict | None, la: dict | None, this_week: bool, serverle
         lines.append(f"{_n(tot['paid_twice_n'], 'service')} {'looks' if tot['paid_twice_n'] == 1 else 'look'} paid twice by one "
                      "payer while EMA holds one payment "
                      f"({_dollars(tot['paid_twice_cents'])}): a possible refund, not counted above.")
+    if tot["explained_n"]:
+        lines.append(f"{_lines_word(tot['explained_n'], 'is', 'are')} short in EMA by money the payments' own claims explain "
+                     f"({_dollars(tot['explained_cents'])}: taken back since, the payer's newer word, a recoupment, posted "
+                     "under another number, paid twice, or the payment's fee): not money to post, not counted above.")
     if tot["nolines_n"]:
         one = tot["nolines_n"] == 1
         lines.append(f"{_n(tot['nolines_n'], 'bill')} paid on checks EMA posted {'has' if one else 'have'} no lines in EMA to "
@@ -7501,6 +7675,9 @@ def _table_words(latest: dict | None, la: dict | None, this_week: bool, serverle
     # only the kinds that hold money are named (a kind with none is never said as "$0")
     beside = [f"{_dollars(bs[k])} of {what}" for k, what in (("owed_back_cents", "credits to refund or fix"),
                                                             ("withheld_cents", "payment fees withheld")) if bs[k]]
+    if bs.get("moved_cents"):
+        beside.append(f"{_dollars(bs['moved_cents'])} posted by EMA to other lines of the same check (a posting to move in "
+                      "EMA, not money to recover)")
     if beside:
         lines.append(f"Not counted as money on the table: {' and '.join(beside)}.")
     by_kind = []

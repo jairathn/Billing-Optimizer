@@ -1556,6 +1556,16 @@ def _own_offsets(conn: sqlite3.Connection, tks: Iterable[str], own: dict, lines_
     return out
 
 
+def payment_shortfalls(conn: sqlite3.Connection, payments: Sequence[dict], taken: dict | None = None) -> dict[str, int]:
+    """C4's own claim-by-claim reading (K8, _claims_unposted) of what is still missing from 835 payments EMA holds less of
+    than they paid, for the weekly self-audit (selfcheck._by_whole_check), so its money to post agrees with C4's in kind:
+    {transaction key: cents}. `payments`: [{'tk', 'paid_on'}]. What the payments' claims explain (taken back since, the
+    payer's newer word, a recoupment of another claim, money posted under another number, a payment made twice, the
+    payment's own fee) is not missing. A payment with no claims on file is left out: nothing explains it."""
+    judged = _claims_unposted(conn, [dict(p, diff=1) for p in payments if p.get("tk")], taken)
+    return {tk: max(0, int(j.get("missing") or 0)) for tk, j in judged.items()}
+
+
 def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | None = None,
                      fees: dict[str, int] | None = None) -> dict[str, dict]:
     """K8 (the review of 2026-12-01: 18 payments EMA had posted, or nobody had to post, were listed to post): each 835

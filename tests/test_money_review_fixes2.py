@@ -20,6 +20,11 @@ naming a corrected claim is taken from it even beside a reversal, a second payer
 one of a service's payments EMA keyed twice never pays another service's check, EMA's write-off never cuts the second
 payer's balance, and detection's item for an unposted payment holds the audit's line for it.
 
+Section 8 judges each check whole, as detection's own check of unposted payments (ema_checks C4) does: a service's money
+to post is on the table only when EMA's postings under its check net short of what the 835 paid under that check, after
+what the payment's claims explain. A check EMA posted in full to other lines or claims is a posting to move in EMA, on its
+own row; one posted short overall is money to post up to its shortfall; one EMA never posted stays money to post.
+
 Invented data only: made-up claim ids, payers and amounts (the builders of tests/test_selfcheck.py and
 tests/test_audit_money_rules.py).
 """
@@ -40,7 +45,7 @@ from tests.test_audit_money_rules import (AFTER, SVC2, _env, _written_off, audit
                                           kind, plb, tk_of)
 from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
 
-NOTE_CENTS = ("unchecked_cents", "paid_twice_cents", "nolines_cents", "filed_late_cents")
+NOTE_CENTS = ("unchecked_cents", "paid_twice_cents", "nolines_cents", "filed_late_cents", "explained_cents", "moved_cents")
 
 
 # ------------------------------------------------------------------------------------------------------------ the world
@@ -63,7 +68,7 @@ def accounted(a: dict) -> dict[str, int]:
     notes) and its lines past their window (said on the page and in the email as 'Past its window ... $X')."""
     out = {}
     for key, r in a["rows"].items():
-        cents = r["listed_cents"] + r["held_cents"] + r["gap_cents"] + sum(r[f] for f in NOTE_CENTS)
+        cents = r["listed_cents"] + r["held_cents"] + r["gap_cents"] + sum(r.get(f, 0) for f in NOTE_CENTS)
         if cents:
             out[key] = cents
     for key, p in (a.get("past_window") or {}).items():
@@ -819,3 +824,151 @@ def test_detections_not_posted_item_holds_the_line_of_the_payment_it_lists(kind)
     assert (r["listed_n"], r["listed_cents"], r["gap_n"], r["gap_cents"]) == (1, 9000, 0, 0), (r, lines_of(kind.conn))
     assert not a["alert"] and a["new_big_gaps"] == 0, (a["alert"], a["new_big_gaps"])
     assert [x["finding_id"] for x in gaps(kind.conn, lst="listed")] == ["F-rnp-911"]
+
+
+# ===================================================== 8. each check judged whole, as C4 judges it (bills 941 to 948)
+def _link(c, link: int, bill: str) -> None:
+    """EMA's claim `link` is the bill's (the claim-link map C4's claim-by-claim reading follows)."""
+    c.execute("""INSERT OR REPLACE INTO ema_link_map (link, bill, claim_id, method, votes, total, conflict, mapped_at, facility)
+                 VALUES (?,?,?,?,?,?,?,?,?)""", (link, bill, f"EMA{link}", "test", 1, 1, 0, "2026-09-06", 0))
+    c.commit()
+
+
+def check_posted_in_full_to_another_claim(c) -> dict:
+    """One check, Sep 1, pays bill 941's 99213 $90 and bill 942's 99212 $60. EMA posted the whole $150 under the check, all
+    of it on bill 942's line (it holds $150 there and $0 on bill 941). Nothing is missing from the check: the $90 is a
+    posting to move in EMA, counted on its own row, never money to post."""
+    tk = check(c, "2026-09-01", [("ZZ00T0941", SVC2, "99213", 90), ("ZZ00T0942", SVC2, "99212", 60)])
+    ema_check(c, "CHK-941", "2026-09-05", "2026-09-05", trace_key=tk, cents=15000)
+    ema_line(c, 941, svc=SVC2, cpt="99213", bill="ZZ00T0941", ins_paid=0, balance=15000, status_class="pending")
+    ema_line(c, 942, svc=SVC2, cpt="99212", bill="ZZ00T0942", charges=20000, ins_charges=20000, ins_paid=15000, balance=5000,
+             status_class="pending")
+    return {"posted_elsewhere": 9000}
+
+
+def check_posted_short_overall(c) -> dict:
+    """One check, Sep 1, pays bill 943's 99213 $90 and bill 944's 99212 $60 ($150). EMA posted $120 under the check, all on
+    bill 944's line: the check is $30 short overall. $30 is to post, on bill 943 (the line EMA holds short); the other $60
+    of bill 943's EMA posted to bill 944's line, a posting to move."""
+    tk = check(c, "2026-09-01", [("ZZ00T0943", SVC2, "99213", 90), ("ZZ00T0944", SVC2, "99212", 60)])
+    ema_check(c, "CHK-943", "2026-09-05", "2026-09-05", trace_key=tk, cents=12000)
+    ema_line(c, 943, svc=SVC2, cpt="99213", bill="ZZ00T0943", ins_paid=0, balance=15000, status_class="pending")
+    ema_line(c, 944, svc=SVC2, cpt="99212", bill="ZZ00T0944", charges=20000, ins_charges=20000, ins_paid=12000, balance=8000,
+             status_class="pending")
+    return {"not_posted": 3000, "posted_elsewhere": 6000}
+
+
+def check_never_posted(c) -> dict:
+    """One check, Sep 2, pays bill 945's 99213 $90; EMA holds nothing under its number and nothing on the bill: $90 to post."""
+    check(c, "2026-09-02", [("ZZ00T0945", SVC2, "99213", 90)])
+    ema_line(c, 945, svc=SVC2, cpt="99213", bill="ZZ00T0945", ins_paid=0, balance=15000, status_class="pending")
+    return {"not_posted": 9000}
+
+
+def check_posted_short_by_its_own_fee(c) -> dict:
+    """One check, Sep 1, pays bill 946's 99213 $90; the payment vendor kept a $5 fee from the deposit (PLB CS naming no
+    claim). EMA posted the $85 the deposit holds, under the check, on the bill's EMA claim. C4's own reading: the $5 is the
+    fee, never money to post. Counted apart, with its dollars (and in the payment fees beside the table)."""
+    tk = check(c, "2026-09-01", [("ZZ00T0946", SVC2, "99213", 90)])
+    c.execute("UPDATE transactions SET payment_amount_cents = 8500 WHERE transaction_key = ?", (tk,))
+    plb(c, tk, "CS", "PROCESSING FEE", 500, "TESTCARE HEALTH", "2026-09-01")
+    ema_check(c, "CHK-946", "2026-09-05", "2026-09-05", trace_key=tk, cents=8500)
+    ema_line(c, 946, svc=SVC2, cpt="99213", bill="ZZ00T0946", ins_paid=8500, contractual=6000, balance=500, status_class="pending")
+    _link(c, 946, "ZZ00T0946")
+    payment(c, 946, "2026-09-05", 8500, svc=SVC2, cpt="99213", check="CHK-946")
+    return {"not_posted": 500, "fees": 500}
+
+
+WHOLE_CHECKS = {f.__name__: f for f in (check_posted_in_full_to_another_claim, check_posted_short_overall, check_never_posted,
+                                        check_posted_short_by_its_own_fee)}
+
+
+@pytest.mark.parametrize("name", list(WHOLE_CHECKS))
+def test_a_services_money_to_post_is_what_its_check_is_short_by(kind, name):
+    a, want = run(kind, WHOLE_CHECKS[name])
+    assert accounted(a) == want, (accounted(a), want, lines_of(kind.conn))
+    np_row, moved = a["rows"]["not_posted"], a["rows"].get("posted_elsewhere") or {}
+    if name == "check_posted_in_full_to_another_claim":
+        assert (np_row["gap_n"], np_row["listed_n"], moved.get("moved_n"), moved.get("moved_cents")) == (0, 0, 1, 9000), (np_row, moved)
+        assert a["totals"]["on_table_cents"] == 0 and a["totals"]["beside"]["moved_cents"] == 9000
+    elif name == "check_posted_short_overall":
+        assert (np_row["gap_n"], np_row["gap_cents"], moved.get("moved_n"), moved.get("moved_cents")) == (1, 3000, 1, 6000), (np_row, moved)
+        assert [x[0] for x in lines_of(kind.conn)] == ["ZZ00T0943|2026-08-20|99213"], lines_of(kind.conn)
+    elif name == "check_never_posted":
+        assert (np_row["gap_n"], np_row["gap_cents"], moved.get("moved_n", 0)) == (1, 9000, 0)
+    else:
+        assert (np_row["gap_n"], np_row.get("explained_n"), np_row.get("explained_cents")) == (0, 1, 500), np_row
+
+
+def test_a_check_ema_posted_in_full_is_said_as_a_posting_to_move_never_money_on_the_table(kind, tmp_path):
+    """The words: the row says its lines and dollars and what to do (move the postings in EMA), the lead says it beside the
+    money on the table and never in it, and the Results panel draws the row with its figure."""
+    run(kind, check_posted_in_full_to_another_claim)
+    t = sc.money_table(kind.conn, AFTER)
+    rows = {r["key"]: r for r in t["latest"]["rows"]}
+    row = rows["posted_elsewhere"]
+    assert row["label"] == "Posted by EMA to other lines of the same check" and row["kind"] == "move"
+    said = " ".join(row["notes"])
+    assert "$90 on 1 line" in said and "move the postings" in said.lower() and "not money to recover" in said, said
+    w = t["words"]
+    assert w["head"].startswith("Money on the table: none found"), w["head"]
+    assert any("$90 posted by EMA to other lines of the same check" in x for x in w["lines"]), w["lines"]
+    from tests.test_money_review_fixes2_words import _node
+    page = _node(tmp_path, {"t": t})["rows"]["posted_elsewhere"]
+    assert 'title="Exactly $90.00">$90</span>' in page and "move the postings" in page.lower(), page
+
+
+def test_an_audit_from_before_the_row_never_says_none_on_it(kind):
+    """An audit stored before the row existed: the row has no rule (the page says so), never "none"."""
+    run(kind, check_never_posted)
+    au = sc.meta_get(kind.conn, sc.K_AUDIT)
+    del au["latest"]["rows"]["posted_elsewhere"]
+    sc.meta_set(kind.conn, sc.K_AUDIT, au)
+    kind.conn.commit()
+    rows = {r["key"]: r for r in sc.money_table(kind.conn, AFTER)["latest"]["rows"]}
+    assert rows["posted_elsewhere"]["has_rule"] is False and rows["not_posted"]["has_rule"] is True
+
+
+@pytest.fixture(params=["server", "vercel"])
+def moved_host(request, tmp_path, monkeypatch):
+    """The web app on each host over the audit of a check EMA posted in full to another claim: the server reads its store,
+    Vercel the dashboard's copy of its compact store (a page never runs the audit)."""
+    from fastapi.testclient import TestClient
+
+    from remitwatch import actions, api, cloud
+    from remitwatch.state import LocalState
+    from tests.test_audit_money_rules import _pin_day
+    from tests.test_selfcheck import Kind
+    k = Kind("file" if request.param == "server" else "compact", tmp_path)
+    actions.ensure_fax_tables(k.conn)
+    background(k.conn)
+    span(k.conn)
+    check_posted_in_full_to_another_claim(k.conn)
+    audit(k.conn, AFTER)
+    if request.param == "vercel":
+        root = tmp_path / "state"
+        cloud.save_serving(LocalState(str(root)), k.conn)
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(root))
+        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    else:
+        monkeypatch.setattr(api, "DB_PATH", str(tmp_path / "s.sqlite"))     # where Kind("file") keeps its store
+    k.store.close()
+    _pin_day(monkeypatch, AFTER)
+    monkeypatch.setattr(api, "SHOW_PHI", False)
+
+    def refuse(*a, **kw):
+        raise AssertionError("a page ran the self-audit")
+    monkeypatch.setattr(sc, "_cov_all", refuse)
+    monkeypatch.setattr(sc, "self_audit", refuse)
+    return TestClient(api.app)
+
+
+def test_both_hosts_show_the_money_to_move_on_its_row_and_no_gap(moved_host):
+    table = moved_host.get("/api/results").json()["table"]
+    rows = {r["key"]: r for r in table["latest"]["rows"]}
+    assert (rows["posted_elsewhere"]["moved_n"], rows["posted_elsewhere"]["moved_cents"]) == (1, 9000), rows["posted_elsewhere"]
+    assert (rows["not_posted"]["gap_n"], rows["not_posted"]["listed_n"]) == (0, 0)
+    assert table["latest"]["totals"]["on_table_cents"] == 0
+    gaps_listed = moved_host.get("/api/ops/selfcheck/audit/gap", params={"row": "not_posted"}).json()["items"]
+    assert gaps_listed == [], gaps_listed

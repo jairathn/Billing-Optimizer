@@ -127,7 +127,7 @@ def test_the_self_audit_counts_listed_decided_and_missing_dollars_by_row(kind):
     assert (t["on_table_n"], t["listed_n"], t["gap_n"], t["held_n"]) == (4, 1, 3, 1)
     assert t["share_cents"] == 0.375 and t["share_n"] == 0.25
     assert t["by_kind"]["collect"]["on_table_cents"] == 19000 and t["by_kind"]["post"]["on_table_cents"] == 5000
-    assert t["beside"] == {"owed_back_cents": 0, "withheld_cents": 0}
+    assert t["beside"] == {"owed_back_cents": 0, "withheld_cents": 0, "moved_n": 0, "moved_cents": 0}
     assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "3"
     # the counts by category and the coverage read as before
     assert a["covered_by_category"]["denial_in_window"] == {"lines": 3, "listed": 1, "reason": 1, "gap": 1}
@@ -143,8 +143,10 @@ def test_every_category_has_one_row_and_an_unknown_one_is_other(kind, monkeypatc
     keys = [r["key"] for r in sc.CATEGORY_ROWS]
     assert len(keys) == len(set(keys)) and keys[-1] == "other"
     named = [c for r in sc.CATEGORY_ROWS for c in r["audit"]]
-    assert len(named) == len(set(named)) and set(sc.CATEGORY_ORDER) <= set(sc.ROW_OF) == set(named)
-    assert {r["kind"] for r in sc.CATEGORY_ROWS} == {"collect", "post", "owed_back", "withheld"}
+    # every line's category has a row; the money EMA posted under the same check to other lines is a row of counts only
+    # (era_payment_posted_elsewhere: never a line)
+    assert len(named) == len(set(named)) and set(sc.CATEGORY_ORDER) | {"era_payment_posted_elsewhere"} == set(sc.ROW_OF) == set(named)
+    assert {r["kind"] for r in sc.CATEGORY_ROWS} == {"collect", "post", "owed_back", "withheld", "move"}
     assert sc.row_of("denial_in_window") == "denials" and sc.row_of("invented_kind") == "other" and sc.row_of(None) == "other"
     world(kind.conn)
     kind.reopen()

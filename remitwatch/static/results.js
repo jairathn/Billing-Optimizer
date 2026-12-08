@@ -629,7 +629,8 @@ function rsChartWatch(){
 // lines on the lists; what RemitWatch cannot check; and 26 weeks of the share. Its words are the server's own (Today's line
 // and the weekly email say the same), dollars whole with the exact cents on hover, shares rounded down.
 const RS_KIND_WORDS = {post: 'paid by the payer, to post in EMA', owed_back: 'owed back: said beside the figure, never in it',
-  withheld: 'withheld: said beside the figure, never in it'};
+  withheld: 'withheld: said beside the figure, never in it',
+  move: 'posted under the right check to other lines: a posting to move in EMA, said beside the figure, never in it'};
 // whole dollars as words (the server's selfcheck._dollars): an amount that is not zero but rounds to no dollar is "under $1"
 function rsDollars(c){ return c && Math.abs(c) < 50 ? 'under $1' : money(c || 0); }
 // shown: the cents said (a part of a whole, rsPartsSaid), the exact cents on hover
@@ -672,6 +673,12 @@ function rsTableRowHtml(r){
   if(!r.has_rule && !lines){
     const why = r.key === 'owner' ? 'no money rule: its list is counted on Today' : r.key === 'other' ? 'nothing this week: any kind the rows above do not name shows here' : 'no money rule yet';
     return `<tr data-row="${esc(r.key)}"><td>${what}${(r.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</td><td colspan="5" class="small muted">${esc(why)}</td></tr>`;
+  }
+  if(r.kind === 'move'){
+    // money EMA posted under the right check to other lines or claims: its lines and dollars, counted apart (no list, no
+    // share), beside the money on the table and never in it; the server's words say what to do
+    const fig = r.moved_n ? `${rsWhole(r.moved_cents)} <span class="small muted">(${esc(rsPl(r.moved_n, 'line'))})</span>` : '<span class="muted">none</span>';
+    return `<tr data-row="${esc(r.key)}"><td>${what}${(r.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</td><td colspan="5" class="small">${fig}</td></tr>`;
   }
   // each figure opens its lines; a line no usual payment sizes is named with its charge, never "$0", and a figure with no
   // line reads "none"; the listed and the no-item dollars are said so they add up to the row's money on the table said
