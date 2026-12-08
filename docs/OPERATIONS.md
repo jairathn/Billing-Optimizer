@@ -445,12 +445,33 @@ server; on Vercel also when the run's time for reading files is up, so that the 
 
 An Ask button sits at the bottom right of every screen, the Upload page too. Type a question in plain English ("How
 much is in Work now for radiation?", "Which payers have the most denied dollars?", "What are the five largest items due
-this week?", "How are each clinician's collections this year?", "What has RemitWatch brought back this month, and who
-worked it?") and press Enter. The answer takes a few seconds and comes from the dashboard's own figures (the Worklist and
-Today, the Providers tab, the Results tab), so its figures match the pages. A clinician's collections are what insurers
-paid on their services, by month of service, from the remittances (patient payments are not in them). Ask answers
-them for everyone signed in, with no owner's password (the owner's decision of 7 Dec 2026: Ask is not locked to the
-owner); the Providers tab itself still opens with the owner's password. When the data cannot answer a question, Ask says
+this week?", "Why is this item on my list, and how do I send it?", "What does Humana pay us for 99214?", "How are each
+clinician's collections this year?", "How much did we collect last month, patients included?", "What has RemitWatch
+brought back this month, and who worked it?") and press Enter. The answer takes a few seconds and comes from the
+dashboard's own figures, so its figures match the pages. Each page has its own lookups:
+
+- Today and the Worklist: Work now, waiting, the plan, the batches and the red counts.
+- One item, as its panel shows it: what happened, the next step and who does it, its history, its faxes, how to send it
+  to its payer, and what EMA's reports show. With a reason or remark code alone, what the code means.
+- The Data tab and the banners: how old each feed is, what the site cannot check while one is behind, the last run, the
+  self-checks, the weekly self-audit and the data checklist. The Alerts page: what changed in how payers pay.
+- A payer's rules and the Faxes page: how a payer takes each kind of request, its confirmed fax numbers, why it does not
+  pay a code, what the note reviews found missing, and the faxes sent and received.
+- The Providers tab: each clinician's production and collections, the trend, the newest weeks and the denial rates.
+- What payers pay: the Rates tab, the Contracts table, and Bigger wins (rates below Medicare, fees below what a payer
+  allows). The analysis pages' counts: Who & what, the Overview, Payers & rates, the trends and the denial causes.
+- Fees & takebacks and the payments behind them, and the Write-off policy page with the money written off with no
+  decision.
+- The Results tab: what RemitWatch's work brought back and the scoreboard, and its Collections panel (the practice's
+  collections by the month EMA posted them, patients included, and the A/R by age).
+
+A clinician's collections are what insurers paid on their services, by month of service, from the remittances (patient
+payments are not in them); the practice's collections on the Results tab include what patients paid. Ask answers
+everything for everyone signed in, with no owner's password (the owner's decision of 7 Dec 2026: Ask is not locked to the
+owner): the clinicians' figures, which clinicians' notes fell short, and the counts a page keeps for the owner where they
+are one clinician's volume (the Contracts table's line counts, Who & what's lines billed by clinician). The Providers tab
+and those pages still open them with the owner's password. Before the first analysis, Ask says nothing is analysed yet,
+as the pages do. When the data cannot answer a question, Ask says
 so and names the page to look on. It knows the screen you are on, so "this screen" and "this item" work with an item
 open. Ask for a document ("Make a Word document of the ten largest items due this week", "an Excel sheet of Work now by
 payer", a CSV or a PDF) and a download link appears under the answer; the file is made from the same figures and kept

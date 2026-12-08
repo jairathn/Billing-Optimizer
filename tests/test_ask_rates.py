@@ -1,9 +1,9 @@
 """Ask's tools for what payers pay and for the analysis pages' counts (remitwatch/ask_rates.py, plugged into Ask by
 remitwatch/api_chat.py): every figure is the page's own, read here through the page's route on the same invented store,
-on the server's store and on the serverless host's dashboard copy; a cell a page leaves out for a login without the
-owner's password is left out for Ask too, and shows with it; the labels are the page scripts' own words; nothing about a
-patient (a name, a claim or member id, a date of one claim) and no clinician's NPI reaches the model; a bad input is told
-to the model in words, never a 500. The model is a scripted stand-in (tests/test_chat.py's FakeClient): no call leaves
+on the server's store and on the serverless host's dashboard copy; a cell a page keeps for the owner reaches Ask as it
+reaches the owner, since Ask is open to everyone signed in; the labels are the page scripts' own words; nothing about a
+patient (a name, a claim or member id) and no clinician's NPI reaches the model, and a day goes out as days ago; a bad
+input is told to the model in words, never a 500, and so is a site before its first analysis. The model is a scripted stand-in (tests/test_chat.py's FakeClient): no call leaves
 the test.
 
 Invented data only: tests/test_activity.py's two clinicians and their remittances, tests/test_ratebook.py's rate rows
@@ -36,8 +36,9 @@ TC, BP = "Testcare Health", "Inventa Advantage"
 NAMELESS = "3333333333"         # a billing number with a denial and no name on file
 # Ask names a clinician as the pages do; the group's number carries Ann's name too, so the two are told apart
 NAMES = {ANN: "ALPHA ANN (NPI ending 1111)", BOB: "BRAVO BOB", NAMELESS: "(a clinician with no name on file, NPI ending 3333)"}
-# what this world must never send: its patients' names, claim and member ids, payer claim numbers, the clinicians' NPIs,
-# and any whole date (a date of service or of payment is a date of one claim)
+# what this world must never send: its patients' names, claim and member ids, payer claim numbers and the clinicians'
+# NPIs; and no whole date, since the tools give a day as days ago (their one form for a date: with today's date in Ask's
+# instructions that tells the date, which the pages show too)
 WORLD_SECRETS = re.compile(r"PATIENT\d|TWICE|TINA|CB\d{7}|\bM\d{6}\b|\bPC\d|" + "|".join((ANN, BOB, GROUP, NAMELESS))
                            + r"|\d{4}-\d\d-\d\d|\b20\d{6}\b")
 
@@ -138,12 +139,17 @@ def built(tmp_path_factory):
     return db
 
 
-def _host(monkeypatch, db: str, tmp: Path, kind: str):
+def _host(monkeypatch, db: str, tmp: Path, kind: str, bare: bool = False):
     """The API on this store with Ask's tools plugged in: as the server serves it, or as the serverless host serves its
-    dashboard copy (cloud.save_serving into a state folder, read through a fresh ServingCopy)."""
+    dashboard copy (cloud.save_serving into a state folder, read through a fresh ServingCopy). bare: a site before its
+    first analysis, a server's store file with no table yet, or a serverless state folder with no copy yet (the
+    ServingCopy starts from the empty copy every host starts with)."""
     from remitwatch import api, api_chat, cloud
     from remitwatch.state import LocalState
-    api.ensure_server_schema(db)
+    if bare:
+        sqlite3.connect(db).close()
+    else:
+        api.ensure_server_schema(db)
     for k, v in (("DB_PATH", db), ("PASSWORD", ""), ("SHOW_PHI", False), ("OWNER_PASSWORD", ""), ("_FAILED", {}), ("_OWNER_FAILED", {})):
         monkeypatch.setattr(api, k, v)
     mine = {t["name"] for t in AR.TOOLS}
@@ -154,11 +160,12 @@ def _host(monkeypatch, db: str, tmp: Path, kind: str):
         monkeypatch.delenv(name, raising=False)
     if kind == "serverless":
         state = LocalState(str(tmp / "state"))
-        conn = sqlite3.connect(db)
-        try:
-            cloud.save_serving(state, conn)
-        finally:
-            conn.close()
+        if not bare:
+            conn = sqlite3.connect(db)
+            try:
+                cloud.save_serving(state, conn)
+            finally:
+                conn.close()
         monkeypatch.setenv("REMITWATCH_STATE_DIR", str(tmp / "state"))
         monkeypatch.setenv("REMITWATCH_MODE", "serverless")
         monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
@@ -181,15 +188,15 @@ def server(built, tmp_path, monkeypatch):
     return _host(monkeypatch, db, tmp_path, "server")
 
 
-def run(site, name: str, args: dict, owner: bool = False) -> tuple[dict, bool]:
-    """One tool call as Ask makes it (api_chat.run_tool), with this question's owner state."""
-    out, err = site.chat.run_tool(name, args, {"files": [], "owner": owner})
+def run(site, name: str, args: dict) -> tuple[dict, bool]:
+    """One tool call as Ask makes it (api_chat.run_tool: the question's context holds its files only)."""
+    out, err = site.chat.run_tool(name, args, {"files": []})
     json.dumps(out)
     return out, err
 
 
-def ok(site, name: str, args: dict, owner: bool = False) -> dict:
-    out, err = run(site, name, args, owner)
+def ok(site, name: str, args: dict) -> dict:
+    out, err = run(site, name, args)
     assert not err, out
     return out
 
@@ -323,7 +330,7 @@ def test_the_rates_tabs_rows_and_its_answer_are_the_pages_own(site):
     # a plan type narrows it as the tab's Plan box does
     hmo = ok(site, "rates", {"codes": ["99213"], "plan": "hmo"})
     assert [(r["insurer"], r["plan_type"]) for r in hmo["rows"]] == [("ALPHA HEALTH PLAN", "HMO")] and hmo["answers"][0]["allowed_per_unit"] == 80.0
-    # the newest payment as days ago (never its date), and every line accounted for
+    # the newest payment as days ago (the tools' one form for a date), and every line accounted for
     newest = dt.date.fromisoformat(page["info"]["last_payment"])
     from remitwatch import runtime
     assert every["newest_payment_days_ago"] == (dt.date.fromisoformat(runtime.practice_today()) - newest).days
@@ -352,30 +359,34 @@ def _got_cells(got: dict) -> list:
                                                  for c, x in p["codes"].items()}) for p in got["payers"]]
 
 
-def test_the_contracts_table_is_the_pages_own_and_one_clinicians_volume_shows_with_the_owners_password_only(site):
+def test_the_contracts_table_is_the_pages_own_with_the_owners_password_for_everyone_in_ask(site):
+    """The Contracts page leaves a payer's line counts out where they are one clinician's volume, unless the owner's
+    password came with the request. Ask is everyone's (the owner's decision of 7 Dec 2026: "Ask shouldn't be locked to
+    Owners"): its table is the page's with the password, whatever comes with the question."""
     year = get(site, "/api/brief")["contracts"]["year"]
     assert year == "2025"                       # the page's year: the last full year Bigger wins measures
+    for tier in ("physician", "nonphysician"):  # no owner's password set: the page shows every count, and Ask the same
+        got = ok(site, "rates", {"view": "contracts_table", "tier": tier})
+        assert _got_cells(got) == _cells(get(site, "/api/rates/matrix", year=year, tier=tier)) and "lines_left_out" not in got
     site.mp.setattr(site.api, "OWNER_PASSWORD", OWNER_PW)
-    for owner in (False, True):
-        for tier in ("physician", "nonphysician"):
-            page = get(site, "/api/rates/matrix", headers=OWNER if owner else None, year=year, tier=tier)
-            got = ok(site, "rates", {"view": "contracts_table", "tier": tier}, owner=owner)
-            assert (got["year"], got["codes"], got["clinician_type"]) == (year, page["codes"], AR.TIER_WORDS[tier])
-            assert got["title"] == f"Allowed as a share of Medicare, {year}"
-            assert _got_cells(got) == _cells(page), (owner, tier)
-            assert bool(got.get("lines_left_out")) is (not owner), (owner, tier)
-    # without the password: Testcare's physician lines are all Bob's, so its counts go out as none; Inventa's are split
-    locked = ok(site, "rates", {"view": "contracts_table"})
-    by = {p["payer"]: p for p in locked["payers"]}
-    assert by[TC]["lines"] is None and all(c["lines"] is None for c in by[TC]["codes"].values())
+    for tier in ("physician", "nonphysician"):
+        locked = get(site, "/api/rates/matrix", year=year, tier=tier)
+        page = get(site, "/api/rates/matrix", headers=OWNER, year=year, tier=tier)
+        got = ok(site, "rates", {"view": "contracts_table", "tier": tier})
+        assert (got["year"], got["codes"], got["clinician_type"]) == (year, page["codes"], AR.TIER_WORDS[tier])
+        assert got["title"] == f"Allowed as a share of Medicare, {year}"
+        assert _got_cells(got) == _cells(page) != _cells(locked), tier
+        assert "lines_left_out" not in got, tier
+    # Testcare's physician lines are all Bob's, so the page without the password leaves its counts out; Ask gives them
+    by = {p["payer"]: p for p in ok(site, "rates", {"view": "contracts_table"})["payers"]}
+    assert by[TC]["lines"] == 300 and all(c["lines"] == 150 for c in by[TC]["codes"].values())
     assert by[BP]["lines"] == 300 and by[BP]["codes"]["99213"] == {"usual_allowed": 95.0, "share_of_medicare_pct": 105.6, "medicare": 90.0, "lines": 150}
-    # the same through Ask itself, by the question's own request: the password sent with it opens the counts
-    (e1, without), = ask(site, [("rates", {"view": "contracts_table", "codes": ["99214"], "payer": "testcare"})])[0]
-    (e2, withpw), = ask(site, [("rates", {"view": "contracts_table", "codes": ["99214"], "payer": "testcare"})], headers=OWNER)[0]
-    assert not e1 and not e2 and without["codes"] == withpw["codes"] == ["99214"]
-    assert [(p["payer"], p["lines"], p["codes"]["99214"]["lines"]) for p in without["payers"]] == [(TC, None, None)]
-    assert [(p["payer"], p["lines"], p["codes"]["99214"]["lines"]) for p in withpw["payers"]] == [(TC, 300, 150)]
-    assert withpw["payers"][0]["codes"]["99214"]["share_of_medicare_pct"] == 75.0
+    # the same through Ask itself, whatever password comes with the question
+    for headers in (None, {"X-Owner-Password": "not-the-password"}, OWNER):
+        (err, got), = ask(site, [("rates", {"view": "contracts_table", "codes": ["99214"], "payer": "testcare"})], headers=headers)[0]
+        assert not err and got["codes"] == ["99214"], got
+        assert [(p["payer"], p["lines"], p["codes"]["99214"]["lines"]) for p in got["payers"]] == [(TC, 300, 150)]
+        assert got["payers"][0]["codes"]["99214"]["share_of_medicare_pct"] == 75.0
 
 
 def test_bigger_wins_rates_and_fees_are_the_home_screens_own(site):
@@ -430,41 +441,41 @@ CASES = [  # (the tool's input, the page's own request to /api/breakdown)
 ]
 
 
-def test_who_and_what_is_the_pages_own_and_lines_by_clinician_show_with_the_owners_password_only(site):
+def test_who_and_what_is_the_pages_own_with_the_owners_password_for_everyone_in_ask(site):
+    """Who & what leaves the lines billed by clinician (and the rates that give them back) out unless the owner's password
+    came with the request. Ask is everyone's (the owner's decision of 7 Dec 2026): its rows are the page's with the
+    password."""
     from remitwatch.insights import SHORT_LABELS
     site.mp.setattr(site.api, "OWNER_PASSWORD", OWNER_PW)
     locked_seen = False
     for args, params in CASES:
-        for owner in (False, True):
-            page = get(site, "/api/breakdown", headers=OWNER if owner else None, **params)
-            got = ok(site, "breakdown", args, owner=owner)
-            rows = page["rows"]
-            if params["dim"] in AR.TIME_DIMS:           # a list in time order comes newest first
-                rows = sorted(rows, key=lambda r: str(r["k1"]), reverse=True)
-            assert len(got["rows"]) == len(rows), (args, owner)
-            assert got["total"] == {"findings": page["total"]["n"], "dollars": d(page["total"]["cents"])}
-            assert (got["total_lines_billed"], got["rates_locked"]) == (page["total_lines"], page["rates_locked"]), (args, owner)
-            assert ("locked" in got) is page["rates_locked"]
-            dims = [params["dim"]] + ([params["dim2"]] if params.get("dim2") else [])
-            for g, w in zip(got["rows"], rows):
-                for i, dim in enumerate(dims, 1):
-                    k = w[f"k{i}"]
-                    assert g[dim] == (NAMES[k] if dim == "provider" else (str(k) if k not in (None, "") else "(none)")), (args, dim)
-                assert (g["findings"], g["dollars"], g["open"], g["still_appealable"], g["paid_back"], g["lost"]) == \
-                    (w["n"], d(w["cents"]), {"findings": w["open_n"], "dollars": d(w["open_cents"])},
-                     {"findings": w["live_n"] or 0, "dollars": d(w["live_cents"])},
-                     {"findings": w["resolved_n"] or 0, "dollars": d(w["recovered_cents"])}, w["lost_n"] or 0)
-                assert g["lines_billed"] == w["lines"] and g["per_100"] == (None if w["rate"] is None else round(100 * w["rate"], 3))
-                if params["dim"] == "signal":
-                    assert g["signal_words"] == SHORT_LABELS[w["k1"]]
-            locked_seen |= page["rates_locked"]
-            if "provider" in dims or params.get("provider"):
-                # lines billed by clinician, and the rate that gives them back, are the owner's
-                assert page["rates_locked"] is (not owner), (args, owner)
-                if not owner:
-                    assert got["total_lines_billed"] is None and all(g["lines_billed"] is None and g["per_100"] is None for g in got["rows"])
-                else:
-                    assert any(g["lines_billed"] for g in got["rows"]), args
+        page = get(site, "/api/breakdown", headers=OWNER, **params)
+        locked = get(site, "/api/breakdown", **params)
+        got = ok(site, "breakdown", args)
+        rows = page["rows"]
+        if params["dim"] in AR.TIME_DIMS:           # a list in time order comes newest first
+            rows = sorted(rows, key=lambda r: str(r["k1"]), reverse=True)
+        assert len(got["rows"]) == len(rows), args
+        assert got["total"] == {"findings": page["total"]["n"], "dollars": d(page["total"]["cents"])}
+        assert (got["total_lines_billed"], got["rates_locked"]) == (page["total_lines"], page["rates_locked"]) and not page["rates_locked"], args
+        assert "locked" not in got
+        dims = [params["dim"]] + ([params["dim2"]] if params.get("dim2") else [])
+        for g, w in zip(got["rows"], rows):
+            for i, dim in enumerate(dims, 1):
+                k = w[f"k{i}"]
+                assert g[dim] == (NAMES[k] if dim == "provider" else (str(k) if k not in (None, "") else "(none)")), (args, dim)
+            assert (g["findings"], g["dollars"], g["open"], g["still_appealable"], g["paid_back"], g["lost"]) == \
+                (w["n"], d(w["cents"]), {"findings": w["open_n"], "dollars": d(w["open_cents"])},
+                 {"findings": w["live_n"] or 0, "dollars": d(w["live_cents"])},
+                 {"findings": w["resolved_n"] or 0, "dollars": d(w["recovered_cents"])}, w["lost_n"] or 0)
+            assert g["lines_billed"] == w["lines"] and g["per_100"] == (None if w["rate"] is None else round(100 * w["rate"], 3))
+            if params["dim"] == "signal":
+                assert g["signal_words"] == SHORT_LABELS[w["k1"]]
+        locked_seen |= locked["rates_locked"]
+        if "provider" in dims or params.get("provider"):
+            # lines billed by clinician, and the rate that gives them back: the page keeps them for the owner, Ask gives them
+            assert locked["rates_locked"] is True and locked["total_lines"] is None, args
+            assert any(g["lines_billed"] for g in got["rows"]), args
     assert locked_seen
     # the time list: April's denials come before March's
     months = ok(site, "breakdown", {"by": "month", "family": "denial", "status": "all"})
@@ -590,7 +601,7 @@ def test_a_causes_trend_is_the_pages_own_rule(monkeypatch):
                 "cents_prev": cents_prev}
     causes = [cause(2, 10000, 11600), cause(2, 10000, 11500), cause(2, 10000, 8400), cause(2, 10000, 8500), cause(0, 0, 9000)]
     monkeypatch.setattr(AR, "_wins", lambda *names: {"ready": True, "day": None, "denial_causes": causes})
-    got = AR.tool_breakdown({"view": "causes"}, {"files": [], "owner": False})
+    got = AR.tool_breakdown({"view": "causes"}, {"files": []})
     assert [c["trend"] for c in got["causes"]] == ["rising", "steady", "falling", "steady", None]
     assert {c["who_fixes_it"] for c in got["causes"]} == {"Front desk"}
 
@@ -649,7 +660,11 @@ BAD = [("rates", {"view": "everything"}), ("rates", {"codes": ["99213; DROP TABL
        ("breakdown", {"top": "many"}), ("breakdown", {"view": "overview", "payer": "Anthem / BCBS"}),
        ("breakdown", {"view": "payers", "status": "all"}), ("breakdown", {"view": "trends", "by": "provider"}),
        ("breakdown", {"view": "trends", "category": "info"}), ("breakdown", {"view": "causes", "year": "2026"}),
-       ("breakdown", {"unknown": 1})]
+       ("breakdown", {"unknown": 1}),
+       # a list or an object where a word goes (the review of 7 Dec 2026: `x in dict` raised TypeError, a 502)
+       ("rates", {"view": ["code_rates"]}), ("rates", {"view": {"x": 1}}), ("rates", {"view": "contracts_table", "tier": ["physician"]}),
+       ("breakdown", {"view": ["breakdown"]}), ("breakdown", {"family": ["denial"]}), ("breakdown", {"by": ["payer"]}),
+       ("breakdown", {"then_by": {"a": 1}}), ("breakdown", {"status": ["open"]}), ("breakdown", {"view": "overview", "status": ["open"]})]
 
 
 @pytest.mark.parametrize("call", BAD)
@@ -658,15 +673,51 @@ def test_a_bad_input_is_told_to_the_model_never_a_500(server, call):
     assert err is True and got["error"] and "Traceback" not in got["error"], (call, got)
 
 
+def test_a_list_or_an_object_for_any_input_of_any_view_is_told_in_words(server):
+    """The schema says a string, but the model can send a list or an object: every input of every view, given one, is
+    answered or told to the model in words, never an exception that fails the whole question."""
+    for tool, takes in zip(AR.TOOLS, (AR.RATES_TAKES, AR.BREAKDOWN_TAKES)):
+        for base in [{}] + [{"view": v} for v in takes]:
+            for prop in tool["input_schema"]["properties"]:
+                for odd in (["x"], {"a": 1}):
+                    out, err = run(server, tool["name"], dict(base, **{prop: odd}))
+                    assert not err or (out["error"] and "Traceback" not in out["error"]), (tool["name"], base, prop, out)
+
+
 def test_an_input_a_view_does_not_take_is_named_never_dropped():
     """A payer given to the Overview, which counts every payer, would read as that payer's figure: it is refused in words."""
     from remitwatch.api_chat import ToolError
     with pytest.raises(ToolError) as e:
-        AR.tool_breakdown({"view": "overview", "payer": "Anthem / BCBS", "top": 5}, {"files": [], "owner": False})
+        AR.tool_breakdown({"view": "overview", "payer": "Anthem / BCBS", "top": 5}, {"files": []})
     assert str(e.value) == "The overview view does not take payer, top; it takes status, year."
     with pytest.raises(ToolError) as e:
-        AR.tool_rates({"view": "vs_medicare", "codes": ["99213"], "accounted": True}, {"files": [], "owner": False})
+        AR.tool_rates({"view": "vs_medicare", "codes": ["99213"], "accounted": True}, {"files": []})
     assert str(e.value) == "The vs_medicare view does not take accounted, codes; it takes payer."
+
+
+BARE_CALLS = ([("rates", {"view": v}) for v in AR.RATES_TAKES] + [("rates", {"view": "contracts_table", "year": "2025"})]
+              + [("breakdown", {"view": v}) for v in AR.BREAKDOWN_TAKES] + [("breakdown", {"by": "provider", "status": "all"})])
+# the views that read the analysis's own tables, which a store before its first analysis does not hold yet
+NEED_ANALYSIS = [("rates", {"view": "contracts_table", "year": "2025"}), ("breakdown", {"view": "breakdown"}),
+                 ("breakdown", {"view": "overview"}), ("breakdown", {"view": "payers"}), ("breakdown", {"view": "trends"}),
+                 ("breakdown", {"by": "provider", "status": "all"})]
+
+
+@pytest.mark.parametrize("kind", ["server", "serverless"])
+def test_a_store_before_its_first_analysis_is_said_in_words_never_a_failed_question(tmp_path, monkeypatch, kind):
+    """Before the first analysis a server's store file holds no table yet, and a serverless host starts from its empty
+    dashboard copy. Every view answers as the pages do: one that reads the analysis's tables says in words that nothing is
+    analysed yet (the review of 7 Dec 2026: sqlite3.OperationalError escaped run_tool, and the question failed with a
+    502), the rest give their own words or empty figures."""
+    from remitwatch.api_chat import NOT_ANALYSED
+    site = _host(monkeypatch, str(tmp_path / "bare.sqlite"), tmp_path, kind, bare=True)
+    for name, args in BARE_CALLS:
+        out, err = run(site, name, args)
+        assert not err or out["error"] == NOT_ANALYSED, (name, args, out)
+        if kind == "server" and (name, args) in NEED_ANALYSIS:
+            assert err and out["error"] == NOT_ANALYSED, (name, args, out)
+    results, _fake = ask(site, BARE_CALLS)          # the question is answered (ask holds it to a 200)
+    assert len(results) == len(BARE_CALLS)
 
 
 def test_a_site_with_nothing_analysed_says_so_and_never_fails(tmp_path, monkeypatch):

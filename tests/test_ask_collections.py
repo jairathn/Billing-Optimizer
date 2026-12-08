@@ -124,9 +124,11 @@ def ar_rows() -> list[dict]:
     ]
 
 
-# what the model must never see: the invented patients, their record numbers, claim ids, claim numbers and check numbers,
-# and the dates of one claim (services, postings, aging). The reports' own as-of dates (the newest posting, the A/R's pull
-# day) are the reports' dates, which the pages show beside every EMA figure: they are left out of this list on purpose.
+# what the model must never see: the invented patients, their record numbers, claim ids, claim numbers and check numbers;
+# and the days of services, postings and aging, which the tool never sends (it sends months). The reports' own as-of dates
+# (the newest posting, the A/R's pull day) go out, as the pages show them beside every EMA figure: one can be one claim's
+# own day (the Production report's newest posting here is one sale's), which Ask may read (the owner's decision of 7 Dec
+# 2026: Ask reads what the person asking may see on the pages), so they are left out of this list on purpose.
 SECRET_DATES = ["2026-09-02", "2026-09-04", "2026-10-06", "2026-10-15", "2026-10-01", "2026-10-03", "2026-11-10", "2026-11-12",
                 "2026-11-13", "2026-11-02", "2026-11-04", "2026-11-16", "2026-09-10", "2026-09-01", "2026-08-10", "2026-08-03",
                 "2026-06-01", "2026-05-20", "2026-07-02", "2026-06-24", "2026-10-20", "2026-10-12", "2026-07-15", "2026-07-08",
@@ -197,8 +199,9 @@ def _site(monkeypatch, db, *, serverless=False, tmp=None):
     monkeypatch.setattr(api, "_FAILED", {})
     monkeypatch.setattr(api, "DB_PATH", db)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
-    # the integrator registers the module (api_chat.TOOL_MODULES); until then each test registers it
-    monkeypatch.setattr(api_chat, "TOOLS", api_chat.TOOLS + ask_collections.TOOLS)
+    # Ask registers the module (api_chat.TOOL_MODULES); the module's own tools, by name, whatever else a test changed
+    mine = {t["name"] for t in ask_collections.TOOLS}
+    monkeypatch.setattr(api_chat, "TOOLS", [t for t in api_chat.TOOLS if t["name"] not in mine] + ask_collections.TOOLS)
     monkeypatch.setattr(api_chat, "RUN", dict(api_chat.RUN, **ask_collections.RUN))
     if serverless:
         monkeypatch.setenv("REMITWATCH_TMP", str(tmp / "scratch"))
@@ -511,7 +514,7 @@ def test_the_tool_gives_the_panels_figures_in_dollars(world, monkeypatch):
     site = _site(monkeypatch, world)
     page = site.c.get("/api/collections").json()
     span = site.c.get("/api/collections?from=2026-10&to=2026-11").json()
-    results, fake = ask(site, [("collections", {}), ("collections", {"from": "2026-10", "to": "2026-11", "by": "payer", "party": "both"})],
+    results, fake = ask(site, [("collections", {}), ("collections", {"from": "2026-10", "to": "2026-11", "by": "payer"})],
                         question="What were our total collections last month, insurance and patients together?")
     (e1, by_month), (e2, by_payer) = results
     assert not e1 and not e2, results
@@ -541,7 +544,7 @@ def test_the_tool_gives_the_panels_figures_in_dollars(world, monkeypatch):
     assert [r["payer"] for r in by_payer["payers"]] == [r["payer"] for r in span["payers"]]
     for t, p in zip(by_payer["payers"], span["payers"]):
         same(t, p)
-    # the A/R: the panel's bands, by party and (both parties asked for) by payer, in dollars, in the panel's words
+    # the A/R: the panel's bands, by party and (insurance's, as the panel draws it) by payer, in dollars, in the panel's words
     ar = page["ar"]
     assert by_month["ar"]["as_of"] == ar["as_of"] and by_month["ar"]["days_old"] == ar["days"]
     labels = {b["key"]: b["label"] for b in ar["bands"]}
@@ -549,8 +552,8 @@ def test_the_tool_gives_the_panels_figures_in_dollars(world, monkeypatch):
         assert t["party"] == p["party"] and t["total"] == dollars(p["total_cents"]) and t["lines"] == p["lines"]
         assert t["by_age"] == {labels[k]: dollars(v) for k, v in p["bands"].items() if v}
     assert [(r["party"], r["payer"], r["total"]) for r in by_payer["ar"]["by_payer"]] == [
-        (r["party"], r["payer"], dollars(r["total_cents"])) for r in ar["by_payer"]]
-    assert {r["party"] for r in by_month["ar"]["by_payer"]} == {"insurance"}           # insurance unless asked
+        (r["party"], r["payer"], dollars(r["total_cents"])) for r in ar["by_payer"] if r["party"] == "insurance"]
+    assert {r["party"] for r in by_month["ar"]["by_payer"]} == {"insurance"}           # the panel's Insurance A/R by payer
     assert by_month["ar"]["same_as_the_data_tabs_insurance_a_r"] is True
     # what the model was told about the tool
     (tool,) = [t for t in fake.sent[0]["tools"] if t["name"] == "collections"]
@@ -585,8 +588,7 @@ def test_long_lists_are_cut_with_what_was_left_out_counted(world, tmp_path, monk
 
 def test_nothing_patient_level_reaches_the_model(world, monkeypatch):
     site = _site(monkeypatch, world)
-    calls = [("collections", {}), ("collections", {"by": "payer", "party": "both"}),
-             ("collections", {"from": "2026-09", "to": "2026-11", "party": "patient"})]
+    calls = [("collections", {}), ("collections", {"by": "payer"}), ("collections", {"from": "2026-09", "to": "2026-11"})]
     results, fake = ask(site, calls)
     assert all(not err for err, _got in results)
     seen = json.dumps(fake.sent)
@@ -613,7 +615,8 @@ def test_no_owners_password_is_needed_with_one_set_or_without(world, monkeypatch
 
 
 @pytest.mark.parametrize("args", [{"from": "March"}, {"to": "2026-13"}, {"from": "２０２６-01"}, {"from": "2026-10-01"},
-                                  {"by": "week"}, {"party": "everyone"}, {"from": 202611}, {"to": "2026-1\n"},
+                                  {"by": "week"}, {"party": "everyone"}, {"party": "patient"}, {"payer": "Testcare Health"},
+                                  {"from": 202611}, {"to": "2026-1\n"},
                                   {"from": "x" * 500}])
 def test_a_bad_input_is_told_to_the_model_never_a_500(world, monkeypatch, args):
     site = _site(monkeypatch, world)
@@ -621,11 +624,44 @@ def test_a_bad_input_is_told_to_the_model_never_a_500(world, monkeypatch, args):
     assert err is True and got["error"] and "Traceback" not in got["error"]
 
 
+@pytest.mark.parametrize("month", ["0000-01", "0000-06", "0000-12"])
+def test_a_last_month_of_the_year_0000_is_answered_as_the_panel_answers_it(world, monkeypatch, month):
+    """'0000-06' is written as a month (MONTH_PATTERN), and the panel's route answers it. The tool works the months out
+    where the panel does, once (practice_collections.figures with the months as asked), so its answer is the panel's
+    own (the review of 7 Dec 2026: the tool worked the span out first, handed the result back, and the ValueError of the
+    second reading failed the whole question with a 502)."""
+    site = _site(monkeypatch, world)
+    r = site.c.get("/api/collections", params={"to": month})
+    assert r.status_code == 200, r.text
+    (err, got), = ask(site, [("collections", {"to": month})])[0]
+    assert not err, got
+    assert (got["from"], got["to"]) == (r.json()["from"], r.json()["to"])
+
+
+def test_the_a_r_by_payer_group_is_insurances_as_the_panel_draws_it(world, monkeypatch):
+    """The Collections panel draws the A/R by payer group for insurance only, and patients' A/R as one row by who owes it
+    ("the dashboard is the answer": Ask's figure is one a page shows). The tool gives the same, and a call that asks for
+    patients' A/R by payer group is told so in words (the review of 7 Dec 2026: party=patient or both sent it)."""
+    site = _site(monkeypatch, world)
+    page = site.c.get("/api/collections").json()
+    assert {r["party"] for r in page["ar"]["by_payer"]} == {"insurance", "patient"}      # the route holds both; the panel draws one
+    ins = [r for r in page["ar"]["by_payer"] if r["party"] == "insurance"]
+    (err, got), = ask(site, [("collections", {"by": "payer"})])[0]
+    assert not err, got
+    assert [(r["party"], r["payer"], r["total"]) for r in got["ar"]["by_payer"]] == [("insurance", r["payer"], dollars(r["total_cents"])) for r in ins]
+    assert [(r["party"], r["total"]) for r in got["ar"]["by_party"]] == [(r["party"], dollars(r["total_cents"])) for r in page["ar"]["by_party"]]
+    for party in ("patient", "both"):
+        (err, words), = ask(site, [("collections", {"party": party})])[0]
+        assert err is True and "insurance" in words["error"] and "by_party" in words["error"], words
+    (tool,) = [t for t in site.chat.TOOLS if t["name"] == "collections"]
+    assert set(tool["input_schema"]["properties"]) == {"from", "to", "by"}
+
+
 def test_the_tool_on_the_serverless_sites_copy_gives_the_servers_figures(world, tmp_path, monkeypatch):
     server = _site(monkeypatch, world)
-    (e1, a), = ask(server, [("collections", {"by": "payer", "party": "both"})])[0]
+    (e1, a), = ask(server, [("collections", {"by": "payer"})])[0]
     cloud_site = _site(monkeypatch, world, serverless=True, tmp=tmp_path / "vercel")
-    (e2, b), = ask(cloud_site, [("collections", {"by": "payer", "party": "both"})])[0]
+    (e2, b), = ask(cloud_site, [("collections", {"by": "payer"})])[0]
     assert not e1 and not e2 and a == b and a["totals"]["collected"] == 340.0
 
 

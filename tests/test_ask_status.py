@@ -1,8 +1,8 @@
 """Ask's tools for Today, the Data tab and the Alerts page (remitwatch/ask_status.py): each tool's figures are the page
 route's own figures on the same store, on a server's store and on Vercel's dashboard copy; nothing patient-level reaches
-the model (no name, record number, member id, claim id, check or trace number, EMA claim link, example item, or date of
-one claim: days from today instead); the pages are everyone's, as their routes are; a bad input is told to the model in
-words; the tools use the pages' own words.
+the model (no name, record number, member id, claim id, check or trace number, EMA claim link or example item), and a day
+goes out as days from today, the tools' one form for a date; the pages are everyone's, as their routes are; a bad input is
+told to the model in words; the tools use the pages' own words.
 
 Invented data only: the world of tests/test_ema_pages.py (tests/ema_fixtures.py), with invented items in every step of
 Today's plan, the owner's lines, alerts of each kind, the weekly self-audit, safe mode and a failing check added."""
@@ -25,7 +25,7 @@ from tests.test_ema_pages import _site, world  # noqa: F401
 
 STATIC = pathlib.Path(__file__).resolve().parent.parent / "remitwatch" / "static"
 H = {"X-Requested-With": "remitwatch"}
-CTX = {"files": [], "owner": False}
+CTX = {"files": []}
 ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 FID = re.compile(r"\b[0-9a-f]{24}\b")
 OWNER_PW = "owner-invented-password-for-tests-42"
@@ -44,7 +44,7 @@ def _fid(i: int) -> str:
     return f"ab{i:022x}"
 
 
-# the invented items' claims and dates: none of them may reach the model
+# the invented items' days of service and payment: they go out as days from today, never as written
 SVC_OFF, PAID_OFF = -60, -47
 # an id, a trace number and a patient's name the store holds (the world's own 835 patient), put where they must not go
 PLANTED = ("ZZ00T0999C001", "TRACE000000777", "TESTPATIENT")
@@ -190,7 +190,8 @@ def rich(world, tmp_path_factory):  # noqa: F811
 def _registered(site, monkeypatch):
     from remitwatch import api_chat
     from remitwatch import ask_status as mod
-    monkeypatch.setattr(api_chat, "TOOLS", api_chat.TOOLS + mod.TOOLS)
+    mine = {t["name"] for t in mod.TOOLS}           # Ask registers the module; its own tools, by name, whatever a test changed
+    monkeypatch.setattr(api_chat, "TOOLS", [t for t in api_chat.TOOLS if t["name"] not in mine] + mod.TOOLS)
     monkeypatch.setattr(api_chat, "RUN", dict(api_chat.RUN, **mod.RUN))
     # the names the masker learned belong to this store, not to an earlier test's
     monkeypatch.setattr(api_chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
@@ -508,7 +509,9 @@ def test_the_alerts_narrow_by_kind_and_payer(site):
 # --------------------------------------------------------------------------------------------------------- privacy
 def _secrets() -> list[str]:
     """Every patient-level value of the invented store: names, record numbers, member ids, claim ids, EMA claim numbers and
-    links, check and trace numbers, notes, birth dates, and the dates of one claim (service, payment, posting, filing)."""
+    links, check and trace numbers, notes and birth dates; and the days of one claim (service, payment, posting, filing) as
+    written, which go out as days from today instead (the tools' one form for a date: with today's date in Ask's
+    instructions that tells the date, which the pages show too)."""
     out = [p[0] for p in F.PATIENTS] + [p[2] for p in F.PATIENTS] + [p[0].split(",")[0].upper() for p in F.PATIENTS]
     out += ["TESTPATIENT", "BRAVO", "CHARLIE", "MEMBER000001", "777000111", "PAPER-1", F.TEST_HOST] + list(F.NOTES) + list(PLANTED)
     out += [F.claim_id(i) for i in (1, 2, 3, 4, 7, 99)] + [F.claim_id(200 + i) for i in range(1, 16)]
@@ -534,7 +537,7 @@ def test_nothing_patient_level_reaches_the_model(site):
     for secret in _secrets():          # as the store and EMA write them (a lowercase 'example' is a word in a rule's sentence)
         assert secret not in shown, secret
         assert secret not in seen, secret
-    # no date at all in what the tools give (days from today instead), no item id, no example list
+    # no date as written in what the tools give (days from today, their one form for a date), no item id, no example list
     assert not ISO_DAY.search(shown), ISO_DAY.search(shown)
     assert not re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}, \d{4}", shown)
     assert not FID.search(shown) and '"examples"' not in shown and '"finding_id"' not in shown
@@ -542,13 +545,22 @@ def test_nothing_patient_level_reaches_the_model(site):
 
 
 def test_the_pages_are_everyones_as_their_routes_are(site):
-    """Today, the Data tab and the Alerts page open with the sign-in alone: no tool asks for the owner's password."""
+    """Today, the Data tab and the Alerts page open with the sign-in alone: no tool asks for the owner's password, and Ask
+    answers the same whether the question comes with it or not."""
     site.monkeypatch.setattr(site.api, "OWNER_PASSWORD", OWNER_PW)
+    site.monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
     assert site.c.get("/api/brief").status_code == 200 and site.c.get("/api/alerts").status_code == 200
-    for name, args in (("today", {"part": "counts"}), ("health", {"part": "checks"}), ("alerts", {})):
-        locked, _e1 = site.chat.run_tool(name, args, {"files": [], "owner": False})
-        opened, _e2 = site.chat.run_tool(name, args, {"files": [], "owner": True})
-        assert not _e1 and not _e2 and json.dumps(locked) == json.dumps(opened), name
+    calls = [("today", {"part": "counts"}), ("health", {"part": "checks"}), ("alerts", {})]
+    answers = []
+    for headers in ({}, {"X-Owner-Password": OWNER_PW}):
+        fake = FakeClient([([tool_use(n, a, f"t{i}") for i, (n, a) in enumerate(calls)], "tool_use"), ([text("Here.")], "end_turn")])
+        site.monkeypatch.setattr(site.chat, "_client", lambda: fake)
+        r = site.c.post("/api/chat", json={"messages": [{"role": "user", "text": "How do things stand?"}]}, headers=dict(H, **headers))
+        assert r.status_code == 200, r.text
+        got = tool_results(fake.sent)
+        assert len(got) == len(calls) and not any(e for e, _ in got), got
+        answers.append([out for _e, out in got])
+    assert json.dumps(answers[0]) == json.dumps(answers[1])
 
 
 # ------------------------------------------------------------------------------------------------------ bad inputs

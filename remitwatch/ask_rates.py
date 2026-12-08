@@ -13,15 +13,16 @@ Each tool runs the page's own code, called the way its route calls it, so every 
              Payers & rates (api.payers, api.providers). trends: the lines per month by payer or finding type (api.trends).
              causes: Bigger wins' "Stop the leaks" (insights.denial_causes).
 
-What a page hides from a login without the owner's password stays hidden: the question's own owner state goes to the
-page's code (_OwnerReq, read by api.owner_state), so the Contracts table's line counts that are one clinician's volume
-(api._solo_rate_groups) and Who & what's lines billed and rates by clinician, or any cell that is nearly one clinician's
-lines, go out as none exactly where the page leaves them out. No route these tools wrap is behind the owner's password
-itself (each is require_auth only), so no tool refuses for it.
+What a page keeps for the owner reaches Ask as it reaches the owner: Ask is open to everyone signed in (the owner's
+decision of 7 Dec 2026: "Ask shouldn't be locked to Owners"), so the page's code is called with the owner's password
+wherever one is set (_OwnerReq, read by api.owner_state), and the Contracts table's line counts that are one clinician's
+volume (api._solo_rate_groups) and Who & what's lines billed and rates by clinician go out as the owner sees them. No
+route these tools wrap is behind the owner's password itself (each is require_auth only), so no tool refuses for it.
 
 Every answer is built field by field: codes, insurer names and payer groups, plan types, clinicians' names, finding types,
-months, years, counts and dollars (never cents). Never a finding's id, a patient's name, a claim or member id, a
-clinician's NPI, or a date of one claim: a store-wide day goes out as days ago. Labels are the pages' own words; those
+months, years, counts and dollars (never cents). Never a finding's id, a patient's name, a claim or member id, or a
+clinician's NPI. A day goes out as days ago, the one form the tools give a date in; with today's date in Ask's
+instructions that tells the date, which the pages show too. Labels are the pages' own words; those
 the page scripts write are copied here and tests/test_ask_rates.py checks each copy against its script."""
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from .api_chat import MONTH, ToolError, _api, _days_left, _dollars, _text
+from .api_chat import MONTH, ToolError, _api, _days_left, _dollars, _given, _need_analysis, _text
 
 # ------------------------------------------------------------------------------------------------- the pages' words
 # Who & what (static/features.js DIM_LABELS, FAMILY_LABELS)
@@ -105,15 +106,15 @@ YEAR = re.compile(r"(19|20)\d\d")
 
 # ------------------------------------------------------------------------------------------------------------- helpers
 class _OwnerReq:
-    """The request as the pages' code reads it for the owner's password (api.owner_state): it carries the password only
-    when this question's own request carried it (ctx['owner']), and no address, so a page's code leaves out for Ask
-    exactly what it leaves out for the person asking."""
+    """The request as the pages' code reads it for the owner's password (api.owner_state), with no address: it carries
+    the owner's password wherever one is set, since Ask is open to everyone signed in (the owner's decision of 7 Dec
+    2026: "Ask shouldn't be locked to Owners"), so a page's owner-only parts reach Ask as they reach the owner."""
     client = None
     query_params: dict = {}
 
-    def __init__(self, ctx: dict):
+    def __init__(self):
         a = _api()
-        self.headers = {a.OWNER_HEADER: a.OWNER_PASSWORD} if ctx.get("owner") and a.OWNER_PASSWORD else {}
+        self.headers = {a.OWNER_HEADER: a.OWNER_PASSWORD} if a.OWNER_PASSWORD else {}
 
 
 def _page(fn, *args, **kw):
@@ -128,13 +129,13 @@ def _page(fn, *args, **kw):
         raise ToolError("The page could not give that figure.") from None
 
 
-def _given(args: dict, view: str, takes: dict) -> None:
-    """A view answers only for the inputs it takes: one it does not take is told to the model, never dropped quietly (a
-    payer given to a view that counts every payer would read as that payer's figure)."""
-    extra = sorted(k for k, v in args.items() if k != "view" and v not in (None, "", [], False) and k not in takes[view])
-    if extra:
-        raise ToolError(f"The {view} view does not take {', '.join(extra)}; it takes "
-                        f"{', '.join(sorted(takes[view])) or 'no other input'}.")
+def _choice(v: Any, choices: Any, words: str) -> str:
+    """An input that names one of a page's choices (a view, a tier, a family, a dimension, a status): a word among them,
+    else told to the model in words. A list or an object is no word, and asked of a table of choices it would fail the
+    whole question (unhashable) instead of being told."""
+    if not isinstance(v, str) or v not in choices:
+        raise ToolError(words)
+    return v
 
 
 def _js_round(x: float) -> int:
@@ -385,9 +386,7 @@ def _contracts_table(args: dict, ctx: dict) -> dict:
     """The Contracts page's table (GET /api/rates/matrix: api.rates_matrix, for the year the page asks for, with the
     question's owner state)."""
     a = _api()
-    tier = args.get("tier") or "physician"
-    if tier not in TIER_WORDS:
-        raise ToolError("The clinician type is physician, or nonphysician for PAs and NPs.")
+    tier = _choice(args.get("tier") or "physician", TIER_WORDS, "The clinician type is physician, or nonphysician for PAs and NPs.")
     codes, payer = _codes(args.get("codes")), _text(args.get("payer"), 80)
     year = _year(args.get("year"))
     if not year:        # the page's own year: the last full year Bigger wins measures (desk.js: brief's contracts.year)
@@ -396,7 +395,8 @@ def _contracts_table(args: dict, ctx: dict) -> dict:
     title = f"Allowed as a share of Medicare, {year or ''}".strip(", ")
     if not year:
         return {"view": "contracts_table", "page": "Contracts", "title": title, "year": None, "payers": [], "message": LEVERS_NONE}
-    res = _page(a.rates_matrix, year=year, tier=tier, request=_OwnerReq(ctx), _="ask")
+    _need_analysis()          # a year asked for on a store before its first analysis: no rate table to read yet
+    res = _page(a.rates_matrix, year=year, tier=tier, request=_OwnerReq(), _="ask")
     table = list(res.get("codes") or [])
     use = [c for c in codes if c in table] if codes else table
     if codes and not use:
@@ -467,9 +467,7 @@ def _your_fees(args: dict, ctx: dict) -> dict:
 
 
 def tool_rates(args: dict, ctx: dict) -> dict:
-    view = args.get("view") or "code_rates"
-    if view not in RATES_TAKES:
-        raise ToolError("The view is code_rates, contracts_table, vs_medicare or your_fees.")
+    view = _choice(args.get("view") or "code_rates", RATES_TAKES, "The view is code_rates, contracts_table, vs_medicare or your_fees.")
     _given(args, view, RATES_TAKES)
     return {"code_rates": _code_rates, "contracts_table": _contracts_table, "vs_medicare": _vs_medicare,
             "your_fees": _your_fees}[view](args, ctx)
@@ -517,24 +515,20 @@ def _cell(r: dict, dims: list[str], who: dict) -> dict:
 def _who_and_what(args: dict, ctx: dict) -> dict:
     """Who & what and the Downcoding page's panels (GET /api/breakdown: api.breakdown, with the question's owner state)."""
     a = _api()
-    family = args.get("family") or "all"
-    if family not in a.FAMILY:
-        raise ToolError("The family is " + ", ".join(a.FAMILY) + ".")
-    by, then_by = args.get("by") or "payer", args.get("then_by") or None
-    if by not in a.DIMS or (then_by and then_by not in a.DIMS):
-        raise ToolError("A dimension is one of " + ", ".join(sorted(a.DIMS)) + ".")
+    family = _choice(args.get("family") or "all", a.FAMILY, "The family is " + ", ".join(a.FAMILY) + ".")
+    dims = "A dimension is one of " + ", ".join(sorted(a.DIMS)) + "."
+    by = _choice(args.get("by") or "payer", a.DIMS, dims)
+    then_by = _choice(args["then_by"], a.DIMS, dims) if args.get("then_by") else None
     if then_by == by:
         raise ToolError("Give two different dimensions.")
-    status = args.get("status") or "open"
-    if status not in STATUS_WORDS:
-        raise ToolError("The status is " + ", ".join(STATUS_WORDS) + ".")
+    status = _choice(args.get("status") or "open", STATUS_WORDS, "The status is " + ", ".join(STATUS_WORDS) + ".")
     scope = "active" if status == "all" else status        # Who & what's reading of the Status picker (features.js statusScope)
     payer, plan, code = _payer_group(args.get("payer")), _text(args.get("plan"), 80) or None, _code(args.get("code"))
     year, mf, mt, signal = _year(args.get("year")), _month(args.get("month_from")), _month(args.get("month_to")), _signals(args.get("signal"))
     npi, clinician = _clinician(args.get("provider")) if args.get("provider") else (None, None)
     top = _top(args, 20, MAX_ROWS)
     res = _page(a.breakdown, dim=by, dim2=then_by, family=family, status=scope, payer=payer, provider=npi, plan=plan, code=code,
-                year=year, month_from=mf, month_to=mt, signal=signal, limit=BREAKDOWN_LIMIT, request=_OwnerReq(ctx), _="ask")
+                year=year, month_from=mf, month_to=mt, signal=signal, limit=BREAKDOWN_LIMIT, request=_OwnerReq(), _="ask")
     rows = list(res.get("rows") or [])
     if by in TIME_DIMS:         # a list in time order goes newest first; within a period, the page's order (dollars)
         rows.sort(key=lambda r: str(r.get("k1") or ""), reverse=True)
@@ -570,9 +564,7 @@ def _overview(args: dict, ctx: dict) -> dict:
     from .detect import OWNER_WORK_WORDS
     a = _api()
     year = _year(args.get("year"))
-    status = args.get("status") or "open"
-    if status not in STATUS_WORDS:
-        raise ToolError("The status is " + ", ".join(STATUS_WORDS) + ".")
+    status = _choice(args.get("status") or "open", STATUS_WORDS, "The status is " + ", ".join(STATUS_WORDS) + ".")
     s = _page(a.summary, year=year, status=status, _="ask")
     # the tiles, as static/index.html overview() works them out of the same answer
     cat: dict = {}
@@ -667,12 +659,10 @@ def _payers(args: dict, ctx: dict) -> dict:
 def _trends(args: dict, ctx: dict) -> dict:
     """The category pages' lines per month (GET /api/trends: api.trends), narrowed here to a payer and months."""
     a = _api()
-    by = args.get("by") or "payer"
-    if by not in ("payer", "signal"):
-        raise ToolError("Trends go by payer or by signal (finding type).")
+    by = _choice(args.get("by") or "payer", ("payer", "signal"), "Trends go by payer or by signal (finding type).")
     category = args.get("category") or None
-    if category and category not in a.MONEY_CATEGORIES:
-        raise ToolError("The category is " + ", ".join(a.MONEY_CATEGORIES) + ".")
+    if category:
+        category = _choice(category, a.MONEY_CATEGORIES, "The category is " + ", ".join(a.MONEY_CATEGORIES) + ".")
     signal, payer = _signals(args.get("signal")), _payer_group(args.get("payer"))
     mf, mt = _month(args.get("month_from")), _month(args.get("month_to"))
     top = _top(args, 60, MAX_TREND_ROWS)
@@ -708,10 +698,10 @@ def _causes(args: dict, ctx: dict) -> dict:
 
 
 def tool_breakdown(args: dict, ctx: dict) -> dict:
-    view = args.get("view") or "breakdown"
-    if view not in BREAKDOWN_TAKES:
-        raise ToolError("The view is breakdown, overview, payers, trends or causes.")
+    view = _choice(args.get("view") or "breakdown", BREAKDOWN_TAKES, "The view is breakdown, overview, payers, trends or causes.")
     _given(args, view, BREAKDOWN_TAKES)
+    if view != "causes":        # Stop the leaks says so itself on a store not analysed (insights' levers: nothing yet)
+        _need_analysis()
     return {"breakdown": _who_and_what, "overview": _overview, "payers": _payers, "trends": _trends,
             "causes": _causes}[view](args, ctx)
 
@@ -756,8 +746,8 @@ TOOLS = [
                     "two dimensions (clinician, payer, plan, code, billed to paid code, finding type, category, month, quarter "
                     "or year paid, modifier, place of service, clinician type, location, diagnosis, reason code, status and "
                     "more), each row with its findings, dollars, open, still appealable, paid back and lost, and the lines "
-                    "billed behind it with findings per 100 lines (by clinician only with the owner's password where one is "
-                    "set). Use it for any question about a clinician's or a payer's denials, downcoding or bundling. view "
+                    "billed behind it with findings per 100 lines. Use it for any question about a clinician's or a payer's "
+                    "denials, downcoding or bundling. view "
                     "overview (the Overview page): the money by category, finding type, payer and month of service, its tiles "
                     "(appealable, correctable, denied never paid, due in 30 days...), the owner's contract questions, and the "
                     "context rows (MIPS, the 2% reduction). view payers (Payers & rates): each payer's findings and dollars "

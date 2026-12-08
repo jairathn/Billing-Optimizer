@@ -8,6 +8,7 @@ import base64
 import csv
 import io
 import json
+import re
 import types
 
 import pytest
@@ -98,6 +99,95 @@ def test_an_answer_takes_its_figures_from_the_dashboards_own_count(site):
     assert "Work now is the billers' list" in first["system"]
 
 
+PAGE_TOOLS = {"ask_query": ("schema", "query"), "ask_status": ("today", "health", "alerts"),
+              "ask_items": ("item", "payer_rules", "providers", "provider"), "ask_rates": ("rates", "breakdown"),
+              "ask_money": ("payments", "policy"), "ask_collections": ("collections",)}
+
+
+def test_the_pages_tools_are_registered_once_each_and_offered_to_the_model(site):
+    """The other pages' tools live in modules of their own (api_chat.TOOL_MODULES): each is registered once, a module's
+    tool takes the place of one of the same name (ask_items' item, providers and provider), the model is offered every
+    one, and the instructions name them, so it knows what each page's tool holds."""
+    import importlib
+    assert set(site.chat.TOOL_MODULES) == set(PAGE_TOOLS)
+    names = [t["name"] for t in site.chat.TOOLS]
+    assert len(names) == len(set(names)), names
+    for mod, tools in PAGE_TOOLS.items():
+        m = importlib.import_module(f"remitwatch.{mod}")
+        assert [t["name"] for t in m.TOOLS] == list(tools), mod
+        for t in m.TOOLS:
+            assert t in site.chat.TOOLS and site.chat.RUN[t["name"]] is m.RUN[t["name"]], (mod, t["name"])
+    r, fake = ask(site, [([text("x")], "end_turn")])
+    assert r.status_code == 200, r.text
+    assert [t["name"] for t in fake.sent[0]["tools"]] == names
+    words = fake.sent[0]["system"]
+    for tools in PAGE_TOOLS.values():
+        for name in tools:
+            assert re.search(rf"\b{name}\b", words), name
+
+
+@pytest.mark.parametrize("first", sorted(PAGE_TOOLS))
+def test_a_page_module_imported_before_ask_is_still_plugged_in(first):
+    """A module imported before api_chat (its own tests, run alone) imports api_chat, whose registration then meets that
+    module half imported: it is plugged in at the first tool call instead, never an import error, never left out. A fresh
+    interpreter, so the order is the one a run of that test file alone has."""
+    import os
+    import subprocess
+    import sys
+    code = (f"import remitwatch.{first} as m\n"
+            "from remitwatch import api_chat\n"
+            "api_chat.run_tool('no_such_tool', {})\n"
+            "names = [t['name'] for t in api_chat.TOOLS]\n"
+            "assert len(names) == len(set(names)), names\n"
+            "assert all(t in api_chat.TOOLS and api_chat.RUN[t['name']] is m.RUN[t['name']] for t in m.TOOLS), names\n"
+            "assert all(n in names for ns in %r for n in ns), names\n"
+            "print('plugged')\n") % (tuple(PAGE_TOOLS.values()),)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "REMITWATCH_DB", "REMITWATCH_MODE"))}
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and r.stdout.strip() == "plugged", r.stderr[-3000:]
+
+
+def bare_site(tmp_path, monkeypatch, kind):
+    """A site before its first analysis: a server whose store file holds no table yet, or a serverless host whose state
+    folder holds no dashboard copy yet (it starts from the empty copy every host starts with)."""
+    import sqlite3
+
+    import remitwatch.api as api_mod
+    from remitwatch import api_chat, cloud
+    db = str(tmp_path / "bare.sqlite")
+    sqlite3.connect(db).close()
+    for k, v in (("DB_PATH", db), ("PASSWORD", ""), ("OWNER_PASSWORD", ""), ("SHOW_PHI", False)):
+        monkeypatch.setattr(api_mod, k, v)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    for name in ("REMITWATCH_CHAT", "REMITWATCH_CHAT_MODEL", "REMITWATCH_CHAT_EFFORT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("REMITWATCH_MODE", kind)
+    if kind == "serverless":
+        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(tmp_path / "state"))
+        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    return types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, monkeypatch=monkeypatch)
+
+
+@pytest.mark.parametrize("kind", ["server", "serverless"])
+def test_the_worklists_tools_before_the_first_analysis_say_so_in_words(tmp_path, monkeypatch, kind):
+    """Before the first analysis there is no items' table on a server: count, group, list_items and a document's list
+    say in words that nothing is analysed yet, as Today does, instead of failing the whole question (a 502). The
+    serverless host's empty copy answers with nothing listed."""
+    from remitwatch.api_chat import NOT_ANALYSED
+    site = bare_site(tmp_path, monkeypatch, kind)
+    calls = [tool_use("count", {"list": "work_now"}), tool_use("group", {"list": "work_now", "by": "payer"}, "t2"),
+             tool_use("list_items", {"list": "all_listed"}, "t3"),
+             tool_use("make_document", {"format": "csv", "title": "Work now", "blocks": [{"list": {"list": "work_now"}}]}, "t4")]
+    r, fake = ask(site, [(calls, "tool_use"), ([text("Nothing yet.")], "end_turn")])
+    assert r.status_code == 200, r.text
+    got = tool_results(fake.sent)
+    if kind == "server":
+        assert got == [(True, {"error": NOT_ANALYSED})] * 4
+    else:
+        assert not any(e for e, _ in got) and got[0][1]["items"] == 0 and got[2][1]["items"] == []
+
+
 def test_a_model_without_the_fallback_is_asked_without_it(site):
     site.monkeypatch.setenv("REMITWATCH_CHAT_MODEL", "claude-haiku-5-5")
     site.monkeypatch.setenv("REMITWATCH_CHAT_EFFORT", "low")
@@ -140,12 +230,17 @@ def test_nothing_patient_level_reaches_the_model(site):
     results = tool_results(fake.sent)
     listed = results[0][1]["items"]
     assert listed and all(set(i) == ROW_KEYS for i in listed)
-    assert set(results[3][1]) == ROW_KEYS | {"reason_codes", "rule", "status", "owner_line"}
+    # the item as its panel shows it (remitwatch/ask_items.py takes the place of tool_item), built from its own fields
+    item = results[3][1]
+    assert item["id"] == fid and {"type", "category", "payer", "code", "dollars", "state", "days_left", "last_day_days",
+                                   "verdict", "next_step", "history"} <= set(item)
     seen = json.dumps(fake.sent).upper()
     for secret in PATIENT_SECRETS:
         assert secret not in seen, secret
     assert "CB0000" not in seen                      # the claim ids of the invented store
-    assert "2026-04-01" not in seen                  # the date of one claim
+    # a day goes out as days from today, the tools' one form for a date (with today's date in the instructions that tells
+    # the date, which the pages show too: Ask may read it, the owner's decision of 7 Dec 2026)
+    assert "2026-04-01" not in seen
 
 
 def test_the_screen_the_person_is_on_comes_with_the_question(site):

@@ -6,14 +6,21 @@ by calling the read-only tools below. Each figure tool runs the dashboard's own 
 (api_ema.count, api_ema.split, api.findings, under api_ema._where's filters), the Providers tab's clinician figures
 (activity.overview, activity.detail: for everyone signed in, since Ask is not locked to the owner, the owner's decision of
 7 Dec 2026, though the Providers tab itself keeps the owner's password) and the Results
-tab's figures (what RemitWatch's work brought back, by payer, finding type, action and person; the scoreboard). So every
+tab's figures (what RemitWatch's work brought back, by payer, finding type, action and person; the scoreboard). The other
+pages' tools are modules of their own, registered in TOOL_MODULES below: Today, the Data tab and the Alerts page
+(ask_status); one item in full, a payer's rules and the Providers tab (ask_items, whose item, providers and provider take
+the place of this module's); the Rates tab, the Contracts table, Bigger wins and the analysis pages' counts (ask_rates);
+Fees & takebacks and the Write-off policy page (ask_money); the Results tab's Collections panel (ask_collections); and the
+read-only query where no page has the figure (ask_query). So every
 figure it gives is the one the pages show (CLAUDE.md, "The dashboard is the answer"). On request it makes a document of those figures (Word, Excel, CSV or PDF), which goes
 back to the browser to save and is kept nowhere. It knows which screen the person is on. It decides nothing: no state,
 outcome, closure or record changes, and it reads nothing a signed-in person could not read on the pages.
 
-What reaches the model is counts, dollars, codes, finding types, payer groups, services, states, rules, days left, the
-clinicians' names and figures and the staff names the Results tab shows: never a patient's name, a record number, a member
-id, a claim id, a check number, note text or a date of one claim (the A/R note reader's rule). It runs only where ANTHROPIC_API_KEY is set; REMITWATCH_CHAT=0 turns it off. The question and the answer
+What reaches the model is what the person asking may see on the pages (the owner's decision of 7 Dec 2026: "any data
+you have access to, Ask should have access to"). The page tools send counts, dollars, codes, finding types, payer groups,
+services, states, rules, the clinicians' names and figures and the staff names the pages show, and a claim's dates as
+days from today: with today's date in the instructions those days tell the date, which the pages show too. A patient's
+name, record number or member id goes only through the query tool, and only where the site shows names (ask_query). It runs only where ANTHROPIC_API_KEY is set; REMITWATCH_CHAT=0 turns it off. The question and the answer
 are never logged: the event log keeps how many lookups a question took, how long, and its token counts (for the cost)."""
 from __future__ import annotations
 
@@ -180,6 +187,33 @@ class ToolError(Exception):
     """A tool call the filters cannot take: told to the model, never raised to the page."""
 
 
+NOT_ANALYSED = "Nothing is analysed yet: the first analysis run has not finished (the pages say the same)."
+
+
+def _need_analysis(*tables: str) -> None:
+    """A store before its first analysis holds none of the analysis's tables (no findings, no transactions): a tool that
+    reads them says so in words, as Today does (ask_status._analysed), instead of failing the whole question."""
+    try:
+        conn = _api().db()
+    except HTTPException as exc:     # the site's storage out of reach (a serverless host): said in the page's own words
+        raise ToolError(exc.detail if isinstance(exc.detail, str) else "The site could not read its figures just now.") from None
+    try:
+        have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    finally:
+        conn.close()
+    if not set(tables or ("findings",)) <= have:
+        raise ToolError(NOT_ANALYSED)
+
+
+def _given(args: dict, view: str, takes: dict) -> None:
+    """A view answers only for the inputs it takes: one it does not take is told to the model, never dropped quietly (a
+    payer given to a view that counts every payer would read as that payer's figure)."""
+    extra = sorted(k for k, v in args.items() if k != "view" and v not in (None, "", [], False) and k not in takes[view])
+    if extra:
+        raise ToolError(f"The {view} view does not take {', '.join(extra)}; it takes "
+                        f"{', '.join(sorted(takes[view])) or 'no other input'}.")
+
+
 def _text(v: Any, n: int = 80) -> str:
     s = str(v or "").strip()
     if len(s) > n or any(ord(ch) < 32 for ch in s):
@@ -231,6 +265,7 @@ def _dollars(cents: Any) -> float:
 def tool_count(args: dict, ctx: dict) -> dict:
     ema = _ema()
     go = _go(args)
+    _need_analysis()
     whole = ema.count(dict(go))
     parts = ema.split(dict(go)) if whole.get("n") else []
     out = {"list": LIST_WORDS[args.get("list") or "work_now"], "items": whole["n"], "dollars": _dollars(whole["cents"]),
@@ -248,6 +283,7 @@ def tool_group(args: dict, ctx: dict) -> dict:
     by = args.get("by")
     top = max(1, min(int(args.get("top") or 10), MAX_LIST))
     go = _go(args)
+    _need_analysis()
     whole = ema.count(dict(go))
     if by == "service":
         parts = ema.split(dict(go)) if whole.get("n") else []
@@ -302,6 +338,7 @@ def tool_list(args: dict, ctx: dict) -> dict:
     sort = SORTS.get(args.get("sort") or "value")
     if not sort:
         raise ToolError("Sort by value or dollars.")
+    _need_analysis()
     res = a.findings(signal=go.get("signal"), category=go.get("category") or _ema().MONEY_CATS, payer=go.get("payer"),
                      year=None, status=go.get("status") or "all", severity=None, actionable=None, q=None, provider=None,
                      code=go.get("code"), deadline=go.get("deadline") or None, handling=None, patient_of=None, sort=sort,
@@ -420,11 +457,13 @@ def tool_providers(args: dict, ctx: dict) -> dict:
 
 
 def _who(who: Any) -> str:
-    """A clinician's id from a name, part of a name, or an id."""
+    """A clinician's id from a name, part of a name, or an id. The Providers tab's own readiness first (api._activity):
+    before the provider tables are built there is no roster to look in, and the tab's words say so."""
     from . import activity
     text = _text(who, 80).lower()
     if not text:
         raise ToolError("Name the clinician.")
+    _activity(lambda conn: {})
     conn = _api().db()
     try:
         roster = activity._roster(conn)
@@ -630,6 +669,7 @@ def _full_list(flt: Any) -> tuple[list[str], list[list], int, int]:
     sort = SORTS.get(flt.get("sort") or "value")
     if not sort:
         raise ToolError("Sort by value or dollars.")
+    _need_analysis()
     res = a.findings(signal=go.get("signal"), category=go.get("category") or _ema().MONEY_CATS, payer=go.get("payer"),
                      year=None, status=go.get("status") or "all", severity=None, actionable=None, q=None, provider=None,
                      code=go.get("code"), deadline=go.get("deadline") or None, handling=None, patient_of=None, sort=sort,
@@ -684,22 +724,38 @@ RUN = {"count": tool_count, "group": tool_group, "list_items": tool_list, "item"
 
 
 # the tools of the other pages, each in a module of its own (ask_*.py): TOOLS (definitions) and RUN ({name: fn(args,
-# ctx)}), using this module's helpers; a module's tool replaces one of the same name here
-TOOL_MODULES: tuple = ("ask_query",)
+# ctx)}), using this module's helpers; a module's tool replaces one of the same name here (ask_items' item, providers and
+# provider take the place of tool_item, tool_providers and tool_provider)
+TOOL_MODULES: tuple = ("ask_query", "ask_status", "ask_items", "ask_rates", "ask_money", "ask_collections")
 
 
-def _plug() -> None:
+_PENDING: set = set()      # modules still being imported when this one plugged the rest in
+
+
+def _plug(names: tuple = ()) -> None:
+    """Each module's tools in place (every module of TOOL_MODULES, or those named), a tool replacing one of the same name.
+    A module imported before this one (its own tests run alone) imports this one, whose registration then meets it half
+    imported, with no tools yet: it waits in _PENDING and is plugged in at the first tool call or question (run_tool and
+    _create plug in what waits)."""
     import importlib
-    for name in TOOL_MODULES:
+    import sys
+    for name in names or TOOL_MODULES:
+        half = sys.modules.get(f"{__package__}.{name}")
+        if half is not None and not (hasattr(half, "TOOLS") and hasattr(half, "RUN")):
+            _PENDING.add(name)
+            continue
         mod = importlib.import_module(f".{name}", __package__)
         for t in mod.TOOLS:
             TOOLS[:] = [x for x in TOOLS if x["name"] != t["name"]]
             TOOLS.append(t)
         RUN.update(mod.RUN)
+        _PENDING.discard(name)
 
 
 def run_tool(name: str, args: Any, ctx: Optional[dict] = None) -> tuple[dict, bool]:
     """One tool call: (result, is_error). A filter the Worklist cannot take is told to the model in words."""
+    if _PENDING:
+        _plug(tuple(_PENDING))
     if name not in RUN or not isinstance(args, dict):
         return {"error": "No such tool."}, True
     try:
@@ -726,12 +782,17 @@ def system_prompt() -> str:
             "your figure is the page's. For anything else the data holds, use schema, then query: write read-only SQL over "
             "the store, check it (totals that add up, a page tool's figure where one exists), and say the figure was "
             "worked out from the data. Only when neither can answer, say so in one sentence.\n"
-            "What the tools hold: the claims with money to recover (count, group, list_items, item: the Worklist and "
-            "Today); every clinician's production and collections by month of service (providers, provider: clinic days, "
-            "visits, patients, charges, allowed, what insurers paid, payer mix, codes; the Providers tab); and what "
-            "RemitWatch's work has brought back, by payer, type, action and the staff member who worked it (results; the "
-            "Results tab). A person's name in a question is usually a clinician (use providers) or a staff member (use "
-            "results); look before saying you cannot answer.\n"
+            "What the tools hold: the claims with money to recover (count, group, list_items: the Worklist); one item in "
+            "full, or what a reason code means (item); Today, the Data tab and the Alerts page (today, health, alerts); a "
+            "payer's rules and the Faxes page (payer_rules); every clinician's production and collections by month of "
+            "service (providers, provider: clinic days, visits, patients, charges, allowed, what insurers paid, payer mix, "
+            "codes; the Providers tab); what payers pay (rates: the Rates tab, the Contracts table, Bigger wins) and the "
+            "analysis pages' counts (breakdown: Who & what, the Overview, Payers & rates, trends, denial causes); fees, "
+            "takebacks and insurer payments (payments); the Write-off policy page and money given up without a decision "
+            "(policy); the practice's collections by month posted, patients included, and the A/R by age (collections); "
+            "and what RemitWatch's work has brought back, by payer, type, action and the staff member who worked it "
+            "(results; the Results tab). A person's name in a question is usually a clinician (use providers) or a staff "
+            "member (use results); look before saying you cannot answer.\n"
             "Words: Work now is the billers' list of claims to work now. The owner's line is contract questions the owner "
             "settles with payers; it is not in Work now. Waiting items were worked and wait on the payer. A service is "
             "skin substitutes, radiation, or the rest. Collections for a clinician are what insurers paid on their "
@@ -867,6 +928,8 @@ def _history(raw: Any, screen: str = "") -> list[dict]:
 def _create(client, messages: list) -> Any:
     """One request to the model: the instructions and tools cached between the calls of a question, and the server-side
     fallback where the model takes it."""
+    if _PENDING:
+        _plug(tuple(_PENDING))
     kw = dict(model=model(), max_tokens=MAX_TOKENS, system=system_prompt(), tools=TOOLS, messages=messages,
               output_config={"effort": effort()}, cache_control={"type": "ephemeral"})
     if model() in FALLBACK_MODELS:

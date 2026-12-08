@@ -17,9 +17,10 @@ None of these routes asks for the owner's password, so neither tool does.
 
 What goes out is built field by field from a whitelist: payer names and groups, codes, reasons, months, weeks, years,
 counts, dollars (never cents), days from today, the words the pages use, and the staff names the pages show (who decided,
-who hid a reason). Never a claim id or the takeback reference that names one, a check or trace number, an item id, a note
-a person typed, or a date of one claim: a takeback's day becomes its month and its days left to dispute, and a moment the
-store keeps (a decision, a request, a run) becomes days ago."""
+who hid a reason). Never a claim id or the takeback reference that names one, a check or trace number, an item id, or a
+note a person typed. A takeback's day goes out as its month and its days left to dispute, and a moment the store keeps (a
+decision, a request, a run) as days ago: the tools' one form for a date (with today's date in Ask's instructions that tells
+the date, which the pages show too: Ask reads what the person asking may see, the owner's decision of 7 Dec 2026)."""
 from __future__ import annotations
 
 import re
@@ -27,7 +28,7 @@ from typing import Any, Callable, Optional
 
 from fastapi import HTTPException
 
-from .api_chat import MAX_LIST, MONTH, ToolError, _Req, _api, _days_left, _dollars, _ema, _text
+from .api_chat import MAX_LIST, MONTH, ToolError, _Req, _api, _days_left, _dollars, _ema, _need_analysis, _text
 
 DEFAULT_ROWS = 10
 PAY_VIEWS = ("fees", "takebacks", "payments_by_month", "held_back", "mips_sequestration")
@@ -101,6 +102,8 @@ SKIN_WORDS = ("The owner's skin substitute policy. On, the skin substitute items
 CODES_WORDS = ("Codes not pursued from any payer (the owner's rule): every open item on the code goes to Let go, and so does "
                "every future one; a claim that also holds other codes stays listed for them, without this code. Money owed "
                "back stays listed.")
+# said beside a filtered list whose totals line counts the whole page (the fees view says the same of its own totals)
+FILTER_WORDS = "The totals and counts are the whole page's (every payer, reason and code); the rows are those that match."
 STAFF_WORDS = ("Decided by staff, settled by the patient: written off by staff in EMA, a charge taken off a claim, a patient's "
                "share taken off, or a decision not to appeal in EMA's billing notes. A person decided each one, so none is "
                "given up without a decision; what can still be recovered is said beside it.")
@@ -433,6 +436,7 @@ def _mips_sequestration(args: dict) -> dict:
 
 def tool_payments(args: dict, ctx: dict) -> dict:
     view = _view(PAYMENTS_TOOL, args, PAY_FILTERS)
+    _need_analysis("findings", "transactions")         # the Fees tab before the first analysis: nothing to count yet
     return {"fees": _fees, "takebacks": _takebacks, "payments_by_month": _payments_by_month, "held_back": _held_back,
             "mips_sequestration": _mips_sequestration}[view](args)
 
@@ -553,15 +557,61 @@ def _given_up(args: dict) -> dict:
                                           "lost_dollars": _usd(staff.get("lost_cents"))} if staff else None,
            "lists_hold": "The self-check keeps the 15 largest payers, reasons and months of service, largest first."}
     if want or reason or month:
-        # the cells the self-check keeps (payer group, reason and month of service; its 200 largest), those that match
-        cells = [r for r in raw.get("rows") or [] if isinstance(r, dict) and _has(want, r.get("payer_group"))
-                 and _reason_hit(reason, r.get("reason")) and (month is None or r.get("month") == month)]
+        # the cells the self-check keeps (payer group, reason and month of service; its 200 largest), those that match: the
+        # totals and the lists are worked out from them, so a payer's figure is that payer's, never every payer's under its
+        # name; what it keeps for every payer together goes apart, named so
+        every = [r for r in raw.get("rows") or [] if isinstance(r, dict)]
+        cells = [r for r in every if _has(want, r.get("payer_group")) and _reason_hit(reason, r.get("reason"))
+                 and (month is None or r.get("month") == month)]
+        tot = _cells_by(cells, None)
+        out.update(items=tot["items"], dollars=_dollars(tot["recoverable_cents"] + tot["lost_cents"]),
+                   still_recoverable_dollars=_dollars(tot["recoverable_cents"]), lost_dollars=_dollars(tot["lost_cents"]),
+                   by_payer=[dict({"payer": r["payer_group"]}, **money(r)) for r in _cells_by(cells, "payer_group")][:lim],
+                   by_reason=[dict({"reason": r["reason"], "words": _reason_words(r["reason"])}, **money(r))
+                              for r in _cells_by(cells, "reason")][:lim],
+                   by_service_month=[dict({"service_month": r["month"]}, **money(r)) for r in _cells_by(cells, "month")][:lim],
+                   lists_hold="Worked out from the cells that match, largest first.",
+                   worked_out_from=_cells_words(every, g))
+        out["every_payer"] = dict({"words": "The self-check keeps these for every payer together, never split by payer, reason or "
+                                            "month: they are not this filter's figures."},
+                                  **{k: out.pop(k) for k in ("weeks", "window_judged_by_the_payers_appeal_window_dollars",
+                                                             "no_date_counted_as_recoverable_dollars",
+                                                             "written_off_at_posting_with_no_item_dollars", "staff_decided_when_counted")})
         shown, left = _cut(cells, lim)
         out["cells"] = [dict({"payer": r.get("payer_group"), "reason": r.get("reason"), "service_month": r.get("month")}, **money(r))
                         for r in shown]
         out["cells_left_out"] = left
         out["cells_hold"] = "The cells are the self-check's 200 largest (payer, reason and month of service), largest first."
     return out
+
+
+def _cells_by(cells: list[dict], key: Optional[str]) -> Any:
+    """The self-check's cells added up by one of their keys (payer group, reason, month of service), the most dollars
+    first; with no key, their whole: {items, recoverable_cents, lost_cents}."""
+    agg: dict = {}
+    for r in cells:
+        a = agg.setdefault(r.get(key) if key else None, {"items": 0, "recoverable_cents": 0, "lost_cents": 0})
+        a["items"] += int(r.get("items") or 0)
+        a["recoverable_cents"] += int(r.get("recoverable_cents") or 0)
+        a["lost_cents"] += int(r.get("lost_cents") or 0)
+    if not key:
+        return agg.get(None) or {"items": 0, "recoverable_cents": 0, "lost_cents": 0}
+    rows = [dict({key: k}, **v) for k, v in agg.items()]
+    return sorted(rows, key=lambda r: (-(r["recoverable_cents"] + r["lost_cents"]), str(r[key])))
+
+
+def _cells_words(every: list[dict], g: dict) -> str:
+    """Whether the cells the self-check kept are all it counted: then a filter's figures are exact; else they are worked
+    out from its 200 largest, and the smaller cells' items and dollars (every payer's together) are said beside them."""
+    kept = _cells_by(every, None)
+    more_n = int(g.get("n") or 0) - kept["items"]
+    more_c = int(g.get("cents") or 0) - kept["recoverable_cents"] - kept["lost_cents"]
+    if more_n <= 0 and more_c <= 0:
+        return ("Worked out from the self-check's cells (payer, reason and month of service) that match: it kept every cell it "
+                "counted, so these are this filter's own figures.")
+    return (f"Worked out from the self-check's 200 largest cells (payer, reason and month of service) that match. The smaller "
+            f"cells it did not keep hold {max(more_n, 0):,} more item{'s' if more_n != 1 else ''} and ${max(more_c, 0) / 100:,.2f} "
+            "for every payer together, not split here: this filter's figures can be up to that much higher.")
 
 
 def _policy_table() -> dict:
@@ -633,6 +683,8 @@ def _patterns(args: dict) -> dict:
                           "not_priced": {"items": _count(p.get("upper_n")), "up_to_dollars": _usd(p.get("upper_cents"))}
                           if p.get("upper_n") else None}, **_decision(p)) for p in shown],
            "shown": len(shown), "left_out": left}
+    if any(flt[:3]):
+        out["filter_words"] = FILTER_WORDS
     return out
 
 
@@ -656,7 +708,8 @@ def _rarely_paid(args: dict) -> dict:
                    "now at the next run. share_paid: of the lines this payer answered for the code, the share it paid.",
             "waiting_for_your_decision": {"codes": _count(dc.get("patterns")), "denials": _count(dc.get("items")),
                                           "dollars": _usd(dc.get("cents"))},
-            "rows": [row(p) for p in shown], "shown": len(shown), "left_out": left}
+            "rows": [row(p) for p in shown], "shown": len(shown), "left_out": left,
+            **({"filter_words": FILTER_WORDS} if any(flt[:3]) else {})}
 
 
 def _contractual(args: dict) -> dict:
@@ -676,7 +729,7 @@ def _contractual(args: dict) -> dict:
                            "items": _count(p.get("contractual_items")), "written_off_dollars": _usd(p.get("written_off_cents")),
                            "inside_a_window_dollars": _usd(p.get("inside_cents")), "lines": _count(p.get("lines"))}, **_decision(p))
                      for p in shown],
-            "shown": len(shown), "left_out": left}
+            "shown": len(shown), "left_out": left, **({"filter_words": FILTER_WORDS} if any(flt[:3]) else {})}
 
 
 def _skin(args: dict) -> dict:
@@ -738,7 +791,7 @@ def _hidden(args: dict) -> dict:
                       "finding_type": grain(r.get("signal")), "code": grain(r.get("code")), "modifier": grain(r.get("modifier")),
                       "payers_reason_code": grain(r.get("reason")), "hidden_by": r.get("actor") or None,
                       "days_ago": _ago(r.get("at")), "items": _count(r.get("n")), "dollars": _usd(r.get("cents"))} for r in shown],
-            "shown": len(shown), "left_out": left}
+            "shown": len(shown), "left_out": left, **({"filter_words": FILTER_WORDS} if want else {})}
 
 
 def _staff(args: dict) -> dict:
@@ -756,9 +809,18 @@ def _staff(args: dict) -> dict:
         return {"title": w.get("title"), "on": bool(w.get("on")), "words": w.get("on_words") if w.get("on") else w.get("off_words"),
                 "never_changed": bool(w.get("default")), "next_run_applies_it": bool(w.get("pending")),
                 "changed_by": (last.get("by") or w.get("by")) or None, "changed_days_ago": _ago(last.get("at") or w.get("at"))}
-    return {"view": "staff", "words": STAFF_WORDS,
-            "items": _count(st.get("items")), "dollars": _usd(st.get("cents")),
-            "still_recoverable_dollars": _usd(st.get("recoverable_cents")), "lost_dollars": _usd(st.get("lost_cents")),
+    totals = {"items": _count(st.get("items")), "dollars": _usd(st.get("cents")),
+              "still_recoverable_dollars": _usd(st.get("recoverable_cents")), "lost_dollars": _usd(st.get("lost_cents"))}
+    apart = {}
+    if want or reason:
+        # the page holds every row (settled.staff_figure): a payer's or a reason's totals add up the rows that match, never
+        # every payer's under its name; the switches and the floor are the site's own settings
+        rec, lost = (sum(int(r.get(k) or 0) for r in rows) for k in ("recoverable_cents", "lost_cents"))
+        totals = {"items": sum(int(r.get("items") or 0) for r in rows), "dollars": _dollars(rec + lost),
+                  "still_recoverable_dollars": _dollars(rec), "lost_dollars": _dollars(lost)}
+        apart = {"every_payer": "The switches and the nothing-at-stake floor, with the items it accepted, are the whole site's, "
+                                "not this filter's."}
+    return {"view": "staff", "words": STAFF_WORDS, **totals, **apart,
             "rows": [{"payer": r.get("payer_group"), "reason": r.get("reason"), "reason_words": _reason_words(r.get("reason")) or None,
                       "how": STAFF_RULE_WORDS.get(str(r.get("rule") or ""), r.get("rule")), "items": _count(r.get("items")),
                       "still_recoverable_dollars": _usd(r.get("recoverable_cents")), "lost_dollars": _usd(r.get("lost_cents"))}

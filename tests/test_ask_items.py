@@ -1,9 +1,12 @@
 """Ask's tools for one item, a payer's rules and the clinicians (remitwatch/ask_items.py). Each tool's figures are the
 page route's own on the same invented store, read through the route, on the server's file store and on the serverless
-dashboard copy; nothing patient-level reaches the model (names, claim ids, member ids, check tails, fax numbers, notes and
-dates of one claim planted where the rules and the people write them); the owner's password gates exactly what the
-Providers tab and the lessons route gate, both ways; a bad input is told to the model in words, never a 500. The model is
-a scripted stand-in (tests/test_chat.py's FakeClient): no call leaves the test. Invented data only."""
+dashboard copy; nothing patient-level reaches the model (names, claim ids, member ids, check tails, fax numbers and notes
+planted where the rules and the people write them, nor any column the query tool withholds with names off), and a date
+goes out as days from today, the tools' one form for a date; Ask is open to everyone signed in, so the clinicians' figures
+and the lessons' clinicians answer anyone, whatever password comes with the question, though the Providers tab and the
+lessons route keep theirs; a view answers only for the inputs it takes; a bad input, and a site before its first analysis
+or before its provider tables, are told to the model in words, never a 500. The model is a scripted stand-in
+(tests/test_chat.py's FakeClient): no call leaves the test. Invented data only."""
 import datetime
 import json
 import re
@@ -20,7 +23,9 @@ H = {"X-Requested-With": "remitwatch"}
 OWNER_PW = "owner-invented-password-for-tests-42"
 OWNER = {"X-Owner-Password": OWNER_PW}
 # what the invented patient store holds of its patients, beyond PATIENT_SECRETS: the claim ids and payer claim numbers of
-# the denied visits, the remittance's trace number and file name, and the dates of one claim (service, payment, filing)
+# the denied visits and the remittance's trace number and file name; and the days of one claim (service, payment, filing)
+# as written, which go out as days from today, the tools' one form for a date (with today's date in Ask's instructions that
+# tells the date, which the pages show too: Ask reads what the person asking may see, the owner's decision of 7 Dec 2026)
 CLAIM_SECRETS = ("CB0000", "CB0000300C017", "CB0000305C017", "CB0000300", "PC300", "PC301", "PC302", "PC303", "PC304", "PC305",
                  "TRACE0000", "R0001.RMT", "W55500300", "2026-04-01", "APR 1, 2026", "04/01/2026", "2026-04-15", "APR 15, 2026",
                  "04/15/2026", "2026-10-12", "OCT 12, 2026", "2028-04-15", "APR 15, 2028")
@@ -323,9 +328,10 @@ def test_a_report_in_force_and_the_items_faxes_say_what_the_panel_says_and_no_mo
     assert not leaks(blob, PATIENT_SECRETS + CLAIM_SECRETS + PLANTED), leaks(blob, PATIENT_SECRETS + CLAIM_SECRETS + PLANTED)
 
 
-def test_planted_names_claim_ids_tails_and_dates_never_reach_the_model(site):
+def test_planted_names_claim_ids_and_tails_never_reach_the_model_and_a_date_goes_as_days(site):
     """Every free-text field the rules, EMA's reports and the route card write is planted with patient detail: what the
-    model is sent holds none of it, and the codes and dollars beside it come through."""
+    model is sent holds none of it, a date written there goes out as days from today, and the codes and dollars beside it
+    come through."""
     from remitwatch import ema_checks, routes, story
     fid = fids(site)[5]
     plant = "ORCHARD, Lee's claim CB0000301C017 (member MEMB999888) paid on March 3, 2025, check ending 4821 and trace ending 77Q1; call 502-555-1234"
@@ -394,6 +400,65 @@ def test_with_names_shown_on_the_pages_the_model_still_gets_none(site):
     assert not any(e for e, _ in results)
     found = leaks(blob, PATIENT_SECRETS + CLAIM_SECRETS + PLANTED)
     assert not found, found
+
+
+def test_the_item_gives_nothing_the_query_tool_withholds_with_names_off(site):
+    """The item tool takes the place of api_chat's: with patients' names switched off (REMITWATCH_SHOW_PHI, the default)
+    it gives no value of a column the query tool withholds then (ask_query.PHI_COLUMNS: names, member, record,
+    authorization, group and policy numbers, a takeback's reference, the notes people typed) or ever (NEVER_COLUMNS: free
+    references, bank details, tax ids, file names), on the server's store and on the dashboard copy. A word is planted
+    in each such column the store holds; the replaced tool's own identifiers (claim ids, payer claim, trace and check
+    numbers, file names) are CLAIM_SECRETS, checked by the tests above."""
+    from remitwatch.ask_query import NEVER_COLUMNS, PHI_COLUMNS
+    withheld = {t: set(PHI_COLUMNS.get(t, ())) | set(NEVER_COLUMNS.get(t, ())) for t in set(PHI_COLUMNS) | set(NEVER_COLUMNS)}
+    planted = {}
+    c = sqlite3.connect(site.db)
+    try:
+        from remitwatch import actions
+        actions.ensure_fax_tables(c)
+        for table in sorted(withheld):
+            have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+            for col in sorted(withheld[table] & have):
+                n = len(planted)
+                word = "Phiplant" + chr(97 + n // 26) + chr(97 + n % 26)       # a plain word: no shape a masker knows
+                c.execute(f"UPDATE {table} SET {col} = ?", (word,))
+                planted[f"{table}.{col}"] = word
+        # and a status note a person wrote on an item, where people write them
+        fid = fids(site)[0]
+        c.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, actor, note) VALUES (?,?,?,?,?,?,?)",
+                  (fid, "2026-12-01T10:00:00+00:00", "manual", "open", "in_progress", "Priya", planted.get("finding_events.note", "")))
+        c.commit()
+    finally:
+        c.close()
+    assert {"claims.patient_last", "claims.patient_id", "claims.medical_record_number", "findings.notes",
+            "finding_events.note", "claims.other_refs", "transactions.payee_tin"} <= set(planted), sorted(planted)
+    ids = fids(site, "1=1")
+    for host in ("server", "serverless"):
+        if host == "serverless":
+            served(site)
+        assert not site.api.SHOW_PHI
+        results, blob = ask(site, [("item", {"id": f}) for f in ids])
+        assert len(results) == len(ids) and not any(e for e, _ in results), [g for e, g in results if e]
+        found = sorted(k for k, w in planted.items() if w.upper() in blob.upper())
+        assert not found, (host, found)
+
+
+def test_an_items_decision_log_out_of_reach_is_logged_and_the_rest_still_answers(site, monkeypatch):
+    """CLAUDE.md: never catch an exception without logging it. When the decision log cannot be read just now (the route
+    refuses: the store out of reach), the item still answers with the people's history, and the refusal is in the log."""
+    from fastapi import HTTPException
+
+    from remitwatch import api_ops, runlog
+    caught = []
+    real = runlog.caught
+    monkeypatch.setattr(runlog, "caught", lambda exc, step, **kw: caught.append(step) or real(exc, step, **kw))
+
+    def refuse(*a, **k):
+        raise HTTPException(status_code=503, detail="The site could not reach its storage just now.")
+    monkeypatch.setattr(api_ops, "finding_decisions", refuse)
+    (err, got), = ask(site, [("item", {"id": fids(site)[0], "part": "history"})])[0]
+    assert not err and got["history"]["automatic"] == [] and "people" in got["history"]
+    assert "ask_items.history" in caught
 
 
 def test_an_item_the_archive_took_is_said_so(site, monkeypatch):
@@ -528,12 +593,16 @@ def _lessons(site):
         c.close()
 
 
-def test_what_the_note_reviews_found_missing_is_the_lessons_route_with_its_owner_rule(site):
+def test_what_the_note_reviews_found_missing_is_the_lessons_routes_and_names_the_clinicians_for_everyone(site):
+    """The lessons route names the clinicians whose notes fell short only with the owner's password. Ask is everyone's
+    (the owner's decision of 7 Dec 2026: "Ask shouldn't be locked to Owners"), as it gives every clinician's figures, so
+    it names them for anyone signed in, whatever password comes with the question: the route's own answer with the
+    password."""
     _lessons(site)
     site.mp.setattr(site.api, "OWNER_PASSWORD", OWNER_PW)
-    for headers, named in ((None, False), (OWNER, True)):
-        page = site.c.get("/api/lessons", headers=headers).json()
-        assert page["providers_locked"] is (not named)
+    page = site.c.get("/api/lessons", headers=OWNER).json()
+    assert page["providers_locked"] is False and site.c.get("/api/lessons").json()["providers_locked"] is True
+    for headers in (None, {"X-Owner-Password": "not-the-password"}, OWNER):
         results, blob = ask(site, [("payer_rules", {"view": "lessons"}), ("payer_rules", {"view": "lessons", "code": "99214"})], headers)
         (e1, got), (e2, one_code) = results
         assert not e1 and not e2
@@ -542,11 +611,11 @@ def test_what_the_note_reviews_found_missing_is_the_lessons_route_with_its_owner
         assert [(g["code"], g["label"], g["notes_fell_short"], g["dollars"], g["not_appealable"]) for g in got["codes"]] == \
             [(g["code"], g["label"], g["n"], dollars(g["cents"]), g["lost_n"]) for g in page["codes"]]
         assert [[p["payer"] for p in g["payers"]] for g in got["codes"]] == [[p["payer_group"] for p in g["payers"]] for g in page["codes"]]
+        assert [[(c["name"], c["notes"]) for c in g.get("clinicians", [])] for g in got["codes"]] == \
+            [[(p["name"], p["n"]) for p in g.get("providers") or []] for g in page["codes"]]
+        assert got["codes"][0]["clinicians"] == [{"name": "Test Provider", "notes": 2}] and "TEST PROVIDER" in blob.upper()
+        assert "clinicians" not in got, headers                    # no line saying they open with the owner's password
         assert [g["code"] for g in one_code["codes"]] == ["99214"]
-        if named:
-            assert got["codes"][0]["clinicians"] == [{"name": "Test Provider", "notes": 2}] and "TEST PROVIDER" in blob.upper()
-        else:
-            assert "clinicians" not in got["codes"][0] and "owner's password" in got["clinicians"] and "TEST PROVIDER" not in blob.upper()
         assert any(w.startswith("The note for [a name], [a name] on [") for w in got["codes"][0]["missing"])
         assert not leaks(blob, PATIENT_SECRETS + CLAIM_SECRETS)
 
@@ -729,17 +798,22 @@ def test_the_clinicians_denial_rates_are_the_results_tabs(clinic):
     assert '"npi"' not in json.dumps(got) and ANN not in json.dumps(got)
 
 
-def test_the_clinicians_figures_open_with_the_owners_password_both_ways(clinic):
+def test_the_clinicians_figures_answer_everyone_in_ask_while_the_tab_keeps_its_password(clinic):
+    """The Providers tab and the clinicians' denial rates open with the owner's password; Ask answers them for anyone
+    signed in, whatever password comes with the question (the owner's decision of 7 Dec 2026: "Ask shouldn't be locked to
+    Owners"), with the same figures either way."""
     clinic.mp.setattr(clinic.api, "OWNER_PASSWORD", OWNER_PW)
     calls = [("providers", {"from": "2026-03", "to": "2026-04"}), ("providers", {"view": "trend"}), ("providers", {"view": "recent"}),
              ("providers", {"view": "denials"}), ("provider", {"who": "ann"})]
     for path in ("/api/activity/overview", "/api/activity/trend", "/api/activity/recent", "/api/results/denials/clinicians"):
         assert clinic.c.get(path).status_code == 403 and clinic.c.get(path, headers=OWNER).status_code == 200
-    shut, blob = ask(clinic, calls)
-    assert [e for e, _ in shut] == [True] * 5 and all("owner's password" in g["error"] for _, g in shut)
-    assert "ALPHA" not in blob.upper() and "BRAVO" not in blob.upper()
-    open_, _blob = ask(clinic, calls, OWNER)
-    assert [e for e, _ in open_] == [False] * 5 and len(open_[0][1]["providers"]) == 2
+    answers = []
+    for headers in (None, {"X-Owner-Password": "not-the-password"}, OWNER):
+        got, blob = ask(clinic, calls, headers)
+        assert [e for e, _ in got] == [False] * 5 and len(got[0][1]["providers"]) == 2, got
+        assert "ALPHA" in blob.upper() and "BRAVO" in blob.upper()
+        answers.append([g for _, g in got])
+    assert answers[0] == answers[1] == answers[2]
 
 
 def test_the_clinicians_on_the_serverless_dashboard_copy(clinic):
@@ -761,6 +835,76 @@ def test_the_clinicians_on_the_serverless_dashboard_copy(clinic):
 def test_a_bad_clinician_question_is_told_to_the_model(clinic, call):
     (err, got), = ask(clinic, [call])[0]
     assert err is True and got["error"]
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_a_clinician_named_before_the_provider_tables_are_built_is_told_the_tabs_words(site, host):
+    """Before the provider tables are built (a store before the run that builds them, a dashboard copy before the tidy
+    pass), the Providers tab says they are built by the next analysis run. A question that names a clinician says the
+    same: the tab's readiness comes before the name is looked up (the review of 7 Dec 2026: the look-up read a table not
+    there yet, and the whole question failed with a 502)."""
+    if host == "serverless":
+        served(site)
+    out, err = site.chat.run_tool("providers", {}, {"files": []})
+    assert err and "built by the next analysis run" in out["error"], out
+    results, _blob = ask(site, [("providers", {"who": "ann"}), ("provider", {"who": "ann"}), ("providers", {"view": "overview", "who": "x"})])
+    assert [(e, g.get("error")) for e, g in results] == [(True, out["error"])] * 3
+
+
+@pytest.mark.parametrize("call,view,extra", [
+    (("providers", {"view": "trend", "who": "ann"}), "trend", "who"),
+    (("providers", {"view": "trend", "from": "2026-01", "to": "2026-02"}), "trend", "from, to"),
+    (("providers", {"view": "recent", "who": "ann"}), "recent", "who"), (("providers", {"view": "denials", "from": "2026-03"}), "denials", "from"),
+    (("providers", {"view": "overview", "metric": "per_day"}), "overview", "metric"), (("providers", {"by": "month"}), "overview", "by"),
+    (("payer_rules", {"view": "faxes", "payer": "Humana"}), "faxes", "payer"),
+    (("payer_rules", {"view": "lessons", "payer": "Anthem / BCBS"}), "lessons", "payer"),
+    (("payer_rules", {"view": "why_unpaid", "payer": "Humana", "code": "17110", "request": "corrected_claim"}), "why_unpaid", "request"),
+    (("payer_rules", {"payer": "Humana", "code": "17110"}), "route", "code")])
+def test_an_input_a_view_does_not_take_is_named_never_dropped(clinic, call, view, extra):
+    """A view answers only for the inputs it takes. The trend, the recent weeks and the denial rates are every
+    clinician's over every period, and the Faxes page and the lessons are every payer's: a clinician, months or a payer
+    given to them would read as that one's figures, so the call is told in words, as ask_rates and ask_money tell theirs
+    (the review of 7 Dec 2026: they answered with the figures of the call without them and said nothing)."""
+    (err, got), = ask(clinic, [call])[0]
+    assert err is True and got["error"].startswith(f"The {view} view does not take {extra}; it takes "), got
+
+
+def test_item_and_a_payers_rules_before_the_first_analysis_say_so_in_words(tmp_path, monkeypatch, register):
+    """Before the first analysis a server's store file holds no table yet (the review of 7 Dec 2026: item and payer_rules
+    read the items' table, sqlite3.OperationalError escaped run_tool and the question failed with a 502). Each says in
+    words that nothing is analysed yet, as Today does; a reason code's meaning needs no store and still answers; and
+    the empty dashboard copy a serverless host starts from answers too."""
+    import remitwatch.api as api_mod
+    from remitwatch import api_chat, cloud
+    from remitwatch.api_chat import NOT_ANALYSED
+    db = str(tmp_path / "bare.sqlite")
+    sqlite3.connect(db).close()
+    monkeypatch.setattr(api_mod, "DB_PATH", db)
+    _chat_env(monkeypatch, api_mod)
+    site = types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, mod=register, mp=monkeypatch, db=db, tmp=tmp_path)
+    calls = [("item", {"id": "ab" * 12}), ("item", {"id": "ab" * 12, "part": "route"}), ("payer_rules", {"payer": "Humana"}),
+             ("payer_rules", {"payer": "Humana", "request": "corrected_claim"}),
+             ("payer_rules", {"view": "why_unpaid", "payer": "Humana", "code": "17110"}), ("payer_rules", {"view": "lessons"}),
+             ("payer_rules", {"view": "faxes"})]
+    results, _blob = ask(site, calls + [("item", {"code": "CO-197"})])
+    assert [(e, g.get("error")) for e, g in results[:-1]] == [(True, NOT_ANALYSED)] * len(calls)
+    assert results[-1][0] is False and results[-1][1]["reason"]["code"] == "197"
+    monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+    monkeypatch.setenv("REMITWATCH_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    results, _blob = ask(site, calls)
+    assert len(results) == len(calls) and all(not e or g["error"] for e, g in results)
+
+
+def test_why_a_payer_does_not_pay_a_code_on_items_with_no_code_columns_is_refused_in_words(site):
+    """An items' table that names no code column (a store whose analysis has not written them) has nothing to look the
+    code up in: the view says so in words, never a query with an empty condition (a syntax error, a failed question)."""
+    run_sql(site, "CREATE TABLE findings_kept AS SELECT * FROM findings")
+    run_sql(site, "DROP TABLE findings")
+    run_sql(site, "CREATE TABLE findings (finding_id TEXT, payer_group TEXT, status TEXT, shortfall_cents INTEGER, stale INTEGER)")
+    run_sql(site, "INSERT INTO findings SELECT finding_id, payer_group, status, shortfall_cents, stale FROM findings_kept")
+    (err, got), = ask(site, [("payer_rules", {"view": "why_unpaid", "payer": "Anthem / BCBS", "code": "99214"})])[0]
+    assert err is True and got["error"] == __import__("remitwatch.api_chat", fromlist=["x"]).NOT_ANALYSED
 
 
 def test_the_tools_ask_had_still_answer_as_they_did(clinic):

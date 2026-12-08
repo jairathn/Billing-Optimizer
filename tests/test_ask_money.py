@@ -2,7 +2,9 @@
 (the Write-off policy page and the money EMA wrote off with no decision). Each tool's figures are the page route's own,
 read through the route on the same invented store, on the server's store and on the serverless dashboard copy; nothing
 patient-level reaches the model (no patient name, member id, record number, claim id, takeback reference, check or trace
-number, note a person typed, or date of one claim); a bad input is told to the model, never a 500; the pages ask for no
+number, or note a person typed), and a day goes out as its month or as days from today; a bad input is told to the model,
+never a 500, and so is a site before its first analysis; a payer's, a reason's or a month's money given up is its own;
+the pages ask for no
 owner's password, and neither do the tools; the words are the pages' own. Two invented worlds, each built once: 835s with
 payment fees, takebacks, MIPS and the 2% reduction (built here), and EMA's reports with write-offs (tests/test_ema_pages2's
 world) with a decision, hidden reasons and a few invented policy rows. The model is a scripted stand-in: no call leaves
@@ -12,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import shutil
 import sqlite3
 import types
 from pathlib import Path
@@ -88,8 +91,9 @@ def _copy_for_serverless(root: Path, db: str) -> str:
 
 
 def _store_secrets(db: str) -> set[str]:
-    """Every date of one claim the store holds (service, payment, filing and dispute-by days) and every claim id and
-    takeback reference: none may reach the model."""
+    """Every claim id and takeback reference the store holds, which may never reach the model, and every day of one claim
+    (service, payment, filing and dispute-by days), which goes out as its month or as days from today: the tools' one form
+    for a date (with today's date in Ask's instructions that tells the date, which the pages show too)."""
     conn = sqlite3.connect(db)
     try:
         out = set()
@@ -243,7 +247,8 @@ def _serve(monkeypatch, world, host: str, tmp_path):
     through a fresh ServingCopy; the money tools registered as api_chat._plug registers a tool module."""
     _env(monkeypatch)
     api, _c = _api_on(monkeypatch, world.db)
-    monkeypatch.setattr(api_chat, "TOOLS", api_chat.TOOLS + ask_money.TOOLS)
+    mine = {t["name"] for t in ask_money.TOOLS}
+    monkeypatch.setattr(api_chat, "TOOLS", [t for t in api_chat.TOOLS if t["name"] not in mine] + ask_money.TOOLS)
     monkeypatch.setattr(api_chat, "RUN", dict(api_chat.RUN, **ask_money.RUN))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
     monkeypatch.setenv("REMITWATCH_TMP", str(tmp_path / "scratch"))
@@ -253,8 +258,8 @@ def _serve(monkeypatch, world, host: str, tmp_path):
         monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
     c = TestClient(api.app)
 
-    def run(name: str, args: dict, owner: bool = False) -> dict:
-        out, err = api_chat.run_tool(name, args, {"files": [], "owner": owner})
+    def run(name: str, args: dict) -> dict:
+        out, err = api_chat.run_tool(name, args, {"files": []})
         assert not err, out
         return out
 
@@ -431,6 +436,143 @@ def test_given_up_says_when_the_self_check_has_not_counted_yet(pay_site):
     assert got["ready"] is False and "next analysis run" in got["message"]
 
 
+# the self-check's stored count (meta selfcheck:given_up, in the run's own shape): two payers, two reasons, two months of
+# service, every cell kept
+GIVEN_UP = {"at": "2026-12-01T10:00:00+00:00", "today": "2026-12-01", "week": "2026-W49", "cents": 50000, "recoverable_cents": 20000,
+            "lost_cents": 30000, "items": 3, "n": 3, "window_from_payer_cents": 1500, "window_unknown_cents": 0, "with_no_item_cents": 1000,
+            "rows": [{"payer_group": "Humana", "reason": "16", "month": "2025-03", "recoverable_cents": 0, "lost_cents": 30000, "items": 2},
+                     {"payer_group": "Anthem / BCBS", "reason": "197", "month": "2025-06", "recoverable_cents": 20000, "lost_cents": 0,
+                      "items": 1}],
+            "by_payer": [{"payer_group": "Humana", "recoverable_cents": 0, "lost_cents": 30000, "items": 2},
+                         {"payer_group": "Anthem / BCBS", "recoverable_cents": 20000, "lost_cents": 0, "items": 1}],
+            "by_reason": [{"reason": "16", "recoverable_cents": 0, "lost_cents": 30000, "items": 2},
+                          {"reason": "197", "recoverable_cents": 20000, "lost_cents": 0, "items": 1}],
+            "by_month": [{"month": "2025-03", "recoverable_cents": 0, "lost_cents": 30000, "items": 2},
+                         {"month": "2025-06", "recoverable_cents": 20000, "lost_cents": 0, "items": 1}],
+            "weeks": [{"week": "2026-W49", "cents": 50000, "recoverable_cents": 20000, "lost_cents": 30000, "items": 3}],
+            "by_staff": {"items": 1, "cents": 4500, "recoverable_cents": 4500, "lost_cents": 0}}
+
+
+def _given_up_site(policy_world, monkeypatch, tmp_path, host, stored, staff=False):
+    """The policy world with the self-check's stored count set to `stored`, and (staff) a second write-off a person
+    decided, for another payer and already past its window: on a server, or on the dashboard copy built from it."""
+    root = tmp_path / "gu"
+    root.mkdir()
+    db = str(root / "w.sqlite")
+    shutil.copyfile(policy_world.db, db)
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('selfcheck:given_up', ?)", (json.dumps(stored),))
+        if staff:
+            _insert(conn, {"finding_id": "5af85af85af85af85af85af8", "signal": "DENIED_AUTH", "category": "denial", "severity": "medium",
+                           "actionable": "appeal", "title": "Staff write-off", "payer_group": "Humana", "payer_name": "HUMANA TEST",
+                           "carc": "16", "procedure_code": "99213", "shortfall_cents": 7000, "status": "open", "stale": 0,
+                           "state_rule": "staff_writeoff", "work_state": "accepted", "closes_on": (T - dt.timedelta(days=10)).isoformat()})
+        conn.commit()
+    finally:
+        conn.close()
+    world = types.SimpleNamespace(db=db, state=_copy_for_serverless(root, db), secrets=[])
+    return _serve(monkeypatch, world, host, tmp_path)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_money_given_up_for_one_payer_reason_or_month_is_worked_out_from_the_self_checks_cells(policy_world, monkeypatch, tmp_path, host):
+    """Asked for one payer, the totals and the lists are that payer's, worked out from the self-check's own cells (payer,
+    reason and month of service), not every payer's under its name (the review of 7 Dec 2026: only by_payer and the cells
+    were narrowed). What the self-check keeps for every payer together (the weeks, the windows judged, the staff's
+    decisions) is given apart and named so."""
+    site = _given_up_site(policy_world, monkeypatch, tmp_path, host, GIVEN_UP)
+    got = site.run("policy", {"view": "given_up", "payer": "anthem"})
+    assert (got["items"], got["dollars"], got["still_recoverable_dollars"], got["lost_dollars"]) == (1, 200.0, 200.0, 0.0)
+    assert [(r["payer"], r["items"], r["dollars"]) for r in got["by_payer"]] == [("Anthem / BCBS", 1, 200.0)]
+    assert [(r["reason"], r["dollars"]) for r in got["by_reason"]] == [("197", 200.0)]
+    assert [(r["service_month"], r["dollars"]) for r in got["by_service_month"]] == [("2025-06", 200.0)]
+    assert [c["payer"] for c in got["cells"]] == ["Anthem / BCBS"] and "every cell" in got["worked_out_from"]
+    for key in ("weeks", "window_judged_by_the_payers_appeal_window_dollars", "written_off_at_posting_with_no_item_dollars",
+                "staff_decided_when_counted"):
+        assert key not in got, key
+    apart = got["every_payer"]
+    assert "every payer" in apart["words"] and [w["dollars"] for w in apart["weeks"]] == [500.0]
+    assert apart["window_judged_by_the_payers_appeal_window_dollars"] == 15.0 and apart["staff_decided_when_counted"]["dollars"] == 45.0
+    # a reason and a month narrow it the same way
+    sixteen = site.run("policy", {"view": "given_up", "reason": "CO-16"})
+    assert (sixteen["items"], sixteen["dollars"], sixteen["lost_dollars"]) == (2, 300.0, 300.0)
+    assert [r["payer"] for r in sixteen["by_payer"]] == ["Humana"] and [r["service_month"] for r in sixteen["by_service_month"]] == ["2025-03"]
+    june = site.run("policy", {"view": "given_up", "month": "2025-06", "payer": "humana"})
+    assert (june["items"], june["dollars"], june["by_payer"], june["cells"]) == (0, 0.0, [], [])
+    # no filter: the self-check's own figure, whole, as the Data tab shows it
+    whole = site.run("policy", {"view": "given_up"})
+    assert (whole["items"], whole["dollars"]) == (3, 500.0) and "every_payer" not in whole and whole["weeks"]
+
+
+def test_money_given_up_for_one_payer_says_when_the_self_check_kept_only_its_largest_cells(policy_world, monkeypatch, tmp_path):
+    """The self-check keeps its 200 largest cells: when its whole is more than they hold, a payer's figure worked out from
+    them is said to be so, with what the smaller cells hold beside it."""
+    stored = dict(GIVEN_UP, cents=53000, lost_cents=33000, items=5, n=5)       # 2 more items, $30, in cells it did not keep
+    site = _given_up_site(policy_world, monkeypatch, tmp_path, "server", stored)
+    got = site.run("policy", {"view": "given_up", "payer": "anthem"})
+    assert (got["items"], got["dollars"]) == (1, 200.0)
+    assert "200 largest" in got["worked_out_from"] and "2 more items" in got["worked_out_from"] and "$30.00" in got["worked_out_from"]
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_the_staffs_write_offs_for_one_payer_are_that_payers_own(policy_world, monkeypatch, tmp_path, host):
+    """Asked for one payer (or reason), the staff's write-offs are that payer's: the totals add up the rows that match
+    (the page holds every row), and the owner's switches and the nothing-at-stake floor are named as the whole site's
+    (the review of 7 Dec 2026: the totals stayed every payer's with nothing said)."""
+    site = _given_up_site(policy_world, monkeypatch, tmp_path, host, GIVEN_UP, staff=True)
+    whole = site.run("policy", {"view": "staff"})
+    assert (whole["items"], whole["dollars"], whole["still_recoverable_dollars"], whole["lost_dollars"]) == (2, 115.0, 45.0, 70.0)
+    anthem = site.run("policy", {"view": "staff", "payer": "anthem"})
+    assert (anthem["items"], anthem["dollars"], anthem["still_recoverable_dollars"], anthem["lost_dollars"]) == (1, 45.0, 45.0, 0.0)
+    assert [r["payer"] for r in anthem["rows"]] == ["Anthem / BCBS"] and "whole site" in anthem["every_payer"]
+    humana = site.run("policy", {"view": "staff", "reason": "16"})
+    assert (humana["items"], humana["dollars"], humana["lost_dollars"]) == (1, 70.0, 70.0) and "every_payer" not in whole
+
+
+@pytest.mark.parametrize("view,flt", [("patterns", {"payer": "anthem"}), ("patterns", {"code": "99213"}), ("rarely_paid", {"payer": "anthem"}),
+                                      ("contractual", {"reason": "97"}), ("hidden", {"payer": "anthem"})])
+def test_a_policy_views_totals_line_under_a_filter_is_named_as_the_whole_pages(policy_site, view, flt):
+    """The Write-off policy page's totals line (and the hidden reasons' line) counts every payer, reason and code: with a
+    filter the rows are those that match, and the answer says the totals are the whole page's, never leaving them to
+    read as the filter's own (as the fees view says of its totals)."""
+    whole = policy_site.run("policy", {"view": view})
+    got = policy_site.run("policy", dict(flt, view=view))
+    assert "whole page" in got["filter_words"] and "filter_words" not in whole
+    for key in ("totals", "waiting_for_your_decision", "reasons_hidden", "items_hidden"):
+        assert got.get(key) == whole.get(key), key
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_the_payments_views_before_the_first_analysis_say_so_in_words(host, monkeypatch, tmp_path):
+    """Before the first analysis a server's store file holds no table yet: every payments view says in words that nothing
+    is analysed yet, as the Fees tab does (the review of 7 Dec 2026: sqlite3.OperationalError escaped run_tool and the
+    question failed with a 502); the Write-off policy page's views answer in their own words. A serverless host starts
+    from the empty dashboard copy, and answers."""
+    import remitwatch.api as api
+    from remitwatch.api_chat import NOT_ANALYSED
+    _env(monkeypatch)
+    db = str(tmp_path / "bare.sqlite")
+    sqlite3.connect(db).close()
+    for k, v in (("DB_PATH", db), ("PASSWORD", ""), ("OWNER_PASSWORD", ""), ("SHOW_PHI", False), ("_FAILED", {})):
+        monkeypatch.setattr(api, k, v)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    if host == "serverless":
+        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(tmp_path / "state"))
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    calls = [("payments", {"view": v}) for v in ask_money.PAY_VIEWS] + [("policy", {"view": v}) for v in ask_money.POLICY_VIEWS]
+    fake = FakeClient([([tool_use(n, a, f"t{i}") for i, (n, a) in enumerate(calls)], "tool_use"), ([text("Nothing yet.")], "end_turn")])
+    monkeypatch.setattr(api_chat, "_client", lambda: fake)
+    r = TestClient(api.app).post("/api/chat", json={"messages": [{"role": "user", "text": "Fees?"}]}, headers=XHR)
+    assert r.status_code == 200, r.text
+    results = tool_results(fake.sent)
+    assert len(results) == len(calls) and all(not e or g["error"] for e, g in results)
+    if host == "server":
+        assert [(e, g.get("error")) for e, g in results[:len(ask_money.PAY_VIEWS)]] == [(True, NOT_ANALYSED)] * len(ask_money.PAY_VIEWS)
+        assert not any(e for e, _g in results[len(ask_money.PAY_VIEWS):])
+
+
 def test_write_off_patterns_and_their_totals_are_the_policy_pages_own(policy_site):
     t = policy_site.c.get("/api/ema/policy").json()
     got = policy_site.run("policy", {"view": "patterns", "limit": 25})
@@ -581,8 +723,8 @@ def test_the_pages_ask_no_owners_password_and_neither_do_the_tools(world, calls,
     assert r1.status_code == r2.status_code == 200
     without, with_it = tool_results(f1.sent), tool_results(f2.sent)
     assert not any(e for e, _ in without) and without == with_it
-    # and with the password open in the request the tools answer the same as without it
-    assert [site.run(n, a, owner=True) for n, a in calls] == [site.run(n, a, owner=False) for n, a in calls]
+    # and the tools themselves answer the same: Ask is not locked to the owner (the owner's decision of 7 Dec 2026)
+    assert [site.run(n, a) for n, a in calls] == [out for _e, out in without]
 
 
 # ------------------------------------------------------------------------------------------------------- bad inputs
@@ -645,9 +787,9 @@ def test_the_words_are_the_pages_own():
 
 # ------------------------------------------------------------------------------------------------- the tools themselves
 def test_the_tool_definitions_are_plain_and_closed():
-    names = {t["name"] for t in api_chat.TOOLS}
+    others = {t["name"] for t in api_chat.TOOLS if t not in ask_money.TOOLS}       # Ask's other tools: no name taken twice
     for t in ask_money.TOOLS:
-        assert set(t) == {"name", "description", "input_schema"} and t["name"] not in names
+        assert set(t) == {"name", "description", "input_schema"} and t["name"] not in others
         assert t["input_schema"]["additionalProperties"] is False and t["input_schema"]["type"] == "object"
         assert len(t["description"]) < 1500 and "\u2014" not in t["description"]          # house style: no em dash
         assert set(t["input_schema"]["properties"]["view"]["enum"]) == set(
@@ -655,11 +797,13 @@ def test_the_tool_definitions_are_plain_and_closed():
     assert set(ask_money.RUN) == {t["name"] for t in ask_money.TOOLS}
 
 
-def test_api_chat_plugs_the_module_in_as_the_integrator_will_register_it(monkeypatch):
+def test_api_chat_plugs_the_module_in(monkeypatch):
+    """Ask registers the module (api_chat.TOOL_MODULES) once: plugging it in again changes nothing."""
+    assert "ask_money" in api_chat.TOOL_MODULES
+    assert [t for t in api_chat.TOOLS if t["name"] in ("payments", "policy")] == ask_money.TOOLS
+    assert api_chat.RUN["payments"] is ask_money.tool_payments and api_chat.RUN["policy"] is ask_money.tool_policy
     monkeypatch.setattr(api_chat, "TOOLS", list(api_chat.TOOLS))
     monkeypatch.setattr(api_chat, "RUN", dict(api_chat.RUN))
-    monkeypatch.setattr(api_chat, "TOOL_MODULES", ("ask_money",))
     before = [t["name"] for t in api_chat.TOOLS]
     api_chat._plug()
-    assert [t["name"] for t in api_chat.TOOLS] == before + ["payments", "policy"]
-    assert api_chat.RUN["payments"] is ask_money.tool_payments and api_chat.RUN["policy"] is ask_money.tool_policy
+    assert sorted(t["name"] for t in api_chat.TOOLS) == sorted(before) and len(before) == len(set(before))

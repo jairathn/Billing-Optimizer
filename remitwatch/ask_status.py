@@ -13,11 +13,11 @@ Each tool runs the page's own code, called the way the page's route calls it, so
 
 What reaches the model is built from a whitelist of fields: counts, dollars (never cents), codes, payer groups, months, the
 words the pages use and the rules' own sentences. A sentence goes through _say first: every written day becomes a count of
-days from today (so no date of one claim, a service, a payment or a filing date, goes out; the tools give days from today
-for every date too), and a birth date, anything shaped like an id or a long number (api_chat's shapes for a typed
-question), and a patient's name the store holds written as a name, are masked. Never an item, a claim, a check or trace
-number, a file name a person chose, a self-check's or an alert's example items, or a run's error text (the Data tab shows
-it)."""
+days from today, the one form the tools give every date in (with today's date in Ask's instructions that tells the date,
+which the pages show too: Ask reads what the person asking may see, the owner's decision of 7 Dec 2026), and a birth date,
+anything shaped like an id or a long number (api_chat's shapes for a typed question), and a patient's name the store holds
+written as a name, are masked. Never an item, a claim, a check or trace number, a file name a person chose, a self-check's
+or an alert's example items, or a run's error text (the Data tab shows it)."""
 from __future__ import annotations
 
 import datetime

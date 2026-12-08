@@ -1,12 +1,15 @@
 """Ask's collections tool (remitwatch/api_chat.py registers it): the practice's money by the month EMA posted it and by
-payer, from EMA's Production report, and EMA's A/R by age, by party and by payer group, from the A/R report, with the
+payer, from EMA's Production report, and EMA's A/R by age, by party, and insurance's by payer group as the panel draws it
+(patients' A/R is one row of by_party: the panel draws no patients' A/R by payer group), from the A/R report, with the
 reports' as-of dates and whether each is stale. It calls what the Results tab's Collections panel calls
-(practice_collections.figures, GET /api/collections), on the store or the dashboard's copy, so every figure is the panel's,
-in dollars. Everyone signed in sees it, as the Results tab (no owner's password).
+(practice_collections.figures, GET /api/collections, with the months as asked), on the store or the dashboard's copy, so
+every figure is the panel's, in dollars. Everyone signed in sees it, as the Results tab (no owner's password).
 
 Summaries only, each built from a whitelist of fields: months, payer groups, parties, age bands, counts, dollars and the
-reports' own as-of dates. Never a ledger line, a payment, an A/R row, a claim id, a check number or a date of one claim.
-Patient payments by clinician cannot be had (EMA's postings carry no clinician): the tool says so."""
+reports' own as-of dates (the Production report's is its newest posting's day, which can be one claim's own day: the panel
+shows it beside every EMA figure, and Ask reads what the person asking may see on the pages). Never a ledger line, a
+payment, an A/R row, a claim id or a check number. Patient payments by clinician cannot be had (EMA's postings carry no
+clinician): the tool says so."""
 from __future__ import annotations
 
 from typing import Any
@@ -15,7 +18,9 @@ from .api_chat import MAX_LIST, ToolError, _api, _dollars, _text
 
 TOP = 15                    # payer groups one answer lists (the rest are counted, with their dollars)
 BY = ("month", "payer")
-PARTIES = ("insurance", "patient", "both")
+TAKES = ("from", "to", "by")
+PARTY_WORDS = ("The A/R by payer group is insurance's only, as the Results tab's Collections panel draws it; patients' A/R is "
+               "one row of by_party, by age.")
 
 TOOLS = [
     {"name": "collections",
@@ -24,17 +29,15 @@ TOOLS = [
                     "insurers paid, what patients paid, the two together (collected), the contractual adjustments, and "
                     "what was written off by the payer's reason, late filing apart; by month (by='month', newest first) or "
                     "by payer group over the months (by='payer'). From EMA's A/R report: the A/R by age (0 to 30, 31 to "
-                    "60, 61 to 90, 91 to 120, over 120 days from the aging date), for insurance and for patients, and by "
-                    "payer group. With each report's as-of date and whether it is stale, and what cannot be had on this "
+                    "60, 61 to 90, 91 to 120, over 120 days from the aging date), for insurance and for patients, and "
+                    "insurance's by payer group. With each report's as-of date and whether it is stale, and what cannot be had on this "
                     "site and why. Use it for total collections, patient payments, write-offs and the A/R. Months are "
                     "YYYY-MM; the default is this month and the twelve before it. Patient payments by clinician cannot "
                     "be had (use providers for what insurers paid on a clinician's services).",
      "input_schema": {"type": "object", "properties": {
          "from": {"type": "string", "description": "First posted month, YYYY-MM."},
          "to": {"type": "string", "description": "Last posted month, YYYY-MM."},
-         "by": {"type": "string", "enum": list(BY), "description": "month (default): each posted month; payer: each payer group over the months."},
-         "party": {"type": "string", "enum": list(PARTIES),
-                   "description": "Whose A/R to give by payer group: insurance (default), patient, or both."}},
+         "by": {"type": "string", "enum": list(BY), "description": "month (default): each posted month; payer: each payer group over the months."}},
          "additionalProperties": False}},
 ]
 
@@ -66,7 +69,7 @@ def _ar_row(r: dict) -> dict:
             "of_which_on_lines_ema_shows_denied": _dollars(r["denied_cents"])}
 
 
-def _ar(ar: dict, party: str) -> dict:
+def _ar(ar: dict) -> dict:
     out: dict = {"available": bool(ar["available"])}
     if not ar["available"]:
         out["why"] = ar["why"]
@@ -80,7 +83,7 @@ def _ar(ar: dict, party: str) -> dict:
         out["window_words"] = ar["window_words"]
     if ar["data_tab"] is not None:
         out["same_as_the_data_tabs_insurance_a_r"] = bool(ar["data_tab"]["matches"])
-    rows = [r for r in ar["by_payer"] if party == "both" or r["party"] == party]
+    rows = [r for r in ar["by_payer"] if r["party"] == "insurance"]           # as the panel draws it: insurance's only
     out["by_payer"] = [dict(_ar_row(r), party=r["party"], payer=r["payer"]) for r in rows[:TOP]]
     if len(rows) > TOP:
         rest = rows[TOP:]
@@ -90,20 +93,24 @@ def _ar(ar: dict, party: str) -> dict:
 
 def tool_collections(args: dict, ctx: dict) -> dict:
     from . import practice_collections as pc
+    if args.get("party") not in (None, "", "insurance"):
+        raise ToolError(PARTY_WORDS)
+    extra = sorted(k for k in args if k not in TAKES and k != "party")
+    if extra:
+        raise ToolError(f"The collections tool takes from, to and by; not {', '.join(extra)}.")
     a, b = _month(args.get("from")), _month(args.get("to"))
     by = args.get("by") or "month"
     if by not in BY:
         raise ToolError("by is month or payer.")
-    party = args.get("party") or "insurance"
-    if party not in PARTIES:
-        raise ToolError("party is insurance, patient or both.")
-    try:
-        a, b = pc.span(a, b)            # the panel's own default and order, so the figures are the ones it shows
-    except ValueError:
-        raise ToolError("Months are YYYY-MM, e.g. 2026-01.") from None
     conn = _api().db()
     try:
+        # the months as asked, worked out once where the panel works them out (GET /api/collections hands figures the
+        # months it was given), so the default, the order and the figures are the panel's
         d = pc.figures(conn, a, b)
+    except ValueError as exc:
+        from . import runlog
+        runlog.caught(exc, "ask_collections.figures", level="warning")
+        raise ToolError("Months are YYYY-MM, e.g. 2026-01.") from None
     finally:
         conn.close()
     words = d["reasons"]
@@ -118,7 +125,7 @@ def tool_collections(args: dict, ctx: dict) -> dict:
     else:
         prod["why"] = p["why"]
     out: dict = {"from": d["from"], "to": d["to"], "basis": d["basis"], "production": prod,
-                 "clinicians": d["clinicians"], "ar": _ar(d["ar"], party)}
+                 "clinicians": d["clinicians"], "ar": _ar(d["ar"])}
     if p["available"] and d["totals"] is not None:
         out["totals"] = _money(d["totals"], words)
         out["adds_up"] = bool(d["reconciled"]["adds_up"])

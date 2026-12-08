@@ -12,12 +12,15 @@
   found missing (lessons.summarize, as GET /api/lessons calls it) and the Faxes page as counts (api.faxes_list,
   api.fax_payers).
 - providers and provider: the Providers tab (activity.overview, trend, recent and detail through api._activity, as the
-  /api/activity routes call them) and the clinicians' denial rates (api_results.results_denials_clinicians), behind the
-  owner's password exactly where those routes are.
+  /api/activity routes call them) and the clinicians' denial rates (api_results.results_denials_clinicians), for everyone
+  signed in: Ask is not locked to the owner (the owner's decision of 7 Dec 2026), though those routes keep the owner's
+  password. The lessons view names the clinicians for everyone too.
 
 Every answer is built from a list of fields, never a page's row as it comes: no patient's name or initials, record or
-member number, claim id, check or trace number, note or fax text, file name, or date of one claim (days from today
-instead). The rules' own sentences go out with each date turned into days from today, the item's own claim numbers and
+member number, claim id, check or trace number, note or fax text, or file name. A date is given as days from today, the
+one form every tool uses; with today's date in Ask's instructions that tells the date, which the person asking may see on
+the pages too (the owner's decision of 7 Dec 2026: Ask reads what the person asking may see). The rules' own sentences go
+out with each date turned into days from today, the item's own claim numbers and
 check tails taken out, and Ask's masker (api_chat.mask_question) over the rest. The labels are the pages' own: the
 Python tables (states.LABELS, insights.SIGNAL_LABELS, WORK_TYPES, STATUS_LABELS) and, for words only a page script
 holds, its label tables read from the script itself (static/features.js, faxes.js, providers.js, desk.js). Dollars,
@@ -32,13 +35,17 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from .api_chat import (FID, MAX_LIST, ToolError, _activity, _api, _dollars, _months, _owner, _owner_signals, _text, _who,
-                       mask_question)
+from .api_chat import (FID, MAX_LIST, NOT_ANALYSED, ToolError, _activity, _api, _dollars, _given, _months, _need_analysis,
+                       _owner_signals, _text, _who, mask_question)
 
 STATIC = Path(__file__).with_name("static")
 PARTS = ("all", "next_step", "why_ranked", "codes", "history", "faxes", "route", "why_unpaid", "ema")
-VIEWS = ("route", "why_unpaid", "lessons", "faxes")
-PROVIDER_VIEWS = ("overview", "trend", "recent", "denials")
+# the inputs each view takes: one it does not take is told to the model, never dropped (the trend, the recent weeks and
+# the denial rates are every clinician's over every period, the Faxes page and the lessons every payer's)
+VIEW_TAKES = {"route": {"payer", "request"}, "why_unpaid": {"payer", "code"}, "lessons": {"code"}, "faxes": set()}
+PROVIDER_TAKES = {"overview": {"from", "to", "who"}, "trend": {"by", "metric"}, "recent": set(), "denials": set()}
+VIEWS = tuple(VIEW_TAKES)
+PROVIDER_VIEWS = tuple(PROVIDER_TAKES)
 MAX_ROWS = 10               # rows of one list an item's answer carries (newest first), the rest counted
 MAX_MONTHS = 24             # months or quarters a clinician's series carries, newest first
 WORDS_CAP = 600             # characters of one sentence the rules wrote
@@ -408,7 +415,9 @@ def _history(page: dict, fid: str, secrets: tuple) -> dict:
     try:
         from . import api_ops
         dec = api_ops.finding_decisions(fid, "ask")
-    except HTTPException:
+    except HTTPException as exc:        # the store out of reach just now: the people's history still goes, said in the log
+        from . import runlog
+        runlog.caught(exc, "ask_items.history", level="warning")
         dec = {"items": []}
     rows, left = _newest((dec or {}).get("items") or [])
     out["automatic"] = [{"kind": d.get("kind"), "rule": _said(d.get("rule"), secrets, 120), "rule_version": d.get("rule_version"),
@@ -654,6 +663,7 @@ def tool_item(args: dict, ctx: dict) -> dict:
         return code_meaning(code)
     if not FID.fullmatch(fid):
         raise ToolError("An item id is 24 letters and digits, as list_items gives it.")
+    _need_analysis()
     out = item_answer(fid, part)
     if code not in (None, ""):
         out["code_meaning"] = code_meaning(code)
@@ -749,6 +759,8 @@ def _why_view(args: dict) -> dict:
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
         codes = " OR ".join(f"{c} = ?" for c in ("procedure_code", "billed_code", "original_procedure_code") if c in cols)
+        if not codes:           # no items' table yet, or one that names no code: nothing to look the code up in
+            raise ToolError(NOT_ANALYSED)
         stale = " AND COALESCE(stale, 0) = 0" if "stale" in cols else ""
         cur = conn.execute(f"""SELECT * FROM findings WHERE payer_group = ? AND ({codes}) AND status IN ('open', 'in_progress'){stale}
                                ORDER BY COALESCE(shortfall_cents, 0) DESC, finding_id LIMIT 1""",
@@ -780,15 +792,15 @@ def _why_view(args: dict) -> dict:
     return out
 
 
-def _lessons_view(args: dict, ctx: dict) -> dict:
-    """What the note reviews found missing, by code, as GET /api/lessons gives it: the clinicians only where the owner's
-    password is open (the route's own rule)."""
+def _lessons_view(args: dict) -> dict:
+    """What the note reviews found missing, by code, as GET /api/lessons gives it with the owner's password: the
+    clinicians named for everyone signed in, since Ask is not locked to the owner (the owner's decision of 7 Dec 2026),
+    though the route itself keeps them behind the password."""
     from . import lessons
-    named = bool(ctx.get("owner"))
     code = _text(args.get("code"), 12).upper() if args.get("code") not in (None, "") else ""
     conn = _api().db()
     try:
-        got = lessons.summarize(conn, with_providers=named)
+        got = lessons.summarize(conn, with_providers=True)
     finally:
         conn.close()
     groups = [g for g in got.get("codes") or [] if not code or str(g.get("code") or "").upper() == code]
@@ -798,15 +810,14 @@ def _lessons_view(args: dict, ctx: dict) -> dict:
            "codes": [{"code": g.get("code"), "label": g.get("label"), "notes_fell_short": g.get("n"), "dollars": _dollars(g.get("cents")),
                       "not_appealable": g.get("lost_n"), "not_appealable_dollars": _dollars(g.get("lost_cents")),
                       "payers": [{"payer": p.get("payer_group"), "notes": p.get("n")} for p in (g.get("payers") or [])[:8]],
-                      **({"clinicians": [{"name": p.get("name"), "notes": p.get("n")} for p in (g.get("providers") or [])[:8]]} if named else {}),
+                      **({"clinicians": [{"name": p.get("name"), "notes": p.get("n")} for p in (g.get("providers") or [])[:8]]}
+                         if g.get("providers") else {}),
                       "missing": [w for w in (_said(x, (), 240) for x in (g.get("gaps") or [])[:8]) if w],
                       "document_next_time": [w for w in (_said(x, (), 240) for x in (g.get("tips") or [])[:8]) if w],
                       "elements": [{"field": e.get("field"), "what": e.get("what")} for e in g.get("elements") or []],
                       "newest_days_ago": _ago(g.get("last"))} for g in shown]}
     if left:
         out["codes_left_out"] = left
-    if not named:
-        out["clinicians"] = "Which clinicians' notes fell short opens with the owner's password, as on the Providers tab."
     if code and not groups:
         out["words"] = f"No note review fell short for {code}."
     return out
@@ -874,12 +885,14 @@ def tool_payer_rules(args: dict, ctx: dict) -> dict:
     view = str(args.get("view") or "route")
     if view not in VIEWS:
         raise ToolError("Ask for view route, why_unpaid, lessons or faxes.")
+    _given(args, view, VIEW_TAKES)
+    _need_analysis()
     if view == "route":
         return _routes_view(args)
     if view == "why_unpaid":
         return _why_view(args)
     if view == "lessons":
-        return _lessons_view(args, ctx)
+        return _lessons_view(args)
     return _faxes_view()
 
 
@@ -1040,10 +1053,10 @@ def _denials(args: dict) -> dict:
 
 
 def tool_providers(args: dict, ctx: dict) -> dict:
-    _owner(ctx)
     view = str(args.get("view") or "overview")
     if view not in PROVIDER_VIEWS:
         raise ToolError("Ask for view overview, trend, recent or denials.")
+    _given(args, view, PROVIDER_TAKES)
     try:
         return {"overview": _overview, "trend": _trend, "recent": _recent, "denials": _denials}[view](args)
     except HTTPException:
@@ -1051,7 +1064,6 @@ def tool_providers(args: dict, ctx: dict) -> dict:
 
 
 def tool_provider(args: dict, ctx: dict) -> dict:
-    _owner(ctx)
     from . import activity
     pid = _who(args.get("who"))
     a, b = _months(args)
@@ -1123,7 +1135,7 @@ TOOLS = [
          "code": {"type": "string", "description": "A procedure code, for why_unpaid or lessons, e.g. 17110."}},
          "additionalProperties": False}},
     {"name": "providers", "description": (
-        "The Providers tab (behind the owner's password where the site has one). view overview (default): every clinician "
+        "The Providers tab, for everyone signed in. view overview (default): every clinician "
         "for a span of months of service (default this year to date): clinic days and days a week, patients and patients a "
         "week, patients per clinic day (median and spread, by state), new share, visit levels and the 99214/99215 and "
         "99204/99205 shares, downcoded per 100 visits, Medicare share, biopsies, slides read, panel and kept share, returns, "
@@ -1140,8 +1152,8 @@ TOOLS = [
                     "est_alone_high_share, biopsied_per_100_patients or allowed_per_patient."}}),
          "additionalProperties": False}},
     {"name": "provider", "description": (
-        "One clinician in detail for a span of months of service (YYYY-MM; default this year to date; behind the owner's "
-        "password): each month newest first, clinic days by size, weekdays, states worked in (from Medicare's jurisdiction, "
+        "One clinician in detail for a span of months of service (YYYY-MM; default this year to date): each month newest "
+        "first, clinic days by size, weekdays, states worked in (from Medicare's jurisdiction, "
         "not offices), the top codes with charges, allowed, insurer paid and denials, and the payer kinds. Give the "
         "clinician's name (or part of it) or the id the providers tool gives."),
      "input_schema": {"type": "object", "properties": dict(_MONTH_ARGS, who={"type": "string"}), "required": ["who"],
