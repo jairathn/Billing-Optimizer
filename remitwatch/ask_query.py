@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 import time
 from typing import Any
 
@@ -25,6 +26,9 @@ from .api_chat import ToolError, _api
 QUERY_SECONDS = 20
 QUERY_ROWS = 200
 CELL_CHARS = 300
+# the largest text or blob one value of a query may hold (SQLite's own limit is about a billion bytes, and one expression
+# holds its input and its output at once): past it SQLite says "string or blob too big", which the query is told
+VALUE_BYTES = 5_000_000
 
 # what each readable table holds (main: the store; ledger: EMA's Production ledger, on the server only). A table not here
 # cannot be read, whatever a query names.
@@ -122,7 +126,9 @@ PHI_COLUMNS = {
     "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth"},
     "ema_ar": {"patient_name", "initials"},
     "plb": {"reference"},
-    "findings": {"notes"},
+    # an item's evidence: a takeback's (TAKEBACK) and a vendor fee's (FEE_SKIM) copy the provider-level adjustment's
+    # reference whole, and a Medicare one can carry the patient's Medicare number and name (plb.reference above)
+    "findings": {"notes", "evidence"},
     "finding_events": {"note"},
     "item_reports": {"note"},
     "spot_checks": {"note"},
@@ -132,9 +138,13 @@ PHI_COLUMNS = {
 # hold another subscriber's id or a Social Security number (api.CLAIM_PUBLIC_COLS keeps them on the server); the
 # practice's and the payers' bank accounts and tax id on a payment (payee_id is the tax id when a payer sends it so), and
 # the practice's receiver numbers (isa_receiver and gs_receiver hold its tax id when the payer addresses it so, ISA07 30;
-# receiver_id is its number with the payer or clearinghouse); and the names of the files read, which people choose
+# receiver_id is its number with the payer or clearinghouse); the practice's tax id where payers also write it: a
+# provider-level adjustment's provider identifier (PLB01, plb.provider_id) and a rendering provider named by its tax id
+# (NM1*82 with qualifier FI, claims.rendering_provider_id; the NPI stays readable in rendering_provider_npi); and the names
+# of the files read, which people choose
 NEVER_COLUMNS = {
-    "claims": {"other_refs"},
+    "claims": {"other_refs", "rendering_provider_id"},
+    "plb": {"provider_id"},
     "lines": {"other_refs"},
     "transactions": {"payer_bank_routing", "payer_account", "payee_bank_routing", "payee_account", "payee_tin", "payee_other_ids",
                      "payer_other_ids", "payee_id", "source_name", "isa_receiver", "gs_receiver", "receiver_id"},
@@ -207,6 +217,11 @@ def _connect(policy: _Policy) -> sqlite3.Connection:
     except sqlite3.Error as exc:
         from . import runlog
         runlog.caught(exc, "ask.attach_ledger", level="warning")
+    try:
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, VALUE_BYTES)
+    except (AttributeError, sqlite3.Error) as exc:       # a Python without setlimit (before 3.11): the clock still holds
+        from . import runlog
+        runlog.caught(exc, "ask.value_limit", level="warning")
     conn.set_authorizer(policy.authorizer)
     return conn
 
@@ -222,6 +237,15 @@ def _cell(v: Any) -> Any:
 _ONE_SELECT = re.compile(r"^\s*(WITH|SELECT)\b", re.I)
 
 
+def _interrupt(conn: sqlite3.Connection) -> None:
+    """Stop a query at its time (a timer's thread): a query that finished just then has closed its connection."""
+    try:
+        conn.interrupt()
+    except sqlite3.ProgrammingError as exc:
+        from . import runlog
+        runlog.caught(exc, "ask.query_timer", level="warning")
+
+
 def run_sql(sql: Any, ctx: dict, limit: int = QUERY_ROWS) -> dict:
     """One read-only query under the policy: {columns, rows, more}. A refusal or an error is a ToolError in words."""
     text = str(sql or "").strip().rstrip(";").strip()
@@ -231,12 +255,22 @@ def run_sql(sql: Any, ctx: dict, limit: int = QUERY_ROWS) -> dict:
         raise ToolError("Only a SELECT (or WITH ... SELECT) query can run: Ask reads, it never changes anything.")
     policy = _policy(ctx)
     conn = _connect(policy)
-    deadline = time.monotonic() + QUERY_SECONDS
-    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 20000)
+    # the query's time: QUERY_SECONDS, or what the question has left (api_chat.answer's deadline). A timer interrupts SQLite
+    # however long one step takes; the progress handler checks the clock too, every 1,000 steps
+    seconds = QUERY_SECONDS
+    if isinstance(ctx, dict) and isinstance(ctx.get("deadline"), (int, float)):
+        seconds = max(1.0, min(seconds, ctx["deadline"] - time.monotonic()))
+    deadline = time.monotonic() + seconds
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 1000)
+    timer = threading.Timer(seconds, _interrupt, (conn,))
+    timer.daemon = True
+    timer.start()
     try:
         cur = conn.execute(text)
         cols = [d[0] for d in cur.description or []]
         rows = cur.fetchmany(limit + 1)
+    except (ValueError, UnicodeError):          # text SQLite cannot be handed (a lone surrogate): said, never a failed question
+        raise ToolError("The query holds a character that is not text SQLite can read: write it again in plain letters.") from None
     except sqlite3.DatabaseError as exc:
         if policy.refused:
             what = "; ".join(dict.fromkeys(policy.refused))
@@ -246,10 +280,13 @@ def run_sql(sql: Any, ctx: dict, limit: int = QUERY_ROWS) -> dict:
             raise ToolError(f"Not readable here: {what}.{hint}") from None
         msg = str(exc)
         if "interrupted" in msg.lower():
-            raise ToolError(f"The query ran past {QUERY_SECONDS} seconds: narrow it (a date range, a payer, a GROUP BY).") from None
+            n = f"{seconds:.1f}".rstrip("0").rstrip(".")
+            raise ToolError(f"The query ran past its {n} second{'' if n == '1' else 's'}: narrow it (a date range, a payer, "
+                            "a GROUP BY).") from None
         # SQLite's own message names a table, a column or the syntax: it holds no value from the store
         raise ToolError(f"The query did not run: {msg[:300]}") from None
     finally:
+        timer.cancel()
         conn.close()
     more = len(rows) > limit
     return {"columns": cols, "rows": [[_cell(v) for v in r] for r in rows[:limit]], "more": more}

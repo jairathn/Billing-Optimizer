@@ -249,6 +249,51 @@ def test_the_upload_limits_in_the_docs_are_the_apps():
     assert "250 M" not in runbook + ops
 
 
+NUMBER_WORDS = dict(enumerate(("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+                               "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+                               "twenty")))
+
+
+def test_the_ask_limits_in_the_docs_are_the_codes():
+    """OPERATIONS.md's Ask section says how many calls to the model a question may take, how many files it makes, how long
+    and how large a query may be, and which model and effort answer: each is the code's. It said eight calls while a
+    question takes api_chat.MAX_ROUNDS calls that may look things up and one more that answers with what it has (the
+    review of 8 Dec 2026). Every other number the section states is named here as what it is (a date, an example
+    question, the price estimate), so a new one is checked against the code before it goes in."""
+    from remitwatch import api_chat, ask_query
+    text = doc(OPERATIONS)
+    start = text.index("### Ask: questions about the data")
+    ask = " ".join(text[start:text.index("\n### ", start + 1)].split())
+    calls = api_chat.MAX_ROUNDS + 1                 # the rounds that may look things up, then the one that answers
+    assert f"at most {NUMBER_WORDS[calls]} calls to the model" in ask
+    assert f"{NUMBER_WORDS[api_chat.MAX_ROUNDS]} that may look things up" in ask
+    assert f"and {NUMBER_WORDS[api_chat.MAX_FILES]} files" in ask
+    assert f"stops it after {ask_query.QUERY_SECONDS} seconds and returns at most {ask_query.QUERY_ROWS} rows" in ask
+    assert f"writes up to {api_chat.MAX_ROWS:,} into the file" in ask
+    assert f"(`{api_chat.DEFAULT_MODEL}`, the owner's choice" in ask and f"(`{api_chat.DEFAULT_EFFORT}` by default" in ask
+    # a value's size, a file's rows, a question's own time (the review of 8 Dec 2026), and the Providers tab's default span
+    from remitwatch import activity
+    mb, rows, secs = ask_query.VALUE_BYTES // 1_000_000, api_chat.DOC_ROWS, api_chat.QUESTION_SECONDS
+    assert ask_query.VALUE_BYTES == mb * 1_000_000 and f"one value it builds is held to {mb} MB" in ask
+    assert (f"A file holds at most {rows['pdf']:,} table rows in all as a PDF, {rows['docx']:,} as a Word document and "
+            f"{rows['xlsx']:,} as a workbook or CSV") in ask and rows["csv"] == rows["xlsx"]
+    assert secs["serverless"] % 60 == 0 and secs["server"] % 60 == 0
+    assert f"inside its own time: {secs['serverless'] // 60} minutes on Vercel, whose function is stopped at 5, and {secs['server'] // 60} on a server" in ask
+    import inspect
+    assert "the last 12 complete months" in ask and "_add_months(last_complete, -11)" in inspect.getsource(activity.coverage)
+    prose = re.sub(r"`[^`]*`", "", ask)            # the settings and the model's name, checked above and in test_chat.py
+    the_codes = {str(ask_query.QUERY_SECONDS), str(ask_query.QUERY_ROWS), f"{api_chat.MAX_ROWS:,}", str(mb),
+                 *(f"{n:,}" for n in rows.values()), str(secs["serverless"] // 60), str(secs["server"] // 60), "12"}
+    not_the_codes = {"7", "2026",                   # the owner's decisions of 7 Dec 2026
+                     "99214",                       # a code in an example question
+                     "1", "5", "10"}                # the price estimate, in cents: Anthropic's prices, not the code's
+    assert set(re.findall(r"\b\d[\d,]*\b", prose)) <= the_codes | not_the_codes, \
+        sorted(set(re.findall(r"\b\d[\d,]*\b", prose)) - the_codes - not_the_codes)
+    words = set(re.findall(r"\b(" + "|".join(list(NUMBER_WORDS.values())[2:]) + r")\b", prose))
+    assert words <= {NUMBER_WORDS[calls], NUMBER_WORDS[api_chat.MAX_ROUNDS], NUMBER_WORDS[api_chat.MAX_FILES],
+                     "five", "ten"}, words     # five and ten: the example questions' largest items
+
+
 # --------------------------------------------------------------------------- the runbook's restore
 def _restore_lines() -> tuple[str, str]:
     """The restore's two lines from the runbook: the shell line that puts the copy in place, and the Python check."""

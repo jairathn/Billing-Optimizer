@@ -206,6 +206,16 @@ def _digits_in(s: str) -> int:
     return sum(ch.isdigit() for ch in s)
 
 
+def ar_name(name: Any) -> tuple[str, str | None]:
+    """EMA's A/R report's patient name as (last, first): "Last, First M" or "First Last"."""
+    text = str(name or "")
+    if "," in text:
+        last, first = text.split(",", 1)
+        return last, first
+    words = text.split()
+    return (words[-1], " ".join(words[:-1])) if len(words) > 1 else (text, None)
+
+
 class Scrubber:
     """Masks what could identify a patient in free text and in structured values. One instance per process (SCRUB);
     learn() adds the patient names a store holds, so a name that reaches an error message unquoted is masked too."""
@@ -256,16 +266,20 @@ class Scrubber:
         self._learn_patients(conn, limit)
         return self.learn_people(conn)
 
-    def _learn_patients(self, conn: sqlite3.Connection, limit: int = 400_000) -> int:
+    def _learn_patients(self, conn: sqlite3.Connection, limit: int = 400_000, strict: bool = False) -> int:
         """Add the patient and subscriber names the store holds (the 835's names, and the 837's and EMA's A/R report's,
         kept since 7 Dec 2026): words of three letters or more that
         are not RemitWatch's own words, and words of two letters (Le, Ng, Wu) but the few in _TWO_LETTER_KEEP. A name
         none of whose words that leaves (PRICE, WILL ROSE: words the code uses too) is kept as its pairs of words side
-        by side ("will rose", "rose price"; a pair holds a space, a word never does). Returns how many it knows."""
+        by side ("will rose", "rose price"; a pair holds a space, a word never does). Returns how many it knows. strict
+        (Ask's masker, remitwatch.name_mask): a read that fails is raised after it is noted, never taken for a store that
+        holds no names (a log line masks what it can; a question must not go out unmasked)."""
         cols = ("patient_last", "patient_first", "insured_last", "insured_first", "corrected_patient_last", "corrected_patient_first")
         try:
             have = {r[1] for r in conn.execute("PRAGMA table_info(claims)")}
         except sqlite3.Error:
+            if strict:
+                raise
             return len(self.names)
         # one pass over each pair of columns gives both the words and the pairs (a second pass over the claims would
         # cost a second each run on the real store)
@@ -296,15 +310,16 @@ class Scrubber:
                     take(last, first)
             if "patient_name" in {r[1] for r in cur.execute("PRAGMA table_info(ema_ar)")}:
                 for (name,) in cur.execute(f"SELECT DISTINCT patient_name FROM ema_ar WHERE COALESCE(patient_name, '') != '' LIMIT {int(limit)}"):
-                    text = str(name)
-                    if "," in text:                 # "Last, First M"
-                        last, first = text.split(",", 1)
-                    else:                           # "First Last"
-                        words = text.split()
-                        last, first = (words[-1], " ".join(words[:-1])) if len(words) > 1 else (text, None)
-                    take(last, first)
+                    take(*ar_name(name))
+            # the names of the bills and A/R rows the cold archive took out of the store (remitwatch.archive keeps them in
+            # archive_names), so a patient whose every bill was archived is masked still
+            if "last" in {r[1] for r in cur.execute("PRAGMA table_info(archive_names)")}:
+                for last, first in cur.execute(f"SELECT last, first FROM archive_names LIMIT {int(limit)}"):
+                    take(last or None, first or None)
         except sqlite3.Error as exc:
             _note_internal("learn", exc)
+            if strict:
+                raise
         for lw, fw in whole:
             for seq in (lw + fw, fw + lw):          # "LAST, FIRST" as the 835 writes it, "First Last" as people do
                 for x, y in zip(seq, seq[1:]):

@@ -2482,6 +2482,13 @@ def _closure(r: dict, f: dict | None, money: int) -> str | None:
         return "let_go" if st in ("dismissed", "lost") and "hidden by the rule" not in basis else "policy"
     if ws == "expired":
         return "expired"
+    rule = str(f.get("state_rule") or "")
+    if rule == "share_written_off_in_ema":
+        # the patient's share EMA's posting rule wrote off with nobody's decision (states.patient_side_in_ema): given up, never
+        # "moved to the patient" (its words name the patient's share)
+        return "given_up"
+    if rule == "patient_settled_in_ema":
+        return "other"          # EMA's line closed and its A/R holds nothing for it: settled, by no one rule can name
     if outcome == "patient" or "patient" in basis:
         return "patient"
     if "second payer" in basis or "secondary" in basis or "another payer" in basis or "other payer" in basis:
@@ -2499,6 +2506,7 @@ STAFF_DECISION_RULES = ("staff_writeoff", "patient_share_written_off", "charge_r
 CLOSURE_LABELS = {"reported": "Listed by mistake (a person said it was already worked or paid)",
                   "paid": "Paid", "patient": "Moved to the patient", "patient_paid": "Paid by the patient after billing",
                   "done": "Marked done by a person", "secondary": "Settled by another payer", "policy": "Owner policy or hide rule",
+                  "given_up": "Written off in EMA with no decision (counted as given up without a decision)",
                   "staff": "A person's decision in EMA (a write-off, or no appeal)",
                   "let_go": "Let go by a person", "expired": "Expired",
                   "other": "Otherwise settled (paid before the flag, or the same service listed twice)",

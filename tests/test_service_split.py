@@ -386,7 +386,8 @@ def _by_id(store) -> dict:
 
 def test_nothing_but_the_label_moves_when_the_label_says_otherwise(store, monkeypatch):
     """The same store analysed with the rule, then with a rule that calls everything radiation: every column of every item
-    but the label is what it was (states, amounts, deadlines, ranking, ids), and no decision row is written."""
+    but the label is what it was (states, amounts, deadlines, ranking, ids), and no decision row is written. The flags read
+    the label (remitwatch.flags: SKIN SUB and RADIATION are the service family's), so they follow it, and nothing else."""
     skin_world(store)
     radiation_world(store)
     Detector(store, run_id="r1", today=TODAY).run()
@@ -402,7 +403,10 @@ def test_nothing_but_the_label_moves_when_the_label_says_otherwise(store, monkey
     Detector(store, run_id="r3", today=TODAY).run()
     c = _by_id(store)
     assert {r["service_family"] for r in c.values()} == {"radiation"}           # (the rule the run used is the patched one)
-    skip = volatile | {"service_family"}
+    from remitwatch import flags
+    rad = {fid for fid, r in c.items() if {"radiation", "radiation_77600"} & set((r["item_flags"] or "").split(","))}
+    assert rad == {fid for fid, r in c.items() if not flags._owed(r)} and rad, {fid: r["item_flags"] for fid, r in c.items()}
+    skip = volatile | {"service_family", "item_flags"}
     assert set(c) == set(b)
     assert {fid: {k: v for k, v in r.items() if k not in skip} for fid, r in c.items()} == \
         {fid: {k: v for k, v in r.items() if k not in skip} for fid, r in b.items()}
@@ -756,8 +760,7 @@ def test_the_api_and_the_pages_use_one_set_of_words():
 
 def test_the_dashboards_copy_is_built_again_for_the_label():
     from remitwatch import cloud
-    # 18 made the copy again for the label; every later build (19: the self-audit's unsized lines) keeps it
-    assert int(cloud.SERVING_BUILD) >= 18
+    assert int(cloud.SERVING_BUILD) >= 18           # 18 made the copy again for the label; a later build keeps it
     assert detect.EXTRA_FINDING_COLS["service_family"] == "TEXT"
 
 

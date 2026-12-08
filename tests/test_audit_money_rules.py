@@ -767,7 +767,8 @@ def test_the_copy_carries_the_new_kinds_and_columns_and_an_older_copy_still_read
         assert [(g["sized"], g["charge_cents"]) for g in sc.audit_lists(copy, "gap", row="denials")] == [(0, 20000)]
     finally:
         copy.close()
-    assert cloud.SERVING_BUILD == "19"
+    # 20 makes the copy again for the sized and charge columns (main's 19, the flags, made one without them)
+    assert int(cloud.SERVING_BUILD) >= 20
     # a copy an older build made has no sized or charge columns: its lists still read (every line sized, no charge)
     old = sqlite3.connect(str(tmp_path / "old.sqlite"))
     try:

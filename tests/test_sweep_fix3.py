@@ -805,30 +805,32 @@ def test_p5_a_contractual_denial_that_stands_is_never_billed_to_the_patient_and_
     assert "while its denial stands the patient owes nothing" in nxt["expected_basis"], nxt["expected_basis"]
 
 
-def test_p5_with_the_payers_standing_answer_on_the_patient_the_share_is_billed_put_back_on_the_line_first(world, tmp_path):
+def test_p5_with_the_payers_standing_answer_on_the_patient_the_share_written_off_by_emas_posting_rule_is_given_up(world, tmp_path):
     """The same reversed first answer ($98.00 all on the deductible), and the answer that stands puts the claim on the
     patient (PR-227: information the patient was to send is missing), yet EMA's posting rule wrote the $190.00 off the day
-    the remittance posted (CO-227). Nobody decided it and the patient paid nothing: the $98.00 is the patient's to collect
-    (the owner's rule 2). The item is the patient's share to bill, sized at $98.00, never the payer's rate, kept out of
-    every appeal, with the reversed answer, the reversal and EMA's postings as proof; the next step puts the share back on
-    the line before the bill."""
+    the remittance posted (CO-227). Nobody decided it and the patient paid nothing: the $98.00 was the patient's to collect.
+    Until 8 Dec 2026 the item stayed "bill the patient", its step putting the share back on the line first; the owner's order
+    of that day (tests/test_bill_patient_in_ema.py) bills the patient only while EMA holds the money on the insurance side,
+    so a share EMA's posting rule wrote off is not Work now: done, sized at the $98.00, counted with the money given up
+    without a decision (the owner's rule 2), EMA's postings first and then the reversed answer and the reversal as proof;
+    its next step says how to collect it (reverse the write-off in EMA and bill the patient)."""
     store, lg = world
     cid = p5_world(store, lg, tmp_path, n=57, group="PR", reason="227")
     run(store, TODAY_P5)
     r = p5_item(store, cid)
-    assert (r["work_state"], r["state_rule"], r["appeal_block"]) == ("work_now", "bill_patient", "patient_share"), (r["state_rule"], r["state_basis"])
+    assert (r["work_state"], r["state_rule"]) == ("done", "share_written_off_in_ema"), (r["state_rule"], r["state_basis"])
     assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
-    assert "$98.00" in r["state_basis"] and "deductible" in r["state_basis"], r["state_basis"]
+    assert r["written_off_when"] == "at_posting" and r["written_off_cents"] >= 9800, (r["written_off_cents"], r["written_off_when"])
+    assert "$98.00" in r["state_basis"] and "CO-227" in r["state_basis"] and "given up without a decision" in r["state_basis"], r["state_basis"]
     st = state_now(store, r, TODAY_P5)
     kinds = [e.get("kind") for e in st["evidence"]]
-    assert "answer" in kinds and "reversal" in kinds and "ema" in kinds, st["evidence"]
+    assert "write_off" in kinds and "answer" in kinds and "reversal" in kinds and "ema" in kinds, st["evidence"]
     assert any("PR-1" in e["text"] and "$98.00" in e["text"] for e in st["evidence"] if e["kind"] == "answer"), st["evidence"]
     from remitwatch import story
     store.conn.row_factory = None
     nxt = story.explain(store.conn, r["finding_id"], today=TODAY_P5)["next_step"]
-    assert (nxt["route"], nxt["expected_cents"]) == ("bill_patient", 9800), (nxt["route"], nxt["expected_cents"], nxt["action"])
-    # EMA shows $0 open: the step puts the patient's $98.00 back on the line (the posting rule's write-off, CO-227) first
-    assert any("$98.00" in x and "CO-227" in x and "back" in x for x in nxt["steps"]), nxt["steps"]
+    assert nxt["route"] == "nothing" and nxt["action"].startswith("Nothing to do: EMA's posting rule wrote the patient's $98.00 off"), nxt
+    assert any("reverse that write-off in EMA and bill the patient" in x for x in nxt["steps"]), nxt["steps"]
 
 
 @pytest.mark.parametrize("reason", ["129", "96"])

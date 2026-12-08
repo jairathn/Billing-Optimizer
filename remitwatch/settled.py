@@ -319,8 +319,9 @@ def applied_to_share(fx: dict, put) -> dict | None:
     paid = f" (EMA shows {_usd(tot['pat_paid'])} paid by the patient)" if tot["n"] and tot["pat_paid"] > 0 else ""
     text = (f"{grp} allowed the service and put {_usd(share)} on the patient ({_share_words(first)}); {mine or 'this payer'} "
             f"then denied it ({S._carcs_text(fx)}): bill the patient {_usd(left)}{paid}")
-    # worth what the bill asks, never the second payer's denial at its whole dollars (states._size, story.SIZE_BASIS)
-    return _sized(put("work_now", "bill_patient_denial", text, rows), left)
+    # worth what the bill asks, never the second payer's denial at its whole dollars (states._size, story.SIZE_BASIS), sized
+    # before EMA's reading of the patient's side weighs it (states.patient_side_in_ema)
+    return put("work_now", "bill_patient_denial", text, rows, size=left)
 
 
 # ---------------------------------------------------------------------------------- a charge EMA reversed to $0 (H)
@@ -652,13 +653,7 @@ def patient_answer(fx: dict, a: dict, text: str, rows: list, put) -> dict | None
     if f.get("payer_kind") == "medicaid" or S.medicaid_member(fx) == "yes" or not tot["n"] or tot["several"]:
         return None             # a Medicaid member owes nothing; with no EMA line the patient's side cannot be seen
     left = max((share or int(f.get("charge_cents") or 0)) - max(tot["pat_paid"], 0), 0)
-    return _sized(put("work_now", "bill_patient_denial", f"{lead}: bill the patient {_usd(left)}", rows + [answer]), left)
-
-
-def _sized(res: dict, cents: int) -> dict:
-    """A bill to the patient's state, worth what the bill asks (states._size: detection lists and ranks the item at it)."""
-    S._size(res, cents, "patient_share")
-    return res
+    return put("work_now", "bill_patient_denial", f"{lead}: bill the patient {_usd(left)}", rows + [answer], size=left)
 
 
 def paid_on_work(fx: dict, anchor: str | None, text: str, rows: list, put) -> dict | None:

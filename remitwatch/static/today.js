@@ -83,11 +83,11 @@ function guideHtml(b){
     <div class="guide-head"><h2>How RemitWatch works</h2><button class="ghost" id="guideClose" aria-label="Close the guide">✕</button></div>
     <p class="lead">RemitWatch reads every payment your payers send and lists the money they kept that you can still get back, with what to do about each item and the date it must be done by.</p>
     <ol class="steps">
-      <li><b>Start with Today's plan.</b> Step 1 is always what closes soonest. ${w.n ? `Right now ${Number(w.n).toLocaleString()} items worth ${money(w.cents)} are still inside their filing windows.` : ''}</li>
+      <li><b>Start at the top of Today.</b> Most likely to win lists the work most likely to be paid, first. A red box such as SKIN SUB or BILL THE PATIENT marks an item seldom worth your time, with one button that takes it off the list. Then the plan: step 1 is always what closes soonest. ${w.n ? `Right now ${Number(w.n).toLocaleString()} items worth ${money(w.cents)} are still inside their filing windows.` : ''}</li>
       <li><b>Open an item.</b> The box at the top says what happened and what to do. Do it in EMA or the payer's portal, then press <b>Mark sent</b>. The next item opens.</li>
       <li><b>When the payer pays,</b> RemitWatch sees it in the next remittance and marks the item Paid by itself. If the payer says no, press <b>Lost</b>.</li>
     </ol>
-    <div class="guide-more"><b>Work</b> in the sidebar has every claim item in one list, most likely money first. Its views (<b>Denials</b>, <b>Bundling</b>, <b>Downcoding</b>, <b>Contracts</b>, <b>Fees and takebacks</b>) hold the same work by category; the red number beside a view is what in it closes within 7 days. <b>Bigger wins</b> is money you fix once and collect on every future claim: contracts, your fees, payment fees and denial causes. <b>Data</b> tells you when the numbers cannot be trusted yet.</div>
+    <div class="guide-more"><b>Work</b> in the sidebar has every claim item in one list, most likely to win first. Its views (<b>Denials</b>, <b>Bundling</b>, <b>Downcoding</b>, <b>Contracts</b>, <b>Fees and takebacks</b>) hold the same work by category; the red number beside a view is what in it closes within 7 days. <b>Bigger wins</b> is money you fix once and collect on every future claim: contracts, your fees, payment fees and denial causes. <b>Data</b> tells you when the numbers cannot be trusted yet.</div>
     <div class="actions"><button class="primary" id="guideGo">Show me the first item</button><button id="guideOk">Got it</button></div>
   </div>`;
 }
@@ -119,6 +119,9 @@ async function todayTab(v){
   const day = new Date(siteDay()+'T12:00:00Z').toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric', timeZone:'UTC'});
   const alerts = (state.alertsNew||[]).filter(a=>!['DEADLINE','STALE_FEED','PROVIDER_TARGETED','SWING'].includes(a.kind) && a.severity!=='info').slice(0,3);   // a big change in one run has the banner above every page
   const steps = tdSteps(b, look);
+  // the likeliest wins are asked at once (the rows wait on nothing else); the flagged ones only while they are shown
+  const hidden = tdHidden(b), wins = twAsk(b, hidden);
+  if(hidden) flaggedLink(true);                 // the link says what the page shows, whichever kept the choice
   v.innerHTML = `${guideSeen() ? '' : guideHtml(b)}
     <div id="tdBlind"></div>
     <div id="tdHealth">${tdHealthHtml(b, look.blind)}</div>
@@ -127,8 +130,9 @@ async function todayTab(v){
     <div id="tdOwnerSlot">${tdOwnerHtml(b)}</div>
     <div id="tdSkinSlot">${tdSkinHtml(b)}${tdOwnerRuleHtml(b)}${tdTableHtml(b)}</div>
     <div id="tdMoreSlot"></div>
+    ${wins ? twHeadHtml(b, hidden) + '<div class="tw" id="tdWins" aria-live="polite"><div class="tw-wait muted small">Ranking the work…</div></div>' : ''}
     <div class="section-head"><h2 id="tdPlanHead">${tdPlanHead(steps)}</h2></div>
-    <div class="plan" id="tdPlan">${tdPlanHtml(steps)}</div>
+    <div class="plan" id="tdPlan">${tdPlanHtml(steps, !!wins)}</div>
     <div class="grid two td-pair">
       <section class="panel td-changed"><div class="panel-head"><h2>What changed</h2><a href="#alerts" class="small">All alerts</a></div>
         ${alerts.length ? alerts.map(a=>`<a href="#" class="change seeA" data-id="${esc(a.alert_id)}"><span class="dot sev-${esc(a.severity)}" aria-hidden="true"></span><div>${esc(a.title)}</div>${TD_CHEV}</a>`).join('')
@@ -150,6 +154,8 @@ async function todayTab(v){
   const all = v.querySelector('#allBatches'); if(all) all.onclick = () => { v.querySelector('#batchList').innerHTML = batchRows(b, b.batches); bindBatches(v, b); all.remove(); };
   v.querySelectorAll('.seeA').forEach(x=>x.onclick=e=>{ if(e) e.preventDefault(); const a = alerts.find(y=>y.alert_id===x.dataset.id); if(a && typeof seeAlert==='function') seeAlert(a); });
   const gw = v.querySelector('#goWins'); if(gw) gw.onclick = e => { if(e) e.preventDefault(); state.tab='wins'; location.hash='wins'; render(); };
+  twBindHead(v, b, hidden);
+  const drawn = wins ? twFill(v, b, wins, hidden) : Promise.resolve();
   // what the blind spot says decides step 1 and whether the late-feed banner says it (the blind spot says it in dollars)
   const seen = blind => { look.blind = blind;
     const h = v.querySelector('#tdHealth'); if(h){ h.innerHTML = tdHealthHtml(b, blind); tdBindLinks(h); }
@@ -161,6 +167,7 @@ async function todayTab(v){
     const more = v.querySelector('#tdMoreSlot'); if(more){ more.innerHTML = tdMoreHtml(td); tdBindCounts(more, td); }
     if(bb){ bb.innerHTML = tdBlindHtml(td.blind); tdBindLinks(bb); }
     seen(!!(td.blind && td.blind.blind));
+    await drawn;
     return;
   }
   // the counts did not come back (a store busy with a run, a cold start): the blind spot is asked on its own, as every
@@ -168,6 +175,125 @@ async function todayTab(v){
   if(el){ el.innerHTML = tdStripHtml(null, b) + `<div class="oneline sev-medium" id="tdCountsFail">Today's EMA counts did not come back. Reload in a minute.</div>`; tdBindStrip(el, null); }
   const bl = await tdBlindBanner(bb);
   seen(bl ? !!bl.blind : null);
+  await drawn;
+}
+
+// ---------------------------------------------------------------- Today: the likeliest wins and the flags
+// The owner's orders of 8 Dec 2026. The plan leads with the work most likely to be paid: the Worklist's own default list
+// ("Most likely to win", api.findings sort=likely, remitwatch/flags.py: money already received first, then the payer's
+// recovery rate weighed by how many past cases it rests on, then the dollars, then the day due), each row with its chance in
+// words (its basis on hover) and a deadline mark when its window closes within 7 days. The flagged items (SKIN SUB, 77600
+// RADIATION, RADIATION, BILL THE PATIENT) come after every other one, each with its red box in words and the one press that
+// takes it off the list. "Hide flagged" takes them off Today and out of the lists the plan opens in one press; this browser
+// keeps the choice (localStorage), and so does the link (?flagged=hide, which wins over the browser's choice).
+const TW_ROWS = [10, 5], TW_FLAGGED = [5, 3];           // rows at a desk's width, and at a phone's
+const FLAGGED_KEY = 'rw:flagged';
+function flaggedHidden(){
+  let said = null;
+  try { said = new URLSearchParams(location.search || '').get('flagged'); } catch(e){}
+  if(said === 'hide' || said === 'show') return said === 'hide';
+  try { return localStorage.getItem(FLAGGED_KEY) === 'hide'; } catch(e){ return false; }
+}
+function flaggedLink(hide){
+  try {
+    const q = new URLSearchParams(location.search || ''), was = q.get('flagged');
+    if(hide ? was === 'hide' : !was) return;
+    if(hide) q.set('flagged', 'hide'); else q.delete('flagged');
+    const s = q.toString();
+    history.replaceState(null, '', (location.pathname || '/') + (s ? '?' + s : '') + (location.hash || ''));
+  } catch(e){}
+}
+function flaggedRemember(hide){ try { localStorage.setItem(FLAGGED_KEY, hide ? 'hide' : 'show'); } catch(e){} flaggedLink(hide); }
+// hidden only while something is flagged: with nothing flagged Today says nothing of flags (the choice is kept for later)
+function tdHidden(b){ return !!((b && b.flags) || {}).n && flaggedHidden(); }
+// a list Today opens: its flagged items after every other one, or left out while they are hidden (the Worklist says so)
+function tdFlagGo(go, b){
+  if(!((b && b.flags) || {}).n) return Object.assign({}, go);
+  return Object.assign({}, go, flaggedHidden() ? {flag: 'out'} : {flags_last: '1'});
+}
+// the two lists the rows come from, as the Worklist lists them (its billers' items): the unflagged ones, most likely to win
+// first, and the flagged ones in the same order. null when the site has no likely list (nothing in Work now)
+function twAsk(b, hidden){
+  if(!b || !b.likely || !b.likely.n) return null;
+  const i = tdNarrow() ? 1 : 0;
+  const url = (flag, n) => '/api/findings?' + qs({category: MONEY_CATS, live: 1, state: 'todo', status: 'all', sort: 'likely', owner: 'out', flag, limit: n, offset: 0});
+  const one = (flag, n) => api(url(flag, n)).then(x => (x && x.items) || []);
+  return Promise.all([one('out', TW_ROWS[i]), hidden || !(b.flags || {}).n ? Promise.resolve([]) : one('only', TW_FLAGGED[i])]);
+}
+function twHeadHtml(b, hidden){
+  const lk = b.likely || {}, fl = b.flags || {}, what = `${pl(fl.n || 0, 'item')}, ${money(fl.cents || 0)}`;
+  const n = hidden ? Math.max(0, (lk.n || 0) - (fl.n || 0)) : (lk.n || 0);
+  const ctl = fl.n ? `<button type="button" class="tw-hide" id="tdHideFlagged" aria-pressed="${hidden}" title="${esc(hidden
+      ? 'Show the flagged items again, on Today and in the lists it opens.'
+      : 'Take the flagged items off Today and out of the lists it opens. They stay in Work now and in every count.')}">${hidden ? `Show flagged (${what} hidden)` : `Hide flagged (${what})`}</button>` : '';
+  return `<div class="section-head tw-head"><h2>Most likely to win</h2><span class="hint tw-hint">Money received first, then what each payer pays most often${hidden ? '' : '; flagged items last'}.</span>
+    <span class="tw-ctl">${ctl}<button type="button" class="primary" id="tdWinsGo" title="Open this list in the Worklist with its first item; j and k walk it">Start (${Number(n).toLocaleString()})</button></span></div>`;
+}
+// the last day the money can still be asked for, as the Worklist's Due column reads it (desk.js dueOf): our target, then the
+// payer's own limit once our target passed, then a later window still open; null when every window has closed
+function twLastDay(r){
+  const today = siteDay(), own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
+  if(r.state_rule === 'open_late' && (r.late_until || r.closes_on)) return r.closes_on || r.late_until;
+  if(!own) return null;
+  if(own >= today) return own;
+  if(legal && legal >= today) return legal;
+  return r.closes_on && r.closes_on > own && r.closes_on >= today ? r.closes_on : null;
+}
+// the deadline mark: only on work not sent yet whose window closes within 7 days
+function twDue(r){
+  if(r.status && !['open', 'in_progress'].includes(r.status)) return '';
+  const d = twLastDay(r), n = d ? daysUntil(d) : null;
+  if(n == null || n < 0 || n >= 7) return '';
+  return `<span class="tw-due due-now" title="${esc('Its filing window closes on ' + longDate(d))}">${n === 0 ? 'Closes today' : n === 1 ? 'Closes tomorrow' : `Closes in ${n} days`}</span>`;
+}
+function twRowHtml(b, r){
+  const lb = rowLabelOf(b, r), lk = r.likely || {}, on = !!(r.flags || []).length;
+  const where = [r.patient || '', r.payer_group || '', r.procedure_code || '', r.patient_control_number ? 'Claim ' + r.patient_control_number : ''].filter(Boolean).map(esc).join(' · ');
+  return `<div class="tw-row${on ? ' is-flagged' : ''}" data-id="${esc(r.finding_id)}" data-flags="${esc(flagKeys(r))}">
+    <span class="tw-chance" title="${esc(lk.basis || '')}">${esc(lk.words || '')}</span>
+    <a href="#item=${esc(r.finding_id)}" class="tw-open">${on ? `<span class="tw-flags">${flagBoxesHtml(r)}</span>` : ''}<span class="tw-l1">${kindBadge(b, kindFor(b, r))}<span class="tw-what">${esc(lb.short || lb.label)}</span></span><span class="tw-l2">${where}</span></a>
+    <span class="tw-amt"><b>${r.shortfall_cents ? money(r.shortfall_cents) : '–'}</b>${twDue(r)}</span>${on ? flagOffHtml(r) : ''}</div>`;
+}
+// the flagged rows' own heading: how many and what, each kind opening its own list in the Worklist
+function twFlaggedHead(b){
+  const fl = b.flags || {};
+  const kinds = (fl.kinds || []).map(k => `<a href="#" data-flag-kind="${esc(k.key)}" title="${esc(k.words || '')}">${esc(k.label)} ${Number(k.n).toLocaleString()}</a>`).join(' · ');
+  return `<div class="tw-flagged-head"><b>Flagged: ${esc(pl(fl.n || 0, 'item'))}, ${money(fl.cents || 0)}.</b> Seldom paid, or the bill goes to the patient. Each stays in Work now; one press takes one off the list.${kinds ? ` <span class="tw-kinds">${kinds}</span>` : ''}</div>`;
+}
+async function twFill(v, b, wins, hidden){
+  const box = v.querySelector('#tdWins');
+  let got;
+  try { got = await wins; }
+  catch(e){ if(box && box.isConnected) box.innerHTML = '<div class="oneline sev-medium">The likeliest wins did not come back. Reload in a minute.</div>'; return; }
+  if(!box || !box.isConnected) return;
+  const [top, flagged] = got, lk = b.likely || {}, fl = b.flags || {};
+  const rest = Math.max(0, (lk.n || 0) - (fl.n || 0) - top.length), restF = Math.max(0, (fl.n || 0) - flagged.length);
+  const rows = top.concat(flagged);
+  state.twRows = {}; rows.forEach(r => { state.twRows[r.finding_id] = r; });
+  box.innerHTML = (top.map(r => twRowHtml(b, r)).join('')
+    + (rest ? `<div class="tw-more"><a href="#" data-tw-go="likely">The next ${esc(pl(rest, 'item'))} in Work now, in this order</a></div>` : '')
+    + (flagged.length ? twFlaggedHead(b) + flagged.map(r => twRowHtml(b, r)).join('')
+      + (restF ? `<div class="tw-more"><a href="#" data-tw-go="flagged">Every flagged item (${Number(fl.n).toLocaleString()})</a></div>` : '') : ''))
+    || `<div class="tw-more muted">${hidden ? 'Every item in Work now is flagged, and flagged items are hidden: Show flagged lists them.' : 'Nothing in Work now.'}</div>`;
+  // a row opens its item; the panel walks Today's rows in their order (j and k)
+  const ids = rows.map(r => r.finding_id);
+  box.querySelectorAll('a.tw-open').forEach(a => a.onclick = e => { if(e) e.preventDefault(); const id = a.closest('.tw-row').dataset.id;
+    state.worklist = ids.slice(); state.wlTotal = ids.length; state.wlNext = null; state.queueLabel = 'Most likely to win'; openDetail(id); });
+  // the one press: off the list at once, then the page drawn again with every figure as it now is
+  box.querySelectorAll('button.flag-off').forEach(bt => bt.onclick = e => { if(e && e.stopPropagation) e.stopPropagation();
+    const r = (state.twRows || {})[bt.dataset.flagOff]; if(!r) return;
+    return flagPress(r, bt, () => { const row = bt.closest('.tw-row'); if(row && row.isConnected) row.remove(); render(); }); });
+  box.querySelectorAll('[data-tw-go]').forEach(a => a.onclick = e => { if(e) e.preventDefault();
+    goWork(a.dataset.twGo === 'flagged' ? Object.assign({}, fl.go) : Object.assign({}, lk.go, {flag: 'out'})); });
+  box.querySelectorAll('[data-flag-kind]').forEach(a => a.onclick = e => { if(e) e.preventDefault();
+    const k = (fl.kinds || []).find(x => x.key === a.dataset.flagKind); if(k && k.go) goWork(Object.assign({}, k.go)); });
+}
+function twBindHead(v, b, hidden){
+  const go = v.querySelector('#tdWinsGo');
+  if(go) go.onclick = e => { if(e && e.preventDefault) e.preventDefault();
+    goWorkFirst(Object.assign({}, (b.likely || {}).go, hidden ? {flag: 'out'} : {}), 'Most likely to win'); };
+  const ctl = v.querySelector('#tdHideFlagged');
+  if(ctl) ctl.onclick = e => { if(e && e.preventDefault) e.preventDefault(); flaggedRemember(!hidden); render(); };
 }
 // the owner's open questions (a contract question, a payment vendor's fees: detect.OWNER_WORK_SIGNALS), once, in one quiet
 // line (api.brief owner_work, counted as the list its link opens): in none of the figures of the strip or the plan
@@ -330,25 +456,26 @@ function tdSteps(b, look){
 }
 function tdPlanHead(steps){ const d = steps.filter(s => s.done).length; return `Plan <span class="muted">· ${d} of ${steps.length} done</span>`; }
 // One row per step on fixed columns (number, words, money, button), so money and buttons line up. The first step not done
-// is the next one: tinted, with the page's one filled button "Start (N)"; the others say "Start". A done step is one line
-// with a check and a quiet Review link.
-function tdPlanHtml(steps){
+// is the next one: tinted, its button "Start (N)", the page's one filled button unless the likeliest wins lead the plan
+// (`quiet`: their Start is it); the others say "Start". A done step is one line with a check and a quiet Review link.
+function tdPlanHtml(steps, quiet){
   const next = steps.find(s => !s.done && s.btn);
   return steps.map(s => {
     const cell = s.cents != null && s.count ? `<div class="money"><b>${money(s.cents)}</b><span>${esc(pl(s.count, s.unit || 'item'))}</span></div>` : '<div class="money"></div>';
     if(s.done) return `<div class="step is-done"><div class="num"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#i-check"/></svg></div><div class="body"><div class="title">${esc(s.title)}</div><div class="line">${s.line}</div></div>${cell}${s.btn ? `<a href="#" class="review" data-step="${s.n}">Review</a>` : ''}</div>`;
     const isNext = s === next, label = s.label || 'Start';
-    const btn = s.btn ? `<button class="${isNext ? 'primary' : ''}" data-step="${s.n}">${esc(isNext && s.count ? `${label} (${Number(s.count).toLocaleString()})` : label)}</button>` : '';
+    const btn = s.btn ? `<button class="${isNext && !quiet ? 'primary' : ''}" data-step="${s.n}">${esc(isNext && s.count ? `${label} (${Number(s.count).toLocaleString()})` : label)}</button>` : '';
     return `<div class="step${isNext ? ' is-next' : ''}"><div class="num">${s.n}</div><div class="body"><div class="title">${esc(s.title)}</div><div class="line">${s.line}</div>${s.chips?`<div class="chips">${s.chips}</div>`:''}</div>${cell}${btn}</div>`;
   }).join('');
 }
+// each step opens its list with the flagged items after every other one (or without them while they are hidden: tdFlagGo)
 function tdBindPlan(v, b, look, redraw){
   const el = v.querySelector('#tdPlan'); if(!el) return;
   const steps = tdSteps(b, look);
-  if(redraw){ el.innerHTML = tdPlanHtml(steps); const h = v.querySelector('#tdPlanHead'); if(h) h.innerHTML = tdPlanHead(steps); }
+  if(redraw){ el.innerHTML = tdPlanHtml(steps, !!v.querySelector('#tdWinsGo')); const h = v.querySelector('#tdPlanHead'); if(h) h.innerHTML = tdPlanHead(steps); }
   el.querySelectorAll('[data-step]').forEach(bt=>bt.onclick=e=>{ if(e && e.preventDefault) e.preventDefault(); const s = steps.find(x=>String(x.n)===bt.dataset.step); if(!s) return;
-    if(bt.tagName === 'BUTTON') goWorkFirst(s.go, 'Step ' + s.n); else goWork(s.go); });
-  el.querySelectorAll('.see-undated').forEach(a=>a.onclick = e => { e.preventDefault(); goWork({deadline:'older', status:'open,in_progress', sort:'shortfall'}); });
+    if(bt.tagName === 'BUTTON') goWorkFirst(tdFlagGo(s.go, b), 'Step ' + s.n); else goWork(tdFlagGo(s.go, b)); });
+  el.querySelectorAll('.see-undated').forEach(a=>a.onclick = e => { e.preventDefault(); goWork(tdFlagGo({deadline:'older', status:'open,in_progress', sort:'shortfall'}, b)); });
 }
 // A feed that is late, when the blind spot does not already say it in dollars: the one banner Today shows of its own (the
 // other self-checks are on the Data tab, with a dot on Data in the sidebar). Held back until the blind spot is known.
@@ -537,7 +664,7 @@ function batchRows(b, rows){
       <div class="b-prog small muted">${done ? [x.started_n ? `${x.started_n} started` : '', x.sent_n ? `${x.sent_n} sent` : ''].filter(Boolean).join(' · ') : 'not started'}</div>
       <button data-batch="${i}">Open the batch</button></div>`; }).join('');
 }
-function bindBatches(v, b){ v.querySelectorAll('[data-batch]').forEach(bt=>bt.onclick=()=>{ const x = b.batches[Number(bt.dataset.batch)]; if(x) goWork({kind:x.kind, payer:x.payer_group, sort:'deadline'}); }); }
+function bindBatches(v, b){ v.querySelectorAll('[data-batch]').forEach(bt=>bt.onclick=()=>{ const x = b.batches[Number(bt.dataset.batch)]; if(x) goWork(tdFlagGo({kind:x.kind, payer:x.payer_group, sort:'deadline'}, b)); }); }
 function winsTeaser(b){
   const c = (b.contracts.payers||[]).filter(p=>p.gap_cents>0), f = b.fees || {};
   const parts = [];

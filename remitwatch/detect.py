@@ -115,7 +115,7 @@ EMA_CLOSES = os.environ.get("REMITWATCH_EMA_CLOSES", "1") != "0"
 # the files whose rules a run applies: any change re-analyses the archive once (a module not in this release is left out)
 RULE_FILES = ("detect.py", "codes.py", "fees.py", "link.py", "pfs.py", "ema_reports.py", "ema_ledger.py", "ema_checks.py",
               "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py", "once.py", "settled.py", "stakes.py",
-              os.path.join("data", "payer_code_rules.json"))
+              "flags.py", os.path.join("data", "payer_code_rules.json"))
 
 
 def _rules_hash() -> str:
@@ -124,7 +124,8 @@ def _rules_hash() -> str:
     (link.py), EMA's reports and the checks on them (ema_reports.py, ema_ledger.py, ema_checks.py), the item states
     (states.py), the item story (story.py), the archive-only rules (archive_rules.py), each dollar listed once (once.py:
     the takeback netting, the credit sizing, one item per piece of work), the work and decisions already on file and what
-    is at stake (settled.py, stakes.py: the states' own rules) and the researched rules of codes a payer almost never pays
+    is at stake (settled.py, stakes.py: the states' own rules), the flags each item's row carries (flags.py: a change to
+    them is saved on every item by the next analysis) and the researched rules of codes a payer almost never pays
     (rarely_paid.py, data/payer_code_rules.json)."""
     h = hashlib.sha256()
     here = os.path.dirname(os.path.abspath(__file__))
@@ -312,6 +313,10 @@ EXTRA_FINDING_COLS = {
     # the worklist's ranking (remitwatch.selfcheck: the item's dollars x its pattern's recovery rate, with the basis), and the
     # rule states.py decided the state by (the self-check and the decision log name it)
     "expected_value_cents": "INTEGER", "recovery_rate": "REAL", "recovery_basis": "TEXT", "state_rule": "TEXT",
+    # the past cases the recovery rate rests on (selfcheck.expected_value_cases: the denials or answers of the level that
+    # gave it), so the default order weighs a rate by them (remitwatch.flags: 2 paid of 2 never outranks 95 of 100). NULL:
+    # no rate on record, or a row saved before the run counted them
+    "recovery_n": "INTEGER",
     # the owner's policy that covers the item's money whatever its state ('skin_substitute': states.SKIN_POLICY), and the
     # later window an item past its own deadline is still open under (states.py res["late_window"]): its last day and what
     # it is for ('appeal', 'corrected', 'reopening', 'first_filing'), which the Work row's Due column shows
@@ -332,6 +337,11 @@ EXTRA_FINDING_COLS = {
     # this column, a part of its own ("Not labeled yet") until the next analysis, never guessed. A label only: no state,
     # outcome, closure, ranking or decision reads it, and the decision log does not track it (runlog.TRACKED)
     "service_family": "TEXT",
+    # the item's flags as the run decided them (remitwatch.flags.run_flags, the owner's orders of 8 Dec 2026): skin_sub,
+    # radiation_77600, radiation and bill_patient, comma separated ('' for none). NULL: a row saved before this column, which
+    # the lists read from its family and its rule (flags.has_sql). A label and an order only: no state, figure or decision
+    # reads it, and the decision log does not track it (runlog.TRACKED)
+    "item_flags": "TEXT",
 }
 WORK_DAYS_KEEP = 400            # the newest days kept on one item (a year of daily work and more)
 EM_SQL = ",".join(f"'{c}'" for c in sorted(EM_CODES))
@@ -15034,7 +15044,7 @@ class Detector:
         done, accepted, expired, can't be checked), with the fact that decided it and why a bulk appeal must leave it out.
         Worked out on the status the save just settled; a store without the states module leaves the columns empty."""
         try:
-            from . import states
+            from . import flags, states
         except ImportError:
             return
         items = [r for r in rows if r.get("finding_id")]
@@ -15065,6 +15075,8 @@ class Detector:
             r["skin_kind"] = states.skin_kind(r) or ""
             r["service_family"] = states.service_family(r)
             st = got.get(r["finding_id"])
+            # its flags (remitwatch.flags, a label only): its code's, and BILL THE PATIENT from the state decided below
+            r["item_flags"] = flags.run_flags(r)
             if not st:
                 continue
             r["work_days"] = merge_work_days(r.get("work_days"), st.get("work_days"), st.get("crossover_days"))
@@ -15072,6 +15084,7 @@ class Detector:
             r["state_basis"] = (st.get("state_basis") or "")[:300] or None
             r["appeal_block"] = st.get("appeal_block") or self._never_payable_block(r, st)
             r["state_rule"] = st.get("rule")
+            r["item_flags"] = flags.run_flags(r, st)
             if r.get("signal") == "CREDIT_BALANCE" and st.get("rule") == "credit_unposted_takeback":
                 self._credit_takeback_only(r, st, states)
             r["closes_on"] = states.saved_last_day(st)
@@ -15089,13 +15102,26 @@ class Detector:
                                                                     "answer": t.get("answer")}]
             self._payer_work_size(r, st, states)
             size = st.get("size_cents")
-            if size is not None and (st.get("work_state") in ("work_now", "waiting") or st.get("rule") in states.SIZED_DONE_RULES) \
+            kept = st.get("size_by") in states.RATE_KEPT_SIZES
+            if size is not None and (st.get("work_state") in ("work_now", "waiting") or st.get("rule") in states.SIZED_DONE_RULES or kept) \
                     and r.get("shortfall_cents") != int(size):
                 # sweep fix 3: a denial the payer's own reversed answer put on the patient's deductible is worth the share to
                 # bill the patient (P5); a second payer's denial, the share the first payer left (B): never the payer's rate,
-                # also while work already on file holds it (states sets the size whatever rule then decides the state)
-                r["shortfall_cents"] = r["expected_cents"] = int(size)
+                # also while work already on file holds it (states sets the size whatever rule then decides the state). What
+                # a corrected claim paid short left (states.CORRECTED_REST) is the item's dollars in any state, and its
+                # expected amount stays the payer's rate, the yardstick its panel measures the same rest by again
+                r["shortfall_cents"] = int(size)
+                if not kept:
+                    r["expected_cents"] = int(size)
                 self.ema_counts["state_sized_" + str(st.get("size_by") or st.get("rule"))] += 1
+            wo = st.get("written_off") or {}
+            if int(wo.get("cents") or 0) > int(r.get("written_off_cents") or 0):
+                # the patient's share EMA's posting rule wrote off with no person's decision (states.patient_side_in_ema): kept
+                # on the item as EMA's write-offs are (C2: the larger figure, never a sum), so the money given up without a
+                # decision counts it every week with when it happened (the owner's rule 2: selfcheck.given_up, results)
+                r["written_off_cents"], r["written_off_on"], r["written_off_when"] = int(wo["cents"]), wo.get("on"), wo.get("when")
+                r["written_off_kind"], r["written_off_source"] = wo.get("kind"), "production"
+                self.ema_counts["state_written_off_share"] += 1
             gp = st.get("global_part") or {}
             if st.get("work_state") != "done" and gp.get("left_cents") is not None and r.get("shortfall_cents") is not None \
                     and int(gp["left_cents"]) < int(r["shortfall_cents"]):

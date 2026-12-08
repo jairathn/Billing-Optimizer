@@ -163,9 +163,17 @@ CREATE TABLE IF NOT EXISTS archive_requests (bill TEXT, finding_id TEXT, status 
     PRIMARY KEY (bill, at));
 CREATE TABLE IF NOT EXISTS archive_days (k TEXT, bill TEXT, PRIMARY KEY (k, bill)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_archive_days_bill ON archive_days(bill);
+CREATE TABLE IF NOT EXISTS archive_names (last TEXT NOT NULL, first TEXT NOT NULL, PRIMARY KEY (last, first)) WITHOUT ROWID;
 """
+# archive_names: the patients' and subscribers' names the archived bills and A/R rows held (their 835 and 837 claims, the
+# A/R's patient name), kept in the store when the rows leave it, so the names Ask masks in a typed question
+# (remitwatch.name_mask) and the log scrubber's (runlog.Scrubber._learn_patients) still hold a patient whose every bill
+# was archived. Never copied to the dashboard's copy and never readable by Ask's query tool (ask_query.TABLES).
+NAME_COLS = (("claims", (("patient_last", "patient_first"), ("insured_last", "insured_first"),
+                         ("corrected_patient_last", "corrected_patient_first"))),
+             ("claims_837", (("patient_last", "patient_first"),)))
 TABLES = ("archive_files", "archive_bills", "archive_ids", "archive_findings", "archive_rates", "archive_market",
-          "archive_pins", "archive_requests", "archive_days")
+          "archive_pins", "archive_requests", "archive_days", "archive_names")
 # what the dashboard's copy needs for Find a claim and the Data tab (small; no row of a bill)
 SERVING_TABLES = (("archive_bills", None, None), ("archive_ids", None, None), ("archive_findings", None, None),
                   ("archive_files", "name,kind,gz_bytes,raw_bytes,records,rows,svc_lo,svc_hi,created_at,horizon_months,cutoff",
@@ -482,6 +490,61 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         # the newest provider-level adjustment the store held when the bill left: a payer's offset naming the bill after
         # that brings it back (restore_touched). An index written before this column treats every offset as new.
         conn.execute("ALTER TABLE archive_bills ADD COLUMN plb_seen INTEGER")
+    if "names_read" not in _cols(conn, "archive_files"):
+        # 1 once the file's names are in archive_names: written so since this column; a file archived before it is read
+        # once for them (fill_names)
+        conn.execute("ALTER TABLE archive_files ADD COLUMN names_read INTEGER")
+
+
+def _name_rows(rec: dict) -> list[tuple[str, str]]:
+    """The (last, first) names a bill's or an A/R file's record takes out of the store (NAME_COLS, ema_ar's patient_name)."""
+    from .runlog import ar_name
+    out: set = set()
+    for table, pairs in NAME_COLS + (("ema_ar", (("patient_name", None),)),):
+        x = (rec.get("tables") or {}).get(table)
+        if not x:
+            continue
+        idx = {c: i for i, c in enumerate(x.get("cols") or [])}
+        for r in x.get("rows") or []:
+            for lc, fc in pairs:
+                last = _dec(r[idx[lc]]) if lc in idx else None
+                first = _dec(r[idx[fc]]) if fc in idx else None
+                if table == "ema_ar":
+                    last, first = ar_name(last) if last else (None, None)
+                last, first = (v.strip() if isinstance(v, str) else "" for v in (last, first))
+                if last or first:
+                    out.add((last, first))
+    return sorted(out)
+
+
+def _keep_names(conn: sqlite3.Connection, rec: dict) -> None:
+    rows = _name_rows(rec)
+    if rows:
+        conn.executemany("INSERT OR IGNORE INTO archive_names (last, first) VALUES (?, ?)", rows)
+
+
+def fill_names(conn: sqlite3.Connection, sink: Any, deadline: float | None = None) -> int:
+    """The names of the files archived before archive_names: each read once from the archive, its names into
+    archive_names, and marked read (names_read). A deadline stops it between files; what is left waits for the next run.
+    A file that cannot be read is logged and tried again next run. Returns how many files it read."""
+    from . import runlog
+    ensure_schema(conn)
+    todo = [n for (n,) in conn.execute("SELECT name FROM archive_files WHERE COALESCE(names_read, 0) = 0 ORDER BY name")]
+    read = 0
+    for name in todo:
+        if deadline is not None and time.time() > deadline:
+            break
+        try:
+            recs = list(_read_lines(sink, name))
+        except Exception as exc:        # noqa: BLE001  (the archive out of reach, a damaged file: logged, read again next run;
+            runlog.caught(exc, "archive.fill_names", level="warning")    # the archive pass goes on without its names)
+            continue
+        for rec in recs:
+            _keep_names(conn, rec)
+        conn.execute("UPDATE archive_files SET names_read = 1 WHERE name = ?", (name,))
+        conn.commit()
+        read += 1
+    return read
 
 
 def _have(conn: sqlite3.Connection, table: str) -> bool:
@@ -1409,6 +1472,9 @@ def _commit_batch(conn: sqlite3.Connection, records: list[dict], counts: dict, n
             conn.execute("DELETE FROM archive_days WHERE bill = ?", (rec["bill"],))
             conn.executemany("INSERT OR IGNORE INTO archive_days (k, bill) VALUES (?,?)", _day_rows(rec))
             conn.executemany("INSERT OR REPLACE INTO archive_findings VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", f_rows)
+            _keep_names(conn, rec)
+        if keep:
+            conn.execute("UPDATE archive_files SET names_read = 1 WHERE name = ?", (name,))
         got: Counter = Counter()
         for table, sql in _DELETE:
             if _have(conn, table):
@@ -1478,6 +1544,7 @@ def _run(conn: sqlite3.Connection, *, horizon: int | None, budget_state: dict | 
     if sink is not None:
         _meta_put(conn, META_WHERE, sink.describe())
         conn.commit()
+        out["names_read"] = fill_names(conn, sink, deadline)
     patterns = _pattern_lines(conn) if sink is not None and bills and not p["blocked"] else {}
     if sink is not None and bills and not p["blocked"]:
         for batch in _batches(bills, size=batch_bills, groups=groups):
@@ -1648,6 +1715,8 @@ def archive_ar(conn: sqlite3.Connection, sink: Any, *, today: Any = None, months
                             created_at, run_id, horizon_months, cutoff, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                          (name, "ar", sha, put["gz_bytes"], len(payload), 1, len(rows), str(as_of)[:10], str(as_of)[:10], _now(),
                           run_id, None, cut, _canon({"file_id": file_id, "rows_kept": kept})))
+            _keep_names(conn, rec)
+            conn.execute("UPDATE archive_files SET names_read = 1 WHERE name = ?", (name,))
             conn.execute("COMMIT")
         except BaseException:
             try:

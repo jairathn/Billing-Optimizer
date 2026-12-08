@@ -400,6 +400,78 @@ day any of its windows stays open: "Closes in 7 days", "Due soonest", at risk in
 closed windows before that day passes. With two later windows, the row shows the last day the counts use and names the
 nearer window beside it ("Act by Mar 20, late, in 60 days; correct by Dec 18 first").
 
+### The flags and the likeliest wins (the owner's orders of Dec 8, 2026)
+
+A biller with ten minutes a day should spend them on the work most likely to be paid, and never open an item that will not
+pay. Today and the Worklist therefore open on **Most likely to win**, and the items not worth opening first carry a red box
+in words.
+
+**The order.** Most likely to win ranks Work now in this order:
+1. Money already received: a payment the payer sent that EMA has not posted, or a second payer that paid what a person
+   billed it. The work left is a posting or a mark, so the win is certain ("Money received").
+2. Every item with a recovery rate on record: the share of the dollars its payer later paid on the same kind of denial,
+   weighed by how many past cases the rate rests on. The list ranks by the low end of the rate's likely range (the 90%
+   Wilson interval), so 2 paid of 2 never outranks 95 of 100: a likely win is a high rate on many claims. The run stores
+   the cases beside the rate (findings.recovery_n); an item saved before that ranks as if from 10 cases until the next
+   analysis.
+3. Every item with no rate on record (a short payment, a claim the payer never answered, a second payer never billed)
+   ranks as an even chance on little evidence: the low end of the range for 5 paid of 10, about 27%. So it comes after
+   work with a strong record and before work that is seldom paid: an item paid 0 times in 30 never ranks above one whose
+   chance is not known. Items with nothing to win (money owed back, a posting) come last.
+
+Equal chances go by dollars, then by the day the work must be done by. Flagged items come after every other item, in the
+same order among themselves, and the owner's work after all of them. Each row says its chance in words a biller reads at a
+glance ("Money received", "Nearly always paid", "Paid 9 times in 10", "Not paid so far", "Chance not known"), with its
+basis on hover (the payer's count, the cases and the low end of the range).
+
+This supersedes, for the default order only, the wording of the owner's rule 4 ("Work is ranked by money: dollars times
+the payer's historical recovery rate for the pattern, with the basis shown, then the deadline"): the owner's order of Dec
+8, 2026 ranks the default lists by the chance of a win. The rule 4 ranking stays in the Order menu as "Most likely money
+first", with Biggest amount, Due soonest and the payer orders. Every count, total, tile, Results figure, the self-audit and
+the weekly email are as before: the order moves rows, never money.
+
+**Today.** The plan leads with the likeliest wins: the first 10 items of Work now in that order (5 on a phone), each with
+its chance, what it is, the payer and the amount, and "Closes in N days" in red when its filing window closes within 7
+days. Start opens them in the Worklist with the first item open (j and k walk the list). The flagged items follow under a
+heading that says how many and how much, each kind a link to its own list. The plan's steps and the batches open their
+lists with the flagged items after every other one, the list's own order otherwise unchanged (a chip says "Flagged items
+last").
+
+**The flags.** Each is a short label in capitals with one plain sentence, the same on every page, in Ask and in the export:
+- SKIN SUB: a skin substitute (its service, as the Skin substitute label decides it). Payers often leave these unpaid and
+  some of the practice's claims are under payer audit.
+- 77600 RADIATION: radiation code 77600. On a UnitedHealthcare plan the sentence says UnitedHealthcare does not pay it.
+- RADIATION: any other radiation item.
+- BILL THE PATIENT: the run put the item in Work now to bill the patient (the bill-the-patient rules: a patient-group
+  denial, a share the payer put on the patient, a patient balance EMA still holds on the insurance side). Never a Medicaid
+  member's missing referral (the work there is with the plan), and only while the item is in Work now: once a person presses
+  Billed the patient it waits on the patient's payment, unflagged.
+
+Money the practice owes back or must post (a credit, a refund, a payment to post) is never flagged, whatever its codes. A
+flag changes no state, amount, count or closure: a flagged item stays in Work now and in every figure ("It doesn't mean they
+leave forever", the owner). An item saved before the flags shows them from its service and its rule until the next
+analysis stores them (on Vercel, press "Run the analysis now"; a server analyses again at its next cycle, since the rules
+changed).
+
+**One press.** Every flagged row carries one button, beside its red box on Today, on the line under the row on the Worklist
+and at the top of the item's panel: **Let go**, with the flag's reason as its note ("Not pursued: UHC does not pay 77600",
+"Not pursued: skin substitute, often unpaid or under payer audit"), or **Billed the patient** (the item waits for the
+patient's payment in EMA). It is a person's decision like any status set in the panel: it carries who pressed it and when,
+shows in the item's history, is never overwritten by a run, and can be undone from the toast or put back from the panel's
+status menu. Results counts a let go as let go by a person, never as given up without a decision. On Vercel it goes through
+the journal of people's actions, as every status does. There is no bulk version.
+
+**Hide flagged** (Today): one press takes the flagged items off Today and out of the lists the plan opens, and the button
+says what it hides ("Hide flagged (8 items, $4,849)", then "Show flagged (8 items, $4,849 hidden)"; invented figures). The
+browser keeps the choice, and so does the link: `?flagged=hide` hides them and `?flagged=show` shows them, whatever the
+browser kept. The figures above the plan still count them.
+
+**The Worklist's Flags filter** (beside Order; under Filters on a phone and beside the docked panel): Flags shown (the
+default), Hide flagged, Only flagged, or one kind alone, each with its count and dollars under the list's other filters.
+The list, its count line, the counts at the top, Select all and the bulk buttons, the export (which has a Flags column) and
+Appeal everything appealable all follow it, and a chip says what it leaves out ("Flagged hidden: 8 items, $4,849") with a
+cross that clears it. Ask takes the same filter and the same order, and says each item's flags and chance.
+
 ### What the A/R's billing notes say (the note reader)
 
 EMA's A/R report carries each line's latest billing note, as staff typed it. The words RemitWatch looks for (a call, an
@@ -445,12 +517,46 @@ server; on Vercel also when the run's time for reading files is up, so that the 
 
 An Ask button sits at the bottom right of every screen, the Upload page too. Type a question in plain English ("How
 much is in Work now for radiation?", "Which payers have the most denied dollars?", "What are the five largest items due
-this week?", "How are each clinician's collections this year?", "What has RemitWatch brought back this month, and who
-worked it?") and press Enter. The answer takes a few seconds and comes from the dashboard's own figures (the Worklist and
-Today, the Providers tab, the Results tab), so its figures match the pages. A clinician's collections are what insurers
-paid on their services, by month of service, from the remittances (patient payments are not in them). Ask answers
-them for everyone signed in, with no owner's password (the owner's decision of 7 Dec 2026: Ask is not locked to the
-owner); the Providers tab itself still opens with the owner's password. When the data cannot answer a question, Ask says
+this week?", "Why is this item on my list, and how do I send it?", "What does Humana pay us for 99214?", "How are each
+clinician's collections this year?", "How much did we collect last month, patients included?", "What has RemitWatch
+brought back this month, and who worked it?") and press Enter. The answer takes a few seconds and comes from the
+dashboard's own figures, so its figures match the pages. Each page has its own lookups:
+
+- Today and the Worklist: Work now, waiting, the plan, the batches and the red counts, and every state, filing date and
+  EMA filter the Worklist offers (Done, Accepted, Expired, Window closed, To decide, Written off in EMA...).
+- One item, as its panel shows it: what happened, the next step and who does it, its history, its faxes, how to send it
+  to its payer, and what EMA's reports show. With a reason or remark code alone, what the code means.
+- The Data tab and the banners: how old each feed is, what the site cannot check while one is behind, the last run, the
+  self-checks, the weekly self-audit and the data checklist. The Alerts page: what changed in how payers pay.
+- A payer's rules and the Faxes page: how a payer takes each kind of request, its confirmed fax numbers, why it does not
+  pay a code, what the note reviews found missing, and the faxes sent and received.
+- The Providers tab: each clinician's production and collections, the trend, the newest weeks and the denial rates.
+- What payers pay: the Rates tab, the Contracts table, and Bigger wins (rates below Medicare, fees below what a payer
+  allows). The analysis pages' counts: Who & what, the Overview, Payers & rates, the trends and the denial causes.
+- Fees & takebacks and the payments behind them, and the Write-off policy page with the money written off with no
+  decision.
+- The Results tab: what RemitWatch's work brought back, the lift, cost and return, hours saved, denials month by month
+  and the scoreboard week by week, every item by its state right now, the spot checks' agreement rate, and its
+  Collections panel (the practice's collections by the month EMA posted them, patients included, and the A/R by age).
+- The pages no other lookup reads: the Progress tab; the Data tab's What is loaded, Analysis runs, EMA panels and the
+  remittance weeks that look missing; the Faxes page's "Appeal everything appealable" batch; Listed by mistake and the
+  team's week on the Results tab; the visit notes appeals wait for (a server's Upload page); and the Calculator (a
+  clinician's or a role's schedule at each payer's rates, the ASC rule year, Medicare's ASC rates for any codes).
+
+Each answer is the page's own: a routine-rate review under a date filter counts by its claims in range, an item's Due is
+the Worklist's (a later window it is still open under, a waiting item's follow-up day), a short list says how many items
+the whole list holds, a payer can be named in any case or by part of its name, and shares of Medicare are whole percents
+as the pages draw them. With no months named, the Providers figures are the tab's own default: the last 12 complete
+months. While a feed is behind, every Worklist and analysis figure comes with what the site cannot check, in dollars, as
+every page's banner says it.
+
+A clinician's collections are what insurers paid on their services, by month of service, from the remittances (patient
+payments are not in them); the practice's collections on the Results tab include what patients paid. Ask answers
+everything for everyone signed in, with no owner's password (the owner's decision of 7 Dec 2026: Ask is not locked to the
+owner): the clinicians' figures, which clinicians' notes fell short, and the counts a page keeps for the owner where they
+are one clinician's volume (the Contracts table's line counts, Who & what's lines billed by clinician). The Providers tab
+and those pages still open them with the owner's password. Before the first analysis, Ask says nothing is analysed yet,
+as the pages do. When the data cannot answer a question, Ask says
 so and names the page to look on. It knows the screen you are on, so "this screen" and "this item" work with an item
 open. Ask for a document ("Make a Word document of the ten largest items due this week", "an Excel sheet of Work now by
 payer", a CSV or a PDF) and a download link appears under the answer; the file is made from the same figures and kept
@@ -463,24 +569,45 @@ of the data (the owner's decision of 7 Dec 2026: "any data you have access to, A
 by clinician, office or code, collections over time, a payer's behaviour, anything the data holds. It says such a figure
 was worked out from the data, since only the page figures are tested. A query can only read: SQLite itself refuses
 anything but a SELECT of the analysis tables (never the site's settings, file names, uploads or documents), stops it
-after 20 seconds and returns at most 200 rows (a document's query writes up to 2,000 into the file).
+after 20 seconds and returns at most 200 rows (a document's query writes up to 2,000 into the file). A query stops sooner
+when the question has less time left, and one value it builds is held to 5 MB. A file holds at most 2,000 table rows in
+all as a PDF, 5,000 as a Word document and 20,000 as a workbook or CSV.
 
 What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
-(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, and a typed name or id is masked before the model sees it: a
-patient's name the store holds, anything shaped like a claim or member id, a long number and a birth date, while codes,
-dollars, months and the clinicians' and staff's names stay); the clinicians' figures are open to everyone signed in.
-So Ask never sees a patient's details the pages do not show the person asking. Some columns no page shows are never
-read, whatever the site shows: a remittance's free-form references, a payment's bank accounts, the practice's tax id
-and receiver numbers, and the names of the files read. The
-question and the answer are not logged anywhere: the event log keeps only how many lookups a question took, how long,
-and its token counts (input, output, cached), which give the cost. The conversation lives in that browser tab only.
+(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, an item's evidence included, which can copy a Medicare takeback's
+reference, and a typed name or id is masked before the model sees it: a patient's name the store holds however it is
+typed (in any case, with or without its accents, with its own letters such as Đ, Ł or Ø, with a phone's apostrophe, part
+of a double surname, a name made only of everyday words, held as its pairs of words, or a word of everyday English
+beside a name the store holds, which goes with the name), anything shaped like a claim or member id (typed in groups
+too), a long number (a comma beside it too), a birth date said any common way and any full date ten years old or more,
+while codes, dollars, months, recent dates and the clinicians' and staff's names stay. A question longer than 2,000
+characters is cut at a word's end, never inside a name); the clinicians' figures are open to everyone signed in. The
+names are the whole store's, the bills the archive took included (it keeps their names). A server learns them from its
+store, again whenever the store has changed, a write that reuses the store's log included; a Vercel site from a table
+each run writes into the dashboard's copy, holding the whole store's names as keyed hashes (the copy holds only the
+items' claims). When the names cannot be read, or a read fails while they are learned, and none were learned before,
+the question is refused in words until the store answers, never sent unmasked. A Vercel site whose copy was made before
+that table (the first days after this update) refuses questions until someone presses Run the analysis now on the Data
+tab, which makes the copy again. So Ask never sees a patient's details the pages do not show the person asking. Some columns no page shows are
+never read, whatever the site shows: a remittance's free-form references, a payment's bank accounts, the practice's tax
+id (on a payment, in a provider-level adjustment's provider identifier, and for a rendering provider named by it) and
+receiver numbers, and the names of the files read. The question and the answer are not logged anywhere: a question's
+log lines keep only how many lookups it took, how long, its token counts (input, output, cached), which give the cost,
+and what a lookup met (a page's refusal, a failure, by its kind). A server writes them to its event log beside the store
+(events-YYYY-MM-DD.jsonl); on Vercel they go to the function log. The conversation lives in that browser tab only.
 
 Where and how: each site answers from its own data, only where `ANTHROPIC_API_KEY` is set (the practice's business
 associate agreement with Anthropic covers it), behind the site's sign-in. `REMITWATCH_CHAT=0` turns it off and hides the
 button. `REMITWATCH_CHAT_MODEL` names the model (`claude-sonnet-5-5`, the owner's choice: about 1 to 5 cents a
 question, 5 to 10 cents with a document) and `REMITWATCH_CHAT_EFFORT` how hard it thinks (`medium` by default; `low` is
 quicker, `high` slower). A question the model declines is answered by Anthropic's fallback model in the same call. A
-question takes at most eight calls to the model and three files; ask a narrower one for the rest.
+question takes at most eleven calls to the model (ten that may look things up, then one that may not and answers with
+what it has) and three files, inside its own time: 4 minutes on Vercel, whose function is stopped at 5, and 7 on a
+server; ask a narrower one for the rest. An answer longer than one answer can be says it was cut off, and how to ask for a long file.
+A lookup that fails, or an input it cannot take, is told to the model in words and never fails the whole question; an
+input a tool does not take at all (a year or a month given to a count) is told the same way, never dropped, so the whole
+list's figure is never given as the one asked for. While a feed is behind, every page tool's answer carries the blind
+spot, as every page's banner does.
 
 ### No appeal on old data
 
@@ -960,9 +1087,9 @@ manifest or a diagnostic bundle (the scrubber in remitwatch/runlog.py masks them
 
 Every day (whoever works the claims):
 1. Open the site. It opens on Today. If a yellow "Before you start" line is at the top, the numbers are behind (usually no new remittance files): tell the billing lead, then carry on.
-2. Work the plan from the top. Step 1 is always what closes within seven days. Press its button: the Worklist opens with exactly those items, soonest first.
+2. Start with Most likely to win at the top of Today: press Start and work the items in order (the likeliest wins first; a red "Closes in N days" marks one whose window closes within a week). A row with a red box (SKIN SUB, 77600 RADIATION, RADIATION, BILL THE PATIENT) is seldom worth the time: press its Let go or Billed the patient once it is dealt with, or Hide flagged to keep them out of the way. Then work the plan from the top. Step 1 is always what closes within seven days. Press its button: the Worklist opens with exactly those items, soonest first, flagged items last.
 3. Open an item. The box at the top says what happened, what to do, what you need and the date. Do it in EMA or the payer's portal, then press "Mark sent and open the next". Use "Started" for something you began and will finish later, "Let go" for something not worth pursuing, and "Lost" when the payer upholds its decision. A claim the payer never answered, or one rejected before it reached the payer, is let go or marked lost one at a time, with a note saying why. Paid is set by itself when a later remittance pays.
-   A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. A line EMA closed by writing the patient's share off stays listed, before and after "Billed the patient": someone decides to bill it or press "Done". Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too.
+   A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too.
    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
@@ -976,10 +1103,10 @@ Every week (practice administrator or owner, about 20 minutes): the Data tab's c
 The steps below describe the same work in more detail. The earlier Appeals queue is now the Worklist (its old address opens it), and the analysis pages are under More.
 
 1. Alerts (under More, and the Alerts button at the top): read what changed. Acknowledge what you have seen.
-2. Worklist: everything appealable or correctable, soonest deadline first, 20 at a time with "Show 20 more". Each row says who it is about. With `REMITWATCH_SHOW_PHI=1` that is the patient's name and member number, the search box finds a patient by name or member number, and clicking a name lists everything in the queue for that patient (the same name and member number; a patient with two insurers appears once for each, and the name search finds both). With it off (the default) the row shows initials, and the claim ID beside them is the Claim ID to search for in EMA. Every row shows its patient (the owner's decision of 7 Dec 2026: "we should be showing ALL of them"). A row with no remittance of its own takes the name from the first source that has one: a remittance of the same claim ID, then the 837 the practice sent for it (with the member ID it was billed under), then a remittance of another claim of the same EMA patient, then EMA's A/R report (by claim ID or EMA's claim link), and last, on the server, the 837 of the patient EMA's Production report keys the same way (name and birth date), for a line EMA's postings know only by its claim link. Payers spell one patient several ways: the newest spelling is shown when every spelling has the same surname (read with or without its apostrophe or space: O'TESTER and OTESTER) and the same first given name; a middle name only one record gives, an initial for the name it starts (E and ECHO), or a suffix only one record gives, changes nothing. Anything else may be two people and shows no name rather than guess: a parent and a child under one surname, a first name written two ways (ERIC and ERICA, BILL and WILLIAM), two different second given names (two sisters ALPHA BRAVO and ALPHA CHARLIE, middle initials E and F), a second surname added, two suffixes (JR and SR). A name found through EMA's Production report comes from another claim's 837, so the row shows the member ID EMA holds for its own claim, never that 837's. A row about no one claim says what it is about instead of a name: "Many claims" for a payer's pattern (the owner's contract questions, a routine rate), "Payment of <day>" for one payment (a vendor's fee, a remittance EMA has not posted, a takeback). "Name not on file" (names on) is a claim nothing RemitWatch has read names yet (no remittance, no 837, no A/R report): look the claim up in EMA by its number or date of service. Each site reads again, once, every 837 it still has a copy of (the server: its Dropbox mirror and the uploads; Vercel: Dropbox), to fill in the names of the 837s read before 7 Dec 2026. An 837 a site has no copy of (one pulled from TriZetto's folder, or on Vercel a first load's zip) keeps no name: on the server its claim takes the name of another 837 of the same patient (matched by name and birth date in coded form), else the other sources'. The A/R report's names come with its next export. Export CSV gives the same list for a spreadsheet, with the patient columns only when names are on.
+2. Worklist: everything appealable or correctable, most likely to win first (the Order menu has the others, soonest deadline first among them), 20 at a time with "Show 20 more". Each row says who it is about. With `REMITWATCH_SHOW_PHI=1` that is the patient's name and member number, the search box finds a patient by name or member number, and clicking a name lists everything in the queue for that patient (the same name and member number; a patient with two insurers appears once for each, and the name search finds both). With it off (the default) the row shows initials, and the claim ID beside them is the Claim ID to search for in EMA. Every row shows its patient (the owner's decision of 7 Dec 2026: "we should be showing ALL of them"). A row with no remittance of its own takes the name from the first source that has one: a remittance of the same claim ID, then the 837 the practice sent for it (with the member ID it was billed under), then a remittance of another claim of the same EMA patient, then EMA's A/R report (by claim ID or EMA's claim link), and last, on the server, the 837 of the patient EMA's Production report keys the same way (name and birth date), for a line EMA's postings know only by its claim link. Payers spell one patient several ways: the newest spelling is shown when every spelling has the same surname (read with or without its apostrophe or space: O'TESTER and OTESTER) and the same first given name; a middle name only one record gives, an initial for the name it starts (E and ECHO), or a suffix only one record gives, changes nothing. Anything else may be two people and shows no name rather than guess: a parent and a child under one surname, a first name written two ways (ERIC and ERICA, BILL and WILLIAM), two different second given names (two sisters ALPHA BRAVO and ALPHA CHARLIE, middle initials E and F), a second surname added, two suffixes (JR and SR). A name found through EMA's Production report comes from another claim's 837, so the row shows the member ID EMA holds for its own claim, never that 837's. A row about no one claim says what it is about instead of a name: "Many claims" for a payer's pattern (the owner's contract questions, a routine rate), "Payment of <day>" for one payment (a vendor's fee, a remittance EMA has not posted, a takeback). "Name not on file" (names on) is a claim nothing RemitWatch has read names yet (no remittance, no 837, no A/R report): look the claim up in EMA by its number or date of service. Each site reads again, once, every 837 it still has a copy of (the server: its Dropbox mirror and the uploads; Vercel: Dropbox), to fill in the names of the 837s read before 7 Dec 2026. An 837 a site has no copy of (one pulled from TriZetto's folder, or on Vercel a first load's zip) keeps no name: on the server its claim takes the name of another 837 of the same patient (matched by name and birth date in coded form), else the other sources'. The A/R report's names come with its next export. Export CSV gives the same list for a spreadsheet, with the patient columns only when names are on.
 3. Correctable errors (modifier 25 missing, 57 used on a 0 or 10 day global, missing modifier remarks): submit corrected claims from EMA, then mark the finding "appealed" so the later payment is credited to the fix.
 4. Appeals: open the finding, build the packet from the visit note, send it through the payer portal or fax, mark "appealed".
-5. When a payer upholds its decision, mark "lost" with a short note. When a payment arrives the finding is closed as Paid automatically: on the same claim, on a corrected claim under a new bill number, or from another payer, for the same patient, date, code and units. The Status menu at the top shows what was resolved, and the finding says how. When the match is close but not certain (a different member number, a code that is often paid twice in a day such as a Mohs stage, fewer units, a payment made before the denial, the service processed to the patient's deductible, or a payment EMA shows but no remittance does), the finding stays open with a yellow note under its title, for example "Possibly paid on claim ...". Check that claim; if it paid this service, mark the finding Paid. If the site closed something it should not have, set it back: once you change a finding the site closed, it stays as you set it. A payment the site finds on a finding you marked lost or dismissed shows as a yellow note and does not change your status. A payment the payer took back no longer counts. A payment only counts once its remittance is in the Dropbox folder (or the EMA exports are): when the newest remittance there is more than ten days old, every findings table says so, because anything paid since then still shows as open. For what is still unpaid today, the A/R report in EMA is the record; this site's value is the money A/R does not show (underpayments, downcodes, bundling, and denials that were written off).
+5. When a payer upholds its decision, mark "lost" with a short note. When a payment arrives the finding is closed as Paid automatically: on the same claim, on a corrected claim under a new bill number, or from another payer, for the same patient, date, code and units. The Status menu at the top shows what was resolved, and the finding says how. When the match is close but not certain (a different member number, a code that is often paid twice in a day such as a Mohs stage, fewer units, a payment made before the denial, the service processed to the patient's deductible, or a payment EMA shows but no remittance does), the finding stays open with a yellow note under its title, for example "Possibly paid on claim ...". Check that claim; if it paid this service, mark the finding Paid. When EMA posted that claim's check to the denied service itself, and the remittance on that check pays the same patient, date of service and code after the denial, exactly the amount EMA posted, the finding shows as Done on its own, with that remittance line and EMA's posting as its proof. If the payer allowed less there than its usual rate, the finding stays on Work now for what is left, with that payment as its evidence: ask the payer to pay that claim at its rate. A corrected claim sent under the patient's own member number is closed as Paid on the other claim instead (above), with what it paid recorded as recovered, whatever the payer's rate: when it paid less than that rate, set the finding back to To do and ask the payer for the rest. If the site closed something it should not have, set it back: once you change a finding the site closed, it stays as you set it. A payment the site finds on a finding you marked lost or dismissed shows as a yellow note and does not change your status. A payment the payer took back no longer counts. A payment only counts once its remittance is in the Dropbox folder (or the EMA exports are): when the newest remittance there is more than ten days old, every findings table says so, because anything paid since then still shows as open. For what is still unpaid today, the A/R report in EMA is the record; this site's value is the money A/R does not show (underpayments, downcodes, bundling, and denials that were written off).
 6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
    share paid back by payer, and the downcoding rate per payer over time.
 

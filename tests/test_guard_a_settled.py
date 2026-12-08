@@ -1005,11 +1005,14 @@ def test_a_patients_share_a_person_wrote_off_by_hand_after_the_answer_is_that_pe
 
 
 @pytest.mark.parametrize("case", ["at_posting", "part_of_the_share", "work_after", "switch_off", "owners_to_do", "bulk_posting"])
-def test_a_patients_share_written_off_by_nobodys_decision_is_still_the_patients_bill(store, ledger, tmp_path, case):
-    """Controls: EMA's posting rule wrote the share off the day it posted the answer (nobody's decision: the patient's bill,
-    the owner's rule 2); a write-off of part of the share leaves the rest open; work on file after it (a corrected claim)
-    reopened it; the owner's switch staff_writeoffs is off; a person set the item back to To do after it; one patient-group
-    reason posted that day on many patients' lines (a bulk posting, nobody's decision on the item)."""
+def test_a_patients_share_written_off_by_nobodys_decision_is_never_read_as_a_persons(store, ledger, tmp_path, case):
+    """Controls: EMA's posting rule wrote the share off the day it posted the answer (nobody's decision, the owner's rule 2);
+    a write-off of part of the share leaves the rest open; work on file after it (a corrected claim) reopened it; the
+    owner's switch staff_writeoffs is off; a person set the item back to To do after it; one patient-group reason posted
+    that day on many patients' lines (a bulk posting, nobody's decision on the item). None is a person's decision. Until
+    8 Dec 2026 the two that are nobody's decision stayed "bill the patient"; the owner's order of that day
+    (tests/test_bill_patient_in_ema.py) takes a share EMA wrote off with no decision off Work now and counts it with the
+    money given up without a decision."""
     extra = []
     if case == "bulk_posting":
         for i in range(1, settled.BATCH_PATIENTS + 1):
@@ -1032,8 +1035,12 @@ def test_a_patients_share_written_off_by_nobodys_decision_is_still_the_patients_
         assert ("2026-09-01", "PR", "49") in settled.batch_days(store.conn)
     x = st(store, "2026-10-05")
     assert x["rule"] != "patient_share_written_off", (case, x["work_state"], x["rule"], x["state_basis"])
-    if case in ("at_posting", "part_of_the_share", "switch_off", "bulk_posting"):
+    if case in ("part_of_the_share", "switch_off"):
         assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial"), (case, x["state_basis"])
+    if case in ("at_posting", "bulk_posting"):
+        assert (x["work_state"], x["rule"]) == ("done", "share_written_off_in_ema"), (case, x["state_basis"])
+        assert "given up without a decision" in x["state_basis"] and (x["written_off"] or {}).get("when") == "at_posting", x
+        assert ("many patients' lines" in x["state_basis"]) == (case == "bulk_posting"), x["state_basis"]
 
 
 # ================================================== sweep 3: a later payer's answer never bills more than the first payer left

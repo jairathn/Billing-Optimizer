@@ -255,3 +255,191 @@ def test_member_record_and_free_reference_numbers_follow_the_names_switch_and_ba
         assert err is True, (sql, out)
     out, err = run(site, "SELECT * FROM claims")
     assert err is True                                  # a star reads other_refs too: refused, never half answered
+
+
+# ------------------------------------------------------------------- the review of 8 Dec 2026: what the query never reads
+TAX_ID = "998877665"            # an invented tax id for the practice
+MBI = "1QX4TE5MK73"             # an invented Medicare number, as a Medicare recoupment's reference carries one
+
+
+def _remitted(tmp_path, monkeypatch, kind: str, body: str):
+    """One invented remittance read and analysed, served by a server from its store or by a serverless host from the
+    dashboard's copy of it."""
+    from remitwatch import api_chat
+    from remitwatch.detect import Detector
+    from remitwatch.store import Store
+    p = tmp_path / "r0001.RMT"
+    p.write_bytes(body.encode())
+    db = str(tmp_path / "s.sqlite")
+    store = Store(db)
+    store.ingest_835_paths([str(p)])
+    Detector(store, run_id="t").run()
+    store.close()
+    import remitwatch.api as api_mod
+    for k, v in (("DB_PATH", db), ("PASSWORD", ""), ("OWNER_PASSWORD", ""), ("SHOW_PHI", False)):
+        monkeypatch.setattr(api_mod, k, v)
+    monkeypatch.setattr(api_chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
+    if kind == "serverless":
+        from remitwatch import cloud
+        from remitwatch.state import LocalState
+        store = Store(db)
+        try:
+            cloud.save_serving(LocalState(str(tmp_path / "state")), store.conn)
+        finally:
+            store.close()
+        for k, v in (("REMITWATCH_MODE", "serverless"), ("REMITWATCH_STATE_DIR", str(tmp_path / "state")),
+                     ("REMITWATCH_TMP", str(tmp_path / "scratch")), ("REMITWATCH_ALLOW_OPEN", "1")):
+            monkeypatch.setenv(k, v)
+        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    else:
+        monkeypatch.setenv("REMITWATCH_MODE", "server")
+    return types.SimpleNamespace(api=api_mod, chat=api_chat, monkeypatch=monkeypatch, db=db, kind=kind)
+
+
+@pytest.fixture(params=["server", "serverless"])
+def taxed(request, tmp_path, monkeypatch):
+    """A remittance whose payer names the practice by its tax id, as payers do: in the payee loop (N1*PE ... FI, REF*TJ),
+    in PLB01 (the provider identifier of a provider-level adjustment) and in the rendering provider's NM1*82 ... FI."""
+    from tests.test_features import clean_visits, svc
+    from tests.test_remitwatch import remit
+    denied = ("CLP*CB0000300C017*1*223.65*0.00*0.00*12*PC300*11~NM1*QC*1*QUILLWORTHA*ZYXBOURNE****MI*QZX9938271X~"
+              f"NM1*82*2*TEST DERMATOLOGY*****FI*{TAX_ID}~DTM*232*20260401~" + svc("99214", "223.65", "0.00", None, "CAS*CO*50*223.65~"))
+    body = remit("".join(clean_visits(1, 25, "99214", "223.65", "117.60")) + denied, "100.00", seg_count=99, pay_date="20260415",
+                 plb=f"PLB*{TAX_ID}*20261231*WO:CB0000300C017*25.00~").decode()
+    body = body.replace("REF*TJ*999999999", f"REF*TJ*{TAX_ID}").replace("N1*PE*TEST DERMATOLOGY*XX*1777777772",
+                                                                       f"N1*PE*TEST DERMATOLOGY*FI*{TAX_ID}")
+    return _remitted(tmp_path, monkeypatch, request.param, body)
+
+
+@pytest.mark.parametrize("show", [False, True])
+def test_the_practices_tax_id_is_never_read_where_payers_write_it(taxed, show):
+    """NEVER_COLUMNS kept the tax id out of transactions.payee_tin and payee_id, but payers write it in PLB01 too
+    (plb.provider_id) and in a rendering provider named by its tax id (claims.rendering_provider_id): both were read,
+    names on or off. The NPI stays readable in rendering_provider_npi."""
+    taxed.monkeypatch.setattr(taxed.api, "SHOW_PHI", show)
+    for sql in ("SELECT payee_tin FROM transactions", "SELECT payee_id FROM transactions", "SELECT DISTINCT provider_id FROM plb",
+                "SELECT DISTINCT rendering_provider_id_qual, rendering_provider_id FROM claims WHERE rendering_provider_id_qual='FI'"):
+        out, err = taxed.chat.run_tool("query", {"sql": sql}, {"files": []})
+        assert err is True and TAX_ID not in json.dumps(out), (taxed.kind, show, sql, out)
+    out, err = taxed.chat.run_tool("query", {"sql": "SELECT rendering_provider_npi, rendering_provider_id_qual FROM claims"}, {"files": []})
+    assert not err and out["rows"], out
+
+
+@pytest.fixture(params=["server", "serverless"])
+def recouped(request, tmp_path, monkeypatch):
+    """A recoupment of $600 (PLB WO) whose reference names the claim and the patient's Medicare number, as Medicare's do:
+    detection lists it (TAKEBACK) with the reference in its evidence."""
+    from tests.test_features import clean_visits
+    from tests.test_remitwatch import remit
+    ref = f"QZ88IR1234567 {MBI} QUILLWORTHA"
+    body = remit("".join(clean_visits(1, 25, "99214", "223.65", "117.60")), "100.00", seg_count=99, pay_date="20260415",
+                 plb=f"PLB*1777777772*20261231*WO:{ref}*600.00~").decode()
+    return _remitted(tmp_path, monkeypatch, request.param, body)
+
+
+def test_a_takebacks_reference_is_read_only_where_names_are_shown(recouped):
+    """plb.reference was withheld with names off ("a Medicare one can carry the patient's Medicare number"), but detection
+    copies it whole into the TAKEBACK item's evidence, which the query tool read with names off. The evidence is read
+    only where the site shows names; the item tool and the Fees tab's takebacks keep the reference out either way."""
+    out, err = recouped.chat.run_tool("query", {"sql": "SELECT reference FROM plb"}, {"files": []})
+    assert err is True, out
+    for sql in ("SELECT signal, evidence FROM findings WHERE signal = 'TAKEBACK'", "SELECT json_extract(evidence, '$.reference') FROM findings"):
+        out, err = recouped.chat.run_tool("query", {"sql": sql}, {"files": []})
+        assert err is True and MBI not in json.dumps(out) and "QUILLWORTHA" not in json.dumps(out), (recouped.kind, sql, out)
+    recouped.monkeypatch.setattr(recouped.api, "SHOW_PHI", True)
+    out, err = recouped.chat.run_tool("query", {"sql": "SELECT signal, evidence FROM findings WHERE signal = 'TAKEBACK'"}, {"files": []})
+    assert not err and MBI in json.dumps(out), out
+    recouped.monkeypatch.setattr(recouped.api, "SHOW_PHI", False)
+    c = sqlite3.connect(recouped.db)
+    try:
+        fid = c.execute("SELECT finding_id FROM findings WHERE signal='TAKEBACK'").fetchone()[0]
+    finally:
+        c.close()
+    for name, args in (("item", {"id": fid}), ("payments", {"view": "takebacks", "takebacks": "all"}), ("payments", {"view": "held_back"})):
+        got, _e = recouped.chat.run_tool(name, args, {"files": []})
+        assert MBI not in json.dumps(got) and "QUILLWORTHA" not in json.dumps(got), (name, got)
+
+
+@pytest.mark.parametrize("kind", ["server", "serverless"])
+def test_a_query_stops_near_its_time_limit_however_slow_each_row(kind, tmp_path, monkeypatch):
+    """The 20 seconds were checked only every 20,000 SQLite steps: a query whose rows each build a large value ran far
+    past them (63.5 seconds against a limit of 1 with 20 MB a row). A timer interrupts it at its limit (here 1 second)."""
+    import time
+    from tests.test_chat import bare_site
+    site = bare_site(tmp_path, monkeypatch, kind)
+    monkeypatch.setattr(site.chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
+    from remitwatch import ask_query
+    monkeypatch.setattr(ask_query, "QUERY_SECONDS", 1)
+    sql = ("WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < 1000000) "
+           "SELECT sum(length(hex(zeroblob(2000000 + i % 2)))) FROM r")
+    t = time.monotonic()
+    out, err = site.chat.run_tool("query", {"sql": sql}, {"files": []})
+    took = time.monotonic() - t
+    assert err is True and "ran past" in out["error"], out
+    assert took < 3, f"{kind}: a query limited to 1 second ran {took:.1f} seconds"
+
+
+CHILD = """
+import json, resource
+from remitwatch import api_chat, ask_query
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+try:
+    res = ask_query.run_sql("SELECT length(hex(zeroblob(150000000))) AS n", {"files": []})
+    out = {"ran": res["rows"]}
+except api_chat.ToolError as exc:
+    out = {"refused": str(exc)[:200]}
+out["grew_mb"] = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) // 1024
+print(json.dumps(out))
+"""
+
+
+@pytest.mark.parametrize("kind", ["server", "serverless"])
+def test_one_query_value_cannot_take_hundreds_of_megabytes(kind, tmp_path):
+    """One SELECT that builds a 300 MB value and returns only its length ran, and the process grew by about 400 MB (SQLite
+    allows a value of about a billion bytes). A value is held to ask_query.VALUE_BYTES: refused in words, little growth."""
+    import os
+    import subprocess
+    import sys
+    db = str(tmp_path / "bare.sqlite")
+    sqlite3.connect(db).close()
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "REMITWATCH_"))}
+    env.update(REMITWATCH_DB=db, REMITWATCH_ALLOW_OPEN="1", REMITWATCH_TMP=str(tmp_path / "scratch"))
+    if kind == "serverless":
+        env.update(REMITWATCH_MODE="serverless", REMITWATCH_STATE_DIR=str(tmp_path / "state"))
+    r = subprocess.run([sys.executable, "-c", CHILD], cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    got = json.loads(r.stdout.strip().splitlines()[-1])
+    assert "refused" in got and "too big" in got["refused"] and got["grew_mb"] < 100, f"{kind}: {got}"
+
+
+def test_with_names_off_no_readable_column_holds_a_patients_name_or_number(site):
+    """Every column the query tool lets the model read, of every table the invented patient store holds, read whole with
+    names off (a query and a document's query block): none holds a patient's name or number."""
+    import re
+
+    from tests.test_features import PATIENT_SECRETS
+    assert site.api.SHOW_PHI is False
+    c = sqlite3.connect(site.db)
+    try:
+        have = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")} & set(site.q.TABLES)
+        cols = {t: [r[1] for r in c.execute(f"PRAGMA table_info({t})")] for t in have}
+        counts = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in cols}
+    finally:
+        c.close()
+    policy = site.q._Policy(show_phi=False, ledger=False)
+    found, read = {}, 0
+    for t, cs in sorted(cols.items()):
+        ok_cols = [x for x in cs if policy.column_ok(t, x)]
+        if not counts[t] or not ok_cols:
+            continue
+        out, err = site.chat.run_tool("query", {"sql": f"SELECT {', '.join(ok_cols)} FROM {t} LIMIT 200"}, {"files": []})
+        made, err2 = site.chat.run_tool("make_document", {"format": "csv", "title": "sweep", "blocks": [
+            {"query": {"sql": f"SELECT {', '.join(ok_cols)} FROM {t}"}}]}, {"files": []})
+        assert not err and not err2, (t, out, made)
+        read += 1
+        up = json.dumps(out).upper()
+        hit = [s for s in PATIENT_SECRETS if (s in up if len(s) >= 5 else re.search(rf"(?<![A-Z0-9]){re.escape(s)}(?![A-Z0-9])", up))]
+        if hit:
+            found[t] = hit
+    assert read > 10 and not found, found

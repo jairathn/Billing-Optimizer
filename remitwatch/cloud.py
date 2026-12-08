@@ -57,7 +57,7 @@ LOCK = "lock.json"
 CURSOR = "cursor.json"
 SERVING_MARK = "serving.json"       # which version of the store the dashboard's copy was built from, and by which build
 RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run with at least this much time left
-SERVING_BUILD = "19"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
+SERVING_BUILD = "20"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
                                     # release's heirs, or push 2's EMA reports; 8: what the A/R's billing notes say, and the
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
                                     # self-check's lists and the archive's index; 11: what the payers' recoupments took from
@@ -67,8 +67,13 @@ SERVING_BUILD = "19"                # bump when SERVING_TABLES changes: a copy m
                                     # note_said and note_by, the note reader's; 16: each open item's trace,
                                     # findings.trace, which the drawer shows: remitwatch.hindsight; 17: what a person's
                                     # Undo puts back, finding_events.undo: actions.undo_change; 18: each item's service
-                                    # family, findings.service_family, the dashboard's parts: states.service_family; 19: the
-                                    # self-audit's unsized lines, selfcheck_audit_items.sized and charge_cents)
+                                    # family, findings.service_family, the dashboard's parts: states.service_family; 19:
+                                    # each item's flags and the cases its recovery rate rests on, findings.item_flags and
+                                    # recovery_n, the red boxes and the default order: remitwatch.flags; and the patients'
+                                    # names Ask masks with, hashed, ask_mask: a copy built before it holds none, and Ask
+                                    # waits for the run that makes it again. Bump with name_mask.MASK_VERSION too: a copy
+                                    # folded another way is read as none; 20: the self-audit's unsized lines,
+                                    # selfcheck_audit_items.sized and charge_cents, which a copy main's 19 made lacks)
 MARKS = "notified.json"             # which alerts have been mailed, and when the last report went out
 PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                     # fingerprint), so a second press before the run has taken its lock starts nothing
@@ -1720,6 +1725,16 @@ def build_serving(conn: sqlite3.Connection, path: str) -> int:
     empty_serving(path)
     summary = meta_summary(conn)
     have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    # the whole store's patient names, as Ask masks a typed question with them where the site hides names: the copy holds
+    # only the claims of the items, so a serverless host learns the rest from here (hashed: remitwatch/name_mask.py)
+    from . import name_mask, runlog
+    try:
+        masked: tuple | None = name_mask.learn(conn)
+    except sqlite3.Error as exc:
+        # a read that failed while the names were learned: the copy carries none, so Ask waits for a run that reads them
+        # (name_mask.NoTable) instead of masking with part of them; the dashboard's copy is made all the same
+        runlog.caught(exc, "cloud.serving_names", level="warning")
+        masked = None
     conn.execute("ATTACH DATABASE ? AS s", (path,))
     try:
         for table, cols, where in serving_tables(conn):
@@ -1740,6 +1755,8 @@ def build_serving(conn: sqlite3.Connection, path: str) -> int:
             conn.execute(f"DELETE FROM s.{table}")
             conn.execute(f"INSERT OR REPLACE INTO s.{table} ({','.join(use)}) SELECT {','.join(use)} FROM main.{table}"
                          + (f" WHERE {where}" if where else ""))
+        if masked is not None:
+            name_mask.write_table(conn, "s", masked)
         conn.execute("INSERT OR REPLACE INTO s.meta (key, value) VALUES ('cache:meta', ?)", (json.dumps(summary, default=str),))
         conn.execute("INSERT OR REPLACE INTO s.meta (key, value) VALUES ('cache:built', ?)", (_now(),))
         conn.commit()
