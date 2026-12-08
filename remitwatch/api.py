@@ -1256,24 +1256,37 @@ def flag_counts(w: str, params: list, deadline: str | None) -> dict:
     One pass over the list's rows counts every kind (a condition each, summed): Today's plan and the Worklist's counts ask
     for it after every change, so five queries a kind each would slow the panel's next item. Only a list that holds a
     routine-rate pattern (which counts its claims in range, _pattern_cents) counts each kind under its own filter."""
+    return _flag_split(w, params, deadline)[1]
+
+
+def _flag_split(w: str, params: list, deadline: str | None) -> tuple[dict, dict]:
+    """(the list's own {n, cents}, flag_counts' kinds) under one filter, read together: one pass over the list's rows and
+    one look for routine-rate patterns, which a list holding one counts each kind under its own filter instead (its
+    claims in range, as _bucket and the list's count line do)."""
     keys = ("only",) + flags.KEYS
-    conds = [_flag_sql(v) for v in keys]
+    cols = _columns()
+    st = _state_expr(cols, anchor=_run_anchor())           # one state expression for every kind (_flag_sql builds it each call)
+    conds = [flags.filter_sql(v, cols, st) for v in keys]
     out = {}
-    if _pattern_cents(w, params, deadline)[1]:
+    delta, each = _pattern_cents(w, params, deadline)
+    if each:
+        r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) c FROM findings{w}", tuple(params))
+        total = {"n": r["n"], "cents": (r["c"] or 0) + (delta if r["n"] else 0)}
         for v, fl in zip(keys, conds):
             ww = f"{w}{' AND' if w else ' WHERE'} {fl}"
             r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) c FROM findings{ww}", tuple(params))
-            delta, _each = _pattern_cents(ww, params, deadline)
-            out[v] = {"n": r["n"], "cents": (r["c"] or 0) + (delta if r["n"] else 0)}
+            d, _each = _pattern_cents(ww, params, deadline)
+            out[v] = {"n": r["n"], "cents": (r["c"] or 0) + (d if r["n"] else 0)}
     else:
         sel = ", ".join(f"COALESCE(SUM(CASE WHEN {fl} THEN 1 ELSE 0 END),0) n{i}, COALESCE(SUM(CASE WHEN {fl} THEN shortfall_cents END),0) c{i}"
                         for i, fl in enumerate(conds))
-        r = one(f"SELECT {sel} FROM findings{w}", tuple(params))
+        r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) c, {sel} FROM findings{w}", tuple(params))
+        total = {"n": r["n"] or 0, "cents": r["c"] or 0}
         for i, v in enumerate(keys):
             out[v] = {"n": r[f"n{i}"] or 0, "cents": r[f"c{i}"] or 0}
     for v in flags.KEYS:
         out[v]["label"] = flags.LABELS[v]
-    return out
+    return total, out
 
 
 def family_parts(w: str, params: list, deadline: str | None, go: dict, each: dict | None = None) -> list[dict]:
@@ -4072,12 +4085,12 @@ def _likely_figure() -> tuple[dict, dict]:
     """Today's plan: (the list it leads with, its flagged part). The list is the Worklist's default list (LIKELY_GO, the
     billers' items: Today's Work now) with its count and dollars; the flagged part counts its flagged items and each kind
     of flag (remitwatch.flags), each the list its own link opens, so Hide flagged says exactly what it hides."""
-    whole = _bucket(WORKLIST_CATEGORIES, None, "all", None, state="todo")
     base = {k: v for k, v in LIKELY_GO.items() if k != "sort"}
-    # the same filter as the bucket above (_bucket's own call), its flags counted in one pass (flag_counts)
+    # the list's own filter (as _bucket(WORKLIST_CATEGORIES, None, "all", None, state="todo") reads it): its count and
+    # dollars and its flags in one pass (_flag_split), since the panel asks for the brief again after every change
     w, params = _filters(None, WORKLIST_CATEGORIES, None, None, "all", None, None, None, None, None, None, None, None, None, None, True, 0, 0,
                          state="todo", owner="out")
-    split = flag_counts(w, params, None)
+    whole, split = _flag_split(w, params, None)
     kinds = [dict(split[f["key"]], key=f["key"], label=f["label"], words=f["words"], go=dict(base, flag=f["key"]))
              for f in flags.FLAGS if split[f["key"]]["n"]]
     only = {"n": split["only"]["n"], "cents": split["only"]["cents"]}

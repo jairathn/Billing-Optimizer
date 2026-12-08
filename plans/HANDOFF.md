@@ -26,8 +26,11 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 
 **Start here.**
 1. `git log --oneline origin/main | head`. This release is on main: the merge of `wip/release-1208` (main 9b788da plus
-   `wip/paid-elsewhere`, `wip/bill-patient` and `wip/ask-int`, then a754925 and 79311e8). Each site's /api/health shows
-   the commit it runs.
+   `wip/paid-elsewhere`, `wip/bill-patient` and `wip/ask-int`, then a754925, 79311e8 and the brief's speed, 280e245 and
+   the commit after it). Each site's /api/health shows the commit it runs. Tests: the full suite passes on Python 3.13,
+   the pinned libraries and 3.12 (10,454 each) and both node checks; on 3.11 only the store-image tests fail, as allowed,
+   and the item panel's keyboard test (tests/test_panel.py) is timing-sensitive there under a loaded machine: the brief
+   came back 165 ms slower than main's on 3.11 until 280e245 counted the flags in one pass (now within about 30 ms).
 2. Never press "Run the analysis now" on the live site, and never start a judge read, without the owner's yes. **The
    serverless site needs one press after this release** (ask the owner): its dashboard copy was built by SERVING_BUILD 18
    and this release's is 19. Until that run, its lists read each item's flags from its family and rule (flags.has_sql)
