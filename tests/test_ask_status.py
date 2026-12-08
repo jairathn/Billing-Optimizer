@@ -638,7 +638,9 @@ def test_a_written_day_becomes_days_from_today(written, want):
 
 
 def test_a_sentence_keeps_codes_and_dollars_and_masks_the_rest(monkeypatch):
+    from remitwatch import api_chat, name_mask
     from remitwatch import ask_status as mod
+    monkeypatch.setattr(api_chat, "_masks", lambda: name_mask.Masks())          # a store whose patients hold no name yet
     said = mod._say("DOB 3/4/1960, claim ZZ00T0001C001, trace TRACE000000001, check 880000001, $1,234.56 on 99213-25, CO-197, N386")
     for gone in ("1960", "ZZ00T0001C001", "TRACE000000001", "880000001"):
         assert gone not in said, (gone, said)
@@ -646,7 +648,7 @@ def test_a_sentence_keeps_codes_and_dollars_and_masks_the_rest(monkeypatch):
     assert mod._say("Check 880000001. Then 1,234,567 lines and $123,456.78.") == "Check [a number]. Then 1,234,567 lines and $123,456.78."
     # a patient's name the store holds is masked where it is written as a name; the same letters as a word in a rule's
     # sentence stay
-    monkeypatch.setattr(mod, "_mask_names", lambda: (frozenset({"testpatient", "sample", "will"}), frozenset()))
+    monkeypatch.setattr(api_chat, "_masks", lambda: name_mask.Masks.of({"testpatient", "sample", "will"}, ()))
     assert mod._say("TESTPATIENT and Testpatient's claim: a sample of the lines will wait.") == \
         "[a name] and [a name] claim: a sample of the lines will wait."
     assert mod._say("") is None and mod._say(None) is None

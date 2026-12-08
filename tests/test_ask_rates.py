@@ -52,6 +52,17 @@ def half_up(x: float) -> int:
     return math.floor(x + 0.5)
 
 
+def to_fixed(x: float, places: int) -> float:
+    """Number.prototype.toFixed, as features.js per100 rounds: half up on the exact value."""
+    from decimal import ROUND_HALF_UP, Decimal
+    return float(Decimal(x).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+
+
+def per100(rate):
+    """Who & what's per 100 as the page draws it (static/features.js per100)."""
+    return None if rate is None else to_fixed(100 * rate, 2 if rate < 0.01 else 1)
+
+
 # ------------------------------------------------------------------------------------------------------------ the world
 def rate_files() -> list:
     """The Rates tab's rows (tests/test_ratebook.py's Alpha Health Plan, numbered apart from the clinicians' bills): kept its
@@ -267,6 +278,12 @@ def test_the_labels_and_the_page_arithmetic_are_the_page_scripts_own():
                  "Math.round(rs.reduce((s, r) => s + r[C(k)] * r[C('lines')], 0) / n)",
                  "rs.reduce((s, r) => s + r[C('unexplained_lines')], 0)", "codes.length === 1 && med[codes[0]]"):
         assert code in rates, code
+    # the percents as the pages round them, which AR._js_round and AR._per100 copy: the Contracts table's and Bigger wins'
+    # shares of Medicare to a whole percent, Who & what's per 100 to one place (two under 0.01)
+    for code in ("Math.round(x.pct*100)+'%'", "Math.round(p.pct_of_medicare*100)", "Math.round(p.visit_pct_of_medicare*100)"):
+        assert code in desk, code
+    assert "const per100 = x => x==null ? '–' : (100*x).toFixed(x<0.01?2:1);" in features
+    assert (AR._per100(0.0219), AR._per100(0.005), AR._per100(None), AR._js_round(105.5), AR._js_round(105.49)) == (2.2, 0.5, None, 106, 105)
     flat_rates, flat_desk, flat_today, flat_features = _flat(rates), _flat(desk), _flat(today), _flat(features)
     for words in (AR.RATES_NOT_YET, AR.RATES_FAILED, "with no reason given", "named reductions",
                   "Medicare sequestration and quality adjustments", "added by quality-program bonuses, net of sequestration",
@@ -350,7 +367,8 @@ def test_an_insurer_the_rates_tab_does_not_have_is_answered_with_those_it_has(se
 # ---------------------------------------------------------------------------------- rates: Contracts and Bigger wins
 def _cells(page: dict) -> list:
     return [(p["payer_group"], p["payer_kind"], p["lines"],
-             {c: (d(x["cents"]), round(100 * x["pct"], 1), d(x["medicare_cents"]), x["n"]) for c, x in p["codes"].items()})
+             {c: (d(x["cents"]), None if x["pct"] is None else half_up(100 * x["pct"]), d(x["medicare_cents"]), x["n"])
+              for c, x in p["codes"].items()})
             for p in page["payers"]]
 
 
@@ -380,7 +398,9 @@ def test_the_contracts_table_is_the_pages_own_with_the_owners_password_for_every
     # Testcare's physician lines are all Bob's, so the page without the password leaves its counts out; Ask gives them
     by = {p["payer"]: p for p in ok(site, "rates", {"view": "contracts_table"})["payers"]}
     assert by[TC]["lines"] == 300 and all(c["lines"] == 150 for c in by[TC]["codes"].values())
-    assert by[BP]["lines"] == 300 and by[BP]["codes"]["99213"] == {"usual_allowed": 95.0, "share_of_medicare_pct": 105.6, "medicare": 90.0, "lines": 150}
+    # the share as the table draws it, a whole percent (desk.js Math.round(x.pct*100)), and the exact share beside it
+    assert by[BP]["lines"] == 300 and by[BP]["codes"]["99213"] == {"usual_allowed": 95.0, "share_of_medicare_pct": 106,
+                                                                  "share_of_medicare": round(95 / 90, 3), "medicare": 90.0, "lines": 150}
     # the same through Ask itself, whatever password comes with the question
     for headers in (None, {"X-Owner-Password": "not-the-password"}, OWNER):
         (err, got), = ask(site, [("rates", {"view": "contracts_table", "codes": ["99214"], "payer": "testcare"})], headers=headers)[0]
@@ -396,7 +416,7 @@ def test_bigger_wins_rates_and_fees_are_the_home_screens_own(site):
     assert [(p["payer"], p["kind"], p["lines"], p["all_office_services_pct_of_medicare"], p["office_visits_pct_of_medicare"],
              p["a_year_below_medicare"]) for p in lev["payers"]] == \
         [(p["payer_group"], "Medicare Advantage" if p["payer_kind"] == "medicare_advantage" else "commercial", p["lines"],
-          round(100 * p["pct_of_medicare"], 1), round(100 * p["visit_pct_of_medicare"], 1), d(p["gap_cents"])) for p in brief["contracts"]["payers"]]
+          half_up(100 * p["pct_of_medicare"]), half_up(100 * p["visit_pct_of_medicare"]), d(p["gap_cents"])) for p in brief["contracts"]["payers"]]
     # Testcare: 150 lines each of 99213 at 70 and 99214 at 90 (Medicare 90 and 120), and 30 PA and NP lines at 60 (76.50)
     assert [(p["payer"], p["lines"], p["a_year_below_medicare"]) for p in lev["payers"]] == [(TC, 330, 7995.0), (BP, 300, 750.0)]
     assert [p["payer"] for p in ok(site, "rates", {"view": "vs_medicare", "payer": "inventa"})["payers"]] == [BP]
@@ -468,7 +488,7 @@ def test_who_and_what_is_the_pages_own_with_the_owners_password_for_everyone_in_
                 (w["n"], d(w["cents"]), {"findings": w["open_n"], "dollars": d(w["open_cents"])},
                  {"findings": w["live_n"] or 0, "dollars": d(w["live_cents"])},
                  {"findings": w["resolved_n"] or 0, "dollars": d(w["recovered_cents"])}, w["lost_n"] or 0)
-            assert g["lines_billed"] == w["lines"] and g["per_100"] == (None if w["rate"] is None else round(100 * w["rate"], 3))
+            assert g["lines_billed"] == w["lines"] and g["per_100"] == per100(w["rate"])
             if params["dim"] == "signal":
                 assert g["signal_words"] == SHORT_LABELS[w["k1"]]
         locked_seen |= locked["rates_locked"]
@@ -732,3 +752,33 @@ def test_a_site_with_nothing_analysed_says_so_and_never_fails(tmp_path, monkeypa
     assert ok(site, "breakdown", {})["rows"] == [] and ok(site, "breakdown", {"view": "payers"})["by_payer"] == []
     assert {t["dollars"] for t in ok(site, "breakdown", {"view": "overview"})["tiles"]} == {0.0}
     assert ok(site, "breakdown", {"view": "trends"})["rows"] == []
+
+
+# ---------------------------------------------------------------- as the pages draw them (the review of 8 Dec 2026)
+def test_trends_by_finding_type_for_one_payer_is_refused_in_words(site):
+    """GET /api/trends by finding type counts every payer together (its rows' grp is the finding type): the trends view
+    took a payer with by=signal and kept the rows whose grp was that payer, which none is, and answered no rows and no
+    words, read as "this payer has no findings". Refused in words naming what to ask instead."""
+    by_payer = ok(site, "breakdown", {"view": "trends", "by": "payer", "payer": "anthem"})
+    assert by_payer["rows"] and by_payer["filters"]["payer"] == "Anthem / BCBS", by_payer
+    got, err = run(site, "breakdown", {"view": "trends", "by": "signal", "payer": "anthem"})
+    assert err is True and "every payer together" in got["error"] and "by signal" in got["error"], got
+    assert ok(site, "breakdown", {"view": "trends", "by": "signal"})["rows"]
+
+
+def test_a_payers_share_of_medicare_is_the_pages_whole_percent(site):
+    """The Contracts table and Bigger wins' "Raise the rates" draw a payer's share of Medicare as a whole percent
+    (desk.js Math.round(x.pct*100)); Ask gave tenths, so it said 105.6% where the page says 106%."""
+    year = get(site, "/api/brief")["contracts"]["year"]
+    page = get(site, "/api/rates/matrix", headers=OWNER, year=year, tier="physician")
+    drawn = {(p["payer_group"], c): half_up(100 * x["pct"]) for p in page["payers"] for c, x in p["codes"].items() if x.get("pct") is not None}
+    got = ok(site, "rates", {"view": "contracts_table"})
+    told = {(p["payer"], c): x["share_of_medicare_pct"] for p in got["payers"] for c, x in p["codes"].items()
+            if x["share_of_medicare_pct"] is not None}
+    assert told == drawn and drawn, (told, drawn)
+    assert {(BP, "99213"): 106}.items() <= told.items()
+    brief = get(site, "/api/brief")
+    want = [(p["payer_group"], half_up(100 * p["pct_of_medicare"]),
+             None if p["visit_pct_of_medicare"] is None else half_up(100 * p["visit_pct_of_medicare"])) for p in brief["contracts"]["payers"]]
+    lev = ok(site, "rates", {"view": "vs_medicare"})
+    assert [(p["payer"], p["all_office_services_pct_of_medicare"], p["office_visits_pct_of_medicare"]) for p in lev["payers"]] == want

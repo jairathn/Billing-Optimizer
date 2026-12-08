@@ -35,8 +35,8 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from .api_chat import (FID, MAX_LIST, NOT_ANALYSED, ToolError, _activity, _api, _dollars, _given, _months, _need_analysis,
-                       _owner_signals, _text, _who, mask_question)
+from .api_chat import (DAYS_WORDS, FID, MAX_LIST, NOT_ANALYSED, ToolError, _activity, _api, _dollars, _given, _months,
+                       _need_analysis, _owner_signals, _refused, _text, _who, day_fields, mask_question)
 
 STATIC = Path(__file__).with_name("static")
 PARTS = ("all", "next_step", "why_ranked", "codes", "history", "faxes", "route", "why_unpaid", "ema")
@@ -53,6 +53,75 @@ COLLECTIONS = ("By month of service, from the payers' remittances (835s): insure
                "services; patient payments are not in it. A month is incomplete until its claims are answered.")
 PLACES = ("The places are states, read from Medicare's jurisdiction on each clinic day's Medicare claims, not offices: the "
           "remittances name no office.")
+# the Providers tab's own words beside its figures (static/providers.js: each table column's head and tip, the notes under
+# the tables, and the panel "What this cannot show"), sent beside the overview's rows; tests/test_ask_items.py keeps each
+# one equal to the script
+COLUMN_WORDS = {
+    "days_per_week": ("Clinic days a week", "over the weeks between that clinician's first and last clinic day in these months"),
+    "patients_per_week": ("Patients a week", "over the same weeks; a clinician with short days and more of them can match one with "
+                                             "long days and fewer"),
+    "patients": ("Patients seen", None),
+    "per_clinic_day": ("Per clinic day", "median over clinic days"),
+    "by_state": ("Per clinic day, by state", "median on clinic days that had a Medicare claim, by the state of the Medicare "
+                                             "contractor that paid it, which follows the office where the visit took place. Days "
+                                             "with no Medicare claim carry no state."),
+    "new_per_day": ("New patients a clinic day", "mean over clinic days"),
+    "new_share": ("New, share of visits", None),
+    "other_contacts": ("Post-op and nurse contacts", "patient-days whose only service was a post-operative check, a light-box "
+                                                     "session or an injection given by staff; not counted as patients seen"),
+    "panel": ("Panel", "different patients seen in the twelve months ending with the last month chosen"),
+    "kept_share": ("Kept from the year before", "of the patients this clinician saw in the twelve months before, the share seen "
+                                                "again by anyone in the practice"),
+    "kept_est_share": ("The same, established patients only", "leaving out patients who were new to this clinician in the "
+                                                              "earlier year"),
+    "kept_same_share": ("Came back to the same clinician", "of the patients this clinician saw in the twelve months before, the "
+                                                           "share this clinician saw again"),
+    "new_back_365": ("New patients back within a year †", "new patients who returned to anyone in the practice within 365 days"),
+    "est_high_share": ("Established visits billed 99214 or 99215", None),
+    "est_alone_high_share": ("The same, visits with no procedure", "established patient visits on a day with no biopsy, "
+                                                                   "destruction, excision or injection for that patient"),
+    "new_high_share": ("New visits billed 99204 or 99205", None),
+    "downcoded_per_100_visits": ("Downcoded per 100 visits", "visits a payer paid at a lower level, per 100 visits billed "
+                                                             "(count in brackets)"),
+    "medicare_share": ("Medicare share of patients", "Medicare and Medicare Advantage"),
+    "biopsied_per_100_medicare": ("Biopsied per 100, Medicare", None),
+    "biopsied_per_100_other": ("Biopsied per 100, others", None),
+    "lesions_per_biopsied_patient": ("Lesions per biopsied patient", None),
+    "lesions_per_clinic_day": ("Lesions biopsied per clinic day", None),
+    "path_read_share": ("Slides read here", "share of patients biopsied whose slide was billed by this practice the same day"),
+    "cancer_per_100_biopsied": ("Skin cancer treated here per 100 first biopsies ‡", None),
+    "allowed_per_patient": ("Allowed per patient seen", "pathology, radiation, skin substitute products and drugs left out"),
+    "allowed_per_clinic_day": ("Allowed in the exam room, per clinic day", None),
+    "clinic_allowed": ("Allowed in the exam room", None),
+    "path_generated_per_patient": ("Pathology read here on their biopsies, per patient", "allowed for slides read in this "
+                                   "practice on specimens this clinician took, billed under the reading physician"),
+    "product_allowed": ("Skin substitutes and drugs", "allowed for the products themselves, which mostly covers what they cost"),
+    "path_only": ("Pathology read", None),
+    "radiation": ("Radiation", None),
+    "allowed": ("Allowed, everything", None),
+    "insurer_paid": ("Paid by insurers", "what the payers paid on these services, from their remittances (Ask calls it "
+                                         "collections from insurers); patient payments are not in it"),
+    "allowed_share_of_charge": ("Allowed as share of charges", None),
+}
+TABLE_NOTES = ("Read from the remittances, so it counts visits an insurer has decided. A self-pay or cosmetic visit never reaches "
+               "a payer, and a payer whose remittances do not arrive here is missing too.",
+               "A slide read on its own bill, a radiation treatment, a post-operative check and a visit to the nurse are counted "
+               "apart from patients seen.",
+               "A week is counted between that clinician's first and last clinic day in these months.",
+               "Shares are left blank under 30 visits.")
+CANNOT_SHOW = ("Whether a light day was an empty schedule or patients who did not come. That needs the appointment export from "
+               "EMA (scheduled, arrived, no-show, cancelled, with clinician and office). Nothing here reads it yet.",
+               "What each clinician costs: support staff, rooms, pay.",
+               "Visits no insurer pays for, before the EMA exports begin, and visits paid by a payer whose remittances do not "
+               "arrive here.",
+               "What the pathology showed. A biopsy rate says how often, not how well chosen.")
+
+
+def _tab_words(rows: list) -> dict:
+    """The Providers tab's words for the columns the rows carry, its notes and what it cannot show."""
+    have = {k for r in rows for k in r} if rows else set(COLUMN_WORDS)
+    cols = {k: ({"column": h, "tip": t} if t else {"column": h}) for k, (h, t) in COLUMN_WORDS.items() if k in have}
+    return {"columns": cols, "notes": list(TABLE_NOTES), "what_this_cannot_show": list(CANNOT_SHOW)}
 
 
 # ------------------------------------------------------------------------------------------------ the pages' own words
@@ -263,7 +332,7 @@ _CODE = re.compile(r"(?:(CO|PR|OA|PI|CR)[-\s]?)?([A-Z]{0,2}\d{1,4}[A-Z]?)")
 def code_meaning(raw: Any) -> dict:
     """What a reason (CARC) or remark (RARC) code means, from the app's own tables (codes.CARC, codes.RARC: GET /api/codes)."""
     from .codes import CARC, RARC
-    s = _text(raw, 20).upper().replace(" ", "")
+    s = _text(raw, 20, "A reason or remark code (one at a time)").upper().replace(" ", "")
     m = _CODE.fullmatch(s)
     if not m:
         raise ToolError("A reason code looks like CO-197 or 197; a remark code like N386 or MA130.")
@@ -310,13 +379,10 @@ def _base(f: dict, secrets: tuple) -> dict:
         "state_from_a_persons_status": bool(f.get("state_by_status")),
         "status": f.get("status"), "status_label": STATUS_LABELS.get(f.get("status") or "", f.get("status")),
         "worked_by": f.get("worked_by") if f.get("worked_to") == f.get("status") else None,
-        "days_left": _from_today(f.get("appeal_deadline")), "last_day_days": _from_today(f.get("legal_deadline")),
-        "due_days": _from_today(f.get("closes_on")), "follow_up_in_days": _from_today(f.get("follow_up_on")),
-        "late_window_days": _from_today(f.get("late_until")), "late_window_kind": f.get("late_kind"),
+        # the item's days as the lists give them (api_chat.day_fields: one helper for the list and the item)
+        **day_fields(f),
         "owner_line": sig in _owner_signals(), "off_the_lists": bool(f.get("stale")),
-        "days_words": ("days_left: to the day to act by (the item's own safe date); last_day_days: to the payer's own last "
-                       "day, which can still be ahead when the safe date has passed; due_days: the Due the lists show; "
-                       "late_window_days: a later window an item past its own last day is still open under"),
+        "days_words": DAYS_WORDS,
     }
 
 
@@ -610,10 +676,16 @@ def item_answer(fid: str, part: str = "all") -> dict:
     try:
         page = a.finding_page(fid, story=1, _="ask")
     except a.Refused as exc:
+        from . import runlog
+        runlog.caught(exc, "ask_items.item", level="warning")
         heir = str((exc.extra or {}).get("heir") or "")
         raise ToolError(f"This item has a new number since: {heir}. Ask about that one." if FID.fullmatch(heir)
                         else "No item has that id on this site.") from None
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code != 404:          # the store out of reach, a store being written: the page's own words
+            raise ToolError(_refused(exc)) from None
+        from . import runlog
+        runlog.caught(exc, "ask_items.item", level="warning")
         raise ToolError("No item has that id on this site.") from None
     if page.get("archived"):
         return _archived(fid, page)
@@ -953,8 +1025,9 @@ def _overview(args: dict) -> dict:
         raise ToolError("That clinician saw no patients in these months.")
     recall = out.get("recall") or {}
     cov = out.get("coverage") or {}
+    shown = [_overview_row(p) for p in rows]
     return {"view": "overview", "from": out.get("from"), "to": out.get("to"), "weeks": out.get("weeks"),
-            "providers": [_overview_row(p) for p in rows],
+            "providers": shown,
             "not_a_clinician": [{"name": p.get("name"), "patients": p.get("patients"), "allowed": _dollars(p.get("allowed_cents")),
                                  "insurer_paid": _dollars(p.get("paid_cents"))} for p in out.get("unassigned") or []] if not pid else None,
             "unassigned_share": out.get("unassigned_share"),
@@ -967,7 +1040,7 @@ def _overview(args: dict) -> dict:
                                        for r in recall.get("by_provider") or [] if not pid or r.get("provider_id") == pid]},
             "followed": out.get("followed"),
             "coverage": {k: cov.get(k) for k in ("first_month", "last_month", "last_complete_month")},
-            "basis": COLLECTIONS, "places": PLACES}
+            "basis": COLLECTIONS, "places": PLACES, "words": _tab_words(shown)}
 
 
 SERIES_KEYS = ("clinic_days", "patients", "per_day", "per_day_mean", "new_visits", "est_high_share", "est_alone_high_share",
@@ -1057,19 +1130,22 @@ def tool_providers(args: dict, ctx: dict) -> dict:
     if view not in PROVIDER_VIEWS:
         raise ToolError("Ask for view overview, trend, recent or denials.")
     _given(args, view, PROVIDER_TAKES)
-    try:
-        return {"overview": _overview, "trend": _trend, "recent": _recent, "denials": _denials}[view](args)
-    except HTTPException:
-        raise ToolError("The provider figures could not be read just now.") from None
+    # a page's refusal (the store out of reach, a store being written) is said in its own words and logged by run_tool
+    return {"overview": _overview, "trend": _trend, "recent": _recent, "denials": _denials}[view](args)
 
 
 def tool_provider(args: dict, ctx: dict) -> dict:
     from . import activity
     pid = _who(args.get("who"))
+    # no months named: the overview's own window, as the tab opens a clinician's detail (activity._window's default)
     a, b = _months(args)
     try:
         out = _activity(activity.detail, pid, a, b)
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise ToolError(_refused(exc)) from None
+        from . import runlog
+        runlog.caught(exc, "ask_items.provider", level="warning")
         raise ToolError("No clinician by that name on this site; the providers tool lists them.") from None
     who = out.get("provider") or {}
     months, left = _newest(list(reversed(out.get("months") or [])), MAX_MONTHS)
@@ -1094,13 +1170,14 @@ def tool_provider(args: dict, ctx: dict) -> dict:
         "payers": [{"kind": p.get("payer_kind"), "label": _payer_word(p.get("payer_kind")), "encounters": p.get("encounters"),
                     "allowed": _dollars(p.get("allowed_cents")), "insurer_paid": _dollars(p.get("paid_cents"))} for p in out.get("payers") or []],
         "clinic_day_min": out.get("clinic_day_min"), "order": "newest month first; codes by allowed dollars, the top 40",
-        "basis": COLLECTIONS, "places": PLACES,
+        "basis": COLLECTIONS, "places": PLACES, "what_this_cannot_show": list(CANNOT_SHOW),
     }
 
 
 # --------------------------------------------------------------------------------------------------- the definitions
-_MONTH_ARGS = {"from": {"type": "string", "description": "First month of service, YYYY-MM (default: January of this year)."},
-               "to": {"type": "string", "description": "Last month of service, YYYY-MM (default: this month)."}}
+_MONTH_ARGS = {"from": {"type": "string", "description": "First month of service, YYYY-MM (default: the last 12 complete "
+                                                         "months, as the tab opens)."},
+               "to": {"type": "string", "description": "Last month of service, YYYY-MM (default: the last complete month)."}}
 TOOLS = [
     {"name": "item", "description": (
         "One item as its panel shows it, by its id (24 letters and digits, as list_items gives it or as the screen the person "
@@ -1136,7 +1213,8 @@ TOOLS = [
          "additionalProperties": False}},
     {"name": "providers", "description": (
         "The Providers tab, for everyone signed in. view overview (default): every clinician "
-        "for a span of months of service (default this year to date): clinic days and days a week, patients and patients a "
+        "for a span of months of service (default: the last 12 complete months, as the tab opens): clinic days and days a "
+        "week, patients and patients a "
         "week, patients per clinic day (median and spread, by state), new share, visit levels and the 99214/99215 and "
         "99204/99205 shares, downcoded per 100 visits, Medicare share, biopsies, slides read, panel and kept share, returns, "
         "allowed per patient and per clinic day, allowed by service family, charges, what payers allowed and what insurers "
@@ -1152,7 +1230,8 @@ TOOLS = [
                     "est_alone_high_share, biopsied_per_100_patients or allowed_per_patient."}}),
          "additionalProperties": False}},
     {"name": "provider", "description": (
-        "One clinician in detail for a span of months of service (YYYY-MM; default this year to date): each month newest "
+        "One clinician in detail for a span of months of service (YYYY-MM; default: the last 12 complete months, as the "
+        "tab opens): each month newest "
         "first, clinic days by size, weekdays, states worked in (from Medicare's jurisdiction, "
         "not offices), the top codes with charges, allowed, insurer paid and denials, and the payer kinds. Give the "
         "clinician's name (or part of it) or the id the providers tool gives."),

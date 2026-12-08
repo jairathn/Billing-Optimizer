@@ -158,7 +158,9 @@ def span(month_from: str | None = None, month_to: str | None = None, *, today: s
         if m is not None and m != "" and not _MONTH.fullmatch(str(m)):
             raise ValueError("Months are written YYYY-MM, e.g. 2026-01.")
     b = month_to or _today(today)[:7]
-    a = month_from or _shift(b, -(SPAN_MONTHS - 1))
+    # the default start: twelve months back, never before the first month there is (a span ending in the year 0000 starts
+    # at 0000-01, never at a month written "-001-01")
+    a = month_from or _shift(b, -min(SPAN_MONTHS - 1, int(b[:4]) * 12 + int(b[5:7]) - 1))
     return (a, b) if a <= b else (b, a)
 
 

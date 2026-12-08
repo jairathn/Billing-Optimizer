@@ -271,8 +271,19 @@ def test_the_ask_limits_in_the_docs_are_the_codes():
     assert f"stops it after {ask_query.QUERY_SECONDS} seconds and returns at most {ask_query.QUERY_ROWS} rows" in ask
     assert f"writes up to {api_chat.MAX_ROWS:,} into the file" in ask
     assert f"(`{api_chat.DEFAULT_MODEL}`, the owner's choice" in ask and f"(`{api_chat.DEFAULT_EFFORT}` by default" in ask
+    # a value's size, a file's rows, a question's own time (the review of 8 Dec 2026), and the Providers tab's default span
+    from remitwatch import activity
+    mb, rows, secs = ask_query.VALUE_BYTES // 1_000_000, api_chat.DOC_ROWS, api_chat.QUESTION_SECONDS
+    assert ask_query.VALUE_BYTES == mb * 1_000_000 and f"one value it builds is held to {mb} MB" in ask
+    assert (f"A file holds at most {rows['pdf']:,} table rows in all as a PDF, {rows['docx']:,} as a Word document and "
+            f"{rows['xlsx']:,} as a workbook or CSV") in ask and rows["csv"] == rows["xlsx"]
+    assert secs["serverless"] % 60 == 0 and secs["server"] % 60 == 0
+    assert f"inside its own time: {secs['serverless'] // 60} minutes on Vercel, whose function is stopped at 5, and {secs['server'] // 60} on a server" in ask
+    import inspect
+    assert "the last 12 complete months" in ask and "_add_months(last_complete, -11)" in inspect.getsource(activity.coverage)
     prose = re.sub(r"`[^`]*`", "", ask)            # the settings and the model's name, checked above and in test_chat.py
-    the_codes = {str(ask_query.QUERY_SECONDS), str(ask_query.QUERY_ROWS), f"{api_chat.MAX_ROWS:,}"}
+    the_codes = {str(ask_query.QUERY_SECONDS), str(ask_query.QUERY_ROWS), f"{api_chat.MAX_ROWS:,}", str(mb),
+                 *(f"{n:,}" for n in rows.values()), str(secs["serverless"] // 60), str(secs["server"] // 60), "12"}
     not_the_codes = {"7", "2026",                   # the owner's decisions of 7 Dec 2026
                      "99214",                       # a code in an example question
                      "1", "5", "10"}                # the price estimate, in cents: Anthropic's prices, not the code's

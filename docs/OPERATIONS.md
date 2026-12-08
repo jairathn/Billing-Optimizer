@@ -462,8 +462,16 @@ dashboard's own figures, so its figures match the pages. Each page has its own l
   allows). The analysis pages' counts: Who & what, the Overview, Payers & rates, the trends and the denial causes.
 - Fees & takebacks and the payments behind them, and the Write-off policy page with the money written off with no
   decision.
-- The Results tab: what RemitWatch's work brought back and the scoreboard, and its Collections panel (the practice's
-  collections by the month EMA posted them, patients included, and the A/R by age).
+- The Results tab: what RemitWatch's work brought back, the lift, cost and return, hours saved, denials month by month
+  and the scoreboard week by week, and its Collections panel (the practice's collections by the month EMA posted them,
+  patients included, and the A/R by age).
+
+Each answer is the page's own: a routine-rate review under a date filter counts by its claims in range, an item's Due is
+the Worklist's (a later window it is still open under, a waiting item's follow-up day), a short list says how many items
+the whole list holds, a payer can be named in any case or by part of its name, and shares of Medicare are whole percents
+as the pages draw them. With no months named, the Providers figures are the tab's own default: the last 12 complete
+months. While a feed is behind, every Worklist and analysis figure comes with what the site cannot check, in dollars, as
+every page's banner says it.
 
 A clinician's collections are what insurers paid on their services, by month of service, from the remittances (patient
 payments are not in them); the practice's collections on the Results tab include what patients paid. Ask answers
@@ -484,25 +492,37 @@ of the data (the owner's decision of 7 Dec 2026: "any data you have access to, A
 by clinician, office or code, collections over time, a payer's behaviour, anything the data holds. It says such a figure
 was worked out from the data, since only the page figures are tested. A query can only read: SQLite itself refuses
 anything but a SELECT of the analysis tables (never the site's settings, file names, uploads or documents), stops it
-after 20 seconds and returns at most 200 rows (a document's query writes up to 2,000 into the file).
+after 20 seconds and returns at most 200 rows (a document's query writes up to 2,000 into the file). A query stops sooner
+when the question has less time left, and one value it builds is held to 5 MB. A file holds at most 2,000 table rows in
+all as a PDF, 5,000 as a Word document and 20,000 as a workbook or CSV.
 
 What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
-(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, and a typed name or id is masked before the model sees it: a
-patient's name the store holds, anything shaped like a claim or member id, a long number and a birth date, while codes,
-dollars, months and the clinicians' and staff's names stay); the clinicians' figures are open to everyone signed in.
-So Ask never sees a patient's details the pages do not show the person asking. Some columns no page shows are never
-read, whatever the site shows: a remittance's free-form references, a payment's bank accounts, the practice's tax id
-and receiver numbers, and the names of the files read. The
-question and the answer are not logged anywhere: the event log keeps only how many lookups a question took, how long,
-and its token counts (input, output, cached), which give the cost. The conversation lives in that browser tab only.
+(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, an item's evidence included, which can copy a Medicare takeback's
+reference, and a typed name or id is masked before the model sees it: a patient's name the store holds however it is
+typed (in any case, with or without its accents or a phone's apostrophe, part of a double surname, or a name made only of
+everyday words, held as its pairs of words), anything shaped like a claim or member id (typed in groups too), a long
+number, a birth date said any common way and any full date ten years old or more, while codes, dollars, months, recent
+dates and the clinicians' and staff's names stay); the clinicians' figures are open to everyone signed in. A server
+learns the names from its store, again whenever the store has changed; a Vercel site from a table each run writes into
+the dashboard's copy, holding the whole store's names as keyed hashes (the copy holds only the items' claims). When the
+names cannot be read and none were learned before, the question is refused in words until the store answers, never sent
+unmasked. So Ask never sees a patient's details the pages do not show the person asking. Some columns no page shows are
+never read, whatever the site shows: a remittance's free-form references, a payment's bank accounts, the practice's tax
+id (on a payment, in a provider-level adjustment's provider identifier, and for a rendering provider named by it) and
+receiver numbers, and the names of the files read. The question and the answer are not logged anywhere: a question's
+log lines keep only how many lookups it took, how long, its token counts (input, output, cached), which give the cost,
+and what a lookup met (a page's refusal, a failure, by its kind). A server writes them to its event log beside the store
+(events-YYYY-MM-DD.jsonl); on Vercel they go to the function log. The conversation lives in that browser tab only.
 
 Where and how: each site answers from its own data, only where `ANTHROPIC_API_KEY` is set (the practice's business
 associate agreement with Anthropic covers it), behind the site's sign-in. `REMITWATCH_CHAT=0` turns it off and hides the
 button. `REMITWATCH_CHAT_MODEL` names the model (`claude-sonnet-5-5`, the owner's choice: about 1 to 5 cents a
 question, 5 to 10 cents with a document) and `REMITWATCH_CHAT_EFFORT` how hard it thinks (`medium` by default; `low` is
 quicker, `high` slower). A question the model declines is answered by Anthropic's fallback model in the same call. A
-question takes at most eleven calls to the model (ten that may look things up, then one that answers with what it has)
-and three files; ask a narrower one for the rest.
+question takes at most eleven calls to the model (ten that may look things up, then one that may not and answers with
+what it has) and three files, inside its own time: 4 minutes on Vercel, whose function is stopped at 5, and 7 on a
+server; ask a narrower one for the rest. An answer longer than one answer can be says it was cut off, and how to ask for a long file.
+A lookup that fails, or an input it cannot take, is told to the model in words and never fails the whole question.
 
 ### No appeal on old data
 

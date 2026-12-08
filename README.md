@@ -219,6 +219,7 @@ remitwatch/
   api_ops.py      the Data tab's panels of what runs by itself (Running on its own, Logs and diagnostics, Store size and memory), the diagnostic bundle, an item's "Why did this change?", reopening an archived claim
   api_chat.py     Ask: a signed-in person's question about the data, answered by a model that runs the dashboard's own counts and lists (nothing logged, nothing changed)
   ask_query.py    Ask's open door: read-only SQL over the store under SQLite's authorizer, reading what the person asking may see on the pages
+  name_mask.py    the patients' names Ask masks in a typed question where the site hides names, learned from the whole store and kept as keyed hashes in the dashboard's copy
   ask_status.py   Ask's tools for Today, the Data tab with the banners every page shows, and the Alerts page
   ask_items.py    Ask's tools for one item as its panel shows it (its next step, history, faxes and way to the payer; what a reason code means), a payer's rules and the Faxes page, and the Providers tab
   ask_rates.py    Ask's tools for what payers pay (the Rates tab, the Contracts table, Bigger wins) and the analysis pages' counts (Who & what, the Overview, Payers & rates, trends, denial causes)

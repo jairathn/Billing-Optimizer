@@ -27,8 +27,9 @@ from typing import Any, Callable, Optional
 
 from fastapi import HTTPException
 
-from .api_chat import (_CODE_SHAPE, _DIGIT_RUN, _ID_SHAPE, _TYPED_WORD, MAX_LIST, SCREENS, ToolError, _api, _dollars, _ema,
-                       _mask_names, _text)
+from . import api_chat
+from .api_chat import (_CODE_SHAPE, _DIGIT_RUN, _ID_SHAPE, MAX_LIST, SCREENS, ToolError, _api, _dollars, _ema, _refused,
+                       _text)
 
 # ------------------------------------------------------------------------------------------- dates, words, sentences
 _MONTH_NO = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
@@ -37,7 +38,7 @@ _MONTH_NO = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun
 _ISO_DAY = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?(?: UTC)?)?(?!\d)")
 _LONG_DAY = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? (\d{1,2}),? (\d{4})\b", re.I)
 _US_DAY = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})\b")
-_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+_MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 _CODE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,59}")
 _WORD = re.compile(r"[a-z][a-z_ -]{0,39}")
 # a run of six digits or more that api_chat's digit-run shape leaves when a comma or a stop follows it ('check 880000001,')
@@ -127,12 +128,7 @@ def _say(v: Any, n: int = 600) -> Optional[str]:
     def shape(word: str) -> Callable[[re.Match], str]:
         return lambda m: m.group(0) if _CODE_SHAPE.match(m.group(0)) else word
     s = _LONG_RUN.sub(shape("[a number]"), _DIGIT_RUN.sub(shape("[a number]"), _ID_SHAPE.sub(shape("[an id]"), s)))
-    names, _keep = _mask_names()
-    if names:
-        def name(m: re.Match) -> str:
-            w = m.group(0)
-            return "[a name]" if w[:1].isupper() and re.sub(r"['\u2019]s$", "", w.lower()).strip("'-") in names else w
-        s = _TYPED_WORD.sub(name, s)
+    s = api_chat.mask_names(s, capital=True)
     return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + " (cut short)"
 
 
@@ -166,11 +162,11 @@ def _part(args: dict, parts: tuple, default: str) -> str:
 
 def _page(fn: Callable[[], Any]) -> Any:
     """A page's own function; a refusal it gives (storage out of reach, a store being written) is told to the model in
-    the page's own words."""
+    the page's own words, and logged (api_chat._refused)."""
     try:
         return fn()
     except HTTPException as exc:
-        raise ToolError(_say(exc.detail, 300) or "The page could not answer just now.") from None
+        raise ToolError(_refused(exc)) from None
 
 
 def _left(rows: list, shown: list) -> dict:
@@ -780,7 +776,9 @@ def _alert(x: dict) -> dict:
     kind = str(x.get("kind") or "")
     try:
         d = x.get("detail") if isinstance(x.get("detail"), dict) else json.loads(x.get("detail") or "{}")
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:      # an alert's stored detail that is not JSON: listed without it, and logged
+        from . import runlog
+        runlog.caught(exc, "ask_status.alert_detail", level="warning")
         d = {}
     det = _detail(kind, d)
     out: dict = {"kind": kind, "kind_words": ALERT_KIND.get(kind, kind), "kind_means": KIND_MEANS.get(kind),

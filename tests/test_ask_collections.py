@@ -767,3 +767,15 @@ def test_the_panel_draws_the_routes_figures_and_says_what_cannot_be_had(world, t
     assert "could not be read just now" in out["failed"]
     for page in out.values():
         assert "\u2014" not in page and "style=" not in page
+
+
+@pytest.mark.parametrize("serverless", [False, True])
+def test_a_span_ending_in_the_year_0000_is_said_in_months(world, tmp_path, monkeypatch, serverless):
+    """collections with only to=0000-01 (a month MONTH_PATTERN takes) answered from '-001-01', no month at all
+    (practice_collections.span shifted the default start below the year 0000); the panel's route did the same."""
+    site = _site(monkeypatch, copied(world, tmp_path), serverless=serverless, tmp=tmp_path)
+    for to, start in (("0000-01", "0000-01"), ("0000-12", "0000-01"), ("0001-03", "0000-03")):
+        (err, got), = ask(site, [("collections", {"to": to})])[0]
+        assert not err and (got["from"], got["to"]) == (start, to), got
+        page = site.c.get("/api/collections", params={"to": to}, headers=H).json()
+        assert (page["from"], page["to"]) == (start, to), page

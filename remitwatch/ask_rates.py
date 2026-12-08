@@ -33,7 +33,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from .api_chat import MONTH, ToolError, _api, _days_left, _dollars, _given, _need_analysis, _text
+from .api_chat import MONTH, ToolError, _api, _days_left, _dollars, _given, _need_analysis, _refused, _text
 
 # ------------------------------------------------------------------------------------------------- the pages' words
 # Who & what (static/features.js DIM_LABELS, FAMILY_LABELS)
@@ -101,7 +101,7 @@ MAX_MONTHS = 24             # the Overview's months, newest first
 BREAKDOWN_LIMIT = 2000      # api.breakdown's own ceiling: every row, so a time dimension can be cut to its newest
 CODE = re.compile(r"[A-Z0-9]{1,8}")
 SIGNAL = re.compile(r"[A-Z0-9_]{2,60}")
-YEAR = re.compile(r"(19|20)\d\d")
+YEAR = re.compile(r"(19|20)[0-9]{2}")         # ASCII digits only, as the pages take a year
 
 
 # ------------------------------------------------------------------------------------------------------------- helpers
@@ -118,15 +118,25 @@ class _OwnerReq:
 
 
 def _page(fn, *args, **kw):
-    """A page's own function; a refusal it raises is said in words (the site's storage out of reach on a serverless host)."""
+    """A page's own function; a refusal it raises is said in the page's own words, as the page shows it (the site's
+    storage out of reach on a serverless host: api.db's sentence), and logged (api_chat._refused)."""
     try:
         return fn(*args, **kw)
     except HTTPException as exc:
-        from . import runlog
-        runlog.caught(exc, "chat.ask_rates", level="warning")
-        if exc.status_code == 503:
-            raise ToolError("The site could not read its figures just now. Try again in a minute.") from None
-        raise ToolError("The page could not give that figure.") from None
+        raise ToolError(_refused(exc)) from None
+
+
+def _to_fixed(x: float, places: int) -> float:
+    """Number.prototype.toFixed, as the page scripts round a figure to some places: half up, on the exact value."""
+    from decimal import ROUND_HALF_UP, Decimal
+    return float(Decimal(x).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+
+
+def _per100(rate: Any) -> Optional[float]:
+    """Who & what's per 100, as features.js per100 draws it: (100 * rate).toFixed(rate < 0.01 ? 2 : 1)."""
+    if rate is None:
+        return None
+    return _to_fixed(100 * rate, 2 if rate < 0.01 else 1)
 
 
 def _choice(v: Any, choices: Any, words: str) -> str:
@@ -409,8 +419,10 @@ def _contracts_table(args: dict, ctx: dict) -> dict:
         for c in use:
             x = p["codes"].get(c)
             if x:
+                # desk.js draws it as a whole percent (Math.round(x.pct*100)); the exact share beside it
                 cells[c] = {"usual_allowed": _dollars(x["cents"]),
-                            "share_of_medicare_pct": None if x["pct"] is None else round(100 * x["pct"], 1),
+                            "share_of_medicare_pct": None if x["pct"] is None else _js_round(100 * x["pct"]),
+                            "share_of_medicare": x["pct"],
                             "medicare": None if x["medicare_cents"] is None else _dollars(x["medicare_cents"]), "lines": x["n"]}
         rows.append({"payer": p["payer_group"], "kind": p["payer_kind"], "lines": p["lines"], "codes": cells})
     out = {"view": "contracts_table", "page": "Contracts", "title": title, "year": year, "clinician_type": TIER_WORDS[tier],
@@ -435,8 +447,9 @@ def _vs_medicare(args: dict, ctx: dict) -> dict:
     out = {"view": "vs_medicare", "page": "Bigger wins: Raise the rates (and the Contracts page: Every payer against Medicare)",
            "year": lev.get("year"), "basis": LEVERS_BASIS,
            "payers": [{"payer": p["payer_group"], "kind": "Medicare Advantage" if p["payer_kind"] == "medicare_advantage" else "commercial",
-                       "lines": p["lines"], "all_office_services_pct_of_medicare": round(100 * p["pct_of_medicare"], 1),
-                       "office_visits_pct_of_medicare": None if p["visit_pct_of_medicare"] is None else round(100 * p["visit_pct_of_medicare"], 1),
+                       # whole percents, as Bigger wins and the Contracts page draw them (Math.round(p.pct_of_medicare*100))
+                       "lines": p["lines"], "all_office_services_pct_of_medicare": _js_round(100 * p["pct_of_medicare"]),
+                       "office_visits_pct_of_medicare": None if p["visit_pct_of_medicare"] is None else _js_round(100 * p["visit_pct_of_medicare"]),
                        "a_year_below_medicare": _dollars(p["gap_cents"])} for p in shown]}
     if len(payers) > len(shown):
         out["payers_left_out"] = len(payers) - len(shown)
@@ -508,7 +521,7 @@ def _cell(r: dict, dims: list[str], who: dict) -> dict:
                 "still_appealable": {"findings": r.get("live_n") or 0, "dollars": _dollars(r.get("live_cents"))},
                 "paid_back": {"findings": r.get("resolved_n") or 0, "dollars": _dollars(r.get("recovered_cents"))},
                 "lost": r.get("lost_n") or 0, "lines_billed": r.get("lines"),
-                "per_100": None if rate is None else round(100 * rate, 3)})
+                "per_100": _per100(rate)})
     return out
 
 
@@ -663,6 +676,10 @@ def _trends(args: dict, ctx: dict) -> dict:
     category = args.get("category") or None
     if category:
         category = _choice(category, a.MONEY_CATEGORIES, "The category is " + ", ".join(a.MONEY_CATEGORIES) + ".")
+    if by == "signal" and args.get("payer") not in (None, ""):
+        # GET /api/trends by finding type counts every payer together: a payer's rows would be none, read as no findings
+        raise ToolError("Trends by finding type count every payer together, as the page does. For one payer's months ask "
+                        "trends by payer, or breakdown by signal with that payer.")
     signal, payer = _signals(args.get("signal")), _payer_group(args.get("payer"))
     mf, mt = _month(args.get("month_from")), _month(args.get("month_to"))
     top = _top(args, 60, MAX_TREND_ROWS)

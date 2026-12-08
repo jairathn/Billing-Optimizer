@@ -1718,6 +1718,10 @@ def build_serving(conn: sqlite3.Connection, path: str) -> int:
     empty_serving(path)
     summary = meta_summary(conn)
     have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    # the whole store's patient names, as Ask masks a typed question with them where the site hides names: the copy holds
+    # only the claims of the items, so a serverless host learns the rest from here (hashed: remitwatch/name_mask.py)
+    from . import name_mask
+    masked = name_mask.learn(conn)
     conn.execute("ATTACH DATABASE ? AS s", (path,))
     try:
         for table, cols, where in serving_tables(conn):
@@ -1738,6 +1742,7 @@ def build_serving(conn: sqlite3.Connection, path: str) -> int:
             conn.execute(f"DELETE FROM s.{table}")
             conn.execute(f"INSERT OR REPLACE INTO s.{table} ({','.join(use)}) SELECT {','.join(use)} FROM main.{table}"
                          + (f" WHERE {where}" if where else ""))
+        name_mask.write_table(conn, "s", masked)
         conn.execute("INSERT OR REPLACE INTO s.meta (key, value) VALUES ('cache:meta', ?)", (json.dumps(summary, default=str),))
         conn.execute("INSERT OR REPLACE INTO s.meta (key, value) VALUES ('cache:built', ?)", (_now(),))
         conn.commit()

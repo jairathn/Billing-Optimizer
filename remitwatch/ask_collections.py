@@ -52,10 +52,9 @@ def _month(v: Any) -> str | None:
     if v is None or v == "":
         return None
     from .practice_collections import _MONTH
-    m = _text(v, 7)
-    if not _MONTH.fullmatch(m):
+    if not isinstance(v, str) or not _MONTH.fullmatch(v.strip()):
         raise ToolError("Months are YYYY-MM, e.g. 2026-01.")
-    return m
+    return v.strip()
 
 
 def _money(r: dict, words: dict) -> dict:

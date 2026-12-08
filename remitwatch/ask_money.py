@@ -28,7 +28,7 @@ from typing import Any, Callable, Optional
 
 from fastapi import HTTPException
 
-from .api_chat import MAX_LIST, MONTH, ToolError, _Req, _api, _days_left, _dollars, _ema, _need_analysis, _text
+from .api_chat import MAX_LIST, MONTH, ToolError, _Req, _api, _days_left, _dollars, _ema, _need_analysis, _refused, _text
 
 DEFAULT_ROWS = 10
 PAY_VIEWS = ("fees", "takebacks", "payments_by_month", "held_back", "mips_sequestration")
@@ -119,9 +119,8 @@ def _call(fn: Callable, *args, **kw) -> Any:
     reach on a serverless host) is told to the model in words."""
     try:
         return fn(*args, **kw)
-    except HTTPException as exc:
-        detail = exc.detail if isinstance(exc.detail, str) and len(exc.detail) < 300 else "The page could not answer just now."
-        raise ToolError(detail) from None
+    except HTTPException as exc:        # said in the page's own words, and logged (api_chat._refused)
+        raise ToolError(_refused(exc)) from None
 
 
 def _usd(cents: Any) -> Optional[float]:
@@ -619,8 +618,8 @@ def _policy_table() -> dict:
     try:
         with ema._conn() as c:                  # GET /api/ema/policy: policy_table on the store or the dashboard's copy
             return ema.policy_table(c)
-    except HTTPException as exc:
-        raise ToolError(exc.detail if isinstance(exc.detail, str) else "The page could not answer just now.") from None
+    except HTTPException as exc:        # said in the page's own words, and logged (api_chat._refused)
+        raise ToolError(_refused(exc)) from None
 
 
 def _decision(p: dict) -> dict:

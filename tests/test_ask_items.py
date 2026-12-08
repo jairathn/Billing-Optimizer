@@ -421,7 +421,9 @@ def test_the_item_gives_nothing_the_query_tool_withholds_with_names_off(site):
             for col in sorted(withheld[table] & have):
                 n = len(planted)
                 word = "Phiplant" + chr(97 + n // 26) + chr(97 + n % 26)       # a plain word: no shape a masker knows
-                c.execute(f"UPDATE {table} SET {col} = ?", (word,))
+                # an item's evidence is JSON the pages read: the word goes where a takeback's reference is copied
+                c.execute(f"UPDATE {table} SET {col} = ?", (json.dumps({"reference": word}) if (table, col) == ("findings", "evidence")
+                                                            else word,))
                 planted[f"{table}.{col}"] = word
         # and a status note a person wrote on an item, where people write them
         fid = fids(site)[0]
@@ -922,3 +924,84 @@ def test_the_tools_ask_had_still_answer_as_they_did(clinic):
         assert (p["charges"], p["allowed"], p["insurer_paid"]) == tuple(dollars(w[k]) for k in ("charge_cents", "allowed_cents", "paid_cents"))
     assert "patient payments are not in it" in got["basis"]
     assert det["provider"]["name"] == clinic.c.get(f"/api/activity/provider/{ANN}?from=2026-03&to=2026-04").json()["provider"]["name"]
+
+
+# ------------------------------------------------------------- the Providers tab as the tab opens it (8 Dec 2026)
+def _owner_get(site, path):
+    site.mp.setattr(site.api, "OWNER_PASSWORD", "")
+    return site.c.get(path, headers=H).json()
+
+
+@pytest.mark.parametrize("today", [None, "2027-01-10"])
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_the_providers_months_when_none_are_named_are_the_tabs(clinic, host, today):
+    """The tab opens on "last 12 complete months" (providers.js preset 'year': GET /api/activity/overview with no months,
+    activity.coverage's default window), and a clinician's detail with the overview's months. Ask's providers and
+    provider took January of this year to this month instead: none of the tab's choices, and in January no complete month
+    at all."""
+    from tests.test_activity import ANN
+    if today:
+        import datetime as _dt
+
+        from remitwatch import runtime
+        clinic.mp.setattr(runtime, "_utc_now", lambda: _dt.datetime.fromisoformat(today + "T17:00:00+00:00"))
+    if host == "serverless":
+        served(clinic)
+    page = _owner_get(clinic, "/api/activity/overview")
+    assert page["ready"] and page["from"] and page["to"]
+    got = one(clinic, "providers", {})
+    assert (got["from"], got["to"]) == (page["from"], page["to"]), ((got["from"], got["to"]), (page["from"], page["to"]))
+    want = {p["provider_id"]: p for p in page["providers"]}
+    assert [p["id"] for p in got["providers"]] == list(want)
+    for p in got["providers"]:
+        w = want[p["id"]]
+        assert (p["patients"], p["patients_per_week"], p["days_per_week"], p["clinic_days"]) == \
+            (w["patients"], w["patients_per_week"], w["days_per_week"], w["clinic_days"]), p["name"]
+    detail = _owner_get(clinic, f"/api/activity/provider/{ANN}?from={page['from']}&to={page['to']}")
+    mine = one(clinic, "provider", {"who": "ann"})
+    assert (mine["from"], mine["to"]) == (detail["from"], detail["to"]) and mine["total_allowed"] == dollars(detail["total_allowed_cents"])
+    assert "last 12 complete months" in json.dumps([t for t in clinic.chat.TOOLS if t["name"] in ("providers", "provider")])
+
+
+def test_the_providers_overview_says_the_tabs_words_beside_its_figures(clinic):
+    """The tab heads other_contacts "Post-op and nurse contacts", with the tip that it holds post-operative checks,
+    light-box sessions and staff injections, and its panel "What this cannot show" says the figures miss visits no insurer
+    pays for. Ask's overview gave the bare keys, so a question about non-billable visits read a figure that also counts
+    billable light-box sessions. Each word is the script's own (static/providers.js)."""
+    import pathlib
+    js = (pathlib.Path(clinic.api.__file__).with_name("static") / "providers.js").read_text(encoding="utf-8").replace("\\'", "'")
+    mod = clinic.mod
+    for key, (head, tip) in mod.COLUMN_WORDS.items():
+        assert head in js and (tip is None or tip in js), key
+    assert all(w in js for w in mod.TABLE_NOTES + mod.CANNOT_SHOW)
+    got = one(clinic, "providers", {"from": "2026-03", "to": "2026-04"})
+    words = got["words"]
+    assert words["columns"]["other_contacts"] == {"column": "Post-op and nurse contacts", "tip": mod.COLUMN_WORDS["other_contacts"][1]}
+    assert "light-box session or an injection given by staff" in words["columns"]["other_contacts"]["tip"]
+    assert any("Visits no insurer pays for" in w for w in words["what_this_cannot_show"])
+    assert "Shares are left blank under 30 visits." in words["notes"]
+    assert set(words["columns"]) <= set(got["providers"][0])
+    detail = one(clinic, "provider", {"who": "ann", "from": "2026-03", "to": "2026-04"})
+    assert any("Visits no insurer pays for" in w for w in detail["what_this_cannot_show"])
+
+
+FULL_WIDTH_2026 = "２０２６"
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_a_month_or_a_year_in_other_digits_is_refused_never_answered_with_zeros(clinic, host):
+    """api_chat.MONTH and ask_rates.YEAR wrote a digit as \\d, which takes any Unicode digit: a month in full-width digits
+    (as an East Asian keyboard types it) passed, then matched none of the store's months, and the tools answered with
+    zeros for a year the pages hold figures for. The pages' own MONTH_PATTERN is [0-9]."""
+    if host == "serverless":
+        served(clinic)
+    plain = one(clinic, "providers", {"from": "2026-01", "to": "2026-12"})
+    assert plain["providers"], plain
+    wide = {"from": FULL_WIDTH_2026 + "-01", "to": FULL_WIDTH_2026 + "-12"}
+    for name, args in (("providers", wide), ("provider", dict(wide, who=plain["providers"][0]["name"])),
+                       ("breakdown", {"view": "breakdown", "by": "month", "month_from": wide["from"]}),
+                       ("payments", {"view": "payments_by_month", "from": wide["from"], "to": wide["to"]}),
+                       ("rates", {"view": "contracts_table", "year": "20２６"}),
+                       ("collections", {"from": wide["from"]})):
+        out, err = clinic.chat.run_tool(name, args, {"files": []})
+        assert err is True and ("YYYY-MM" in out["error"] or "four digits" in out["error"] or "YYYY" in out["error"]), (host, name, out)
