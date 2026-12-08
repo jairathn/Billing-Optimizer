@@ -69,7 +69,10 @@ SERVING_BUILD = "19"                # bump when SERVING_TABLES changes: a copy m
                                     # Undo puts back, finding_events.undo: actions.undo_change; 18: each item's service
                                     # family, findings.service_family, the dashboard's parts: states.service_family; 19:
                                     # each item's flags and the cases its recovery rate rests on, findings.item_flags and
-                                    # recovery_n, the red boxes and the default order: remitwatch.flags)
+                                    # recovery_n, the red boxes and the default order: remitwatch.flags; and the patients'
+                                    # names Ask masks with, hashed, ask_mask: a copy built before it holds none, and Ask
+                                    # waits for the run that makes it again. Bump with name_mask.MASK_VERSION too: a copy
+                                    # folded another way is read as none)
 MARKS = "notified.json"             # which alerts have been mailed, and when the last report went out
 PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                     # fingerprint), so a second press before the run has taken its lock starts nothing
@@ -1720,6 +1723,16 @@ def build_serving(conn: sqlite3.Connection, path: str) -> int:
     empty_serving(path)
     summary = meta_summary(conn)
     have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    # the whole store's patient names, as Ask masks a typed question with them where the site hides names: the copy holds
+    # only the claims of the items, so a serverless host learns the rest from here (hashed: remitwatch/name_mask.py)
+    from . import name_mask, runlog
+    try:
+        masked: tuple | None = name_mask.learn(conn)
+    except sqlite3.Error as exc:
+        # a read that failed while the names were learned: the copy carries none, so Ask waits for a run that reads them
+        # (name_mask.NoTable) instead of masking with part of them; the dashboard's copy is made all the same
+        runlog.caught(exc, "cloud.serving_names", level="warning")
+        masked = None
     conn.execute("ATTACH DATABASE ? AS s", (path,))
     try:
         for table, cols, where in serving_tables(conn):
@@ -1740,6 +1753,8 @@ def build_serving(conn: sqlite3.Connection, path: str) -> int:
             conn.execute(f"DELETE FROM s.{table}")
             conn.execute(f"INSERT OR REPLACE INTO s.{table} ({','.join(use)}) SELECT {','.join(use)} FROM main.{table}"
                          + (f" WHERE {where}" if where else ""))
+        if masked is not None:
+            name_mask.write_table(conn, "s", masked)
         conn.execute("INSERT OR REPLACE INTO s.meta (key, value) VALUES ('cache:meta', ?)", (json.dumps(summary, default=str),))
         conn.execute("INSERT OR REPLACE INTO s.meta (key, value) VALUES ('cache:built', ?)", (_now(),))
         conn.commit()

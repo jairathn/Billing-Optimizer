@@ -1,0 +1,176 @@
+"""Ask's privacy, every tool at once (the review of 8 Dec 2026): the planted world of tests/test_runlog.py (a full server cycle with the planted
+835 patient, EMA's A/R and Production reports, a biller's note naming the patient), plus planted rows in the tables that
+world leaves empty (a takeback's reference, an 837, an EMA export row, a hidden reason's note, a spot check's note) and a
+remittance that names the practice's bank accounts, receiver numbers and tax id. Every tool, every view, with names off,
+on the server's store and on the dashboard's copy a serverless host serves: no byte the model is shown may hold a planted
+identifier. Invented data only."""
+import base64
+import io
+import json
+import sqlite3
+import types
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.test_runlog import (FIRST, LAST, MEMBER, MRN, REPORT_NOTE, REPORTER, _env, _note_reader,  # noqa: F401
+                               _plant_report, _report_files, denial_files)
+
+TAX_ID = "998877665"
+PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", MEMBER, MRN, "1960", "02/29", "PAQX7781", "AUQX5531", "GRPQX44",
+           "QXACCT7731", "QXACCT7742", "QXRCV5521", "QXRCVR77", "r001.RMT", "AR 2026", "Production(Sheet1)", TAX_ID]
+# the tax id is planted in the payee loop, REF*TJ and PLB01 (plb.provider_id, which no query reads since the review)
+
+
+def _world(tmp_path, monkeypatch) -> str:
+    from remitwatch import actions, pipeline, x12_837
+    from remitwatch.store import Store
+    _note_reader(monkeypatch)
+    db = str(tmp_path / "data" / "remitwatch.sqlite")
+    feed = tmp_path / "feed"
+    for p in denial_files(feed):
+        body = open(p, "rb").read().decode()
+        body = (body.replace("*DA*123*", "*DA*QXACCT7731*").replace("*DA*555*", "*DA*QXACCT7742*")
+                .replace("REF*EV*FEP", "REF*EV*QXRCV5521").replace("*ZZ*SITE           *", "*ZZ*QXRCVR77       *")
+                .replace("*SITE*", "*QXRCVR77*").replace("REF*TJ*999999999", f"REF*TJ*{TAX_ID}")
+                .replace("SE*99*", f"PLB*{TAX_ID}*20261231*WO:{MEMBER} {LAST}*25.00~SE*99*"))
+        open(p, "wb").write(body.encode())
+    _report_files(feed)
+    pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=False, log=lambda *a, **k: None)
+    store = Store(db)
+    assert actions.apply(store.conn, _plant_report(store.conn))
+    store.conn.commit()
+    c = store.conn
+    x12_837.ensure_schema(c)
+    actions.ensure_hide_rules(c)
+    pcn = c.execute("SELECT patient_control_number FROM findings WHERE patient_control_number IS NOT NULL LIMIT 1").fetchone()[0]
+    c.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, patient_last, patient_first, subscriber_id, prior_auth, "
+              "source_name, service_date, payer_name) VALUES ('k837', ?, ?, ?, ?, 'PAQX7781', ?, '2026-04-01', 'ANTHEM')",
+              (pcn, LAST, FIRST, MEMBER, f"837 {LAST}.txt"))
+    cols = {r[1] for r in c.execute("PRAGMA table_info(ema_rows)")}
+    if cols:
+        c.execute("INSERT INTO ema_rows (row_fingerprint, family, source_name, claim_id, patient_id, policy_number, auth_number, "
+                  "group_number, batch_name, service_date, cpt) VALUES ('fp1', 'charges', ?, ?, ?, ?, 'AUQX5531', 'GRPQX44', ?, "
+                  "'2026-04-01', '99214')", (f"{LAST} charges.xlsx", pcn, MRN, MEMBER, f"Batch {LAST}"))
+    c.execute("INSERT OR REPLACE INTO hide_rules (payer_group, signal, code, modifier, reason, actor, at, note) VALUES "
+              "('Anthem / BCBS', 'DENIED_NONCOVERED', '*', '*', '*', ?, '2026-12-01T10:00:00+00:00', ?)", (REPORTER, REPORT_NOTE))
+    store.conn.commit()
+    store.close()
+    pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=False, log=lambda *a, **k: None)
+    return db
+
+
+@pytest.fixture(params=["server", "serverless"])
+def site(request, tmp_path, monkeypatch):
+    db = _world(tmp_path, monkeypatch)
+    import remitwatch.api as api_mod
+    from remitwatch import api_chat
+    monkeypatch.setattr(api_mod, "DB_PATH", db)
+    monkeypatch.setattr(api_mod, "PASSWORD", "")
+    monkeypatch.setattr(api_mod, "OWNER_PASSWORD", "")
+    monkeypatch.setattr(api_mod, "SHOW_PHI", False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(api_chat, "_MASKER", {})
+    if request.param == "serverless":
+        from remitwatch import cloud
+        from remitwatch.state import LocalState
+        from remitwatch.store import Store
+        store = Store(db)
+        try:
+            cloud.save_serving(LocalState(str(tmp_path / "state")), store.conn)
+        finally:
+            store.close()
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(tmp_path / "state"))
+        monkeypatch.setenv("REMITWATCH_ALLOW_OPEN", "1")
+        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    return types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, mp=monkeypatch, db=db, kind=request.param)
+
+
+def _calls(site) -> list[tuple[str, dict]]:
+    from remitwatch import api_chat, ask_query
+    c = sqlite3.connect(site.db)
+    try:
+        fids = [r[0] for r in c.execute("SELECT finding_id FROM findings")]
+        payers = sorted({r[0] for r in c.execute("SELECT DISTINCT payer_group FROM findings WHERE payer_group IS NOT NULL")})
+        codes = sorted({r[0] for r in c.execute("SELECT DISTINCT procedure_code FROM findings WHERE procedure_code IS NOT NULL")})
+        who = [r[0] for r in c.execute("SELECT name FROM provider_roster")] if c.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='provider_roster'").fetchone() else []
+    finally:
+        c.close()
+    calls: list = []
+    for lst in api_chat.LIST_WORDS:
+        calls += [("count", {"list": lst}), ("list_items", {"list": lst, "limit": 25})]
+        calls += [("group", {"list": lst, "by": b}) for b in list(api_chat.DIMS) + ["service"]]
+    calls += [("results", {}), ("schema", {})]
+    for part in ("all", "counts", "plan", "batches", "week", "owner"):
+        calls.append(("today", {"part": part}))
+    for part in ("all", "feeds", "run", "checks", "audit", "money", "data_health"):
+        calls.append(("health", {"part": part}))
+    calls += [("alerts", {"status": s}) for s in ("active", "new", "cleared", "all")]
+    calls += [("item", {"id": f}) for f in fids] + [("item", {"code": "CO-197"})]
+    for p in payers:
+        calls.append(("payer_rules", {"view": "route", "payer": p}))
+        calls += [("payer_rules", {"view": "why_unpaid", "payer": p, "code": cd}) for cd in codes]
+    calls += [("payer_rules", {"view": "lessons"}), ("payer_rules", {"view": "faxes"})]
+    calls += [("providers", {"view": "overview"}), ("providers", {"view": "trend", "by": "month"}), ("providers", {"view": "recent"}),
+              ("providers", {"view": "denials"})]
+    calls += [("provider", {"who": w}) for w in who if w]
+    calls += [("rates", {"view": v}) for v in ("code_rates", "contracts_table", "vs_medicare", "your_fees")]
+    calls += [("rates", {"view": "code_rates", "accounted": True})]
+    import remitwatch.api as api_mod
+    calls += [("breakdown", {"view": "breakdown", "by": d, "status": "all"}) for d in api_mod.DIMS]
+    calls += [("breakdown", {"view": v}) for v in ("overview", "payers", "trends", "causes")]
+    calls += [("payments", {"view": v}) for v in ("fees", "takebacks", "payments_by_month", "held_back", "mips_sequestration")]
+    calls += [("payments", {"view": "takebacks", "takebacks": "all"})]
+    calls += [("policy", {"view": v}) for v in ("given_up", "patterns", "rarely_paid", "contractual", "skin", "codes", "hidden", "staff")]
+    calls += [("collections", {"by": "month", "from": "2024-01"}), ("collections", {"by": "payer", "from": "2024-01"})]
+    # the query tool: every readable column of every readable table, as the schema tool lists them
+    sch, _err = api_chat.run_tool("schema", {}, {"files": []})
+    for t in sch.get("tables", []):
+        if t["columns"]:
+            cols = ", ".join(f'"{x}"' for x in t["columns"])
+            calls.append(("query", {"sql": f"SELECT {cols} FROM {t['table']}"}))
+    assert ask_query.TABLES
+    return calls
+
+
+def test_no_planted_identifier_reaches_the_model_with_names_off(site):
+    seen: list[tuple[str, dict, str]] = []
+    for name, args in _calls(site):
+        out, err = site.chat.run_tool(name, args, {"files": []})
+        seen.append((name, args, json.dumps(out, default=str)))
+    hits = [(n, a, w) for n, a, s in seen for w in PLANTED if w in s]
+    assert len(seen) > 100 and not hits, hits[:20]
+
+
+def test_the_instructions_and_the_tool_definitions_hold_no_data(site):
+    from tests.test_chat import FakeClient, text
+    fake = FakeClient([([text("x")], "end_turn")])
+    site.mp.setattr(site.chat, "_client", lambda: fake)
+    r = site.c.post("/api/chat", json={"messages": [{"role": "user", "text": "How much is in Work now?"}]},
+                    headers={"X-Requested-With": "remitwatch"})
+    assert r.status_code == 200
+    sent = json.dumps({"system": fake.sent[0]["system"], "tools": fake.sent[0]["tools"]})
+    assert not [w for w in PLANTED + [REPORTER] if w in sent]       # ("Anthem" is a static example in ask_rates)
+
+
+def test_a_documents_files_hold_no_name_with_names_off(site):
+    from remitwatch import api_chat
+    files: list = []
+    for fmt in ("docx", "xlsx", "csv"):
+        out, err = api_chat.run_tool("make_document", {"format": fmt, "title": "Everything", "blocks": [
+            {"heading": "Items"}, {"list": {"list": "all_listed"}},
+            {"query": {"sql": "SELECT patient_control_number, service_date, procedure_code FROM findings"}}]}, {"files": files})
+        assert not err, out
+    blob = b""
+    for f in files:
+        data = base64.b64decode(f["b64"])
+        if f["name"].endswith((".docx", ".xlsx")):
+            z = zipfile.ZipFile(io.BytesIO(data))
+            blob += b"".join(z.read(n) for n in z.namelist())
+        else:
+            blob += data
+    text_ = blob.decode("utf-8", "ignore")
+    assert not [w for w in PLANTED if w in text_]
