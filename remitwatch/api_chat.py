@@ -100,7 +100,13 @@ CATEGORIES = ("denial", "bundling", "downcoding", "underpayment", "owner")
 SERVICES = ("skin_substitute", "radiation", "other")
 DEADLINES = {"any": "", "week": "week", "month": "month", "missed": "missed", "valid": "valid"}
 DIMS = {"payer": "payer_group", "category": "category", "signal": "signal", "code": "procedure_code"}
-SORTS = {"value": "value", "dollars": "shortfall"}
+# the lists' orders: likely is the pages' default (remitwatch.flags: the likeliest win first, flagged items last)
+SORTS = {"likely": "likely", "value": "value", "dollars": "shortfall"}
+
+
+def _flag_filters() -> list[str]:
+    from . import flags
+    return list(flags.FILTERS)
 FID = re.compile(r"[0-9a-f]{24}")
 
 _FILTERS = {
@@ -111,6 +117,10 @@ _FILTERS = {
     "code": {"type": "string", "description": "Only this procedure code, e.g. 99213 or 17311."},
     "signal": {"type": "string", "description": "Only this finding type, e.g. DENIED_AUTH, as group(by='signal') returns it."},
     "deadline": {"type": "string", "enum": list(DEADLINES), "description": "any (default); week or month: the window closes within it; missed: past it."},
+    "flag": {"type": "string", "enum": _flag_filters(),
+             "description": "The flags, as the Worklist's Flags filter: out leaves out every flagged item (SKIN SUB, 77600 RADIATION, "
+                            "RADIATION, BILL THE PATIENT); only keeps nothing else; skin_sub, radiation_77600, radiation or "
+                            "bill_patient keeps that kind alone."},
 }
 _CELL = {"type": ["string", "number", "null"]}
 TOOLS = [
@@ -122,9 +132,10 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": dict(_FILTERS, by={"type": "string", "enum": list(DIMS) + ["service"]},
                                                            top={"type": "integer", "minimum": 1, "maximum": MAX_LIST}),
                       "required": ["list", "by"], "additionalProperties": False}},
-    {"name": "list_items", "description": "The items themselves, largest first (by expected money back, or by dollars): each "
-                                          "with its id, finding type, category, payer group, code, dollars, state and days "
-                                          "left to act. No patient details.",
+    {"name": "list_items", "description": "The items themselves in the pages' order (likely, the default: the likeliest win "
+                                          "first, flagged items last; or by expected money back, or by dollars): each with its "
+                                          "id, finding type, category, payer group, code, dollars, state, days left to act, "
+                                          "its flags and its chance in words. No patient details.",
      "input_schema": {"type": "object", "properties": dict(_FILTERS, sort={"type": "string", "enum": list(SORTS)},
                                                            limit={"type": "integer", "minimum": 1, "maximum": MAX_LIST}),
                       "required": ["list"], "additionalProperties": False}},
@@ -169,7 +180,7 @@ TOOLS = [
              "table": {"type": "object", "properties": {"columns": {"type": "array", "items": {"type": "string"}},
                                                         "rows": {"type": "array", "items": {"type": "array", "items": _CELL}}},
                        "required": ["columns", "rows"]},
-             "list": {"type": "object", "properties": dict(_FILTERS, sort={"type": "string", "enum": ["value", "dollars"]}),
+             "list": {"type": "object", "properties": dict(_FILTERS, sort={"type": "string", "enum": list(SORTS)}),
                       "required": ["list"]},
              "query": {"type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"]}}}}},
          "required": ["format", "title", "blocks"], "additionalProperties": False}},
@@ -221,6 +232,10 @@ def _go(args: dict) -> dict:
         if not re.fullmatch(r"[A-Z0-9_]{2,60}", sig):
             raise ToolError("A finding type is capital letters, digits and underscores, e.g. DENIED_AUTH.")
         go["signal"] = sig
+    if args.get("flag"):
+        if args["flag"] not in _flag_filters():
+            raise ToolError("Unknown flag filter: use out, only, skin_sub, radiation_77600, radiation or bill_patient.")
+        go["flag"] = args["flag"]
     return go
 
 
@@ -235,6 +250,13 @@ def tool_count(args: dict, ctx: dict) -> dict:
     parts = ema.split(dict(go)) if whole.get("n") else []
     out = {"list": LIST_WORDS[args.get("list") or "work_now"], "items": whole["n"], "dollars": _dollars(whole["cents"]),
            "by_service": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]}
+    if whole.get("n") and not go.get("flag"):
+        # its flagged part (the Worklist's counts beside its Flags filter): an item with two flags is in both kinds
+        from . import flags
+        part = ema.count(dict(go, flag="only"))
+        out["flagged"] = {"items": part["n"], "dollars": _dollars(part["cents"]),
+                          "by_flag": [{"flag": f["label"], "items": k["n"], "dollars": _dollars(k["cents"])}
+                                      for f in flags.FLAGS for k in [ema.count(dict(go, flag=f["key"]))] if k["n"]]}
     if (args.get("list") or "work_now") == "work_now" and not args.get("deadline"):
         # Today's "closes in 7 days": To do and Started only (api_ema.today's due7), the figure Today and the red count show
         soon = ema.count(dict(go, status=ema.TODO, deadline="week"))
@@ -288,26 +310,29 @@ def _days_left(deadline: Any) -> Optional[int]:
 
 def _row(it: dict) -> dict:
     """An item as the model may see it: structured fields only, no free text, no dates. days_left counts to the day to act
-    by (the target); last_day_days to the payer's own last day, which can still be ahead when the target has passed."""
+    by (the target); last_day_days to the payer's own last day, which can still be ahead when the target has passed.
+    flags: its red boxes' labels; likelihood: its chance in the pages' words (remitwatch.flags)."""
+    from . import flags
     return {"id": it.get("finding_id"), "type": it.get("signal"), "category": it.get("category"),
             "payer": it.get("payer_group"), "code": it.get("procedure_code"), "dollars": _dollars(it.get("shortfall_cents")),
             "state": it.get("work_state"), "service": it.get("service_family"), "days_left": _days_left(it.get("appeal_deadline")),
-            "last_day_days": _days_left(it.get("legal_deadline"))}
+            "last_day_days": _days_left(it.get("legal_deadline")), "flags": [flags.LABELS[k] for k in flags.keys_of(it)],
+            "likelihood": flags.likelihood(it)["words"]}
 
 
 def tool_list(args: dict, ctx: dict) -> dict:
     a = _api()
     go = _go(args)
     limit = max(1, min(int(args.get("limit") or 10), MAX_LIST))
-    sort = SORTS.get(args.get("sort") or "value")
+    sort = SORTS.get(args.get("sort") or "likely")
     if not sort:
-        raise ToolError("Sort by value or dollars.")
+        raise ToolError("Sort by likely, value or dollars.")
     res = a.findings(signal=go.get("signal"), category=go.get("category") or _ema().MONEY_CATS, payer=go.get("payer"),
                      year=None, status=go.get("status") or "all", severity=None, actionable=None, q=None, provider=None,
                      code=go.get("code"), deadline=go.get("deadline") or None, handling=None, patient_of=None, sort=sort,
                      limit=limit, offset=0, kind=None, live=1, paid=0, min=0, ema=None, state=go.get("state"),
                      work_state=None, ema_outcome=None, source=None, owner_last=0, owner=go.get("owner") or "out",
-                     pattern=None, family=go.get("family"), request=_Req(), _="ask")
+                     pattern=None, family=go.get("family"), flag=go.get("flag"), flags_last=0, request=_Req(), _="ask")
     items = res.get("items", []) if isinstance(res, dict) else []
     out = [_row(it) for it in items[:limit]]
     return {"list": LIST_WORDS[args.get("list") or "work_now"], "items": out, "shown": len(out)}
@@ -329,6 +354,8 @@ def tool_item(args: dict, ctx: dict) -> dict:
     if r is None:
         raise ToolError("No item has that id on this site.")
     it = dict(zip(names, r))
+    from . import api
+    it["work_state"] = api._effective_state(it)          # as the lists read it: a person's newer status decides
     out = _row(it)
     out.update({"reason_codes": it.get("carc"), "rule": it.get("state_rule"), "status": it.get("status"),
                 "owner_line": bool(it.get("signal") in _owner_signals())})
@@ -615,7 +642,7 @@ def _pdf(title: str, blocks: list[dict]) -> bytes:
 MAKERS = {"docx": _docx, "xlsx": _xlsx, "csv": _csv, "pdf": _pdf}
 
 
-LIST_COLUMNS = ["Finding type", "Category", "Payer", "Code", "Service", "Amount", "State", "Act by", "Last day",
+LIST_COLUMNS = ["Finding type", "Category", "Payer", "Code", "Service", "Flags", "Amount", "State", "Act by", "Last day",
                 "Date of service", "Claim ID"]
 
 
@@ -627,17 +654,18 @@ def _full_list(flt: Any) -> tuple[list[str], list[list], int, int]:
         raise ToolError("A list block takes the Worklist's filters, as list_items does.")
     a = _api()
     go = _go(flt)
-    sort = SORTS.get(flt.get("sort") or "value")
+    sort = SORTS.get(flt.get("sort") or "likely")
     if not sort:
-        raise ToolError("Sort by value or dollars.")
+        raise ToolError("Sort by likely, value or dollars.")
     res = a.findings(signal=go.get("signal"), category=go.get("category") or _ema().MONEY_CATS, payer=go.get("payer"),
                      year=None, status=go.get("status") or "all", severity=None, actionable=None, q=None, provider=None,
                      code=go.get("code"), deadline=go.get("deadline") or None, handling=None, patient_of=None, sort=sort,
                      limit=MAX_ROWS, offset=0, kind=None, live=1, paid=0, min=0, ema=None, state=go.get("state"),
                      work_state=None, ema_outcome=None, source=None, owner_last=0, owner=go.get("owner") or "out",
-                     pattern=None, family=go.get("family"), request=_Req(), _="ask")
+                     pattern=None, family=go.get("family"), flag=go.get("flag"), flags_last=0, request=_Req(), _="ask")
     items = res.get("items", []) if isinstance(res, dict) else []
     rows = [[it.get("signal"), it.get("category"), it.get("payer_group"), it.get("procedure_code"), it.get("service_family"),
+             ", ".join(x["label"] for x in it.get("flags") or []),
              _dollars(it.get("shortfall_cents")), it.get("work_state"), (it.get("appeal_deadline") or "")[:10],
              (it.get("legal_deadline") or "")[:10], (it.get("service_date") or "")[:10], it.get("patient_control_number")]
             for it in items[:MAX_ROWS]]
@@ -734,8 +762,10 @@ def system_prompt() -> str:
             "results); look before saying you cannot answer.\n"
             "Words: Work now is the billers' list of claims to work now. The owner's line is contract questions the owner "
             "settles with payers; it is not in Work now. Waiting items were worked and wait on the payer. A service is "
-            "skin substitutes, radiation, or the rest. Collections for a clinician are what insurers paid on their "
-            "services (insurer_paid); say that patient payments are not in it.\n"
+            "skin substitutes, radiation, or the rest. A flag (SKIN SUB, 77600 RADIATION, RADIATION, BILL THE PATIENT) "
+            "marks an item seldom worth a biller's time or whose bill goes to the patient: it stays in Work now and its "
+            "counts. The lists' default order is the likeliest win first. Collections for a clinician are what insurers "
+            "paid on their services (insurer_paid); say that patient payments are not in it.\n"
             "A question may start with the screen the person is on, in brackets; 'this screen' or 'this item' means it.\n"
             "When the person asks for a document, a report, a spreadsheet or a file, gather the figures with the tools, "
             "then call make_document once with them, and say in one sentence what is in it.\n"

@@ -1279,6 +1279,44 @@ function skinTagHtml(r, short){
   const say = skinTagSay(r);
   return say ? `<span class="skin-tag${short ? ' skin-ph' : ''}" title="${esc(say)}"><span aria-hidden="true">${short ? SKIN_TAG_SHORT : SKIN_TAG_WORDS[r.skin_kind]}</span><span class="sr-only">${esc(say)}</span></span>` : '';
 }
+// ---------------------------------------------------------------- the flags (remitwatch/flags.py, the owner's orders of 8 Dec 2026)
+// An item a biller with ten minutes a day should not open first carries a red box in words (SKIN SUB, 77600 RADIATION,
+// RADIATION, BILL THE PATIENT: the server's own labels and sentences, so every page says the same) and one press that takes
+// it off the list: a person's status through the panel's own route (Let go with the flag's reason, or Billed the patient),
+// with who pressed it and when, in the item's history, with Undo. It stays counted everywhere ("It doesn't mean they leave
+// forever", the owner).
+function flagBoxesHtml(r){ return ((r && r.flags) || []).map(x => `<span class="flag-box" title="${esc(x.words || '')}">${esc(x.label)}</span>`).join(''); }
+function flagKeys(r){ return ((r && r.flags) || []).map(x => x.key).join(','); }
+function flagOffHtml(r){
+  const a = r && r.flag_action;
+  return a ? `<button type="button" class="flag-off" data-flag-off="${esc(r.finding_id)}" title="${esc(a.title || '')}">${esc(a.button)}</button>` : '';
+}
+// the press: one status change, sent with the status the row showed (an item changed elsewhere since is left as it is, and
+// the site says so); the toast says what changed, with Undo; `after` draws the list again (and again after an Undo)
+async function flagPress(r, bt, after){
+  const a = r && r.flag_action;
+  if(!a || (bt && bt.disabled)) return false;
+  if(bt) bt.disabled = true;
+  let got;
+  try { got = await post('/api/findings/' + r.finding_id + '/status', {status: a.status, notes: a.note, seen_status: r.status || 'open'}); }
+  catch(e){ if(bt) bt.disabled = false;
+    panelToast('Not saved: ' + (e.message || 'the site did not answer') + (e.code ? '' : '. Try again.'), {error: true, stay: true});
+    // changed since the list was drawn (another person, another tab, a run): the list again, with the item as it now is
+    if(e.code === 'changed' || e.code === 'in_flight'){ panelCacheDrop(); if(typeof render === 'function') render(); }
+    return false; }
+  const what = (state.brief && state.brief.labels && typeof rowLabelOf === 'function' ? rowLabelOf(state.brief, r).label : (r.title || 'the item'))
+    + (r.payer_group ? ' · ' + r.payer_group : '');
+  state.brief = null; panelCacheDrop();
+  state.panelUndo = got && got.change ? {id: r.finding_id, from: r.status || 'open', to: a.status, change: got.change, at: Date.now(), what, after} : null;
+  panelToast(`${a.said}: ${what}.`, {undo: state.panelUndo});
+  if(after) after();
+  return true;
+}
+// at the top of the item's panel: its red boxes, what each means, and the same one press
+function panelFlagsHtml(f){
+  if(!f || !(f.flags || []).length) return '';
+  return `<div class="dr-flags" role="note">${f.flags.map(x => `<div class="dr-flag"><span class="flag-box">${esc(x.label)}</span> <span class="flag-words">${esc(x.words || '')}</span></div>`).join('')}${flagOffHtml(f)}</div>`;
+}
 // the head: where you are with Previous, Next and Close; the title; the patient (names on only), the payer, the date of service,
 // the code and the claim ID (one click, or y, copies it); the state beside the person's status; At stake and Due
 function panelHeadHtml(f, r, x){
@@ -1296,6 +1334,7 @@ function panelHeadHtml(f, r, x){
   return `<div class="dr-head">
     <div class="dr-top"><span class="crumb">${panelCrumb(f.finding_id)}</span>${panelNavHtml(panelPlace(f.finding_id))}</div>
     <h2 class="dr-title" id="drTitle" tabindex="-1">${esc(plain)}</h2>
+    ${panelFlagsHtml(f)}
     ${meta.length ? `<div class="dr-meta">${meta.join('<span class="sep" aria-hidden="true"></span>')}</div>` : ''}
     <div class="dr-state"><span id="xpChips">${xpChips(f, ws)}</span>${stMenuHtml(f)}${f.worked_by && f.worked_to === f.status ? `<span class="small muted by">by ${esc(f.worked_by)}</span>` : ''}</div>
     <dl class="facts facts-2" id="drFacts">${panelFactsHtml(f, x)}</dl></div>`;
@@ -1470,6 +1509,7 @@ async function panelUndo(which){
   state.brief = null; state.dirty = true; panelCacheDrop();
   panelToast(`Undone: ${u.what || 'the item'} is back to ${STATUS_WORDS[u.from] || u.from}.`);
   if(state.detailId === u.id && typeof openDetail === 'function') openDetail(u.id);
+  else if(typeof u.after === 'function'){ state.dirty = false; u.after(); }      // a press on a list's row: the list again, with the row back
   return true;
 }
 // a toast at the bottom left (the panel is on the right): what just happened, Undo for 8 seconds; a failure stays until closed
@@ -1504,6 +1544,19 @@ function panelBindHead(f, d, seq){
   const cc = d.querySelector('#copyClaim');
   if(cc) cc.onclick = async () => { try { await navigator.clipboard.writeText(cc.dataset.copy || ''); cc.classList.add('copied'); panelToast('Claim ID copied.'); }
     catch(e){ const s = getSelection(), rg = document.createRange(); rg.selectNodeContents(cc); s.removeAllRanges(); s.addRange(rg); stSay(d, 'Press Ctrl+C to copy the claim ID.'); } };
+  // the flag's one press in the panel: the same status as the row's, then the toast with Undo and the next item (panelChanged)
+  const fo = d.querySelector('.dr-flags button.flag-off');
+  if(fo) fo.onclick = async () => {
+    const a = f.flag_action;
+    if(!a || fo.disabled || xpWalkGuarded()) return;
+    fo.disabled = true;
+    let got;
+    try { got = await post('/api/findings/' + f.finding_id + '/status', {status: a.status, notes: a.note, seen_status: f.status || 'open'}); }
+    catch(e){ fo.disabled = false; if(e.code === 'changed' || e.code === 'in_flight') state.dirty = true;
+      stSay(d, 'Not saved: ' + (e.message || 'the site did not answer') + (e.code ? '' : '. Try again.')); return; }
+    const what = (state.brief && state.brief.labels ? labelOf(state.brief, f.signal).label : (f.title || 'the item')) + (f.payer_group ? ' · ' + f.payer_group : '');
+    panelChanged(f, a.status, seq, {change: got && got.change, said: `${a.said}: ${what}.`});
+  };
   panelBindNav(f, d);
 }
 // Previous and Next: the list's items in its order (Next asks for the list's next page at its end)

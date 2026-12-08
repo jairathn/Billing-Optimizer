@@ -17,7 +17,7 @@ from tests.test_features import PATIENT_SECRETS, patient_store
 
 H = {"X-Requested-With": "remitwatch"}
 ASK = "/api/chat"
-ROW_KEYS = {"id", "type", "category", "payer", "code", "dollars", "state", "service", "days_left", "last_day_days"}
+ROW_KEYS = {"id", "type", "category", "payer", "code", "dollars", "state", "service", "days_left", "last_day_days", "flags", "likelihood"}
 
 
 def tool_use(name, args, i="tu1"):

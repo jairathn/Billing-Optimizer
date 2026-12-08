@@ -5796,6 +5796,15 @@ def _decide(fx: dict, today: str) -> dict:
             rows = list(rows or []) + [handed[1]]
         res.update(work_state=state, rule=rule, state_basis=basis[:300], follow_up_on=follow)
         res["evidence"] = list(rows or [])
+        if state == "work_now" and rule in BILL_PATIENT_RULES:
+            # the list's BILL THE PATIENT (remitwatch.flags, the owner's order of 8 Dec 2026): a patient who may be billed.
+            # Never a Medicaid member's missing referral (the plan's payment is payment in full: the work is a retroactive
+            # referral and a corrected claim) nor a Medicaid plan's own patient share (no bill beyond the copay the state
+            # plan allows: the work is a posting)
+            res["bills_patient"] = not ((rule == "bill_patient" and f.get("payer_kind") == "medicaid")
+                                        or (rule != "bill_patient" and referral_member(fx) == "yes"))
+        else:
+            res.pop("bills_patient", None)
         return res
 
     def expired(lead: str | None = None, rows: list | None = None) -> dict:

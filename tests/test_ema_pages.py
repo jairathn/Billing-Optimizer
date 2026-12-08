@@ -1047,7 +1047,8 @@ def test_the_story_marks_its_decisive_rows_escapes_text_and_shows_the_balance(pa
 
 
 def test_the_worklist_opens_on_work_now_and_older_links_keep_their_meaning(page):
-    assert page["defaults"]["state"] == "todo" and page["defaults"]["status"] == "all" and page["defaults"]["sort"] == "value"
+    # the default order is the likeliest win first (the owner's order of 8 Dec 2026: remitwatch/flags.py, sort=likely)
+    assert page["defaults"]["state"] == "todo" and page["defaults"]["status"] == "all" and page["defaults"]["sort"] == "likely"
     # an older link keeps its meaning (its status, no state); the follow-ups it opens are worked one payer at a time, so
     # they come grouped by payer, most money first (unit ui-work, CRITIQUE_biller change 8: was "soonest first")
     assert page["older_link"]["state"] == "" and page["older_link"]["sort"] == "payer_money" and page["older_link"]["status"] == "appealed"
