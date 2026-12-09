@@ -1,8 +1,9 @@
 """
 The weekly self-audit's rule for EMA's automatic write-offs (auto_written_off_appealable) and the denials beside it, read
-as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a and
-AW6c and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its evidence named,
-and a write-off pattern that names a modifier holds the lines billed with it.
+as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a,
+AW6c and AW9b and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its evidence
+named, a write-off pattern that names a modifier holds the lines billed with it, and the payer who denied dates and
+sizes the line.
 
 Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
 builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
@@ -286,3 +287,44 @@ def test_a_write_off_pattern_that_names_a_modifier_holds_the_lines_billed_with_i
     assert got["held"] == [key[631], key[633], key[634], key[635]] and got["gap"] == [key[632]]
 
 
+
+
+# ============================================================================== AW9b: the payer that denied
+MC_EMA, BC_EMA = "Medicare Test Region", "Blue Cross Test Plan"     # EMA's spellings of the invented Medicare and Blue Cross
+
+
+def rows_of(kind, today: str = TODAY, lst: str = "gap") -> list[tuple]:
+    """This kind's lines on a list, with their payer group and window: (key, cents, payer group, deadline)."""
+    kind.reopen()
+    audit(kind.conn, today)
+    return sorted((x["key"], x["cents"], x["payer_group"], x["deadline"]) for x in gaps(kind.conn, lst=lst) if x["category"] == CAT)
+
+
+def test_the_payer_that_denied_gives_the_window_and_the_rate_never_emas_primary_payer(kind):
+    """EMA's rows name Blue Cross as the claim's primary payer, but Medicare posted the denial of 17003 (CO-97) on Jan 25,
+    and EMA wrote it off: Medicare's window (120 days from the presumed receipt) and Medicare's usual amount, never Blue
+    Cross's two years and no usual. The reason posted on the day of the first denial names the payer, even when a later
+    reason of another payer holds more money; of two payers' reasons posted that day, the one holding more money. A line
+    one payer both is primary for and denied does not move, nor one whose reasons name no payer."""
+    c = kind.conn
+    usual(c, code="17003", payer=MC, payer_id="MC001", paid=6, charge=30)
+    first, later = "2026-01-25", "2026-02-20"
+    for n in (651, 653, 655):
+        written_off(c, n, svc="2025-12-15", code="17003", payer=BC_EMA, charges=3000, written=3000, posted=first,
+                    reasons=(("CO", "97", "bundling", MC_EMA, 3000 if n == 651 else 1000, first),)
+                    + ((("CO", "16", "info", BC_EMA, 2000, later if n == 653 else first),) if n != 651 else ()))
+    written_off(c, 652, svc="2025-12-15", code="17003", group="Cigna", payer="CIGNA", charges=3000, written=3000, posted=first,
+                reasons=(("CO", "97", "bundling"),))
+    written_off(c, 654, svc="2025-12-15", code="17003", payer=BC_EMA, charges=3000, written=3000, posted=first,
+                reasons=(("CO", "97", "bundling", "", 3000, first),))
+    medicare = sc._appeal_end("Medicare (other)", "medicare", first, "2025-12-15", **sc._rule_facts(payer_name=MC_EMA, carc="97", paid=False))
+    cigna = sc._appeal_end("Cigna", "commercial", first, "2025-12-15", **sc._rule_facts(payer_name="CIGNA", carc="97", paid=False))
+    blue = sc._appeal_end("Anthem / BCBS", "commercial", first, "2025-12-15", **sc._rule_facts(payer_name=BC_EMA, paid=False))
+    assert medicare == "2026-05-30" and cigna > medicare and blue > medicare
+    assert rows_of(kind) == [("ZZ00T0651|2025-12-15|17003", 600, "Medicare (other)", medicare),
+                             ("ZZ00T0652|2025-12-15|17003", 0, "Cigna", cigna),
+                             ("ZZ00T0653|2025-12-15|17003", 600, "Medicare (other)", medicare),
+                             ("ZZ00T0654|2025-12-15|17003", 0, "Anthem / BCBS", blue),
+                             ("ZZ00T0655|2025-12-15|17003", 0, "Anthem / BCBS", blue)]
+    assert [k for k, *_r in rows_of(kind, "2026-06-01")] == ["ZZ00T0652|2025-12-15|17003", "ZZ00T0654|2025-12-15|17003",
+                                                             "ZZ00T0655|2025-12-15|17003"]      # past Medicare's window
