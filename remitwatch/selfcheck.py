@@ -5848,6 +5848,12 @@ class _Facts:
         self.plb: dict | None = None         # the payments' own adjustments, every dollar in a named bucket (_cov_fees)
         self._claim_only: set[str] | None = None
         self.accepts = _policy_accepts(conn)  # the patterns the owner's write-off policy accepts
+        # the owner's decisions on codes a payer almost never pays (rarely_paid.pattern_key: 'group|code|period|payer_policy',
+        # kept in the same meta key as the write-off patterns), read with the reasons their evidence named (policy_holds)
+        pol = meta_get(conn, "ema:writeoff_policy", {}) or {}
+        self.payer_policy: dict = ({k: v for k, v in pol.items() if str(k).endswith("|payer_policy") and isinstance(v, dict)}
+                                   if isinstance(pol, dict) else {})
+        self._named: dict[str, set] | None = None
         self._c209: dict[tuple, int] | None = None
         self._v25: set[tuple] | None = None
         self._billed: dict[str, dict] = {}          # bill: {(code, date): lines its claim file billed} (billed_lines)
@@ -5952,6 +5958,42 @@ class _Facts:
             return False
         return any(k in self.accepts for k in _pattern_key({"payer_group": group, "procedure_code": code, "modifiers": mod,
                                                              "carc": str(carc)}))
+
+    def policy_holds(self, group: str, code: str, svc: str, carcs: Iterable[Any]) -> bool:
+        """Whether the owner accepted the payer's policy for this code on this date of service (rarely_paid.pattern_key: the
+        period of the payer's rule where the research names one, read with the decision for the pair at every date, the
+        newer winning: rarely_paid.decision_for), for reasons that pattern's evidence named: detection deletes such an item
+        (fold_payer_policy), so the owner's decision holds the line. The evidence is what the owner's policy page shows
+        with the pattern (meta rarely_paid:why: the reasons on its unpaid lines, the 835s' and EMA's), and every reason of
+        the line must be among them. A date outside the period, another payer group's code, a reason the evidence never
+        named, or no evidence on file: not held (counted)."""
+        rs = {str(c).strip().upper() for c in carcs or () if c}
+        if not rs or not group or not code or not any(v.get("decision") == "accept" for v in self.payer_policy.values()):
+            return False
+        from . import rarely_paid as rp
+        key = rp.pattern_key(group, code, svc)
+        dec = rp.decision_for(self.payer_policy, key)
+        if not dec or dec.get("decision") != "accept":
+            return False
+        return rs <= (self._named_reasons(key) | self._named_reasons(rp.whole_key(key)))
+
+    def _named_reasons(self, key: str | None) -> set:
+        """The reason codes (CO-96 is '96') a payer-policy pattern's evidence named on its unpaid lines, read once per audit."""
+        if self._named is None:
+            from .rarely_paid import WHY_META
+            self._named = {}
+            why = meta_get(self.conn, WHY_META, {}) or {}
+            pairs = why.get("pairs") if isinstance(why, dict) else None
+            for k, p in (pairs.items() if isinstance(pairs, dict) else ()):
+                if not isinstance(p, dict):
+                    continue
+                got: set = set()
+                for src in (p, p.get("ema")):
+                    for r in (src.get("reasons") or ()) if isinstance(src, dict) else ():
+                        if isinstance(r, (list, tuple)) and r and isinstance(r[0], str):
+                            got.add(r[0].rpartition("-")[2].strip().upper())
+                self._named[str(k)] = got
+        return self._named.get(key or "", set())
 
     def answers(self, key: tuple) -> list[tuple]:
         if not self.has_835:
@@ -6113,7 +6155,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
     allow (a second lesion: _Facts.billed_lines). With no usual amount on file (hole 1) the line is never sized by a guess: it is counted with its charge (in
     the lines, not in the dollars), or, when some money came, counted apart as part paid with no usual payment to judge
     it. A timely-filing denial (CO-29) waits for its proof (_cov_timely); a capitation denial (CO-24) is a denial like any
-    other, and a pattern the owner's write-off policy accepts is held by that decision. A post-op visit (99024) has no fee,
+    other, and a pattern the owner's write-off policy accepts is held by that decision, as is a code the owner accepted as
+    the payer's policy for that date of service, for the reasons its evidence named (_Facts.policy_holds: detection
+    deletes such an item). A post-op visit (99024) has no fee,
     and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
     neither is money. A G2211 its payer denies under its G2211 policy is held by the owner's question for that payer and
     year (G2211_DENIED: _line_entries). Dated by the payer's window from that answer: a line past it is counted past its
@@ -6227,8 +6271,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
             from .stakes import g2211_who
             ln["g2211"] = g2211_who({"payer_group": grp, "payer_name": payer, "payer_id": pid})
         ln = _line_held(idx, ln)
-        if ln["held"] is None and facts.accepted(grp, key[2], _first_mod(mods), carc):
-            ln["held"] = "reason"               # a pattern the owner's write-off policy accepts: the owner decided
+        if ln["held"] is None and (facts.accepted(grp, key[2], _first_mod(mods), carc)
+                                   or facts.policy_holds(grp, key[2], key[1], (carc,))):
+            ln["held"] = "reason"               # a pattern the owner's write-off or payer policy accepts: the owner decided
         if timely and deadline >= facts.today:
             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
                                  "facts": _rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi)})
@@ -6257,7 +6302,8 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
     newest answer moved (PR 1-3) less what any later payer paid (in an 835, or EMA's insurance money beyond the first
     payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
-    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid."""
+    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
+    of the second payer's policy for the code, for the reasons its evidence named, holds it (_Facts.policy_holds)."""
     out = []
     for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, _ck) in later.items():
         if key in first_denied:
@@ -6284,8 +6330,11 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
         cents = max(0, min(int(charge), share - max(0, got)))
         if cents <= 0:
             continue
-        ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc),
-                                          "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline}))
+        ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
+                              "month": key[1][:7], "cents": cents, "deadline": deadline})
+        if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (carc,)):
+            ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
+        ln = facts.dated(ln)
         if ln:
             out.append(ln)
     return out
@@ -6302,9 +6351,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     money to collect, inside the window or past it). With no usual payment on file, such money is counted apart as part
     paid with no usual payment to judge what is left, once per service (the denial rule may have counted it). One whose
     only reason is timely filing waits for its proof (_cov_timely); a pattern the owner's write-off policy accepts is held
-    by that decision. G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with
-    modifier 25, or for 99024; the owner's G2211 question holds its payer's G2211). Dated by the payer's window from that
-    day: a line past it is counted past its window. Its reasons are read as the denial rule reads them (CO-42 and B6 are
+    by that decision, as is a code the owner accepted as the payer's policy for that date of service when the pattern's
+    evidence named every reason of the line (_Facts.policy_holds). G2211 and the post-op visit are read as the denial
+    rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
+    G2211). Dated by the payer's window from that day: a line past it is counted past its window. Its reasons are read as the denial rule reads them (CO-42 and B6 are
     routine: a line with only routine reasons is no denial); what the payer allowed onto the patient's share (the 835's
     PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money) is the patient's, never the
     payer's: with what came in it settles the line at 80% of the usual amount, and an open line is worth what both leave;
@@ -6360,8 +6410,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
             from .stakes import g2211_who
             who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
         held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
-        if held is None and any(facts.accepted(grp, key[2], "", c) for c in top):
-            held = "reason"                     # a pattern the owner's write-off policy accepts: the owner decided
+        if held is None and (any(facts.accepted(grp, key[2], "", c) for c in top) or facts.policy_holds(grp, key[2], key[1], top)):
+            held = "reason"                     # a pattern the owner's write-off or payer policy accepts: the owner decided
         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
         # what is left beyond it: _one_per_kind)
         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
