@@ -23,16 +23,17 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (9 Dec 2026, 16:00 UTC, session on `claude/serene-rubin-kr4sui`): money on the table, 13 audit fixes on a branch, paused
+### Now (9 Dec 2026, evening, session on `claude/serene-rubin-kr4sui`): money on the table, 17 audit fixes on a branch
 
-**Where it stands.** main is unchanged: 92ec068, which both sites run (the block below). The work on that block's "Next
-work" item 1 is on the branch `claude/serene-rubin-kr4sui`: 13 commits on 92ec068, none released. The owner paused it
-on 9 Dec at about 16:00 UTC. Its exact state is in `plans/progress/money-gaps.md`: each commit, how it was checked,
-two open points, the catalog of the 78 ways a line lands on no list in six kinds (each with its status), the owner's
-questions it found, and the steps to resume. The readers' results, their test scenarios, two draft probes and the
-workflow scripts are in `plans/progress/money-gaps/`.
+**Where it stands.** main is unchanged: 92ec068, which both sites run (the block below). The work on that block's
+"Next work" item 1 is on the branch `claude/serene-rubin-kr4sui`: 17 commits on 92ec068 (with notes-only commits
+between them), none released. The owner paused it on 9 Dec at about 16:00 UTC and it resumed the same evening ("finish
+all remaining tasks"). Its exact state is in `plans/progress/money-gaps.md`: each commit, how it was checked, the
+catalog of the 78 ways a line lands on no list in six kinds (each with its status), the owner's questions it found,
+and the steps to resume. The readers' results, their test scenarios, two draft probes and the workflow scripts are in
+`plans/progress/money-gaps/`.
 
-**What the 13 commits do** (the weekly self-audit's money on the table; tests on invented data on the file store, the
+**What the commits do** (the weekly self-audit's money on the table; tests on invented data on the file store, the
 compact store and its image, each part broken on purpose and seen to fail):
 - The audit now finds the items that already hold a line: a whole claim's denial (a takeback before it, EMA's
   write-off of it), an EMA-only item (every line it lists), a person's decision on an item the rules no longer raise,
@@ -40,22 +41,25 @@ compact store and its image, each part broken on purpose and seen to fail):
   question; and a claim id ending in C and digits outside EMA's shape keeps its own bill.
 - It stops counting money detection rightly leaves: a takeback paid again off the 835s or moved to the patient's
   share, paid again at the paying payer's own rate, or taken twice (one payment at most); a G2211 beside a visit with
-  modifier 25, and the post-op visit 99024; a copy (CO-18, OA-18, B13) of a service the payer already allowed.
+  modifier 25, and the post-op visit 99024; a copy (CO-18, OA-18, B13) of a service the payer already allowed; a
+  denial a later answer settled between payment and the patient's share; a short payment read from an allowed amount
+  that only repeats the payment, short only up to a charge below the rate, split into pieces, or made up since; and
+  EMA's automatic write-off with only routine reasons, allowed onto the patient's share, or of a charge EMA reversed.
 - One state rule: a takeback is closed as paid again only on what came back after it (states.py).
+- AUDIT_VERSION is 4: the allowed amount read beside the patient's share can raise a payer's rate, so the first audit
+  names that rule.
 
-**Not done yet:** the other three test environments (on the default Python the whole suite passed but for 8 page tests
-that fail the same way on main in this session's network, which refuses cdnjs: the progress file names them); the
-private measure (no commit is measured on the world copies yet, so how much of the 51% gap each removed is unknown);
-an independent review; the release. Open point 1 in the progress file may add takeback lines the audit did not count
-before: settle it before any release.
+**Not done yet:** the four test environments on the branch head; the private measure (no commit is measured on the
+world copies: this container cannot download Dropbox's files until the environment allows the download links' hosts,
+`*.dl.dropboxusercontent.com`); an independent review; the release. The progress file's "Resume here" lists them in
+order.
 
 **Next work, in order:**
-1. Resume money-gaps from the progress file's "Resume here": the four environments, the two open points, then DN2 (a
-   later answer that settled a denial: the largest verified way left), SP4, SP5 and SP11, SP1 with SP7; the readers'
-   verifiers for written off by EMA, never answered and never posted, and maps of the second payer and the open
-   balance; the private measure; the review; the release.
+1. Resume money-gaps from the progress file's "Resume here": SP1 with SP7 (each line read in its own plan and line of
+   business), the rest marked "next" in the catalog, the never-answered and never-posted verifiers, the private
+   measure, the four environments, the review, the release.
 2. Then the block below's items 2 to 4. Its "Waiting on the owner" list stands; the progress file adds eight questions
-   (TB11, DN10, DN12, SP9, SP10, SP12, AW3, NA8) to ask with them.
+   (TB11, DN10, DN12, SP9, SP10, SP12, AW3, NA8) to ask with them, and AW8's $5 floor.
 
 ### Earlier on 9 Dec (02:00 UTC, session on `claude/epic-davinci-imb6tj`): handoff. Three releases are live; how to take over
 

@@ -4,8 +4,9 @@ Brief: plans/HANDOFF.md, the "Now" block of 9 Dec 02:00 UTC, "Next work" item 1 
 Branch: `claude/serene-rubin-kr4sui`: 13 commits on main's 92ec068 (606fce7e to b0a0812e), then the commit that adds
 this file. None of it is on main. The session worked in a second checkout, on a local branch `wip/money-gaps`.
 State: paused at the owner's request on 9 Dec, about 16:00 UTC, and resumed the same evening ("finish all remaining
-tasks"). Since then: both open points settled (6518764e) and DN2 built (4e6fc6cf). Everything built is committed and
-pushed, and nothing is half written: each commit is whole, with its tests and its break check. What the session's
+tasks"). Since then: both open points settled (6518764e), DN2 built in part (4e6fc6cf), SP4, SP5 and SP11 built
+(03b9ee4b, AUDIT_VERSION 4), the write-off kind verified and AW5, AW7c and part of AW10 built (e731bc59). Everything
+built is committed and pushed, and nothing is half written: each commit is whole, with its tests and its break check. What the session's
 scratch folder held that matters is in `plans/progress/money-gaps/` (below).
 
 ## Resume here, in order
@@ -17,8 +18,9 @@ scratch folder held that matters is in `plans/progress/money-gaps/` (below).
    HANDOFF's environment notes say). Only the default Python has run the whole suite on b0a0812e (see "How each commit
    was checked"). On 3.11, compare the failure list with main's: only the missing Connection.serialize may fail.
 3. Done: both open points below are settled (6518764e).
-4. Done: DN2 (4e6fc6cf; what is left of it is under "DN2" below). Next: SP4, SP5 and SP11 (each clear and small),
-   then SP1 with SP7, then the rest marked "next" in the catalog, largest first.
+4. Done: DN2 in part (4e6fc6cf; what is left of it is under "DN2" below), SP4, SP5 and SP11 (03b9ee4b), AW5, AW7c and
+   the reversed charge of AW10 (e731bc59). Next: SP1 with SP7, then the rest marked "next" in the catalog, largest
+   first.
 5. The private measure, which no commit here has had (this container never rebuilt the world copies): build them
    (plans/tools/world/README.md, then plans/tools/world3/README.md), measure main and the branch head
    (plans/tools/world3/measure.sh), then run plans/tools/probes/audit_probe.py and gap_holdings.py on each, and the two
@@ -71,6 +73,8 @@ first; the fix; a break check (each part broken on purpose, seen to fail, restor
 | b0a0812e | a copy (CO-18, OA-18, B13) of a service an answer of the same payer still allows is no denial, unless the 837 billed more lines of the code that day | DN1 | selfcheck `_Facts.billed_lines`, `_cov_denials` |
 | 6518764e | a takeback's worth is the paying payer's usual amount only when that is below the largest payment (open point 1); a takeback paid again short of the rate is one line of money (open point 2) | TB3, TB5 | selfcheck `_cov_takebacks` |
 | 4e6fc6cf | a denial a later answer settled between payment and the patient's share is no money: both together settle it at 80% of the usual amount, and an open one is worth what both leave | DN2, part | selfcheck `_cov_denials` |
+| 03b9ee4b | short payments read the allowed amount as detection does (B6 that repeats the payment beside a patient share: the charge less the payer's adjustments), cap the rate at the charge, judge split pieces together, and leave a shortfall the same payer made up since or EMA shows paid in full; AUDIT_VERSION 4 | SP4, SP11, SP5 | selfcheck `ALLOWED_SQL`, `SHORT_PAY_SQL`, `SPLIT_SQL`, `_b6_table`, `_made_up_since`, `_short_pay_lines`, `_Facts.ema` |
+| e731bc59 | EMA's automatic write-offs read their reasons as denials do (CO-42 and B6 routine), count what the payer allowed onto the patient's share with what came in (80% settles it), and leave a charge EMA reversed | AW5, AW7c, AW10 part | selfcheck `_cov_auto_writeoffs`, `_Facts.patient_share`, `_Facts.ema` (allowed) |
 
 (After b0a0812e the branch also holds notes-only commits: 62e8ad54, 248d70b8, a3cf2d41, 0c2e56d2.)
 
@@ -95,9 +99,11 @@ docs/OPERATIONS.md's audit section says each rule in words (updated with each co
   Run them again where cdnjs is allowed before the release.
 - Not done: the other three environments (the pinned venv, 3.12, 3.11); the private measure; an independent review;
   the release. The node checks are not needed: no page changed.
-- AUDIT_VERSION stays "3". A new version makes the first audit's alert name the new rules, because lines they count
-  for the first time are new to the audit, not to the practice. Every fix here takes lines out of the gap, except
-  possibly the edge in open point 1.
+- AUDIT_VERSION is "4" since 03b9ee4b. A new version makes the first audit's alert name the new rules, because lines
+  they count for the first time are new to the audit, not to the practice. Reading the allowed amount beside the
+  patient's share (SP4) can raise a payer's rate, so it can count a line main did not: NEW_RULES_WORDS["4"] names it.
+  The other fixes only take lines out of the gap, and need no version of their own. A rule that can add lines before
+  the release extends version 4's words rather than adding a version (version 4 is not on main yet).
 
 ## Open points (found while pausing; both settled on 9 Dec, see below)
 
@@ -205,32 +211,35 @@ verifier did not run, the way is mapped only and needs verifying before any fix.
 - **SP1** (audit overcounts, high; reproduced: yes). Paid its own plan's or product's schedule. The audit's group mode ignores the plan, product, office state and tier that detection reads the line in. *Status: next: the largest short-payment overcount; with SP7 (the modes by insurer_key.product_of's rate base).*
 - **SP2** (key mismatch, high; reproduced: yes). Held by an owner's review or a repricing request (SECOND_RATE, PROVIDER_RATE_GAP, OLD_FEE_SCHEDULE) that the audit's index cannot find. *Status: built, 99b3ec84.*
 - **SP3** (audit overcounts, high; reproduced: yes). Paid the facility rate for a service in a facility setting (POS 22, 24, 19, 02, 31 and others); the audit has no place of service. *Status: next.*
-- **SP4** (audit overcounts, high; reproduced: yes). AMT*B6 repeats the payment beside a patient share, so the audit reads the copay, coinsurance or deductible as a short payment. *Status: next (clear).*
-- **SP5** (state closes, high; reproduced: yes). Paid since (a reversal and repayment, a supplemental payment, an MA15 split, or EMA showing it paid in full): RemitWatch closed the item with proof, and the audit still counts the first answer. *Status: next (clear).*
+- **SP4** (audit overcounts, high; reproduced: yes). AMT*B6 repeats the payment beside a patient share, so the audit reads the copay, coinsurance or deductible as a short payment. *Status: built, 03b9ee4b (AUDIT_VERSION 4).*
+- **SP5** (state closes, high; reproduced: yes). Paid since (a reversal and repayment, a supplemental payment, an MA15 split, or EMA showing it paid in full): RemitWatch closed the item with proof, and the audit still counts the first answer. *Status: built, 03b9ee4b.*
 - **SP6** (audit overcounts, medium; reproduced: yes). A rate the audit reads on 8 to 19 lines, or with no clear or same-year rate, that detection's rate-evidence rule does not accept. *Status: next (20 lines, as detection's rate evidence, or counted apart).*
 - **SP7** (audit overcounts, high; reproduced: yes). The contract class names another line of business (a Medicare Advantage plan filed as commercial): detection reads the line in that kind's rate base (aef08fb), the audit in the commercial group. *Status: next, with SP1.*
 - **SP8** (audit overcounts, medium; reproduced: yes). A later procedure's multiple-procedure share that the audit's 0.5/0.75/0.25 plus or minus 0.02 band does not cover (a learned share, a facility-priced cut, a product's own rate). *Status: next.*
 - **SP9** (owner question, high; reproduced: yes). Short by 3 to 5 percent: the audit's floor is max($2, 3%), detection's is $2 and 5%. *Status: the owner's question.*
 - **SP10** (owner question, high; reproduced: yes). A rate item past our target date but inside the payer's own last day is never made (T-N4), while the audit dates the line by the payer's last day. *Status: the owner's question (T-N4).*
-- **SP11** (audit overcounts, high; reproduced: yes). Charge below the payer's rate (allowed equal to the charge, or short only up to the charge). *Status: next (clear).*
+- **SP11** (audit overcounts, high; reproduced: yes). Charge below the payer's rate (allowed equal to the charge, or short only up to the charge). *Status: built, 03b9ee4b.*
 - **SP12** (other, medium; reproduced: yes). A partial bundling cut on a paid line (CARC B10, 97, 236 or 234): detection makes no item of any kind. *Status: a question for the owner or detection.*
 - **SP13** (other, low; reproduced: partly). A line the payer recoded (SVC06), or whose billed modifiers appear only in SVC06. *Status: low.*
 - **SP14** (other, low; reproduced: partly). A line loaded after the newest analysis: the audit judges it before detection has. *Status: low (transient).*
 - **SP15** (state closes, low; reproduced: yes). The item expired, or cannot be checked, on window facts the audit does not pass. *Status: low.*
 - **SP16** (detection misses, low; reproduced: not_tested). Residue: lines detection's own checks would call short, with no item on file. *Status: low (not confirmed).*
 
-### Written off by EMA, still appealable (`auto_written_off_appealable`): 10 ways, mapped only (its verifier did not run)
+### Written off by EMA, still appealable (`auto_written_off_appealable`): 10 ways, verified on 9 Dec
+
+The verifier ran on 9 Dec (readers/reproduce_auto_written_off_appealable.json; its tests in
+scenarios/writeoffs_scenarios.py). Each way's verdict and the fix it proposes are in that file under its id.
 
 - **AW1** (audit overcounts, high). G2211 the line rule never pursues (beside an E/M with 25, payer-policy G2211, no visit that day, or a reason outside INFO_CARCS). *Status: built, 37795dc0.*
-- **AW2** (audit overcounts, high). Window anchor: the audit dates the window from EMA's posting, detection from the remittance (or EMA's posting less its p95 lag). *Status: verify first.*
-- **AW3** (owner question, medium). CO-24 (capitation) on lines no 835 covers: C5 skips them, the audit counts them. *Status: the owner's question.*
-- **AW4** (detection misses, high). Part paid with a bundling or component reduction (paid under half the usual, the rest CO-97/B10/234/236). *Status: verify first.*
-- **AW5** (audit overcounts, medium). The patient's share is ignored: the allowed amount went to the deductible or coinsurance and the remainder carries a code outside IGNORE_CARCS. *Status: verify first.*
-- **AW6** (audit overcounts, medium). Owner decisions the audit cannot read: accepted rarely-paid patterns, the owner's code rules (77600, any code the rule table names such as 96904), modifier-specific write-off patterns. *Status: verify first.*
-- **AW7** (state closes, medium). Items closed by state rules that the audit reads as nobody's work: done, closed_by_remitwatch, cant_check. *Status: verify first.*
-- **AW8** (detection misses, medium). C5's floors and second-payer exclusions on EMA-only lines (under $5 net, $1 charge, Medicaid as second payer, second payer before first). *Status: verify first.*
-- **AW9** (key mismatch, medium). Key mismatch: an item holds the line under another bill (the audit never reads its link index), or the line takes another payer's group. *Status: verify first.*
-- **AW10** (audit overcounts, low). EMA lines that are not insurer money: voided, charge reversed, product or patient-side rows. *Status: verify first.*
+- **AW2** (audit overcounts, high). Window anchor: the audit dates the window from EMA's posting, detection from the remittance (or EMA's posting less its p95 lag). *Status: verified for lines that came on an 835 (refuted for EMA-only lines: open_late keeps the item listed). Next: anchor the window on the matched 835's payment date when EMA's check matches it exactly for the same service and code (keep EMA's posting otherwise: test_a_service_inside_another_rules_window_is_that_line_never_also_past_a_window pins it).*
+- **AW3** (owner question, medium). CO-24 (capitation) on lines no 835 covers: C5 skips them, the audit counts them. *Status: the owner's question (verified: the 835 rule lists CO-24, C5 leaves it out).*
+- **AW4** (detection misses, high). Part paid with a bundling or component reduction (paid under half the usual, the rest CO-97/B10/234/236). *Status: verified; the same root as SP12 (a partial bundling cut on a paid line): the owner's question.*
+- **AW5** (audit overcounts, medium). The patient's share is ignored: the allowed amount went to the deductible or coinsurance and the remainder carries a code outside IGNORE_CARCS. *Status: built, e731bc59.*
+- **AW6** (audit overcounts, medium). Owner decisions the audit cannot read: accepted rarely-paid patterns, the owner's code rules (77600, any code the rule table names such as 96904), modifier-specific write-off patterns. *Status: verified in part: (b) was built by 17955c98. Next: (a) read the accepted payer-policy keys (`group|code|period|payer_policy`, in the same meta key as the write-off patterns) and hold a line by them, only for the reasons the research named; (c) pass the line's first modifier to the policy lookup.*
+- **AW7** (state closes, medium). Items closed by state rules that the audit reads as nobody's work: done, closed_by_remitwatch, cant_check. *Status: verified in part: (a) refuted (forwarded_late keeps it listed); (c) built, e731bc59; (b) a detection change: the denial closures that pass `later_payment(..., expected=exp)` should pass `min_paid = exp // 2` (detect.py, about lines 6862 to 6903), the same as DN2's token payment.*
+- **AW8** (detection misses, medium). C5's floors and second-payer exclusions on EMA-only lines (under $5 net, $1 charge, Medicaid as second payer, second payer before first). *Status: verified in part: (i) C5's $5 floor (ema_checks.DENIAL_MIN) against "recouping even $1 is worth it": the owner's question; (ii) a Medicaid second payer's denial counted (answer key R3): next, the audit leaves it out as C5 does; (iii) G8 counts a second payer's answer as the first payer's (ema_checks.unanswered_claims): a detection change, with the never-answered kind.*
+- **AW9** (key mismatch, medium). Key mismatch: an item holds the line under another bill (the audit never reads its link index), or the line takes another payer's group. *Status: verified. Next: (a) find the item through the posting trace (ema_line_payments.check_no to claims.trace_number, same date, code and patient key) when nothing holds the line's own key; (b) take the window's payer group from the payer that denied, not EMA's primary payer.*
+- **AW10** (audit overcounts, low). EMA lines that are not insurer money: voided, charge reversed, product or patient-side rows. *Status: part built, e731bc59 (a charge EMA reversed). Left: a void with its charge kept needs a named holding ('voided in EMA'), never a gap and never dropped.*
 
 ### Never answered (`unanswered_in_filing_limit`): 10 ways, mapped only (its verifier did not run)
 
@@ -263,14 +272,16 @@ verifier did not run, the way is mapped only and needs verifying before any fix.
 
 - `readers/`: the readers' results as JSON. `map_<kind>.json`: each way's mechanism, the code on both sides (file and
   function), a proposed fix and its risk. `reproduce_<kind>.json`: each way's invented-data test and its verdict
-  (takebacks, denials and short payments only). Invented NPIs in them are written as "an invented NPI".
+  (takebacks, denials, short payments and, since 9 Dec, written off by EMA). Invented NPIs in them are written as "an
+  invented NPI".
 - `scenarios/`: the reproducers' pytest files for takebacks, denials and short payments (two files and a helper), kept
   for reading. Each asserts the gaps that existed at main's 92ec068, so several fail on the branch by design (the fixes
   removed those gaps). pytest never collects them here. To run them, copy each into `tests/` under the name it was
   written with (the short-payment files import each other by these names): `takebacks_scenarios.py` as
   `test_scratch_gapdiag_takebacks.py`, `denials_scenarios.py` as `test_scratch_gapdiag_denials.py`,
   `short_payments_scenarios.py` as `test_scratch_gapdiag_short_payments.py`, `short_payments_more_scenarios.py` as
-  `test_scratch_gapdiag_short_payments_probes.py`, and `gapdiag_sp_helpers.py` as it is. Delete the copies after.
+  `test_scratch_gapdiag_short_payments_probes.py`, `writeoffs_scenarios.py` as `test_scratch_gapdiag_writeoffs.py`, and
+  `gapdiag_sp_helpers.py` as it is. Delete the copies after.
 - `probes/`: two aggregate probes for the private copy, drafts never run: `takeback_gaps.py` (the takeback gap by
   mechanism) and `short_pay_mechanisms.py` (the short-payment gap by mechanism, through detection's own checks). Review
   each before running it (they must print aggregates only, and open the copy without writing it), run them with
