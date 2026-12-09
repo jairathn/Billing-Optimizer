@@ -4857,14 +4857,14 @@ def _item_index(conn: sqlite3.Connection) -> dict:
         elif sig == "FEE_SKIM" and payer and paid_on:
             by_fee[(str(payer), str(paid_on)[:7])].append(entry)
     if "evidence" in cols:
-        for fid, pcn, wk, st, sig, is_auto, lk, ev in conn.execute(
-                f"""SELECT finding_id, patient_control_number, {ws}, status, signal, {auto}, {link}, evidence FROM findings
-                    WHERE COALESCE(stale, 0) = 0 AND signal IN ({','.join('?' * len(LISTED_LINES_SIGNALS))})
-                      AND evidence IS NOT NULL""", LISTED_LINES_SIGNALS):
+        for fid, pcn, wk, st, sig, is_auto, lk, ev, stale in conn.execute(
+                f"""SELECT finding_id, patient_control_number, {ws}, status, signal, {auto}, {link}, evidence, COALESCE(stale, 0)
+                    FROM findings WHERE signal IN ({','.join('?' * len(LISTED_LINES_SIGNALS))}) AND evidence IS NOT NULL""",
+                LISTED_LINES_SIGNALS):
             b = bill_of(pcn) or ((link_bill.get(int(lk)) or _link_key(lk)) if lk is not None else None)
-            if not b:
-                continue
             entry = (fid, wk, st, sig, bool(is_auto))
+            if not b or (stale and not _decided(entry)):
+                continue
             for code, svc in _listed_lines(ev):
                 for index, key in ((by_service, (b, svc, code)), (by_link, (int(lk), svc, code) if lk is not None else None)):
                     if key is not None and entry not in index[key]:

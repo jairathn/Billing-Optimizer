@@ -344,3 +344,20 @@ def test_a_stale_item_a_person_only_started_holds_nothing(kind):
     a = audit(kind.conn)
     assert _lines(kind.conn)["gap"] == [(f"{BILL}|{SVC}|99213", "denial_in_window", 9000, None)]
     assert a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 9000}]
+
+
+@pytest.mark.parametrize("status,held", [("dismissed", "reason"), ("open", None)])
+def test_an_ema_only_denial_a_person_let_go_holds_every_line_it_lists_after_the_rules_stop_raising_it(kind, status, held):
+    """The EMA claim's item, let go by a person, then no longer raised: the decision holds both lines it lists, not only the
+    code it names; the same stale item nobody decided holds neither."""
+    c = kind.conn
+    _ema_claim(c)
+    _ema_denied_item(c, "F-ema-701", 701, [("11102", 20000), ("99213", 15000)], status=status, work_state="done", stale=1)
+    kind.reopen()
+    audit(kind.conn)
+    lines = _lines(kind.conn)
+    keys = [f"link:701|{SVC}|11102", f"link:701|{SVC}|99213"]
+    if held == "reason":
+        assert [x[0] for x in lines["held"]] == keys and not lines["gap"], lines
+    else:
+        assert [x[0] for x in lines["gap"]] == keys and not lines["held"], lines
