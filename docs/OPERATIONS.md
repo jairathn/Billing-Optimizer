@@ -745,14 +745,17 @@ dropped.
   usual payment on file (fewer than three paid one-unit lines of the code from the payer group) is never sized by a guess:
   it is counted in the lines with its charge, never in the dollars ("U lines have no usual payment on file to size them
   ($C charged)"), and a denial of such a code that was part paid is counted apart, never judged.
-- **Denials.** The payer's newest answer pays nothing with a denial reason, on the line or written at the claim's level
-  for a line with none of its own (a claim denied as a whole, status 4, too). Each unit the answer denied counts at the
-  usual payment (two lesions of one code on one date are two units), and money the same answer paid on another line of
-  the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is no unit of its own). A second
-  payer's denial of the share the first payer left it (CO-16, information missing, for one) is a denial too, worth that
-  share less what any later payer paid, dated by the second payer's window. Detection's whole-claim denial item (no code
-  on it) holds the claim's lines. A post-op visit (99024) has no fee, and a G2211 is never paid beside a visit the payer
-  answered billed with modifier 25 that day (MLN Matters MM13473): neither is counted, as a denial or as EMA's automatic
+- **Denials.** The payer's newest answer pays nothing with a denial reason, on the line or written at the claim's
+  level for a line with none of its own (a claim denied as a whole, status 4, too). Each unit the answer denied counts
+  at the usual payment (two lesions of one code on one date are two units), and money the same answer paid on another
+  line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is no unit of its own).
+  Nor is a copy of a service that an answer of the same payer still allows on any claim of the bill (paid, or put on
+  the patient's deductible, coinsurance or copay), unless the claim file (837) billed more lines of the code that day
+  than those answers allow (a second lesion denied as the first's duplicate). A second payer's denial of the share the
+  first payer left it (CO-16, information missing, for one) is a denial too, worth that share less what any later
+  payer paid, dated by the second payer's window. Detection's whole-claim denial item (no code on it) holds the
+  claim's lines. A post-op visit (99024) has no fee, and a G2211 is never paid beside a visit the payer answered
+  billed with modifier 25 that day (MLN Matters MM13473): neither is counted, as a denial or as EMA's automatic
   write-off. A G2211 its payer denies under its G2211 policy, or EMA wrote off, is held by the owner's G2211 question
   for that payer and year, on the owner's line while it is open.
 - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate

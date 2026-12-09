@@ -1361,6 +1361,103 @@ def test_two_denied_lines_of_one_code_on_one_date_are_both_counted(kind):
     assert (d["gap_n"], d["gap_cents"]) == (1, 20000), (d["gap_n"], d["gap_cents"], _denied_lines(kind.conn))
 
 
+def _sent_837(c, key: str, pcn: str, svc: str, lines: list[tuple[str, int]]) -> None:
+    """A claim file (837) the practice sent: one line per (code, charge in dollars) given, each one unit."""
+    from remitwatch import x12_837
+    x12_837.ensure_schema(c)
+    c.execute("""INSERT INTO claims_837 (claim_837_key, bht_created, patient_control_number, total_charge_cents, frequency_code,
+                 payer_name, service_date, filing_indicator) VALUES (?,?,?,?,?,?,?,?)""",
+              (key, svc + "T10:00:00", pcn, 100 * sum(d for _c, d in lines), "1", "TESTCARE HEALTH", svc, "CI"))
+    for j, (code, dollars) in enumerate(lines):
+        c.execute("""INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code,
+                     charge_cents, units, service_date) VALUES (?,?,?,?,?,?,?,?)""",
+                  (f"{key}L{j}", key, pcn, j + 1, code, 100 * dollars, 1, svc))
+    c.commit()
+
+
+# the payer's first answer of bill 981's 99213 (usual $90), on its claim C001 of Sep 25: all on the deductible, or $30 paid
+# with $60 on it; then a copy of the claim (C002) the payer denies as a duplicate
+ON_DEDUCTIBLE = ("99213", 150, 0, [("PR", "1", 90), ("CO", "45", 60)], SVC, {"allowed": 90})
+PART_PAID = ("99213", 150, 30, [("PR", "1", 60), ("CO", "45", 60)], SVC, {"allowed": 90})
+COPY_CASES = {
+    # case: (first answer, its payer, the copy's reason, the copy's day, the copy's claim status, a reversal of the first)
+    "deductible_took_it_whole": (ON_DEDUCTIBLE, None, ("CO", "18"), "2026-10-01", "1", False),
+    "part_paid_rest_on_the_deductible": (PART_PAID, None, ("CO", "18"), "2026-10-01", "1", False),
+    "copy_on_a_claim_denied_whole": (ON_DEDUCTIBLE, None, ("CO", "18"), "2026-10-01", "4", False),
+    "copy_answered_the_same_day": (ON_DEDUCTIBLE, None, ("OA", "18"), "2026-09-25", "1", False),
+    "paid_before_b13": (PART_PAID, None, ("CO", "B13"), "2026-10-01", "1", False),
+    "first_answer_reversed": (ON_DEDUCTIBLE, None, ("CO", "18"), "2026-10-01", "1", True),
+    "first_answer_another_payers": (ON_DEDUCTIBLE, OTHER, ("CO", "18"), "2026-10-01", "1", False),
+}
+
+
+@pytest.mark.parametrize("case,gap", [("deductible_took_it_whole", 0), ("part_paid_rest_on_the_deductible", 0),
+                                      ("copy_on_a_claim_denied_whole", 0), ("copy_answered_the_same_day", 0),
+                                      ("paid_before_b13", 0), ("first_answer_reversed", 9000),
+                                      ("first_answer_another_payers", 9000)])
+def test_a_copy_of_a_service_the_payer_already_allowed_is_no_money(kind, case, gap):
+    """The payer's own answer allowed the service and put it on the patient's share (or paid part of it): its duplicate
+    denial (CO-18, OA-18, B13) of a copy of the claim, on another claim of the bill, says that answer stands. Nothing more
+    is owed by the payer. A copy is money only when no answer of that payer still allows the service: it reversed the
+    answer, or the answer was another payer's."""
+    c = kind.conn
+    usual(c)
+    first, payer, (grp, carc), day, status, reversed_ = COPY_CASES[case]
+    remit(c, "2026-09-25", "ZZ00T0981C001", [first], **(payer or {}))
+    if reversed_:
+        code, charge, paid, adj, svc, extra = first
+        remit(c, "2026-09-28", "ZZ00T0981C001", [(code, -charge, -paid, [(g, r, -a) for g, r, a in adj], svc, extra)], status="22")
+    remit(c, day, "ZZ00T0981C002", [("99213", 150, 0, [(grp, carc, 150)], SVC)], status=status)
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    lines = [x for x in _denied_lines(kind.conn) if x[0].startswith("ZZ00T0981|")]
+    assert (d["gap_n"], d["gap_cents"]) == ((1, gap) if gap else (0, 0)), (case, lines)
+
+
+@pytest.mark.parametrize("sends,gap", [([[("99213", 150), ("99213", 150)]], 9000), ([[("99213", 150)]], 0),
+                                       ([[("99213", 150)], [("99213", 150)]], 0), ([[("99213", 150), ("99213", 0)]], 0),
+                                       (None, 0)])
+def test_a_second_lesion_the_claim_file_billed_and_the_payer_denied_as_a_copy_is_counted(kind, sends, gap):
+    """The claim file (837) billed two lines of the code that day, two lesions: the payer allowed one (on the deductible)
+    and denied the other as its duplicate on an answer of its own. One allowed answer covers one billed line only: the
+    second is money ($90). Billed once (a resend repeats the visit: its sends are never added; a $0.00 note line bills
+    nothing), or no claim file on file: a copy, nothing."""
+    c = kind.conn
+    usual(c)
+    for i, lines in enumerate(sends or []):
+        _sent_837(c, f"K981-{i}", "ZZ00T0981C001", SVC, lines)
+    remit(c, "2026-09-25", "ZZ00T0981C001", [ON_DEDUCTIBLE])
+    remit(c, "2026-10-01", "ZZ00T0981C002", [("99213", 150, 0, [("CO", "18", 150)], SVC)])
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    assert (d["gap_n"], d["gap_cents"]) == ((1, gap) if gap else (0, 0)), _denied_lines(kind.conn)
+
+
+def test_a_claim_file_of_another_bill_never_counts_for_this_one(kind):
+    """Bill 9812's claim file billed two lines of 99213 that day: its id begins with bill 981's, and its lines are its own.
+    Bill 981's copy is still a copy."""
+    c = kind.conn
+    usual(c)
+    _sent_837(c, "K9812", "ZZ00T09812C001", SVC, [("99213", 150), ("99213", 150)])
+    remit(c, "2026-09-25", "ZZ00T0981C001", [ON_DEDUCTIBLE])
+    remit(c, "2026-10-01", "ZZ00T0981C002", [("99213", 150, 0, [("CO", "18", 150)], SVC)])
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    assert (d["gap_n"], d["gap_cents"]) == (0, 0), _denied_lines(kind.conn)
+
+
+def test_a_copy_denied_after_a_denial_is_still_a_denial(kind):
+    """Nothing allowed the service: the payer denied it (CO-16), and then denied the copy sent again as a duplicate. The
+    service is still unpaid: $90."""
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-09-25", "ZZ00T0981C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)])
+    remit(c, "2026-10-01", "ZZ00T0981C002", [("99213", 150, 0, [("CO", "18", 150)], SVC)])
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    assert (d["gap_n"], d["gap_cents"]) == (1, 9000), _denied_lines(kind.conn)
+
+
 @pytest.mark.parametrize("second_line", ["denied_16", "copy_18"])
 def test_a_second_lesion_denied_beside_a_paid_one_of_the_same_code_is_counted(kind, second_line):
     """Bill 972: 11402 paid $100 and 11402-59 (a second lesion) denied CO-16 (information missing, correctable): the first

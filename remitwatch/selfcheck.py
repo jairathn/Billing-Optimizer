@@ -5845,6 +5845,8 @@ class _Facts:
         self.accepts = _policy_accepts(conn)  # the patterns the owner's write-off policy accepts
         self._c209: dict[tuple, int] | None = None
         self._v25: set[tuple] | None = None
+        self._billed: dict[str, dict] = {}          # bill: {(code, date): lines its claim file billed} (billed_lines)
+        self._has_837: bool | None = None
         # an EMA claim number's bill: from the map (835 claims) and from the A/R's claim ids (claims no 835 answered)
         self.bill_of_link: dict[int, str] = _link_bills(conn)
         if _has_table(conn, "ema_lines"):
@@ -5971,6 +5973,28 @@ class _Facts:
             self._v25 = _visits_with_25(self.conn) if self.has_835 else set()
         return self._v25
 
+    def billed_lines(self, key: tuple) -> int:
+        """The lines of a service's code and date its bill's claim file (837) billed, in the send that billed the most (a
+        second lesion is a line of its own; a resend repeats the visit, so sends are never added; a $0.00 line bills
+        nothing): 0 with no claim file on file. Read once per bill, when first asked."""
+        b = key[0]
+        got = self._billed.get(b)
+        if got is None:
+            got = self._billed[b] = {}
+            if self._has_837 is None:
+                self._has_837 = _has_table(self.conn, "lines_837")
+            if self._has_837 and b:
+                per: Counter = Counter()
+                for k837, pcn, cpt, day in self.conn.execute(
+                        """SELECT claim_837_key, patient_control_number, procedure_code, service_date FROM lines_837
+                           WHERE patient_control_number >= ? AND patient_control_number < ? AND COALESCE(charge_cents, 0) != 0""",
+                        (b, b + "~")):
+                    if cpt and day and bill_of(pcn) == b:
+                        per[(k837, cpt, str(day)[:10])] += 1
+                for (_k, cpt, day), n in per.items():
+                    got[(cpt, day)] = max(got.get((cpt, day), 0), n)
+        return got.get((key[2], key[1]), 0)
+
     def cost_share_209(self) -> dict[tuple, int]:
         """{service: the money its payers put on CO/OA-209} (2025+ service, remittances not superseded): the lines sc_pr
         found, looked up by their own key (a reversal's negative 209 nets it out; COST_SHARE_209_SQL)."""
@@ -6062,7 +6086,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
     the patient, not a code the payer never pays (5% of 20 answers), worth the usual amount less what came in. Each unit
     the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
     answer paid on another line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is
-    no unit). With no usual amount on file (hole 1) the line is never sized by a guess: it is counted with its charge (in
+    no unit). A copy of a service an answer of the same payer still allows (paid, or put on the patient's share), on any
+    claim of the bill, is no unit either, unless the claim file billed more lines of the code that day than those answers
+    allow (a second lesion: _Facts.billed_lines). With no usual amount on file (hole 1) the line is never sized by a guess: it is counted with its charge (in
     the lines, not in the dollars), or, when some money came, counted apart as part paid with no usual payment to judge
     it. A timely-filing denial (CO-29) waits for its proof (_cov_timely); a capitation denial (CO-24) is a denial like any
     other, and a pattern the owner's write-off policy accepts is held by that decision. A post-op visit (99024) has no fee,
@@ -6134,8 +6160,18 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
             same = int(conn.execute("""SELECT COALESCE(SUM(paid), 0) FROM temp.sc_svc WHERE bill = ? AND svc = ? AND code = ?
                                        AND ck IS ? AND paid > 0""", (key[0], key[1], key[2], ck)).fetchone()[0] or 0)
         denied = [(c, r) for c, r in units[(key, str(paid_on), ck)] if not (same > 0 and r in COPY_CARCS)]
+        copies = [x for x in denied if x[1] in COPY_CARCS]
+        if copies:
+            # a copy of a service an answer of the same payer still allows (paid, or put on the patient's share), on any
+            # claim of the bill: that answer stands, and the copy is no unit of its own, unless the claim file billed more
+            # lines of the code that day than those answers allow (a second lesion denied as the first's duplicate)
+            allows = sum(1 if p + pr > 0 else -1 if p + pr < 0 else 0
+                         for _d, p, _st, py, cf, pr, _lk in ans if _group_kind(py, cf)[0] == grp)
+            if allows > 0:
+                keep = min(len(copies), max(0, facts.billed_lines(key) - allows))
+                denied = [x for x in denied if x[1] not in COPY_CARCS] + copies[:keep]
         if not denied:
-            continue                            # only copies of a line the same answer paid
+            continue                            # only copies of a service the payer's answers allow
         n_units, charge = len(denied), sum(c for c, _r in denied)
         got = max(0, max(r835, int(e.get("ins_paid") or 0)) - same)
         usual = facts.usual.get((grp, key[2]))
