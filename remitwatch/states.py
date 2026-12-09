@@ -6455,14 +6455,19 @@ def _decide(fx: dict, today: str) -> dict:
         tb = _ev(f).get("taken_back") if sig == "TAKEBACK" else None
         if isinstance(tb, dict) and tb.get("date"):
             # a service the recoupment left unpaid (detect._taken_back_items): its own payment came back to the payer. Paid
-            # again since on a check no 835 on file carries (EMA posted it after the takeback, and its postings of the line
-            # still hold the money): done
+            # again since on a check no 835 on file carries (EMA posted it after the takeback), and what came back is still
+            # there: done. What came back is those payments less any money taken from the line after the first of them,
+            # never what EMA still holds of the payment the payer took (EMA may never have posted the takeback, or the payer
+            # took only part of a payment)
             pays = fx["ema"]["pays"]
             again = [p for p in pays if (p["cents"] or 0) > 0 and (p["posted"] or "") > str(tb["date"]) and not p.get("in_835")]
-            if again and sum(p["cents"] or 0 for p in pays) >= 0.95 * int(tb.get("cents") or 0):
+            back = (sum(p["cents"] or 0 for p in again)
+                    + sum(p["cents"] or 0 for p in pays if (p["cents"] or 0) < 0 and (p["posted"] or "") > (again[0]["posted"] or ""))
+                    if again else 0)
+            if again and back >= 0.95 * int(tb.get("cents") or 0):
                 p0 = again[0]
                 res["appeal_block"] = "paid"
-                text = (f"Paid again after the takeback: EMA shows {usd(sum(p['cents'] for p in again))} from {p0['payer'] or 'insurance'} "
+                text = (f"Paid again after the takeback: EMA shows {usd(back)} from {p0['payer'] or 'insurance'} "
                         f"posted {day(p0['posted'])} (check ending {p0['check_tail'] or '?'}, no 835)")
                 return put("done", "repaid_after_takeback", text, [{"source": "production", "kind": "proof", "date": p0["posted"], "text": text}])
             # #706 (b): a call or portal check about the line after the takeback (EMA's billing note), the line Payment Pending
