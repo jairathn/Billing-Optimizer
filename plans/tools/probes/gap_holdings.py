@@ -39,6 +39,9 @@ by_hold: dict = collections.defaultdict(lambda: collections.defaultdict(lambda: 
 by_family: dict = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
 by_code: dict = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
 by_group: dict = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
+# the shape of the line's key: a bill, or an EMA claim no bill is known for ('link:<n>': selfcheck._Facts), or a credit's or
+# a month's fees' own key
+by_shape: dict = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
 for cat, key, cents, sized, charge, grp, sig, ws, srule, status, is_auto in W.execute(
         f"""SELECT i.category, i.key, COALESCE(i.cents, 0), COALESCE(i.sized, 1), COALESCE(i.charge_cents, 0), i.payer_group,
                    f.signal, f.work_state, {rule}, f.status, {auto}
@@ -53,7 +56,8 @@ for cat, key, cents, sized, charge, grp, sig, ws, srule, status, is_auto in W.ex
     h[1] += int(cents) if sized else 0
     h[2] += 0 if sized else 1
     h[3] += 0 if sized else int(charge or 0)
-    for table, k in ((by_family, family(code)), (by_code, code or "(none)"), (by_group, grp or "(none)")):
+    shape = "ema_claim_no_bill" if str(key).startswith("link:") else str(key).split("|", 1)[0] if str(key).startswith(("credit|", "fee|")) else "bill"
+    for table, k in ((by_family, family(code)), (by_code, code or "(none)"), (by_group, grp or "(none)"), (by_shape, shape)):
         t = table[cat][k]
         t[0] += 1
         t[1] += int(cents) if sized else 0
@@ -73,5 +77,6 @@ for cat in sorted(by_hold):
         "by_family": [{"family": k, "lines": v[0], "dollars": dollars(v[1])} for k, v in top(by_family[cat])],
         "by_code": [{"code": k, "lines": v[0], "dollars": dollars(v[1])} for k, v in top(by_code[cat], 15)],
         "by_payer_group": [{"group": k, "lines": v[0], "dollars": dollars(v[1])} for k, v in top(by_group[cat], 12)],
+        "by_key_shape": [{"shape": k, "lines": v[0], "dollars": dollars(v[1])} for k, v in top(by_shape[cat])],
     }
 print(json.dumps(out, indent=1))

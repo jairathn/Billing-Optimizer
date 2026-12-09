@@ -4777,6 +4777,26 @@ def _appeal_end(group: str | None, kind: str | None, answered: str | None, svc: 
         return _add(answered, 180)
 
 
+def _link_bills(conn: sqlite3.Connection) -> dict[int, str]:
+    """An EMA claim number's bill: from the map (835 claims) and from the A/R's claim ids (claims no 835 answered)."""
+    out: dict[int, str] = {}
+    for table in ("ema_claim_links", "ema_link_map"):
+        if _has_table(conn, table):
+            for link, bill in conn.execute(f"SELECT link, bill FROM {table} WHERE link IS NOT NULL AND bill IS NOT NULL"):
+                out[int(link)] = bill
+    return out
+
+
+def _link_key(link: Any) -> str:
+    """The bill part of the key of a line whose EMA claim no bill is known for (_Facts: 'link:<EMA claim number>')."""
+    return f"link:{int(link)}"
+
+
+# the items that hold several lines of one EMA claim and name one code (the largest line's): an EMA-only denial
+# (ema_checks.ema_denials, one item per EMA claim and reason) lists each line in its evidence, [code, date of service, ...]
+LISTED_LINES_SIGNALS = ("EMA_DENIED",)
+
+
 def _item_index(conn: sqlite3.Connection) -> dict:
     """Which services RemitWatch lists, and how: {(bill, svc, code): [(finding_id, work_state, status, signal, automatic)]}
     (automatic: closed by RemitWatch itself, with its note), with the finding's EMA claim number too, so a line can be
@@ -4784,8 +4804,12 @@ def _item_index(conn: sqlite3.Connection) -> dict:
     their payer and month ('fee': {(payer name, YYYY-MM): entries}), whose lines are not services. And the items that
     name no code, which hold lines by what they are about (_line_entries): a claim no payer answered by its bill ('bill'),
     a whole claim's denial by its bill ('whole': stakes.WHOLE_CLAIM_SIGNALS) and a payment EMA did not post by the 835
-    payment it lists ('payment': REMIT_NOT_POSTED, one item per payment, ema_checks.unposted_remits)."""
+    payment it lists ('payment': REMIT_NOT_POSTED, one item per payment, ema_checks.unposted_remits).
+    An item with no claim id of its own (an EMA-only item) is read under its EMA claim's bill, as the audit's own lines
+    are (_Facts: the bill the claim map knows, else 'link:<EMA claim number>'), and an item that lists several lines of
+    its EMA claim (LISTED_LINES_SIGNALS) holds each of them, not only the one code it names."""
     from .stakes import WHOLE_CLAIM_SIGNALS
+    link_bill = _link_bills(conn)
     cols = set(_cols(conn, "findings"))
     ws = "work_state" if "work_state" in cols else "NULL"
     link = "ema_link" if "ema_link" in cols else "NULL"
@@ -4804,6 +4828,8 @@ def _item_index(conn: sqlite3.Connection) -> dict:
                        payment_date, {tkc} FROM findings
                 WHERE COALESCE(stale, 0) = 0"""):
         b = bill_of(pcn)
+        if not b and lk is not None:
+            b = link_bill.get(int(lk)) or _link_key(lk)
         entry = (fid, wk, st, sig, bool(is_auto))
         codes = {pc, opc, bc} - {None, ""}
         for code in codes:
@@ -4820,8 +4846,35 @@ def _item_index(conn: sqlite3.Connection) -> dict:
             by_credit[int(lk)].append(entry)
         elif sig == "FEE_SKIM" and payer and paid_on:
             by_fee[(str(payer), str(paid_on)[:7])].append(entry)
+    if "evidence" in cols:
+        for fid, pcn, wk, st, sig, is_auto, lk, ev in conn.execute(
+                f"""SELECT finding_id, patient_control_number, {ws}, status, signal, {auto}, {link}, evidence FROM findings
+                    WHERE COALESCE(stale, 0) = 0 AND signal IN ({','.join('?' * len(LISTED_LINES_SIGNALS))})
+                      AND evidence IS NOT NULL""", LISTED_LINES_SIGNALS):
+            b = bill_of(pcn) or ((link_bill.get(int(lk)) or _link_key(lk)) if lk is not None else None)
+            if not b:
+                continue
+            entry = (fid, wk, st, sig, bool(is_auto))
+            for code, svc in _listed_lines(ev):
+                for index, key in ((by_service, (b, svc, code)), (by_link, (int(lk), svc, code) if lk is not None else None)):
+                    if key is not None and entry not in index[key]:
+                        index[key].append(entry)
     return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "payment": by_payment,
             "credit_link": by_credit, "fee": by_fee}
+
+
+def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
+    """The (code, date of service) of each line an item's evidence lists ({"lines": [[code, date, ...], ...]}); nothing
+    from evidence that cannot be read so (an item still holds its own code)."""
+    try:
+        lines = (json.loads(evidence) or {}).get("lines") if isinstance(evidence, (str, bytes)) else None
+    except (TypeError, ValueError, AttributeError) as exc:
+        _caught(exc, "audit_item_lines")
+        return []
+    if not isinstance(lines, list):
+        return []
+    return [(str(x[0]), str(x[1])[:10]) for x in lines
+            if isinstance(x, (list, tuple)) and len(x) >= 2 and isinstance(x[0], str) and x[0] and isinstance(x[1], str) and x[1]]
 
 
 CREDIT_KEY, FEE_KEY = "credit|", "fee|"      # the keys of lines that are not services: a credit's EMA claim, a payer's month
@@ -5661,11 +5714,7 @@ class _Facts:
         self.accepts = _policy_accepts(conn)  # the patterns the owner's write-off policy accepts
         self._c209: dict[tuple, int] | None = None
         # an EMA claim number's bill: from the map (835 claims) and from the A/R's claim ids (claims no 835 answered)
-        self.bill_of_link: dict[int, str] = {}
-        for table in ("ema_claim_links", "ema_link_map"):
-            if _has_table(conn, table):
-                for link, bill in conn.execute(f"SELECT link, bill FROM {table} WHERE link IS NOT NULL AND bill IS NOT NULL"):
-                    self.bill_of_link[int(link)] = bill
+        self.bill_of_link: dict[int, str] = _link_bills(conn)
         if _has_table(conn, "ema_lines"):
             # whether and when a payer answered each line, as the never-answered rule reads it (ema_checks: a bare $0 row
             # under a check, no reason, allowed amount or adjustment, answers nothing)

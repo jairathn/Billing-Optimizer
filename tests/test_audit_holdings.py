@@ -12,6 +12,7 @@ server's file store, the compact store of the serverless host and that store's i
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -178,3 +179,96 @@ def test_no_gap_is_held_by_an_item_on_the_lists(kind, case):
     a = audit(kind.conn, "2026-06-01" if case == "takeback" else "2026-11-01")
     assert not _listed_holders_of_gaps(kind.conn), _lines(kind.conn)
     assert not [h for h in a["gaps_by_holding"] if h["held_as"] in ("work_now", "waiting")], a["gaps_by_holding"]
+
+
+# ================================================================================== an EMA-only denial: its EMA claim, every line it lists
+def _ema_written_off(c, link: int, cpt: str, cents: int, bill: str | None = None, svc: str = SVC) -> None:
+    """An EMA line of an EMA claim no 835 answered (no bill known unless given), denied CO-197 and written off by EMA's
+    posting rule on the payer's first answer (Oct 1)."""
+    c.execute("""INSERT OR REPLACE INTO ema_lines (link, svc, cpt, bill, payer_group, payer_kind, charges, ins_charges, ins_paid,
+                 contractual, noncontractual, nonroutine, balance, facility, ins_answer_rows, status_class, first_charge_posted,
+                 denial_first_posted) VALUES (?,?,?,?,'Testcare Health','commercial',?,?,0,0,?,?,0,0,0,'paid',?,'2026-10-01')""",
+              (link, svc, cpt, bill, cents, cents, cents, cents, svc))
+    c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
+                 first_posted, last_posted) VALUES (?, ?, ?, 'CO', '197', 'auth', 'TESTCARE HEALTH', 0, ?, 1, '2026-10-01', '2026-10-01')""",
+              (link, svc, cpt, cents))
+    c.commit()
+
+
+def _ema_denied_item(c, fid: str, link: int, lines: list[tuple[str, int]], svc: str = SVC, evidence: str | None = None, **kw) -> None:
+    """Detection's EMA-only denial (ema_checks.ema_denials, C5): one item for an EMA claim's lines denied for one reason. It
+    names the largest line's code and lists every line in its evidence ([code, date, cents, reason, posted, paid])."""
+    top = max(lines, key=lambda x: x[1])[0]
+    ev = evidence if evidence is not None else json.dumps(
+        {"lines": [[code, svc, cents, "CO-197", "2026-10-01", 0] for code, cents in lines]})
+    add_item(c, fid, signal="EMA_DENIED", patient_control_number=kw.pop("pcn", None), ema_link=link, service_date=svc,
+             procedure_code=top, billed_code=top, payment_date="2026-10-01", evidence=ev, **kw)
+
+
+def _ema_claim(c, link: int = 701, bill: str | None = None) -> None:
+    usual(c)
+    usual(c, code="11102", paid=110, charge=200, start=500)
+    _ema_written_off(c, link, "11102", 20000, bill=bill)
+    _ema_written_off(c, link, "99213", 15000, bill=bill)
+
+
+def test_an_ema_only_denial_holds_every_line_of_its_ema_claim_it_lists(kind):
+    """EMA claim 701 (no 835, no bill known): EMA wrote off a denied 11102 and a denied 99213 at posting. Detection lists both
+    on one EMA-only denial (named by the 11102, the larger, with both lines in its evidence and the EMA claim's number): both
+    lines are on the lists, held by that item. Before, the audit never read its items by EMA claim and read the item at its
+    one code, so both lines were counted on no list."""
+    c = kind.conn
+    _ema_claim(c)
+    _ema_denied_item(c, "F-ema-701", 701, [("11102", 20000), ("99213", 15000)])
+    kind.reopen()
+    a = audit(kind.conn)
+    assert _lines(kind.conn)["listed"] == [(f"link:701|{SVC}|11102", "auto_written_off_appealable", 11000, "F-ema-701"),
+                                           (f"link:701|{SVC}|99213", "auto_written_off_appealable", 9000, "F-ema-701")]
+    assert a["coverage"]["missed"] == 0 and not _lines(kind.conn)["gap"]
+
+
+def test_an_ema_only_denial_holds_the_lines_of_its_claims_bill_when_the_map_knows_it(kind):
+    """The same claim with its bill known to the EMA claim map (ema_link_map) but not on the item (an EMA-only claim has no
+    claim id of its own on the item): the audit names the lines by that bill, and the item still holds them."""
+    c = kind.conn
+    _ema_claim(c)
+    c.execute("INSERT INTO ema_link_map (link, bill) VALUES (701, 'ZZ00T0701')")
+    c.commit()
+    _ema_denied_item(c, "F-ema-701", 701, [("11102", 20000), ("99213", 15000)])
+    kind.reopen()
+    audit(kind.conn)
+    assert [x[0] for x in _lines(kind.conn)["listed"]] == [f"ZZ00T0701|{SVC}|11102", f"ZZ00T0701|{SVC}|99213"], _lines(kind.conn)
+    assert not _lines(kind.conn)["gap"]
+
+
+def test_an_ema_only_denial_holds_only_the_lines_it_lists(kind):
+    """A third line of the claim EMA wrote off (a 99212) is not among the item's lines: it stays a gap with no item."""
+    c = kind.conn
+    _ema_claim(c)
+    usual(c, code="99212", paid=60, charge=100, start=600)
+    _ema_written_off(c, 701, "99212", 10000)
+    _ema_denied_item(c, "F-ema-701", 701, [("11102", 20000), ("99213", 15000)])
+    kind.reopen()
+    audit(kind.conn)
+    assert _lines(kind.conn)["gap"] == [(f"link:701|{SVC}|99212", "auto_written_off_appealable", 6000, None)]
+    assert len(_lines(kind.conn)["listed"]) == 2
+
+
+def test_an_ema_only_denial_of_another_ema_claim_holds_nothing(kind):
+    c = kind.conn
+    _ema_claim(c)
+    _ema_denied_item(c, "F-ema-702", 702, [("11102", 20000), ("99213", 15000)])
+    kind.reopen()
+    audit(kind.conn)
+    assert len(_lines(kind.conn)["gap"]) == 2 and not _lines(kind.conn)["listed"]
+
+
+@pytest.mark.parametrize("evidence", ["not json", "{}", '{"lines": "11102"}', '{"lines": [null, [], ["99213"], [7, 8]]}'])
+def test_an_item_whose_lines_cannot_be_read_still_holds_its_own_code_and_never_fails(kind, evidence):
+    c = kind.conn
+    _ema_claim(c)
+    _ema_denied_item(c, "F-ema-701", 701, [("11102", 20000), ("99213", 15000)], evidence=evidence)
+    kind.reopen()
+    audit(kind.conn)
+    assert [x[0] for x in _lines(kind.conn)["listed"]] == [f"link:701|{SVC}|11102"]
+    assert [x[0] for x in _lines(kind.conn)["gap"]] == [f"link:701|{SVC}|99213"]
