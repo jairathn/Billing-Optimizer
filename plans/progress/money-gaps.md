@@ -1,12 +1,12 @@
-# Progress: unit money-gaps (money on the table, toward the first 95), paused on 9 Dec 2026
+# Progress: unit money-gaps (money on the table, toward the first 95), resumed on 9 Dec 2026
 
 Brief: plans/HANDOFF.md, the "Now" block of 9 Dec 02:00 UTC, "Next work" item 1 (with CLAUDE.md).
 Branch: `claude/serene-rubin-kr4sui`: 13 commits on main's 92ec068 (606fce7e to b0a0812e), then the commit that adds
 this file. None of it is on main. The session worked in a second checkout, on a local branch `wip/money-gaps`.
-State: paused at the owner's request on 9 Dec, about 16:00 UTC ("pause this project for now, just get it to a place
-where it's easy to pick up again"). Everything built is committed and pushed, and nothing is half written: each commit
-is whole, with its tests and its break check. The session's scratch folder is gone with its container; what it held
-that matters is in `plans/progress/money-gaps/` (below).
+State: paused at the owner's request on 9 Dec, about 16:00 UTC, and resumed the same evening ("finish all remaining
+tasks"). Since then: both open points settled (6518764e) and DN2 built (4e6fc6cf). Everything built is committed and
+pushed, and nothing is half written: each commit is whole, with its tests and its break check. What the session's
+scratch folder held that matters is in `plans/progress/money-gaps/` (below).
 
 ## Resume here, in order
 
@@ -16,9 +16,9 @@ that matters is in `plans/progress/money-gaps/` (below).
 2. Run the suite in the four environments on the branch head, one environment at a time (`plans/tools/shard.sh`, as
    HANDOFF's environment notes say). Only the default Python has run the whole suite on b0a0812e (see "How each commit
    was checked"). On 3.11, compare the failure list with main's: only the missing Connection.serialize may fail.
-3. Settle the two open points below, each with a failing test first.
-4. The next fix is DN2, the largest verified mechanism left (its fix is written out under "DN2" below). Then SP4, SP5
-   and SP11 (each clear and small), then SP1 with SP7, then the rest marked "next" in the catalog, largest first.
+3. Done: both open points below are settled (6518764e).
+4. Done: DN2 (4e6fc6cf; what is left of it is under "DN2" below). Next: SP4, SP5 and SP11 (each clear and small),
+   then SP1 with SP7, then the rest marked "next" in the catalog, largest first.
 5. The private measure, which no commit here has had (this container never rebuilt the world copies): build them
    (plans/tools/world/README.md, then plans/tools/world3/README.md), measure main and the branch head
    (plans/tools/world3/measure.sh), then run plans/tools/probes/audit_probe.py and gap_holdings.py on each, and the two
@@ -31,22 +31,25 @@ that matters is in `plans/progress/money-gaps/` (below).
 
 ## The environment this session ran in (read before judging a test run)
 
-This session ran on the account's Default cloud environment: limited network with no allowed hosts, no setup script,
-no network secrets. Its proxy refuses cdnjs.cloudflare.com and Dropbox. So:
-- every test that opens a page in the browser and loads its library from cdnjs fails, on main as on the branch, with
-  "net::ERR_TUNNEL_CONNECTION_FAILED" in the page's console (for example
-  tests/review6/test_r6_cov_page.py::test_the_data_tab_lists_the_weeks_on_every_copy_and_nothing_on_a_live_store,
-  checked on main's 92ec068 too);
-- the world copies cannot be built here (the private measure needs Dropbox).
-The `Billing-Optimizer` environment HANDOFF describes (cdnjs, Dropbox, the setup script) is not in this account's list.
-Resume in it, or allow cdnjs.cloudflare.com and Dropbox's hosts here, before judging page tests or measuring. The
-venvs in /root/rw-envs were built in this session with plans/tools/rw_setup.sh.
+Until the pause this session ran on the account's Default cloud environment: limited network with no allowed hosts, no
+setup script, no network secrets. Its proxy refused cdnjs.cloudflare.com and Dropbox, so every test that opens a page
+in the browser and loads its library from cdnjs failed, on main as on the branch, with "net::ERR_TUNNEL_CONNECTION_FAILED"
+in the page's console (for example
+tests/review6/test_r6_cov_page.py::test_the_data_tab_lists_the_weeks_on_every_copy_and_nothing_on_a_live_store,
+checked on main's 92ec068 too).
 
-`money-gaps/main_92ec068_py311_failures.txt`: main's failures on Python 3.11 (SQLite 3.40.0) in this environment, two
-shards (275 failed and 140 errors; 10,720 passed): the missing Connection.serialize, and the page tests above.
+On resuming (9 Dec, evening) the session moved to a personal environment named `Billing-Optimizer`: limited network
+allowing cdnjs.cloudflare.com, api.dropboxapi.com and content.dropboxapi.com, package registries and MCP servers, and
+a setup script that runs plans/tools/rw_setup.sh (unproven until a fresh session starts on it). The page tests pass
+there. Dropbox's download links point at hosts with a random name under dl.dropboxusercontent.com, which an exact host
+cannot allow: the world copies need that wildcard allowed in the environment's settings (or a token for the API).
+The venvs in /root/rw-envs were built with plans/tools/rw_setup.sh.
+
+`money-gaps/main_92ec068_py311_failures.txt`: main's failures on Python 3.11 (SQLite 3.40.0) in the Default environment,
+two shards (275 failed and 140 errors; 10,720 passed): the missing Connection.serialize, and the page tests above.
 Compare a 3.11 run of the branch with it, in the same network, before reading any new failure.
 
-## The 13 commits (oldest first)
+## The commits (oldest first)
 
 Each: tests on invented data, on the file store, the compact store and its image (the `kind` fixture), written to fail
 first; the fix; a break check (each part broken on purpose, seen to fail, restored, compared byte for byte).
@@ -66,6 +69,10 @@ first; the fix; a break check (each part broken on purpose, seen to fail, restor
 | 37795dc0 | EMA's automatic write-off of a G2211 or a 99024 is read as their denial is | AW1 | selfcheck `_cov_auto_writeoffs` |
 | 99b3ec84 | a short payment that the owner's rate questions or a repricing request list (SECOND_RATE, OLD_FEE_SCHEDULE, PROVIDER_RATE_GAP) is held by that item | SP2 | selfcheck `RATE_LINES_SIGNALS`, `_rate_lines`, `_rate_row_key`, `_rate_index`, `_line_entries`, `_cov_short_pay` |
 | b0a0812e | a copy (CO-18, OA-18, B13) of a service an answer of the same payer still allows is no denial, unless the 837 billed more lines of the code that day | DN1 | selfcheck `_Facts.billed_lines`, `_cov_denials` |
+| 6518764e | a takeback's worth is the paying payer's usual amount only when that is below the largest payment (open point 1); a takeback paid again short of the rate is one line of money (open point 2) | TB3, TB5 | selfcheck `_cov_takebacks` |
+| 4e6fc6cf | a denial a later answer settled between payment and the patient's share is no money: both together settle it at 80% of the usual amount, and an open one is worth what both leave | DN2, part | selfcheck `_cov_denials` |
+
+(After b0a0812e the branch also holds notes-only commits: 62e8ad54, 248d70b8, a3cf2d41, 0c2e56d2.)
 
 docs/OPERATIONS.md's audit section says each rule in words (updated with each commit).
 
@@ -110,10 +117,19 @@ docs/OPERATIONS.md's audit section says each rule in words (updated with each co
    including a payment later taken back and a repayment after a takeback. Check whether a service the takeback rule
    counts can also be counted as a short payment in the money table, and if so give the service to one rule.
 
-## DN2: the fix to build next (verified by the reproducer; details in readers/*_denial_in_window.json, "DN2")
+## DN2: built in part, 4e6fc6cf (verified by the reproducer; details in readers/*_denial_in_window.json, "DN2")
 
-A later answer settled the denial: split between the payer's payment and the patient's share, or paid at a lower
-product's or another payer's rate. The audit still counts the denial. The fix the readers proposed:
+Built: what came back and what a later answer moved to the patient settle a denial together at 80% of the usual amount
+(half paid still settles it alone), and an open one is worth what both leave of the usual amount. A token payment
+($3.50 of a usual $90) stays counted: the payer's money is still owed. Left, decided on 9 Dec:
+- a later answer at a lower plan's rate inside one payer group (the readers' dn2c, dn2d) waits for SP1 with SP7: the
+  usual amount by product, not by group;
+- detection's later_payment (detect.py) closes a denial on any standing primary payment covering the units, so a token
+  payment closes the item while the audit counts the money; detection lists the shortfall only where the payer has 20
+  or more lines at its rate. A detection rule for it (the shortfall of a later payment under half the usual amount, as
+  a short payment) is next, with its own failing test on both hosts.
+
+The fix the readers proposed was:
 - a later standing answer whose paid amount, patient share (PR 1-3) and contractual adjustment reconcile to the charge
   settles the denial;
 - otherwise judge what came back and what moved to the patient together, against 80% of what the service is worth;
@@ -170,7 +186,7 @@ verifier did not run, the way is mapped only and needs verifying before any fix.
 ### Denials (`denial_in_window`): 14 ways, verified
 
 - **DN1** (audit overcounts, high; reproduced: yes). A copy (CO-18, OA-18, B13, or a status-4 duplicate) of a service the payer had already answered onto the patient's share. *Status: built, b0a0812e.*
-- **DN2** (audit overcounts, high; reproduced: yes). A later answer settled the denial, split between the payer's payment and the patient's share, or paid at a lower product's or another payer's rate. *Status: NEXT: the largest verified one left (see Resume here).*
+- **DN2** (audit overcounts, high; reproduced: yes). A later answer settled the denial, split between the payer's payment and the patient's share, or paid at a lower product's or another payer's rate. *Status: built in part, 4e6fc6cf (paid and moved to the patient together); left: a lower plan's rate (with SP1, SP7) and the token payment detection closes (see "DN2").*
 - **DN3** (state closes, high; reproduced: yes). A whole claim denied again after a resend: the first submission's item carries it and expires by its own date while the new denial's window is open. *Status: next (states: run order decides; read the verifier's dn3a to dn3e first).*
 - **DN4** (audit overcounts, high; reproduced: partly). Paid on another bill of the same patient (a claim made again under a new bill, the visit paid on another claim the same day) or posted paid in EMA. *Status: next (partly verified).*
 - **DN5** (audit overcounts, high; reproduced: yes). Billed again under another code, another date or as its two parts, or answered as part of a paid global or whole service. *Status: next.*
