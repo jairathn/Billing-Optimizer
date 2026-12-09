@@ -752,8 +752,9 @@ dropped.
   payer's denial of the share the first payer left it (CO-16, information missing, for one) is a denial too, worth that
   share less what any later payer paid, dated by the second payer's window. Detection's whole-claim denial item (no code
   on it) holds the claim's lines. A post-op visit (99024) has no fee, and a G2211 is never paid beside a visit the payer
-  answered billed with modifier 25 that day (MLN Matters MM13473): neither is counted. A G2211 its payer denies under
-  its G2211 policy is held by the owner's G2211 question for that payer and year, on the owner's line while it is open.
+  answered billed with modifier 25 that day (MLN Matters MM13473): neither is counted, as a denial or as EMA's automatic
+  write-off. A G2211 its payer denies under its G2211 policy, or EMA wrote off, is held by the owner's G2211 question
+  for that payer and year, on the owner's line while it is open.
 - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
   what was taken, up to what the payments left short of what the service is worth; nothing when the payments left reach
   half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has paid it

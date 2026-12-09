@@ -5763,6 +5763,7 @@ class _Facts:
         self._claim_only: set[str] | None = None
         self.accepts = _policy_accepts(conn)  # the patterns the owner's write-off policy accepts
         self._c209: dict[tuple, int] | None = None
+        self._v25: set[tuple] | None = None
         # an EMA claim number's bill: from the map (835 claims) and from the A/R's claim ids (claims no 835 answered)
         self.bill_of_link: dict[int, str] = _link_bills(conn)
         if _has_table(conn, "ema_lines"):
@@ -5882,6 +5883,12 @@ class _Facts:
                     if b:
                         self._claim_only.add(b)
         return self._claim_only
+
+    def visits_25(self) -> set[tuple]:
+        """The days a payer answered an office visit billed with modifier 25 (_visits_with_25), read once per audit."""
+        if self._v25 is None:
+            self._v25 = _visits_with_25(self.conn) if self.has_835 else set()
+        return self._v25
 
     def cost_share_209(self) -> dict[tuple, int]:
         """{service: the money its payers put on CO/OA-209} (2025+ service, remittances not superseded): the lines sc_pr
@@ -6026,7 +6033,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
         conn.execute("DROP TABLE IF EXISTS temp.sc_den")
         conn.execute("DROP TABLE IF EXISTS temp.sc_cden")
     out = []
-    visit_25 = _visits_with_25(conn) if any(k[2] == "G2211" for k in latest) else set()
+    visit_25 = facts.visits_25() if any(k[2] == "G2211" for k in latest) else set()
     for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in latest.items():
         grp, kind = _group_kind(payer, cfi)
         if facts.policy(grp, key[2]) or key[2] == "99024":
@@ -6152,7 +6159,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     money to collect, inside the window or past it). With no usual payment on file, such money is counted apart as part
     paid with no usual payment to judge what is left, once per service (the denial rule may have counted it). One whose
     only reason is timely filing waits for its proof (_cov_timely); a pattern the owner's write-off policy accepts is held
-    by that decision. Dated by the payer's window from that day: a line past it is counted past its window."""
+    by that decision. G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with
+    modifier 25, or for 99024; the owner's G2211 question holds its payer's G2211). Dated by the payer's window from that
+    day: a line past it is counted past its window."""
     out = []
     for key, e in facts.ema.items():
         if e["facility"] or e["nonroutine"] <= 0 or not e["den_first"] or e["den_first"] != e["first_ans"]:
@@ -6163,8 +6172,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
             continue
         only_timely = any(cls == "timely" for _c, cls in rs) and len(codes) <= 1
         grp, kind = e["group"], e["kind"]
-        if facts.policy(grp, key[2]):
-            continue
+        if facts.policy(grp, key[2]) or key[2] == "99024":
+            continue                            # a code the payer never pays; a post-op visit (no fee: nothing to pursue)
+        if key[2] == "G2211" and (key[0], key[1], grp) in facts.visits_25():
+            continue                            # never paid beside a visit billed with modifier 25 (MLN Matters MM13473)
         usual = facts.usual.get((grp, key[2]))
         amount = min(int(e["nonroutine"]), int(e["charges"])) if e["charges"] > 0 else int(e["nonroutine"])
         exp = usual or amount
@@ -6189,15 +6200,20 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         cents = max(0, min(amount, int(usual) - max(0, got))) if usual else 0
         if usual and cents <= 0:
             continue
-        # held as every reader of the audit reads the line (_line_entries): a whole claim's denial item holds it too
-        held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable"}))
+        # held as every reader of the audit reads the line (_line_entries): a whole claim's denial item holds it too, and
+        # the owner's G2211 question its payer's G2211
+        who = None
+        if key[2] == "G2211":
+            from .stakes import g2211_who
+            who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
+        held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
         if held is None and any(facts.accepted(grp, key[2], "", c) for c in top):
             held = "reason"                     # a pattern the owner's write-off policy accepts: the owner decided
         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
         # what is left beyond it: _one_per_kind)
         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
               "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held,
-              "sized": bool(usual), "charge_cents": amount, "basis": "ema"}
+              "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who}
         if only_timely and deadline >= facts.today:
             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
                                  "facts": _rule_facts(plan=e.get("plan"), payer_name=e.get("payer"))})

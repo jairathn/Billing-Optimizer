@@ -24,7 +24,7 @@ from remitwatch import ema_reports as er  # noqa: E402
 from remitwatch import selfcheck as sc  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
 from tests.test_audit_money_rules import _paid_then_taken, _written_off, audit, gaps, usual  # noqa: E402
-from tests.test_selfcheck import CAN_SERIALIZE, Kind, add_item, remit  # noqa: E402
+from tests.test_selfcheck import CAN_SERIALIZE, Kind, add_item, ema_line, remit  # noqa: E402
 
 SVC = "2026-09-20"
 BILL = "ZZ00T0501"
@@ -497,6 +497,55 @@ def test_a_post_op_visit_denied_is_no_money(kind):
     """A post-op visit (99024) has no fee: nothing to pursue, as detection reads it, so never a line."""
     c = kind.conn
     remit(c, "2026-10-01", BILL + "C001", [("99024", 50, 0, [("CO", "16", 50)], SVC)])
+    kind.reopen()
+    audit(kind.conn, "2026-11-24")
+    lines = _lines(kind.conn)
+    assert not [x for lst in lines for x in lines[lst] if x[0].endswith("|99024")]
+
+
+def _g2211_written_off(c, payer: str = "TESTCARE HEALTH", group: str = "Testcare Health") -> None:
+    """EMA's posting rule wrote off bill 501's G2211 ($30, CO-16) on the payer's first answer, Oct 2 (G2211's usual $16)."""
+    usual(c, code="G2211", paid=16, charge=30, start=720)
+    ema_line(c, 501, svc=SVC, cpt="G2211", bill=BILL, payer_group=group, payer_kind="commercial", charges=3000, ins_charges=3000,
+             nonroutine=3000, noncontractual=3000, balance=0, denial_first_posted="2026-10-02", first_charge_posted=SVC,
+             status_class="paid", primary_payer=payer)
+    c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
+                 first_posted, last_posted) VALUES (501, ?, 'G2211', 'CO', '16', 'info', ?, 0, 3000, 1, '2026-10-02', '2026-10-02')""",
+              (SVC, payer))
+    c.commit()
+
+
+@pytest.mark.parametrize("mods,line", [('["25"]', False), ('["59"]', True)])
+def test_a_g2211_ema_wrote_off_beside_a_visit_billed_with_modifier_25_is_no_money(kind, mods, line):
+    """EMA's automatic write-off of a G2211 is read as the denial rule reads it: beside a visit the payer answered billed
+    with modifier 25 that day it was never payable, so it is no money; beside any other visit it is a line."""
+    c = kind.conn
+    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], SVC, {"mods": mods})])
+    _g2211_written_off(c)
+    kind.reopen()
+    audit(kind.conn, "2026-11-24")
+    got = [x for x in _lines(kind.conn)["gap"] if x[0] == G2211_KEY]
+    assert got == ([(G2211_KEY, "auto_written_off_appealable", 1600, None)] if line else [])
+
+
+def test_a_g2211_ema_wrote_off_is_held_by_the_owners_g2211_question(kind):
+    c = kind.conn
+    _g2211_written_off(c)
+    _g2211_question(c)
+    kind.reopen()
+    a = audit(kind.conn, "2026-11-24")
+    assert [x for x in _lines(kind.conn)["listed"] if x[0] == G2211_KEY] == [(G2211_KEY, "auto_written_off_appealable", 1600, "F-g2211")]
+    assert a["rows"]["denials"]["listed_owner_n"] == 1
+
+
+def test_a_post_op_visit_ema_wrote_off_is_no_money(kind):
+    c = kind.conn
+    ema_line(c, 501, svc=SVC, cpt="99024", bill=BILL, charges=5000, ins_charges=5000, nonroutine=5000, noncontractual=5000, balance=0,
+             denial_first_posted="2026-10-02", first_charge_posted=SVC, status_class="paid")
+    c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
+                 first_posted, last_posted) VALUES (501, ?, '99024', 'CO', '16', 'info', 'TESTCARE HEALTH', 0, 5000, 1, '2026-10-02',
+                 '2026-10-02')""", (SVC,))
+    c.commit()
     kind.reopen()
     audit(kind.conn, "2026-11-24")
     lines = _lines(kind.conn)
