@@ -1,0 +1,277 @@
+{
+ "kind": "short_vs_payer_rate (money row short_payments)",
+ "audit_rule_summary": "What the audit counts (HEAD 92ec068, AUDIT_VERSION 3 at selfcheck.py:5200; the rule has not changed since the 8 Dec measure of 157 lines, $12,018).\n\n1. Source lines: SHORT_PAY_SQL (remitwatch/selfcheck.py:6900-6905) joins lines, claims and transactions. It keeps a line when: transactions.superseded = 0 (only duplicate copies of one remittance are marked, store.py:715); claim_status_code is 1 or 19; paid_cents > 0; COALESCE(paid_units,1) = 1; service_date >= SERVICE_FROM 2025-01-01 (selfcheck.py:110); and procedure_code is five digits. Allowed is COALESCE(lines.allowed_cents,0), the AMT*B6 value exactly as parsed (x12_835.py), never corrected.\n\n2. The rate (_cov_short_pay, selfcheck.py:6908-6955):\n   - Pass 1 (6923-6926) builds a mode per key: codes.payer_group_kind's group (from the payer name and CLP06 only, through _group_kind at 307), code, and service year. It reads only lines with allowed > 0 and no SVC01 modifier.\n   - The mode is the usual rate when at least 8 lines exist and the top amount holds at least 60% of them (6930).\n   - The key has no plan, product, contract class, employer group, place of service, clinician tier or office state.\n\n3. Which lines it judges (6934-6950). A line is skipped when:\n   - it has any SVC01 modifier, or its bill is an F-prefixed surgery-center bill (is_facility, 279/267), or allowed <= 0, or there is no usual rate;\n   - short = rate - allowed is no more than max($2, 3% of the rate), or the line's own amount is on 10% or more of the group-code-year lines (6943);\n   - allowed/rate is within 0.02 of 0.85 (any code), or of 0.5, 0.75 or 0.25 for codes.MPPR_CODES (6946).\n\n4. Key, amount and window:\n   - Key is (bill_of(pcn), service date, code) (6948).\n   - Cents are rate - allowed: no cap at the charge, no later payment netted, no EMA posting read.\n   - The deadline is _appeal_end (4762-4777): the later of codes.window_end and codes.legal_deadline, counted from the 835 payment date. Its facts are only plan, payer name, payer id, CLP06 and paid=True (_rule_facts 4743): no reason code, procedure code or state.\n   - facts.dated (5801-5812) moves a line past its deadline to 'past', never to the gap.\n\n5. Held (_held, 5857):\n   - It reads _covered(idx['service'][key]) (4887-4897): 'listed' if any item on the key is work_now/waiting with status open, in_progress or appealed; 'reason' if dismissed, lost, accepted, or resolved by a person (_decided); otherwise a gap.\n   - _item_index (4780-4825) files each non-stale item only under its own row's (bill_of(patient_control_number), service_date, {procedure_code, original_procedure_code, billed_code}) (4801-4811).\n   - For this kind there is no fallback in _line_entries (4848-4876).\n   - _held_as (4900-4908) names a gap 'no_item', 'closed_by_remitwatch' (resolved with an automatic note), or the item's work_state.\n\n6. Dedupe: _one_per_kind (5255-5286) keeps one line per (service key, kind 'collect', turn 'first') in CATEGORY_ORDER (5149). A takeback, an appealable automatic write-off or a denial of the same service takes the line first; an unposted payment (kind 'post') does not.",
+ "detection_paths": [
+  {
+   "name": "UNDERPAID_VS_OWN_RATE one-off",
+   "where": "detect.py:7152-7300 (run_line_rules underpayment branch; floors 7283: >= $2 and >= 5%), 7614-7663 (_emit_underpaid)",
+   "lists": "Work now (billers). The row carries the line's own claim id, date and code, so the audit's index finds it."
+  },
+  {
+   "name": "MPPR_EXCESS (a later procedure cut below the payer's learned share minus 0.07)",
+   "where": "detect.py:7206-7258",
+   "lists": "Work now. Own line key; indexed."
+  },
+  {
+   "name": "Downcoding (DOWNCODE_RATE and the downcode rules)",
+   "where": "detect.py run_line_rules; a line with SVC06 skips the rate rules at 7166",
+   "lists": "Work now. Indexed under both the paid and the billed code (selfcheck.py:4808)."
+  },
+  {
+   "name": "SECOND_RATE (an amount on 5 or more lines, SECOND_RATE_MIN_LINES at detect.py:859)",
+   "where": "detect.py:7642-7646, emit_second_rates 5450, _emit_pattern 6164-6235 (evidence line_keys and claims at 6204-6208)",
+   "lists": "Owner's work, 'For the owner' (OWNER_WORK_SIGNALS 1145). states.py:6432-6438 gives work_now, rule owner_decision; expired past every claim's window (WINDOWED_CONTRACT, 79). The row has no claim id or date, so the audit cannot find it."
+  },
+  {
+   "name": "PROVIDER_RATE_GAP (a clinician paid at a level no rule explains; TIER_MIN_LINES 10 at 60%, detect.py:886)",
+   "where": "detect.py:7637-7640, emit_provider_gaps 6072-6160 (evidence line_keys at 6128)",
+   "lists": "Owner's work: work_now, owner_decision. Not indexable by the audit."
+  },
+  {
+   "name": "OLD_FEE_SCHEDULE (services of a year priced on the previous year's schedule)",
+   "where": "detect.py:7619-7630, _old_schedule_of 5701, emit_old_schedules 5767-5830, _emit_old_schedule 5940-6070 (evidence claims and line_keys at 6015-6019)",
+   "lists": "Repricing request (BATCH): states.py:6440-6446 gives work_now, rule repricing. Not indexable by the audit."
+  },
+  {
+   "name": "EM25_REDUCTION_POLICY",
+   "where": "stakes.py:507-604 (evidence line_keys capped at 200, 599)",
+   "lists": "Owner's work. Its lines carry modifier 25, so the audit skips them: no short-pay gap comes from it."
+  },
+  {
+   "name": "K17: a line allowed nearly nothing becomes a denial item",
+   "where": "detect.py:7266-7275 (stakes.denial_instead)",
+   "lists": "A denial item under the line's id. Indexed."
+  },
+  {
+   "name": "Contract aggregates: CONTRACT_RATE_GAP, MA_BELOW_MEDICARE, MPPR_POLICY, CHARGE_BELOW_RATE",
+   "where": "detect.py run_aggregate_rules (around 16761-16790), emit_charge_caps 16846",
+   "lists": "Owner's work, with no claim on the row. They concern consistent rates, which the audit's mode does not call short except where a plan is a minority (SP1)."
+  },
+  {
+   "name": "Late rate items not made (T-N4)",
+   "where": "detect.py:17030-17040 (save drops a new RATE_SIGNALS item, 915-916, whose appeal_deadline is past); _past_due_counts 1277-1311",
+   "lists": "On no list. Counted in meta detect:rate_past_due (622) for the Data tab, with open_cents while the payer's own last day is ahead."
+  },
+  {
+   "name": "Rate checks that leave no item (counted only)",
+   "where": "detect.py:7182 (allowed equals charge), 7186 (units from the bill), 7192 (no rate, share under 0.6, plan_unknown), 7194-7196 (_backed under 20 lines), 7197 (_own_plan_amount), 7167 (CARC B10/97/236/234), 7277-7282 (later_year_rate), 7647-7663 (np_unknown at 85%, _own_product_amount K12, _paid_np_rate_by_837 K6), MPPR branch 7206-7240",
+   "lists": "On no list. Some are counted by name in meta ema:wiring (detect.py:16224-16230); none names its lines."
+  },
+  {
+   "name": "States that close a listed short item",
+   "where": "states.py:3278-3305 (paid_later_835), 3461-3477 (paid_in_full_split for an MA15 split, paid_in_full_ema), 6995 (expired), 7003 and 7663-7700 (can't check)",
+   "lists": "Done or resolved with an automatic note: the audit names it closed_by_remitwatch (or done, expired, cant_check)."
+  }
+ ],
+ "mechanisms": [
+  {
+   "id": "SP1",
+   "title": "Paid its own plan's or product's schedule. The audit's group mode ignores the plan, product, office state and tier that detection reads the line in.",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6925 keys the mode by (codes.payer_group_kind group, code, year) only. Its one escape (6943: the line's amount on 10% or more of the group-code-year's lines) fails for every employer plan, product type, named product or office state that is smaller than a tenth of its group's lines for that code. The 0.85 skip (6946) is measured against the group mode, never a plan's, so a PA or NP paid 85% of the plan's rate is counted.",
+   "detection_path": "Plans read apart (_plan_schedules, detect.py:2434-2470): employer group g, product type t and named product c, with PLAN_UNIT_MIN 10 and PLAN_GAP 5% and $2 (896). insurer_key.split_keys and rate_group_of (insurer_key.py:377-400) map the product to its rate group. _yardstick (3529-3660) holds the line to its plan's rate; a plan with no rate of its own for the code is plan_unknown, sized but never called short (3551-3567, run_line_rules 7192). _own_plan_amount (2988, run_line_rules 7197) covers a plan's schedule under a group number too new or too small to read apart. _own_product_amount (3095-3110, K12: the product's own amount in its office's state; called at 7654-7658, counter paid_product_own_amount). np_unknown at 85% (7647-7652) and _paid_np_rate_by_837 (3182, 7660-7663) cover PAs and NPs.",
+   "money_truth": "Detection is right. The owner's rule is that 'The payer's own rate stays the yardstick (same payer, product, setting, year)' (plans/audit_calibration_2026-11-24.md section 4, recommended and applied), and aef08fb measures a short payment against the plan's own rate. The line was paid its product's fee, so nothing is owed on it. A product that routinely pays less is the owner's contract question (SECOND_RATE when 5 or more lines), never a biller's appeal. Expected first by money: per line it is the whole gap between two fee schedules, largest on procedure codes. The code's own K12 example (detect.py:3101-3103) is an HMO paying 17311 $511.54 where the payer's other products pay $660.00, $148.46 a line; another is 11103 at $38.89 in one state's offices against $44.76 in the other's. That fits the measured average of about $77 a line. It reaches every product under 10% of its group's lines per code, and aef08fb moved more lines into their own rate bases.",
+   "scenario": "Invented, harness scenario plan_split, run on the file store and the compact image. Payer UMR (payer id UMRTEST), CLP06 12, CLP08 11, DOS 1 Apr 2026, paid 15 Apr 2026, CO-45 for the rest, AMT*B6 equal to allowed and paid. Twelve employer groups (REF*1L NET000 to NET011), each with 10 claims of 99214 (charge $223.65, allowed $120.00) and 10 claims of 99213 (charge $156.66, allowed $90.00). One employer group (REF*1L BIG001) has 12 claims of 99214 at $108.00 and 12 claims of 99213 at $80.00: 9.1% of each code's lines, ratios 0.90 and 0.89. Detection reads BIG001 apart and makes no item. The audit counts 24 gap lines, $264.00, all no_item; the probe files them as SP_own_schedule:plan. K12 variant: an Anthem HMO product (REF*CE HMO plan) paid 17311 $511.54 on 4 claims among 60 at $660.00 gives 4 lines, $593.84, no_item.",
+   "probe": "short_pay_mechanisms.py buckets SP_own_schedule:plan, :same_group_other_mode, :tier_pa_np, :plan_unknown, :own_plan_amount, :own_product_amount and SP_np_rate_by_837, each with COUNT, SUM(cents) and the top payer groups. Cross-check with meta ema:wiring counts paid_product_own_amount, paid_np_rate_by_837 and pa_np_85_rate_unknown. SQL proxy: gap lines joined back by (bill, svc, code), GROUP BY (claims.group_number <> ''), (claims.contract_class <> ''): COUNT(*), SUM(cents).",
+   "proposed_fix": "In selfcheck._cov_short_pay, judge each line within its own product, as a separate simple rule and not a call into detect:\n1. Compute insurer_key.product_of(payer_name, cfi, contract_class, group_number, payer_id) once per claim (the claims columns exist, store.py:72-80).\n2. Key the modes by its rate_base instead of _group_kind's group.\n3. Skip a line, and count it apart as 'paid its own product's amount' (a note figure, never a gap), when either:\n   - its allowed is its own product's consistent amount for the code, year and office state where known: at least 3 of the product's lines, two in three of them at that amount (the K12 test); or\n   - its employer group, contract class or type has 10 or more lines whose own mode differs from the base's by 5% and $2.\n4. Write failing tests first on invented data, on the file store and the compact image: the plan_split world and a K12 world give no gap line, and a 13th BIG001 99214 at $95.00 stays a gap unless an item holds it.\n5. Raise AUDIT_VERSION to 4 with NEW_RULES_WORDS.",
+   "confidence": "high"
+  },
+  {
+   "id": "SP2",
+   "title": "Held by an owner's review or a repricing request (SECOND_RATE, PROVIDER_RATE_GAP, OLD_FEE_SCHEDULE) that the audit's index cannot find",
+   "klass": "key_mismatch",
+   "held_as": "no_item",
+   "audit_path": "_item_index (selfcheck.py:4780-4825) files an item only under its row's own (bill_of(patient_control_number), service_date, codes) (4801-4811). A claim-standing item's row carries no claim id or date; the harness shows SECOND_RATE stored as (work_now, open, pcn None, svc None, '99213'). It lands under (None, '', code), which no line key reaches. _held (5857) and _line_entries (4848-4876) have no fallback for this kind. selfcheck._pattern_bills (2105-2112) reads the item's claims, but only for its fingerprint.",
+   "detection_path": "_emit_underpaid (detect.py:7619-7646) sends a short line to one of three items instead of a one-off:\n- OLD_FEE_SCHEDULE (_old_schedule_of 5701, emit_old_schedules 5767);\n- PROVIDER_RATE_GAP (7637-7640, emit_provider_gaps 6072);\n- SECOND_RATE (7642-7646: its amount on 5 or more lines).\nLines worked inside a pattern stay there (7172-7181). The evidence holds line_keys and claims (6015-6019, 6128, 6204-6208). States: CONTRACT gives work_now, owner_decision (states.py:6432-6438); BATCH gives work_now, repricing (6440-6446). The status is open, so _covered (4893) would say 'listed' if the line could be found.",
+   "money_truth": "Both rules agree the line is below the payer's rate, and the money is on a list: Work now under 'For the owner', or the repricing request. The audit is wrong to say it is on no list. Recoverable: OLD_FEE_SCHEDULE yes, since the payer owes its new rate. SECOND_RATE and PROVIDER_RATE_GAP only if the contract says so, which is the owner's question. Expected second by money: the audit counts these only where the amount is under 10% of the group's lines for the code, which needs more than 50 lines a year (visits, biopsies, destructions). So the dollars per line are modest ($5 to $35), but the lines are many. The calibration counted 133 provider-level discounts worth $4,469 (audit_calibration section 4), and T-N4 found 96 routine-amount items worth $2,810.",
+   "scenario": "Invented, harness scenarios second_rate, provider_gap and old_schedule, on both store kinds.\n(a) ANTHEM, CLP06 12, 99213 charge $150.00: 60 claims allowed $90.00 and 6 claims allowed $70.00 (CO-45 for the rest, B6 equal to paid), DOS 1 Apr 2026, paid 15 Apr 2026. Detection makes SECOND_RATE (work_now, owner_decision); the audit counts 6 gap lines, $120.00, no_item.\n(b) 120 claims of 99213 at $90.00 by NPI an invented NPI (A) and 12 claims at $80.00 by NPI an invented NPI (B) (9.1%). Detection makes PROVIDER_RATE_GAP (work_now, owner_decision); the audit counts 12 lines, $120.00, no_item.\n(c) 99214: 30 claims DOS 1 Jun 2025 at $110.00, 60 claims DOS 1 Feb 2026 at $120.00, and 5 claims DOS 1 Apr 2026 at $110.00. Detection makes OLD_FEE_SCHEDULE (work_now, repricing); the audit counts 5 lines, $50.00, no_item.",
+   "probe": "short_pay_mechanisms.py bucket SP_pattern_item:<signal>:<work_state>: gap lines whose line_key appears in the evidence line_keys of a non-stale finding with a signal in detect.OWNER_WORK_SIGNALS. COUNT and SUM(cents) by signal and work_state.",
+   "proposed_fix": "In selfcheck._item_index, also file each non-stale claim-standing item (detect.PATTERN_SIGNALS plus PROVIDER_RATE_GAP; EM25_REDUCTION_POLICY too, whose line_keys are capped at 200) under every line its evidence names:\n- resolve the evidence line_keys through lines (line_key to pcn, service_date, procedure_code);\n- fall back to the evidence 'claims' rows (claim id, date, and code or the row's procedure_code) when a remittance delivered again has new line keys.\nThe lines then count 'listed' while the item is in Work now or Waiting, and 'reason' once the owner decides. Test on both store kinds with the three invented worlds: 0 gap lines, 23 listed.\nOwner question to put alongside, not decide: should lines held only by the owner's contract questions count as listed in the short-payments row, or in the money table's 'owner' row (selfcheck.CATEGORY_ROWS 5189, audit=())? Until answered they stay gaps.",
+   "confidence": "high"
+  },
+  {
+   "id": "SP3",
+   "title": "Paid the facility rate for a service in a facility setting (POS 22, 24, 19, 02, 31 and others); the audit has no place of service",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "SHORT_PAY_SQL (selfcheck.py:6900) reads no place of service. The only facility exclusion is an F-prefixed surgery-center bill (is_facility 279, _FACILITY 267). The mode (6925) pools office and facility lines.",
+   "detection_path": "detect.load sets pos from CLP08 (1748-1749), and _fill_setting (2001-2037) fills it from the claim's latest 837 or EMA's location when the 835 has none (codes.pos_class and FACILITY_POS, codes.py:487-492). usual_rate (3715-3760) holds a facility line to the payer's facility rate. With no facility rate it returns the office figure at the fee schedule's facility share, 'good enough to size a denial, never to call a line underpaid' (r is None, so 7192 makes no item). A line with no setting named that was paid exactly the facility rate is held to it (3733-3740).",
+   "money_truth": "Detection is right. A professional service in a facility setting is paid the lower facility practice-expense amount by Medicare and the contracts that follow it, so nothing is owed. Expected third by money: per line it is the office-to-facility gap, about a third of the office fee or more on excisions, repairs and Mohs. The practice bills from its own surgery center (the F bills) and from hospitals; telehealth (POS 02) is a smaller share. Few lines, but high dollars, and only where facility lines are under 10% of the code's lines.",
+   "scenario": "Invented, harness scenarios facility (both stores) and telehealth (compact). ANTHEM, CLP06 12, 11102 charge $150.00: 60 claims with CLP08 11 allowed $100.00, and 4 claims with CLP08 22 allowed $70.00; DOS 1 Apr 2026, paid 15 Apr 2026. No item; the audit counts 4 gap lines, $120.00, no_item. Telehealth: 99213 with 60 claims CLP08 11 at $90.00 and 4 claims CLP08 02 at $80.00 gives 4 lines, $40.00, no_item.",
+   "probe": "Bucket SP_facility_pos:<pos>. SQL proxy: gap lines joined to claims, GROUP BY claims.facility_type_code IN codes.FACILITY_POS (else the latest claims_837.place_of_service of the claim id): COUNT, SUM(cents).",
+   "proposed_fix": "Read the place of service in SHORT_PAY_SQL: claims.facility_type_code, else the claim id's latest claims_837.place_of_service (the same fallback _fill_setting uses). Key the modes by codes.pos_class too. A facility line with no facility mode of its own is counted apart, not judged. Tests on both stores: the two worlds give no gap line, and a facility line short of a facility mode on 8 or more lines stays a gap.",
+   "confidence": "high"
+  },
+  {
+   "id": "SP4",
+   "title": "AMT*B6 repeats the payment beside a patient share, so the audit reads the copay, coinsurance or deductible as a short payment",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "SHORT_PAY_SQL reads COALESCE(l.allowed_cents,0) (selfcheck.py:6901), which is AMT*B6 as parsed and never corrected, both for the modes and for the line.",
+   "detection_path": "detect.load (detect.py:1774-1783): where AMT*B6 equals the paid amount and a PR adjustment is above zero, allowed becomes the charge minus CO, OA and PI. The line then sits at the rate and no item is made.",
+   "money_truth": "Detection is right. The payer allowed paid plus the patient's share; the 'shortfall' is what the patient owes. Allowed = charge minus CO/OA/PI 'when AMT*B6 equals paid with a PR share' is one of the calibration's rule fixes for the auditor (audit_calibration section 3, fix 5), which _cov_short_pay never adopted. Expected fourth by money: at a payer that writes B6 this way, every line with a patient share is counted at that share, $20 to $75 for a copay and more for a deductible, as long as the payer's mode stays clear.",
+   "scenario": "Invented, harness scenario b6_paid, both stores. ANTHEM, CLP06 12, 99213 charge $150.00: 60 claims allowed and paid $90.00 (B6 90.00, CO-45 60.00). Three claims have SVC paid $50.00, AMT*B6 50.00, CAS CO*45*60.00 and PR*3*40.00, so the true allowed is $90.00. No item; the audit counts 3 gap lines, $120.00, no_item.",
+   "probe": "Bucket SP_b6_repeats_paid. SQL: gap lines where lines.allowed_cents = lines.paid_cents and a line-level adjustment exists with group_code 'PR' and amount_cents > 0: COUNT, SUM(cents), SUM(PR amount), by payer group.",
+   "proposed_fix": "Add a per-line sum of the CO, OA, PI and PR adjustments to the audit (a temp table like its sc_pr, selfcheck.py:5815). Read allowed as the charge minus CO+OA+PI where B6 equals paid and PR is above zero, for the modes and for the line. Tests on both stores: the invented world gives no gap line.",
+   "confidence": "high"
+  },
+  {
+   "id": "SP5",
+   "title": "Paid since (a reversal and repayment, a supplemental payment, an MA15 split, or EMA showing it paid in full): RemitWatch closed the item with proof, and the audit still counts the first answer",
+   "klass": "state_closes",
+   "held_as": "closed_by_remitwatch (sometimes done)",
+   "audit_path": "SHORT_PAY_SQL keeps every status 1 or 19 line that is not a duplicate copy (superseded marks only copies of one remittance, store.py:715), so the original short answer stays. _cov_short_pay reads no later answer and no EMA posting. _covered (4887-4897) treats an automatic closure as no holding, and _held_as (4905) names it closed_by_remitwatch.",
+   "detection_path": "states._paid_proof for short items:\n- paid_later_835 (states.py:3278-3305): the same payer paid 95% or more of the shortfall later, net of reversals, or its newest answer allowed 99% or more of the expected amount;\n- paid_in_full_split (3461-3473): MA15 pieces add up to the rate;\n- paid_in_full_ema (3474-3477): EMA shows insurance plus patient at 99% or more of the rate and no balance.\nEach gives Done, resolved, with an automatic note. Repriced OLD_FEE_SCHEDULE claims close as recovered on their own line (detect.py:7621-7634).",
+   "money_truth": "The state rule is right: the payer paid, so nothing is left to recover. These are recoveries the audit reports as money on no list; the audit is the wrong side. Expected fifth: every short payment repaired since Jan 2025 stays in the audit's gap at its original shortfall, so this grows with appeals won, repricing and payer reprocessing.",
+   "scenario": "Invented, harness scenario repriced, both stores. ANTHEM 99213, charge $150.00: 60 claims at $90.00, and claim ZZ00T0001C001 allowed $70.00, DOS 1 Apr 2026, paid 15 Apr 2026. On 20 May 2026 the payer reverses it (CLP02 22, SVC paid -70.00) and pays it again (CLP02 1) at $90.00. The item UNDERPAID_VS_OWN_RATE becomes done, resolved, rule auto_closed ('reversed this payment ... and paid the service again at $90.00'). The audit counts 1 gap line, $20.00, closed_by_remitwatch.",
+   "probe": "Buckets SP_state:closed_by_remitwatch:<signal>:<state_rule> and SP_state:done:...: COUNT, SUM(cents) by findings.state_rule. Independent check: gap lines with a later line of the same bill, date and code from the same payer group with paid > 0 (sum of 95% of cents or more), or allowed of 99% or more of (allowed + cents).",
+   "proposed_fix": "Give _cov_short_pay its own later-answer rule, independent of the states. Drop a line when:\n- the same payer group answered the service (bill, date, code) later (status 1, 19 or 22, payment date after it) with net paid of 95% or more of the shortfall, or a newest allowed of 99% or more of the rate; or\n- its same-day pieces add up to the rate (MA15); or\n- EMA's ledger, where on file, shows insurance plus patient at 99% or more of the rate and no balance.\nTests on both stores: the repriced world gives no gap line; a reversal never repaid still goes to taken_back_in_window.",
+   "confidence": "high"
+  },
+  {
+   "id": "SP6",
+   "title": "A rate the audit reads on 8 to 19 lines, or with no clear or same-year rate, that detection's rate-evidence rule does not accept",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6928-6931 takes a usual rate from 8 or more lines at a 60% share. With the 10% rule at 6943, a single odd line already counts once n is 11 or more.",
+   "detection_path": "run_line_rules 7192-7196 makes no item when there is no rate, the share is under FULL_SHARE 0.6 (872), or _backed fails (3481-3527: fewer than 20 clean lines back the rate, T-N4), apart from em25_thin. A rate from a later year never calls a line short (_yardstick 3636-3641; 7277-7282, counter later_year_rate). _few_own and the class's typical amounts (3575-3584, 3605-3615) size a line but never call it short.",
+   "money_truth": "Under the owner's rate-evidence rules (detect.py:866-871; the trace finding T-N4 kept n of 20 or more and a clear majority) the rate is not proven, so detection is right not to call the line short. Whether a few high-dollar ones are real needs a judge read. Expected sixth: few lines, but often procedure codes billed a few dozen times a year.",
+   "scenario": "Invented, harness scenario thin, both stores. ANTHEM 17110, charge $180.00: 15 claims allowed $100.00 and claim ZZ00T0001C001 allowed $80.00; DOS 1 Apr 2026, paid 15 Apr 2026, CO-45 for the rest. No item; the audit counts 1 gap line, $20.00, no_item.",
+   "probe": "Buckets SP_thin_rate_under_20, SP_no_clear_rate, SP_no_rate_of_its_own and SP_later_year_rate. SQL proxy: gap lines by the audit's own n per (group, code, year), banded 8-19 against 20 or more: COUNT, SUM(cents). Also meta ema:wiring later_year_rate.",
+   "proposed_fix": "Bring the audit's minimum to the owner's evidence rule: 20 or more clean lines at a 60% share. Alternatively keep 8 to 19, but count those lines apart as 'rate too thin to judge', never as a gap. Tests on both stores with the thin world.",
+   "confidence": "medium"
+  },
+  {
+   "id": "SP7",
+   "title": "The contract class names another line of business (a Medicare Advantage plan filed as commercial): detection reads the line in that kind's rate base (aef08fb), the audit in the commercial group",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "_group_kind (selfcheck.py:307) is codes.payer_group_kind (codes.py:1586-1603), which uses the name and CLP06 only and never REF*CE. The mode is keyed on it at 6925.",
+   "detection_path": "insurer_key.product_of (insurer_key.py:291-345): _line_of_business (238-252) and _by_contract_class (221-235) let REF*CE name Medicare Advantage, Medicaid, supplement, FEP or BlueCard. _corrected_base then moves the line into that kind's rate base, and the plan's own (Medicare-based) rate holds it. No item.",
+   "money_truth": "Detection is right under the owner's rule of no rate across product classes (audit_calibration section 3, fix 5, and the insurer map). The line was paid the MA plan's fee, so nothing is owed. Expected seventh, but it may move up: if a whole plan is filed under the wrong indicator, each of its amounts sits under 10% of the commercial group's lines, so every line is counted at the commercial-to-MA gap ($20 to $40 on a visit, more on a procedure).",
+   "scenario": "Invented, harness scenario lob, both stores. KY MEDICARE (MB) visits set the physician's type. ANTHEM 99214, charge $223.65: 120 claims with CLP06 12 allowed $120.00; 25 claims with CLP06 16 allowed $95.00; and 6 claims with CLP06 12 and REF*CE 'TEST MEDICARE ADVANTAGE PPO' allowed $95.00. DOS 1 Apr 2026, paid 20 Apr 2026. No item; the audit counts 6 gap lines, $150.00, no_item (probe: SP_own_schedule:base).",
+   "probe": "Bucket SP_own_schedule:base. Python over the claims rows: gap lines where insurer_key.product_of(...).rate_base differs from codes.payer_group_kind's group, or filed_as is set: COUNT, SUM(cents), by payer group.",
+   "proposed_fix": "Key the audit's modes by insurer_key.product_of(...).rate_base (the first half of SP1's fix). Tests on both stores with the lob world.",
+   "confidence": "high"
+  },
+  {
+   "id": "SP8",
+   "title": "A later procedure's multiple-procedure share that the audit's 0.5/0.75/0.25 plus or minus 0.02 band does not cover (a learned share, a facility-priced cut, a product's own rate)",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6946 skips only ratios within 0.02 of 0.5, 0.75 or 0.25 for codes.MPPR_CODES. The audit has no ranking of a claim's procedures, so a share of another rate (a plan's, the facility's) or a learned share is counted. Lines with any SVC01 modifier are skipped, so this concerns unmodified lines only.",
+   "detection_path": "run_line_rules 7206-7258: a second or later reducible procedure (surg_rank 2 or more) is judged against the payer's learned share (mppr_pct) with a 7-point tolerance. A facility-priced cut (_facility_priced, counter mppr_at_facility_rate), the product's own full-rate share (_own_product_share, counters mppr_own_product_rate and _cents), a later-year rate and _same_day_policy_claim make no item. Only a cut below policy minus 0.07 becomes MPPR_EXCESS (listed).",
+   "money_truth": "Mostly detection is right: the cut is the payer's multiple-procedure policy, and only a cut below the policy share is owed, which is listed. Expected eighth: second excisions, repairs and destructions billed without modifiers; moderate dollars per line.",
+   "scenario": "Invented, not run in the harness. ANTHEM, CLP06 12, claim ZZ00T0002C001, DOS 1 Apr 2026, paid 15 Apr 2026: 11602 (charge $400.00, allowed $250.00, rank 1) and 11402 (charge $300.00, allowed $90.00, CAS CO*59 for the cut), no modifiers on SVC01. The payer's 11402 mode is $200.00 on 60 lines, and its learned share on such claims is 0.45. Detection makes no item (0.45 is within the tolerance); the audit sees ratio 0.45, more than 0.02 from 0.5, and counts a $110.00 gap line, no_item.",
+   "probe": "Bucket SP_multiple_procedure_rank, plus meta ema:wiring counters mppr_at_facility_rate and mppr_own_product_rate(_cents). SQL: gap lines with another surgical line (codes.MPPR_CODES, not an add-on) on the same claim and date with a larger allowed: COUNT, SUM(cents), by ratio band.",
+   "proposed_fix": "Rank a claim's reducible procedures in the audit, highest allowed first. Skip a second or later procedure paid within 0.07 of the payer's own learned share for the year, or count those lines apart. Tests on both stores.",
+   "confidence": "medium"
+  },
+  {
+   "id": "SP9",
+   "title": "Short by 3 to 5 percent: the audit's floor is max($2, 3%), detection's is $2 and 5%",
+   "klass": "owner_question",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6943 counts a shortfall above max($2, 3% of the rate).",
+   "detection_path": "run_line_rules 7283 makes a one-off only when rate minus allowed is $2 or more and 5% or more of the rate (the same test at 7277 and 7820).",
+   "money_truth": "The money is real if the rate is right, but small. Detection treats a few percent as noise ('a plan a few percent off its payer's rate is never called short by it', detect.py:889-891), while the owner's goal says recouping even $1 is worth it. Which floor holds is the owner's call. Until answered, detection lists nothing under 5% and the audit counts it. Expected ninth: $3 to $30 a line.",
+   "scenario": "Invented, harness scenario band, both stores. ANTHEM 99214, charge $180.00: 60 claims at $100.00 and claim ZZ00T0001C001 at $96.00 (4% short), DOS 1 Apr 2026, paid 15 Apr 2026. No item; the audit counts 1 gap line, $4.00, no_item.",
+   "probe": "Bucket SP_band_3_to_5_percent. SQL: gap lines with cents / (allowed + cents) < 0.05: COUNT, SUM(cents), by payer group.",
+   "proposed_fix": "Ask the owner whether a 3 to 5% shortfall is work. If not, the audit adopts detection's floor (5% and $2) and counts the band apart as a note figure. If yes, lower detection's floor to the audit's and list them, with tests on both stores.",
+   "confidence": "high"
+  },
+  {
+   "id": "SP10",
+   "title": "A rate item past our target date but inside the payer's own last day is never made (T-N4), while the audit dates the line by the payer's last day",
+   "klass": "owner_question",
+   "held_as": "no_item",
+   "audit_path": "_appeal_end (selfcheck.py:4762-4777) uses the later of codes.window_end and codes.legal_deadline. facts.dated (5801-5812) keeps the line while that day is ahead.",
+   "detection_path": "Detector.save (detect.py:17030-17040) never makes a new RATE_SIGNALS item (915-916) whose appeal_deadline, our target date, has passed. Its dollars go to meta detect:rate_past_due (622; _past_due_counts 1277-1311; open_cents while legal_deadline is ahead), shown on the Data tab.",
+   "money_truth": "The money is recoverable until the payer's own last day, but by default it is not listed. This is the owner's open question T-N4 (plans/HANDOFF.md:1109-1114): 'Default: not listed; the Data tab counts them. Recommended: list them while the payer's own window is open'. Expected tenth: for this practice's largest payers the target and the payer's limit fall on the same day (Anthem commercial 730 days and 2 years, UnitedHealthcare and UMR 12 months, Humana 18 months, Medicare 125 days = its limit). Only a few days' band remains (the Medicare Advantage default 60 against 65 days, Devoted 60/65, Aetna Medicaid 120/125), plus backfills.",
+   "scenario": "Invented, harness scenario late, both stores. DEVOTED HEALTH (payer id DEVTEST), CLP06 16, 99213, charge $150.00: 60 claims at $90.00 and claim ZZ00T0001C001 at $70.00, paid 10 Apr 2026, analysed and audited on 12 Jun 2026 (target 9 Jun, the payer's limit 14 Jun). No item; meta detect:rate_past_due shows items 1, open_cents 2000. The audit counts 1 gap line, $20.00, no_item.",
+   "probe": "meta detect:rate_past_due open_items and open_cents by signal and payer group (already aggregate), plus bucket SP_past_target_inside_last_day_T_N4.",
+   "proposed_fix": "Wait for the owner's T-N4 answer. If 'list them', save makes them, dated by the payer's last day. If the default stands, the audit dates short lines by codes.window_end only (our target) and counts the band as a named note, so the page says it is the owner's choice. Tests on both stores.",
+   "confidence": "high"
+  },
+  {
+   "id": "SP11",
+   "title": "Charge below the payer's rate (allowed equal to the charge, or short only up to the charge)",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6941-6943: short = rate minus allowed, with no cap at the charge, and an allowed equal to the charge is still judged.",
+   "detection_path": "run_line_rules 7182-7183: allowed equal to the charge is CHARGE_BELOW_RATE's matter, nothing to appeal. 7263-7265 caps the rate at the line's charge. Routine cases become the owner's CHARGE_BELOW_RATE (emit_charge_caps 16846).",
+   "money_truth": "Detection is right: payers allow the lesser of the charge and the fee, so nothing above the charge is owed (audit_calibration section 3, fix 5: cap the expected amount at the billed charge). Small: only lines whose charge was below the usual, such as a charge changed mid-year or a discounted charge.",
+   "scenario": "Invented, harness scenario charge, both stores. ANTHEM 99213: 60 claims with charge $150.00 allowed $90.00, and claim ZZ00T0001C001 with charge $80.00 allowed $80.00. No item; the audit counts 1 gap line, $10.00, no_item.",
+   "probe": "Buckets SP_allowed_is_charge and SP_charge_below_rate_cap. SQL: gap lines with lines.charge_cents <= allowed + cents: COUNT, SUM(cents), and SUM(cents - max(0, charge - allowed)).",
+   "proposed_fix": "Use rate = min(rate, the line's charge) and skip a line whose allowed equals its charge. Tests on both stores.",
+   "confidence": "high"
+  },
+  {
+   "id": "SP12",
+   "title": "A partial bundling cut on a paid line (CARC B10, 97, 236 or 234): detection makes no item of any kind",
+   "klass": "other",
+   "held_as": "no_item",
+   "audit_path": "_cov_short_pay reads no reason codes.",
+   "detection_path": "run_line_rules 7167-7168 skips a paid line with CARC B10, 97, 236 or 234 in the rate rules. The bundling rules (around 7046-7082) read only lines paid $0. The harness store holds no finding at all for such a line.",
+   "money_truth": "Mostly detection is right: B10 means a component was already paid to another provider, and 234 or 97 mean the service is included in another. But a partial 97 or 236 cut that a modifier (59, XS) would have avoided may be owed through a corrected claim, so this may be a small detection miss that nobody lists. Small.",
+   "scenario": "Invented, harness scenario partial_97 (file store). ANTHEM 11102, charge $150.00: 60 claims allowed $100.00, and claim ZZ00T0001C001 with SVC paid $70.00, AMT*B6 70.00, CAS CO*45*50.00 and CO*97*30.00. No finding; the audit counts 1 gap line, $30.00, no_item.",
+   "probe": "Bucket SP_partial_bundling_carc. SQL: gap lines with a line-level adjustment whose reason_code is B10, 97, 236 or 234 and amount_cents > 0: COUNT, SUM(cents) by reason code.",
+   "proposed_fix": "Count these lines apart in the audit as a 'partial bundling cut' note. Ask for a judge read of a sample, with the owner's yes, on whether detection should list the 97 and 236 ones as bundling work (a corrected claim with a modifier). Test first on invented data on both stores.",
+   "confidence": "medium"
+  },
+  {
+   "id": "SP13",
+   "title": "A line the payer recoded (SVC06), or whose billed modifiers appear only in SVC06",
+   "klass": "other",
+   "held_as": "no_item",
+   "audit_path": "The audit reads only SVC01's code and modifiers (SHORT_PAY_SQL; selfcheck.py:6935), so a recoded line is judged as an unmodified line of the paid code.",
+   "detection_path": "run_line_rules 7166 needs 'not orig and not pricing_mod': a recoded line goes to the downcoding rules, whose items the audit indexes under both codes (selfcheck.py:4808). With no downcoding item, nothing holds the line.",
+   "money_truth": "Unknown: a recode the payer explains may be right. Small.",
+   "scenario": "Invented, not run. ANTHEM claim ZZ00T0003C001: SVC*HC:99213*150.00*70.00**1*HC:99214, AMT*B6 70.00, CO-45. The 99213 mode is $90.00 on 60 lines. With no downcoding item, the audit counts $20.00, no_item.",
+   "probe": "Bucket SP_recoded_or_pricing_modifier. SQL: gap lines with lines.original_procedure_code set: COUNT, SUM(cents).",
+   "proposed_fix": "Leave recoded lines (original_procedure_code set) out of the audit's short-pay rule, to its denial and downcoding checks. Tests on both stores.",
+   "confidence": "low"
+  },
+  {
+   "id": "SP14",
+   "title": "A line loaded after the newest analysis: the audit judges it before detection has",
+   "klass": "other",
+   "held_as": "no_item",
+   "audit_path": "The server audits at the end of every cycle whether or not detection ran in it (pipeline.py:1007-1010). Vercel audits in a settled run that did not analyse (cloud.py:2817-2820). A detection step that was shed, or a chain cut at 30 runs, can leave new 835 lines unanalysed.",
+   "detection_path": "None yet; the next analysis decides.",
+   "money_truth": "Transient: the next analysis lists or explains the line.",
+   "scenario": "Invented. A new 835 with ANTHEM 99213 claim ZZ00T0004C001 allowed $70.00 (mode $90.00) is loaded in a cycle whose detect step is skipped, and the week's audit runs in that cycle: 1 gap line, $20.00, no_item.",
+   "probe": "SQL: gap lines whose file (files.ingested_at through transactions.file_sha256) was loaded after the newest detection run began (run_log): COUNT, SUM(cents).",
+   "proposed_fix": "Audit only lines whose 835 was loaded before the newest analysis, or defer the week's audit until detection has read every loaded file. Tests on both stores.",
+   "confidence": "low"
+  },
+  {
+   "id": "SP15",
+   "title": "The item expired, or cannot be checked, on window facts the audit does not pass",
+   "klass": "state_closes",
+   "held_as": "expired or cant_check",
+   "audit_path": "_appeal_end receives only plan, payer name and id, CLP06 and paid (selfcheck.py:6949-6950; _rule_facts 4743-4759): no reason code, procedure code or office state, so its window can differ from the item's.",
+   "detection_path": "states._decide: past_all (6249) gives expired (6995); _cant_check (7003, 7663-7700; stakes.cant_check: a shared claim id's line that no bill carries).",
+   "money_truth": "The state rule is right where its window is. Usually the audit's window is the shorter one, and then the audit counts the line past its window, never as a gap. Very small.",
+   "scenario": "Invented. A short payment at a payer whose window rule depends on a procedure code or state fact the item carries and the audit does not, where the audit's own facts give the later day. Today falls between the item's last window and the audit's deadline: 1 gap line, expired.",
+   "probe": "Buckets SP_state:expired:* and SP_state:cant_check:*: COUNT, SUM(cents) by state_rule.",
+   "proposed_fix": "Pass the line's procedure code, and the office state where known, to _appeal_end as codes.rule_facts does for items, so both date the line alike.",
+   "confidence": "low"
+  },
+  {
+   "id": "SP16",
+   "title": "Residue: lines detection's own checks would call short, with no item on file",
+   "klass": "detection_misses",
+   "held_as": "no_item",
+   "audit_path": "Passes every audit check above.",
+   "detection_path": "No path found in this read. The control world (harness scenario oneoff: 60 at $90.00, one at $70.00) is listed: UNDERPAID_VS_OWN_RATE, work_now, held 'listed' on both stores.",
+   "money_truth": "Possibly real money detection misses, or a path this read did not trace. A judge read of a sample is needed.",
+   "scenario": "None reproduced.",
+   "probe": "Buckets SP_detection_would_list_unexplained and SP_routine_amount_no_review_on_file.",
+   "proposed_fix": "With the owner's yes, judge-read a random sample of this bucket only, then write the rule with a failing test on both stores.",
+   "confidence": "low"
+  }
+ ],
+ "notes": "Short version: most of this gap is the audit counting lines it should not. A line paid at its own plan's rate is counted short, and the owner's reviews and repricing requests, which hold their lines in Work now, are invisible to the audit. Nothing in the repository changed (git status shows only the workflow's own .claude/ folder; HEAD 92ec068).\n\n**The three key questions:**\n- **Does the audit's per-group rate disagree with detection's per-plan rate by design? Yes.** The audit's short-pay rule ('answer key R8, simplified', selfcheck.py:6908-6955) keys its rate by codes.payer_group_kind's group, code and service year only. Its one escape is 'an amount on 10% or more of the group's lines'. aef08fb and fix7c read each line in its plan's rate base, its product, its office state and the clinician's tier. A line paid exactly its own plan's rate is counted short whenever its plan is under 10% of the group's lines for the code. Confirmed on both store kinds (plan_split and lob worlds); see SP1 and SP7.\n- **Are there short-payment items whose key the audit cannot match? Only the claim-standing ones.** The one-off items carry their line's claim id, date and code. The audit's index covers the paid, original and billed codes, and bill_of strips the submission suffix, so a moved code or a corrected claim's suffix still matches. The claim-standing items (SECOND_RATE, PROVIDER_RATE_GAP, OLD_FEE_SCHEDULE) carry no claim on their row and are never matched (SP2).\n- **What state do the owner's items get, and how does the audit count them?** Those in states.CONTRACT get work_now with rule owner_decision, status open; SECOND_RATE and PROVIDER_RATE_GAP expire past every claim's window. OLD_FEE_SCHEDULE gets work_now with rule repricing. _covered would count them as 'listed' if it could find them, and 'reason' once the owner decides. Today their lines are counted as gaps with held_as no_item (confirmed for all three).\n\n**Confirmed by running invented 835s.** The scratch harness is /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/harness.py. Each world goes through detection and then self_audit(force=True). Results:\n\n| Scenario | Store kinds | Result |\n|---|---|---|\n| second_rate, b6_paid, facility, plan_split, lob, band, charge, thin, old_schedule, provider_gap, late | file and compact | gap, no_item |\n| repriced | file and compact | gap, closed_by_remitwatch |\n| telehealth | compact | gap, no_item |\n| partial_97 | file | gap, no_item |\n| oneoff (control) | file and compact | listed |\n\nThe harness builders write claim ids like CB0000900C017, the format in tests/test_plan_rates.py; the scenarios above use ZZ-style ids.\n\n**Draft probe.** /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/short_pay_mechanisms.py, run as `python3 -I -B short_pay_mechanisms.py TREE STORE TODAY`.\n- Run it after plans/tools/probes/audit_probe.py on a measured copy.\n- It reads the latest audit's short_vs_payer_rate gap keys, the audit's own lines behind them, the evidence of the claim-standing items, and detection's load and baselines in memory (it never saves).\n- It sorts each gap line into the first bucket in a fixed order: pattern items, then states, then detection's own checks in run_line_rules order.\n- It prints only counts, cents, signals, states, rules and payer groups, plus the meta detect:rate_past_due figures and the ema:wiring counters.\n- On the invented worlds it put every line in its intended bucket. It is not yet in plans/tools/probes/.\n\n**Ranking.** The order SP1 to SP16 is an expectation, not a measure, because the 8 Dec run never printed the gap by held_as; the probe gives the real order. Grounds for it:\n- the measured average of about $77 a line points to procedure-code fee-schedule gaps (SP1, SP3, SP7) rather than visit-level routine amounts;\n- the calibration's provider-level discounts (133 items, $4,469) and T-N4's routine amounts (96 items, $2,810) sit behind SP2;\n- the payer's last day falls on the target date for the largest payers, which keeps SP10 small.\n\n**The audit misses money the other way too.** It skips every line at 0.85 of the group rate whatever the clinician's type. The calibration (section 4) found 114 physician lines paid 85% ($3,253) that are short. That understates the second 95's denominator but adds nothing to the gap.\n\n**Calibration rules the audit never adopted.** Section 3 of plans/audit_calibration_2026-11-24.md is headed 'Rule fixes for the auditor'. Its fix 5 (no rate across product classes, cap at the billed charge, allowed corrected when B6 repeats the payment) was never adopted by _cov_short_pay. That backs SP4, SP7 and SP11.\n\n**Owner questions involved (not decided here):**\n- T-N4 (SP10).\n- The 5% floor against 'recouping even $1' (SP9).\n- Whether lines held only by the owner's contract questions count as listed in the short-payments row or in the owner's row (SP2).\n\norigin has two newer commits (606fce7e, 6a84dde0) and plans/tools/probes/gap_holdings.py, which groups gap lines by signal, work_state, state_rule and status. That would size the SP2 and SP5 buckets on the private copy with no new code."
+}

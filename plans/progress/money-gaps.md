@@ -1,0 +1,230 @@
+# Progress: unit money-gaps (money on the table, toward the first 95), paused on 9 Dec 2026
+
+Brief: plans/HANDOFF.md, the "Now" block of 9 Dec 02:00 UTC, "Next work" item 1 (with CLAUDE.md).
+Branch: `claude/serene-rubin-kr4sui`: 13 commits on main's 92ec068 (606fce7e to b0a0812e), then the commit that adds
+this file. None of it is on main. The session worked in a second checkout, on a local branch `wip/money-gaps`.
+State: paused at the owner's request on 9 Dec, about 16:00 UTC ("pause this project for now, just get it to a place
+where it's easy to pick up again"). Everything built is committed and pushed, and nothing is half written: each commit
+is whole, with its tests and its break check. The session's scratch folder is gone with its container; what it held
+that matters is in `plans/progress/money-gaps/` (below).
+
+## Resume here, in order
+
+1. Check out the branch: `git fetch origin claude/serene-rubin-kr4sui && git checkout -B wip/money-gaps FETCH_HEAD`.
+   Check that /root/rw-envs exists (else, from the folder above the checkout: `bash Billing-Optimizer/plans/tools/rw_setup.sh`).
+   Unset ANTHROPIC_BASE_URL and every SRFAX_, DROPBOX_, TRIZETTO_, SMTP_ and MODMED_ variable before any test.
+2. Run the suite in the four environments on the branch head, one environment at a time (`plans/tools/shard.sh`, as
+   HANDOFF's environment notes say). Only the default Python has run the whole suite on b0a0812e (see "How each commit
+   was checked"). On 3.11, compare the failure list with main's: only the missing Connection.serialize may fail.
+3. Settle the two open points below, each with a failing test first.
+4. The next fix is DN2, the largest verified mechanism left (its fix is written out under "DN2" below). Then SP4, SP5
+   and SP11 (each clear and small), then SP1 with SP7, then the rest marked "next" in the catalog, largest first.
+5. The private measure, which no commit here has had (this container never rebuilt the world copies): build them
+   (plans/tools/world/README.md, then plans/tools/world3/README.md), measure main and the branch head
+   (plans/tools/world3/measure.sh), then run plans/tools/probes/audit_probe.py and gap_holdings.py on each, and the two
+   draft probes in `money-gaps/probes/` once reviewed. Each kind's gap in lines and dollars, before and after: that is
+   what this work moves, and the 95 it is measured against.
+6. Verify the three kinds whose verifiers never ran (written off by EMA, never answered, never posted), and map the
+   second payer and the open balance: run `money-gaps/workflows/gap_diagnosis_2.js` again with its paths edited (below).
+7. An independent review of the commits (a fresh reader given the diff and the rules, not these notes), the private-word
+   docs test, then the release, with the owner's yes (HANDOFF's "Releasing").
+
+## The 13 commits (oldest first)
+
+Each: tests on invented data, on the file store, the compact store and its image (the `kind` fixture), written to fail
+first; the fix; a break check (each part broken on purpose, seen to fail, restored, compared byte for byte).
+
+| commit | what changed | catalog | where |
+|---|---|---|---|
+| 606fce7e | every audit rule reads a line's holders through one function: a whole claim's denial (CLAIM_DENIED_UNPAID, no code) holds a takeback before it and EMA's write-off of it | TB1 | selfcheck `_line_entries`, `_cov_takebacks`, `_cov_auto_writeoffs`; plans/tools/probes/gap_holdings.py (new) |
+| 6a84dde0 | an EMA-only item (EMA_DENIED, no claim id) holds the lines of its EMA claim, every line its evidence lists | before the catalog | selfcheck `_item_index`, `LISTED_LINES_SIGNALS`, `_listed_lines`; tests/test_audit_holdings_ema.py (new) |
+| ce156973 | a takeback is closed as paid again only on what came back after it ($5.00 of $34.00 taken closed it before) | TB13 | states.py `_decide` (repaid_after_takeback); tests/test_taken_back_states.py |
+| 3d8604cb | the audit's SQL cuts the trailing C and digits only from an id in EMA's shape, as bill_of does | TB17, DN14 | selfcheck `_bill_sql` |
+| f30b6717 | a person's decision on an item the rules no longer raise still holds its line | DN11 | selfcheck `_item_index` |
+| fc0b29cf | the same for a stale EMA-only item: every line it lists | DN11 | selfcheck `_item_index` |
+| 17955c98 | a code the owner never pursues (77600) is held by that decision, item or not (money to post stays) | DN8, part | selfcheck `_hold_owner_codes` |
+| 347b67ee | a takeback paid again off the 835s (EMA's postings on checks no 835 carries), or moved to the patient's share, is not the payer's money | TB8, TB4 | selfcheck `_cov_takebacks`, `_row_notes`, NOTE_FIGURES |
+| a95a0068 | a takeback paid again is judged by the paying payer's usual amount, and is one payment at most | TB5, TB6, TB3 part | selfcheck `_cov_takebacks` (see open point 1) |
+| 7dbe2a51 | G2211 and the post-op visit (99024) are read as detection reads them; the owner's G2211 question holds its payer's G2211 of that year | DN6, TB16 | selfcheck `_cov_denials`, `_item_index`, `_line_entries`, `_cov_takebacks` |
+| 37795dc0 | EMA's automatic write-off of a G2211 or a 99024 is read as their denial is | AW1 | selfcheck `_cov_auto_writeoffs` |
+| 99b3ec84 | a short payment that the owner's rate questions or a repricing request list (SECOND_RATE, OLD_FEE_SCHEDULE, PROVIDER_RATE_GAP) is held by that item | SP2 | selfcheck `RATE_LINES_SIGNALS`, `_rate_lines`, `_rate_row_key`, `_rate_index`, `_line_entries`, `_cov_short_pay` |
+| b0a0812e | a copy (CO-18, OA-18, B13) of a service an answer of the same payer still allows is no denial, unless the 837 billed more lines of the code that day | DN1 | selfcheck `_Facts.billed_lines`, `_cov_denials` |
+
+docs/OPERATIONS.md's audit section says each rule in words (updated with each commit).
+
+## How each commit was checked, and what is not done
+
+- Each commit's own test files passed on the default Python when it was made. The last two, with tests/test_docs.py:
+  99b3ec84, 897 passed and 1 skipped (test_docs, the audit and selfcheck files); b0a0812e, 613 passed and 1 skipped
+  (test_docs, test_audit_money_rules, test_audit_holdings).
+- The default Python's whole suite on b0a0812e: RESULT_PENDING
+- Not done: the other three environments (the pinned venv, 3.12, 3.11); the private measure; an independent review;
+  the release. The node checks are not needed: no page changed.
+- AUDIT_VERSION stays "3". A new version makes the first audit's alert name the new rules, because lines they count
+  for the first time are new to the audit, not to the practice. Every fix here takes lines out of the gap, except
+  possibly the edge in open point 1.
+
+## Open points (found while pausing; settle each with a failing test first)
+
+1. **a95a0068 can count a line it did not count before.** `worth` is the paying payer's usual amount whenever one is
+   on file, so when that amount is above the payment taken back (the first payment was itself short), a repayment of
+   half that payment or more, which settled the line before, can now leave a takeback line of up to what was taken.
+   Example to test: the payer paid $40 against its usual $100, took the $40 back and paid $30 again. The cases the
+   commit was for (an overpayment corrected, the right primary paying after a coordination of benefits) need the usual
+   amount only when it is below the largest payment, so `worth = min(usual, largest payment)` likely keeps them and
+   adds nothing. Otherwise keep it and bump AUDIT_VERSION to "4" with its words in NEW_RULES_WORDS.
+2. **One service may be counted by two rules.** The short-payment rule reads every paid line with status 1 or 19,
+   including a payment later taken back and a repayment after a takeback. Check whether a service the takeback rule
+   counts can also be counted as a short payment in the money table, and if so give the service to one rule.
+
+## DN2: the fix to build next (verified by the reproducer; details in readers/*_denial_in_window.json, "DN2")
+
+A later answer settled the denial: split between the payer's payment and the patient's share, or paid at a lower
+product's or another payer's rate. The audit still counts the denial. The fix the readers proposed:
+- a later standing answer whose paid amount, patient share (PR 1-3) and contractual adjustment reconcile to the charge
+  settles the denial;
+- otherwise judge what came back and what moved to the patient together, against 80% of what the service is worth;
+- judge it against the paying answer's own allowed amount;
+- detection's later_payment should close a denial only on the denying payer's answer, or on another payer's payment of
+  at least half the expected amount (a detection change: its own failing test, both hosts).
+
+## The owner's questions this work found (ask them together; none is asked yet)
+
+TB11 (Kentucky Medicaid's takeback window: the audit keeps 12 months for a corrected claim, detection 30 days for a
+dispute), DN10 (CO-24 capitation with a copay), DN12 (a B11 forward with no answer from the carrier on file), SP9 (a
+short payment of 3 to 5 percent: the audit's floor is the larger of $2 and 3%, detection's $2 and 5%), SP10 (T-N4: a
+rate item past the target date but inside the payer's own last day is never made), SP12 (a partial bundling cut on a
+paid line: no item of any kind), AW3 (CO-24 on lines no 835 covers), NA8 (a whole claim hidden when any line has a
+product row or a row whose payer is "Patient"). Each is written out in the readers' JSON under its id.
+
+## Sizes before this work (the audit of 8 Dec, HANDOFF's 9 Dec block)
+
+Takebacks inside the window 114 lines, $44,360; denials inside the window 303, $22,009; paid short of the payer's own
+rate 157, $12,018; written off by EMA's posting rule and still appealable 669, $8,757; never answered inside the
+filing limit 319, $7,506; never posted 75, $6,263; a second payer never billed 45, $1,729; an open balance 35, $793;
+and 578 lines with no usual payment ($110,537 charged). Money on the table stood at 51% of lines against 95%. How much
+of each the 13 commits removed is not measured yet (step 5).
+
+## The catalog: every way a line lands on no list, by kind
+
+From the readers (a reader per kind mapped the audit's rule against detection and the states; a reproducer per kind
+wrote invented-data tests that prove or refute each way). Classes: *audit overcounts* (the audit counts money detection
+rightly leaves: fix the audit); *key mismatch* (an item holds the line, the audit cannot find it: fix the index);
+*state closes* (the states close the item, the audit still counts it: decide which is right); *detection misses* (money
+no rule lists: a detection rule); *owner question*; *other*. "Reproduced" is the reproducer's verdict; where its
+verifier did not run, the way is mapped only and needs verifying before any fix.
+
+### Takebacks (`taken_back_in_window`): 17 ways, verified
+
+- **TB1** (key mismatch, high; reproduced: yes). Whole-claim re-denial after the reversal (status 4): the claim item that lists it is invisible to this kind. *Status: built, 606fce7e.*
+- **TB2** (detection misses, medium; reproduced: yes). A reversal the ledger pairs with nothing and nothing paid since: a real takeback that only the Data tab counts. *Status: next: a detection rule (an unpaired reversal with nothing paid since is listed nowhere).*
+- **TB3** (audit overcounts, medium; reproduced: partly). A reversal the ledger pairs with nothing, but the service is paid on file after it (original not on file, or a second delivery of the reversal). *Status: part built, a95a0068 (one payment's worth at most); the pairing part is left: careful, a second reversal on its own trace can be a real loss.*
+- **TB4** (audit overcounts, high; reproduced: yes). Reprocessed to the patient's share (deductible or coinsurance), nothing paid. *Status: built, 347b67ee.*
+- **TB5** (audit overcounts, high; reproduced: yes). Paid since by another payer as primary, under half of the first payer's payment (coordination of benefits). *Status: built, a95a0068.*
+- **TB6** (audit overcounts, high; reproduced: yes). Paid again by the same payer under half the first payment (an overpayment corrected or a repricing). *Status: built, a95a0068.*
+- **TB7** (detection misses, high; reproduced: yes). Reprocessed to $0 with a reason no rule lists (whole-charge CO-45, OA-23 with no other payer's answer on file). *Status: next: a detection rule.*
+- **TB8** (audit overcounts, high; reproduced: yes). Paid again outside the 835 feed (EMA shows the re-payment): RemitWatch closes it with proof, but the audit reads no EMA. *Status: built, 347b67ee.*
+- **TB9** (audit overcounts, high; reproduced: yes). Paid again (or answered) under another code on the same claim, or on another bill of the same patient. *Status: next.*
+- **TB10** (other, medium; reproduced: yes). The payer re-denied the line, and that denial's own item is not listed (done, expired, can't check). *Status: next.*
+- **TB11** (owner question, high; reproduced: yes). Kentucky Medicaid takeback: the audit keeps a 12-month corrected-claim window, detection a 30-day dispute window. *Status: the owner's question.*
+- **TB12** (audit overcounts, high; reproduced: yes). The practice voided the charge and the payer took its payment back. *Status: next, with DN9 (voids: detect._voided_services).*
+- **TB13** (state closes, high; reproduced: yes). repaid_after_takeback closes a takeback on a small later posting when EMA never posted the takeback. *Status: built, ce156973 (the state rule).*
+- **TB14** (key mismatch, high; reproduced: yes). The payer's SVC06 on some processings splits one service across two codes. *Status: next.*
+- **TB15** (audit overcounts, medium; reproduced: partly). A second payer's share rightly taken back after the first payer's CO denial, when that denial is not listed. *Status: next.*
+- **TB16** (audit overcounts, high; reproduced: yes). G2211 or 99024 taken back: detection lists none by policy. *Status: built, 7dbe2a51.*
+- **TB17** (key mismatch, medium; reproduced: yes). A claim id outside EMA's shape ending in C plus digits: the audit's bill differs from the index's. *Status: built, 3d8604cb.*
+
+### Denials (`denial_in_window`): 14 ways, verified
+
+- **DN1** (audit overcounts, high; reproduced: yes). A copy (CO-18, OA-18, B13, or a status-4 duplicate) of a service the payer had already answered onto the patient's share. *Status: built, b0a0812e.*
+- **DN2** (audit overcounts, high; reproduced: yes). A later answer settled the denial, split between the payer's payment and the patient's share, or paid at a lower product's or another payer's rate. *Status: NEXT: the largest verified one left (see Resume here).*
+- **DN3** (state closes, high; reproduced: yes). A whole claim denied again after a resend: the first submission's item carries it and expires by its own date while the new denial's window is open. *Status: next (states: run order decides; read the verifier's dn3a to dn3e first).*
+- **DN4** (audit overcounts, high; reproduced: partly). Paid on another bill of the same patient (a claim made again under a new bill, the visit paid on another claim the same day) or posted paid in EMA. *Status: next (partly verified).*
+- **DN5** (audit overcounts, high; reproduced: yes). Billed again under another code, another date or as its two parts, or answered as part of a paid global or whole service. *Status: next.*
+- **DN6** (audit overcounts, high; reproduced: partly). G2211 denied beside a visit with modifier 25, or under a payer's G2211 policy (the owner's G2211 question). *Status: built, 7dbe2a51 (modifier 25, the owner's question); left: a CO-97 G2211 with no 25 at a payer that pays G2211 (a detection rule).*
+- **DN7** (detection misses, high; reproduced: yes). A second payer's $0 answer with a denial reason on the share the first payer left. *Status: next: a detection rule, and an audit overcount when EMA shows the share settled.*
+- **DN8** (key mismatch, high; reproduced: yes). The owner's codes (77600, and 96904 once its rule is recorded) and accepted payer-policy patterns on lines with no item. *Status: part built, 17955c98 (the owner's codes); left: a payer-policy pattern the owner accepted, whose items fold_payer_policy deletes.*
+- **DN9** (audit overcounts, high; reproduced: yes). A claim the practice voided after the denial, or whose charge EMA voided, moved to another claim or removed. *Status: next, with TB12.*
+- **DN10** (owner question, high; reproduced: yes). The patient's share on the denying answer itself: CO-24 capitation with a copay (and a claim-level reason over a line processed to the deductible). *Status: the owner's question (CO-24 with a copay); an audit overcount besides (a claim-level reason over a line on the deductible).*
+- **DN11** (key mismatch, high; reproduced: yes). A person's decision on an item the rules no longer produce (kept stale, so the audit cannot see it). *Status: built, f30b6717 and fc0b29cf.*
+- **DN12** (owner question, high; reproduced: yes). Can't be checked: a B11 forward with no answer from the carrier on file (the app lists it, the audit does not). *Status: the owner's question.*
+- **DN13** (other, medium; reproduced: yes). A $0 line whose code the payer changed (SVC06 not SVC01) that the code-change branch leaves without an item. *Status: next: a detection rule (B13 on another line).*
+- **DN14** (key mismatch, high; reproduced: yes). A claim id outside EMA's shape that ends in C and digits: the audit's bill differs from the item index's. *Status: built, 3d8604cb.*
+
+### Short payments (`short_payments`): 16 ways, verified
+
+- **SP1** (audit overcounts, high; reproduced: yes). Paid its own plan's or product's schedule. The audit's group mode ignores the plan, product, office state and tier that detection reads the line in. *Status: next: the largest short-payment overcount; with SP7 (the modes by insurer_key.product_of's rate base).*
+- **SP2** (key mismatch, high; reproduced: yes). Held by an owner's review or a repricing request (SECOND_RATE, PROVIDER_RATE_GAP, OLD_FEE_SCHEDULE) that the audit's index cannot find. *Status: built, 99b3ec84.*
+- **SP3** (audit overcounts, high; reproduced: yes). Paid the facility rate for a service in a facility setting (POS 22, 24, 19, 02, 31 and others); the audit has no place of service. *Status: next.*
+- **SP4** (audit overcounts, high; reproduced: yes). AMT*B6 repeats the payment beside a patient share, so the audit reads the copay, coinsurance or deductible as a short payment. *Status: next (clear).*
+- **SP5** (state closes, high; reproduced: yes). Paid since (a reversal and repayment, a supplemental payment, an MA15 split, or EMA showing it paid in full): RemitWatch closed the item with proof, and the audit still counts the first answer. *Status: next (clear).*
+- **SP6** (audit overcounts, medium; reproduced: yes). A rate the audit reads on 8 to 19 lines, or with no clear or same-year rate, that detection's rate-evidence rule does not accept. *Status: next (20 lines, as detection's rate evidence, or counted apart).*
+- **SP7** (audit overcounts, high; reproduced: yes). The contract class names another line of business (a Medicare Advantage plan filed as commercial): detection reads the line in that kind's rate base (aef08fb), the audit in the commercial group. *Status: next, with SP1.*
+- **SP8** (audit overcounts, medium; reproduced: yes). A later procedure's multiple-procedure share that the audit's 0.5/0.75/0.25 plus or minus 0.02 band does not cover (a learned share, a facility-priced cut, a product's own rate). *Status: next.*
+- **SP9** (owner question, high; reproduced: yes). Short by 3 to 5 percent: the audit's floor is max($2, 3%), detection's is $2 and 5%. *Status: the owner's question.*
+- **SP10** (owner question, high; reproduced: yes). A rate item past our target date but inside the payer's own last day is never made (T-N4), while the audit dates the line by the payer's last day. *Status: the owner's question (T-N4).*
+- **SP11** (audit overcounts, high; reproduced: yes). Charge below the payer's rate (allowed equal to the charge, or short only up to the charge). *Status: next (clear).*
+- **SP12** (other, medium; reproduced: yes). A partial bundling cut on a paid line (CARC B10, 97, 236 or 234): detection makes no item of any kind. *Status: a question for the owner or detection.*
+- **SP13** (other, low; reproduced: partly). A line the payer recoded (SVC06), or whose billed modifiers appear only in SVC06. *Status: low.*
+- **SP14** (other, low; reproduced: partly). A line loaded after the newest analysis: the audit judges it before detection has. *Status: low (transient).*
+- **SP15** (state closes, low; reproduced: yes). The item expired, or cannot be checked, on window facts the audit does not pass. *Status: low.*
+- **SP16** (detection misses, low; reproduced: not_tested). Residue: lines detection's own checks would call short, with no item on file. *Status: low (not confirmed).*
+
+### Written off by EMA, still appealable (`auto_written_off_appealable`): 10 ways, mapped only (its verifier did not run)
+
+- **AW1** (audit overcounts, high). G2211 the line rule never pursues (beside an E/M with 25, payer-policy G2211, no visit that day, or a reason outside INFO_CARCS). *Status: built, 37795dc0.*
+- **AW2** (audit overcounts, high). Window anchor: the audit dates the window from EMA's posting, detection from the remittance (or EMA's posting less its p95 lag). *Status: verify first.*
+- **AW3** (owner question, medium). CO-24 (capitation) on lines no 835 covers: C5 skips them, the audit counts them. *Status: the owner's question.*
+- **AW4** (detection misses, high). Part paid with a bundling or component reduction (paid under half the usual, the rest CO-97/B10/234/236). *Status: verify first.*
+- **AW5** (audit overcounts, medium). The patient's share is ignored: the allowed amount went to the deductible or coinsurance and the remainder carries a code outside IGNORE_CARCS. *Status: verify first.*
+- **AW6** (audit overcounts, medium). Owner decisions the audit cannot read: accepted rarely-paid patterns, the owner's code rules (77600, any code the rule table names such as 96904), modifier-specific write-off patterns. *Status: verify first.*
+- **AW7** (state closes, medium). Items closed by state rules that the audit reads as nobody's work: done, closed_by_remitwatch, cant_check. *Status: verify first.*
+- **AW8** (detection misses, medium). C5's floors and second-payer exclusions on EMA-only lines (under $5 net, $1 charge, Medicaid as second payer, second payer before first). *Status: verify first.*
+- **AW9** (key mismatch, medium). Key mismatch: an item holds the line under another bill (the audit never reads its link index), or the line takes another payer's group. *Status: verify first.*
+- **AW10** (audit overcounts, low). EMA lines that are not insurer money: voided, charge reversed, product or patient-side rows. *Status: verify first.*
+
+### Never answered (`unanswered_in_filing_limit`): 10 ways, mapped only (its verifier did not run)
+
+- **NA1** (detection misses, high). One line of a claim the payer answered on its other lines has no answer: every never-answered pass is claim-level. *Status: verify first.*
+- **NA2** (audit overcounts, high). The audit adds the appeal window to every line; detection dates Medicare and claims not sent on time by the first-filing limit. *Status: verify first.*
+- **NA3** (audit overcounts, high). Detection's clock is later than the audit's: a claim sent again, first sent long after its charge, or not due by the feeds' last day. *Status: verify first.*
+- **NA4** (detection misses, high). A payer that answers rarely is read as a stopped feed; G8 says nothing about what it skips. *Status: verify first.*
+- **NA5** (key mismatch, high). A listed claim item names the line's EMA claim, but the audit looks it up under another key ('link:<n>' or another bill) and never reads the link index. *Status: verify first.*
+- **NA6** (audit overcounts, high). The visit was answered on another EMA claim, or under another bill or patient key (a duplicate EMA claim, a visit billed again). *Status: verify first.*
+- **NA7** (detection misses, high). A claim whose newest EMA status is an old Rejected or not-sent status falls between G8 and the rejected and not-sent checks. *Status: verify first.*
+- **NA8** (owner question, medium). G8 hides a whole claim when any line has a product row or a row whose payer is 'Patient'. *Status: the owner's question.*
+- **NA9** (state closes, medium). A claim item the states closed or set aside while one line is still open. *Status: verify first.*
+- **NA10** (audit overcounts, medium). An 835 line dated only by a service period or the claim's dates: the audit never sees the answer. *Status: verify first.*
+
+### Never posted (`era_payment_not_posted`): 11 ways, mapped only (its verifier did not run)
+
+- **NP1** (detection misses, high). C4 judges only the last 365 days; the audit judges every 2025 payment in Production's span. *Status: verify first.*
+- **NP2** (detection misses, high). Several standing 835s carry one check number: EMA's check is given to one, and C4 skips the others. *Status: verify first.*
+- **NP3** (detection misses, medium). C4 cancels a short payment against another check's over-posting by the same payer within 60 days. *Status: verify first.*
+- **NP4** (detection misses, high). C4's floors: a posted-short check with less than $25 left after K8, and a never-posted remainder of $1 or less, are dropped. *Status: verify first.*
+- **NP5** (other, high). A listed multi-claim payment that turns 365 days old leaves the list: the self-check lets it go as 'facts changed'. *Status: verify first.*
+- **NP6** (detection misses, medium). C4 needs every claim's date of service inside Production's service box; the audit judges the claims it can see. *Status: verify first.*
+- **NP7** (audit overcounts, medium). The audit's whole check sums every 835 of a number across payers and years, so a reused number inflates the shortfall. *Status: verify first.*
+- **NP8** (audit overcounts, low). Lines the audit cannot compare or net, counted as money to post, that C4 explains or reaches only through its gates. *Status: verify first.*
+- **NP9** (other, medium). Production older than 14 days: C4 lists nothing, but the audit still judges with the old report's checks. *Status: verify first.*
+- **NP10** (detection misses, medium). An 835 with no trace number: C4 never reads it, and the audit counts it whole. *Status: verify first.*
+- **NP11** (state closes, medium). A REMIT_NOT_POSTED item exists but holds nothing: done by P4, or stale after a person worked it. *Status: verify first.*
+
+## The material in plans/progress/money-gaps/
+
+- `readers/`: the readers' results as JSON. `map_<kind>.json`: each way's mechanism, the code on both sides (file and
+  function), a proposed fix and its risk. `reproduce_<kind>.json`: each way's invented-data test and its verdict
+  (takebacks, denials and short payments only). Invented NPIs in them are written as "an invented NPI".
+- `scenarios/`: the reproducers' pytest files for takebacks, denials and short payments, kept for reading. Each asserts
+  the gaps that existed at main's 92ec068, so several fail on the branch by design (the fixes removed those gaps). To
+  run one: copy it to `tests/test_scratch_<kind>.py`; for short payments also copy `gapdiag_sp_helpers.py` to
+  `tests/gapdiag_sp_helpers.py`. Delete the copies after.
+- `probes/`: two aggregate probes for the private copy, drafts never run: `takeback_gaps.py` (the takeback gap by
+  mechanism) and `short_pay_mechanisms.py` (the short-payment gap by mechanism, through detection's own checks). Review
+  each before running it (they must print aggregates only, and open the copy without writing it), run them with
+  `python3 -I -B` on a measured copy after audit_probe.py, never on the live store.
+- `workflows/`: the two workflow scripts that ran the readers. `gap_diagnosis_1.js` (takebacks, denials, short
+  payments: map, reproduce, critic) ran whole except its critic. `gap_diagnosis_2.js` (written off by EMA, never
+  answered, never posted, second payer with open balance) mapped three kinds before a usage limit stopped it: its
+  second-payer map, its reproducers and its critic did not run. Before running either again, edit SCRATCH and TREE at the
+  top to folders of the new session, and point TREE at a checkout of the branch.

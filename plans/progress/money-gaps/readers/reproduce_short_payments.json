@@ -1,0 +1,151 @@
+{
+ "kind": "short_vs_payer_rate (money row short_payments)",
+ "how_detection_was_run": "The scratch pytest files are in the worktree, untracked and never committed. They build invented 835s with the repository's own segment builders (tests.test_remitwatch.remit and tests.test_sizes_and_rates.sv). Claim ids look like ZZ00T####C001, patients P#####, members M########. Each .RMT file holds 40 claims and is loaded with Store.ingest_835_paths. Plans, products and settings use real segments: REF*1L, REF*CE, CLP06, the CLP place of service, AMT*B6, SVC06, REF*6R, MOA MA15 and CAS. Detection is the real Detector(store, run_id, today).run(), sometimes run twice on different days. Items, work_state and state_rule were read from findings. Then selfcheck.self_audit(conn, today=..., force=True) ran, and its lines were read from selfcheck_audit_items (list, key, category, cents, finding_id). held_as for each gap came from sc._held_as(sc._line_entries(...)). Also read: the summary's gaps_by_holding, meta ema:wiring and detect:rate_past_due, and detection's yardsticks from a fresh Detector (load, build_baselines, _tier_from_837, usual_rate, _backed). Every scenario ran on three stores: the file store Store(path), the compact store Store(':memory:', compact=True), and the image (the compact store saved with to_bytes and reopened with from_bytes between detection and the audit). Results were identical on all three. Final run: 119 passed, on Python 3.13.18 with SQLite 3.53.1 only; the other three test environments were not run. REMITWATCH_MODE=server, with no Dropbox, TriZetto, mail or fax settings. One JSON observation per scenario and store kind is in /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/mine/final.jsonl. The helpers are in /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/gapdiag_sp_helpers.py. Copy it into tests/ to run the test files.",
+ "results": [
+  {
+   "id": "SP1",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "Plan split: UMR, with 12 groups paying $120 for 99214 and $90 for 99213, and group BIG001 paying $108 and $80 (12 lines each). Detection made no item; ema:wiring shows plans_with_own_schedule 1. Detection's usual_rate for the BIG001 lines equals their own allowed (10800 and 8000), basis 'in this claim's plan, which pays a schedule of its own', n=12. The audit counted 24 gap lines, 26400 cents, gaps_by_holding [no_item 24 / 26400]. K12: Anthem 17311, 4 lines at $511.54 among 60 at $660, plan TEST HMO PLAN, with the office state taken from same-day KY Medicare visits. The yardstick is 66000 (n=64, backed), yet there is no item: the ema count paid_product_own_amount is 4. The audit counted 4 gaps, 59384, no_item. NP variant: 3 NP 99213 lines in BIG001 at $68 (85% of the plan's $80). No item. The audit counted 27 gaps, 33000: the plan's 24 lines (26400) plus the 3 NP lines at 2200 each (0.756 of the group mode, outside the audit's 0.85 skip). Same result on file, compact and image.",
+   "refuted_or_caveat": "When the plan differs from the payer on one code only, detection does not read the plan apart. Its 12 lines became one SECOND_RATE item (work_now, owner_decision), and the gap took SP2's route: 12 gaps, 14400, no_item. The dollars are the same but the fix is different. The audit's mode is per payer group, code and year, and it reads no group number, REF*CE or product, so every plan with a schedule of its own is counted short against the payer's mode.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py; /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments_probes.py",
+   "test_name": "test_sp1_plan_split_employer_group_paid_its_own_schedule; test_sp1_k12_product_own_amount; test_sp1_variant_plan_differs_on_one_code; test_sp1_variant_np_at_85_percent_of_plan_rate; test_yardsticks_of_the_gap_lines"
+  },
+  {
+   "id": "SP2",
+   "reproduced": "yes",
+   "klass_confirmed": "key_mismatch",
+   "observed": "SECOND_RATE: work_now, state_rule owner_decision, open. pcn and svc are NULL, code 99213, and evidence holds 6 line_keys and 6 claims. Its index key is (None, '', '99213'). The audit counted the 6 lines as gaps: 12000, no_item. After the owner's decision (item accepted, owner_decision) the 6 lines are still gaps held as no_item. sc._covered on the item's own entry returns 'listed', so only the index misses the item. PROVIDER_RATE_GAP: work_now, owner_decision, pcn and svc NULL, evidence 12 lines and 12 claims; the audit counted 12 gaps, 12000, no_item. OLD_FEE_SCHEDULE: work_now, repricing, evidence 5 and 5; the audit counted 5 gaps, 5000, no_item. Same on all three stores.",
+   "refuted_or_caveat": "Confirmed as stated. _item_index files an item only under its own (bill_of(pcn), svc, code). These items carry their lines only in their evidence, which the index never reads. As a result, an owner's decision on such an item never moves its lines to 'reason'. The fix belongs in the audit (index the evidence line keys), not in detection.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py; /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments_probes.py",
+   "test_name": "test_sp2a_second_rate_lines_are_unfindable; test_sp2b_provider_rate_gap_lines_are_unfindable; test_sp2c_old_fee_schedule_lines_are_unfindable; test_sp2_the_owner_item_would_hold_its_lines_if_found"
+  },
+  {
+   "id": "SP3",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "POS 22, code 11102: 4 lines at $70 among 60 office lines at $100. Detection's r is None, with basis 'own 2026 amount for 11102 (unknown, facility setting): 4 of its 4 lines, too few for a rate of its own'. No item. The audit counted 4 gaps, 12000, no_item. POS 02 (telehealth, which is in codes.FACILITY_POS), code 99213 at $80 against $90: the same basis and no item. The audit counted 4 gaps, 4000, no_item.",
+   "refuted_or_caveat": "Detection only declines to rate these lines; it does not prove that $70 is the payer's facility rate. A facility line that really is underpaid, with too few lines for a rate of its own, is on no list, and the audit cannot tell it from a correct one. SHORT_PAY_SQL skips only facility bills (F prefix), not a facility place of service.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py",
+   "test_name": "test_sp3_facility_pos; test_sp3_telehealth_pos02"
+  },
+  {
+   "id": "SP4",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "3 claims for 99213: charge $150, paid $50, CO-45 60, PR-3 40, and AMT*B6 $50 (equal to paid), among 60 lines at $90. Detection's load corrects allowed to charge minus CO, OA and PI, which gives 9000, the rate, so there is no item. The audit reads the raw B6 of 5000 and counted 3 gaps of 4000 each (12000), no_item. Control with B6 $90: no gap, and the lines are not among the audit's lines.",
+   "refuted_or_caveat": "Variant with no AMT*B6 at all: lines.allowed_cents is NULL. The audit's rule skips the line (allowed <= 0) and leaves it out of its modes; no gap. A truly short line with no B6 is blind to both rules (see other_findings).",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py",
+   "test_name": "test_sp4_b6_repeats_paid_beside_patient_share; test_sp4_control_b6_true_allowed; test_sp4_variant_no_b6"
+  },
+  {
+   "id": "SP5",
+   "reproduced": "yes",
+   "klass_confirmed": "state_closes (the items' closures are right; the audit reads only the first answer)",
+   "observed": "Reversal (CLP02 22) and payment again at $90: the item is done and resolved, state_rule auto_closed, with an auto_note. The audit counted 1 gap, 2000, held as closed_by_remitwatch. Supplemental payment of $20 (OA-B13 70, B6 90): the same, done and auto_closed, with a gap of 2000 held as closed_by_remitwatch. MA15 split of one line control number (REF*6R) into a $70 piece and a $20 piece: both pieces' items are done as paid_in_full_split. The audit keeps one piece by row order: a gap of 2000 when the $70 piece comes first, and 7000 when the $20 piece comes first, both held as closed_by_remitwatch.",
+   "refuted_or_caveat": "A corrected claim paid in full under a new suffix (C002) with no reversal is not a gap. The first answer's item stays work_now with state_rule possible_overpayment and shortfall 0, and the audit counts the line as listed and short 2000. paid_in_full_ema was not tested.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py; /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments_probes.py",
+   "test_name": "test_sp5_reversed_and_paid_again; test_sp5_variant_supplemental_payment; test_sp5_variant_corrected_claim_paid; test_sp5_variant_ma15_split; test_sp5_variant_ma15_split_smaller_piece_first"
+  },
+  {
+   "id": "SP6",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts (measured by detection's own evidence rule)",
+   "observed": "Code 17110: 15 lines at $100 and 1 line at $80. Detection's usual_rate is 10000 on n=16, share 0.9375, but _backed is False (it needs 20 clean lines), so there is no item. The audit (n >= 8 and a 60% share) counted 1 gap, 2000, no_item. Control with 25 lines at $100: UNDERPAID_VS_OWN_RATE, work_now; the audit holds it listed at 2000.",
+   "refuted_or_caveat": "The threshold is a policy choice: detection needs 20 lines, the audit 8. The $20 may well be recoverable, so the audit and detection should share one evidence rule.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py",
+   "test_name": "test_sp6_thin_rate; test_sp6_control_rate_on_26_lines"
+  },
+  {
+   "id": "SP7",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "Anthem, code 99214: 120 lines filed CLP06 12 at $120, 25 lines filed CLP06 16 at $95, and 6 lines filed CLP06 12 whose REF*CE names TEST MEDICARE ADVANTAGE PPO, at $95. Detection's yardstick for the 6 lines is 9500, basis 'Anthem / BCBS Medicare Advantage usual 2026 rate for 99214 (physician, n=31)', backed, so there is no item. The audit's _group_kind reads CLP06 only; it counted 6 gaps of 2500 (15000), no_item.",
+   "refuted_or_caveat": "Only the plan-name route (REF*CE naming Medicare Advantage) was run.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py",
+   "test_name": "test_sp7_ma_plan_filed_as_commercial"
+  },
+  {
+   "id": "SP8",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "One claim: 11602 paid $250 (its rate) and 11402 paid $90, which is 45% of its $200 rate, with CO-59 110. Detection holds a rank-2 line to the policy share less 0.07 (0.43), so there is no item. The audit's MPPR skip works only near 0.5, 0.75 and 0.25 (within 0.02); it counted 1 gap, 11000, no_item. Control at 40% ($80): MPPR_EXCESS, work_now, expected 10000, shortfall 2000. The audit holds that line listed, but at 12000 cents.",
+   "refuted_or_caveat": "Newly run; the earlier reader had not run it. The audit does not read CARC 59, the payer's own multiple-procedure code. It also measures a listed MPPR line at the full-rate gap (12000) where the item claims 2000, so the dollars it counts as covered are overstated.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py; /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments_probes.py",
+   "test_name": "test_sp8_second_procedure_at_45_percent; test_sp8_control_cut_to_40_percent_is_listed"
+  },
+  {
+   "id": "SP9",
+   "reproduced": "yes",
+   "klass_confirmed": "owner_question",
+   "observed": "99214 paid $96 among 60 lines at $100, so 4% ($4) short. Detection's one-off floor ($2 and 5%) makes no item. The audit's floor (max of $2 and 3% of the rate) counted 1 gap, 400, no_item.",
+   "refuted_or_caveat": "Which floor is right is the owner's decision ('recouping even $1 is worth it', against rounding noise). The audit and detection should use the same one.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py",
+   "test_name": "test_sp9_short_by_4_percent"
+  },
+  {
+   "id": "SP10",
+   "reproduced": "yes",
+   "klass_confirmed": "owner_question",
+   "observed": "Devoted Health Medicare Advantage (CLP06 16), 99213 paid $70 against $90 on 2026-04-10, analysed on 2026-06-12. Detection's save dropped the new rate item because its target appeal_deadline had passed (T-N4), so there is no item. meta detect:rate_past_due shows items 1, open_items 1, open_cents 2000. The audit dates the line by the payer's last day and counted 1 gap, 2000, no_item. Controls: analysed on 2026-06-05 it is listed; analysed on 2026-06-16 (past the last day) the audit shows it past_window at 2000 and rate_past_due open is 0. WellCare of Kentucky Medicaid analysed on 2026-07-20: no item, rate_past_due open 1 item / 2000, gap 2000 no_item.",
+   "refuted_or_caveat": "The band between the target and the payer's last day, using the audit's facts with payment on 2026-04-15: WellCare of KY Medicaid 65 days (Jun 14 to Aug 18); Anthem Medicaid with a plan naming KY 35 (Jul 14 to Aug 18); Aetna Medicaid outside KY 90 (Jul 14 to Oct 12); Aetna Better Health of KY, Devoted, WellCare Medicare Advantage and KY Medicaid 5; Anthem commercial, UHC, UMR, Humana and KY Medicare 0. Aetna and Cigna commercial and Anthem Medicare Advantage have no window of their own, so no band. The dropped items are counted in meta but are on no list.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py; /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments_probes.py",
+   "test_name": "test_sp10_rate_item_past_target_not_made; test_sp10_control_before_target; test_sp10_control_after_last_day; test_sp10_variant_ky_medicaid_plan_band"
+  },
+  {
+   "id": "SP11",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "99213 charged $80 and allowed $80 in full, among 60 lines at $90. Detection skips a line allowed exactly its charge, so there is no item. The audit counted 1 gap, 1000, no_item. Variant charged $85 and allowed $80: UNDERPAID_VS_OWN_RATE listed with expected 8500 (the rate capped at the charge) and shortfall 500. The audit holds it listed at 1000.",
+   "refuted_or_caveat": "The audit neither skips a line allowed in full nor caps the rate at the charge. The listed variant shows its dollars running above the item's.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py",
+   "test_name": "test_sp11_allowed_equals_charge; test_sp11_variant_short_up_to_the_charge"
+  },
+  {
+   "id": "SP12",
+   "reproduced": "yes",
+   "klass_confirmed": "other",
+   "observed": "11102 charged $150 and paid $70, with CO-45 50, CO-97 30 and B6 70, among 60 lines at $100. The claim has no finding of any kind: the rate rules skip paid lines with CARC B10, 97, 236 or 234, and the bundling rules do not list it. The audit counted 1 gap, 3000, no_item.",
+   "refuted_or_caveat": "Whether the $30 is recoverable depends on whether the bundling was wrong, which is a modifier question. Neither the rules nor the audit read that, and the audit reads no reason code at all. This needs a rule or the owner's decision.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py",
+   "test_name": "test_sp12_partial_97_cut"
+  },
+  {
+   "id": "SP13",
+   "reproduced": "partly",
+   "klass_confirmed": "other (a recode up is audit_overcounts; a recode on a readjudicated claim is a detection skip)",
+   "observed": "The reader's own scenario is NOT a gap: billed 99214, SVC01 99213 paid $70, with 99213's rate at $90. Detection lists DOWNCODE_SVC06 (work_now) and the audit holds the line listed at 2000. Gaps appear only where detection makes no item. (1) Recoded up: billed 99212 (rate $60), SVC01 99213 paid $70 (99213's rate $90). No item, because CODE_CHANGED needs the billed code's rate above the allowed. The audit counted a gap of 2000, no_item. (2) Recode on a reprocessed claim: billed 99214, CO-45 60, OA-B13 20, B6 70. Detection skips code changes on a B13 claim, so there is no item; the audit counted a gap of 2000, no_item. A modifier carried only in SVC06 (billed 11102-52, SVC01 11102, paid $60 against $100) is refuted as a gap: detection lists UNDERPAID_VS_OWN_RATE work_now and the audit holds it listed at 4000.",
+   "refuted_or_caveat": "The recode-up gap is the audit overcounting: the practice billed 99212 and was paid above that code's rate. In the B13 case the $20 already paid makes the line whole against $90, and the audit ignores OA-B13. The -52 case is listed by both rules, but it is probably wasted work, since a reduced-service modifier explains the cut. That is a question of list accuracy, not coverage.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py; /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments_probes.py",
+   "test_name": "test_sp13_recoded_line; test_sp13_variant_recoded_up_no_item; test_sp13_variant_recoded_on_reprocessed_claim; test_sp13_variant_modifier_only_in_svc06"
+  },
+  {
+   "id": "SP14",
+   "reproduced": "partly",
+   "klass_confirmed": "other (transient)",
+   "observed": "A file loaded after the newest detection: the forced audit counted 1 gap, 2000, no_item. After detection the same line is UNDERPAID_VS_OWN_RATE work_now and the audit holds it listed at 2000. From reading the code: the server's weekly audit runs in the cycle after detection, and the cycle analyses whenever anything changed or an analysis is owed (pipeline.py about 947 and 1007). Vercel's weekly audit runs only in a settled run that did not analyse, with nothing deferred or left to read (cloud.py about 2802 to 2817). So neither weekly audit meets unanalysed lines.",
+   "refuted_or_caveat": "Only the on-demand audit can judge unanalysed lines. On the server, /api/ops/selfcheck/audit takes the cycle's lock but does not check analysis_owed, so lines owed after a failed or killed detection are judged first. On Vercel, the journal fold applies the audit request (apply_request) before that run's detection, so a request that lands while detection is deferred (cloud:detect_pending) judges lines not yet analysed. Neither route was run end to end; only the store-level effect was.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py",
+   "test_name": "test_sp14_line_loaded_after_the_newest_analysis"
+  },
+  {
+   "id": "SP15",
+   "reproduced": "yes",
+   "klass_confirmed": "state_closes (the item's expiry is right; the audit's window is the wrong one)",
+   "observed": "Anthem, REF*CE KENTUCKY PPO: 99213 paid $70 with CO-45 60 and CO-50 20, among 60 lines at $90, paid 2026-04-15. Detection on 2026-06-15 made UNDERPAID_VS_OWN_RATE work_now with deadline 2026-10-12 (the 180-day window for CARC 50). Detection on 2026-11-02 left it expired, state_rule expired. The audit on 2026-11-02 counted 1 gap, 2000, held as expired. The audit's own deadline is 2028-04-15, Anthem's two-year payment dispute, because _rule_facts passes no reason code and no procedure code.",
+   "refuted_or_caveat": "Only the reason-code route was run. cant_check and a difference in office state were not built. The fix belongs in the audit: pass the line's reason codes and code to _appeal_end.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments_probes.py",
+   "test_name": "test_sp15_item_expired_on_its_reason_codes_window"
+  },
+  {
+   "id": "SP16",
+   "reproduced": "not_tested",
+   "klass_confirmed": "detection_misses (not confirmed)",
+   "observed": "Only the control was run: 60 lines at $90 and one at $70 gave UNDERPAID_VS_OWN_RATE work_now (state_rule open), and the audit holds the line listed at 2000, on file, compact and image. Every gap line built for SP1 to SP15 had a named cause. No gap was left without one.",
+   "refuted_or_caveat": "Residue cannot be shown with invented data alone. A related blind spot was found: a truly short line with no AMT*B6 ($30 paid plus $40 patient share, $70 against $90) gets no item and is also outside the audit's count (allowed NULL), so neither figure shows it (see other_findings).",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments.py; /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/test_scratch_gapdiag_short_payments_probes.py",
+   "test_name": "test_control_a_one_off_short_line_is_listed; test_other_short_line_with_no_b6"
+  }
+ ],
+ "other_findings": "1. Blind to both rules: a short line with no AMT*B6. 99213, charge $150, paid $30, PR-3 40, CO-45 80, against a $90 rate. lines.allowed_cents stays NULL. Detection's rate rules need allowed > 0 (detect.py about 7166) and the audit skips allowed <= 0. So the $20, hidden inside CO-45, is on no list and outside the audit's count (test_other_short_line_with_no_b6). Possible fix: when B6 is missing, take allowed as charge minus CO, OA and PI for both rules, as load already does when B6 equals paid.\n2. Listed but never measured. A physician's line allowed at 85% of the payer's rate is listed by detection (UNDERPAID_VS_OWN_RATE, work_now, shortfall 1500). The audit's 0.85 +/- 0.02 skip applies to any code and reads no clinician type, so the line never enters the audit and the coverage share neither credits nor counts it (test_note_physician_at_85_percent_is_listed_but_never_counted_by_the_audit).\n3. Split claims. For an MA15 split, _one_per_kind keeps one piece by row order and measures it against the whole line's rate: 7000 for the $20 piece instead of the line's 2000. The pieces are never summed.\n4. A corrected claim paid in full under a new suffix with no reversal stays in Work now as possible_overpayment (shortfall 0). The audit counts it as listed and short $20.\n5. The audit's listed dollars are overstated. They are not capped at the charge ($10 where the item is $5), and an MPPR line is measured at the full-rate gap (12000 where the MPPR_EXCESS item is 2000). The dollar side of the coverage share is inflated.\n6. Probably wasted work: detection lists a line whose -52 modifier appears only in SVC06 as an underpayment, because pricing_mod reads SVC01 only.\n7. A plan with a schedule of its own that differs from the payer on one code only becomes SECOND_RATE, and its lines then take SP2's route (no_item gaps).\n8. The T-N4 band is largest for Kentucky Medicaid plans (WellCare of Kentucky 65 days, Anthem Kentucky Medicaid 35) and for Aetna Medicaid outside Kentucky (90). Items dropped there are counted only in meta detect:rate_past_due.\n9. The audit's short-pay rule reads no reason codes. CARC 59 (a payer's multiple-procedure cut), 97 and the other bundling codes, 50 (clinical windows) and OA-B13 (paid before) all lead it to count lines short that detection rightly leaves alone, or to date them wrongly.\n10. The on-demand audit can run before an analysis is done (SP14), and its figures stand until the next audit.\nNo other way a line landed on no list was seen. All scratch files are untracked in the worktree and were neither committed nor pushed; copies are in /tmp/claude-0/s/301116028638/scratchpad/gapdiag/short_payments/."
+}

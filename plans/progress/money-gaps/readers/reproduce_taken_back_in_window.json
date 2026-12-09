@@ -1,0 +1,160 @@
+{
+ "kind": "taken_back_in_window",
+ "how_detection_was_run": "Every scenario is built from real 835 text, using the repository's builders (tests/test_remitwatch.remit with CLP, SVC, CAS and AMT segments, plus CLP07 and SVC06 where needed). The text is ingested by Store.ingest_835_paths. Each scenario runs on two stores: the file store and the compact in-memory store (Store(':memory:', compact=True)). Where a mechanism needs them, invented EMA rows (ema_lines, ema_line_payments, ema_link_map, ema_claim_links) and a claims_837 void row are written straight into the store.\n\nEvery scenario starts the same way: Anthem's usual payment for 17311 is $1,200, from 25 invented paid lines. It then adds the scenario's remittances, runs the real detection with Detector(store, run_id, today='2026-11-24').run(), and then runs the real audit with selfcheck.self_audit(conn, today, force=True). Item states come from the code, never from add_item. The tests read:\n- the findings: signal, work_state, state_rule, shortfall_cents, auto_note, appeal_deadline;\n- every audit list, through audit_lists (selfcheck_audit_items);\n- held_as, from _held_as(_line_entries(...)), cross-checked in every test against the summary's gaps_by_holding;\n- REVERSALS_NOT_ON_FILE_META;\n- det.standing and det.ema_counts.\n\nTB5 and TB6 also run as two-run scenarios: detection runs on an earlier day, the later remittance is added, and detection runs again.\n\nTest file: /tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py, a copy of tests/test_scratch_gapdiag_takebacks.py in worktree /home/user/Billing-Optimizer/.claude/worktrees/wf_6db4dc86-02e-4. 50 tests on 2 store kinds: 100 passed in about 13 s with `env -u ANTHROPIC_BASE_URL python3 -m pytest -q -p no:cacheprovider -o tmp_path_retention_policy=failed <file>`. Nothing was committed: git status shows only that untracked file, and git diff is empty. The earlier reader's files in the same folder were left untouched.",
+ "results": [
+  {
+   "id": "TB1",
+   "reproduced": "yes",
+   "klass_confirmed": "key_mismatch",
+   "observed": "Scenario: reversal (CLP02 22), then a CLP02 4 claim whose 17311 line pays $0 (run with CO-27 and with CO-45). Detection: no TAKEBACK. CLAIM_DENIED_UNPAID is work_now (rule open, $1,200, procedure_code NULL). Audit: gap ZZ00T0001|2026-06-01|17311, $1,200, deadline 2028-09-01, held_as no_item; gaps_by_holding no_item 1/$1,200. _covered(idx['whole']['ZZ00T0001']) is 'listed'. With CO-27, _cov_all makes two lines for the key: denial_in_window $1,200 held 'listed' (through the whole-claim fallback) and taken_back_in_window $1,200 held None. _one_per_kind keeps the takeback line. Control: a status 4 at the claim level only, with no SVC, gives TAKEBACK work_now plus CLAIM_DENIED_UNPAID, and the line is listed.",
+   "refuted_or_caveat": "With CO-45 on the status-4 line, the audit's own denial rule makes no line (CO-45 is routine to it), so only the takeback rule counts it; the claim item still holds the bill. The proposed fix as written is incomplete. Letting _line_entries read idx['whole'] alone (DENIAL_CATEGORIES monkeypatched) still leaves a gap, now named held_as work_now. The reason: self_audit splits listed from gap by the 'held' each rule sets, and _cov_takebacks sets it with _held(idx, key), which reads the service only. When _cov_takebacks' lines also go through _line_held, the line is listed and the gap is gone.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb1_a_whole_claim_redenial_after_the_reversal_is_listed_on_the_claim_item_the_takeback_kind_cannot_see[27,45]; test_tb1_the_proposed_fix_needs_the_rules_own_held_too; test_tb1_control_a_claim_level_status_4_with_no_line_leaves_the_takeback_listed"
+  },
+  {
+   "id": "TB2",
+   "reproduced": "yes",
+   "klass_confirmed": "detection_misses for (b); (a) and (c) not settled by the 835s alone",
+   "observed": "(b) Paid by ANTHEM/ANTHM with CLP07 PCX1; reversed by ANTHEM BLUE CROSS/ANTH2 with PCX7. No item. det.standing still holds the $1,200 payment. The Data-tab meta has older_cents 120000 and cents 0. Gap $1,200, no_item, 2028-09-01. Boundary: ANTH2 with the same name ANTHEM, or with the same CLP07 PCX1, pairs the reversal; TAKEBACK work_now, line listed. (a) Reversal of $1,150 against a $1,200 payment: no item; gap $1,150 no_item; not-on-file cents 115000 (not in the older bucket). (c) Only the reversal is on file: no item; gap $1,200 no_item; not-on-file cents 120000 (not older, because ANTHM's first remittance on file is before the date of service).",
+   "refuted_or_caveat": "(b) needs payer id, payer name and CLP07 all to differ from the payment's. Only a reversal under a payer id first seen at the reversal lands in the 'older' bucket. For (a), the run cannot tell T-I5's reading (another version's $1,150 payment off file, so the $1,200 stands and nothing is owed) from a partial take. For (c), whether the money is recoverable depends on off-feed payments that EMA would show. Neither was tested with EMA rows.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb2b_a_reversal_under_another_payer_id_name_and_claim_number_is_paired_with_nothing; test_tb2b_boundary_the_same_payer_name_or_the_same_payer_claim_number_pairs_it; test_tb2a_a_reversal_of_another_amount_is_paired_with_nothing; test_tb2c_a_reversal_whose_payment_is_not_on_file_with_nothing_paid_since"
+  },
+  {
+   "id": "TB3",
+   "reproduced": "partly",
+   "klass_confirmed": "audit_overcounts for an original not on file; detection_misses for two reversals on two payments",
+   "observed": "(1) Only the 09-01 remittance is on file: -$1,200 and +$1,200 (PCX2). No item; gap $1,200 no_item; not-on-file $1,200. The correction pays the service, so this is an overcount. (2) Paid 06-15, reversed 09-01, reversed again 09-02 on another payment (its own trace number), paid again 09-15. Both transactions stand. The lines on file net to $0. No item; gap $1,200 no_item, deadline 2028-09-02; not-on-file $1,200. (3) The same file sent again (same trace, date and content) is skipped at ingest by its content fingerprint: one reversal is on file and the TAKEBACK is listed at $1,200. (4) A copy with the same trace number but another payment date stands (supersession groups by payer, trace and date). With the re-payment it gives a gap of $1,200 no_item. (5) Two reversals on two payments with nothing paid again: TAKEBACK work_now $1,200, but the audit's listed line is $2,400.",
+   "refuted_or_caveat": "The reader's money truth for the second-reversal case ('detection is right, nothing to recover') is refuted when the two reversals come on different payments with distinct trace numbers. The payer took $1,200 twice and paid once, so the service nets to $0: the audit's $1,200 is right, and detection lists nothing (the Data tab only). A re-delivered copy reaches the audit only when it carries another payment date. The probe's 'second_reversal' label should split by trace number and date rather than count every second reversal as TB3.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb3_original_not_on_file_and_its_same_day_correction; test_tb3_two_reversals_on_two_payments_then_paid_again_net_to_nothing_and_the_audit_is_right; test_tb3_a_copy_of_the_reversal_file_with_the_same_trace_and_date_is_dropped_at_ingest; test_tb3_a_copy_with_the_same_trace_but_another_payment_date_stands_and_is_counted_twice; test_tb3_two_reversals_not_paid_again_are_listed_at_twice_the_payment"
+  },
+  {
+   "id": "TB4",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "Scenario: reversal, then a CLP02 1 answer paying $0 with CO-45 $600, PR-1 $1,200 and AMT B6 $1,200. No item of any kind. Gap $1,200, no_item, 2028-09-01. With EMA's line added (takeback posted, pat_paid_joined 120000, balance 0, paid): still no item and the same $1,200 no_item gap.",
+   "refuted_or_caveat": "None. The money is the patient's deductible, not a payer's.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb4_reprocessed_to_the_patients_deductible_is_a_takeback_gap; test_tb4_the_same_when_ema_shows_the_patient_paid_it"
+  },
+  {
+   "id": "TB5",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts (plus a detection closure on token payments)",
+   "observed": "Anthem's $1,200 reversed on 09-01; KY MEDICARE (MCRKY, CLP06 MB) paid $450 as primary on 09-20. No item; gap $750 no_item. Two runs (TAKEBACK work_now on 09-10, then the payment arrives): the TAKEBACK becomes resolved/done/auto_closed with auto_note 'Paid on a later remittance ... $450.00'; gap $750 closed_by_remitwatch. A token $5 primary payment with no Medicare usual on file: no item; gap $1,195 no_item. In two runs the $5 payment also closes the listed $1,200 TAKEBACK (auto_closed); gap $1,195 closed_by_remitwatch. With Medicare's usual of $450 on file, UNDERPAID_VS_OWN_RATE $445 is work_now and the line is listed at $1,195.",
+   "refuted_or_caveat": "The run cannot prove $450 is the right primary's price. The token-payment weakness is real: any standing primary payment covers and closes a takeback, whatever its amount. On real data it is masked wherever the covering payer has a usual rate, because an underpayment item then lists the line.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb5_paid_since_by_another_payer_as_primary_under_half; test_tb5_a_takeback_listed_before_is_closed_by_the_other_payers_payment[450.00,5.00]; test_tb5_a_token_primary_payment_covers_the_takeback_when_no_usual_sizes_it; test_tb5_a_token_primary_payment_is_listed_as_an_underpayment_when_its_payers_usual_is_on_file"
+  },
+  {
+   "id": "TB6",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "Anthem's usual is $480. It paid $1,200, then on 09-01 reversed it and paid $480 (PCX2). No item; gap $720 no_item. Two runs (TAKEBACK listed on 10-01, then $480 on 10-15): resolved/done/auto_closed; gap $720 closed_by_remitwatch. Control with a usual of $1,200: UNDERPAID_VS_OWN_RATE $720 work_now and the line is listed at $720.",
+   "refuted_or_caveat": "The case with no usual on file (the reader's 'possible miss') was not run.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb6_an_overpayment_taken_back_and_paid_again_at_the_usual_rate; test_tb6_a_takeback_listed_before_is_closed_by_the_lower_repayment; test_tb6_control_a_repayment_below_the_usual_rate_is_listed_as_an_underpayment"
+  },
+  {
+   "id": "TB7",
+   "reproduced": "yes",
+   "klass_confirmed": "detection_misses",
+   "observed": "Scenario: reversal, then a CLP02 1 answer paying $0 with the whole $1,800 charge as CO-45 and no AMT. No item; gap $1,200 no_item; det.ema_counts['co45_answered_elsewhere'] == 1. With OA-23 at the whole charge instead: no item; gap $1,200 no_item. Control: the same CO-45 answer with no earlier payment gives DENIED_OTHER work_now $1,200 and the counter stays 0. The only 'answer elsewhere' is the payment the reversal took back.",
+   "refuted_or_caveat": "Whether a $0 CO-45 after a reversal is recoverable or a correct $0 contract (for example a global period) is a judgment call. By detection's own rule it would be listed.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb7_reprocessed_to_nothing_with_a_reason_no_rule_lists[CO*45,OA*23]; test_tb7_control_the_same_whole_charge_co45_with_no_payment_before_it_is_listed"
+  },
+  {
+   "id": "TB8",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "EMA postings: +$1,200 (in an 835), -$1,200 (in an 835), and +$1,200 on 10-05 on check 660000004 (in_835 0); balance 0, status paid. TAKEBACK done (repaid_after_takeback). Gap $1,200 held_as done.",
+   "refuted_or_caveat": "The settled_in_ema path on a re-denial's own item was not run.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb8_paid_again_outside_the_835s_is_done_with_its_proof_and_a_gap_to_the_audit"
+  },
+  {
+   "id": "TB9",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts for (a) and (b); key_mismatch for (c)",
+   "observed": "(a) 14301 paid, then reversed, with 14021 paid on the same claim: TAKEBACK (14301) done (takeback_netted); gap ZZ00T0001|2026-06-01|14301 $1,200 held_as done. (b) Billed again on ZZ00T0002C001 (same invented member) and paid: no item; gap $1,200 no_item on ZZ00T0001. (c) Billed again and denied there. CO-18 gives DENIED_DUPLICATE_UNPAID work_now ($600) on ZZ00T0002C001; CO-29 gives DENIED_TIMELY_FILING work_now ($600). In both, the gap of $1,200 no_item stays on ZZ00T0001. With CO-18 the audit also lists ZZ00T0002's denial line ($1,200).",
+   "refuted_or_caveat": "None. The new bill's denial items are sized at $600 against the audit's $1,200.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb9a_paid_again_under_another_code_on_the_same_claim; test_tb9b_billed_again_on_another_bill_of_the_same_patient_and_paid_there; test_tb9c_billed_again_and_denied_there_is_listed_under_the_new_bill_only[18,29]"
+  },
+  {
+   "id": "TB10",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts (the patient's money); how the line is held depends on EMA's line",
+   "observed": "Re-denial with PR-204 and no EMA line: DENIED_PLAN_EXCLUSION cant_check (cant_check_patient); gap $1,200 held_as cant_check. EMA line showing the patient paid $1,800: done (moved_to_patient); gap $1,200 held_as done. EMA line with the patient's balance open: work_now (bill_patient_denial); the line is listed and there is no gap.",
+   "refuted_or_caveat": "On a store whose EMA Production lines cover the date (the live store), the cant_check holding mostly turns into listed (bill the patient) or done (the patient paid). When listed, the audit counts $1,200 of payer takeback as listed under an item that bills the patient $1,800.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb10_redenied_pr204_with_no_ema_line_is_cant_check; test_tb10_redenied_pr204_the_patient_paid_in_ema_is_done; test_tb10_redenied_pr204_the_patients_balance_open_in_ema_is_listed_to_bill_the_patient"
+  },
+  {
+   "id": "TB11",
+   "reproduced": "yes",
+   "klass_confirmed": "owner_question",
+   "observed": "KENTUCKY MEDICAID (KYMCD, CLP06 MC) paid, then reversed on 09-01, nothing since. TAKEBACK is expired (rule expired, appeal_deadline 2026-10-01, 30 days from the takeback). Audit gap $1,200, deadline 2027-06-01 (12 months from the date of service), held_as expired. In the Anthem control the TAKEBACK's appeal_deadline equals the audit's (2028-09-01).",
+   "refuted_or_caveat": "None. Which window applies is the owner's call; detection and the audit disagree only for this payer among those tried.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb11_kentucky_medicaid_takeback_expired_by_detection_open_to_the_audit; test_control_a_plain_takeback_is_listed"
+  },
+  {
+   "id": "TB12",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "A void 837 (frequency 8) on 2026-08-20, between the payment and the reversal: no item; gap $1,200 no_item. The same scenario without the void (the control) gives TAKEBACK work_now and the line listed.",
+   "refuted_or_caveat": "The audit is right only if the void itself was a mistake.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb12_the_practice_voided_the_claim_before_the_payer_took_the_payment_back; test_control_a_plain_takeback_is_listed"
+  },
+  {
+   "id": "TB13",
+   "reproduced": "yes",
+   "klass_confirmed": "state_closes (detection is wrong)",
+   "observed": "EMA posted the original (in an 835), never the takeback, and $50 from a second payer on 10-01 (in_835 0). The EMA line shows ins_paid $1,250, balance $550, pending. TAKEBACK done (repaid_after_takeback). Gap $1,200 held_as done. The postings after the takeback and off the 835s sum to $50, under 95% of $1,200. Control: the same with EMA's -$1,200 takeback posting gives TAKEBACK work_now and the line listed.",
+   "refuted_or_caveat": "It needs EMA to have missed the takeback. The cause is the sum in states.py, which adds every EMA posting of the line instead of only those after the takeback.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb13_a_small_later_posting_closes_a_takeback_ema_never_posted; test_tb13_control_with_the_takeback_posted_in_ema_the_takeback_stays_listed"
+  },
+  {
+   "id": "TB14",
+   "reproduced": "yes",
+   "klass_confirmed": "key_mismatch (an overcount in (a))",
+   "observed": "(a) The payment has no SVC06; the reversal and the re-payment carry SVC06 17312. No item; gap ZZ00T0001|2026-06-01|17312 $1,200 no_item. (b) Only the reversal carries SVC06: TAKEBACK work_now under 17311; gap under 17312, $1,200 no_item; nothing listed.",
+   "refuted_or_caveat": "None.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb14_svc06_on_the_reversal_and_the_repayment_only; test_tb14_svc06_on_the_reversal_only_the_takeback_is_listed_under_the_other_code"
+  },
+  {
+   "id": "TB15",
+   "reproduced": "partly",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "Medicare denied CO-50 on 06-10; a second payer paid $240 (CLP02 2) on 06-20 and took it back on 09-01. TAKEBACK done (second_share_taken_back_correctly). Medicare's DENIED_MEDICAL_NECESSITY stays work_now 'open_late' (a Medicare reopening, one year from its remittance, to 2027-06-10), so the line is listed at $240. With TESTGAP as the second payer (180-day default, audit deadline 2027-02-28) it is listed on every day tried (2026-11-24, 2027-02-20). With Anthem as the second payer (730 days, to 2028-09-01) it is listed on 2027-06-09; from 2027-06-12 the denial is expired and the gap is $240 held_as expired.",
+   "refuted_or_caveat": "'Past Medicare's 120 days' does not open the gap. Detection keeps the denial listed through the one-year reopening window. The gap needs a second payer's takeback window that outlasts the first payer's last window, or a first payer's denial that was closed.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb15_a_180_day_second_payer_the_first_payers_denial_stays_listed_through_the_takeback_window; test_tb15_a_730_day_second_payer_outlasts_the_first_payers_denial[2027-06-09,2027-06-12,2027-08-01]"
+  },
+  {
+   "id": "TB16",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts (detection and the audit follow different policies)",
+   "observed": "G2211 paid $16 (charge $30), then reversed. No item. Gap ZZ00T0001|2026-06-01|G2211 $16 no_item.",
+   "refuted_or_caveat": "None.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb16_g2211_taken_back_detection_lists_none_by_policy"
+  },
+  {
+   "id": "TB17",
+   "reproduced": "yes",
+   "klass_confirmed": "key_mismatch",
+   "observed": "Claim id TEST1234C1, paid $200 (usual $200), then reversed. TAKEBACK work_now $200 under TEST1234C1, because selfcheck.bill_of keeps an id outside EMA's shape whole. The audit's key, from _bill_sql, is TEST1234|2026-06-01|17311. Gap $200 no_item.",
+   "refuted_or_caveat": "The reader marked this 'not run'; it is now run. With a usual of $1,200 an UNDERPAID item also appears (see other findings), so the test uses a usual of $200.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/test_scratch_gapdiag_takebacks.py",
+   "test_name": "test_tb17_a_claim_id_outside_emas_shape_is_two_bills_to_the_audit"
+  }
+ ],
+ "other_findings": "Seen while running these scenarios:\n\n1. Double listing (not a gap). Anthem paid $480 against a usual of $1,200, then took the $480 back in full, with nothing else on file. Both UNDERPAID_VS_OWN_RATE ($1,200, rule follow_up_due) and TAKEBACK ($480) are work_now: $1,680 on one $1,200 service. The underpayment is folded into the takeback (taken_back_on_denial) only when a listed denial carries the service. Test: test_other_an_underpayment_measured_on_a_payment_taken_back_in_full_stays_listed_beside_the_takeback.\n\n2. The TB1 fix is incomplete as written. self_audit decides listed or gap by the 'held' each rule sets, and _cov_takebacks sets it with _held(idx, key), which reads the service's items only. Changing _line_entries alone leaves the gap and only renames its holding to 'work_now'. Routing _cov_takebacks' lines through _line_held lists the line.\n\n3. How the store treats copies of a remittance. A file sent again with the same content is skipped at ingest by its content fingerprint. Versions on the same payer, trace and date are superseded. A copy with the same trace but another payment date stands, and both the audit and the ledger count it as a second take.\n\n4. Listed figures that are not the item's money:\n- Two reversals on two payments with nothing paid again: the line is listed at $2,400, but the TAKEBACK carries $1,200; the second $1,200 is only on the Data tab.\n- A PR-204 re-denial with EMA's balance open: $1,200 of payer takeback is listed under an item that bills the patient $1,800.\n- A $5 Medicare primary payment with a Medicare usual on file: $1,195 is listed under a $445 underpayment item.\n\n5. With CO-45 on a status-4 line, the audit's own denial rule makes no line (CO-45 is routine to it). Only the takeback rule counts the line.\n\n6. Windows: in the Anthem control the TAKEBACK's deadline equals the audit's (2028-09-01); among the payers tried, only Kentucky Medicaid differs (TB11).\n\nNo real data was read, and no probe was run on the private copy."
+}

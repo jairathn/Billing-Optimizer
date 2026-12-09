@@ -1,0 +1,133 @@
+{
+ "kind": "denial_in_window",
+ "how_detection_was_run": "One scratch file in my worktree, tests/test_scratch_gapdiag_denials.py. It is untracked and was never committed or pushed. A copy is at /tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py; the reader's exp1-4.py in that folder were left as they were.\n\nHow the scenarios were built: invented 835 rows through tests/test_selfcheck.py's Kind, remit and ema_line, plus small local helpers that write the store's own tables:\n- usual: n paid one-unit lines that set the payer's usual amount;\n- who: an invented member id and name on a claim;\n- claim_adj: a claim-level adjustment;\n- sent837: claims_837 and lines_837 rows.\nThe payers were TESTCARE HEALTH (CI) and OTHERPLAN SUPPLEMENT as the second payer, plus an Aetna-named and an Anthem-named payer where codes.py or rarely_paid key on those names. Ids look like ZZ00T0101C001.\n\nHow detection ran: the real code, remitwatch.detect.Detector(store, run_id, today=...).run(), with every pass, the save and the states. No add_item anywhere. DN3 and DN11 ran detection twice (2026-03-01 or 2026-10-05, then 2026-11-22), with the later 835 rows loaded between the runs. People's and the owner's acts went through the app's own paths only:\n- actions.apply_status (dismissed, appealed);\n- a hide_rules row after actions.ensure_hide_rules (the 77600 rule for every payer);\n- ema_checks.set_policy(pattern_key, 'accept') for the payer-policy pattern.\n\nHow the audit was read: selfcheck.self_audit(conn, today='2026-11-22', force=True), then selfcheck_audit_items (list, key, category, reason, cents, finding_id, deadline). held_as came from sc._held_as(sc._line_entries(sc._item_index(conn), ...)), and the summary's gaps_by_holding was read too.\n\nStores: the file store for every scenario, and the compact store (Kind('compact')) for the main scenario of DN1, DN2, DN3, DN4, DN5, DN6, DN7, DN8, DN9, DN10, DN11, DN12 and DN14. Both stores gave identical results everywhere.\n\nCommand: env -u ANTHROPIC_BASE_URL python3 -m pytest -q -p no:cacheprovider -o tmp_path_retention_policy=failed tests/test_scratch_gapdiag_denials.py -s. Result: 97 passed in 11.8 s. Each test prints an 'OBS {json}' line with its items (signal, work_state, state_rule, status, stale, deadline) and its audit lines. Money in the results below is in cents, as the audit stores it.",
+ "results": [
+  {
+   "id": "DN1",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "dn1a (both stores): DENIED_DUPLICATE_UNPAID, done applied_to_patient_share. Audit gap carc 18, 9000 cents, held_as done, deadline 2027-03-30.\ndn1b (both stores): no item. Gap carc 18, 6000, no_item.\ndn1c (both stores, status-4 copy): no item. The claim-level CO-18 is given to the line: gap carc 18, 10000, no_item.\nRefutation try dn1d (the copy answered OA-18 on the same day as the original): detection auto-closes the copy (done auto_closed, status resolved). The audit still counts a 9000 gap, held_as closed_by_remitwatch, because moved counts PR only on answers dated after the denial, not the same day.",
+   "refuted_or_caveat": "Not refuted.\nCaveat (dn1e): when EMA's line of the service has claim status class 'paid' (Resolved/Paid), the audit already leaves the copy out. The reader's scenarios carry no EMA line, so on the real copy the mechanism applies only where EMA's status class is not 'paid'.\nNot run: payer_share_was_patients (a reversed share, P5).",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn1a_copy_of_a_service_the_deductible_took_whole, test_dn1b_copy_of_a_service_paid_under_half_the_rest_on_the_deductible, test_dn1c_status4_duplicate_of_a_service_the_deductible_took_whole, test_dn1d_the_copy_answered_on_the_same_day_as_the_original, test_dn1e_ema_shows_the_claim_resolved_paid"
+  },
+  {
+   "id": "DN2",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts for split answers and lower plans. The token subset is a detection close (class c, detection wrong), but only while the payer has fewer than about 20 one-unit lines of the code",
+   "observed": "dn2a (both stores) and dn2a24 (24 lines of the payer's $90): DENIED_MISSING_INFO, done auto_closed (later_payment). Audit gap carc 16, 5500, closed_by_remitwatch: got 35 is under 45 and moved 55 is under 72, and the two are never added.\ndn2c (lower plan inside the group: 30 lines at $90 and 12 at $40 under contract class 'MEDICAID HMO' or 'PLAN-H'): the audit's usual stays 9000 (the group median). The later answer (allowed $40, paid $32) closes the denial and no short item appears. Gap 5800, closed_by_remitwatch, for both class names.\ndn2d (the same company's Medicaid product, CLP06 MC, pays $40 in full): gap 5000, closed_by_remitwatch, the reader's predicted $50.\nToken subset dn2b ($3.50 allowed and paid, CO-45 for the rest, 4 lines of history): detection closes the denial on the token and no short item appears. Gap 8650, closed_by_remitwatch.\ndn2g and dn2h (a later $40, $9 or $3.50): with 4, 5, 6, 8, 10, 12 or 15 lines of the payer's $90 history, the denial closes and nothing lists the shortfall (gaps of 5800, 8280 and 8720). At 20 and 24 lines, detection adds UNDERPAID_VS_OWN_RATE (work_now) on the later claim, and the denial's line shows as listed.",
+   "refuted_or_caveat": "Not refuted for the split and lower-plan shapes.\nThe token subset is real only below detection's own-rate threshold (20 lines of the code at the payer in these runs). At or above it, the short-payment item lists the money.\ndn2f control (the same $40 with no lower plan on file, 4 lines): also a 5800 gap. With thin history, detection cannot tell a lower plan's full payment from a short one.\nNot run: the reader's other held_as (paid_later_835, moved_to_patient, settled_in_ema, and a status-4 claim processed to the patient with no item).",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn2a_later_answer_paid_part_and_put_the_rest_on_the_deductible, test_dn2a24_the_split_answer_with_an_established_rate, test_dn2b_later_token_payment_with_the_rest_contractual, test_dn2c_later_payment_at_a_lower_plans_own_rate_inside_the_group, test_dn2d_later_payment_by_the_medicaid_product_of_the_same_company, test_dn2e_control_a_token_payment_with_no_denial_before_it, test_dn2f_control_the_lower_payment_with_no_lower_plan_on_file, test_dn2g_short_later_payment_with_and_without_a_denial_before_it, test_dn2h_how_much_history_detection_needs_to_call_the_later_payment_short"
+  },
+  {
+   "id": "DN3",
+   "reproduced": "yes",
+   "klass_confirmed": "state_closes. For a payer whose window runs from the remittance being appealed, the states are wrong and the audit is right. For a payer whose window runs from the initial decision, the expiry is right and the audit overcounts, but detection's own verdict depends on run order",
+   "observed": "dn3a (both stores, two runs): run 1 (2026-03-01) gives C001 status 4 CO-16, CLAIM_DENIED_UNPAID, work_now, deadline 2026-08-19. Run 2 (2026-11-22) adds C002, denied CO-16 again on 2026-10-15. The carrier stays C001, now expired (deadline 2026-08-19). Audit gap carc 16, 10000, held_as expired, audit deadline 2027-04-13.\ndn3b (both denials loaded before the first run): the carrier is C002, work_now, deadline 2027-04-13, listed.\ndn3c (carrier marked appealed between runs): C002 gets its own work_now item, listed.\ndn3d (Aetna-named payer whose window runs from the initial decision, two runs): expired. Audit gap 10000, still dated 2027-04-13.\ndn3e (the same payer, one run): C002 work_now with deadline 2027-04-13, listed.",
+   "refuted_or_caveat": "Confirmed, but it depends on run order: the same rows give expired after two runs and work_now after one, for example a backfill or a rebuilt store.\nFor payers whose window runs from the initial decision, the audit dates every line from the newest denial (dn3d), so it overcounts there. A one-run load lists the claim with the newest denial's deadline, against codes.py's own rule.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn3a_whole_claim_denied_again_after_a_resend_two_runs, test_dn3b_the_same_two_denials_read_in_one_run, test_dn3c_the_carrier_worked_before_the_repeat, test_dn3d_a_payer_whose_window_runs_from_the_initial_decision, test_dn3e_initial_decision_payer_both_denials_in_one_run"
+  },
+  {
+   "id": "DN4",
+   "reproduced": "partly",
+   "klass_confirmed": "audit_overcounts for a payment on another bill of the same patient. key_mismatch (the same money counted twice) for the token subset when the payer's rate history exists. The EMA-posting part was not shown",
+   "observed": "dn4a (both stores; 24 invented patients so that 99213 counts as paid once per patient and date): DENIED_MISSING_INFO, done auto_closed (resolve_elsewhere). Audit gap carc 16, 9000, closed_by_remitwatch.\ndn4b (without that population): the denial stays work_now, listed, no gap.\ndn4c ($9 paid on the other bill): resolve_elsewhere still closes the denial with no rate check. But UNDERPAID_VS_OWN_RATE lists $81 on the other bill (work_now). The audit counts the denial's 9000 as a gap (closed_by_remitwatch) and the other bill's 8100 as listed (short_vs_payer_rate).\ndn4d (EMA's A/R line with ins_paid $72):\n- on the denied bill's own EMA claim, the audit leaves the line out (EMA money is at least 50% of usual) while the denial stays work_now;\n- on another bill's EMA claim, the audit counts 9000 as listed and the denial stays work_now.\nNo gap either way.",
+   "refuted_or_caveat": "The main path holds only when the code counts as paid once per patient and date (detect.once_codes needs 20 or more bills). Otherwise detection keeps the denial listed.\nThe reader's 'the audit is right' token subset is refuted when the payer has detection's own rate: the shortfall is listed on the other bill, and the audit's gap is the same money counted twice under another key.\nEMA's C6 close needs EMA payment postings on a check no 835 carries (ema_checks.paid_in_ema). I did not build those, so the EMA part was not reproduced.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn4a_denial_paid_on_another_bill_of_the_same_patient, test_dn4b_without_a_once_per_patient_date_population, test_dn4c_the_other_bills_payment_is_a_token, test_dn4d_emas_posting_of_the_payment"
+  },
+  {
+   "id": "DN5",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "dn5a (both stores; status-4 99214 CO-16, then 99213 paid on C002): no item. Audit gap 99214 carc 16, 12000, no_item.\ndn5d (status 4, then billed again under another date): no item. Gap 10000, no_item.\ndn5e (both stores; line denial of 99214, then a frequency-7 837 sends 99213, which the payer pays): done recoded (settled.recoded_on_837). Gap 12000, held_as done.\ndn5b (line denial, status 1, then 99213 paid on a new claim of the bill with no 837): the denial stays work_now, listed.\ndn5c (line denial, then an 837 recode with no answer yet): the denial stays work_now, listed.",
+   "refuted_or_caveat": "Confirmed for a whole-claim recode, a rebill under another date, and an 837 recode that was paid.\nA line denial rebilled under another code with no 837 on file stays on Work now: not a gap, but a settled denial still on the list.\nThe reader's proposed test (a recode with no answer yet is held by the chase) already holds today, through the denial item itself.\nNot run: billed in parts, global_answered, included_in_global, inside_global_period.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn5a_whole_claim_denial_of_99214_then_billed_again_as_99213, test_dn5b_line_denial_of_99214_then_billed_again_as_99213, test_dn5c_line_denial_then_an_837_recodes_it_no_answer_yet, test_dn5e_line_denial_then_an_837_recodes_it_and_the_payer_pays, test_dn5d_whole_claim_denial_then_billed_again_under_another_date"
+  },
+  {
+   "id": "DN6",
+   "reproduced": "partly",
+   "klass_confirmed": "audit_overcounts beside a visit with modifier 25. key_mismatch under the payer's G2211 policy. detection_misses for a CO-97 G2211 denial with no modifier 25 at a payer that pays G2211",
+   "observed": "dn6a (both stores; the reader's scenario: CO-97 G2211 beside 99213-25 and 11102): no item, no G2211_DENIED. Gap carc 97, 1600, no_item.\ndn6b, at a payer that paid G2211 on 12 of 12 answers in 2026:\n- CO-16 beside 99213-25 and an 11102: no item (g2211_visit_25), gap 1600, no_item;\n- CO-16 with no modifier 25: DENIED_MISSING_INFO work_now, listed;\n- CO-97 with no modifier 25 and no procedure: no item and no owner question, gap 1600, no_item;\n- CO-97 with modifier 25: no item, gap.\ndn6c (the payer paid 10 and denied 16 of 26 answers in 2026): G2211_DENIED work_now (owner_decision) exists for the payer group, yet the audit counts all 17 denied G2211 lines as gaps, no_item, 27200 in total.",
+   "refuted_or_caveat": "In the reader's own scenario, modifier 25 is not what keeps the item off. _g2211_correctable returns False for any reason outside INFO_CARCS (such as CO-97) before it looks at modifier 25, and the owner's question needs 25 or more answers with half or more denied.\nSo a CO-97 G2211 beside a visit with no modifier 25, at a payer that usually pays G2211, gets no item and no question. G2211 is payable there by Medicare's rule, so that subset is money detection misses, not an audit overcount.\nThe modifier-25 and payer-policy parts are confirmed as the reader says.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn6a_readers_scenario_g2211_co97_beside_a_25_visit, test_dn6b_g2211_at_a_payer_that_pays_g2211, test_dn6c_g2211_under_the_payers_g2211_policy"
+  },
+  {
+   "id": "DN7",
+   "reproduced": "yes",
+   "klass_confirmed": "detection_misses when the share is still open at a second payer that is not Medicaid. audit_overcounts when EMA shows the share settled with balance 0, or the second payer is Medicaid",
+   "observed": "dn7a (both stores; the primary paid $72 with PR-2 $18; the second payer answered CLP02 2, paid 0, CO-16 18, OA-23 132): no item. Gap carc 16, 1800, no_item, deadline 2027-04-03.\ndn7b with EMA's line:\n- status denied or pending, balance $18 open: still no item, gap 1800 (money detection misses);\n- status settled, balance $0: the audit still counts 1800 (an overcount);\n- status class 'paid': the audit leaves the line out.\ndn7c (Medicaid as the second payer): no item. The audit counts 1800, deadline 2027-01-03.",
+   "refuted_or_caveat": "Confirmed both ways. _second_denials has no exit for EMA's balance, for the patient's payment or for Medicaid. Only EMA's 'paid' status class removes the line.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn7a_second_payers_denial_of_the_coinsurance, test_dn7b_second_payers_denial_with_emas_line, test_dn7c_a_medicaid_second_payer"
+  },
+  {
+   "id": "DN8",
+   "reproduced": "yes",
+   "klass_confirmed": "key_mismatch",
+   "observed": "dn8 (both stores; a hide_rules row '*','*','77600'; actions.owner_codes returns ['77600']):\n(a) CO-197: DENIED_AUTH, accepted hidden_rule, dismissed. The audit holds it by reason, 20000.\n(b) the second payer's CO-16 on the $40 share: no item, gap 4000, no_item.\n(c) CO-24 with PR-3 20: no item, gap 20000, no_item.\ndn8d (Anthem-named payer, 77600 CO-96, EMA reports on file): run 1 gives DENIED_NONCOVERED work_now. After ema_checks.set_policy('Anthem / BCBS|77600|from 2026-01-01|payer_policy', 'accept'), run 2 deletes the item (fold_payer_policy) and the audit counts 20000 as a gap, no_item.",
+   "refuted_or_caveat": "Confirmed. The audit's accepted() reads only group|code|modifier|G-carc keys, never the hide rules or the payer-policy table.\nNot run: 96904 (no rule is recorded for it, so the code treats it like any code) and the whole-claim shape that left the code out.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn8_owner_rule_77600, test_dn8d_an_accepted_payer_policy_pattern"
+  },
+  {
+   "id": "DN9",
+   "reproduced": "yes",
+   "klass_confirmed": "audit_overcounts",
+   "observed": "dn9a (both stores; an 837 frequency 1, the denial, then an 837 frequency-8 void with nothing sent since): DENIED_MISSING_INFO, done archive_voided. Audit gap 10000, held_as done.\ndn9b (an 835 answer with CLP09 8 paying 0 with CO-16): no item. Gap 10000, no_item.\ndn9c (EMA's line at charge 0 and units 0): done charge_removed. Gap 10000, held_as done, with or without an 837 rebill under another claim id.",
+   "refuted_or_caveat": "Confirmed.\nThe reader's charge_moved variant did not appear: with an 837 rebill under another claim id, the state was still charge_removed.\ncharge_removed is held as done (a gap), though it is a person's decision in EMA and would belong under 'reason'.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn9a_the_practice_voided_the_claim_after_the_denial, test_dn9b_the_payers_answer_to_a_voided_claim, test_dn9c_emas_charge_taken_off_the_claim"
+  },
+  {
+   "id": "DN10",
+   "reproduced": "yes",
+   "klass_confirmed": "owner_question for CO-24 with a copay. audit_overcounts for a claim-level reason over a line processed to the deductible",
+   "observed": "dn10a (both stores; 99213 paid 0, PR-3 20, CO-24 130): no item and no owner question. Gap carc 24, 9000, no_item.\ndn10b (CO-24 150 with no copay): DENIED_NONCOVERED work_now, listed.\ndn10c (the line allowed $90 with PR-1 90 and CO-45 60, plus a claim-level CO-16): no item. The audit gives the claim-level reason to the line and counts 9000 as a gap, no_item.",
+   "refuted_or_caveat": "Confirmed. The code already treats CO-24 two ways before the owner answers: listed as noncovered without a copay, dropped with one.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn10a_capitation_with_a_copay, test_dn10b_capitation_with_no_copay, test_dn10c_a_claim_level_reason_over_a_line_the_deductible_took"
+  },
+  {
+   "id": "DN11",
+   "reproduced": "yes",
+   "klass_confirmed": "key_mismatch",
+   "observed": "dn11 (both stores): run 1 (2026-10-05) gives a CO-18 copy, DENIED_DUPLICATE_UNPAID work_now. A person sets it dismissed through actions.apply_status. Run 2 (2026-11-22) adds the original's answer (allowed 90, paid 30, PR-1 60). The item is kept stale (stale 1, accepted person_let_go, status dismissed). The audit counts carc 18, 6000 as a gap, no_item.",
+   "refuted_or_caveat": "Confirmed. _item_index skips stale rows, so the person's decision is invisible to the audit. The money here is also settled by the original's answer (DN1).",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn11_a_let_go_item_kept_stale"
+  },
+  {
+   "id": "DN12",
+   "reproduced": "yes",
+   "klass_confirmed": "owner_question",
+   "observed": "dn12 (both stores; OA-B11 on 99213, no carrier answer on file): FORWARDED_TO_CARRIER, cant_check (cant_check_carrier), deadline 2027-02-21. Audit gap, reason B11, 9000, held_as cant_check.",
+   "refuted_or_caveat": "Confirmed. The expiry once the carrier's window passes was not run.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn12_forwarded_to_another_carrier"
+  },
+  {
+   "id": "DN13",
+   "reproduced": "yes",
+   "klass_confirmed": "detection_misses for the B13-elsewhere subset. A charge under $20 is a token line by detection's own floor",
+   "observed": "dn13 (file store; 99214 billed, adjudicated as 99213 with SVC06 99214, charge 220, paid 0, CO-16; another line of the claim carries CO-B13 15): no item. Gap 99214 carc 16, 12000, no_item.\nWithout the B13 line: DOWNCODE_SVC06 work_now, and the line is listed.\nWith a $15 charge and no B13: no item. Gap 1500, no_item.",
+   "refuted_or_caveat": "The reader had not run this; it is now shown. B13 on another line does not make this line a copy, so the B13 subset looks like recoverable money. Its size needs the probe.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn13_code_changed_and_paid_nothing"
+  },
+  {
+   "id": "DN14",
+   "reproduced": "yes",
+   "klass_confirmed": "key_mismatch",
+   "observed": "dn14 (both stores; claim id Q1234567C5, CO-197): DENIED_AUTH work_now. The audit keys the line Q1234567|2026-09-10|99213 (_bill_sql), while detect.bill_of keeps Q1234567C5. Gap 9000, no_item, while the item is listed.\nControls:\n- ZZ00T0601C001: both functions give ZZ00T0601, listed;\n- ZZ00T0601C0001 and ZZ00T0601c001: both keep the whole id, listed.",
+   "refuted_or_caveat": "Confirmed. It affects only ids outside EMA's shape that end in C plus 1 to 3 digits.",
+   "test_file": "/tmp/claude-0/s/301116028638/scratchpad/gapdiag/denials/test_scratch_gapdiag_denials.py",
+   "test_name": "test_dn14_a_claim_id_outside_emas_shape"
+  }
+ ],
+ "other_findings": "Other ways a line landed on no list, seen while doing this (all in the same scratch file):\n\n1. Run order decides a whole-claim carrier (dn3a vs dn3b, dn3d vs dn3e). The same rows give expired after two runs and work_now with the newest denial's deadline after one. For payers whose window runs from the initial decision, the one-run result goes against codes.py's own rule. The audit always dates from the newest denial.\n\n2. A later short payment on the same bill closes the denial with no rate check (later_payment), and nothing lists the shortfall while the payer has fewer than about 20 one-unit lines of the code. Gap closed_by_remitwatch: dn2b 8650, dn2f 5800, dn2h at 5 to 15 lines; at 20 lines UNDERPAID_VS_OWN_RATE appears. With no denial before it (dn2e, dn2g at 4 lines), neither detection nor the audit's short_vs_payer_rate rule flags a payment far under the payer's usual. That is no gap, but a blind spot both share.\n\n3. G2211: a CO-97 (any reason outside INFO_CARCS) beside a visit with no modifier 25, at a payer that pays G2211 on most answers, gets no line item and no G2211_DENIED question (dn6b). Gap 1600, no_item, money nothing holds.\n\n4. The same money counted twice across bills (dn4c). The denial is closed by resolve_elsewhere and counted as a 9000 gap, while UNDERPAID_VS_OWN_RATE lists the 8100 shortfall on the other bill.\n\n5. A copy denied on the same day as the original answer (dn1d): detection auto-closes it, and the audit counts 9000 as a gap, closed_by_remitwatch.\n\n6. CO-24 is listed as DENIED_NONCOVERED without a copay (dn10b) and dropped with a copay (dn10a).\n\n7. A claim-level CO-16 over a line allowed and put on the deductible (dn10c): the audit counts 9000, no_item. Nothing is owed by the payer.\n\n8. charge_removed (EMA's charge taken off) is held as done, so it counts as a gap. An 837 rebill under another claim id did not turn it into charge_moved (dn9c).\n\n9. List-side errors, not gaps (they lower the 'listed' figure's accuracy, not recall):\n- dn5b: a line denial rebilled as 99213 and paid on a new claim with no 837 stays on Work now;\n- dn4d: when EMA's A/R line on the denied bill shows the payer's $72, the audit drops the line but detection keeps the denial on Work now. C6 needs EMA payment postings, not the A/R line.\n\n10. After the owner accepts a payer-policy pattern, fold_payer_policy deletes the items. The audit then sees no item and no 'reason', so the owner's decision reads as an unheld gap (dn8d, 20000).\n\nThe worktree's only change is the untracked file tests/test_scratch_gapdiag_denials.py. Nothing was committed or pushed."
+}

@@ -1,0 +1,190 @@
+{
+ "kind": "auto_written_off_appealable",
+ "audit_rule_summary": "remitwatch/selfcheck.py:6073-6137 (_cov_auto_writeoffs), run over _Facts.ema (5705-5752). Each 2025+ EMA line (ema_lines, svc >= SERVICE_FROM, 110) is keyed (ema_lines.bill, else the claim map's bill _link_bills 4780 with no conflict filter, else \"link:<n>\"; svc; billed cpt) at 5731. The links are summed. Group, kind, payer and plan come from the first link (ema_lines.payer_group = the newest posting's primary payer, ema_ledger.py:1733). den_first = the first posting of any CO/OA/PI/CR adjustment whose code is outside detect.IGNORE_CARCS (ema_ledger.py:1407, 1425; IGNORE_CARCS detect.py:192 = 45, 253, 144, 23, 94, 187, 59, 131, 237, A2, P1, W1, 1, 2, 3). nonroutine = the sum of those adjustments (1424). first_ans = ema_checks.first_answer_days. A line counts when: it is not a facility line, nonroutine > 0 and den_first == first_ans (6087). Its reasons (ema_line_reasons with reason_class not routine/patient/none, so EMA kinds are included, 5751-5756) are not only 209/246 (6091). facts.policy(group, code) is false (the 835 primary share is not \">= 20 answers, <= 5% paid\", 5795). Then amount = min(nonroutine, charges), or nonroutine when charges <= 0 (6098). got = max(EMA ins_paid, net 835 paid on the same bill/svc/billed code) (6101-6102). got must be under 50% of the usual amount (the median allowed of paid one-unit 835 lines with at least 3 such lines, 5613-5636), or under 50% of amount when there is no usual, and no insurance payment may post after den_first (6103). A window end must exist: _appeal_end(EMA group, kind, den_first, ...) at 6106 and 4762, with a carc only when the line has exactly one code. With no usual and 835 money EMA lacks, the line is counted apart as part_paid (6110-6116). cents = min(amount, usual - got), or 0 and unsized when there is no usual (6118). held = _covered(_line_entries(idx, line)) (6122): 'listed' when an item on the service, or a whole-claim denial item of the bill, is work_now/waiting and open/in_progress/appealed; 'reason' when the item was dismissed, lost, accepted, or resolved by a person (4937-4966). Otherwise held = 'reason' when meta ema:writeoff_policy accepts group|code|''|GRP-carc (6123). Lines whose only reason is timely filing go to _cov_timely (6131). facts.dated sends lines past their window to facts.past (6134). A gap line is one with held None; _held_as names its holder state. On the page (_figure 7499-7510) this reads \"$X on N lines and U lines with no usual payment on file ($C charged)\". N excludes U, so the 24 Nov figure is 669 sized lines ($8,757) plus 578 unsized lines, 1,247 gap lines in all.",
+ "detection_paths": [
+  {
+   "name": "835 zero-paid line rules",
+   "where": "remitwatch/detect.py:6768 run_line_rules; primary-only gate 6972; zero-paid block 7017-7150 (skip 99024, G2211 unless correctable, charge <= $1 at 7019; needs pr == 0 and a top CARC at 7017)",
+   "lists": "ADDON_BUNDLED, PROCEDURE_BUNDLED, EM_BUNDLED_*, DENIED_* (coding, info, auth, level, noncovered incl. CO-24, duplicate...) one item per 835 line on claims of status 1/19"
+  },
+  {
+   "name": "G2211 rule and owner question",
+   "where": "remitwatch/detect.py:13395-13423 _g2211_correctable (INFO_CARCS only at 13406; payer share > half of >= 10 answers; not beside an E/M-25; a visit that day); G2211_DENIED at 13558 and 16732",
+   "lists": "a G2211 line only when correctable; else one G2211_DENIED info item per payer and year with no line (states.py:73 info signals)"
+  },
+  {
+   "name": "underpayment rule",
+   "where": "remitwatch/detect.py ~7160-7200, skip at 7167 (carcs & {B10, 97, 236, 234})",
+   "lists": "short-paid lines; never a line paid in part with a bundling or component reduction"
+  },
+  {
+   "name": "whole-claim denial items",
+   "where": "stakes.WHOLE_CLAIM_SIGNALS; audit holds via idx['whole'] for DENIAL_CATEGORIES (selfcheck.py:4898-4902, 4905-4928)",
+   "lists": "one claim item that holds every line of the bill (already fixed in this tree)"
+  },
+  {
+   "name": "C5 EMA-only denials",
+   "where": "remitwatch/ema_checks.py:4258 ema_denials; query 4294-4303 (nonroutine >= DENIAL_MIN $5, flags & 17 = 0, not void, charges > $1, not G2211/99024); C5_SKIP_CODES 24/209/246 at 95 and 4416; covered by an 835 4429; second payer 4537-4551; pricing_remainder 4571; paid on another EMA claim 4582; never-paid / rarely-paid decision 4586-4606; window = first EMA denial less the p95 lag 4628-4629; emitted by detect.py:14831 run_ema_denials",
+   "lists": "EMA_DENIED claim items whose evidence 'lines' the audit reads (selfcheck._listed_lines 4866)"
+  },
+  {
+   "name": "C7 denial posted as contractual",
+   "where": "remitwatch/ema_checks.py:4683 denial_as_contractual",
+   "lists": "one EMA_DENIAL_AS_CONTRACTUAL info item per payer group x reason x posted year (>= $1,000 on >= 10 lines), no expected amount; holds no line in the audit"
+  },
+  {
+   "name": "payer-policy fold",
+   "where": "remitwatch/detect.py:13693-13737 fold_payer_policy (deletes findings at 13734 when the owner's decision is not 'pursue')",
+   "lists": "nothing for an accepted rarely-paid pattern; the default 'pursue' keeps items listed"
+  },
+  {
+   "name": "owner code rules and hide rules",
+   "where": "remitwatch/detect.py:1574-1578 owner_codes, 14565 _owner_split_proto (OWNER_SPLIT_PROTOS 406); remitwatch/actions.py:531 owner_codes, 543 apply_hide_rules",
+   "lists": "drops 77600-type lines from EMA_DENIED/NO_ANSWER/NOT_SENT items' lines; an item wholly on them is let go (dismissed, which the audit holds)"
+  },
+  {
+   "name": "item states",
+   "where": "remitwatch/states.py:6226 _decide; EXPIRE_GRACE_DAYS = 0 at 52; past_all 6249",
+   "lists": "work_now/waiting are listed; accepted/dismissed/lost/person-resolved are held; done, expired, cant_check and run-closed (resolved + auto note) are gaps"
+  },
+  {
+   "name": "later payment closure",
+   "where": "remitwatch/detect.py:4876 later_payment (same bill, code and date)",
+   "lists": "closes a denial item as Paid with an automatic note (audit: closed_by_remitwatch)"
+  }
+ ],
+ "mechanisms": [
+  {
+   "id": "AW1",
+   "title": "G2211 the line rule never pursues (beside an E/M with 25, payer-policy G2211, no visit that day, or a reason outside INFO_CARCS)",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py has no G2211 or 99024 rule at all (grep finds none). _cov_auto_writeoffs 6087-6123 counts the line. facts.policy (5795) skips only at <= 5% paid of >= 20 835 primary answers. A payer that pays G2211 on visits without 25 keeps a usual (5613-5636), so the line is sized at about $15.",
+   "detection_path": "detect.py:7019 skips any G2211 that _g2211_correctable rejects (13395-13423): a reason outside INFO_CARCS returns False at 13406; so do payer share not over half of >= 10 answers, an E/M with 25 that day, or no visit that day. The payer-policy ones become G2211_DENIED, one info item per payer and year with no line (13558, 16732), which _item_index (4800-4862) never indexes. EMA-only G2211 lines are excluded from C5 (ema_checks.py:4303, POLICY_CODES at 99).",
+   "money_truth": "Medicare does not pay G2211 when the visit carries modifier 25 (MLN MM13473; since 2025 only beside preventive services, never beside a dermatology procedure). Plans that follow Medicare do the same. So neither an appeal nor a corrected claim brings it back: detection is right. The payer-policy G2211s are the owner's open question (G2211_DENIED), not a line to work. Ranked first: G2211 is billed on most established visits, and a 25 visit with a same-day procedure is the commonest dermatology visit. At about $15-16 a line it matches the measured $13 average of the 669 sized lines. It also adds unsized lines at groups with fewer than 3 paid G2211s.",
+   "scenario": "Run in scratch harness test_s1_g2211.py. 835 history: five paid one-unit lines from 'BLUE CROSS TEST' (Anthem / BCBS): G2211 allowed $15, 99213 $90, 11102 $100. Claim ZZ00T0001C001, DOS 2026-03-02, 835 dated 2026-03-28, status 1: 99213-25 charge $150 paid $90 CO-45 $60; 11102 $200 paid $100 CO-45 $100; G2211 $20 paid $0 CO-97 $20. EMA claim 90000001 has the same charges; postings on 2026-03-31 under the matching invented check: G2211 $0 payment and CO-97 $20 non-contractual. Run 2026-05-03: no item. Audit gap: key ZZ00T0001|2026-03-02|G2211, $15 sized, reason 97, deadline 2028-03-31, held_as no_item.",
+   "probe": "On a copy: idx=sc._item_index(conn); facts=sc._Facts(conn,'2026-11-24'); gaps=[l for l in sc._cov_auto_writeoffs(facts,idx) if l['held'] is None and l['key'].endswith('|G2211')]. Bucket each by: an E/M line (codes.EM_CODES) with '25' in mods on temp.sc_svc for the same bill and svc -> visit_25; no E/M that day -> no_visit; reasons with no code in detect.INFO_CARCS -> not_info; else payer_policy. Cross with payer group kind. Print per bucket only n, sized_n, sum(cents), unsized_n, sum(charge_cents).",
+   "proposed_fix": "Make the audit read G2211 as detection does. Move the visit-25 / no-visit / payer-share / INFO_CARCS test into one helper that both detect._g2211_correctable and the audit call (reading sc_svc). A G2211 it would not list is counted apart ('the payer's G2211 policy', a NOTE_FIGURES row), never a gap. Index G2211_DENIED by (group, year) so that the owner's question holds its payer's G2211 lines. Tests: S1 on both store kinds is no gap; a G2211 CO-16 at a payer that pays G2211 on most visits stays a gap until it is listed.",
+   "confidence": "high"
+  },
+  {
+   "id": "AW2",
+   "title": "Window anchor: the audit dates the window from EMA's posting, detection from the remittance (or EMA's posting less its p95 lag)",
+   "klass": "audit_overcounts",
+   "held_as": "expired",
+   "audit_path": "selfcheck.py:6106 dates from e['den_first'] (EMA's first non-routine posting) through _appeal_end (4762-4778). facts.dated (6134) keeps the line inside its window until then.",
+   "detection_path": "835 items take appeal_deadline from the 835 payment date. states.py:6238-6249 last_window / past_all with EXPIRE_GRACE_DAYS = 0 (52) makes the item 'expired' the day after. EMA_DENIED items start from EMA's first denial less the group's p95 lag (ema_checks.py:4628-4629), earlier still.",
+   "money_truth": "Payers count the window from the remittance (Medicare: receipt presumed 5 days after the notice date), not from the day EMA posted it, so detection is right. For the lag days after the item expires, the audit counts money that can only be asked for late, with good cause. Ranked second: it touches only lines whose window closed within the last posting-lag days. Those lines are sized at real usual amounts, and the short windows (Medicare 125 days, Medicaid 90, Aetna and Cigna 180) make lag/window 5-20% of each cohort.",
+   "scenario": "Run in test_s3_window.py. 'MEDICARE PART B TEST' (Medicare (other), 125 days) with history of 17003 allowed $6. Claim ZZ00T0001C001, DOS 2025-12-15, 835 dated 2026-01-05: 17000 $120 paid $65 CO-45 $55; 17003 $30 paid $0 CO-97 $30. EMA rows all carry primary 'Medicare Test Region' and post on 2026-01-25. Run 2026-05-03: ADDON_BUNDLED work_now, deadline 2026-05-10; audit deadline 2026-05-30, held listed. Run 2026-05-20: the item is expired; audit gap $6 sized, reason 97, held_as expired.",
+   "probe": "Same preamble. For gap lines with sc._held_as(sc._line_entries(idx,l))[0]=='expired', bucket by days between the holder finding's appeal_deadline and l['deadline'] (0-7, 8-30, 31+) and by group kind. Print n, cents, unsized_n, charge_cents.",
+   "proposed_fix": "Date the audit's window as detection does: from the earliest 835 answer of the key by the denying payer (facts.answers min paid_on) when one exists, else from EMA's posting less the group's p95 lag (ema_checks._lags), with the same codes rule. Read a line whose item expired by its own window as past its window (facts.past), not as a gap. Test S3 on both store kinds.",
+   "confidence": "high"
+  },
+  {
+   "id": "AW3",
+   "title": "CO-24 (capitation) on lines no 835 covers: C5 skips them, the audit counts them",
+   "klass": "owner_question",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:5643 EXCLUDED_DENIAL_CARCS = {209, 246} (comment 5637-5642: 24 is 'judged as a denial the owner's write-off policy can hold'), 6091. A capitated plan pays nothing, so there is no usual and the line is unsized at EMA's amount (6098, 6118). policy() needs >= 20 835 answers (5795), so it never applies to a payer that sends no 835s.",
+   "detection_path": "ema_checks.py:95 C5_SKIP_CODES {24, 209, 246} and 4416 drop CO-24 from the reasons, so net < DENIAL_MIN and C5 makes no item (4419-4421). NOT_DENIAL_CODES at 92 says 'CO-24 alone is a capitation note, not a denial (amendment 8)'. The 835 path instead lists CO-24 as DENIED_NONCOVERED (detect.py:159 NONCOV_CARCS), so the two detection paths disagree as well.",
+   "money_truth": "Under capitation the plan pays per member, not per service, so nothing is owed per line. But for a specialist who is not capitated, CO-24 often means 'bill the capitated medical group', and that money can be recovered. Which reading holds is the owner's call. Until it is answered, the audit counts every CO-24 EMA-only line as a gap and C5 lists none. Ranked third: mostly unsized E/M-sized charges (about $150-250), so a likely share of the 578 unsized lines but few of the $8,757. A group that mixes capitated and fee-for-service products is sized at the fee-for-service usual.",
+   "scenario": "Run in test_s6_ema_only.py. EMA payer 'Testcare Health' (its own group; no 835 on file). EMA claim 90000001, DOS 2026-03-02: 99213 charge $150. Posting 2026-03-30 under an invented check: $0 payment and CO-24 $150 non-contractual. Run 2026-05-03: no item. Audit gap: key link:90000001|2026-03-02|99213, unsized, charge $150, reason 24, deadline 2026-09-26, held_as no_item.",
+   "probe": "Same preamble. Take gap lines whose facts.reasons codes include '24'. Bucket by (24 alone vs with others) x (facts.answers(key) empty, i.e. EMA-only, vs 835) x sized. Print n, cents, unsized_n, charge_cents and the count of distinct payer groups.",
+   "proposed_fix": "Ask the owner whether a CO-24 line is money to pursue. If not: the audit excludes a line whose only reason is 24 and counts it apart (a NOTE_FIGURES row with its charge). If so: C5 lists it (drop 24 from C5_SKIP_CODES) and both detection paths agree. Either way one rule, tested on both store kinds.",
+   "confidence": "medium"
+  },
+  {
+   "id": "AW4",
+   "title": "Part paid with a bundling or component reduction (paid under half the usual, the rest CO-97/B10/234/236)",
+   "klass": "detection_misses",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6101-6103 got $20 < 50% of the $100 usual; 6118 cents = min(amount $100, usual - got) = $80.",
+   "detection_path": "The zero-paid rules need paid == 0 (detect.py:7017). The underpayment rule skips any line with carcs & {B10, 97, 236, 234} (7167). So no rule lists a line paid in part and denied in part as bundled. C5 is never reached because an 835 covers the line (ema_checks.py:4429).",
+   "money_truth": "The payer paid part of a separately reportable service and called the rest bundled. With 59/XS and the note (a biopsy and a destruction of different lesions) an appeal or corrected claim can bring the rest, so the audit is right that open money is on no list. Some are correct edits (a B10 component paid on another line), so the item should be review-first. Ranked fourth: fewer lines than AW1, but $50-100 each.",
+   "scenario": "Run in test_s5_partial.py. 'BLUE CROSS TEST' with history of 11102 at $100. Claim ZZ00T0001C001, DOS 2026-03-02, 835 2026-03-28: 17000 $120 paid $65 CO-45 $55; 11102 $200 paid $20, CO-97 $100, CO-45 $80. EMA posts the same on 2026-03-31 (CO-97 $100 non-contractual). Run 2026-05-03: no item. Audit gap $80, reason 97, held_as no_item.",
+   "probe": "Same preamble. Take gap no_item lines with e['ins_paid']>0 or facts.paid_net(key)>0 and reason codes meeting {97, B10, 234, 236, B15}. Bucket by code family (E/M, codes.ADD_ON_CODES, other procedure) and group kind. Print n, cents.",
+   "proposed_fix": "In detection, a paid line whose non-routine bundling reduction leaves it under half the payer's rate becomes PROCEDURE_BUNDLED (or ADDON_BUNDLED), sized at the rate less the payment, review first. Keep the 7167 skip only for lines paid at least half their rate. Tests on both store kinds, plus a B10 line whose component was paid on another line (no item).",
+   "confidence": "high"
+  },
+  {
+   "id": "AW5",
+   "title": "The patient's share is ignored: the allowed amount went to the deductible or coinsurance and the remainder carries a code outside IGNORE_CARCS",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "ema_ledger.py:1407, 1424-1425 count any CO/OA/PI/CR code outside detect.IGNORE_CARCS (42, B6, 104, 172... are not in it) as non-routine. selfcheck.py:6101-6103 got counts insurance money only, although the audit already loads PR 1-3 per line in temp.sc_pr (5785-5791). The audit's ROUTINE_CARCS (105: 42, B6) apply only in _cov_denials.",
+   "detection_path": "detect.py:7017 the zero-paid rules need pr == 0. The rate rule on patient-share lines finds nothing short at the usual allowed amount, so there is no item. The EMA-only twin is left out by C5's stakes.pricing_remainder (ema_checks.py:4571, stakes.py:758, guard C17).",
+   "money_truth": "The payer allowed the service at its rate and put it on the patient. Nothing is owed by the payer; the patient's share is the patient's bill. The audit counts a denial that is not one. Ranked fifth: each line is sized at the full E/M or procedure usual, but this needs a payer or posting rule that books the contract remainder outside 45/253.",
+   "scenario": "Run in test_s7_deductible.py. 'BLUE CROSS TEST' with history of 99214 allowed $110. Claim ZZ00T0001C001, DOS 2026-03-02, 835 2026-03-28: 99214 charge $200, allowed $110, paid $0, PR-1 $110, CO-42 $90. EMA 2026-03-31: $0 payment, CO-42 $90 contractual, PR-1 $110. Run 2026-05-03: no item. Audit gap $90 sized, reason 42, held_as no_item.",
+   "probe": "Same preamble. Take gap lines where got + the sum of the pr column of facts.answers(key) >= 50% of usual (or of amount when unsized). Bucket by reason code and group. Print n, cents. Separately count gap lines where any link has ema_lines.pat_paid_joined > 0 or pat_after_denial > 0.",
+   "proposed_fix": "Count the patient's share as money in (got = insurance + PR 1-3 of the same answers), and skip remainders of answers that allowed the service at at least half its usual. Use one routine set for both rules (42 and B6 routine here as in _cov_denials). Test S7 on both store kinds, plus a CO-97 + PR-1 line where only the CO-97 part stays open.",
+   "confidence": "medium"
+  },
+  {
+   "id": "AW6",
+   "title": "Owner decisions the audit cannot read: accepted rarely-paid patterns, the owner's code rules (77600, any code the rule table names such as 96904), modifier-specific write-off patterns",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6123 reads only meta ema:writeoff_policy keys 'group|code|mod|GRP-carc' (3786-3800) and passes mod '' (6123), so a modifier-specific pattern never matches. Nothing in the audit reads the rarely-paid decisions (ema_checks.POLICY_KEY meta, keys 'group|code|period|payer_policy', rarely_paid.pattern_key 208) or actions.owner_codes (531).",
+   "detection_path": "detect.py:13693-13737 fold_payer_policy deletes the findings of a pattern whose decision is not 'pursue' (13734); C5 leaves those lines out (ema_checks.py:4586-4606). detect.py:1574-1578 owner_codes and 14565 _owner_split_proto drop an owner-rule code from EMA_DENIED/NO_ANSWER/NOT_SENT items' lines, so selfcheck._listed_lines (4866) no longer holds that line.",
+   "money_truth": "The owner decided these lines (a payer policy accepted, a code never pursued). By the owner's rules that decision holds the line, so it should count as held, not as a gap. Ranked sixth: the size depends on the decisions on the private copy. 77600-type lines are large charges but mostly unsized, since they are rarely paid.",
+   "scenario": "Not run. (a) The owner's table accepts 'Anthem / BCBS|77600|<2026 period>|payer_policy'. A 'BLUE CROSS TEST' 835 for claim ZZ00T0001C001, DOS 2026-03-02, denies 77600 $400 CO-96. The group paid 77600 on 2025 lines (usual $150, so policy() does not skip). EMA writes off CO-96 $400 the day it posts. fold_payer_policy deletes the item; the audit shows a $150 gap, no_item. (b) The owner's rule 'never pursue 77600 from any payer': EMA-only claim 90000001 with 99213 $150 and 77600 $400, both CO-16, both written off on the posting day. EMA_DENIED lists 99213 only, so the 77600 line is a gap, no_item.",
+   "probe": "Same preamble. Take gap no_item lines and bucket by: (i) rarely_paid.decision_for(decisions, rarely_paid.pattern_key(group, code, svc)) not 'pursue'; (ii) code in actions.owner_codes(conn); (iii) a writeoff_policy pattern that matches with the first modifier of the key's 835 line. Print n, cents, unsized_n, charge_cents per bucket.",
+   "proposed_fix": "Give every audit rule one reader of the owner's decisions. _Facts loads the rarely-paid decisions, the owner's code rules and the write-off policy with the line's own modifier. A line they cover is held 'reason', and its holding names the decision. Test (a) and (b) on both store kinds.",
+   "confidence": "medium"
+  },
+  {
+   "id": "AW7",
+   "title": "Items closed by state rules that the audit reads as nobody's work: done, closed_by_remitwatch, cant_check",
+   "klass": "state_closes",
+   "held_as": "done / closed_by_remitwatch / cant_check",
+   "audit_path": "selfcheck.py:4937-4966: _decided holds only dismissed, lost, accepted or person-resolved items; _covered lists only work_now or waiting items with an open status; every other state is a gap.",
+   "detection_path": "states._decide (states.py:6226 on) has done rules (patient_paid, moved_to_patient, patient_settled_in_ema, share_written_off_in_ema, payer_share_was_patients, second_payer_share_none, archive_*, auto_closed, insurance_paid_after_denial, stale) and cant_check_carrier/facility/patient. detect.later_payment (4876) closes an item as Paid with an automatic note.",
+   "money_truth": "It depends on the rule, and each state carries its proof. Patient-side closures and Paid closures on a payment the audit's key misses (the same bill and date, paid at a multiple-procedure share under half the audit's first-procedure usual, before EMA posts it) are settled money: the audit overcounts. cant_check_carrier (CO-B11, forwarded, no answer from that carrier) is money the carrier still owes: there the audit is right and detection is too quiet. Ranked seventh.",
+   "scenario": "Not run. (a) 'MEDICARE PART B TEST' 835 for claim ZZ00T0001C001, DOS 2026-01-12, dated 2026-01-30: 11102 $200 paid $0 CO-B11 $200. EMA writes off CO-B11 on 2026-02-03, its first answer. The carrier never answers. After the 45-day wait FORWARDED_TO_CARRIER becomes cant_check_carrier; the audit gap is sized at the usual, held_as cant_check. (b) 11102 CO-16 $200 on ZZ00T0001C001 (835 2026-03-28), written off the same day. The corrected claim ZZ00T0001C002 is paid $45 on 2026-04-25 as a second procedure, not yet posted in EMA. later_payment closes the item as Paid; the audit takes r835 $45 < $50 and counts a $55 gap, held_as closed_by_remitwatch.",
+   "probe": "Same preamble. Take gap lines whose held_as is not in ('no_item','expired') and group them by (held_as, the holder finding's state_rule). Print n, cents, unsized_n, charge_cents.",
+   "proposed_fix": "Settle it per rule, each with a test. The audit reads closures whose proof rows show money in (the patient's, or a later payment of the same bill and date) as settled. It keeps cant_check gaps, and detection moves a FORWARDED_TO_CARRIER past its wait to Work now (bill the carrier).",
+   "confidence": "medium"
+  },
+  {
+   "id": "AW8",
+   "title": "C5's floors and second-payer exclusions on EMA-only lines (under $5 net, $1 charge, Medicaid as second payer, second payer before first)",
+   "klass": "detection_misses",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6087-6137 has no floor and no second-payer test: any nonroutine > 0 counts, and cents can be a few cents.",
+   "detection_path": "ema_checks.py:146 DENIAL_MIN = 500 and the query at 4294-4303 (nonroutine >= $5, charges > $1); 4419-4421. Second payer at 4537-4551 (second_payer_medicaid, second_payer_before_first); paid on another EMA claim at 4582. The 835 path's floor is $1 of charge (detect.py:7019), so the two floors disagree.",
+   "money_truth": "Under $5 the money is real and a corrected claim can recover it ('recouping even $1 is worth it', the owner), so detection misses it, though each line is tiny. A Medicaid second payer owes nothing beyond its rate and the member cannot be billed (answer key R3): for those lines the audit overcounts. A second payer's denial before the first payer answered is the order of payers; its money belongs to the first payer's unanswered claim, not this kind. Ranked eighth: many lines, few dollars.",
+   "scenario": "Run in test_s6_ema_only.py. A paper answer (no 835) from BCBS for EMA claim 90000002, DOS 2026-03-02: 99213 paid $90; J3301 charge $4 with CO-97 $4 non-contractual, posted 2026-03-30. BCBS's 835 usual for J3301 is $2.50. Run 2026-05-03: no item. Audit gap: key link:90000002|2026-03-02|J3301, $2.50 sized, held_as no_item.",
+   "probe": "Same preamble. Take gap no_item lines with facts.answers(key) empty and bucket by: nonroutine < 500; charges <= 100; secondary_payer's group equal to the reasons' payer group (Medicaid kind or not); another ema_lines row with the same name_key, svc and cpt and ins_paid > 0. Print n, cents, charge_cents.",
+   "proposed_fix": "Use one floor for both detection paths and the audit (the owner's $1, or a floor the owner sets). Count what it leaves out apart in the audit (NOTE_FIGURES), never as gaps. The audit skips Medicaid second-payer denials as C5 does, and files a second payer's denial before the first payer's answer under the first payer's unanswered claim.",
+   "confidence": "medium"
+  },
+  {
+   "id": "AW9",
+   "title": "Key mismatch: an item holds the line under another bill (the audit never reads its link index), or the line takes another payer's group",
+   "klass": "key_mismatch",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:5731 keys the line by ema_lines.bill, else _link_bills (4780, no conflict filter), else link:<n>. _line_entries (4905-4928) never reads idx['link'], although _item_index builds it (4819, 4838, 4859) and returns it (4862). e['group'] is the first link's ema_lines.payer_group, the newest posting's primary payer (ema_ledger.py:1733), not the denying payer.",
+   "detection_path": "An 835 item is keyed by bill_of(PCN) and carries ema_link (selfcheck.py:4854-4860 reads both). C5 groups by the payer that posted the denial (ema_checks.py:4454-4459, dgrp).",
+   "money_truth": "With another bill, the money is already on a list, so the audit overcounts. With the wrong group, the usual is missing (unsized) and the window is another payer's (as seen in the first run of test_s3_window.py: a Medicare denial windowed by Anthem's 730 days, deadline 2028-01-25 instead of 2026-05-30, unsized). Ranked ninth: rare after the link-only fix, but a wrong group also mis-sizes and mis-dates lines.",
+   "scenario": "(a) Not run. EMA claim 90000001 maps to bill ZZ00T0001, but the 835 that answered it carries PCN ZZ00T0009C001 (a claim re-created under a new id) and denies 11102 CO-97 $200. PROCEDURE_BUNDLED is listed under bill ZZ00T0009 with ema_link 90000001. EMA wrote off CO-97 on the answer day. Audit key ZZ00T0001|DOS|11102 finds nothing in idx['service']: gap, no_item. (b) Observed in test_s3_window.py: Medicare denies 17003 CO-97 on 2026-01-05, but EMA's posting rows carry 'Blue Cross Test Plan' as primary. The audit line is unsized with deadline 2028-01-25.",
+   "probe": "Same preamble. Count gap no_item lines that have a finding (stale=0) with ema_link in e['links'], one of procedure_code/original_procedure_code/billed_code equal to cpt, and service_date = svc; print n and cents by that finding's work_state. Also count gap lines whose first 835 answer's group (sc._group_kind(payer, cfi) from facts.answers) differs from e['group']; print n, cents, unsized_n.",
+   "proposed_fix": "Carry e['links'] on the line and let _line_entries also read idx['link'] for each link. Take the group, usual and window from the payer that posted the denial (ema_line_reasons.payer, as C5's dgrp) or from the answering 835, never from the newest primary.",
+   "confidence": "medium"
+  },
+  {
+   "id": "AW10",
+   "title": "EMA lines that are not insurer money: voided, charge reversed, product or patient-side rows",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6087 tests only facility, nonroutine and den_first; there is no status_class 'void' or flags test. 6098 takes amount = nonroutine when charges <= 0.",
+   "detection_path": "ema_checks.py:4301-4302 (flags & 17 = 0, status_class <> 'void', charges > $1). detect.py:6803 skips claims in void_claims (T-N5). settled.charge_reversed at settled.py:361.",
+   "money_truth": "A voided claim or a reversed charge leaves nothing to collect, and product or patient-side rows are not an insurer's money, so the audit overcounts. Ranked last: rare.",
+   "scenario": "Not run. EMA claim 90000003, DOS 2026-03-02: 11102 charge $200. The first answer (2026-03-28) is CO-18 $200, written off the same day. On 2026-04-02 the claim is voided in EMA (status class void) and the charge reversed (-$200). The audit takes amount = nonroutine $200 (charges 0) and counts it at the usual; C5 and the line rules skip it.",
+   "probe": "Same preamble. Count gap lines where any link has status_class 'void', flags & 17 != 0, or e['charges'] <= 0. Print n, cents.",
+   "proposed_fix": "Apply C5's exclusions (void, flags & 17, charges <= $1) in _Facts for every audit rule, counting the lines apart. Test on both store kinds.",
+   "confidence": "low"
+  }
+ ],
+ "unsized": "A gap line is unsized when its (EMA payer group, billed code) has fewer than 3 paid one-unit 835 lines since 2024-01-01 (selfcheck.py:5613-5636; one unit only at 5621). It is counted in the lines with EMA's amount as its charge, never in the dollars (6118; 5355-5370; 7499-7510). The 24 Nov figure is 578 such lines, $110,537 charged (about $191 each), next to the 669 sized lines. By source, with how recoverable each is:\n(1) CO-24 on lines no 835 covers (AW3; confirmed in test_s6). E/M-sized charges. Not recoverable per line if the plan really capitates the practice; recoverable from the capitated group if the denial means \"bill the group\". The owner's question.\n(2) G2211 at groups with fewer than 3 paid G2211s but fewer than 20 835 answers, so policy() does not skip (AW1). Not recoverable: the payer's policy or the 25 rule.\n(3) Codes the group rarely or never pays, with fewer than 20 835 answers (77600 and the surface radiation codes, 96904, cosmetic codes, skin substitutes). Mostly not recoverable; these are the owner's decisions (AW6).\n(4) Codes a group is only ever paid for in several units (J-codes billed in units, 17003, 11103, 11105, 88305). No one-unit paid line exists, though the payer pays per unit. Recoverable and wrongly unsized: the usual should be allowed / paid_units over every paid line. The same rule understates the dollars of multi-unit sized lines, because cents is capped at one unit's usual.\n(5) A wrong group (AW9: the newest posting's primary payer, or an EMA payer name grouped apart from the 835's). Recoverable, wrongly unsized and dated by another payer's window.\n(6) Payers that send no 835 at all, so every code is unsized. Such a denial is as recoverable as any paper-EOB denial. C5 lists most of them; the gap ones are those C5 leaves out (CO-24, under $5, second payer: AW3, AW8).\nProbe: split the 578 (gap lines with sized False) into G2211; reasons containing 24; code in the owner's or rarely-paid patterns; group with paid multi-unit lines of the code but no one-unit ones; first 835 answer's group different from the EMA group; group with no usual for any code. Print n and charge_cents per bucket, and the held_as split, nothing else.",
+ "notes": "Read and run from a clean copy of commit 6a84dde0 at /tmp/claude-0/s/301116028638/scratchpad/gapdiag2/writeoffs/tree. The work tree moved to ce156973 during the analysis (another workflow changed selfcheck._bill_sql, the takeback states and tests/test_taken_back_states.py); line numbers here are 6a84dde0's. No repository file was changed.\n\nScenario harness, invented data only: /tmp/claude-0/s/301116028638/scratchpad/gapdiag2/writeoffs/notes/exp/harness.py and conftest.py, with test_s1_g2211.py (AW1), test_s2_bundled.py, test_s3_window.py (AW2, AW9b), test_s4_other_claim.py, test_s5_partial.py (AW4), test_s6_ema_only.py (AW3, AW8), test_s7_deductible.py (AW5). Each runs the real EMA readers, Detector.run and the audit's own _item_index / _cov_all.\n\nChecked and not a mechanism:\n- A bundled add-on, J-code or 96372 beside a paid procedure is held: test_s2 lists ADDON_BUNDLED 17003, PROCEDURE_BUNDLED J3301 and 96372, all 'listed'.\n- CO-45 and CO-253 remainders never enter nonroutine, whatever EMA column they sit in. The ledger tests the code against IGNORE_CARCS (ema_ledger.py:1407), not the column.\n- EMA write-offs of PR or deductible amounts are excluded (grp <> 'PR'), except a remainder booked under a CO/OA code (AW5).\n- A second payer's write-off after the first payer paid is excluded by den_first == first_ans (6087), except same-day postings (AW5, AW8).\n- A service denied on one claim and paid by the right payer on another bill (test_s4, CO-109) is not a gap: detection keeps DENIED_NONCOVERED on Work now and the audit holds it 'listed'. That is a wrong item on the list, a precision issue for the other 95.\n\nOther observations:\n- facts.reasons includes EMA's own adjustment kinds (5755, 'ema_kind' is not excluded). An EMA kind beside a CARC makes top hold two entries, so _appeal_end gets no carc and uses the group's generic window.\n- C7 EMA_DENIAL_AS_CONTRACTUAL names many of these lines in aggregate (payer x reason x year) but holds none. If the owner wants those patterns to count as worked, that is a decision to record, not a code fix.\n\nMoney ranking: by the gap each mechanism puts on the page (sized dollars, with unsized charge as weight, since the first 95 is a line share). AW1 most likely explains the $13 average of the 669 sized lines; AW3 and the unsized sources (2)-(5) most likely explain the 578 unsized lines. Every ranking is to be confirmed by the probes; each prints counts and dollars only, never a key."
+}

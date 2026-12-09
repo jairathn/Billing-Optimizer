@@ -1,0 +1,270 @@
+{
+ "kind": "taken_back_in_window",
+ "audit_rule_summary": "selfcheck.py:6958-7002 (_cov_takebacks, 7th of RULES at 5821). It reads temp.sc_svc (5708-5718): 835 lines joined to claims and transactions, superseded copies left out, service date at least 2025-01-01 (SERVICE_FROM, 110; a NULL line date is left out). bill = _bill_sql(pcn) (283: drops a trailing C plus up to 3 digits from any id). code = COALESCE(SVC06 original_procedure_code, SVC01 procedure_code). It takes every (bill, date, code) with a negative line (6973): a CLP02 22 reversal, or a negative line inside a paid claim. For each service: taken = the sum of the negatives; the day and payer are the newest negative's; P = the largest single positive payment from any payer; N = all positive payments minus taken. The line is skipped when taken < $1 or N >= 0.5*P (6989; SETTLED_SHARE 149). Otherwise it is worth min(taken, P - N) (6991). That cap allows 2P when a reversal is counted twice and nothing was paid again. Deadline (6996): _appeal_end (4762-4778) gives max(codes.window_end, legal_deadline) counted from the newest takeback day, with paid=True and the plan facts. For a payer with no_appeal (Medicaid KY, codes.py:933) it gives the corrected-claim window counted from the date of service instead. facts.dated (5801) moves lines past that date to 'past', never to the table. One line per service: _one_per_kind (5255) in CATEGORY_ORDER (5149) puts this kind second, after era_payment_not_posted and before auto write-offs, denials and short pays, so a service reversed and then re-denied or repriced is counted here. Held test: _line_entries (4848-4871) reads only idx['service'][(bill,date,code)]. _item_index (4780-4824) keys non-stale findings by selfcheck.bill_of(pcn) (269, EMA's shape only), service_date and each of procedure_code, original_procedure_code and billed_code. This kind gets no 'whole' fallback (4863 is DENIAL_CATEGORIES only) and no 'bill' fallback. _covered (4887): listed = work_now or waiting with status open, in_progress or appealed; 'reason' = dismissed, lost, accepted, or resolved by a person; anything else is a gap. _held_as (4900) names it: no_item, closed_by_remitwatch, or the work_state of the lowest finding id. Not counted in this kind: PLB WO/FB/J1 recoupments (those are in _cov_fees), and a claim-level reversal with no SVC lines (it has no negative line). The audit reads no EMA posting, no 837 and no patient share for this kind.",
+ "detection_paths": [
+  {
+   "name": "Ledger pairing of reversals",
+   "where": "detect.py:4016 _build_ledger; pairing 4144-4188 (one_payer union 4144-4146; T-I5 exact-amount filter 4162; same payer-claim-number and company fallback 4163-4170; unpaired goes to lost 4171); Data-tab count _count_not_on_file 4480-4516 (4499 files a reversal as 'older' when its date of service is before that payer id's first remittance)",
+   "lists": "A paired reversal feeds rev_took, which feeds the TAKEBACK items. An unpaired reversal gets no item at all: it is only counted in REVERSALS_NOT_ON_FILE_META (Data tab). The payment it took back still stands in the ledger."
+  },
+  {
+   "name": "TAKEBACK items",
+   "where": "detect.py:16244-16449 _taken_back_items; 16593 _emit_taken_back",
+   "lists": "One TAKEBACK (category fees) per paying line taken back in full. None when: the payment still partly stands, the line is undated, or the code is 99024 or G2211 (16342); another payment covers it, meaning any standing primary payment or a secondary of at least half the expected amount, enough units (16376-16391); a WO listing carries it (16392); the practice voided it (16394); the same payer answered again since, or another payer answered as primary since, including status 4 (16400-16408 again); the same patient's other bill answered since (16406 rebilled); a listed denial of the same payer carries it (mine, 16409-16436). K10 or C12 netting (16447) emits it with proof, and its state becomes done."
+  },
+  {
+   "name": "TAKEBACK states",
+   "where": "states.py:6447-6515 (6452 takeback_settled / second_share_correct; 6457-6467 repaid_after_takeback; takeback_call_pending; second payer bill_patient; 6508 expired); windows 2822-2900 (2861 exempts TAKEBACK from no_appeal); once.py:662 listed_once (waits under a listed credit or denial)",
+   "lists": "work_now (fees), waiting (call pending, listed_under) or bill_patient keep it listed. done (takeback_netted, second_share_taken_back_correctly, repaid_after_takeback) or expired make the line a gap."
+  },
+  {
+   "name": "The new answer's own line items",
+   "where": "detect.py line rules (DENIED_*, UNDERPAID_VS_OWN_RATE, DENIED_DUPLICATE_UNPAID, DENIED_PLAN_EXCLUSION ...) on the same bill, date and code",
+   "lists": "Holds the audit's line only while listed (Work now or Waiting) and keyed under the same bill, date and code. A re-payment below the payer's usual rate is held by UNDERPAID_VS_OWN_RATE."
+  },
+  {
+   "name": "Whole-claim denial",
+   "where": "detect.py:8685-8790 CLAIM_DENIED_UNPAID; stakes.py:743 WHOLE_CLAIM_SIGNALS; selfcheck.py:4815 indexes it by bill only",
+   "lists": "Lists a status-4 answer of the bill (work_now). This kind's held test cannot see it (selfcheck.py:4863)."
+  },
+  {
+   "name": "Whole-charge CO-45 with nothing allowed",
+   "where": "detect.py:7005-7014 candidates; 7417-7484 _co45_not_denials; 7486-7565 _settle_co45_candidates (co45_answered_elsewhere 7537-7541, from 'answered' built at 7517-7521)",
+   "lists": "DENIED_OTHER, unless the same payer allowed or paid the service on another answer. That other answer can be the very payment a reversal took back."
+  },
+  {
+   "name": "Voids",
+   "where": "detect.py:16518-16591 _voided_services",
+   "lists": "No item: a void 837 (frequency 8) after the payment with no later send, or EMA lines all void and netting to $0."
+  },
+  {
+   "name": "Once rules (one dollar once)",
+   "where": "once.py:122 replaced_by, 172 correction_net, 266 _ema_net, 294 line_netted, 329 person_net, 414 takeback_settled, 428 second_share_correct",
+   "lists": "Each makes a TAKEBACK done with its proof: the service's processings net to a full payment, including across codes or bills or by EMA's netting; or a second payer's share was rightly taken back."
+  }
+ ],
+ "mechanisms": [
+  {
+   "id": "TB1",
+   "title": "Whole-claim re-denial after the reversal (status 4): the claim item that lists it is invisible to this kind",
+   "klass": "key_mismatch",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:4859-4871: _line_entries gives taken_back_in_window no idx['whole'] fallback (4863 is DENIAL_CATEGORIES only). CLAIM_DENIED_UNPAID names no code, so it is indexed only under idx['whole'][bill] (4815). _one_per_kind (5255, CATEGORY_ORDER 5149) charges the service to this kind before denials. The $0 status-4 line adds nothing to N, so the line is counted at P (6989-6991).",
+   "detection_path": "detect.py:16400-16408 reads the status-4 answer (claim_status_code '4', same payer, after the payment) as the payer's new answer and makes no TAKEBACK. detect.py:8685 lists CLAIM_DENIED_UNPAID for the bill (work_now).",
+   "money_truth": "Detection is right and the audit's gap is false: the money is recoverable and already listed on the claim item (work the CO-27, CO-22 or CO-109: fix eligibility or bill the right payer). Ranked first because retro-eligibility and coordination-of-benefits re-adjudications are the usual reason a payer reverses a whole claim. They come back as CLP02 4 claim denials, and every line of the claim is then a full payment, which fits ~$389 a line. Anthem commercial's 730-day window from the takeback keeps them on the table for two years.",
+   "scenario": "Payer ANTHEM (ANTHM), commercial, CLP06 12. Bill ZZ00T0001, claim ZZ00T0001C001, DOS 2026-06-01, 17311 charged $1,800 (usual $1,200 from 25 invented claims). 835 of 2026-06-15: CLP02 1, SVC 17311 paid $1,200, CAS CO-45 $600, AMT*B6 $1,200. 835 of 2026-09-01: CLP02 22 (-$1,800/-$1,200; SVC units -1; CAS CO-45 -$600) plus a new CLP02 4 claim (CLP07 PCX2) with SVC 17311 $1,800 paid $0, CAS CO-27 $1,800. The same happens with CO-45 in place of CO-27. On today 2026-11-24: CLAIM_DENIED_UNPAID is work_now, there is no TAKEBACK, and the audit gap is $1,200 with deadline 2028-09-01, held_as no_item. With no SVC on the status-4 claim, a TAKEBACK is listed and there is no gap.",
+   "probe": "probe_takeback_gaps.py, label TB1. A gap line counts here when the bill has a status-4 claim (lines or claims, not superseded) paid on or after the newest takeback day, and idx['whole'][bill] has a listed, open item. Output: count and dollars, by payer group.",
+   "proposed_fix": "In selfcheck._line_entries, let taken_back_in_window read idx['whole'][bill] as the denial categories do (`elif cat in DENIAL_CATEGORIES or cat == 'taken_back_in_window'`), ideally only whole-claim items answered on or after the takeback day. Write a failing test first, with the invented scenario above, on the file store and on the compact image.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB2",
+   "title": "A reversal the ledger pairs with nothing and nothing paid since: a real takeback that only the Data tab counts",
+   "klass": "detection_misses",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6973 counts every negative line of the service. taken = the reversal, P = the payment on file (or 0), N < P/2, so cents = min(taken, P - N) (6991), and at P=0 cents = taken.",
+   "detection_path": "detect.py:4162 pairs a reversal only with a payment of exactly its amount (T-I5). 4144-4146 treats payer ids as one payer only through shared claims. The 4163-4170 fallback needs the same CLP07 and company. Pairing works by (bill, SVC01, date). Otherwise 4171 sends it to lost: no rev_took, so no TAKEBACK. The only trace is REVERSALS_NOT_ON_FILE_META (4480-4516), and 4499 files a reversal under a payer id with no earlier remittance as 'older', so it is hidden twice. Sub-cases: (a) a reversal of another amount (a delta or partial reversal, or a payment version not on file); (b) a reversal under another payer id with a new CLP07 (the HANDOFF's open point); (c) a reversal of a payment not on file, or under another date or claim id than the payment, with nothing paid again.",
+   "money_truth": "The audit is right. The reversal is the payer's own record that it took the money, nothing pays the service now, and it is inside the payer's window. In (a), check the net against the payer's usual rate: if the net is the correct price it is a repricing and not recoverable. Ranked second because the Data tab measured 64 claims, $26,627 of reversals of payments not on file, at the same size per claim (~$416) as the gap's lines. That pool is the largest measured body of takeback money with no item. Part of it is TB3 and part sits on services held elsewhere.",
+   "scenario": "(b) ANTHEM (ANTHM, CLP07 PCX1) paid 17311 $1,200 on 2026-06-15 for ZZ00T0001C001, DOS 2026-06-01. On 2026-09-01 'ANTHEM BLUE CROSS' (payer id ANTH2) sends CLP02 22 -$1,200 with CLP07 PCX7. Result: no item; the Data tab counts $1,200 as 'older'; audit gap $1,200 no_item. (a) The same, but the reversal is -$1,150: gap $1,150 no_item. (c) Only the 2026-09-01 reversal -$1,200 is on file: gap $1,200 no_item.",
+   "probe": "probe_takeback_gaps.py, label TB2 (subtype in the label). It re-pairs each gap line's negatives oldest first with earlier positives of the same amount, by the same payer id or the same CLP07. Unpaired reversals are labelled no_earlier_payment, second_reversal, another_payer_id or another_amount. A line is TB2 when, after that, the service's payments are still under half the first payment. Output: count and dollars by subtype and payer group.",
+   "proposed_fix": "Detection. Pair an unpaired reversal with the same service's standing payment by the same payer company when the payer id or CLP07 differ. Take a reversal of another amount from the newest standing payment of that payer (a partial take), leaving the rest standing. For a reversal of a payment not on file, with nothing paying the service since, list a TAKEBACK of the reversal itself ('paid outside the 835s on file, taken back on <day>') with the reversal as proof. Count the 'older' bucket by the date of service against the archive start (2024-01), not by the reversal's own payer id. Tests on both stores.",
+   "confidence": "medium"
+  },
+  {
+   "id": "TB3",
+   "title": "A reversal the ledger pairs with nothing, but the service is paid on file after it (original not on file, or a second delivery of the reversal)",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6989-6991 nets only the payments on file. With the original payment missing (paid outside the feed, or in a remittance not received), -P plus the payer's same-remittance correction +P gives N = 0, so it is counted at P. A second reversal of an amount already reversed doubles taken: P is counted when the service was paid again, and 2P (cap P - N with N negative) when it was not.",
+   "detection_path": "detect.py:4171 lost. The correction stands, so the TAKEBACK of the original is covered by any primary payment (16376-16383) or never exists. No item; the Data-tab count only.",
+   "money_truth": "Detection is right: the service is paid, by the correction or by the single real reversal counted once. Nothing to recover. Third, because ARCHITECTURE counts 737 reversals with a same-day repayment of an original not on file. 699 of them are for pre-2024 services, which the audit ignores. The HANDOFF counts 90 lines of second reversals. Only 2025+ services whose original is missing, or whose reversal was delivered twice before the repayment, reach the gap.",
+   "scenario": "No 835 of the original on file. 835 of 2026-09-01 (ANTHEM): CLP02 22 -$1,200 and CLP02 1 (CLP07 PCX2) +$1,200, 17311, DOS 2026-06-01, bill ZZ00T0001. Result: gap $1,200 no_item. Second case: paid $1,200 on 2026-06-15; reversed on 2026-09-01; the same reversal again on a 2026-09-02 check; paid $1,200 again on 2026-09-15. Result: gap $1,200 no_item, and the Data tab counts $1,200.",
+   "probe": "probe_takeback_gaps.py, label TB3. The unpaired reversals are all 'no_earlier_payment' or 'second_reversal'. A line is TB3 when the service's standing payments reach half the first payment once each unpaired reversal's payment is counted as made, or the second reversal is counted as a copy. To split real second takes from deliveries, also count by whether the two reversals share a trace number or CLP07.",
+   "proposed_fix": "Audit. In _cov_takebacks, pair negatives with earlier positives of their amount as the ledger does. A negative with no earlier positive proves a payment not on file, so add it to P and N: a same-day correction then pays it, and a lone reversal stays counted (TB2). Count a second reversal by the same payer claim number and amount only once. Alternatively read the ledger's lost list. Tests: original missing plus correction gives no line; reversal only gives a line.",
+   "confidence": "medium"
+  },
+  {
+   "id": "TB4",
+   "title": "Reprocessed to the patient's share (deductible or coinsurance), nothing paid",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6958-7002 never reads the PR amounts (temp.sc_pr exists for the other rules, 5722-5729). A $0 answer with PR-1 at the allowed amount leaves N=0, so it is counted at P. _cov_denials skips lines moved 80% or more to the patient; this rule does not.",
+   "detection_path": "detect.py:16400-16408: the same payer's newer answer makes no TAKEBACK. A patient share makes no payer item; the patient's balance is EMA's work. PR-204 or PR-96 makes DENIED_PLAN_EXCLUSION cant_check_patient (see TB10).",
+   "money_truth": "Detection is right about the payer. The payer's final answer moves the allowed amount to the patient, so the money is owed by the patient (EMA's patient balance, or EMA's pat_paid when paid), not by the payer, and no payer window applies. The audit is wrong in kind. Medium-high, because deductible and accumulator corrections and retro plan changes re-process whole allowed amounts of procedures.",
+   "scenario": "ANTHEM paid 17311 $1,200 on 2026-06-15 (ZZ00T0001C001, DOS 2026-06-01). 835 of 2026-09-01: CLP02 22 -$1,200, plus CLP02 1 (PCX2) SVC 17311 $1,800 paid $0, CAS CO-45 $600 and PR-1 $1,200, AMT*B6 $1,200. Result: no item; gap $1,200 no_item. The same when EMA shows the takeback posted and the patient paid $1,200 (pat_paid_joined 120000): still a gap.",
+   "probe": "probe_takeback_gaps.py, label TB4. The same payer group's status 1/2/3/19 answers on or after the takeback pay $0, and their PR adjustments reach at least half the first payment. Output: count and dollars, by payer group.",
+   "proposed_fix": "Audit. Skip, and count apart in a note row as 'moved to the patient', a line whose newest answer since the takeback, from the payer that took it, put at least half of P on the patient (PR-1/2/3, or PR-204/96 where the patient may be billed). This mirrors _cov_denials' moved test. The open-balance kind counts what the patient still owes. Tests on both stores.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB5",
+   "title": "Paid since by another payer as primary, under half of the first payer's payment (coordination of benefits)",
+   "klass": "audit_overcounts",
+   "held_as": "no_item or closed_by_remitwatch",
+   "audit_path": "selfcheck.py:6989: N is the other payer's payment, and P is the first (wrong) payer's larger payment. Counted at P - N whenever N < P/2. The yardstick is the wrong payer's price.",
+   "detection_path": "detect.py:4527-4533 paid_cover takes any standing primary payment as covering. 16383 makes no TAKEBACK, or a listed TAKEBACK is auto-closed by the later payment. The 'again' path at 16400-16405 also matches another payer's status 1/19/4 answer.",
+   "money_truth": "Detection is right in the usual case. The payer reversed for coordination of benefits, and the right primary paid at its own rate; the first payer owes nothing. A coinsurance left over is the second-payer or open-balance kind's money. There is one detection gap: a token primary payment (a few dollars) also covers the takeback, so check the other payer's payment against its usual rate. Medium, because COB is the most common reason to take back, and Medicare, Medicaid and MA rates are often under half a commercial payment for a procedure.",
+   "scenario": "ANTHEM paid 17311 $1,200 on 2026-06-15 (ZZ00T0001C001) and reversed it on 2026-09-01. KY MEDICARE (MCRKY) paid $450 as primary (CLP02 1) on 2026-09-20 on the same bill. Result: no item; gap $750 no_item. When the TAKEBACK had been listed on an earlier run, it becomes resolved auto_closed, held_as closed_by_remitwatch.",
+   "probe": "probe_takeback_gaps.py, label TB5. Another payer group's status 1/19 payment on or after the takeback, split by whether it reaches 95% of that payer's usual allowed for the code (selfcheck._usual_rates median): at or above, below, or no usual.",
+   "proposed_fix": "Audit. When another payer answered as primary since the takeback and its payment stands, judge the service against that payer's usual rate for the code, not P. Skip at half of it or more, and count the rest apart; the second payer's kind holds any share. Detection: let a primary payment cover a takeback only when it reaches half the payer's expected amount, as a secondary must, so a token payment cannot hide a takeback.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB6",
+   "title": "Paid again by the same payer under half the first payment (an overpayment corrected or a repricing)",
+   "klass": "audit_overcounts",
+   "held_as": "no_item or closed_by_remitwatch",
+   "audit_path": "selfcheck.py:6989-6991 measures the correction against P, the first (too high) payment, rather than against the payer's usual rate (_usual_rates 5556 exists). A correction at the usual rate but under P/2 is counted at P - N.",
+   "detection_path": "detect.py:16376-16383: the correction is a primary payment, so the takeback is covered and there is no TAKEBACK, or a listed TAKEBACK is auto_closed by it. When the correction is below the payer's usual rate, UNDERPAID_VS_OWN_RATE lists it and the audit line is listed.",
+   "money_truth": "When the correction reaches the payer's usual rate, the first payment was an overpayment the payer rightly took back: nothing to recover, and the audit is wrong. When it is below the usual rate, the underpayment item holds the line. A gap then remains only where no usual is on file, which is a possible miss worth checking. Medium, because post-payment reviews and repricings are frequent but each line is P - N, about half a payment.",
+   "scenario": "ANTHEM's usual for 17311 is $480 (25 invented lines). It paid $1,200 on 2026-06-15 by mistake. 835 of 2026-09-01: CLP02 22 -$1,200 and CLP02 1 PCX2 +$480. Result: no item; gap $720 no_item. Run on 2026-10-01 first (TAKEBACK listed), then the $480 arrives 2026-10-15: the TAKEBACK becomes resolved auto_closed and the gap is $720, held_as closed_by_remitwatch. With a usual of $1,200, UNDERPAID_VS_OWN_RATE is work_now and there is no gap.",
+   "probe": "probe_takeback_gaps.py, label TB6. The same payer's payment since the takeback, split by its usual: at or above 95%, below, or none.",
+   "proposed_fix": "Audit. Measure the standing payment against the payer's usual rate for the code (selfcheck._usual_rates) instead of half of P. Skip when it reaches the usual less a tolerance. Count it, as now, when it falls short and no underpayment item holds it. Detection, where no usual is on file: size by the payer's level of pay, as line_expected does.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB7",
+   "title": "Reprocessed to $0 with a reason no rule lists (whole-charge CO-45, OA-23 with no other payer's answer on file)",
+   "klass": "detection_misses",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6989-6991: the $0 answer adds nothing to N, so it is counted at P.",
+   "detection_path": "detect.py:16400-16408: the $0 answer is the payer's new answer, so no TAKEBACK. The whole-charge CO-45 candidate (7008-7014) is then counted out at 7537-7541 as co45_answered_elsewhere, because 'answered' (7517-7521) holds every allowed or paid line of the service, including the payment the reversal took back. OA-23 at the full charge with $0 paid makes no item at all.",
+   "money_truth": "The audit is right. The payer took the payment back and now pays nothing, giving no reason a rule acts on. It is a denial in all but name (the answer key's R9), or a COB answer whose primary is not on file. Recoverable by disputing it or billing the right primary. Medium-low: re-processings to a capitation or global CO-45, or to OA-23.",
+   "scenario": "ANTHEM paid 17311 $1,200 on 2026-06-15 (ZZ00T0001C001). 835 of 2026-09-01: CLP02 22 -$1,200 and CLP02 1 PCX2 SVC 17311 $1,800 paid $0, CAS CO-45 $1,800, no AMT*B6. Result: no item at all; gap $1,200 no_item. The same result with CAS OA-23 $1,800.",
+   "probe": "probe_takeback_gaps.py, label TB7. The same payer's $0 answers since the takeback with no PR: either CO/OA/PI-45 at least the charge, or the group-reason set printed.",
+   "proposed_fix": "Detection. In _settle_co45_candidates, count as answered elsewhere only answers still standing: paid or allowed lines a reversal did not take back (self.standing). In _taken_back_items, a $0 new answer that makes no item (whole-charge CO-45, OA-23 with no other payer's answer on file) is not 'answered again': list the TAKEBACK, or a DENIED_OTHER/COB item, with the reversal named. Tests on both stores.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB8",
+   "title": "Paid again outside the 835 feed (EMA shows the re-payment): RemitWatch closes it with proof, but the audit reads no EMA",
+   "klass": "audit_overcounts",
+   "held_as": "done (repaid_after_takeback; takeback_netted of kind ema; or the new answer's item done by settled_in_ema)",
+   "audit_path": "selfcheck.py:6958-7002 reads only temp.sc_svc, never EMA's postings (facts.ema is loaded for other rules, and _cov_denials uses it).",
+   "detection_path": "states.py:6457-6467 repaid_after_takeback: EMA posted the line paid again after the takeback, on a check no 835 carries. once.py:266 _ema_net (K10 of kind ema), and settled_in_ema on a re-denial's item. Each is done with its proof row.",
+   "money_truth": "Detection is right. The same or the right payer paid again by paper or by a payer not on the feed, so nothing is to recover. Medium, because off-feed payment is common at this practice: the HANDOFF's 181 items, $61,896, were paid off-feed in EMA's books.",
+   "scenario": "ANTHEM paid $1,200 on 2026-06-15 and reversed it on 2026-09-01 (ZZ00T0001C001, 17311, DOS 2026-06-01). EMA line (link 5001) payments: +$1,200 posted 2026-06-16 (in 835), -$1,200 posted 2026-09-02 (in 835), +$1,200 posted 2026-10-05 on check 660000004 (in_835 0); status paid, balance 0. Result: TAKEBACK done repaid_after_takeback; gap $1,200 held_as done.",
+   "probe": "probe_takeback_gaps.py, label TB8. ema_line_payments of the line's EMA links (ema_lines bill, svc, cpt) posted after the newest takeback with in_835 = 0 reach 95% of what was taken (for the TAKEBACK done by repaid_after_takeback), or half of it (for a new answer's item that is not listed).",
+   "proposed_fix": "Audit. Count EMA's insurance postings of the line made after the takeback and not in an 835 toward N. Skip when N then reaches half of P; when EMA posted no takeback, count only the postings after it. Tests on both stores.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB9",
+   "title": "Paid again (or answered) under another code on the same claim, or on another bill of the same patient",
+   "klass": "audit_overcounts",
+   "held_as": "done (takeback_netted) or no_item",
+   "audit_path": "selfcheck.py:5708-5718 keys each line by (bill, date, COALESCE(SVC06,SVC01)). A payer's recode leaves +P and -P under the old code. A service billed again on a new EMA bill leaves the old bill's key unpaid. The index (4780-4824) looks only under the old bill and code.",
+   "detection_path": "detect.py:16406-16408 rebilled (the same patient key, per _patient_of_claims 7405, answered on another bill after the payment) makes no TAKEBACK. 16447 once.line_netted (K10 replaced_by, once.py:122) or person_net (C12, once.py:329) makes the TAKEBACK done takeback_netted.",
+   "money_truth": "When paid under the corrected code or on the new bill, nothing is to recover and the audit is wrong. When the new bill's answer is a denial (CO-18 duplicate, CO-29 late), its own item is listed under the new bill's key: the work exists, and the audit's gap is a key mismatch. Medium-low.",
+   "scenario": "(a) ANTHEM paid 14301 $1,200 on 2026-06-15 (ZZ00T0001C001). On 2026-09-01: CLP02 22 -$1,200 on 14301, and on the same claim CLP02 1 14021 paid $1,200. Result: TAKEBACK done takeback_netted; gap $1,200 held_as done. (b) 17311 paid on ZZ00T0001C001 and reversed 2026-09-01; billed again as ZZ00T0002C001 (same invented member id) and paid $1,200 on 2026-09-20. Result: no item; gap $1,200 on ZZ00T0001. (c) As (b), but ZZ00T0002C001 is denied CO-18 (or CO-29). Result: DENIED_DUPLICATE_UNPAID (or DENIED_TIMELY_FILING) work_now on ZZ00T0002; the gap stays on ZZ00T0001.",
+   "probe": "probe_takeback_gaps.py, label TB9. Recode: payments on the same bill and date under another code after the takeback. Rebill: lines of the same patient (member id, else name; never printed) on other bills for the same code and date, answered after the first payment, split paid and unpaid. Netted: the TAKEBACK's state_rule is takeback_netted.",
+   "proposed_fix": "Audit. Compute N across the service's replacement codes on the same claim (SVC06, or K10's replaced_by mapping) and across the same patient's bills, using the same patient key detection uses. Look items up under the patient's other bills for the same code and date, so a listed rebill denial holds the line. Tests on both stores.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB10",
+   "title": "The payer re-denied the line, and that denial's own item is not listed (done, expired, can't check)",
+   "klass": "other",
+   "held_as": "cant_check, done or expired (the denial item's rule)",
+   "audit_path": "_one_per_kind (selfcheck.py:5255, CATEGORY_ORDER 5149) charges the re-denied service to the takeback kind, which has no EMA reading, no patient-share test and the takeback's window. The held test reads the denial item under the same key (4859-4860), and that item is not listed.",
+   "detection_path": "detect.py:16400-16408 makes no TAKEBACK. The denial's own state rule decides (e.g. DENIED_PLAN_EXCLUSION cant_check_patient for PR-204; settled_in_ema; archive rules; expired by its own window, which states.first_denial 2944 may count from an earlier first denial).",
+   "money_truth": "Which side is right depends on the denial's rule. PR-204 (plan exclusion) is the patient's money where the patient can be billed, as in TB4. settled_in_ema is paid (TB8's family). An expired denial whose window is shorter than the audit's takeback window needs the two windows compared. Low-medium.",
+   "scenario": "ANTHEM paid 17311 $1,200 on 2026-06-15 (ZZ00T0001C001). On 2026-09-01: CLP02 22 -$1,200 and CLP02 1 PCX2 SVC 17311 $1,800 paid $0, CAS PR-204 $1,800. Result: DENIED_PLAN_EXCLUSION cant_check (cant_check_patient); gap $1,200 held_as cant_check.",
+   "probe": "probe_takeback_gaps.py, label TB10, grouped by the holding item's signal and state_rule. Counts and dollars per rule.",
+   "proposed_fix": "Per rule. For patient-side rules (cant_check_patient, PR-204/96), count apart as the patient's, as in TB4's fix. For done rules with EMA proof, read the same EMA facts (TB8's fix). For expired, compare the audit's window with the denial's and make them one rule.",
+   "confidence": "medium"
+  },
+  {
+   "id": "TB11",
+   "title": "Kentucky Medicaid takeback: the audit keeps a 12-month corrected-claim window, detection a 30-day dispute window",
+   "klass": "owner_question",
+   "held_as": "expired",
+   "audit_path": "selfcheck.py:4770-4772: _appeal_end does not know the line is a takeback. For a no_appeal payer (codes.py:933 Medicaid KY) it returns the corrected-claim window from the date of service (12 months).",
+   "detection_path": "states.py:2861 exempts TAKEBACK from no_appeal. The window is the dispute window from the takeback (30 days, legal 35 for receipt), then expired at states.py:6508.",
+   "money_truth": "KY fee-for-service disputes of an overpayment determination run 30 days (907 KAR 1:671 Sections 8-9, as codes.py's label says). A corrected or new claim within 12 months of the date of service can be paid again when the takeback came from a claim error. Whether the practice recovers KY Medicaid takebacks that way is the owner's call. Until answered, detection expires them 35 days after the takeback, and the audit keeps them on the table until 12 months after the date of service. Low-medium, because KY fee-for-service pays little per line.",
+   "scenario": "KENTUCKY MEDICAID (payer id KYMCD, CLP06 MC, group Medicaid KY) paid 17311 $1,200 on 2026-06-15 (ZZ00T0001C001, DOS 2026-06-01) and reversed it on 2026-09-01, with no new answer. On 2026-11-24: TAKEBACK expired; audit gap $1,200, deadline 2027-06-01, held_as expired.",
+   "probe": "probe_takeback_gaps.py, label TB11: holding expired and the newest takeback's payer group is Medicaid KY. Counts and dollars.",
+   "proposed_fix": "Ask the owner. Then either the audit passes the line's kind to _appeal_end and skips the no_appeal branch for a takeback (as states.py:2861 does), or states.windows gives TAKEBACK of a no_appeal payer the corrected-claim window, with the next step 'send a corrected or new claim'. Either way, one rule on both sides, with tests.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB12",
+   "title": "The practice voided the charge and the payer took its payment back",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6958-7002 reads neither claims_837 voids nor EMA's void lines.",
+   "detection_path": "detect.py:16394 makes no TAKEBACK when _voided_services (16518-16591) finds a void 837 (frequency 8) after the payment with no later send, or EMA's lines all void and netting to $0.",
+   "money_truth": "Detection is right. The practice withdrew the charge and the takeback answers the void, so nothing is to recover. If the void itself was a mistake, the void is the work. Low.",
+   "scenario": "ANTHEM paid 17311 $1,200 on 2026-06-15 (ZZ00T0001C001). A void 837 of ZZ00T0001C001 (CLM05-3 = 8) was created 2026-08-20. Reversal CLP02 22 -$1,200 on 2026-09-01. Result: no item; gap $1,200 no_item.",
+   "probe": "probe_takeback_gaps.py, label TB12: a claims_837 send of the bill with frequency 8, dated on or after the payment with no later non-void send, or all of EMA's lines of the service void with charges netting to $0 or less.",
+   "proposed_fix": "Audit. Apply detect._voided_services' test (the 837 void with no later send since the payment, or EMA's void lines) and count such lines apart in a note row.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB13",
+   "title": "repaid_after_takeback closes a takeback on a small later posting when EMA never posted the takeback",
+   "klass": "state_closes",
+   "held_as": "done",
+   "audit_path": "selfcheck.py:6989-6991 counts P. That is correct here.",
+   "detection_path": "states.py:6461-6462: 'again' holds EMA postings after the takeback that are not in an 835. But the test sums all of EMA's postings of the line (`sum(p['cents'] for p in pays)`), including the original payment EMA posted and never took back. Any later off-835 posting, even $50, then reaches 95% of what was taken, and the TAKEBACK is done repaid_after_takeback.",
+   "money_truth": "The audit is right and detection closed the item by itself on a wrong sum. Only $50 came back, and $1,150 of the $1,200 is still lost and inside Anthem's window. Low, because it needs EMA to have missed the takeback (the HANDOFF counts 23 takebacks EMA never posted, $14,546) plus a later off-835 posting.",
+   "scenario": "ANTHEM paid 17311 $1,200 on 2026-06-15 (EMA posted it from the 835 on 2026-06-16) and reversed it on 2026-09-01; EMA never posted the reversal. EMA posted $50 from TESTGAP (secondary) on 2026-10-01, check 770000002, in_835 0. EMA line: ins_paid $1,250, balance $550, pending. Result: TAKEBACK done repaid_after_takeback; gap $1,200 held_as done.",
+   "probe": "probe_takeback_gaps.py, label TB13: gap lines held by a TAKEBACK done repaid_after_takeback whose EMA postings after the takeback (in_835 0) are under 95% of what was taken. Counts and dollars.",
+   "proposed_fix": "states.py:6462. Require the postings after the takeback (sum of 'again') to reach 95% of what was taken, or use the net of all postings only when EMA posted the takeback itself. Failing test first, with the scenario above, on both stores; break it and restore.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB14",
+   "title": "The payer's SVC06 on some processings splits one service across two codes",
+   "klass": "key_mismatch",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:5710 code = COALESCE(original_procedure_code, procedure_code) line by line. A payment with no SVC06, and a reversal or re-payment carrying SVC06 = the billed code, fall under two keys.",
+   "detection_path": "Detection pairs and covers by SVC01 (detect.py:4156-4188, 16376-16383). The TAKEBACK is indexed under the paying line's SVC01 and SVC06 (selfcheck.py:4810-4813).",
+   "money_truth": "(a) The reversal and the re-payment carry SVC06 17312 and the payment does not: the service is paid, no item, and the audit counts -P +P under 17312, so the audit is wrong. (b) Only the reversal carries SVC06: the TAKEBACK is listed under 17311 and the audit's line sits under 17312, so the audit is wrong by key. Low.",
+   "scenario": "ANTHEM paid 17311 $1,200 on 2026-06-15 with no SVC06. 835 of 2026-09-01: CLP02 22 SVC HC:17311 -$1,200 with SVC06 HC:17312, and CLP02 1 PCX2 SVC HC:17311 $1,200 with SVC06 HC:17312. Result: gap $1,200 no_item under 17312. Without the re-payment: TAKEBACK work_now under 17311, and the gap of $1,200 sits under 17312.",
+   "probe": "probe_takeback_gaps.py, label TB14: a processing of the service with SVC06 different from SVC01, while another processing on the bill and date under that SVC01 has no SVC06.",
+   "proposed_fix": "Audit. Key every processing of one service by one code: map a line whose SVC06 differs to the code its paired payment uses, or merge the two keys when they share bill, date and SVC01. Look items up under both codes.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB15",
+   "title": "A second payer's share rightly taken back after the first payer's CO denial, when that denial is not listed",
+   "klass": "audit_overcounts",
+   "held_as": "done (second_share_taken_back_correctly) or the first payer's denial's expired",
+   "audit_path": "selfcheck.py:6989-6991: the second payer's own payment is P and nothing else is positive, so it is counted at P.",
+   "detection_path": "once.py:428 second_share_correct, called at states.py:6452: done when the first payer's last answer was a CO/OA/PI denial with nothing on the patient.",
+   "money_truth": "The second payer owed nothing, so its takeback was right. Any money is the first payer's denial, and that is its own item. When that denial is listed, the line is listed (seen in the scenario). The gap arises only when it expired or was closed. Low.",
+   "scenario": "KY MEDICARE (MCRKY, CLP06 MB) answered 17311 $0 with CO-50 $1,800 (CLP02 1) on 2026-06-10. TESTGAP SUPPLEMENT (TGAP1) paid $240 (CLP02 2) on 2026-06-20 and reversed it on 2026-09-01. Result: TAKEBACK done second_share_taken_back_correctly; the Medicare denial is work_now, so the line is listed. With that denial past Medicare's 120 days or closed, the gap is $240.",
+   "probe": "probe_takeback_gaps.py, label TB15: the holding item's rule is second_share_taken_back_correctly.",
+   "proposed_fix": "Audit. Do not count a second payer's takeback (status 2/3 negatives) when the first payer's standing answer is a CO/OA/PI denial with nothing on the patient. The denial kind holds the first payer's money.",
+   "confidence": "medium"
+  },
+  {
+   "id": "TB16",
+   "title": "G2211 or 99024 taken back: detection lists none by policy",
+   "klass": "audit_overcounts",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:6958-7002 has no G2211/99024 exception; nothing in selfcheck names them.",
+   "detection_path": "detect.py:16342 skips 99024 and G2211 ('nothing to pursue, as on a denial').",
+   "money_truth": "Tiny (G2211 is about $16 a line). The audit counts what detection's policy does not pursue. If the owner wants takebacks with no dollar floor (decision 9), G2211 should be listed instead.",
+   "scenario": "ANTHEM paid G2211 $16 (charge $30) on 2026-06-15 (ZZ00T0001C001) and reversed it on 2026-09-01. Result: no item; gap $16.",
+   "probe": "probe_takeback_gaps.py, label TB16: the gap key's code is G2211 or 99024.",
+   "proposed_fix": "Make one policy on both sides: the audit counts G2211/99024 takebacks apart, as the denial policy does, or detection lists them.",
+   "confidence": "high"
+  },
+  {
+   "id": "TB17",
+   "title": "A claim id outside EMA's shape ending in C plus digits: the audit's bill differs from the index's",
+   "klass": "key_mismatch",
+   "held_as": "no_item",
+   "audit_path": "selfcheck.py:283 _bill_sql drops a trailing C and up to 3 digits from any id.",
+   "detection_path": "selfcheck.py:269-275 bill_of keeps a non-EMA-shaped id whole when indexing the TAKEBACK (4806).",
+   "money_truth": "A listed TAKEBACK shows as a gap. The audit is wrong by key. Tiny, because EMA's ids dominate.",
+   "scenario": "A claim id like TEST1234C1 (not EMA's shape): paid $200 on 2026-06-15 and reversed on 2026-09-01. TAKEBACK listed under bill TEST1234C1; the audit's key is TEST1234, so the gap is $200 no_item. Code reading only; not run.",
+   "probe": "probe_takeback_gaps.py, label TB17: a gap key whose bill does not match ^F?[A-Z]{2}\\d{2}[A-Z0-9]{5,6}$.",
+   "proposed_fix": "Use one bill function on both sides: compute the bill in Python with selfcheck.bill_of, or apply EMA's shape with GLOB in _bill_sql.",
+   "confidence": "medium"
+  }
+ ],
+ "notes": "Read only: no repository file changed (git status is clean after every run; runs used PYTHONDONTWRITEBYTECODE=1 and python -B). Every scenario uses invented data (ZZ00T000xC001 ids, invented payers TESTGAP/ANTH2/KYMCD, check numbers like 660000004).\n\nScratch files, all under /tmp/claude-0/s/301116028638/scratchpad/gapdiag/takebacks/:\n- harness.py: builds 835s with the repo's own test builders, runs detection and the weekly self-audit, and reports how the audit holds each takeback line.\n- scen1.py to scen6.py: the scenarios behind every mechanism above.\n- drive_probe.py: runs 33 scenarios and checks the probe sorts each into its TB. All 33 sort as built.\n- probe_takeback_gaps.py: the aggregate-only probe for the private copy. Run it after the audit on a copy: `python3 -I -B probe_takeback_gaps.py TREE STORE.sqlite`. It opens the store with mode=ro and prints counts and dollars by mechanism, by holding and by payer group, never a key, claim id or date. Its pairing is a simplified ledger (same payer id or CLP07, exact amount, earlier date), so read its TB1-TB3 split as an estimate. If it is kept, it belongs in plans/tools/probes/.\n\nScenarios that are NOT gaps (listed or held correctly): a plain reversal (TAKEBACK work_now); re-denials on the line with CO-50/22/27/109/16/29/97/4/24/31/200 and PI-204; CO-18 (denial plus TAKEBACK listed_under); a re-payment below the usual rate (UNDERPAID_VS_OWN_RATE); a second payer's share after Medicare's PR-1 (TAKEBACK bill_patient); a claim-level-only status 4 (TAKEBACK plus claim item); same-day double reprocessing ending in CO-50 (the denial is listed); a duplicate payment on two bills (the second bill's TAKEBACK is listed: wasted work, a second-95 matter, not a gap); a second share taken back after Medicare's CO-50 (the Medicare denial is listed).\n\nWindows: for every payer tried, the audit's window is the same as the TAKEBACK's: both count the payer's rule from the newest takeback day (Anthem 730 days, ending 2028-09-01). The one exception is Kentucky Medicaid (TB11). Aetna's 'initial decision' rule with a first denial did not move the TAKEBACK's window in the scenario.\n\nEffects that change the figures without being gaps:\n- The audit counts a duplicate reversal at 2P on a listed line, which inflates the listed dollars.\n- It cannot see a claim-level reversal with no SVC lines, which undercounts the denominator; detection lists those.\n- PLB recoupments belong to _cov_fees, not this kind.\n- A TAKEBACK a person worked that later goes stale is out of the index, so the person's work is invisible to the audit's held test.\n- The Data-tab 'older' bucket also takes reversals of 2026 services sent under a new payer id (detect.py:4499).\n\nWhat ~$389 a line suggests: $44,360 over 114 lines is a whole payment of a procedure (Mohs, flaps and repairs, excisions at commercial rates), not an E/M visit (~$100), pathology (~$50), G2211 ($16) or a repricing remainder. So most gap lines are counted at the full P: TB1-TB4, TB7-TB10, TB12, TB14. TB5 and TB6 lines are P - N, about half a payment. The Data tab's reversals of payments not on file ($26,627 on 64 claims, ~$416 a claim) fit TB2 and TB3 being a large share.\n\nThe order above is my expectation, not a measure. Running probe_takeback_gaps.py on the 24 Nov private copy will size each mechanism.\n\nFixes per side:\n- Audit side (one change each, with tests on both stores): TB1 (read idx['whole']), TB3 (pair reversals before netting), TB4 (patient share), TB5 and TB6 (measure against the payer's usual rate, not half of P), TB8 (read EMA postings), TB9 (codes and bills of one service), TB12 (voids), TB14 (SVC06), TB15, TB16, TB17.\n- Detection side: TB2 (unpaired reversals), TB7 (co45_answered_elsewhere counts a reversed payment), TB13 (a bug in states.py:6462).\n- Owner question: TB11.\n\nNo judge read was started."
+}
