@@ -10,6 +10,10 @@ ids or dates of one claim. Run each with `python3 -I -B`, never from inside the 
   each classed against EMA's own reports, with flags and chances. This is the "what does the biller see first" check.
 - `audit_probe.py TREE WORLD LEDGER 2026-11-24 TMP > out.json`: runs the weekly self-audit on the copy (it writes the
   audit's own tables there) and prints its figures: coverage, precision, money on the table by kind, gaps.
+- `gap_holdings.py TREE WORLD [CATEGORY ...]`: after audit_probe, the newest audit's gap lines kind by kind, by how
+  RemitWatch holds each line (no item, or the item it set aside by itself: its signal, state, state rule and status), by
+  the code's family, code and payer group. The first check of a kind's gap against the money: a line an item holds under
+  a rule is a disagreement between the audit and that rule; a line with no item is a missing rule or an audit overcount.
 - `unposted_by_check.py TREE WORLD LEDGER`: after audit_probe, judges the audit's never-posted lines by whole checks
   (EMA's postings under the check's number against the 835's claims under it). This found the $74,853 the audit
   overcounted on 8 Dec (fixed in 956a2ed).

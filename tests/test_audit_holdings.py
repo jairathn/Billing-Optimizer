@@ -1,0 +1,180 @@
+"""
+Money on the table: every rule of the weekly self-audit reads a line's holding the same way (selfcheck._line_entries), so a
+line an item in Work now or Waiting holds is never counted on no list.
+
+The audit's automatic write-off and takeback rules read only the items on the line's own service (bill, date, code). A
+claim the payer denied as a whole is listed by one item that names no code (detection's CLAIM_DENIED_UNPAID), so the line
+EMA wrote off at posting, or the payment the payer took back before denying the claim, was counted on no list while that
+item was on Work now, and its gap named that very item as its holding. A gap is never held by a listed item.
+
+Invented data only (tests/test_selfcheck.py's and tests/test_audit_money_rules.py's builders). Every test runs on the
+server's file store, the compact store of the serverless host and that store's image opened again.
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from remitwatch import ema_reports as er  # noqa: E402
+from remitwatch import selfcheck as sc  # noqa: E402
+from tests import ema_fixtures as F  # noqa: E402
+from tests.test_audit_money_rules import _paid_then_taken, _written_off, audit, gaps, usual  # noqa: E402
+from tests.test_selfcheck import CAN_SERIALIZE, Kind, add_item, remit  # noqa: E402
+
+SVC = "2026-09-20"
+BILL = "ZZ00T0501"
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
+    monkeypatch.setenv("REMITWATCH_MODE", "server")
+    for k in ("VERCEL", "VERCEL_ENV", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_LEDGER",
+              "REMITWATCH_TODAY", "REMITWATCH_AUDIT_WASTED_ITEMS", "REMITWATCH_STATE_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    sc._GROUPS.clear()
+
+
+@pytest.fixture(params=["file", "compact", "image"])
+def kind(request, tmp_path):
+    if request.param == "image" and not CAN_SERIALIZE:
+        pytest.skip("this SQLite build cannot serialize a store image")
+    k = Kind(request.param, tmp_path)
+    yield k
+    k.store.close()
+
+
+def _whole_item(c, fid: str = "F-cdu-501", bill: str = BILL, svc: str = SVC, **kw) -> None:
+    """Detection's item for a claim the payer denied as a whole: it names the claim and no code."""
+    add_item(c, fid, signal="CLAIM_DENIED_UNPAID", patient_control_number=bill + "C001", service_date=svc, procedure_code=None,
+             payment_date="2026-10-01", shortfall_cents=15000, expected_cents=15000, **kw)
+
+
+def _written_off_and_denied(c) -> None:
+    """Bill 501's 99213 (usual $90): the payer denied the claim as a whole (status 4, CO-197, no authorization) on Oct 1,
+    and EMA's posting rule wrote the denial off the same day (an automatic write-off, still appealable)."""
+    usual(c)
+    _written_off(c, 501, SVC, "2026-10-01", code="197", cls="auth", group="Testcare Health", payer="TESTCARE HEALTH")
+    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)], status="4")
+
+
+def _lines(c) -> dict[str, list[tuple]]:
+    return {lst: sorted((x["key"], x["category"], x["cents"], x["finding_id"]) for x in gaps(c, lst=lst))
+            for lst in ("gap", "listed", "held")}
+
+
+def _listed_holders_of_gaps(c) -> list[tuple]:
+    """Every gap whose own holding (as the audit names it) is an item in Work now or Waiting: must be none."""
+    out = []
+    for g in gaps(c):
+        if not g["finding_id"]:
+            continue
+        row = c.execute("SELECT work_state, status FROM findings WHERE finding_id = ?", (g["finding_id"],)).fetchone()
+        if row and row[0] in ("work_now", "waiting") and row[1] in sc.OPEN_STATUSES:
+            out.append((g["key"], g["category"], g["finding_id"], row[0]))
+    return out
+
+
+# ================================================================================== the automatic write-off of a whole-claim denial
+def test_a_whole_claim_item_holds_the_automatic_write_off_of_its_service(kind):
+    """The write-off and the denial are one service's money, counted once, as the write-off (the answer key's R20): the
+    whole-claim item on Work now holds it, so the $90 is on the lists, held by that item."""
+    c = kind.conn
+    _written_off_and_denied(c)
+    _whole_item(c)
+    kind.reopen()
+    a = audit(kind.conn)
+    d = a["rows"]["denials"]
+    assert (d["listed_n"], d["listed_cents"], d["gap_n"], d["gap_cents"]) == (1, 9000, 0, 0), _lines(kind.conn)
+    assert _lines(kind.conn)["listed"] == [(f"{BILL}|{SVC}|99213", "auto_written_off_appealable", 9000, "F-cdu-501")]
+    assert a["coverage"]["missed"] == 0 and not _listed_holders_of_gaps(kind.conn)
+
+
+def test_a_whole_claim_item_in_waiting_holds_the_write_off_too(kind):
+    c = kind.conn
+    _written_off_and_denied(c)
+    _whole_item(c, work_state="waiting", status="appealed")
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    assert (d["listed_n"], d["gap_n"]) == (1, 0), _lines(kind.conn)
+
+
+@pytest.mark.parametrize("state", ["done", "expired", "cant_check"])
+def test_a_whole_claim_item_remitwatch_set_aside_leaves_the_write_off_a_gap_naming_it(kind, state):
+    """The item set aside by RemitWatch's own rules holds nothing: the line stays a gap, and the gap names that item."""
+    c = kind.conn
+    _written_off_and_denied(c)
+    _whole_item(c, work_state=state)
+    kind.reopen()
+    a = audit(kind.conn)
+    assert _lines(kind.conn)["gap"] == [(f"{BILL}|{SVC}|99213", "auto_written_off_appealable", 9000, "F-cdu-501")]
+    assert a["gaps_by_holding"] == [{"held_as": state, "n": 1, "cents": 9000}]
+
+
+def test_a_write_off_with_no_item_at_all_is_still_a_gap(kind):
+    c = kind.conn
+    _written_off_and_denied(c)
+    kind.reopen()
+    a = audit(kind.conn)
+    assert _lines(kind.conn)["gap"] == [(f"{BILL}|{SVC}|99213", "auto_written_off_appealable", 9000, None)]
+    assert a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 9000}]
+
+
+def test_a_whole_claim_item_of_another_bill_holds_nothing(kind):
+    c = kind.conn
+    _written_off_and_denied(c)
+    _whole_item(c, fid="F-cdu-502", bill="ZZ00T0502")
+    kind.reopen()
+    audit(kind.conn)
+    assert _lines(kind.conn)["gap"] == [(f"{BILL}|{SVC}|99213", "auto_written_off_appealable", 9000, None)]
+
+
+# ================================================================================== a takeback, then the claim denied as a whole
+def test_a_takeback_the_payer_answered_with_a_whole_claim_denial_is_held_by_that_item(kind):
+    """$90 paid on Mar 10 and taken back on May 1 (claim status 22); on May 20 the payer answered the claim again, denying it
+    as a whole (status 4). Detection lists the payer's new answer, the denial, as the work (detect._taken_back_items: a
+    service answered again since the payment), with its whole-claim item: that item holds the takeback's money."""
+    c = kind.conn
+    usual(c)
+    _paid_then_taken(c, n=601)
+    remit(c, "2026-05-20", "ZZ00T0601C001", [("99213", 150, 0, [("CO", "197", 150)], "2026-03-02")], status="4")
+    _whole_item(c, fid="F-cdu-601", bill="ZZ00T0601", svc="2026-03-02")
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    t = a["rows"]["takebacks"]
+    assert (t["listed_n"], t["listed_cents"], t["gap_n"]) == (1, 9000, 0), _lines(kind.conn)
+    assert not _listed_holders_of_gaps(kind.conn)
+
+
+def test_a_takeback_with_no_item_is_still_a_takeback_gap(kind):
+    c = kind.conn
+    _paid_then_taken(c, n=602)
+    kind.reopen()
+    audit(kind.conn, "2026-06-01")
+    assert _lines(kind.conn)["gap"] == [("ZZ00T0602|2026-03-02|99213", "taken_back_in_window", 9000, None)]
+
+
+# ================================================================================== the invariant
+@pytest.mark.parametrize("case", ["write_off", "takeback", "denial"])
+def test_no_gap_is_held_by_an_item_on_the_lists(kind, case):
+    """Whatever rule found the line, a gap never names an item in Work now or Waiting as its holding."""
+    c = kind.conn
+    usual(c)
+    if case == "write_off":
+        _written_off_and_denied(c)
+        _whole_item(c)
+    elif case == "takeback":
+        _paid_then_taken(c, n=601)
+        remit(c, "2026-05-20", "ZZ00T0601C001", [("99213", 150, 0, [("CO", "197", 150)], "2026-03-02")], status="4")
+        _whole_item(c, fid="F-cdu-601", bill="ZZ00T0601", svc="2026-03-02")
+    else:
+        remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)], status="4")
+        _whole_item(c)
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01" if case == "takeback" else "2026-11-01")
+    assert not _listed_holders_of_gaps(kind.conn), _lines(kind.conn)
+    assert not [h for h in a["gaps_by_holding"] if h["held_as"] in ("work_now", "waiting")], a["gaps_by_holding"]

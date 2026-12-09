@@ -4843,6 +4843,10 @@ def _key_entries(idx: dict, key: Any) -> list | None:
 
 
 DENIAL_CATEGORIES = ("denial_in_window", "auto_written_off_appealable")
+# the lines a whole claim's denial (stakes.WHOLE_CLAIM_SIGNALS: one item for the claim, no code) holds: a denial, EMA's
+# write-off of it at posting, and a payment the payer took back before it answered the claim again with that denial (the
+# denial is then the work: detect._taken_back_items)
+WHOLE_CLAIM_HELD = DENIAL_CATEGORIES + ("taken_back_in_window",)
 
 
 def _line_entries(idx: dict, ln: dict) -> list:
@@ -4860,7 +4864,7 @@ def _line_entries(idx: dict, ln: dict) -> list:
     cat = ln.get("category")
     if cat == "unanswered_in_filing_limit":
         more = idx["bill"].get(parts[0]) or []
-    elif cat in DENIAL_CATEGORIES:
+    elif cat in WHOLE_CLAIM_HELD:
         more = (idx.get("whole") or {}).get(parts[0]) or []
     elif cat == "era_payment_not_posted":
         pay = idx.get("payment") or {}
@@ -6065,7 +6069,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         cents = max(0, min(amount, int(usual) - max(0, got))) if usual else 0
         if usual and cents <= 0:
             continue
-        held = _held(idx, key)
+        # held as every reader of the audit reads the line (_line_entries): a whole claim's denial item holds it too
+        held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable"}))
         if held is None and any(facts.accepted(grp, key[2], "", c) for c in top):
             held = "reason"                     # a pattern the owner's write-off policy accepts: the owner decided
         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
@@ -6995,8 +7000,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
         grp, kind = _group_kind(payer, cfi)
         deadline = _appeal_end(grp, kind, d["day"], key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
                                                                            paid=True))
-        ln = facts.dated({"key": "|".join(key), "category": "taken_back_in_window", "reason": "taken_back", "payer_group": grp,
-                          "month": key[1][:7], "cents": int(cents), "deadline": deadline, "held": _held(idx, key)})
+        ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "taken_back_in_window", "reason": "taken_back",
+                                          "payer_group": grp, "month": key[1][:7], "cents": int(cents), "deadline": deadline}))
         if ln:
             out.append(ln)
     return out
