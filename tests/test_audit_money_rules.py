@@ -1720,6 +1720,111 @@ def test_a_short_payment_ema_shows_paid_in_full_is_no_money(kind, case):
     assert got == ((1, gap) if gap else (0, 0)), (case, lines)
 
 
+# ============================================================================== short payments: each plan's own rate
+def _plan_line(c, n: int, paid: float, *, cfi: str = "CI", plan: str | None = None, group: str | None = None,
+               state: str | None = None, charge: float = 150, paid_on: str = SP_PAID, svc: str = SP_SVC) -> str:
+    """One paid one-unit 99213 of bill ZZ00T<n>, seen on `svc`, allowed what it paid (the rest contractual): its claim's
+    filing indicator (CLP06), contract class (REF*CE) and group number (REF*1L) as given, and the state of the office
+    its 837 names (the service facility's; the billing provider's is Kentucky)."""
+    pcn = f"ZZ00T{n:04d}C001"
+    lk = remit(c, paid_on, pcn, [("99213", charge, paid, [("CO", "45", round(charge - paid, 2))], svc)], cfi=cfi)[0]
+    c.execute("UPDATE claims SET contract_class = ?, group_number = ? WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)",
+              (plan, group, lk))
+    if state:
+        from remitwatch import x12_837
+        x12_837.ensure_schema(c)
+        c.execute("""INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id,
+                     facility_name, facility_state, billing_state) VALUES (?,?,?,?,?,?,?,?,?)""",
+                  (f"K837-{pcn}", pcn, svc, "1", "TESTCARE HEALTH", "TC001", "TEST OFFICE", state, "KY"))
+    c.commit()
+    return lk
+
+
+MA_PLAN = "TEST MEDICARE ADVANTAGE PPO"
+
+
+def test_a_plan_its_contract_class_names_medicare_advantage_is_read_at_that_rate(kind):
+    """A payer's commercial visits are allowed $120 (forty lines) and its Medicare Advantage visits $95 (ten filed CLP06 16).
+    A visit filed as commercial (CI) whose contract class (REF*CE) names a Medicare Advantage plan is allowed $95: the
+    plan's rate, read in the payer's Medicare Advantage base as detection reads it (insurer_key.product_of): no item and
+    no money. The audit read it in the commercial group and counted $25. A second such visit allowed $85 is $10 short of
+    the Medicare Advantage rate, never $35 of the commercial one. (Two visits of the plan are too few for a rate of the
+    plan's own: the base's rate decides.)"""
+    c = kind.conn
+    usual(c, n=40, paid=120)
+    for i in range(10):
+        _plan_line(c, 500 + i, 95, cfi="16", paid_on="2026-02-05", svc="2026-02-01")
+    _plan_line(c, 31, 95, plan=MA_PLAN)
+    _plan_line(c, 34, 85, plan=MA_PLAN)
+    got, lines = _short_gaps(kind)
+    assert lines == [("ZZ00T0034|2026-04-01|99213", 1000)] and got == (1, 1000), lines
+
+
+PLAN_CASES = {
+    # case: the plan its lines carry (a group number, a contract class, or the state of the office); the payer's rate is
+    # $120 on eighty lines of no plan in Kentucky's offices
+    "employer_group": {"group": "BIG001"},
+    "named_product": {"plan": "TEST HMO PLAN"},
+    "office_state": {"state": "IN"},
+}
+
+
+@pytest.mark.parametrize("case", sorted(PLAN_CASES))
+def test_a_plan_paid_at_its_own_rate_is_judged_against_it(kind, case):
+    """Eighty visits of no plan allowed $120: the payer's rate. Six of one plan (an employer group, a named product, or the
+    offices of another state) allowed $108: that plan's own rate (three lines or more of the code that year, two in three
+    of them at one amount), as detection reads it (its plans read apart, and K12: a product's own amount). No item and no
+    money: a plan that pays less is the owner's contract question, never a biller's appeal. The audit held them to the
+    payer's $120 and counted $12 each. Another of the plan allowed $95 is $13 short of the plan's rate, never $25; one at
+    $91.80 is the plan's rate less a PA's or NP's 15 percent, no short payment."""
+    c = kind.conn
+    for i in range(80):
+        _plan_line(c, 400 + i, 120, paid_on="2026-02-05", svc="2026-02-01", state="KY")
+    plan = PLAN_CASES[case]
+    for n in range(31, 37):
+        _plan_line(c, n, 108, **plan)
+    _plan_line(c, 37, 95, **plan)
+    _plan_line(c, 38, 91.80, **plan)
+    got, lines = _short_gaps(kind)
+    assert lines == [("ZZ00T0037|2026-04-01|99213", 1300)] and got == (1, 1300), (case, lines)
+
+
+def test_a_plan_with_no_rate_of_its_own_is_held_to_the_payers(kind):
+    """The same plan with two visits at $108 and two at $120 has no rate of its own (two in four): its visits are held to
+    the payer's $120, as before, and the two at $108 are $12 short each."""
+    c = kind.conn
+    usual(c, n=40, paid=120)
+    for n, paid in ((31, 108), (32, 108), (33, 120), (36, 120)):
+        _plan_line(c, n, paid, group="BIG001")
+    got, lines = _short_gaps(kind)
+    assert got == (2, 2400), lines
+
+
+def test_a_plan_that_pays_more_never_makes_a_visit_short(kind):
+    """An employer group paying $130 on four visits (above the payer's $120): its visit allowed the payer's $120 is no
+    short payment, and its visit allowed $110 is $10 short of the payer's rate, never $20 of the plan's. A line is held to
+    the lower of its plan's rate and its payer's, so a plan's own rate only explains a payment and never adds money the
+    payer's rate does not show."""
+    c = kind.conn
+    usual(c, n=40, paid=120)
+    for n in (31, 32, 33, 34):
+        _plan_line(c, n, 130, group="BIG002")
+    _plan_line(c, 35, 120, group="BIG002")
+    _plan_line(c, 36, 110, group="BIG002")
+    got, lines = _short_gaps(kind)
+    assert lines == [("ZZ00T0036|2026-04-01|99213", 1000)] and got == (1, 1000), lines
+
+
+def test_without_its_plan_a_visit_is_held_to_the_payers_rate(kind):
+    """The control: the same visits with no plan, no contract class and no office state are held to the payer's $120:
+    three at $108 are $12 short each (three of forty-three is under a tenth: no schedule of the payer's own)."""
+    c = kind.conn
+    usual(c, n=40, paid=120)
+    for n in (31, 32, 33):
+        _plan_line(c, n, 108)
+    assert _short_gaps(kind)[0] == (3, 3600)
+
+
 # ============================================================================== EMA's write-offs: what the payer allowed
 WO_SVC, WO_POSTED = "2026-03-02", "2026-03-28"
 

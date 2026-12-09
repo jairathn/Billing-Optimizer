@@ -770,13 +770,19 @@ dropped.
   a multiple-procedure 50%, 75% or 25%). The amount allowed is read as detection reads it: where the remittance's
   allowed amount only repeats the payment beside a patient share, it is the charge less the payer's own adjustments
   (CO, OA, PI), for the payer's rate and for the line. The rate is capped at the line's charge (a payer allows the
-  lesser of the two). A service the payer split into pieces that share its line control number on one remittance
-  (MA15) is judged by its pieces together. A shortfall the same payer made up since (paid again, a supplemental
-  payment, or a later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance
-  and the patient with no balance. A routine-rate review, a clinician's rate gap and a repricing request stand for
-  many claims and name none on their own row: each holds the short payment of every line its evidence lists (by the
-  line, or by the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line
-  while it is open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
+  lesser of the two). Each line is read in its own plan, as detection reads it: in the payer's base for the line of
+  business its contract class names (a Medicare Advantage plan filed as commercial is held to the payer's Medicare
+  Advantage rate), and against its own plan's rate where the plan pays one: its employer group, its product type or
+  its named product, else the product in its office's state (the state its 837 names), the first with three lines or
+  more of the code that year, two in three of them at one amount. A line is held to the lower of that rate and its
+  payer's: a plan that pays less is the owner's contract question, never a short line, and a plan that pays more never
+  makes one. A service the payer split into pieces that share its line control number on one remittance (MA15) is
+  judged by its pieces together. A shortfall the same payer made up since (paid again, a supplemental payment, or a
+  later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance and the
+  patient with no balance. A routine-rate review, a clinician's rate gap and a repricing request stand for many claims
+  and name none on their own row: each holds the short payment of every line its evidence lists (by the line, or by
+  the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line while it is
+  open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
 - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
   what was taken, up to what the payments left short of what the service is worth; nothing when the payments left
   reach half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has
@@ -913,8 +919,9 @@ dropped.
   and is not comparable.
 
 No setting: it reads what the weekly self-audit already builds, with no ledger. Its rules read each table once (the
-compact store keeps few indexes); the short-payment rule reads its lines twice, streamed, so the serverless tidy run
-never holds them all at once.
+compact store keeps few indexes); the short-payment rule reads its lines in streamed passes (the rates, the lines
+short of them, and the rates of those lines' own plans, a pass made only when a line is short), so the serverless tidy
+run never holds them all at once.
 
 ### The owner's work (contract questions and payment fees)
 
