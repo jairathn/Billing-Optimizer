@@ -1,7 +1,8 @@
 """
 The weekly self-audit's rule for EMA's automatic write-offs (auto_written_off_appealable) and the denials beside it, read
 as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a and
-the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its evidence named.
+AW6c and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its evidence named,
+and a write-off pattern that names a modifier holds the lines billed with it.
 
 Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
 builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
@@ -254,3 +255,34 @@ def test_the_owners_accept_of_a_payer_policy_holds_the_line_its_run_took_off_the
     assert "CO-96" in [r[0] for r in sc.meta_get(kstore.conn, rp.WHY_META, {})["pairs"][PERIOD]["reasons"]]
     got = world_lines(kstore, "2026-05-04", "77600")
     assert got["held"] == [line] and not got["gap"] and not got["listed"]
+
+
+# ============================================================================== AW6c: a write-off pattern that names a modifier
+def test_a_write_off_pattern_that_names_a_modifier_holds_the_lines_billed_with_it(kind):
+    """Cigna denied 11102 CO-97 and EMA wrote it off at posting, with no item. The 835 billed it with modifier 59 on bill
+    631, with RT then 59 on bill 632 (its first modifier is RT), with none on bill 633; bill 634 has no 835 (EMA's lines
+    carry no modifier), and on bill 635 only a second payer's 835 answered, billed with 59 (Cigna's own answer is EMA's
+    only). The owner's write-off pattern for no modifier ('Cigna|11102||CO-97') holds the lines billed with none (633, 634
+    and 635: the first payer's answer names the modifier), never the one billed with 59 (another pattern, never decided);
+    the pattern for 59 holds 631 too. With no decision at all every line counts."""
+    c = kind.conn
+    usual(c, code="11102", payer="CIGNA", payer_id="CG001", paid=100, charge=200)
+    for n, mods in ((631, '["59"]'), (632, '["RT","59"]'), (633, None), (634, "none"), (635, "second")):
+        if mods == "second":
+            remit(c, "2026-04-02", f"ZZ00T{n:04d}C001", [("11102", 200, 0, [("CO", "45", 200)], "2026-03-02", {"mods": '["59"]'})],
+                  payer="OTHERPLAN HEALTH", payer_id="OP001", status="2")
+        elif mods != "none":
+            remit(c, POSTED, f"ZZ00T{n:04d}C001", [("11102", 200, 0, [("CO", "97", 200)], "2026-03-02", {"mods": mods})],
+                  payer="CIGNA", payer_id="CG001")
+        written_off(c, n, code="11102", group="Cigna", payer="CIGNA", reasons=(("CO", "97", "bundling"),), charges=20000,
+                    written=20000)
+    key = {n: (f"ZZ00T{n:04d}|2026-03-02|11102", CAT, 10000) for n in (631, 632, 633, 634, 635)}
+    assert lines_of(kind)["gap"] == [key[n] for n in (631, 632, 633, 634, 635)]
+    decide(kind.conn, "Cigna|11102||CO-97")
+    got = lines_of(kind)
+    assert got["held"] == [key[633], key[634], key[635]] and got["gap"] == [key[631], key[632]]
+    decide(kind.conn, "Cigna|11102|59|CO-97")
+    got = lines_of(kind)
+    assert got["held"] == [key[631], key[633], key[634], key[635]] and got["gap"] == [key[632]]
+
+

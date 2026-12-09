@@ -5959,6 +5959,17 @@ class _Facts:
         return any(k in self.accepts for k in _pattern_key({"payer_group": group, "procedure_code": code, "modifiers": mod,
                                                              "carc": str(carc)}))
 
+    def first_mod(self, key: tuple) -> str:
+        """The first modifier the 835 billed a service with ('' for none, or with no 835 line: EMA's lines carry none), read
+        from the payer's newest first answer, a denial before a payment, as the denial rule reads it: the write-off
+        policy's pattern names it (_pattern_key), as detection's item for the line does."""
+        if not self.has_835:
+            return ""
+        row = self.conn.execute(f"""SELECT mods FROM temp.sc_svc WHERE bill = ? AND svc = ? AND code = ?
+                                     AND st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER)})
+                                     ORDER BY paid = 0 DESC, paid_on DESC, line_key LIMIT 1""", key).fetchone()
+        return _first_mod(row[0]) if row else ""
+
     def policy_holds(self, group: str, code: str, svc: str, carcs: Iterable[Any]) -> bool:
         """Whether the owner accepted the payer's policy for this code on this date of service (rarely_paid.pattern_key: the
         period of the payer's rule where the research names one, read with the decision for the pair at every date, the
@@ -6351,7 +6362,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     money to collect, inside the window or past it). With no usual payment on file, such money is counted apart as part
     paid with no usual payment to judge what is left, once per service (the denial rule may have counted it). One whose
     only reason is timely filing waits for its proof (_cov_timely); a pattern the owner's write-off policy accepts is held
-    by that decision, as is a code the owner accepted as the payer's policy for that date of service when the pattern's
+    by that decision (the pattern names the first modifier the 835 billed the line with, none with no 835 line:
+    _Facts.first_mod), as is a code the owner accepted as the payer's policy for that date of service when the pattern's
     evidence named every reason of the line (_Facts.policy_holds). G2211 and the post-op visit are read as the denial
     rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
     G2211). Dated by the payer's window from that day: a line past it is counted past its window. Its reasons are read as the denial rule reads them (CO-42 and B6 are
@@ -6410,7 +6422,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
             from .stakes import g2211_who
             who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
         held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
-        if held is None and (any(facts.accepted(grp, key[2], "", c) for c in top) or facts.policy_holds(grp, key[2], key[1], top)):
+        # the write-off pattern names the line's first modifier, as detection's item for it does: a pattern for '59' holds a
+        # line billed with 59, and the pattern with none never holds it (read only when the owner accepted any pattern)
+        mod = facts.first_mod(key) if held is None and facts.accepts else ""
+        if held is None and (any(facts.accepted(grp, key[2], mod, c) for c in top) or facts.policy_holds(grp, key[2], key[1], top)):
             held = "reason"                     # a pattern the owner's write-off or payer policy accepts: the owner decided
         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
         # what is left beyond it: _one_per_kind)
