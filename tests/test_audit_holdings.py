@@ -272,3 +272,36 @@ def test_an_item_whose_lines_cannot_be_read_still_holds_its_own_code_and_never_f
     audit(kind.conn)
     assert [x[0] for x in _lines(kind.conn)["listed"]] == [f"link:701|{SVC}|11102"]
     assert [x[0] for x in _lines(kind.conn)["gap"]] == [f"link:701|{SVC}|99213"]
+
+
+# ================================================================================== the bill of a claim id, in SQL and in Python
+ODD_IDS = ("ZZ00T0501C001", "ZZ00T0501C01", "ZZ00T0501C1", "ZZ00T0501C", "ZZ00T0501", "ZZ00TX0501C017", "FZZ00T0501C002",
+           "TESTCLAIM77C5", "TESTCLAIM77C", "DATE0315C1", "DATE0315C2", "zz00t0501c001", "ZZ00T0501C0017", "ZZ00T05C001",
+           "ZZ00T050111C001", "ZZ00T0501CC01", "ZZ00T050CC01", "", "C001")
+
+
+@pytest.mark.parametrize("pcn", ODD_IDS)
+def test_the_audits_sql_gives_every_claim_id_the_bill_its_items_are_indexed_by(pcn):
+    """selfcheck._bill_sql (the 835 lines' bill in SQL) and selfcheck.bill_of (the items' bill) agree on every id: an EMA
+    claim id loses its C and up to three digits, any other id is its own bill, so two claims whose other ids end in C1 and
+    C2 never share a bill, and an item on such a claim is found under the bill its line is counted by."""
+    import sqlite3
+    conn = sqlite3.connect(":memory:")
+    got = conn.execute(f"SELECT {sc._bill_sql('x')} FROM (SELECT ? AS x)", (pcn,)).fetchone()[0]
+    assert got == (sc.bill_of(pcn) or ""), (pcn, got, sc.bill_of(pcn))
+
+
+def test_an_item_on_a_claim_id_outside_emas_shape_holds_its_line(kind):
+    """A paper claim's id (outside EMA's shape) that ends in C and a digit: its denial's item in Work now holds the line, and
+    a denial of another claim whose id differs only in that digit is a gap of its own."""
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-10-01", "TESTCLAIM77C5", [("99213", 150, 0, [("CO", "197", 150)], SVC)])
+    remit(c, "2026-10-01", "TESTCLAIM77C6", [("99213", 150, 0, [("CO", "197", 150)], SVC)])
+    add_item(c, "F-paper-5", signal="DENIED_AUTH", patient_control_number="TESTCLAIM77C5", service_date=SVC, procedure_code="99213",
+             payment_date="2026-10-01", shortfall_cents=9000, expected_cents=9000)
+    kind.reopen()
+    audit(kind.conn)
+    lines = _lines(kind.conn)
+    assert lines["listed"] == [(f"TESTCLAIM77C5|{SVC}|99213", "denial_in_window", 9000, "F-paper-5")], lines
+    assert lines["gap"] == [(f"TESTCLAIM77C6|{SVC}|99213", "denial_in_window", 9000, None)], lines

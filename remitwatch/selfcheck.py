@@ -280,12 +280,19 @@ def is_facility(pcn: Any) -> bool:
     return bool(pcn) and bool(_FACILITY.match(str(pcn).strip()))
 
 
+# _BILL's shape in GLOB patterns (SQLite has no regular expressions): the bill of an EMA claim id, the surgery center's F kept
+_BILL_GLOBS = tuple(f + "[A-Z][A-Z][0-9][0-9]" + "[A-Z0-9]" * n for f in ("", "F") for n in (5, 6))
+
+
 def _bill_sql(col: str) -> str:
-    """SQL for the bill of a claim id column (the id less a trailing C and up to three digits), plain SQL only."""
-    return (f"CASE WHEN {col} GLOB '*C[0-9][0-9][0-9]' THEN substr({col}, 1, length({col}) - 4) "
-            f"WHEN {col} GLOB '*C[0-9][0-9]' THEN substr({col}, 1, length({col}) - 3) "
-            f"WHEN {col} GLOB '*C[0-9]' THEN substr({col}, 1, length({col}) - 2) "
-            f"WHEN {col} GLOB '*C' THEN substr({col}, 1, length({col}) - 1) ELSE {col} END")
+    """SQL for the bill of a claim id column, as bill_of gives it: an EMA claim id less its C and up to three digits; any
+    other id is its own bill (an id such as a date and a sequence number ending in C and digits is never cut, so two
+    claims never share a bill by it, and the bill is the one the items are indexed by). Plain SQL only."""
+    parts = []
+    for d in (3, 2, 1, 0):
+        test = " OR ".join(f"{col} GLOB '{g}C{'[0-9]' * d}'" for g in _BILL_GLOBS)
+        parts.append(f"WHEN {test} THEN substr({col}, 1, length({col}) - {d + 1})")
+    return f"CASE {' '.join(parts)} ELSE {col} END"
 
 
 def _codes_of(item: dict) -> list[str]:
