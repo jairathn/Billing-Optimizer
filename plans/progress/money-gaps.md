@@ -29,6 +29,23 @@ that matters is in `plans/progress/money-gaps/` (below).
 7. An independent review of the commits (a fresh reader given the diff and the rules, not these notes), the private-word
    docs test, then the release, with the owner's yes (HANDOFF's "Releasing").
 
+## The environment this session ran in (read before judging a test run)
+
+This session ran on the account's Default cloud environment: limited network with no allowed hosts, no setup script,
+no network secrets. Its proxy refuses cdnjs.cloudflare.com and Dropbox. So:
+- every test that opens a page in the browser and loads its library from cdnjs fails, on main as on the branch, with
+  "net::ERR_TUNNEL_CONNECTION_FAILED" in the page's console (for example
+  tests/review6/test_r6_cov_page.py::test_the_data_tab_lists_the_weeks_on_every_copy_and_nothing_on_a_live_store,
+  checked on main's 92ec068 too);
+- the world copies cannot be built here (the private measure needs Dropbox).
+The `Billing-Optimizer` environment HANDOFF describes (cdnjs, Dropbox, the setup script) is not in this account's list.
+Resume in it, or allow cdnjs.cloudflare.com and Dropbox's hosts here, before judging page tests or measuring. The
+venvs in /root/rw-envs were built in this session with plans/tools/rw_setup.sh.
+
+`money-gaps/main_92ec068_py311_failures.txt`: main's failures on Python 3.11 (SQLite 3.40.0) in this environment, two
+shards (275 failed and 140 errors; 10,720 passed): the missing Connection.serialize, and the page tests above.
+Compare a 3.11 run of the branch with it, in the same network, before reading any new failure.
+
 ## The 13 commits (oldest first)
 
 Each: tests on invented data, on the file store, the compact store and its image (the `kind` fixture), written to fail
@@ -57,7 +74,8 @@ docs/OPERATIONS.md's audit section says each rule in words (updated with each co
 - Each commit's own test files passed on the default Python when it was made. The last two, with tests/test_docs.py:
   99b3ec84, 897 passed and 1 skipped (test_docs, the audit and selfcheck files); b0a0812e, 613 passed and 1 skipped
   (test_docs, test_audit_money_rules, test_audit_holdings).
-- The default Python's whole suite on b0a0812e: RESULT_PENDING
+- The default Python's whole suite on b0a0812e: running when this was written. If no result replaces this line, the
+  run never finished: run it again.
 - Not done: the other three environments (the pinned venv, 3.12, 3.11); the private measure; an independent review;
   the release. The node checks are not needed: no page changed.
 - AUDIT_VERSION stays "3". A new version makes the first audit's alert name the new rules, because lines they count
