@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-08, night (the "Now" block first, then the evening, afternoon and morning of 8 Dec, 7 Dec and 5 Dec below it).
+Last updated: 2026-12-09, 02:00 UTC (the "Now" block is the handoff; the four 8 Dec blocks below it say what each release measured).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -22,7 +22,83 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (8 Dec 2026, night UTC, session on `claude/epic-davinci-imb6tj`): the insurer map's first phase is released
+### Now (9 Dec 2026, 02:00 UTC, session on `claude/epic-davinci-imb6tj`): handoff. Three releases are live; how to take over
+
+**Where it stands.** main is the commit this block is in, and both sites run it (the server's /api/health; the serverless
+deployment by GitHub's commit status). `claude/epic-davinci-imb6tj` is main. The releases of 8 Dec, each measured in its
+own block below:
+1. e98b798, the billers' worklist (afternoon block): bill the patient only while EMA still holds the money on the
+   insurance side; the red flags SKIN SUB, 77600 RADIATION, RADIATION and BILL THE PATIENT with one press off the list and
+   "Hide flagged"; "Most likely to win" as the default order; paid on another claim; Ask's page modules (Ask reaches every
+   page).
+2. 5e4322c, money on the table (evening block): the weekly self-audit's table on the Results tab, each check judged whole.
+3. aef08fb, the insurer map's phase 1 (night block): units 1 to 5, fix rounds 3 to 6 and #694; x12_837.READ_VERSION 6;
+   cloud.SERVING_BUILD 21.
+
+**Waiting on the owner** (asked on 9 Dec, 01:30 UTC):
+- One "Run the analysis now" press on the serverless site's Data tab. Its dashboard copy predates the three releases;
+  until the press, its flags come from each item's family and rule, its order rates as if from 10 cases, and Ask answers
+  that it waits for the next analysis. The run reads every 837 again once (READ_VERSION 6) and may chain several runs.
+  Never press it yourself (the owner's rule); this environment cannot reach that site anyway.
+- The insurer map's questions (the evening block's item 5, and the night block's decision 6 wording): fee exhibits (Q3),
+  windows by plan (Q5), network gaps (Q7), naming (Q11), stored details (Q13), small plans, an unknown office state,
+  the reviews the map no longer makes, and the narrower decision 6.
+- From the afternoon block: confirm the one gold item now Done as billed to the patient ($916.48), and whether coverage
+  lapses join the bill-the-patient category.
+
+**Next work, in order** (the owner's six targets of 8 Dec: names, Ask, ranking and flags are done; money on the table
+stands at 51% of lines against 95%; the insurer map's pages wait on the answers above):
+1. Money on the table, toward the first 95: a rule (or an audit fix) for each kind on no list, largest first: a payer's
+   takeback inside its window (114 lines, $44,360); a denial inside its window (303, $22,009); paid short of the payer's
+   own rate (157, $12,018: measure it again on aef08fb first, the map changed the rates); written off by EMA's posting
+   rule and still appealable (669, $8,757); never answered inside the filing limit (319, $7,506); never posted (75,
+   $6,263); a second payer never billed (45, $1,729); an open balance (35, $793); and 578 lines with no usual payment
+   ($110,537 charged). Before building on a kind, check its gap against the money, as plans/tools/probes/
+   unposted_by_check.py did: the audit counted $74,853 as never posted that EMA had posted to other lines of the right
+   check (fixed in 956a2ed). Each rule: a failing test on invented data on both hosts, the fix, a break check, the
+   private measure (probes/audit_probe.py: the first 95 and the second 95), the four environments, the release.
+2. The insurer map's units 6 to 9 and phase 2 (its own pages) once the owner answers: plans/progress/insurer-map.md.
+3. The afternoon block's to-do list: the 197 denials EMA shows paid after the denial (probes/paid_elsewhere_stages.py:
+   the strict rule finds 61 with a check-numbered posting on their own line, 8 with a same-day, same-code line on another
+   bill, none that pass; a judge read of a sample needs the owner's yes); the older paths the paid-on-another-claim review
+   named; a measured chance for the kinds no denial history speaks for (they rank at flags.PRIOR_LOW); small leftovers.
+4. The scoreboard and pattern alerts (the 5 Dec blocks' plan).
+
+**The environment** (the personal cloud environment `Billing-Optimizer`):
+- Network: limited, with package registries (PyPI, npm; uv's Python downloads work) and MCP servers allowed. Allowed
+  hosts: Dropbox's download host, cdnjs, and the server's own host, so its /api/health answers (the address is in the
+  private package's sites.txt: never write it in the repository). The serverless site's host is not allowed: its
+  deployment is read from GitHub's commit status. Network secrets: two Dropbox access tokens (listing and downloads),
+  which plans/tools/world/ uses to rebuild the private copy.
+- Setup: `plans/tools/rw_setup.sh` installs python3's libraries and builds three venvs under /root/rw-envs: `pinned`
+  (newest Python with requirements-dev.txt), `py312` (the system's Python 3.12.3, SQLite 3.45.1), `py311` (uv's Python
+  3.11.1, SQLite 3.40.0), in about two minutes. It is the environment's setup script since 9 Dec (the owner approved
+  it): it runs on every fresh container, before Claude starts. Tested from scratch in the session that saved it, not yet
+  in a fresh session: if /root/rw-envs is missing, run it once from the folder above the checkout
+  (`cd .. && bash Billing-Optimizer/plans/tools/rw_setup.sh`). Node 22 and Playwright's Chromium come with the image.
+- The four environments: `RW_RUNS=<dir> PY_NEWEST=/root/rw-envs/pinned/bin/python PY312=/root/rw-envs/py312/bin/python
+  PY311=/root/rw-envs/py311/bin/python bash plans/tools/four_envs.sh <tree> <tag>`, about 70 minutes on four cores.
+  The container restarted twice in one night mid-run: run one environment at a time instead (`RW_RUNS=<dir> bash
+  plans/tools/shard.sh <tree> <python> <tag>_<env> 3`), so a restart loses one. On 3.11 only the missing
+  Connection.serialize may fail: compare its failure list with main's and read the first `E ` line of any new one.
+  tests/test_panel.py's keyboard test is timing-sensitive on 3.11 under load: run it alone before judging it.
+- Private data (never in git): the owner's private package `remitwatch-private-2026-12-05` (gold.json, private_words.txt,
+  sites.txt, PRIVATE-NOTES.md, the billers' review of 5 Dec): ask the owner for it. The world copies: build them with
+  plans/tools/world/README.md (about 30 minutes from the store image and EMA's reports in Dropbox), then
+  plans/tools/world3/README.md (world3.sqlite, its EMA ledger and the original world gold_check.py compares with).
+- Measuring a tree: `RW_PRIVATE=<package> KEEP_COPY=1 bash plans/tools/world3/measure.sh <tree> <world3.sqlite>
+  <world3 EMA ledger> <out> <original world>`, then the probes (plans/tools/probes/README.md). Delete each copy after.
+- Releasing: the four environments and the node checks on the exact commit; the private-word docs test
+  (`REMITWATCH_PRIVATE_WORDS=<package>/private_words.txt python3 -m pytest -q tests/test_docs.py`); a scan of the
+  diff's added lines for em dashes, site addresses and id-shaped numbers (invented test ids only); the push to main;
+  then `timeout 1900 python3 plans/tools/poll_health.py <package>/sites.txt <full sha>`. An automated reviewer checks
+  pushes in this environment: push only after the privacy scans (a push tried before them was refused on 9 Dec).
+
+**Branches.** Everything built is on main. The clone's local-only branches from 1 to 3 Dec (wip/rv-*, handoff/*, fix*,
+wip/guard-*, wip/insurer-map*) hold only "WIP at the handoff of 3 Dec" snapshots of unchecked scratch work; their real
+work reached main (checked with `git cherry` on 9 Dec). They exist only in that clone and in the owner's 3 Dec bundle.
+
+### Earlier on 8 Dec (night UTC, session on `claude/epic-davinci-imb6tj`): the insurer map's first phase is released
 
 **Start here.**
 1. This release is `wip/imap-r4` on main: the evening's money release (the block below) plus the insurer map's phase 1

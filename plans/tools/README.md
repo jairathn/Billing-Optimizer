@@ -25,3 +25,7 @@ Run anything that opens real data with `python3 -I`, in a private folder, and pr
   - `headline.py <out dir> verdicts_w lot_w`: the headline tables (in scope = services billed since 2026-01-01).
   - `done_breakdown.py <out dir> verdicts_w`: already-done items on the list, by signal and by what settled them.
   - `offfeed_probe.py <out dir> <world copy>`: items EMA shows paid off-feed, crossed with the code's own fields.
+- `rw_setup.sh`: builds the test environments (python3's libraries, and venvs `pinned`, `py312`, `py311` under
+  /root/rw-envs); run from the folder above the checkout. The cloud environment's setup script when saved there.
+- `poll_health.py <sites.txt> <sha>`: waits until both live sites run a commit after a push to main.
+- `probes/`: aggregate questions asked of a measured private copy (probes/README.md).
