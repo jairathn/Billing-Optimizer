@@ -6082,8 +6082,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
     """Denials (answer key R2, R3, R9, R10, R19, simplified): a 2025+ service whose primary payer's newest answer denies it
     (nothing paid, a denial reason other than the routine ones, the reporting code 246 and the money for a next payer,
     209; on the line, or written at the claim's level for a line with none of its own; the claim denied as a whole, status
-    4, too), with no money for it since or before from any payer (835 or EMA) reaching half its usual amount, not moved to
-    the patient, not a code the payer never pays (5% of 20 answers), worth the usual amount less what came in. Each unit
+    4, too), with no money for it since or before from any payer (835 or EMA) reaching half its usual amount, nor that
+    money and what a later answer moved to the patient reaching 80% of it, not a code the payer never pays (5% of 20
+    answers), worth the usual amount less what came in and what moved to the patient. Each unit
     the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
     answer paid on another line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is
     no unit). A copy of a service an answer of the same payer still allows (paid, or put on the patient's share), on any
@@ -6176,7 +6177,10 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
         got = max(0, max(r835, int(e.get("ins_paid") or 0)) - same)
         usual = facts.usual.get((grp, key[2]))
         exp = usual * n_units if usual else None
-        if exp and (got >= SETTLED_SHARE * exp or moved >= 0.8 * exp):
+        # what came back and what a later answer moved to the patient settle it together at 80% of the usual amount (a
+        # claim sent again, allowed: part paid, the rest on the deductible); half paid settles it alone
+        shared = max(0, moved)
+        if exp and (got >= SETTLED_SHARE * exp or got + shared >= 0.8 * exp):
             continue
         # the plan facts the product passes for the item (codes.rule_facts: the plan, the payer's name and id, the filing
         # indicator, the reason, unpaid), so one plan of a group is dated by its own window
@@ -6192,7 +6196,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
                 facts.part_paid.add(k)
                 facts.note("denial_in_window", part_paid_n=1, part_paid_charge_cents=int(charge))
             continue
-        cents = max(0, min(int(charge), int(exp) - max(0, got))) if exp else 0
+        # worth what the payment and the patient's share leave of the usual amount: the patient's share is never the payer's
+        cents = max(0, min(int(charge), int(exp) - max(0, got) - shared)) if exp else 0
         if exp and cents <= 0:
             continue
         ln = {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,

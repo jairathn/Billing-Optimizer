@@ -1438,6 +1438,34 @@ def test_a_copy_of_a_service_the_payer_already_allowed_is_no_money(kind, case, g
     assert (d["gap_n"], d["gap_cents"]) == ((1, gap) if gap else (0, 0)), (case, lines)
 
 
+LATER_ANSWERS = {
+    # case: the later answer's (paid, patient share PR-1, contractual CO-45) on the claim sent again; the gap it leaves
+    "paid_part_rest_on_the_deductible": ((35, 55, 60), 0),     # $90 allowed: $35 paid, $55 the patient's deductible
+    "allowed_short_patient_part": ((20, 30, 100), 4000),       # $50 allowed of a usual $90: $40 left, never the patient's
+    "allowed_near_the_usual_amount": ((30, 45, 75), 0),        # $75 allowed of a usual $90 (83%): an answer, not a denial
+    "token_payment": ((3.5, 0, 146.5), 8650),                   # $3.50 allowed: the payer's $86.50 is still owed
+}
+
+
+@pytest.mark.parametrize("case", sorted(LATER_ANSWERS))
+def test_a_denial_a_later_answer_settled_between_payment_and_the_patients_share_is_no_money(kind, case):
+    """The payer denied the visit (CO-16), and its answer to the claim sent again allowed it: part paid, part put on the
+    patient's deductible, the rest contractual. What came back and what moved to the patient settle the denial together
+    at 80% of the usual amount ($35 paid and $55 on the deductible of a usual $90; $75 allowed of it: what a lower rate
+    leaves is a short payment's to judge). Short of that, the denial is worth what both leave of the usual amount: the
+    patient's share is never the payer's money. A token payment leaves the payer's money owed."""
+    c = kind.conn
+    usual(c)
+    (paid, pr, co), gap = LATER_ANSWERS[case]
+    remit(c, "2026-09-25", "ZZ00T0103C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)])
+    adj = [("PR", "1", pr)] if pr else []
+    remit(c, "2026-10-20", "ZZ00T0103C002", [("99213", 150, paid, adj + [("CO", "45", co)], SVC, {"allowed": paid + pr})])
+    kind.reopen()
+    d = audit(kind.conn)["rows"]["denials"]
+    lines = [x for x in _denied_lines(kind.conn) if x[0].startswith("ZZ00T0103|")]
+    assert (d["gap_n"], d["gap_cents"]) == ((1, gap) if gap else (0, 0)), (case, lines)
+
+
 @pytest.mark.parametrize("sends,gap", [([[("99213", 150), ("99213", 150)]], 9000), ([[("99213", 150)]], 0),
                                        ([[("99213", 150)], [("99213", 150)]], 0), ([[("99213", 150), ("99213", 0)]], 0),
                                        (None, 0)])
