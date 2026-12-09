@@ -1718,3 +1718,101 @@ def test_a_short_payment_ema_shows_paid_in_full_is_no_money(kind, case):
              balance=bal, status_class="paid" if not bal else "pending", first_charge_posted="2026-04-02")
     got, lines = _short_gaps(kind)
     assert got == ((1, gap) if gap else (0, 0)), (case, lines)
+
+
+# ============================================================================== EMA's write-offs: what the payer allowed
+WO_SVC, WO_POSTED = "2026-03-02", "2026-03-28"
+
+
+def _ema_writeoff(c, link: int, *, code: str = "99214", charges: int = 20000, written: int = 9000, reasons=(("CO", "42", "other"),),
+                  allowed: int = 0, ins_paid: int = 0, first_charge: str | None = WO_SVC, pr: int = 0) -> None:
+    """EMA claim `link`'s line for `code`, seen Mar 2: Cigna's first answer posted Mar 28 and EMA's posting rule wrote off
+    `written` under the reasons given ((group, code, EMA's class)); EMA's allowed amount, its insurance money and its
+    patient share posted (PR-1) as given."""
+    ema_line(c, link, svc=WO_SVC, cpt=code, bill=f"ZZ00T{link:04d}", payer_group="Cigna", payer_kind="commercial", charges=charges,
+             ins_charges=charges, ins_paid=ins_paid, nonroutine=written, noncontractual=written, balance=0, allowed=allowed,
+             denial_first_posted=WO_POSTED, first_charge_posted=first_charge, status_class="paid")
+    for grp, carc, cls in reasons:
+        c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
+                     first_posted, last_posted) VALUES (?, ?, ?, ?, ?, ?, 'CIGNA', 0, ?, 1, ?, ?)""",
+                  (link, WO_SVC, code, grp, carc, cls, written, WO_POSTED, WO_POSTED))
+    if pr:
+        c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
+                     first_posted, last_posted) VALUES (?, ?, ?, 'PR', '1', 'patient', 'CIGNA', 0, ?, 1, ?, ?)""",
+                  (link, WO_SVC, code, pr, WO_POSTED, WO_POSTED))
+    c.commit()
+
+
+def _writeoff_gaps(kind, today: str = "2026-05-03") -> list[tuple]:
+    kind.reopen()
+    audit(kind.conn, today)
+    return sorted((x["key"], x["category"], x["cents"]) for lst in ("gap", "listed") for x in gaps(kind.conn, lst=lst)
+                  if x["category"] == "auto_written_off_appealable")
+
+
+ALLOWED_TO_PATIENT = {
+    # case: (the 835's answer as (paid, [(group, reason, dollars)], allowed) or None for EMA only; EMA's reasons; EMA's
+    # allowed; the usual amount; the gap it leaves). 99214 charged $200, $90 written off
+    "deductible_beside_co42": ((0, [("PR", "1", 110), ("CO", "42", 90)], 110), (("CO", "42", "other"),), 11000, 110, 0),
+    "deductible_beside_b6": ((0, [("PR", "1", 110), ("CO", "B6", 90)], 110), (("CO", "B6", "other"),), 11000, 110, 0),
+    "deductible_beside_co97": ((0, [("PR", "1", 110), ("CO", "97", 90)], 110), (("CO", "97", "bundling"),), 11000, 110, 0),
+    "ema_only_on_the_deductible": (None, (("CO", "97", "bundling"),), 11000, 110, 0),
+    "copay_beside_co97": ((0, [("PR", "3", 10), ("CO", "97", 90)], 10), (("CO", "97", "bundling"),), 1000, 100, 9000),
+    "deductible_near_the_usual": ((0, [("PR", "1", 100), ("CO", "97", 100)], 100), (("CO", "97", "bundling"),), 10000, 110, 0),
+    "co42_alone_beside_a_payment": ((40, [("CO", "42", 160)], 40), (("CO", "42", "other"),), 4000, 110, 0),
+}
+
+
+@pytest.mark.parametrize("case", sorted(ALLOWED_TO_PATIENT))
+def test_an_automatic_write_off_of_what_the_payer_allowed_onto_the_patients_share_is_no_money(kind, case):
+    """Cigna allowed its usual $110 for a 99214 charged $200, all on the patient's deductible (PR-1), paid $0 and cut the
+    other $90; EMA wrote the cut off at posting. The payer owes nothing: what it allowed is the patient's, and the cut is
+    the part above the allowed amount. CO-42 and B6 are routine reasons to the denial rule too, and with any reason what
+    the patient owes settles the line beside what the payer paid (80% of the usual amount, as the denial rule reads it),
+    from the 835 or from EMA's allowed amount ($100 on the deductible of a usual $110 settles it). A $10 copay beside a $90
+    CO-97 cut of a $100 service leaves the $90. A payment of $40 beside a CO-42 cut is a short payment's to judge, never a
+    denial EMA wrote off."""
+    c = kind.conn
+    answer, reasons, ema_allowed, usual_amt, gap = ALLOWED_TO_PATIENT[case]
+    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=usual_amt, charge=200)
+    if answer:
+        paid, adjs, allowed = answer
+        remit(c, WO_POSTED, "ZZ00T0611C001", [("99214", 200, paid, adjs, WO_SVC, {"allowed": allowed})], payer="CIGNA", payer_id="CG001")
+    _ema_writeoff(c, 611, reasons=reasons, allowed=ema_allowed)
+    got = _writeoff_gaps(kind)
+    assert got == ([("ZZ00T0611|2026-03-02|99214", "auto_written_off_appealable", gap)] if gap else []), (case, got)
+
+
+def test_an_automatic_write_off_the_payer_answered_again_onto_the_deductible_is_no_money(kind):
+    """Cigna denied a 99213 (CO-16, information missing) and EMA wrote it off at posting. The claim sent again was allowed,
+    $90 on the patient's deductible, paid $0 (RemitWatch closes the item: processed to the patient's responsibility). The
+    payer owes nothing, whether or not EMA posted the $0 answer; the denial rule reads it so already (what moved to the
+    patient)."""
+    c = kind.conn
+    usual(c, payer="CIGNA", payer_id="CG001")
+    remit(c, WO_POSTED, "ZZ00T0612C001", [("99213", 150, 0, [("CO", "16", 150)], WO_SVC)], payer="CIGNA", payer_id="CG001")
+    remit(c, "2026-04-25", "ZZ00T0612C002", [("99213", 150, 0, [("PR", "1", 90), ("CO", "45", 60)], WO_SVC, {"allowed": 90})],
+          payer="CIGNA", payer_id="CG001")
+    _ema_writeoff(c, 612, code="99213", charges=15000, written=15000, reasons=(("CO", "16", "information"),))
+    assert _writeoff_gaps(kind) == []
+
+
+REVERSED = {
+    # case: (EMA's net charges, its first charge posting; the gap it leaves)
+    "charge_reversed": (0, WO_SVC, 0),
+    "more_reversed_than_charged": (-20000, WO_SVC, 0),
+    "no_charge_row_in_the_span": (0, None, 9000),
+}
+
+
+@pytest.mark.parametrize("case", sorted(REVERSED))
+def test_an_automatic_write_off_of_a_charge_ema_reversed_is_no_money(kind, case):
+    """EMA wrote off a 99214's CO-97 at posting, then the claim was voided and its $200 charge reversed: nothing is billed,
+    so nothing is owed (the credit item that holds the line is not money to recover). A line with no charge row in
+    Production's span (charged before it) is still sized by what EMA wrote off."""
+    c = kind.conn
+    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
+    charges, first, gap = REVERSED[case]
+    _ema_writeoff(c, 613, charges=charges, first_charge=first, reasons=(("CO", "97", "bundling"),))
+    got = _writeoff_gaps(kind)
+    assert got == ([("ZZ00T0613|2026-03-02|99214", "auto_written_off_appealable", gap)] if gap else []), (case, got)

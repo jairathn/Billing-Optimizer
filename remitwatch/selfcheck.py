@@ -5864,12 +5864,14 @@ class _Facts:
             ecols = set(_cols(conn, "ema_lines"))
             pat_sql = "COALESCE(l.pat_paid_joined, 0)" if "pat_paid_joined" in ecols else "0"
             join_sql = "l.pat_join" if "pat_join" in ecols else "NULL"
+            allowed_sql = "COALESCE(l.allowed, 0)" if "allowed" in ecols else "0"
             for (bill, link, svc, cpt, grp, kind, second, charges, ins_charges, ins, bal, nonroutine, den_first, first_ans,
-                 last_paid, status_class, fac, answers, first_charge, payer, plan, pat, pat_join) in conn.execute(
+                 last_paid, status_class, fac, answers, first_charge, payer, plan, pat, pat_join, allowed) in conn.execute(
                     f"""SELECT l.bill, l.link, l.svc, l.cpt, l.payer_group, l.payer_kind, l.secondary_payer, COALESCE(l.charges, 0),
                               COALESCE(l.ins_charges, 0), COALESCE(l.ins_paid, 0), COALESCE(l.balance, 0), COALESCE(l.nonroutine, 0),
                               l.denial_first_posted, {first_sql}, l.last_ins_paid, l.status_class, COALESCE(l.facility, 0),
-                              {line_answered_sql('l')}, l.first_charge_posted, l.primary_payer, l.plan, {pat_sql}, {join_sql}
+                              {line_answered_sql('l')}, l.first_charge_posted, l.primary_payer, l.plan, {pat_sql}, {join_sql},
+                              {allowed_sql}
                        FROM ema_lines l WHERE l.svc >= ?""", (SERVICE_FROM,)):
                 key = (bill or self.bill_of_link.get(int(link)) or f"link:{link}", str(svc)[:10], cpt or "")
                 e = self.ema.get(key)
@@ -5878,12 +5880,13 @@ class _Facts:
                                          "plan": (plan or "").strip() or None, "charges": 0, "ins_charges": 0,
                                          "ins_paid": 0, "balance": 0, "nonroutine": 0, "den_first": None, "first_ans": None,
                                          "last_paid": None, "status": set(), "facility": False, "answers": 0, "first_charge": None,
-                                         "pat_paid": 0, "several": False}
+                                         "pat_paid": 0, "several": False, "allowed": 0}
                 e["links"].append(link)
                 for k, v in (("charges", charges), ("ins_charges", ins_charges), ("ins_paid", ins), ("balance", bal),
                              ("nonroutine", nonroutine), ("answers", answers), ("pat_paid", pat)):
                     e[k] += v or 0
                 e["several"] = e["several"] or pat_join == "several"
+                e["allowed"] = max(e["allowed"], int(allowed or 0))
                 e["den_first"] = min(x for x in (e["den_first"], den_first) if x) if (e["den_first"] or den_first) else None
                 e["first_ans"] = min(x for x in (e["first_ans"], first_ans) if x) if (e["first_ans"] or first_ans) else None
                 e["last_paid"] = max(x for x in (e["last_paid"], last_paid) if x) if (e["last_paid"] or last_paid) else None
@@ -5955,6 +5958,12 @@ class _Facts:
         return self.conn.execute("""SELECT s.paid_on, s.paid, s.st, s.payer, s.cfi, COALESCE(p.pr, 0), s.line_key FROM temp.sc_svc s
                                     LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
                                     WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", key).fetchall()
+
+    def patient_share(self, key: tuple, group: str) -> int:
+        """What a payer group's answers to a service put on the patient's share (PR 1-3, a reversal's own taken back), as
+        the run's 835 table keys it: the patient's to pay, never the payer's."""
+        return max(0, sum(int(pr or 0) for _d, _p, st, py, cf, pr, _lk in self.answers(key)
+                          if st not in LATER_ANSWER and _group_kind(py, cf)[0] == group))
 
     def paid_net(self, key: tuple) -> int | None:
         """What a service's payers paid it, net, in every remittance not superseded (a reversal or a negative line takes
@@ -6294,15 +6303,22 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     only reason is timely filing waits for its proof (_cov_timely); a pattern the owner's write-off policy accepts is held
     by that decision. G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with
     modifier 25, or for 99024; the owner's G2211 question holds its payer's G2211). Dated by the payer's window from that
-    day: a line past it is counted past its window."""
+    day: a line past it is counted past its window. Its reasons are read as the denial rule reads them (CO-42 and B6 are
+    routine: a line with only routine reasons is no denial); what the payer allowed onto the patient's share (the 835's
+    PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money) is the patient's, never the
+    payer's: with what came in it settles the line at 80% of the usual amount, and an open line is worth what both leave;
+    and a line whose charge EMA reversed (a claim voided: net charges at or below zero after a charge posting) is no
+    money."""
     out = []
     for key, e in facts.ema.items():
         if e["facility"] or e["nonroutine"] <= 0 or not e["den_first"] or e["den_first"] != e["first_ans"]:
             continue
+        if e["charges"] < 0 or (e["charges"] == 0 and e["first_charge"]):
+            continue                            # EMA reversed the charge (a claim voided): nothing is billed, nothing owed
         rs = facts.reasons.get(key, set())
-        codes = {c for c, _cls in rs}
-        if codes and codes <= EXCLUDED_DENIAL_CARCS:
-            continue
+        codes = {c for c, _cls in rs if c not in ROUTINE_CARCS}
+        if rs and (not codes or codes <= EXCLUDED_DENIAL_CARCS):
+            continue                            # only routine reasons, the reporting code or the money for a next payer
         only_timely = any(cls == "timely" for _c, cls in rs) and len(codes) <= 1
         grp, kind = e["group"], e["kind"]
         if facts.policy(grp, key[2]) or key[2] == "99024":
@@ -6315,7 +6331,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         # the money in: EMA's, or the 835s' when they show more (a payment EMA never posted, or one too recent to check)
         r835 = facts.paid_net(key) or 0
         got = max(int(e["ins_paid"]), r835)
-        if got >= SETTLED_SHARE * exp or (e["last_paid"] and e["last_paid"] > e["den_first"]):
+        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's
+        moved = max(facts.patient_share(key, grp), max(0, int(e["allowed"]) - int(e["ins_paid"])))
+        if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
+                or (e["last_paid"] and e["last_paid"] > e["den_first"])):
             continue
         top = sorted(codes)
         deadline = _appeal_end(grp, kind, e["den_first"], key[1], **_rule_facts(
@@ -6330,7 +6349,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
                 facts.part_paid.add(k)
                 facts.note("auto_written_off_appealable", part_paid_n=1, part_paid_charge_cents=amount)
             continue
-        cents = max(0, min(amount, int(usual) - max(0, got))) if usual else 0
+        cents = max(0, min(amount, int(usual) - max(0, got) - moved)) if usual else 0
         if usual and cents <= 0:
             continue
         # held as every reader of the audit reads the line (_line_entries): a whole claim's denial item holds it too, and

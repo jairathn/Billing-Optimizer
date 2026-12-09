@@ -754,12 +754,16 @@ dropped.
   than those answers allow (a second lesion denied as the first's duplicate). What came back and what a later answer
   put on the patient (a claim sent again and allowed: part paid, the rest on the deductible) settle it together at 80%
   of the usual amount; short of that, it is worth what both leave of the usual amount, as the patient's share is never
-  the payer's money. A second payer's denial of the share the first payer left it (CO-16, information missing, for
-  one) is a denial too, worth that share less what any later payer paid, dated by the second payer's window.
-  Detection's whole-claim denial item (no code on it) holds the claim's lines. A post-op visit (99024) has no fee, and
-  a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
-  neither is counted, as a denial or as EMA's automatic write-off. A G2211 its payer denies under its G2211 policy, or
-  EMA wrote off, is held by the owner's G2211 question for that payer and year, on the owner's line while it is open.
+  the payer's money. EMA's automatic write-off is read the same way: its reasons as a denial's (a line with only
+  routine reasons, CO-42 or B6, is no denial), what the payer put on the patient's share (the 835's, or what EMA's
+  allowed amount leaves beyond the insurance money) settles it with what came in, and a line whose charge EMA reversed
+  (a claim voided) is no money. A second payer's denial of the share the first payer left it (CO-16, information
+  missing, for one) is a denial too, worth that share less what any later payer paid, dated by the second payer's
+  window. Detection's whole-claim denial item (no code on it) holds the claim's lines. A post-op visit (99024) has no
+  fee, and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters
+  MM13473): neither is counted, as a denial or as EMA's automatic write-off. A G2211 its payer denies under its G2211
+  policy, or EMA wrote off, is held by the owner's G2211 question for that payer and year, on the owner's line while
+  it is open.
 - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
   for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
   payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,
