@@ -1,4 +1,4 @@
-"""SCRATCH (never committed): reproduce, with invented data, each mechanism a reader proposed for the self-audit's
+"""Kept for reading: reproduce, with invented data, each mechanism a reader proposed for the self-audit's
 takeback gaps (taken_back_in_window, "a payment taken back, never paid again"), and try to refute it. Every scenario runs
 the real detection (Detector.run) and the real weekly self-audit (selfcheck.self_audit, force=True) on a store fed with
 real 835 text (the repository's own builders, ingested by Store.ingest_835_paths), then reads detection's items (signal,

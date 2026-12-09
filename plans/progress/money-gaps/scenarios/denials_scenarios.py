@@ -1,5 +1,5 @@
 """
-SCRATCH (never committed): the gap mechanisms a reader found for the self-audit's kind denial_in_window (DN1 to DN14),
+Kept for reading: the gap mechanisms a reader found for the self-audit's kind denial_in_window (DN1 to DN14),
 each rebuilt with invented rows, run through the real detection (Detector.run: the items, their work_state and
 state_rule come from the code) and then the weekly self-audit (selfcheck.self_audit, force=True). Each test prints one
 OBS line (what detection made, how the audit counted and held the line) and asserts what the run showed.

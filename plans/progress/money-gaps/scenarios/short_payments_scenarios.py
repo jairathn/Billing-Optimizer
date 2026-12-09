@@ -1,4 +1,4 @@
-"""Scratch (never committed): reproduce, with invented data, each mechanism a reader named for the self-audit's
+"""Kept for reading: reproduce, with invented data, each mechanism a reader named for the self-audit's
 short_vs_payer_rate gap (money row short_payments), and try to refute it. Each test builds an invented world of 835s,
 runs the real Detector, then selfcheck.self_audit(force=True), and checks what the audit counts and how it holds it.
 

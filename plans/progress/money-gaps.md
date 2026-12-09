@@ -215,10 +215,13 @@ verifier did not run, the way is mapped only and needs verifying before any fix.
 - `readers/`: the readers' results as JSON. `map_<kind>.json`: each way's mechanism, the code on both sides (file and
   function), a proposed fix and its risk. `reproduce_<kind>.json`: each way's invented-data test and its verdict
   (takebacks, denials and short payments only). Invented NPIs in them are written as "an invented NPI".
-- `scenarios/`: the reproducers' pytest files for takebacks, denials and short payments, kept for reading. Each asserts
-  the gaps that existed at main's 92ec068, so several fail on the branch by design (the fixes removed those gaps). To
-  run one: copy it to `tests/test_scratch_<kind>.py`; for short payments also copy `gapdiag_sp_helpers.py` to
-  `tests/gapdiag_sp_helpers.py`. Delete the copies after.
+- `scenarios/`: the reproducers' pytest files for takebacks, denials and short payments (two files and a helper), kept
+  for reading. Each asserts the gaps that existed at main's 92ec068, so several fail on the branch by design (the fixes
+  removed those gaps). pytest never collects them here. To run them, copy each into `tests/` under the name it was
+  written with (the short-payment files import each other by these names): `takebacks_scenarios.py` as
+  `test_scratch_gapdiag_takebacks.py`, `denials_scenarios.py` as `test_scratch_gapdiag_denials.py`,
+  `short_payments_scenarios.py` as `test_scratch_gapdiag_short_payments.py`, `short_payments_more_scenarios.py` as
+  `test_scratch_gapdiag_short_payments_probes.py`, and `gapdiag_sp_helpers.py` as it is. Delete the copies after.
 - `probes/`: two aggregate probes for the private copy, drafts never run: `takeback_gaps.py` (the takeback gap by
   mechanism) and `short_pay_mechanisms.py` (the short-payment gap by mechanism, through detection's own checks). Review
   each before running it (they must print aggregates only, and open the copy without writing it), run them with

@@ -1,4 +1,4 @@
-"""Scratch helpers (not for commit): invented 835 worlds for the short-payment gap diagnosis (short_vs_payer_rate).
+"""Helpers kept for reading: invented 835 worlds for the short-payment gap diagnosis (short_vs_payer_rate).
 
 Builds real 835 files with the tests' own segment builders (tests/test_remitwatch.remit, tests/test_sizes_and_rates.sv),
 ingests them into a store of one kind (the server's file store, the serverless compact store, or that store's image saved
