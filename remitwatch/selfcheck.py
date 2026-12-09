@@ -4829,15 +4829,18 @@ def _item_index(conn: sqlite3.Connection) -> dict:
     by_payment: dict[str, list] = defaultdict(list)
     by_credit: dict[int, list] = defaultdict(list)
     by_fee: dict[tuple, list] = defaultdict(list)
-    for fid, pcn, svc, pc, opc, bc, wk, st, lk, sig, is_auto, payer, paid_on, tk in conn.execute(
+    for fid, pcn, svc, pc, opc, bc, wk, st, lk, sig, is_auto, payer, paid_on, tk, stale in conn.execute(
             f"""SELECT finding_id, patient_control_number, service_date, procedure_code, original_procedure_code,
                        {'billed_code' if 'billed_code' in cols else 'NULL'}, {ws}, status, {link}, signal, {auto}, payer_name,
-                       payment_date, {tkc} FROM findings
-                WHERE COALESCE(stale, 0) = 0"""):
+                       payment_date, {tkc}, COALESCE(stale, 0) FROM findings"""):
         b = bill_of(pcn)
         if not b and lk is not None:
             b = link_bill.get(int(lk)) or _link_key(lk)
         entry = (fid, wk, st, sig, bool(is_auto))
+        if stale and not _decided(entry):
+            # an item the rules no longer raise holds its line only by a person's decision on it (the owner's rule 2: the
+            # money has its owner); a decision is never listed (its status is not an open one)
+            continue
         codes = {pc, opc, bc} - {None, ""}
         for code in codes:
             by_service[(b, str(svc or "")[:10], code)].append(entry)

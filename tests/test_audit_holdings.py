@@ -305,3 +305,42 @@ def test_an_item_on_a_claim_id_outside_emas_shape_holds_its_line(kind):
     lines = _lines(kind.conn)
     assert lines["listed"] == [(f"TESTCLAIM77C5|{SVC}|99213", "denial_in_window", 9000, "F-paper-5")], lines
     assert lines["gap"] == [(f"TESTCLAIM77C6|{SVC}|99213", "denial_in_window", 9000, None)], lines
+
+
+# ================================================================================== a person's decision on an item no longer raised
+def _denied_501(c) -> None:
+    """Bill 501's 99213 (usual $90), denied CO-197 on Oct 1: a denial inside its window."""
+    usual(c)
+    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)])
+
+
+@pytest.mark.parametrize("status,auto,held", [("dismissed", None, "reason"), ("lost", None, "reason"), ("resolved", None, "reason"),
+                                              ("resolved", "RemitWatch closed it", None), ("open", None, None)])
+def test_a_persons_decision_on_an_item_the_rules_no_longer_raise_still_holds_its_line(kind, status, auto, held):
+    """A person let the item go (or marked it lost, or paid), then the rules stopped raising it (stale): the decision is
+    kept on file, and the money still has its owner (the owner's rule 2), so the line is held by that decision. A stale item
+    nobody decided (open, or closed by RemitWatch itself) holds nothing: the line stays a gap."""
+    c = kind.conn
+    _denied_501(c)
+    add_item(c, "F-den-501", patient_control_number=BILL + "C001", service_date=SVC, procedure_code="99213",
+             payment_date="2026-10-01", status=status, auto_note=auto, work_state="done", stale=1)
+    kind.reopen()
+    audit(kind.conn)
+    lines = _lines(kind.conn)
+    if held == "reason":
+        assert lines["held"] == [(f"{BILL}|{SVC}|99213", "denial_in_window", 9000, "F-den-501")] and not lines["gap"], lines
+    else:
+        assert [g[:3] for g in lines["gap"]] == [(f"{BILL}|{SVC}|99213", "denial_in_window", 9000)] and not lines["held"], lines
+
+
+def test_a_stale_item_a_person_only_started_holds_nothing(kind):
+    """A person pressed Started on the item, then the rules stopped raising it: work begun is not a decision, and no list
+    shows the item any more, so the line is a gap (naming nothing that holds it)."""
+    c = kind.conn
+    _denied_501(c)
+    add_item(c, "F-den-old", patient_control_number=BILL + "C001", service_date=SVC, procedure_code="99213",
+             payment_date="2026-10-01", status="in_progress", work_state="work_now", stale=1)
+    kind.reopen()
+    a = audit(kind.conn)
+    assert _lines(kind.conn)["gap"] == [(f"{BILL}|{SVC}|99213", "denial_in_window", 9000, None)]
+    assert a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 9000}]
