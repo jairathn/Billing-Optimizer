@@ -19,8 +19,9 @@ scratch folder held that matters is in `plans/progress/money-gaps/` (below).
    was checked"). On 3.11, compare the failure list with main's: only the missing Connection.serialize may fail.
 3. Done: both open points below are settled (6518764e).
 4. Done: DN2 in part (4e6fc6cf; what is left of it is under "DN2" below), SP4, SP5 and SP11 (03b9ee4b), AW5, AW7c and
-   the reversed charge of AW10 (e731bc59). Next: SP1 with SP7, then the rest marked "next" in the catalog, largest
-   first.
+   the reversed charge of AW10 (e731bc59), SP1 with SP7 (6088df3a). Next: the rest marked "next" in the catalog, built by
+   the workflow money-gaps-build (one agent per kind in its own worktree, each reviewed; its script is in
+   `money-gaps/workflows/money_gaps_build.js`), then merged here with docs and notes.
 5. The private measure, which no commit here has had (this container never rebuilt the world copies): build them
    (plans/tools/world/README.md, then plans/tools/world3/README.md), measure main and the branch head
    (plans/tools/world3/measure.sh), then run plans/tools/probes/audit_probe.py and gap_holdings.py on each, and the two
@@ -75,6 +76,7 @@ first; the fix; a break check (each part broken on purpose, seen to fail, restor
 | 4e6fc6cf | a denial a later answer settled between payment and the patient's share is no money: both together settle it at 80% of the usual amount, and an open one is worth what both leave | DN2, part | selfcheck `_cov_denials` |
 | 03b9ee4b | short payments read the allowed amount as detection does (B6 that repeats the payment beside a patient share: the charge less the payer's adjustments), cap the rate at the charge, judge split pieces together, and leave a shortfall the same payer made up since or EMA shows paid in full; AUDIT_VERSION 4 | SP4, SP11, SP5 | selfcheck `ALLOWED_SQL`, `SHORT_PAY_SQL`, `SPLIT_SQL`, `_b6_table`, `_made_up_since`, `_short_pay_lines`, `_Facts.ema` |
 | e731bc59 | EMA's automatic write-offs read their reasons as denials do (CO-42 and B6 routine), count what the payer allowed onto the patient's share with what came in (80% settles it), and leave a charge EMA reversed | AW5, AW7c, AW10 part | selfcheck `_cov_auto_writeoffs`, `_Facts.patient_share`, `_Facts.ema` (allowed) |
+| 6088df3a | short payments read each line in its own plan and line of business: the rates by rate base (a Medicare Advantage plan filed as commercial at the payer's Medicare Advantage rate), and the lower of the base's rate and the line's own plan's (employer group, product type, contract class, the product in its office's state: three lines, two in three at one amount) | SP7, SP1 | selfcheck `_Plans`, `_plan_rate`, `_a_cut`, `_office_states`, `OFFICE_SQL`, `SHORT_PAY_SQL`, `_short_pay_lines`, NEW_RULES_WORDS["4"] |
 
 (After b0a0812e the branch also holds notes-only commits: 62e8ad54, 248d70b8, a3cf2d41, 0c2e56d2.)
 
@@ -208,13 +210,13 @@ verifier did not run, the way is mapped only and needs verifying before any fix.
 
 ### Short payments (`short_payments`): 16 ways, verified
 
-- **SP1** (audit overcounts, high; reproduced: yes). Paid its own plan's or product's schedule. The audit's group mode ignores the plan, product, office state and tier that detection reads the line in. *Status: next: the largest short-payment overcount; with SP7 (the modes by insurer_key.product_of's rate base).*
+- **SP1** (audit overcounts, high; reproduced: yes). Paid its own plan's or product's schedule. The audit's group mode ignores the plan, product, office state and tier that detection reads the line in. *Status: built, 6088df3a (employer group, product type, contract class, the product in its office's state; not the clinician's tier: the 85% cut is read against the plan's rate instead).*
 - **SP2** (key mismatch, high; reproduced: yes). Held by an owner's review or a repricing request (SECOND_RATE, PROVIDER_RATE_GAP, OLD_FEE_SCHEDULE) that the audit's index cannot find. *Status: built, 99b3ec84.*
 - **SP3** (audit overcounts, high; reproduced: yes). Paid the facility rate for a service in a facility setting (POS 22, 24, 19, 02, 31 and others); the audit has no place of service. *Status: next.*
 - **SP4** (audit overcounts, high; reproduced: yes). AMT*B6 repeats the payment beside a patient share, so the audit reads the copay, coinsurance or deductible as a short payment. *Status: built, 03b9ee4b (AUDIT_VERSION 4).*
 - **SP5** (state closes, high; reproduced: yes). Paid since (a reversal and repayment, a supplemental payment, an MA15 split, or EMA showing it paid in full): RemitWatch closed the item with proof, and the audit still counts the first answer. *Status: built, 03b9ee4b.*
 - **SP6** (audit overcounts, medium; reproduced: yes). A rate the audit reads on 8 to 19 lines, or with no clear or same-year rate, that detection's rate-evidence rule does not accept. *Status: next (20 lines, as detection's rate evidence, or counted apart).*
-- **SP7** (audit overcounts, high; reproduced: yes). The contract class names another line of business (a Medicare Advantage plan filed as commercial): detection reads the line in that kind's rate base (aef08fb), the audit in the commercial group. *Status: next, with SP1.*
+- **SP7** (audit overcounts, high; reproduced: yes). The contract class names another line of business (a Medicare Advantage plan filed as commercial): detection reads the line in that kind's rate base (aef08fb), the audit in the commercial group. *Status: built, 6088df3a.*
 - **SP8** (audit overcounts, medium; reproduced: yes). A later procedure's multiple-procedure share that the audit's 0.5/0.75/0.25 plus or minus 0.02 band does not cover (a learned share, a facility-priced cut, a product's own rate). *Status: next.*
 - **SP9** (owner question, high; reproduced: yes). Short by 3 to 5 percent: the audit's floor is max($2, 3%), detection's is $2 and 5%. *Status: the owner's question.*
 - **SP10** (owner question, high; reproduced: yes). A rate item past our target date but inside the payer's own last day is never made (T-N4), while the audit dates the line by the payer's last day. *Status: the owner's question (T-N4).*
