@@ -361,3 +361,54 @@ def test_an_ema_only_denial_a_person_let_go_holds_every_line_it_lists_after_the_
         assert [x[0] for x in lines["held"]] == keys and not lines["gap"], lines
     else:
         assert [x[0] for x in lines["gap"]] == keys and not lines["held"], lines
+
+
+# ================================================================================== the owner's rule: a code never pursued
+def _owner_rule(c, payer_group: str = "*", code: str = "77600") -> None:
+    """The owner's rule (the Hide rules page, owner's password): never pursue the code, for every payer by default."""
+    from remitwatch import actions
+    actions.apply(c, {"kind": "hide_rule", "op": "add", "payer_group": payer_group, "signal": "*", "code": code, "modifier": "*",
+                      "reason": "*", "actor": "Owner Test (owner's password)", "note": "not pursued", "at": "2026-09-01T15:00:00+00:00"})
+    c.commit()
+
+
+def _denied_77600(c) -> None:
+    """Bill 501's 77600 (usual $120), denied CO-50 on Oct 1, with no item: detection leaves the owner's codes out."""
+    usual(c, code="77600", paid=120, charge=300, start=700)
+    remit(c, "2026-10-01", BILL + "C001", [("77600", 300, 0, [("CO", "50", 300)], SVC)])
+
+
+@pytest.mark.parametrize("rule,held", [("*", "reason"), ("Testcare Health", None), (None, None)])
+def test_a_code_the_owner_never_pursues_is_held_by_that_decision_with_no_item(kind, rule, held):
+    """77600 is never pursued: the owner's rule for every payer. Its denial is held by that decision though no item names
+    it (the owner's rule 2: the money has its owner). A rule for one payer only, or none, leaves the line a gap."""
+    c = kind.conn
+    _denied_77600(c)
+    if rule:
+        _owner_rule(c, payer_group=rule)
+    kind.reopen()
+    a = audit(kind.conn)
+    lines = _lines(kind.conn)
+    if held == "reason":
+        assert lines["held"] == [(f"{BILL}|{SVC}|77600", "denial_in_window", 12000, None)] and not lines["gap"], lines
+        assert a["coverage"]["missed"] == 0 and a["coverage"]["held_by_reason"] == 1
+    else:
+        assert lines["gap"] == [(f"{BILL}|{SVC}|77600", "denial_in_window", 12000, None)] and not lines["held"], lines
+
+
+def test_a_payment_ema_never_posted_stays_a_line_to_post_whatever_the_owners_code_rule(kind):
+    """The owner's rule not to pursue a code is about chasing payers: a payment of that code a payer made and EMA never
+    posted is still money to post, a gap until posted."""
+    from tests.test_audit_money_rules import AFTER, SVC2, check, ema_check, ema_line
+    c = kind.conn
+    ema_check(c, "CHK-0", "2026-06-01", "2026-06-01")
+    posted = check(c, "2026-09-01", [("ZZ00T0057", SVC2, "99213", 60)])          # a check EMA posted: its span reaches Oct 20
+    ema_check(c, "CHK-P", "2026-09-05", "2026-10-20", trace_key=posted)
+    ema_line(c, 557, svc=SVC2, cpt="99213", bill="ZZ00T0057", ins_paid=6000, balance=0, status_class="paid")
+    check(c, "2026-09-02", [("ZZ00T0058", SVC2, "77600", 40)])
+    ema_line(c, 559, svc=SVC2, cpt="77600", bill="ZZ00T0058", charges=8000, ins_charges=8000, balance=8000)
+    _owner_rule(c)
+    kind.reopen()
+    audit(kind.conn, AFTER)
+    got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
+    assert got == [(f"ZZ00T0058|{SVC2}|77600", "check_not_posted", 4000)], got

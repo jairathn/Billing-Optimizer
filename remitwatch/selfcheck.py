@@ -4944,6 +4944,21 @@ def _line_held(idx: dict, ln: dict) -> dict:
     return ln
 
 
+def _hold_owner_codes(conn: sqlite3.Connection, lines: list[dict]) -> None:
+    """The owner's rules for every payer that name codes (actions.owner_codes: never pursue 77600) hold the money of those
+    codes to collect from a payer by that decision, item or not: detection leaves those codes out of a claim's item, so
+    no item may name the line (the owner's rule 2: the money has its owner). Money a payer paid that EMA must post is not
+    pursued, so it stays a line to post. Set in place on the lines nothing listed or decided."""
+    from .actions import owner_codes
+    codes = owner_codes(conn)
+    if not codes:
+        return
+    for ln in lines:
+        parts = str(ln.get("key") or "").split("|")
+        if ln.get("held") is None and len(parts) >= 3 and parts[2] in codes and _kind_of(ln) == "collect":
+            ln["held"] = "reason"
+
+
 def _decided(entry: tuple) -> bool:
     """A person's or the owner's decision holds the line: let go or lost, a pattern the owner's policy accepts, or marked
     paid by a person (resolved with no automatic note)."""
@@ -5001,6 +5016,7 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
     # count its dollars once; money to post, the first payer's money and a next payer's on one service are lines of their
     # own, each in its own row (no dollar dropped)
     uniq, found = _one_per_kind(cov["lines"])
+    _hold_owner_codes(conn, uniq)
     past_rows, past_totals, past_recent = _past_window(cov["past"], found, idx, t)
     del cov, found
     # the rules' facts and rows are gone (the audit's memory peak is inside _cov_all): free them before the precision
