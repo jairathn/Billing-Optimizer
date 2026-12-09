@@ -752,15 +752,17 @@ dropped.
   payer's denial of the share the first payer left it (CO-16, information missing, for one) is a denial too, worth that
   share less what any later payer paid, dated by the second payer's window. Detection's whole-claim denial item (no code
   on it) holds the claim's lines.
-- **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again: what
-  was taken, up to what the payments left short of the largest one; nothing when the payments left reach half of it (paid
-  again, or a duplicate payment returned). EMA's postings from a payer after the takeback, on a check no 835 on file
-  carries (a paper check), count as paid again, the proof the takeback's own item closes on; a posting of an 835's check
-  never counts twice. What the taking payer's new answer put on the patient (a deductible, a coinsurance or a copay) is
-  the patient's to pay: a line it brings to half of the payment is counted apart in the row's note, never on the table.
-  Dated by the window of the payer that took it back, from the day it did.
-  Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are counted in the payments' account below, not judged
-  claim by claim, and the row says so.
+- **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
+  what was taken, up to what the payments left short of what the service is worth; nothing when the payments left reach
+  half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has paid it
+  as primary since the takeback (paid again at the payer's own rate after an overpayment, or the right primary paid
+  after a coordination of benefits), else the largest payment, and never more than one payment, however many times it
+  was taken back. EMA's postings from a payer after the takeback, on a check no 835 on file carries (a paper check),
+  count as paid again, the proof the takeback's own item closes on; a posting of an 835's check never counts twice. What
+  the taking payer's new answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay: a
+  line it brings to half of its worth is counted apart in the row's note, never on the table. Dated by the window of
+  the payer that took it back, from the day it did. Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are
+  counted in the payments' account below, not judged claim by claim, and the row says so.
 - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due

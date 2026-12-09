@@ -7038,27 +7038,30 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
 def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
     """Takebacks (plan step 3c): a 2025+ service a payer paid and then took back (a reversal, claim status 22, or a line
     paid below zero), never paid again. Per service: what was taken (the takebacks' sum), the days of the first and the
-    newest takeback, the largest single payment (P) and what came back (N): what the positive payments leave after the
-    takebacks, and what EMA posted from payers after the first takeback on checks no 835 on file carries (paid again off
-    the feed: _ema_paid_back, the proof the takeback's own state rule closes it on). Nothing when N reaches half of P (paid
-    again, or a duplicate payment returned) or less than $1 was taken. The share the taking payer's answers since the
-    first takeback put on the patient (PR 1-3, net of the reversals' own: re-processed to a deductible or a coinsurance)
-    is the patient's to pay, never the payer's: a line it brings to half of P is counted apart (the row's note), never a
-    line. Else worth what was taken, up to P less N and that share, dated by the window of the payer that took it back
-    from the newest takeback (a line past it is counted past its window). Read from the run's own 835 table (no new pass
-    over the store). The recoupments a payer takes from whole payments (PLB WO, FB, J1) are counted in the account of the
-    payments' own adjustments (_cov_fees), not judged claim by claim here: that needs detection's ledger of what each took
-    (ledger_taken)."""
+    newest takeback, what the service is worth (W) and what came back (N, never below zero): what the positive payments
+    leave after the takebacks, and what EMA posted from payers after the first takeback on checks no 835 on file carries
+    (paid again off the feed: _ema_paid_back, the proof the takeback's own state rule closes it on). W is the usual amount
+    of the payer that has paid the service as primary since the first takeback, when known (paid again at the payer's own
+    rate after an overpayment, or the right primary paid after a coordination of benefits), else the largest payment: one
+    payment's worth at most, so a second takeback of a payment no 835 on file carries adds nothing. Nothing when N
+    reaches half of W (paid again, or a duplicate payment returned) or less than $1 was taken. The share the taking
+    payer's answers since the first takeback put on the patient (PR 1-3, net of the reversals' own: re-processed to a
+    deductible or a coinsurance) is the patient's to pay, never the payer's: a line it brings to half of W is counted
+    apart (the row's note), never a line. Else worth what was taken, up to W less N and that share, dated by the window
+    of the payer that took it back from the newest takeback (a line past it is counted past its window). Read from the
+    run's own 835 table (no new pass over the store). The recoupments a payer takes from whole payments (PLB WO, FB, J1)
+    are counted in the account of the payments' own adjustments (_cov_fees), not judged claim by claim here: that needs
+    detection's ledger of what each took (ledger_taken)."""
     if not facts.has_835:
         return []
     conn = facts.conn
     per: dict[tuple, dict] = {}
-    for b, svc, code, paid_on, paid, payer, cfi, plan, pid in conn.execute(
-            """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.payer, s.cfi, s.plan, s.payer_id FROM temp.sc_svc s
+    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st in conn.execute(
+            """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.payer, s.cfi, s.plan, s.payer_id, s.st FROM temp.sc_svc s
                JOIN (SELECT bill, svc, code FROM temp.sc_svc WHERE paid < 0 GROUP BY bill, svc, code) k
                  ON k.bill = s.bill AND k.svc = s.svc AND k.code = s.code"""):
         key = (b, str(svc)[:10], code)
-        d = per.setdefault(key, {"taken": 0, "day": None, "first": None, "who": None, "top": 0, "pos": 0})
+        d = per.setdefault(key, {"taken": 0, "day": None, "first": None, "who": None, "top": 0, "pos": 0, "firsts": []})
         paid = int(paid or 0)
         if paid < 0:
             d["taken"] -= paid
@@ -7069,12 +7072,19 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
         elif paid > 0:
             d["top"] = max(d["top"], paid)
             d["pos"] += paid
+            if st in ("1", "19"):
+                d["firsts"].append((str(paid_on), payer, cfi))
     back = _ema_paid_back(facts, {k: d["first"] for k, d in per.items() if d["taken"] >= 100 and k[0]})
     out = []
     for key, d in per.items():
         taken, top = d["taken"], d["top"]
-        left = d["pos"] - taken + back.get(key, 0)
-        if taken < 100 or left >= SETTLED_SHARE * top or not key[0]:
+        left = max(0, d["pos"] - taken + back.get(key, 0))
+        # what the service is worth: once a payer has paid it as primary since the first takeback (paid again, or the right
+        # primary paid: coordination of benefits), that payer's usual amount for the code, when known; else the largest
+        # payment. Never more than one payment's worth: a second takeback of a payment no 835 on file carries is no money
+        again = max((p for p in d["firsts"] if p[0] >= d["first"]), default=None)
+        worth = (facts.usual.get((_group_kind(again[1], again[2])[0], key[2])) if again else None) or top
+        if taken < 100 or left >= SETTLED_SHARE * worth or not key[0]:
             continue
         payer, cfi, plan, pid = d["who"]
         grp, kind = _group_kind(payer, cfi)
@@ -7084,11 +7094,11 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
         # the patient owes, never the payer
         moved = max(0, sum(int(pr or 0) for day, _p, _st, py, cf, pr, _lk in facts.answers(key)
                            if str(day) >= d["first"] and _group_kind(py, cf)[0] == grp))
-        if moved and left + moved >= SETTLED_SHARE * top:
+        if moved and left + moved >= SETTLED_SHARE * worth:
             if deadline and deadline >= facts.today:
-                facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, top - left)))
+                facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, worth - left)))
             continue
-        cents = min(taken, top - left - moved)
+        cents = min(taken, worth - left - moved)
         if cents <= 0:
             continue
         ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "taken_back_in_window", "reason": "taken_back",

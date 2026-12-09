@@ -257,6 +257,65 @@ def test_a_takeback_past_its_window_is_counted_past_the_window(kind):
     assert a["past_window"]["takebacks"] == {"n": 1, "cents": 9000, "recent_n": 1, "recent_cents": 9000, **NO_UNSIZED_PAST}
 
 
+OTHER = dict(payer="OTHERPLAN HEALTH", payer_id="OP001")
+
+
+@pytest.mark.parametrize("case,gap", [
+    ("same_payer_at_its_usual", None),       # $90 was an overpayment: paid again at the payer's usual $40
+    ("same_payer_under_half", 2500),         # paid again $15 of a usual $40: $25 short of its usual, never $75 of the $90
+    ("right_primary_at_its_usual", None),    # coordination of benefits: the right primary paid its usual $35
+    ("right_primary_token", 3200),           # the right primary paid $3 of its usual $35: $32 short
+    ("secondary_after_the_primary", None),   # the right primary paid its usual, then the first payer paid $5 as second
+    ("no_usual_for_the_new_payer", 6000),    # paid again $30 by a payer with no usual on file: judged by the $90 payment
+    ("not_paid_again", 9000),                # nothing paid since: the $90 taken (a line of two units pays twice the usual)
+])
+def test_a_takeback_paid_again_is_judged_by_the_paying_payers_usual_amount(kind, case, gap):
+    """$90 paid and taken back on May 1. Once a payer has paid the service as primary since, the service is worth that
+    payer's usual amount for the code, not the payment taken back: a repayment of half of it or more settles the line,
+    and a smaller one leaves the usual amount short, never the first payment (detection's underpayment item measures the
+    same). A second payer's payment after the right primary's is never the primary's price. With no usual amount on file
+    for the payer that paid again, the largest payment stands in for it, as before; with nothing paid since, the payment
+    taken back stands too (the payment before the takeback is no repayment, and a line of two units is paid twice the
+    usual amount of one)."""
+    c = kind.conn
+    _paid_then_taken(c)
+    if case.startswith("same_payer"):
+        usual(c, n=4, paid=40)
+        remit(c, "2026-05-01", "ZZ00T0021C001", [("99213", 150, 40 if case.endswith("usual") else 15,
+                                                  [("CO", "45", 110 if case.endswith("usual") else 135)], "2026-03-02")])
+    elif case.startswith("right_primary") or case == "secondary_after_the_primary":
+        usual(c, n=4, paid=35, start=410, **OTHER)
+        usual(c, n=4, paid=90, start=420)
+        paid = 3 if case.endswith("token") else 35
+        remit(c, "2026-05-20", "ZZ00T0021C001", [("99213", 150, paid, [("CO", "45", 150 - paid)], "2026-03-02")], **OTHER)
+        if case == "secondary_after_the_primary":
+            remit(c, "2026-05-25", "ZZ00T0021C001", [("99213", 150, 5, [("CO", "45", 110)], "2026-03-02")], status="2")
+    elif case == "not_paid_again":
+        usual(c, n=4, paid=40)
+    else:
+        remit(c, "2026-05-20", "ZZ00T0021C001", [("99213", 150, 30, [("CO", "45", 120)], "2026-03-02")], **OTHER)
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
+    assert got == ([] if gap is None else [("ZZ00T0021|2026-03-02|99213", gap)])
+    assert a["rows"]["takebacks"]["listed_n"] == a["rows"]["takebacks"]["held_n"] == 0
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_two_takebacks_of_one_payment_are_one_payments_worth(kind, listed):
+    """$90 paid and taken back twice, on two remittances of their own (the second takes back a payment no 835 on file
+    carries): the service is worth one payment, $90, whether it is a gap or listed by the takeback's item, never $180."""
+    c = kind.conn
+    lk = _paid_then_taken(c)
+    remit(c, "2026-05-03", "ZZ00T0021C001", [("99213", -150, -90, [("CO", "45", -60)], "2026-03-02")], status="22")
+    if listed:
+        add_item(c, "F-tb2", signal="TAKEBACK", category="fees", line_key=lk, patient_control_number="ZZ00T0021C001",
+                 service_date="2026-03-02", procedure_code="99213", payment_date="2026-05-03")
+    kind.reopen()
+    r = audit(kind.conn, "2026-06-01")["rows"]["takebacks"]
+    assert (r["listed_n"], r["listed_cents"], r["gap_n"], r["gap_cents"]) == ((1, 9000, 0, 0) if listed else (0, 0, 1, 9000))
+
+
 def _ema_takeback(c, then: str) -> None:
     """EMA's postings of the service _paid_then_taken builds ($90 paid Mar 10, taken back May 1), as its Production report
     gives them: the 835's payment and takeback (in_835), and what `then` adds."""
