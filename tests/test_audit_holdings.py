@@ -550,3 +550,148 @@ def test_a_post_op_visit_ema_wrote_off_is_no_money(kind):
     audit(kind.conn, "2026-11-24")
     lines = _lines(kind.conn)
     assert not [x for lst in lines for x in lines[lst] if x[0].endswith("|99024")]
+
+
+# ============================================================================== the owner's rate questions, the repricing requests
+# A routine-rate review (SECOND_RATE), a clinician's rate gap (PROVIDER_RATE_GAP) and a repricing request (OLD_FEE_SCHEDULE)
+# stand for many claims: detection sends a short line to one of them instead of a one-off, and the item's own row names no
+# claim and no date (its evidence lists its lines: line_keys, and a claim row for each). The audit found no item on the line's
+# service and counted the money on no list while the item was on Work now.
+SHORT_BILL, SHORT_SVC = "ZZ00T0601", "2026-08-20"
+SHORT_KEY = f"{SHORT_BILL}|{SHORT_SVC}|99214"
+
+
+def _short_paid(c) -> str:
+    """Bill 601's 99214 paid $110 where the payer's own rate is $120 (ten lines at $120): $10 short. Its line key."""
+    usual(c, code="99214", paid=120, charge=200, n=10, start=610)
+    return remit(c, "2026-09-01", SHORT_BILL + "C001", [("99214", 200, 110, [("CO", "45", 90)], SHORT_SVC)])[0]
+
+
+def _claim_row(signal: str, bill: str = SHORT_BILL, svc: str = SHORT_SVC, code: str = "99214") -> list:
+    """The item's claim row for a line, as detection writes it: [claim, date, code, allowed, owed, due] for a repricing
+    request, [claim, date, allowed, due] for a review (its code is the item's own)."""
+    if signal == "OLD_FEE_SCHEDULE":
+        return [bill + "C001", svc, code, 11000, 12000, "2027-03-01"]
+    return [bill + "C001", svc, 11000, "2027-03-01"]
+
+
+def _rate_item(c, signal: str, line_keys: list, claims: list | None = None, fid: str = "F-rate-601", code: str | None = "99214",
+               evidence: str | None = None, **kw) -> None:
+    """Detection's item for many claims: no claim id, no date of service; its lines are in its evidence."""
+    ev = evidence if evidence is not None else json.dumps({"line_keys": line_keys, "claims": claims or [],
+                                                           "key_parts": [signal, "Testcare Health", "2026"]})
+    add_item(c, fid, signal=signal, category="contract" if signal == "PROVIDER_RATE_GAP" else "underpayment", actionable="review",
+             title="Invented rate question", patient_control_number=None, service_date=None, payment_date=None,
+             procedure_code=code, carc=None, shortfall_cents=1000, expected_cents=12000, paid_cents=11000, evidence=ev, **kw)
+
+
+def _short_held(c) -> tuple:
+    """The short payment's line: (how it is held, the item its list names)."""
+    for lst, held in (("listed", "listed"), ("held", "held"), ("gap", "gap")):
+        got = [x for x in gaps(c, "short_payments", lst=lst) if x["key"] == SHORT_KEY]
+        if got:
+            return held, got[0]["finding_id"]
+    return None, None
+
+
+RATE_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE", "PROVIDER_RATE_GAP")
+
+
+@pytest.mark.parametrize("signal", RATE_SIGNALS)
+@pytest.mark.parametrize("state,held", [("open", "listed"), ("waiting", "listed"), ("dismissed", "held"), ("stale_open", "gap"),
+                                        ("stale_dismissed", "held"), ("expired", "gap")])
+def test_a_short_payment_an_owners_rate_question_lists_is_on_its_list(kind, signal, state, held):
+    """On Work now or Waiting, the item lists the money (on the owner's line); decided, it holds it by that decision; one the
+    rules no longer raise holds it only by a decision; one RemitWatch set aside by itself holds nothing."""
+    c = kind.conn
+    lk = _short_paid(c)
+    kw = {"open": {}, "waiting": {"work_state": "waiting"}, "dismissed": {"status": "dismissed", "work_state": "done"},
+          "stale_open": {"stale": 1}, "stale_dismissed": {"stale": 1, "status": "dismissed", "work_state": "done"},
+          "expired": {"work_state": "expired", "status": "expired", "auto_note": "every claim is past its window"}}[state]
+    _rate_item(c, signal, [lk], [_claim_row(signal)], **kw)
+    kind.reopen()
+    a = audit(kind.conn)
+    how, fid = _short_held(kind.conn)
+    assert how == held
+    if held != "gap":
+        assert fid == "F-rate-601"
+    row = a["rows"]["short_payments"]
+    assert (row["listed_n"], row["listed_owner_n"], row["held_n"], row["gap_n"]) == (
+        {"listed": (1, 1, 0, 0), "held": (0, 0, 1, 0), "gap": (0, 0, 0, 1)}[held])
+    assert row[f"{held}_cents"] == 1000
+
+
+def test_a_short_payment_with_no_item_is_still_a_gap(kind):
+    c = kind.conn
+    _short_paid(c)
+    kind.reopen()
+    a = audit(kind.conn)
+    assert _short_held(kind.conn) == ("gap", None)
+    assert (a["rows"]["short_payments"]["gap_n"], a["rows"]["short_payments"]["gap_cents"]) == (1, 1000)
+
+
+@pytest.mark.parametrize("signal,code,held", [("SECOND_RATE", "99214", "listed"), ("OLD_FEE_SCHEDULE", None, "listed"),
+                                              ("PROVIDER_RATE_GAP", "99214", "listed"), ("PROVIDER_RATE_GAP", None, "gap"),
+                                              ("SECOND_RATE", "99213", "gap")])
+def test_an_owners_rate_question_holds_a_line_no_longer_on_file_by_its_claim_row(kind, signal, code, held):
+    """A remittance delivered again has new line keys: the item's claim row names the claim, the date and (a repricing
+    request's own, else the item's) code, as detection keeps a worked item's claims with it. A clinician's rate gap over
+    several codes names none: its row cannot say which line it is."""
+    c = kind.conn
+    _short_paid(c)
+    _rate_item(c, signal, ["TX99999-C0-L0"], [_claim_row(signal)], code=code)
+    kind.reopen()
+    audit(kind.conn)
+    assert _short_held(kind.conn)[0] == held
+
+
+@pytest.mark.parametrize("rows", ["none", "of_another_claim"])
+def test_an_owners_rate_question_holds_its_line_by_its_line_key_alone(kind, rows):
+    """The line key on file names the line, whatever claim rows the item carries beside it."""
+    c = kind.conn
+    lk = _short_paid(c)
+    _rate_item(c, "SECOND_RATE", [lk], {"none": [], "of_another_claim": [_claim_row("SECOND_RATE", bill="ZZ00T0602")]}[rows])
+    kind.reopen()
+    audit(kind.conn)
+    assert _short_held(kind.conn) == ("listed", "F-rate-601")
+
+
+@pytest.mark.parametrize("names", ["another_line", "another_bill_row", "another_date_row", "another_code_row"])
+def test_an_owners_rate_question_holds_only_the_lines_it_lists(kind, names):
+    c = kind.conn
+    _short_paid(c)
+    other = c.execute("SELECT line_key FROM lines WHERE patient_control_number = 'ZZ00T0610C001'").fetchone()[0]
+    keys, rows = {"another_line": ([other], [_claim_row("OLD_FEE_SCHEDULE", bill="ZZ00T0610", svc="2026-02-01")]),
+                  "another_bill_row": (["TX99999-C0-L0"], [_claim_row("OLD_FEE_SCHEDULE", bill="ZZ00T0602")]),
+                  "another_date_row": (["TX99999-C0-L0"], [_claim_row("OLD_FEE_SCHEDULE", svc="2026-08-21")]),
+                  "another_code_row": (["TX99999-C0-L0"], [_claim_row("OLD_FEE_SCHEDULE", code="99213")])}[names]
+    _rate_item(c, "OLD_FEE_SCHEDULE", keys, rows, code=None)
+    kind.reopen()
+    audit(kind.conn)
+    assert _short_held(kind.conn) == ("gap", None)
+
+
+def test_an_owners_rate_question_holds_the_short_payment_never_a_takeback_of_its_service(kind):
+    """The payer took the $110 back and never paid again: the takeback is money the review of the payer's rate does not ask
+    for, so the review never holds it (it holds the short payment only)."""
+    c = kind.conn
+    lk = _short_paid(c)
+    remit(c, "2026-10-01", SHORT_BILL + "C001", [("99214", -200, -110, [("CO", "45", -90)], SHORT_SVC)], status="22")
+    _rate_item(c, "SECOND_RATE", [lk], [_claim_row("SECOND_RATE")])
+    kind.reopen()
+    a = audit(kind.conn)
+    tb = [(x["key"], x["finding_id"]) for x in gaps(kind.conn, "takebacks")]
+    assert tb == [(SHORT_KEY, None)]
+    assert a["rows"]["takebacks"]["gap_n"] == 1
+
+
+@pytest.mark.parametrize("evidence", ["not json", "{}", '{"line_keys": "abc", "claims": "def"}',
+                                      '{"line_keys": [null, 7, ""], "claims": [null, [], ["ZZ00T0601C001"], [7, 8, 9]]}',
+                                      '["ZZ00T0601C001"]'])
+def test_an_owners_rate_question_whose_lines_cannot_be_read_holds_nothing_and_never_fails(kind, evidence):
+    c = kind.conn
+    _short_paid(c)
+    _rate_item(c, "SECOND_RATE", [], evidence=evidence)
+    kind.reopen()
+    audit(kind.conn)
+    assert _short_held(kind.conn) == ("gap", None)

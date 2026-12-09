@@ -4802,6 +4802,11 @@ def _link_key(link: Any) -> str:
 # the items that hold several lines of one EMA claim and name one code (the largest line's): an EMA-only denial
 # (ema_checks.ema_denials, one item per EMA claim and reason) lists each line in its evidence, [code, date of service, ...]
 LISTED_LINES_SIGNALS = ("EMA_DENIED",)
+# The items for many claims that a short line goes to instead of a one-off (detect._emit_underpaid): a routine-rate review, a
+# clinician's rate gap (the owner's questions) and a repricing request. Their row names no claim and no date; their evidence
+# lists their lines (line_keys) with a claim row for each, as detection keeps a worked one's claims with it (Detector.__init__).
+# (The owner's E/M-25 question lists visits billed with 25, which the short-payment rule never reads.)
+RATE_LINES_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE", "PROVIDER_RATE_GAP")
 
 
 def _item_index(conn: sqlite3.Connection) -> dict:
@@ -4814,7 +4819,9 @@ def _item_index(conn: sqlite3.Connection) -> dict:
     payment it lists ('payment': REMIT_NOT_POSTED, one item per payment, ema_checks.unposted_remits).
     An item with no claim id of its own (an EMA-only item) is read under its EMA claim's bill, as the audit's own lines
     are (_Facts: the bill the claim map knows, else 'link:<EMA claim number>'), and an item that lists several lines of
-    its EMA claim (LISTED_LINES_SIGNALS) holds each of them, not only the one code it names."""
+    its EMA claim (LISTED_LINES_SIGNALS) holds each of them, not only the one code it names. The items for many claims
+    (RATE_LINES_SIGNALS: a routine-rate review, a clinician's rate gap, a repricing request) hold the short payments of the
+    lines their evidence lists ('rate': _rate_index), and nothing else on those services."""
     from .stakes import WHOLE_CLAIM_SIGNALS
     link_bill = _link_bills(conn)
     cols = set(_cols(conn, "findings"))
@@ -4886,7 +4893,7 @@ def _item_index(conn: sqlite3.Connection) -> dict:
             who = (grp, "*") if whole else g2211_who({"payer_group": grp, "payer_name": name, "payer_id": payer_id})
             by_g2211[(who[0], who[1], str(year)[:4])].append(entry)
     return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "payment": by_payment,
-            "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211}
+            "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211, "rate": _rate_index(conn, cols, ws, auto)}
 
 
 def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
@@ -4901,6 +4908,75 @@ def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
         return []
     return [(str(x[0]), str(x[1])[:10]) for x in lines
             if isinstance(x, (list, tuple)) and len(x) >= 2 and isinstance(x[0], str) and x[0] and isinstance(x[1], str) and x[1]]
+
+
+def _rate_lines(evidence: Any) -> tuple[list[str], list]:
+    """An item's line keys and the claim row beside each (the same order: detection writes both from one list); nothing from
+    evidence that cannot be read so."""
+    try:
+        ev = json.loads(evidence) if isinstance(evidence, (str, bytes)) else None
+    except (TypeError, ValueError) as exc:
+        _caught(exc, "audit_rate_lines")
+        return [], []
+    if not isinstance(ev, dict):
+        return [], []
+    keys, rows = ev.get("line_keys"), ev.get("claims")
+    return ([k if isinstance(k, str) else "" for k in keys] if isinstance(keys, list) else [],
+            rows if isinstance(rows, list) else [])
+
+
+def _rate_row_key(signal: str, code: Any, row: Any) -> tuple | None:
+    """The service (bill, date, code) a claim row names: a repricing request's [claim, date, code, allowed, ...], a review's
+    [claim, date, allowed, ...] of the item's own code (a clinician's gap over several codes has none: its rows name no
+    line). detect's Detector._review_heirs reads them the same way."""
+    if not isinstance(row, list) or len(row) < 3 or not all(isinstance(x, str) and x for x in row[:2]):
+        return None
+    if signal == "OLD_FEE_SCHEDULE":
+        code = row[2] if len(row) >= 4 else None
+    if not isinstance(code, str) or not code:
+        return None
+    b = bill_of(row[0])
+    return (b, row[1][:10], code) if b else None
+
+
+def _rate_index(conn: sqlite3.Connection, cols: set, ws: str, auto: str) -> dict[tuple, list]:
+    """The short payments each item for many claims (RATE_LINES_SIGNALS) holds: {(bill, svc, code): entries}, by the lines
+    its evidence lists, read through the lines on file as the short-payment rule keys them (the code paid), else by the
+    claim row beside the line key (a remittance delivered again, or a line the cold archive took). An item the rules no
+    longer raise holds its lines only by a person's decision, as any item does."""
+    out: dict[tuple, list] = defaultdict(list)
+    if "evidence" not in cols:
+        return out
+    items, want = [], set()
+    for fid, sig, code, wk, st, is_auto, ev, stale in conn.execute(
+            f"""SELECT finding_id, signal, procedure_code, {ws}, status, {auto}, evidence, COALESCE(stale, 0) FROM findings
+                WHERE signal IN ({','.join('?' * len(RATE_LINES_SIGNALS))}) AND evidence IS NOT NULL""", RATE_LINES_SIGNALS):
+        entry = (fid, wk, st, sig, bool(is_auto))
+        if stale and not _decided(entry):
+            continue
+        keys, rows = _rate_lines(ev)
+        items.append((entry, code, keys, rows))
+        want.update(k for k in keys if k)
+    on_file: dict[str, list[tuple]] = {}
+    if want and _has_table(conn, "lines"):
+        ks = sorted(want)
+        for i in range(0, len(ks), 500):
+            part = ks[i:i + 500]
+            for lk, pcn, svc, code in conn.execute(
+                    f"""SELECT line_key, patient_control_number, service_date, procedure_code FROM lines
+                        WHERE line_key IN ({','.join('?' * len(part))})""", part):
+                b = bill_of(pcn)
+                on_file[lk] = [(b, str(svc or "")[:10], code)] if b and code else []
+    for entry, code, keys, rows in items:
+        for i in range(max(len(keys), len(rows))):
+            at = on_file.get(keys[i]) if i < len(keys) and keys[i] else None
+            if at is None:
+                rk = _rate_row_key(entry[3], code, rows[i] if i < len(rows) else None)
+                at = [rk] if rk else []
+            for key in at:
+                if entry not in out[key]:
+                    out[key].append(entry)
+    return out
 
 
 CREDIT_KEY, FEE_KEY = "credit|", "fee|"      # the keys of lines that are not services: a credit's EMA claim, a payer's month
@@ -4933,8 +5009,9 @@ def _line_entries(idx: dict, ln: dict) -> list:
     holding): a credit's or a month's payment fees' own (_key_entries); else its service's, and when nothing on the service
     holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), a denial's
     whole-claim denial of its bill, the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
-    group and the payer's own name, stakes.g2211_who), and the items of the 835 payments a line of money to post was paid
-    by (its 'tks')."""
+    group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
+    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
+    line of money to post was paid by (its 'tks')."""
     own = _key_entries(idx, ln["key"])
     if own is not None:
         return own
@@ -4955,6 +5032,10 @@ def _line_entries(idx: dict, ln: dict) -> list:
     elif cat == "era_payment_not_posted":
         pay = idx.get("payment") or {}
         more = [e for tk in ln.get("tks") or () for e in pay.get(tk, ())]
+    elif cat == "short_vs_payer_rate":
+        # a routine-rate review, a clinician's rate gap or a repricing request that lists the line (RATE_LINES_SIGNALS): the
+        # payer's rate is what it asks for, never a takeback's or a denial's money on the same service
+        more = (idx.get("rate") or {}).get(parts) or []
     else:
         more = []
     # the items that hold it, else (a gap) its service's own items first, as its holding names them
@@ -7089,8 +7170,8 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
         key = (bill_of(pcn), str(svc)[:10], code)
         deadline = _appeal_end(grp, kind, paid_on, str(svc)[:10], **_rule_facts(plan=plan, payer_name=name, payer_id=pid,
                                                                                     cfi=cfi, paid=True))
-        ln = facts.dated({"key": "|".join(key), "category": "short_vs_payer_rate", "reason": "below_own_rate", "payer_group": grp,
-                          "month": key[1][:7], "cents": int(short), "deadline": deadline, "held": _held(idx, key)})
+        ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "short_vs_payer_rate", "reason": "below_own_rate",
+                                          "payer_group": grp, "month": key[1][:7], "cents": int(short), "deadline": deadline}))
         if ln:
             out.append(ln)
     return out
