@@ -74,8 +74,18 @@ docs/OPERATIONS.md's audit section says each rule in words (updated with each co
 - Each commit's own test files passed on the default Python when it was made. The last two, with tests/test_docs.py:
   99b3ec84, 897 passed and 1 skipped (test_docs, the audit and selfcheck files); b0a0812e, 613 passed and 1 skipped
   (test_docs, test_audit_money_rules, test_audit_holdings).
-- The default Python's whole suite on b0a0812e: running when this was written. If no result replaces this line, the
-  run never finished: run it again.
+- The whole suite on the default Python (3.13.18, SQLite 3.53.1), on the branch head a3cf2d41 (the code of
+  b0a0812e), in three shards (plans/tools/shard.sh): 11,874 passed, 8 failed, 3 skipped, 1 xfailed. All 8 are page
+  tests whose page could not load its library from cdnjs.cloudflare.com in this session's network, and each fails with
+  the same message on main's 92ec068 here (see "The environment this session ran in"):
+  tests/review6/test_r6_cov_page.py::test_the_data_tab_lists_the_weeks_on_every_copy_and_nothing_on_a_live_store;
+  tests/test_feed_and_day.py::test_the_pages_say_how_far_the_remittances_reach (server and serverless);
+  tests/test_hooks.py::test_the_data_tabs_three_panels_draw_in_plain_words_at_a_desk_and_on_a_phone;
+  tests/test_hotfix2c.py::test_the_pages_count_by_the_practice_s_day_and_offer_the_checked_follow_up;
+  tests/test_review_rates.py::test_P4_the_page_escapes_file_text_and_survives_old_evidence;
+  tests/test_swing.py::test_every_page_of_the_server_site_shows_it_at_the_top_until_acknowledged and
+  ::test_every_page_of_the_serverless_site_shows_it_from_the_dashboard_copy_until_acknowledged.
+  Run them again where cdnjs is allowed before the release.
 - Not done: the other three environments (the pinned venv, 3.12, 3.11); the private measure; an independent review;
   the release. The node checks are not needed: no page changed.
 - AUDIT_VERSION stays "3". A new version makes the first audit's alert name the new rules, because lines they count

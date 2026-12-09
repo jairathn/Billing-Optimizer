@@ -43,10 +43,11 @@ compact store and its image, each part broken on purpose and seen to fail):
   modifier 25, and the post-op visit 99024; a copy (CO-18, OA-18, B13) of a service the payer already allowed.
 - One state rule: a takeback is closed as paid again only on what came back after it (states.py).
 
-**Not done yet:** the other three test environments (the default Python's whole suite on b0a0812e was running when
-this was written: its result is in the progress file); the private measure (no commit is measured on the world copies
-yet, so how much of the 51% gap each removed is unknown); an independent review; the release. Open point 1 in the
-progress file may add takeback lines the audit did not count before: settle it before any release.
+**Not done yet:** the other three test environments (on the default Python the whole suite passed but for 8 page tests
+that fail the same way on main in this session's network, which refuses cdnjs: the progress file names them); the
+private measure (no commit is measured on the world copies yet, so how much of the 51% gap each removed is unknown);
+an independent review; the release. Open point 1 in the progress file may add takeback lines the audit did not count
+before: settle it before any release.
 
 **Next work, in order:**
 1. Resume money-gaps from the progress file's "Resume here": the four environments, the two open points, then DN2 (a
