@@ -899,8 +899,8 @@ def test_the_first_audit_with_the_new_rules_names_them_and_the_gaps_stay_money_t
 
 
 def test_the_first_audit_after_the_verification_rules_names_only_them(kind):
-    """An audit by version 2's rules, then this build's: the new lines are named as counted for the first time by version
-    3's rules only (a whole claim's denial among them)."""
+    """An audit by version 2's rules, then this build's: the new lines are named as counted for the first time by the
+    rules of version 3 (a whole claim's denial among them) and later, never by version 2's."""
     c = kind.conn
     usual(c)
     audit(c, "2026-11-15")
@@ -915,6 +915,29 @@ def test_the_first_audit_after_the_verification_rules_names_only_them(kind):
     assert a["new_rules"] is True and a["rules_since"] == "2" and a["new_gaps_n"] == 1
     title = next(x for x in sc.alert_candidates(c, today=TODAY) if x["kind"] == "AUDIT_GAPS")["title"]
     assert "claims denied as a whole" in title and "takebacks, credits" not in title, title
+
+
+def test_the_first_audit_with_the_rate_read_beside_the_patients_share_names_only_it(kind):
+    """An audit by version 3's rules, then this build's. A payer that repeats the payment as the amount allowed beside a
+    copay: twenty visits paid $60 beside $30 (allowed $90), and one allowed $60. Version 3 read the payer's rate as $60 and
+    never counted that visit; read beside the patient's share the rate is $90 and the visit is $30 short: a line counted
+    for the first time, named with version 4's rule only."""
+    c = kind.conn
+    usual(c)
+    audit(c, "2026-05-20")
+    s = json.loads(c.execute("SELECT summary FROM selfcheck_audits").fetchone()[0])
+    s["audit_version"] = "3"
+    c.execute("UPDATE selfcheck_audits SET summary = ?", (json.dumps(s),))
+    c.commit()
+    for i in range(20):
+        _paid_line(c, 500 + i, 60, [("CO", "45", 60), ("PR", "3", 30)], allowed=60, paid_on="2026-02-05")
+    _paid_line(c, 35, 50, [("CO", "45", 90), ("PR", "2", 10)], allowed=50)
+    kind.reopen()
+    c = kind.conn
+    a = audit(c, SP_TODAY)
+    assert a["new_rules"] is True and a["rules_since"] == "3" and (a["new_gaps_n"], a["new_gaps_cents"]) == (1, 3000)
+    title = next(x for x in sc.alert_candidates(c, today=SP_TODAY) if x["kind"] == "AUDIT_GAPS")["title"]
+    assert "allowed beside the patient's share" in title and "claims denied as a whole" not in title, title
 
 
 def test_a_new_credit_alone_raises_the_alert_with_no_money_to_recover(kind):
@@ -1526,3 +1549,172 @@ def test_a_second_lesion_denied_beside_a_paid_one_of_the_same_code_is_counted(ki
     d = audit(kind.conn)["rows"]["denials"]
     want = (1, 10000) if second_line == "denied_16" else (0, 0)
     assert (d["gap_n"], d["gap_cents"]) == want, (d["gap_n"], d["gap_cents"], _denied_lines(kind.conn))
+
+
+# ============================================================================== short payments: what the payer allowed
+SP_SVC, SP_PAID, SP_TODAY = "2026-04-01", "2026-04-15", "2026-06-01"
+
+
+def _paid_line(c, n: int, paid: float, adj: list, *, allowed: float | None = None, charge: float = 150, paid_on: str = SP_PAID,
+               status: str = "1", lcn: str | None = None, suffix: str = "C001", payer: dict | None = None) -> str:
+    """One paid one-unit 99213 of bill ZZ00T<n>, seen on SP_SVC: AMT*B6 `allowed` (the payment when not given), with its
+    adjustments [(group, reason, dollars)] and its line control number (REF*6R)."""
+    extra = {} if allowed is None else {"allowed": allowed}
+    lk = remit(c, paid_on, f"ZZ00T{n:04d}{suffix}", [("99213", charge, paid, adj, SP_SVC, extra)], status=status, **(payer or {}))[0]
+    if lcn:
+        c.execute("UPDATE lines SET line_control_number = ? WHERE line_key = ?", (lcn, lk))
+        c.commit()
+    return lk
+
+
+def _short_gaps(kind, today: str = SP_TODAY) -> tuple:
+    kind.reopen()
+    r = audit(kind.conn, today)["rows"]["short_payments"]
+    return (r["gap_n"], r["gap_cents"]), [(x["key"], x["cents"]) for x in gaps(kind.conn, "short_payments")]
+
+
+B6_CASES = {
+    # case: (paid, AMT*B6, the line's adjustments, the gap it leaves); the payer's rate is $90 on ten lines
+    "b6_the_true_allowed_amount": (50, 90, [("CO", "45", 60), ("PR", "3", 40)], 0),
+    "b6_repeats_the_payment_beside_a_copay": (50, 50, [("CO", "45", 60), ("PR", "3", 40)], 0),
+    "b6_repeats_it_and_the_payer_allowed_less": (50, 50, [("CO", "45", 70), ("PR", "3", 30)], 1000),
+    "b6_repeats_it_with_no_patient_share": (50, 50, [("CO", "45", 100)], 4000),
+}
+
+
+@pytest.mark.parametrize("case", sorted(B6_CASES))
+def test_an_allowed_amount_that_only_repeats_the_payment_beside_the_patients_share_is_read_as_detection_reads_it(kind, case):
+    """AMT*B6 is what the payer allowed, but some payers repeat the payment there beside a patient share: a $90 visit paid
+    $50 beside a $40 copay says B6 $50. Detection reads the allowed amount as the charge less the payer's own adjustments
+    (CO, OA, PI): $150 less $60, $90, the rate: no item and no money. The audit read B6 as it stands and counted the copay
+    as $40 short. Read as detection reads it, a payer that allowed $80 ($70 contractual) left $10, and a line with no
+    patient share is read as it stands."""
+    c = kind.conn
+    usual(c, n=10, paid=90)
+    paid, b6, adj, gap = B6_CASES[case]
+    _paid_line(c, 31, paid, adj, allowed=b6)
+    got, lines = _short_gaps(kind)
+    assert got == ((1, gap) if gap else (0, 0)), (case, lines)
+
+
+def test_the_payers_rate_is_read_from_what_it_allowed_beside_the_patients_share(kind):
+    """A payer that repeats the payment in AMT*B6 on every visit with a copay: twenty visits paid $60 beside a $30 copay
+    (B6 $60), each allowed $90 ($150 less $60 contractual). Its rate is $90, as detection reads it, never $60: a visit paid
+    $50 beside a $40 copay is at the rate, and one allowed $60 ($90 contractual, $10 coinsurance) is $30 short."""
+    c = kind.conn
+    for i in range(20):
+        _paid_line(c, 400 + i, 60, [("CO", "45", 60), ("PR", "3", 30)], allowed=60, paid_on="2026-02-05")
+    _paid_line(c, 34, 50, [("CO", "45", 60), ("PR", "3", 40)], allowed=50)
+    _paid_line(c, 35, 50, [("CO", "45", 90), ("PR", "2", 10)], allowed=50)
+    got, lines = _short_gaps(kind)
+    assert lines == [("ZZ00T0035|2026-04-01|99213", 3000)] and got == (1, 3000), lines
+
+
+CHARGE_CASES = {
+    # case: (charge, allowed, the gap it leaves); the payer's rate is $90 on ten lines
+    "allowed_its_whole_charge": (80, 80, 0),
+    "short_only_up_to_the_charge": (85, 80, 500),
+    "charge_above_the_rate": (150, 80, 1000),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CHARGE_CASES))
+def test_a_charge_below_the_payers_rate_caps_what_it_owes(kind, case):
+    """A payer allows the lesser of the charge and its rate: a visit charged $80 and allowed $80 is paid in full (its fee
+    is below the rate: the owner's CHARGE_BELOW_RATE question, nothing to appeal), and one charged $85 and allowed $80 is
+    $5 short, never $10. Detection caps the rate at the line's charge; the audit does the same."""
+    c = kind.conn
+    usual(c, n=10, paid=90)
+    charge, allowed, gap = CHARGE_CASES[case]
+    _paid_line(c, 32, allowed, [("CO", "45", charge - allowed)] if charge > allowed else [], charge=charge)
+    got, lines = _short_gaps(kind)
+    assert got == ((1, gap) if gap else (0, 0)), (case, lines)
+
+
+def _paid_since(c, case: str) -> None:
+    """Bill 33's visit, paid $70 on Apr 15 against the payer's $90, and what came after."""
+    _paid_line(c, 33, 70, [("CO", "45", 80)])
+    reverse = lambda: _paid_line(c, 33, -70, [("CO", "45", -80)], charge=-150, paid_on="2026-05-20", status="22")  # noqa: E731
+    if case == "reversed_and_paid_again_at_the_rate":
+        reverse()
+        _paid_line(c, 33, 90, [("CO", "45", 60)], paid_on="2026-05-20")
+    elif case == "reprocessed_at_the_same_amount":
+        reverse()
+        _paid_line(c, 33, 70, [("CO", "45", 80)], paid_on="2026-05-20")
+    elif case == "paid_again_with_the_patients_share":
+        reverse()
+        _paid_line(c, 33, 60, [("CO", "45", 60), ("PR", "1", 30)], allowed=90, paid_on="2026-05-20")
+    elif case == "supplemental_payment":
+        _paid_line(c, 33, 20, [("CO", "45", 60), ("OA", "B13", 70)], allowed=90, paid_on="2026-05-20")
+    elif case == "corrected_claim_paid_in_full":
+        _paid_line(c, 33, 90, [("CO", "45", 60)], paid_on="2026-05-20", suffix="C002")
+    elif case == "another_payer_paid_since":
+        _paid_line(c, 33, 20, [("CO", "45", 130)], paid_on="2026-05-20", payer=OTHER)
+
+
+PAID_SINCE = {"reversed_and_paid_again_at_the_rate": 0, "reprocessed_at_the_same_amount": 2000,
+              "paid_again_with_the_patients_share": 0, "supplemental_payment": 0, "corrected_claim_paid_in_full": 0,
+              "another_payer_paid_since": 2000}
+
+
+@pytest.mark.parametrize("case", sorted(PAID_SINCE))
+def test_a_short_payment_the_same_payer_made_up_since_is_no_money(kind, case):
+    """A visit paid $70 against the payer's $90. The same payer made it up since: a reversal and a payment again at $90, a
+    payment again of $60 with $30 on the deductible ($90 allowed), a supplemental $20 (OA-B13 for what it paid before), or
+    the corrected claim paid $90. RemitWatch closes such an item with its proof (states: paid_later_835), and the audit,
+    reading on its own, finds nothing left either. A reprocessing at the same $70, or another payer's $20, leaves the $20
+    (thirty lines at $90: two at $70 are no schedule of the payer's own)."""
+    c = kind.conn
+    usual(c, n=30, paid=90)
+    _paid_since(c, case)
+    got, lines = _short_gaps(kind)
+    gap = PAID_SINCE[case]
+    assert got == ((1, gap) if gap else (0, 0)), (case, lines)
+
+
+SPLIT_CASES = {
+    # case: [(charge, allowed) of each piece, in the remittance's order], the line control numbers alike, the gap it leaves
+    "pieces_add_up_to_the_rate": ([(100, 70), (50, 20)], True, 0),
+    "smaller_piece_first": ([(50, 20), (100, 70)], True, 0),
+    "pieces_short_together": ([(100, 70), (50, 10)], True, 1000),
+    "two_services_not_one_split": ([(150, 90), (150, 70)], False, 2000),
+}
+
+
+@pytest.mark.parametrize("case", sorted(SPLIT_CASES))
+def test_a_line_the_payer_split_is_judged_by_its_pieces_together(kind, case):
+    """The payer split one visit across two claims of one remittance (MA15), the pieces sharing its line control number
+    (REF*6R): allowed $70 and $20, the $90 rate together (states: paid_in_full_split). The audit judged each piece alone
+    and kept whichever came first: $20 or $70 short. Together, nothing is owed; pieces of $70 and $10 leave $10. Two lines
+    with their own control numbers are two services: a visit paid $70 beside one paid $90 is $20 short."""
+    c = kind.conn
+    usual(c, n=10, paid=90)
+    pieces, alike, gap = SPLIT_CASES[case]
+    for i, (charge, allowed) in enumerate(pieces):
+        _paid_line(c, 36, allowed, [("CO", "45", charge - allowed)], charge=charge, lcn="1" if alike else str(i + 1))
+    got, lines = _short_gaps(kind)
+    assert got == ((1, gap) if gap else (0, 0)), (case, lines)
+
+
+EMA_PAID = {
+    # case: (EMA's patient payments, its balance, its charges for the service; the gap it leaves)
+    "paid_in_full": (2000, 0, 15000, 0),
+    "patient_paid_less": (1000, 0, 15000, 2000),
+    "balance_left": (2000, 1000, 15000, 2000),
+    "two_lines_on_the_claim": (2000, 0, 30000, 2000),
+}
+
+
+@pytest.mark.parametrize("case", sorted(EMA_PAID))
+def test_a_short_payment_ema_shows_paid_in_full_is_no_money(kind, case):
+    """A visit paid $70 against the payer's $90, and EMA's line for it shows $70 from insurance and $20 from the patient,
+    no balance (states: paid_in_full_ema). Nothing is owed. With $10 from the patient, or a balance left, or two lines
+    of the code on EMA's claim (its charges twice the line's), the $20 stays."""
+    c = kind.conn
+    usual(c, n=10, paid=90)
+    pat, bal, charges, gap = EMA_PAID[case]
+    _paid_line(c, 37, 70, [("CO", "45", 80)])
+    ema_line(c, 37, svc=SP_SVC, bill="ZZ00T0037", charges=charges, ins_charges=charges, ins_paid=7000, pat_paid_joined=pat,
+             balance=bal, status_class="paid" if not bal else "pending", first_charge_posted="2026-04-02")
+    got, lines = _short_gaps(kind)
+    assert got == ((1, gap) if gap else (0, 0)), (case, lines)

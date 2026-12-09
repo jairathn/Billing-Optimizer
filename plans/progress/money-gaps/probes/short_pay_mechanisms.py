@@ -31,7 +31,8 @@ for key, cents in conn.execute("""SELECT key, cents FROM selfcheck_audit_items
 
 # the audit's own lines behind each gap key (SHORT_PAY_SQL, one pass)
 rows = defaultdict(list)
-for lk, pcn, svc, code, paid_on, name, cfi, allowed, paid, mods, plan, pid in conn.execute(sc.SHORT_PAY_SQL, (sc.SERVICE_FROM,)):
+sc._b6_table(conn)          # SHORT_PAY_SQL reads the allowed amount beside temp.sc_b6
+for lk, pcn, svc, code, paid_on, name, cfi, allowed, paid, mods, plan, pid, *_rest in conn.execute(sc.SHORT_PAY_SQL, (sc.SERVICE_FROM,)):
     k = (sc.bill_of(pcn), str(svc)[:10], code)
     if k in gap and not (mods and mods not in ("[]", "")) and allowed > 0:
         rows[k].append({"line_key": lk, "allowed": allowed, "paid": paid, "payer": name, "cfi": cfi, "plan": plan,

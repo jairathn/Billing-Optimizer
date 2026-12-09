@@ -338,11 +338,12 @@ since this build: the first one fills it.
 **A large AUDIT_GAPS alert after a release.** The first audit made by newer money rules (its alert says "the first audit
 with its new rules" and names them) counts lines the old rules never looked at: takebacks, credits, payment fees, checks
 EMA posted only in part, CO-209, CO-24 and CO-29 (version 2); claims denied as a whole, a second payer's denial, each
-lesion of one code denied, money paid at the claim's level, checks paid before EMA's Production report begins and checks a
-recoupment took to $0 (version 3). Most were there before. Read the Data tab's gap list by kind; a kind
-that should not count is a rule to fix, and the next week's audit counts its new gaps against this one, so the alert
-does not repeat. Lines with no usual payment on file show with their charge, not in the dollars; lines past RemitWatch's
-own windows are counted apart ("Past its window"), never on the table.
+lesion of one code denied, money paid at the claim's level, checks paid before EMA's Production report begins and checks
+a recoupment took to $0 (version 3); a payer's rate read from what it allowed beside the patient's share, where its
+remittance repeats the payment as the amount allowed (version 4). Most were there before. Read the Data tab's gap list
+by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against this one,
+so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the dollars; lines past
+RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 
 **The weekly email did not come this week, or came twice.** It goes out once per ISO week (Monday to Sunday where the
 practice is), in the first run of the week that may send it, after that week's self-audit (`report.report_due`; meta

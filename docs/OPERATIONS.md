@@ -763,10 +763,16 @@ dropped.
 - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
   for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
   payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,
-  a multiple-procedure 50%, 75% or 25%). A routine-rate review, a clinician's rate gap and a repricing request stand
-  for many claims and name none on their own row: each holds the short payment of every line its evidence lists (by
-  the line, or by the claim row beside it when a remittance delivered again gave the line a new key), on the owner's
-  line while it is open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
+  a multiple-procedure 50%, 75% or 25%). The amount allowed is read as detection reads it: where the remittance's
+  allowed amount only repeats the payment beside a patient share, it is the charge less the payer's own adjustments
+  (CO, OA, PI), for the payer's rate and for the line. The rate is capped at the line's charge (a payer allows the
+  lesser of the two). A service the payer split into pieces that share its line control number on one remittance
+  (MA15) is judged by its pieces together. A shortfall the same payer made up since (paid again, a supplemental
+  payment, or a later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance
+  and the patient with no balance. A routine-rate review, a clinician's rate gap and a repricing request stand for
+  many claims and name none on their own row: each holds the short payment of every line its evidence lists (by the
+  line, or by the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line
+  while it is open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
 - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
   what was taken, up to what the payments left short of what the service is worth; nothing when the payments left
   reach half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has
