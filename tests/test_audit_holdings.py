@@ -412,3 +412,92 @@ def test_a_payment_ema_never_posted_stays_a_line_to_post_whatever_the_owners_cod
     audit(kind.conn, AFTER)
     got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
     assert got == [(f"ZZ00T0058|{SVC2}|77600", "check_not_posted", 4000)], got
+
+
+# ============================================================================== G2211 and the post-op visit (99024)
+G2211_KEY = f"{BILL}|{SVC}|G2211"
+
+
+def _g2211_denied(c, payer: str = "TESTCARE HEALTH", payer_id: str = "TC001", visit_mods: str | None = None,
+                  visit_payer: dict | None = None) -> None:
+    """Bill 501's visit (99213, paid) and its G2211 (usual $16), the G2211 denied CO-16 (information missing) on Oct 1.
+    The visit is on the same answer, or on another payer's answer that day (visit_payer)."""
+    usual(c, code="G2211", paid=16, charge=30, start=720, payer=payer, payer_id=payer_id)
+    visit = ("99213", 150, 90, [("CO", "45", 60)], SVC) + (({"mods": visit_mods},) if visit_mods else ())
+    g2211 = ("G2211", 30, 0, [("CO", "16", 30)], SVC)
+    if visit_payer:
+        remit(c, "2026-10-01", BILL + "C001", [visit], **visit_payer)
+        remit(c, "2026-10-01", BILL + "C001", [g2211], payer=payer, payer_id=payer_id)
+    else:
+        remit(c, "2026-10-01", BILL + "C001", [visit, g2211], payer=payer, payer_id=payer_id)
+
+
+def _g2211_question(c, fid: str = "F-g2211", payer_group: str = "Testcare Health", payer_name: str = "TESTCARE HEALTH",
+                    year: str = "2026", **kw) -> None:
+    """The owner's G2211 question (detection's G2211_DENIED): one per payer and service year, naming no claim or code."""
+    add_item(c, fid, signal="G2211_DENIED", category="info", severity="low", actionable="review", payer_group=payer_group,
+             payer_name=payer_name, year=year, patient_control_number=None, service_date=None, procedure_code=None,
+             payment_date=None, shortfall_cents=None, expected_cents=None, carc="16", **kw)
+
+
+@pytest.mark.parametrize("mods,visit_payer,line", [('["25"]', None, False), ('["59"]', None, True), (None, None, True),
+                                                   ('["25"]', {"payer": "OTHERPLAN HEALTH", "payer_id": "OP001"}, True)])
+def test_a_g2211_denied_beside_a_visit_billed_with_modifier_25_is_no_money(kind, mods, visit_payer, line):
+    """G2211 is never paid beside a visit billed with modifier 25 (MLN Matters MM13473; plans that follow Medicare do the
+    same): detection lists nothing for it (g2211_visit_25), and the audit counts nothing. Another modifier, none, or a
+    visit with 25 another payer answered leaves the G2211 a denial like any other."""
+    c = kind.conn
+    _g2211_denied(c, visit_mods=mods, visit_payer=visit_payer)
+    kind.reopen()
+    audit(kind.conn, "2026-11-24")
+    got = [x for x in _lines(kind.conn)["gap"] if x[0] == G2211_KEY]
+    assert got == ([(G2211_KEY, "denial_in_window", 1600, None)] if line else [])
+
+
+@pytest.mark.parametrize("question,held", [("open", "listed"), ("decided", "held"), ("another_year", "gap"),
+                                           ("another_payer", "gap"), ("stale_open", "gap"), (None, "gap")])
+def test_a_g2211_denied_under_its_payers_policy_is_held_by_the_owners_g2211_question(kind, question, held):
+    """The owner's G2211 question for the payer and the service's year names no claim or code: it holds the payer's G2211
+    denials of that year, listed on the owner's line while it is open, held by the owner's decision once decided. A
+    question for another year or another payer, or one the rules no longer raise and nobody decided, holds nothing."""
+    c = kind.conn
+    _g2211_denied(c)
+    if question:
+        kw = {"decided": dict(status="dismissed", work_state="accepted"), "another_year": dict(year="2025"),
+              "another_payer": dict(payer_group="Otherplan Health", payer_name="OTHERPLAN HEALTH"),
+              "stale_open": dict(stale=1)}.get(question, {})
+        _g2211_question(c, **kw)
+    kind.reopen()
+    a = audit(kind.conn, "2026-11-24")
+    lines = _lines(kind.conn)
+    where = {lst: [x for x in lines[lst] if x[0] == G2211_KEY] for lst in lines}
+    fid = "F-g2211" if held != "gap" else None
+    assert where[held] == [(G2211_KEY, "denial_in_window", 1600, fid)], where
+    assert a["rows"]["denials"]["listed_owner_n"] == (1 if held == "listed" else 0)
+    assert not _listed_holders_of_gaps(kind.conn)
+
+
+@pytest.mark.parametrize("asker,held", [("ZORBLE BENEFIT ADMINISTRATORS", True), ("QUILLON BENEFIT ADMINISTRATORS", False),
+                                        ("Self-funded plan TPAs", True)])
+def test_in_a_group_of_many_payers_the_g2211_question_of_the_payer_itself_holds_its_g2211(kind, asker, held):
+    """In a group that holds many payers (the self-funded plans' administrators) each payer has its own G2211 question
+    (stakes.g2211_who): one administrator's question never holds another's G2211. The whole group's question an earlier
+    release raised, kept for a person's work, holds every payer's of the group."""
+    c = kind.conn
+    _g2211_denied(c, payer="ZORBLE BENEFIT ADMINISTRATORS", payer_id="ZB001")
+    _g2211_question(c, payer_group="Self-funded plan TPAs", payer_name=asker)
+    kind.reopen()
+    audit(kind.conn, "2026-11-24")
+    lines = _lines(kind.conn)
+    got = {lst: [x[3] for x in lines[lst] if x[0] == G2211_KEY] for lst in ("listed", "gap")}
+    assert got == ({"listed": ["F-g2211"], "gap": []} if held else {"listed": [], "gap": [None]})
+
+
+def test_a_post_op_visit_denied_is_no_money(kind):
+    """A post-op visit (99024) has no fee: nothing to pursue, as detection reads it, so never a line."""
+    c = kind.conn
+    remit(c, "2026-10-01", BILL + "C001", [("99024", 50, 0, [("CO", "16", 50)], SVC)])
+    kind.reopen()
+    audit(kind.conn, "2026-11-24")
+    lines = _lines(kind.conn)
+    assert not [x for lst in lines for x in lines[lst] if x[0].endswith("|99024")]

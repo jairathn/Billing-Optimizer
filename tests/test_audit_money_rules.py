@@ -316,6 +316,22 @@ def test_two_takebacks_of_one_payment_are_one_payments_worth(kind, listed):
     assert (r["listed_n"], r["listed_cents"], r["gap_n"], r["gap_cents"]) == ((1, 9000, 0, 0) if listed else (0, 0, 1, 9000))
 
 
+@pytest.mark.parametrize("code", ["G2211", "99024"])
+def test_a_g2211_or_post_op_visit_taken_back_is_not_chased_and_is_counted_apart(kind, code):
+    """Detection never chases a takeback of G2211 or of a post-op visit (99024): the audit counts it apart, in the takebacks
+    row's note, never as money on the table."""
+    c = kind.conn
+    remit(c, "2026-03-10", "ZZ00T0021C001", [(code, 30, 16, [("CO", "45", 14)], "2026-03-02")])
+    remit(c, "2026-05-01", "ZZ00T0021C001", [(code, -30, -16, [("CO", "45", -14)], "2026-03-02")], status="22")
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    r = a["rows"]["takebacks"]
+    assert r["gap_n"] == r["listed_n"] == r["held_n"] == 0 and not a.get("past_window", {}).get("takebacks")
+    assert (r["not_chased_n"], r["not_chased_cents"]) == (1, 1600)
+    words = " ".join(next(x for x in sc.money_table(kind.conn, "2026-06-01")["latest"]["rows"] if x["key"] == "takebacks")["notes"])
+    assert "$16 of G2211 or 99024 taken back on 1 line" in words, words
+
+
 def _ema_takeback(c, then: str) -> None:
     """EMA's postings of the service _paid_then_taken builds ($90 paid Mar 10, taken back May 1), as its Production report
     gives them: the 835's payment and takeback (in_835), and what `then` adds."""

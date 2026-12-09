@@ -4869,8 +4869,24 @@ def _item_index(conn: sqlite3.Connection) -> dict:
                 for index, key in ((by_service, (b, svc, code)), (by_link, (int(lk), svc, code) if lk is not None else None)):
                     if key is not None and entry not in index[key]:
                         index[key].append(entry)
+    # the owner's G2211 question (one per payer and service year: detect's _g2211_counts) holds that payer's G2211 lines of
+    # the year; a whole group's question an earlier release raised, kept for a person's work, holds every payer's of it
+    by_g2211: dict[tuple, list] = defaultdict(list)
+    if {"payer_group", "year"} <= cols:
+        from .detect import MANY_PAYER_GROUPS
+        from .stakes import g2211_who
+        pid = "payer_id" if "payer_id" in cols else "NULL"
+        for fid, wk, st, sig, is_auto, grp, name, payer_id, year, stale in conn.execute(
+                f"""SELECT finding_id, {ws}, status, signal, {auto}, payer_group, payer_name, {pid}, year, COALESCE(stale, 0)
+                    FROM findings WHERE signal = 'G2211_DENIED'"""):
+            entry = (fid, wk, st, sig, bool(is_auto))
+            if not grp or not year or (stale and not _decided(entry)):
+                continue
+            whole = grp in MANY_PAYER_GROUPS and (name or "") == grp
+            who = (grp, "*") if whole else g2211_who({"payer_group": grp, "payer_name": name, "payer_id": payer_id})
+            by_g2211[(who[0], who[1], str(year)[:4])].append(entry)
     return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "payment": by_payment,
-            "credit_link": by_credit, "fee": by_fee}
+            "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211}
 
 
 def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
@@ -4916,7 +4932,9 @@ def _line_entries(idx: dict, ln: dict) -> list:
     """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
     holding): a credit's or a month's payment fees' own (_key_entries); else its service's, and when nothing on the service
     holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), a denial's
-    whole-claim denial of its bill, and the items of the 835 payments a line of money to post was paid by (its 'tks')."""
+    whole-claim denial of its bill, the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
+    group and the payer's own name, stakes.g2211_who), and the items of the 835 payments a line of money to post was paid
+    by (its 'tks')."""
     own = _key_entries(idx, ln["key"])
     if own is not None:
         return own
@@ -4929,6 +4947,11 @@ def _line_entries(idx: dict, ln: dict) -> list:
         more = idx["bill"].get(parts[0]) or []
     elif cat in WHOLE_CLAIM_HELD:
         more = (idx.get("whole") or {}).get(parts[0]) or []
+        who = ln.get("g2211")
+        if who and cat in DENIAL_CATEGORIES and len(parts) >= 2:
+            # a G2211 denied under its payer's G2211 policy: the owner's question for that payer and year holds it
+            g = idx.get("g2211") or {}
+            more = list(more) + list(g.get((who[0], who[1], parts[1][:4])) or []) + list(g.get((who[0], "*", parts[1][:4])) or [])
     elif cat == "era_payment_not_posted":
         pay = idx.get("payment") or {}
         more = [e for tk in ln.get("tks") or () for e in pay.get(tk, ())]
@@ -5296,7 +5319,8 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
 # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
 NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
-                "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents")
+                "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+                "not_chased_n", "not_chased_cents")
 PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
 PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
 WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
@@ -5953,9 +5977,11 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
     no unit). With no usual amount on file (hole 1) the line is never sized by a guess: it is counted with its charge (in
     the lines, not in the dollars), or, when some money came, counted apart as part paid with no usual payment to judge
     it. A timely-filing denial (CO-29) waits for its proof (_cov_timely); a capitation denial (CO-24) is a denial like any
-    other, and a pattern the owner's write-off policy accepts is held by that decision. Dated by the payer's window from
-    that answer: a line past it is counted past its window (_Facts.dated). A second payer's denial of the share the first
-    payer left it is a denial too (_second_denials)."""
+    other, and a pattern the owner's write-off policy accepts is held by that decision. A post-op visit (99024) has no fee,
+    and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
+    neither is money. A G2211 its payer denies under its G2211 policy is held by the owner's question for that payer and
+    year (G2211_DENIED: _line_entries). Dated by the payer's window from that answer: a line past it is counted past its
+    window (_Facts.dated). A second payer's denial of the share the first payer left it is a denial too (_second_denials)."""
     if not facts.has_835:
         return []
     conn = facts.conn
@@ -6000,10 +6026,13 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
         conn.execute("DROP TABLE IF EXISTS temp.sc_den")
         conn.execute("DROP TABLE IF EXISTS temp.sc_cden")
     out = []
+    visit_25 = _visits_with_25(conn) if any(k[2] == "G2211" for k in latest) else set()
     for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in latest.items():
         grp, kind = _group_kind(payer, cfi)
-        if facts.policy(grp, key[2]):
-            continue
+        if facts.policy(grp, key[2]) or key[2] == "99024":
+            continue                            # a code the payer never pays; a post-op visit (no fee: nothing to pursue)
+        if key[2] == "G2211" and (key[0], key[1], grp) in visit_25:
+            continue                            # never paid beside a visit billed with modifier 25 (MLN Matters MM13473)
         e = facts.ema.get(key) or {}
         if "paid" in (e.get("status") or set()):
             continue                            # EMA shows it paid: settled
@@ -6042,9 +6071,12 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
         cents = max(0, min(int(charge), int(exp) - max(0, got))) if exp else 0
         if exp and cents <= 0:
             continue
-        ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
-                              "month": key[1][:7], "cents": cents, "deadline": deadline, "sized": bool(exp),
-                              "charge_cents": int(charge)})
+        ln = {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
+              "month": key[1][:7], "cents": cents, "deadline": deadline, "sized": bool(exp), "charge_cents": int(charge)}
+        if key[2] == "G2211":
+            from .stakes import g2211_who
+            ln["g2211"] = g2211_who({"payer_group": grp, "payer_name": payer, "payer_id": pid})
+        ln = _line_held(idx, ln)
         if ln["held"] is None and facts.accepted(grp, key[2], _first_mod(mods), carc):
             ln["held"] = "reason"               # a pattern the owner's write-off policy accepts: the owner decided
         if timely and deadline >= facts.today:
@@ -6055,6 +6087,19 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
         if ln:
             out.append(ln)
     return out + _second_denials(facts, idx, later, set(latest))
+
+
+def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+    """{(bill, date of service, payer group)}: the days a payer answered an office visit billed with modifier 25 (any
+    answer of a remittance not superseded), when G2211 is not paid beside it (Medicare's rule, MLN Matters MM13473, which
+    plans that follow Medicare apply too: detect._g2211_correctable's g2211_visit_25)."""
+    from .codes import EM_CODES
+    out: set[tuple] = set()
+    ems = ",".join(f"'{c}'" for c in sorted(EM_CODES))
+    for b, svc, payer, cfi, mods in conn.execute(f"SELECT bill, svc, payer, cfi, mods FROM temp.sc_svc WHERE code IN ({ems}) AND mods IS NOT NULL"):
+        if b and "25" in (m.upper() for m in _MOD.findall(str(mods or ""))):
+            out.add((b, str(svc)[:10], _group_kind(payer, cfi)[0]))
+    return out
 
 
 def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) -> list[dict]:
@@ -7047,7 +7092,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
     reaches half of W (paid again, or a duplicate payment returned) or less than $1 was taken. The share the taking
     payer's answers since the first takeback put on the patient (PR 1-3, net of the reversals' own: re-processed to a
     deductible or a coinsurance) is the patient's to pay, never the payer's: a line it brings to half of W is counted
-    apart (the row's note), never a line. Else worth what was taken, up to W less N and that share, dated by the window
+    apart (the row's note), never a line, and so is a takeback of G2211 or 99024, which detection never chases
+    (detect._taken_back_items). Else worth what was taken, up to W less N and that share, dated by the window
     of the payer that took it back from the newest takeback (a line past it is counted past its window). Read from the
     run's own 835 table (no new pass over the store). The recoupments a payer takes from whole payments (PLB WO, FB, J1)
     are counted in the account of the payments' own adjustments (_cov_fees), not judged claim by claim here: that needs
@@ -7090,6 +7136,12 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
         grp, kind = _group_kind(payer, cfi)
         deadline = _appeal_end(grp, kind, d["day"], key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
                                                                            paid=True))
+        if key[2] in ("G2211", "99024"):
+            # detection never chases these codes' takebacks (a post-op visit or G2211 is nothing to pursue, as on a denial):
+            # counted apart, never a line
+            if deadline and deadline >= facts.today:
+                facts.note("taken_back_in_window", not_chased_n=1, not_chased_cents=int(min(taken, worth - left)))
+            continue
         # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
         # the patient owes, never the payer
         moved = max(0, sum(int(pr or 0) for day, _p, _st, py, cf, pr, _lk in facts.answers(key)
@@ -7705,6 +7757,9 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
         out.append(f"{_lines_word(r['explained_n'])} short in EMA that the payments' own claims explain "
                    f"({_dollars(r['explained_cents'])}: taken back since, the payer's newer word, a recoupment, posted under "
                    "another number, paid twice, or the payment's fee): not money to post.")
+    if r.get("not_chased_n"):
+        out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
+                   "does not chase these codes' takebacks; not counted.")
     if r.get("to_patient_n"):
         out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
                    "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")

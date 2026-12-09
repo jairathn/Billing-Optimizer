@@ -751,7 +751,9 @@ dropped.
   the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is no unit of its own). A second
   payer's denial of the share the first payer left it (CO-16, information missing, for one) is a denial too, worth that
   share less what any later payer paid, dated by the second payer's window. Detection's whole-claim denial item (no code
-  on it) holds the claim's lines.
+  on it) holds the claim's lines. A post-op visit (99024) has no fee, and a G2211 is never paid beside a visit the payer
+  answered billed with modifier 25 that day (MLN Matters MM13473): neither is counted. A G2211 its payer denies under
+  its G2211 policy is held by the owner's G2211 question for that payer and year, on the owner's line while it is open.
 - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
   what was taken, up to what the payments left short of what the service is worth; nothing when the payments left reach
   half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has paid it
@@ -760,9 +762,10 @@ dropped.
   was taken back. EMA's postings from a payer after the takeback, on a check no 835 on file carries (a paper check),
   count as paid again, the proof the takeback's own item closes on; a posting of an 835's check never counts twice. What
   the taking payer's new answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay: a
-  line it brings to half of its worth is counted apart in the row's note, never on the table. Dated by the window of
-  the payer that took it back, from the day it did. Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are
-  counted in the payments' account below, not judged claim by claim, and the row says so.
+  line it brings to half of its worth is counted apart in the row's note, never on the table. So is a takeback of G2211
+  or of a post-op visit (99024): RemitWatch does not chase these codes' takebacks. Dated by the window of the payer that
+  took it back, from the day it did. Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are counted in the
+  payments' account below, not judged claim by claim, and the row says so.
 - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
