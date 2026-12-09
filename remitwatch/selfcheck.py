@@ -5296,7 +5296,7 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
 # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
 NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
-                "explained_n", "explained_cents", "moved_n", "moved_cents")
+                "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents")
 PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
 PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
 WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
@@ -7037,13 +7037,18 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
 
 def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
     """Takebacks (plan step 3c): a 2025+ service a payer paid and then took back (a reversal, claim status 22, or a line
-    paid below zero), never paid again. Per service: what was taken (the takebacks' sum), the day of the newest takeback,
-    the largest single payment (P) and what the positive payments leave after the takebacks (N). Nothing when N reaches
-    half of P (paid again, or a duplicate payment returned) or less than $1 was taken; else worth what was taken, up to
-    P - N, dated by the window of the payer that took it back from that day (a line past it is counted past its window).
-    Read from the run's own 835 table (no new pass over the store). The recoupments a payer takes from whole payments (PLB
-    WO, FB, J1) are counted in the account of the payments' own adjustments (_cov_fees), not judged claim by claim here:
-    that needs detection's ledger of what each took (ledger_taken)."""
+    paid below zero), never paid again. Per service: what was taken (the takebacks' sum), the days of the first and the
+    newest takeback, the largest single payment (P) and what came back (N): what the positive payments leave after the
+    takebacks, and what EMA posted from payers after the first takeback on checks no 835 on file carries (paid again off
+    the feed: _ema_paid_back, the proof the takeback's own state rule closes it on). Nothing when N reaches half of P (paid
+    again, or a duplicate payment returned) or less than $1 was taken. The share the taking payer's answers since the
+    first takeback put on the patient (PR 1-3, net of the reversals' own: re-processed to a deductible or a coinsurance)
+    is the patient's to pay, never the payer's: a line it brings to half of P is counted apart (the row's note), never a
+    line. Else worth what was taken, up to P less N and that share, dated by the window of the payer that took it back
+    from the newest takeback (a line past it is counted past its window). Read from the run's own 835 table (no new pass
+    over the store). The recoupments a payer takes from whole payments (PLB WO, FB, J1) are counted in the account of the
+    payments' own adjustments (_cov_fees), not judged claim by claim here: that needs detection's ledger of what each took
+    (ledger_taken)."""
     if not facts.has_835:
         return []
     conn = facts.conn
@@ -7053,32 +7058,84 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
                JOIN (SELECT bill, svc, code FROM temp.sc_svc WHERE paid < 0 GROUP BY bill, svc, code) k
                  ON k.bill = s.bill AND k.svc = s.svc AND k.code = s.code"""):
         key = (b, str(svc)[:10], code)
-        d = per.setdefault(key, {"taken": 0, "day": None, "who": None, "top": 0, "pos": 0})
+        d = per.setdefault(key, {"taken": 0, "day": None, "first": None, "who": None, "top": 0, "pos": 0})
         paid = int(paid or 0)
         if paid < 0:
             d["taken"] -= paid
             if d["day"] is None or str(paid_on) > d["day"]:
                 d["day"], d["who"] = str(paid_on), (payer, cfi, plan, pid)
+            if d["first"] is None or str(paid_on) < d["first"]:
+                d["first"] = str(paid_on)
         elif paid > 0:
             d["top"] = max(d["top"], paid)
             d["pos"] += paid
+    back = _ema_paid_back(facts, {k: d["first"] for k, d in per.items() if d["taken"] >= 100 and k[0]})
     out = []
     for key, d in per.items():
         taken, top = d["taken"], d["top"]
-        left = d["pos"] - taken
-        if taken < 100 or left >= SETTLED_SHARE * top:
-            continue
-        cents = min(taken, top - left)
-        if cents <= 0 or not key[0]:
+        left = d["pos"] - taken + back.get(key, 0)
+        if taken < 100 or left >= SETTLED_SHARE * top or not key[0]:
             continue
         payer, cfi, plan, pid = d["who"]
         grp, kind = _group_kind(payer, cfi)
         deadline = _appeal_end(grp, kind, d["day"], key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
                                                                            paid=True))
+        # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
+        # the patient owes, never the payer
+        moved = max(0, sum(int(pr or 0) for day, _p, _st, py, cf, pr, _lk in facts.answers(key)
+                           if str(day) >= d["first"] and _group_kind(py, cf)[0] == grp))
+        if moved and left + moved >= SETTLED_SHARE * top:
+            if deadline and deadline >= facts.today:
+                facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, top - left)))
+            continue
+        cents = min(taken, top - left - moved)
+        if cents <= 0:
+            continue
         ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "taken_back_in_window", "reason": "taken_back",
                                           "payer_group": grp, "month": key[1][:7], "cents": int(cents), "deadline": deadline}))
         if ln:
             out.append(ln)
+    return out
+
+
+def _ema_paid_back(facts: _Facts, since: dict[tuple, str]) -> dict[tuple, int]:
+    """{service: what EMA posted to its lines from payers after since[service] (the day of its first takeback) on checks
+    no 835 on file carries}: the money that came back off the 835 feed (a paper check, a payer the feed does not carry),
+    the proof the takeback's own state rule closes it on (states: repaid_after_takeback). A posting of an 835's check (one
+    the ledger matched to an 835 payment, exactly or loosely, or a number it found mistyped or damaged, as ema_checks reads
+    them) is that 835's own money, already in the service's payments: never counted twice. A posting below zero after the
+    first repayment takes that money back again. Empty when EMA's postings cannot be read."""
+    conn = facts.conn
+    if not since or not _has_table(conn, "ema_line_payments"):
+        return {}
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(ema_line_payments)")}
+    if "in_835" not in cols:
+        return {}
+    if _has_table(conn, "ema_checks"):
+        sql = """SELECT y.posted, COALESCE(y.ins_paid, 0), COALESCE(y.in_835, 0), c.match, c.cause, COALESCE(c.damaged, 0)
+                 FROM ema_line_payments y LEFT JOIN ema_checks c ON c.check_no = y.check_no AND c.payer = y.payer
+                 WHERE y.link = ? AND substr(y.svc, 1, 10) = ? AND COALESCE(y.cpt, '') = ?"""
+    else:
+        sql = """SELECT y.posted, COALESCE(y.ins_paid, 0), COALESCE(y.in_835, 0), NULL, NULL, 0 FROM ema_line_payments y
+                 WHERE y.link = ? AND substr(y.svc, 1, 10) = ? AND COALESCE(y.cpt, '') = ?"""
+    out: dict[tuple, int] = {}
+    for key, first in since.items():
+        links = (facts.ema.get(key) or {}).get("links") or []
+        if not links or not first:
+            continue
+        rows = []
+        for link in sorted(set(links)):
+            for posted, cents, in835, match, cause, damaged in conn.execute(sql, (link, key[1], key[2])):
+                via835 = bool(in835) or match in ("exact", "loose") or cause in ("misnumbered", "damaged") or bool(damaged)
+                if not via835 and posted and str(posted) > first and cents:
+                    rows.append((str(posted), int(cents)))
+        rows.sort(key=lambda r: (r[0], r[1] < 0))
+        again = next((p for p, c in rows if c > 0), None)
+        if again is None:
+            continue
+        got = sum(c for p, c in rows if c > 0) + sum(c for p, c in rows if c < 0 and p > again)
+        if got > 0:
+            out[key] = got
     return out
 
 
@@ -7638,6 +7695,9 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
         out.append(f"{_lines_word(r['explained_n'])} short in EMA that the payments' own claims explain "
                    f"({_dollars(r['explained_cents'])}: taken back since, the payer's newer word, a recoupment, posted under "
                    "another number, paid twice, or the payment's fee): not money to post.")
+    if r.get("to_patient_n"):
+        out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
+                   "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")
     if r.get("moved_n"):
         out.append(f"{_dollars(r['moved_cents'])} on {_lines_word(r['moved_n'])}: EMA posted this money under the right check, "
                    "but to other lines or claims. Move the postings to the right lines in EMA; it is not money to recover "

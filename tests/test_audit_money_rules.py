@@ -257,6 +257,107 @@ def test_a_takeback_past_its_window_is_counted_past_the_window(kind):
     assert a["past_window"]["takebacks"] == {"n": 1, "cents": 9000, "recent_n": 1, "recent_cents": 9000, **NO_UNSIZED_PAST}
 
 
+def _ema_takeback(c, then: str) -> None:
+    """EMA's postings of the service _paid_then_taken builds ($90 paid Mar 10, taken back May 1), as its Production report
+    gives them: the 835's payment and takeback (in_835), and what `then` adds."""
+    ema_line(c, 7021, svc="2026-03-02", cpt="99213", bill="ZZ00T0021", ins_paid=0, balance=15000)
+    payment(c, 7021, "2026-03-12", 9000, svc="2026-03-02", check="880000021", in_835=1)
+    payment(c, 7021, "2026-05-03", -9000, svc="2026-03-02", check="880000022", in_835=1)
+    if then == "paid_off_feed":
+        payment(c, 7021, "2026-05-20", 9000, svc="2026-03-02", check="880000023")
+    elif then == "part_off_feed":
+        payment(c, 7021, "2026-05-20", 3000, svc="2026-03-02", check="880000023")
+    elif then == "posted_before":
+        payment(c, 7021, "2026-04-02", 9000, svc="2026-03-02", check="880000023")
+    elif then == "taken_again_off_feed":
+        payment(c, 7021, "2026-05-20", 9000, svc="2026-03-02", check="880000023")
+        payment(c, 7021, "2026-05-28", -9000, svc="2026-03-02", check="880000024")
+    elif then == "taken_again_in_835":
+        payment(c, 7021, "2026-05-20", 9000, svc="2026-03-02", check="880000023")
+        remit(c, "2026-05-27", "ZZ00T0021C001", [("99213", -150, -90, [("CO", "45", -60)], "2026-03-02")], status="22")
+    elif then == "an_835s_check":
+        payment(c, 7021, "2026-05-20", 9000, svc="2026-03-02", check="880000023", in_835=1)
+    elif then == "loosely_an_835s":
+        payment(c, 7021, "2026-05-20", 9000, svc="2026-03-02", check="880000023")
+        c.execute("INSERT INTO ema_checks (check_no, payer, match) VALUES (?,?,?)", ("880000023", "Testcare Health", "loose"))
+        c.commit()
+    elif then == "another_line":
+        payment(c, 7021, "2026-05-20", 9000, svc="2026-03-02", cpt="11102", check="880000023")
+
+
+@pytest.mark.parametrize("then,gap", [
+    ("paid_off_feed", None), ("part_off_feed", 6000), ("posted_before", 9000), ("taken_again_off_feed", 9000),
+    ("taken_again_in_835", 9000), ("an_835s_check", 9000), ("loosely_an_835s", 9000), ("another_line", 9000)])
+def test_a_takeback_ema_shows_paid_again_off_the_835s_counts_what_came_back(kind, then, gap):
+    """$90 taken back on May 1, and EMA posted $90 from a payer on May 20 on a check no 835 on file carries (a paper check):
+    paid again, nothing to collect back, on the proof the takeback's own state rule closes it on (repaid_after_takeback).
+    $30 of it leaves $60 short. An off-feed posting before the takeback is the payment it took; one taken back again (off
+    the feed, or by a second reversal in an 835) brings nothing back; a posting of an 835's check (in_835, or a check the
+    ledger matched loosely) is that 835's own money, never counted twice; a posting to another line is that line's."""
+    c = kind.conn
+    _paid_then_taken(c)
+    _ema_takeback(c, then)
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
+    assert got == ([] if gap is None else [("ZZ00T0021|2026-03-02|99213", gap)])
+    assert a["rows"]["takebacks"]["listed_n"] == a["rows"]["takebacks"]["held_n"] == 0
+    assert not a["rows"]["takebacks"].get("to_patient_n")
+
+
+def _taken_to_patient(c, case: str) -> None:
+    """$90 paid Mar 10 and taken back May 1 (_paid_then_taken; a coinsurance of $10 on the payment in the `coins` cases),
+    then the payer's new answer on the takeback day, paying nothing."""
+    if case.startswith("coins"):
+        remit(c, "2026-03-10", "ZZ00T0021C001", [("99213", 150, 80, [("CO", "45", 60), ("PR", "2", 10)], "2026-03-02")])
+        remit(c, "2026-05-01", "ZZ00T0021C001", [("99213", -150, -80, [("CO", "45", -60), ("PR", "2", -10)], "2026-03-02")],
+              status="22")
+    else:
+        _paid_then_taken(c)
+    new = {"all": (0, [("CO", "45", 60), ("PR", "1", 90)]), "part": (0, [("CO", "45", 120), ("PR", "1", 30)]),
+           "coins_all": (0, [("CO", "45", 60), ("PR", "1", 90)]), "other_payer": (0, [("CO", "45", 60), ("PR", "1", 90)]),
+           "coins_repaid_part": (30, [("CO", "45", 120)])}.get(case)
+    if new:
+        other = dict(payer="OTHERPLAN HEALTH", payer_id="OP001") if case == "other_payer" else {}
+        remit(c, "2026-05-01", "ZZ00T0021C002", [("99213", 150, new[0], new[1], "2026-03-02")], **other)
+
+
+@pytest.mark.parametrize("case,gap", [("all", None), ("part", 6000), ("coins_all", None), ("coins_only", 8000),
+                                      ("coins_repaid_part", 5000), ("other_payer", 9000)])
+def test_a_takeback_the_payer_moved_to_the_patients_share_is_the_patients(kind, case, gap):
+    """$90 paid and taken back on May 1, and the payer's new answer that day pays nothing and puts $90 on the patient's
+    deductible (PR-1): the patient's to pay, never the payer's money on the table, counted apart in the takebacks row's note.
+    Putting $30 there (the rest CO-45) leaves $60 short: counted at $60. A payment that carried a $10 coinsurance has it
+    netted by its reversal's own -$10, so a new answer putting $90 on the patient moves $80, the whole payment; the reversal
+    alone moves nothing (its -$10 is no money to anyone), so a new answer paying $30 leaves $50 short, never $60. Another
+    payer's patient share is that payer's answer, not the taking payer's: the takeback stands."""
+    c = kind.conn
+    _taken_to_patient(c, case)
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
+    assert got == ([] if gap is None else [("ZZ00T0021|2026-03-02|99213", gap)])
+    r = a["rows"]["takebacks"]
+    words = " ".join(next(x for x in sc.money_table(kind.conn, "2026-06-01")["latest"]["rows"] if x["key"] == "takebacks")["notes"])
+    if gap is None:
+        assert (r["to_patient_n"], r["to_patient_cents"]) == (1, 9000 if case == "all" else 8000)
+        assert r["listed_n"] == r["held_n"] == r["gap_n"] == 0
+        assert f"${90 if case == 'all' else 80} taken back on 1 line that the payer's new answer put on the patient" in words, words
+        assert "not counted" in words
+    else:
+        assert not r.get("to_patient_n") and "put on the patient" not in words
+
+
+def test_a_takeback_moved_to_the_patient_past_its_window_is_not_counted_apart(kind):
+    c = kind.conn
+    _taken_to_patient(c, "all")
+    kind.reopen()
+    deadline = sc._appeal_end("Testcare Health", "other", "2026-05-01", "2026-03-02", **TC, paid=True)
+    a = audit(kind.conn, plus(deadline, 10))
+    r = a["rows"]["takebacks"]
+    assert not r.get("to_patient_n") and r["gap_n"] == 0 and not a.get("past_window", {}).get("takebacks")
+
+
 # ============================================================================== 3. payment fees and the PLB account
 def _fees_world(c) -> str:
     lk = remit(c, "2026-04-10", "ZZ00T0031C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-04-01")], payer="VENDORLY PAYMENTS",

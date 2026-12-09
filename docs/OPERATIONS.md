@@ -754,7 +754,11 @@ dropped.
   on it) holds the claim's lines.
 - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again: what
   was taken, up to what the payments left short of the largest one; nothing when the payments left reach half of it (paid
-  again, or a duplicate payment returned). Dated by the window of the payer that took it back, from the day it did.
+  again, or a duplicate payment returned). EMA's postings from a payer after the takeback, on a check no 835 on file
+  carries (a paper check), count as paid again, the proof the takeback's own item closes on; a posting of an 835's check
+  never counts twice. What the taking payer's new answer put on the patient (a deductible, a coinsurance or a copay) is
+  the patient's to pay: a line it brings to half of the payment is counted apart in the row's note, never on the table.
+  Dated by the window of the payer that took it back, from the day it did.
   Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are counted in the payments' account below, not judged
   claim by claim, and the row says so.
 - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
