@@ -766,17 +766,19 @@ dropped.
   the line, or by the claim row beside it when a remittance delivered again gave the line a new key), on the owner's
   line while it is open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
 - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
-  what was taken, up to what the payments left short of what the service is worth; nothing when the payments left reach
-  half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has paid it
-  as primary since the takeback (paid again at the payer's own rate after an overpayment, or the right primary paid
-  after a coordination of benefits), else the largest payment, and never more than one payment, however many times it
-  was taken back. EMA's postings from a payer after the takeback, on a check no 835 on file carries (a paper check),
-  count as paid again, the proof the takeback's own item closes on; a posting of an 835's check never counts twice. What
-  the taking payer's new answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay: a
-  line it brings to half of its worth is counted apart in the row's note, never on the table. So is a takeback of G2211
-  or of a post-op visit (99024): RemitWatch does not chase these codes' takebacks. Dated by the window of the payer that
-  took it back, from the day it did. Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are counted in the
-  payments' account below, not judged claim by claim, and the row says so.
+  what was taken, up to what the payments left short of what the service is worth; nothing when the payments left
+  reach half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has
+  paid it as primary since the takeback, when that is below the largest payment (paid again at the payer's own rate
+  after an overpayment, or the right primary paid after a coordination of benefits), else the largest payment, and
+  never more than one payment, however many times it was taken back. What a repayment leaves short of a higher usual
+  amount is a short payment's to count, and a service both rules find is counted once, as a takeback. EMA's postings
+  from a payer after the takeback, on a check no 835 on file carries (a paper check), count as paid again, the proof
+  the takeback's own item closes on; a posting of an 835's check never counts twice. What the taking payer's new
+  answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay: a line it brings to half
+  of its worth is counted apart in the row's note, never on the table. So is a takeback of G2211 or of a post-op visit
+  (99024): RemitWatch does not chase these codes' takebacks. Dated by the window of the payer that took it back, from
+  the day it did. Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are counted in the payments'
+  account below, not judged claim by claim, and the row says so.
 - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due

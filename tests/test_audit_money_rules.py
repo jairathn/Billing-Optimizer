@@ -268,6 +268,8 @@ OTHER = dict(payer="OTHERPLAN HEALTH", payer_id="OP001")
     ("secondary_after_the_primary", None),   # the right primary paid its usual, then the first payer paid $5 as second
     ("no_usual_for_the_new_payer", 6000),    # paid again $30 by a payer with no usual on file: judged by the $90 payment
     ("not_paid_again", 9000),                # nothing paid since: the $90 taken (a line of two units pays twice the usual)
+    ("short_first_paid_over_half", None),    # the $90 taken was short of a usual $120: $50 again is half of it, settled
+    ("short_first_paid_under_half", 7000),   # $20 again of that $90: $70 short of the payment, never the usual's $100
 ])
 def test_a_takeback_paid_again_is_judged_by_the_paying_payers_usual_amount(kind, case, gap):
     """$90 paid and taken back on May 1. Once a payer has paid the service as primary since, the service is worth that
@@ -276,7 +278,8 @@ def test_a_takeback_paid_again_is_judged_by_the_paying_payers_usual_amount(kind,
     same). A second payer's payment after the right primary's is never the primary's price. With no usual amount on file
     for the payer that paid again, the largest payment stands in for it, as before; with nothing paid since, the payment
     taken back stands too (the payment before the takeback is no repayment, and a line of two units is paid twice the
-    usual amount of one)."""
+    usual amount of one). A usual amount above the payment taken back never raises the bar: the takeback is judged by
+    that payment, and what the repayment leaves short of the usual amount is a short payment's to count."""
     c = kind.conn
     _paid_then_taken(c)
     if case.startswith("same_payer"):
@@ -292,6 +295,10 @@ def test_a_takeback_paid_again_is_judged_by_the_paying_payers_usual_amount(kind,
             remit(c, "2026-05-25", "ZZ00T0021C001", [("99213", 150, 5, [("CO", "45", 110)], "2026-03-02")], status="2")
     elif case == "not_paid_again":
         usual(c, n=4, paid=40)
+    elif case.startswith("short_first"):
+        usual(c, n=4, paid=120)
+        again = 50 if case.endswith("over_half") else 20
+        remit(c, "2026-05-20", "ZZ00T0021C001", [("99213", 150, again, [("CO", "45", 150 - again)], "2026-03-02")])
     else:
         remit(c, "2026-05-20", "ZZ00T0021C001", [("99213", 150, 30, [("CO", "45", 120)], "2026-03-02")], **OTHER)
     kind.reopen()
@@ -299,6 +306,23 @@ def test_a_takeback_paid_again_is_judged_by_the_paying_payers_usual_amount(kind,
     got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
     assert got == ([] if gap is None else [("ZZ00T0021|2026-03-02|99213", gap)])
     assert a["rows"]["takebacks"]["listed_n"] == a["rows"]["takebacks"]["held_n"] == 0
+
+
+def test_a_takeback_paid_again_short_of_the_rate_is_one_line_of_money(kind):
+    """$90 paid, taken back on May 1, and paid again $30 by the same payer, whose rate for the code is $90 on ten lines.
+    The takeback rule finds $60 not paid again, and the short-payment rule finds the repayment $60 short of the rate: the
+    same dollars of the same payer on one service. The money table counts them once, as a takeback (the first rule of
+    CATEGORY_ORDER), never $120."""
+    c = kind.conn
+    usual(c, n=10, paid=90)
+    _paid_then_taken(c)
+    remit(c, "2026-05-20", "ZZ00T0021C001", [("99213", 150, 30, [("CO", "45", 120)], "2026-03-02")])
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    tb, sp = a["rows"]["takebacks"], a["rows"]["short_payments"]
+    assert (tb["gap_n"], tb["gap_cents"], sp["gap_n"], sp["gap_cents"]) == (1, 6000, 0, 0)
+    assert [(x["key"], x["cents"]) for x in gaps(kind.conn)] == [("ZZ00T0021|2026-03-02|99213", 6000)]
+    assert a["totals"]["on_table_cents"] == 6000
 
 
 @pytest.mark.parametrize("listed", [False, True])

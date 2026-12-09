@@ -92,16 +92,21 @@ docs/OPERATIONS.md's audit section says each rule in words (updated with each co
   for the first time are new to the audit, not to the practice. Every fix here takes lines out of the gap, except
   possibly the edge in open point 1.
 
-## Open points (found while pausing; settle each with a failing test first)
+## Open points (found while pausing; both settled on 9 Dec, see below)
 
-1. **a95a0068 can count a line it did not count before.** `worth` is the paying payer's usual amount whenever one is
+1. **Settled (the commit after 0c2e56d2): the worth is the usual amount only when it is below the largest payment.**
+   Tests: test_audit_money_rules.py's short_first_paid_over_half and _under_half cases; broken on purpose and seen
+   to fail. AUDIT_VERSION stays "3": against main the rule only takes lines away. The finding was:
+   **a95a0068 can count a line it did not count before.** `worth` is the paying payer's usual amount whenever one is
    on file, so when that amount is above the payment taken back (the first payment was itself short), a repayment of
    half that payment or more, which settled the line before, can now leave a takeback line of up to what was taken.
    Example to test: the payer paid $40 against its usual $100, took the $40 back and paid $30 again. The cases the
    commit was for (an overpayment corrected, the right primary paying after a coordination of benefits) need the usual
    amount only when it is below the largest payment, so `worth = min(usual, largest payment)` likely keeps them and
    adds nothing. Otherwise keep it and bump AUDIT_VERSION to "4" with its words in NEW_RULES_WORDS.
-2. **One service may be counted by two rules.** The short-payment rule reads every paid line with status 1 or 19,
+2. **Settled: no double count.** _one_per_kind keeps one line per service, kind of money and payer's turn, by the
+   first rule of CATEGORY_ORDER (takebacks before short payments): test_a_takeback_paid_again_short_of_the_rate_is_
+   one_line_of_money pins it. The question was: **One service may be counted by two rules.** The short-payment rule reads every paid line with status 1 or 19,
    including a payment later taken back and a repayment after a takeback. Check whether a service the takeback rule
    counts can also be counted as a short payment in the money table, and if so give the service to one rule.
 

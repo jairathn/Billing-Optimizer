@@ -7219,9 +7219,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
     newest takeback, what the service is worth (W) and what came back (N, never below zero): what the positive payments
     leave after the takebacks, and what EMA posted from payers after the first takeback on checks no 835 on file carries
     (paid again off the feed: _ema_paid_back, the proof the takeback's own state rule closes it on). W is the usual amount
-    of the payer that has paid the service as primary since the first takeback, when known (paid again at the payer's own
-    rate after an overpayment, or the right primary paid after a coordination of benefits), else the largest payment: one
-    payment's worth at most, so a second takeback of a payment no 835 on file carries adds nothing. Nothing when N
+    of the payer that has paid the service as primary since the first takeback, when known and below the largest payment
+    (paid again at the payer's own rate after an overpayment, or the right primary paid after a coordination of
+    benefits), else the largest payment: one payment's worth at most, so a second takeback of a payment no 835 on file
+    carries adds nothing, and what a repayment leaves short of a higher usual amount is a short payment's. Nothing when N
     reaches half of W (paid again, or a duplicate payment returned) or less than $1 was taken. The share the taking
     payer's answers since the first takeback put on the patient (PR 1-3, net of the reversals' own: re-processed to a
     deductible or a coinsurance) is the patient's to pay, never the payer's: a line it brings to half of W is counted
@@ -7259,10 +7260,13 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
         taken, top = d["taken"], d["top"]
         left = max(0, d["pos"] - taken + back.get(key, 0))
         # what the service is worth: once a payer has paid it as primary since the first takeback (paid again, or the right
-        # primary paid: coordination of benefits), that payer's usual amount for the code, when known; else the largest
-        # payment. Never more than one payment's worth: a second takeback of a payment no 835 on file carries is no money
+        # primary paid: coordination of benefits), that payer's usual amount for the code when known and below the largest
+        # payment; else the largest payment. Never more than one payment's worth: a second takeback of a payment no 835 on
+        # file carries is no money, and a usual amount above the payment taken back never raises the bar (what a repayment
+        # leaves short of the usual amount is a short payment, the same payer's money on this service: _one_per_kind)
         again = max((p for p in d["firsts"] if p[0] >= d["first"]), default=None)
-        worth = (facts.usual.get((_group_kind(again[1], again[2])[0], key[2])) if again else None) or top
+        usual_again = facts.usual.get((_group_kind(again[1], again[2])[0], key[2])) if again else None
+        worth = min(usual_again, top) if usual_again else top
         if taken < 100 or left >= SETTLED_SHARE * worth or not key[0]:
             continue
         payer, cfi, plan, pid = d["who"]
