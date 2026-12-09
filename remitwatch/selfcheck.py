@@ -6406,7 +6406,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
     G2211). Dated by the payer's window from that day: a line past it is counted past its window. The payer is the one
     that denied, whose name EMA posted the first denial's reasons under (_Facts.denier), never EMA's primary payer when
-    that is another payer group: its window, its usual payment and its rules size and date the line. Its reasons are
+    that is another payer group: its window, its usual payment and its rules size and date the line. When that payer is
+    Medicaid as the second payer on file, it owes nothing beyond its own rate (the answer key's R3, as detection's C5
+    reads it): the line counts only where Medicaid's usual payment is above what came in. Its reasons are
     read as the denial rule reads them (CO-42 and B6 are routine: a line with only routine reasons is no denial); what
     the payer allowed onto the patient's share (the 835's PR 1-3 of its answers, or what EMA's allowed amount leaves
     beyond the insurance money) is the patient's, never the payer's: with what came in it settles the line at 80% of the
@@ -6429,7 +6431,12 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         # payer, which need not be the payer whose denial EMA posted (a Medicare denial is dated by Medicare's window)
         by = facts.denier(key, e["den_first"])
         dgrp, dkind = facts.group_of(by)
+        second_medicaid = False
         if dgrp and not _same_payer(dgrp, grp):
+            sgrp, skind = facts.group_of(e.get("second"))
+            # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
+            # rate (the answer key's R3), as detection's C5 leaves the line out (second_payer_medicaid)
+            second_medicaid = bool(sgrp) and _same_payer(dgrp, sgrp) and "medicaid" in (skind, dkind)
             grp, kind, payer, plan = dgrp, dkind or "other", by, None
         if facts.policy(grp, key[2]) or key[2] == "99024":
             continue                            # a code the payer never pays; a post-op visit (no fee: nothing to pursue)
@@ -6441,6 +6448,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         # the money in: EMA's, or the 835s' when they show more (a payment EMA never posted, or one too recent to check)
         r835 = facts.paid_net(key) or 0
         got = max(int(e["ins_paid"]), r835)
+        if second_medicaid and not (usual and usual > got):
+            continue                            # nothing beyond Medicaid's rate: none on file, or the first payer paid it
         # what the payer allowed onto the patient's share: the patient's to pay, never the payer's
         moved = max(facts.patient_share(key, grp), max(0, int(e["allowed"]) - int(e["ins_paid"])))
         if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp

@@ -1,9 +1,9 @@
 """
 The weekly self-audit's rule for EMA's automatic write-offs (auto_written_off_appealable) and the denials beside it, read
 as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a,
-AW6c and AW9b and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its evidence
-named, a write-off pattern that names a modifier holds the lines billed with it, and the payer who denied dates and
-sizes the line.
+AW6c, AW9b and AW8 (ii) and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its
+evidence named, a write-off pattern that names a modifier holds the lines billed with it, the payer who denied dates and
+sizes the line, and a Medicaid second payer owes nothing beyond its rate.
 
 Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
 builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
@@ -328,3 +328,35 @@ def test_the_payer_that_denied_gives_the_window_and_the_rate_never_emas_primary_
                              ("ZZ00T0655|2025-12-15|17003", 0, "Anthem / BCBS", blue)]
     assert [k for k, *_r in rows_of(kind, "2026-06-01")] == ["ZZ00T0652|2025-12-15|17003", "ZZ00T0654|2025-12-15|17003",
                                                              "ZZ00T0655|2025-12-15|17003"]      # past Medicare's window
+
+
+# ============================================================================== AW8 (ii): a Medicaid second payer
+KYM = dict(payer="Kentucky Medicaid", payer_id="KYM01")
+
+
+def test_a_medicaid_second_payers_denial_of_the_first_payers_share_is_counted_only_up_to_medicaids_rate(kind):
+    """Blue Cross (first) allowed a visit and put it all on the deductible; Kentucky Medicaid, the second payer on file,
+    denied that share CO-16 and EMA wrote it off. A Medicaid second payer owes nothing beyond its own rate (the answer key's
+    R3; ema_checks C5 leaves the line out as second_payer_medicaid): with no Medicaid rate on file for the code (a 99212)
+    nothing is owed; where Medicaid's usual amount ($50 for a 99213) is above what the first payer paid ($0), it is counted
+    at Medicaid's rate, and where the first payer paid that much ($50) nothing is left. Another second payer's denial
+    (Otherplan: sized by its usual amount, or with no usual on file counted with its charge) and Medicaid's own denial as
+    the first payer still count."""
+    c = kind.conn
+    for code in ("99212", "99213"):
+        usual(c, code=code, **BC, start=400 if code == "99213" else 440)
+    usual(c, code="99213", paid=50, start=420, **KYM)
+    usual(c, code="99213", payer="OTHERPLAN HEALTH", payer_id="OP001", start=430)
+    for n, code in ((671, "99212"), (672, "99213")):
+        written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000, secondary_payer="Kentucky Medicaid",
+                    reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000, POSTED),))
+    written_off(c, 673, code="99213", payer=BC_EMA, charges=15000, written=4000, ins_paid=5000, secondary_payer="Kentucky Medicaid",
+                reasons=(("CO", "16", "info", "Kentucky Medicaid", 4000, POSTED),))
+    for n, code in ((674, "99213"), (676, "99212")):
+        written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000, secondary_payer="OTHERPLAN HEALTH",
+                    reasons=(("CO", "16", "info", "OTHERPLAN HEALTH", 9000, POSTED),))
+    written_off(c, 675, code="99213", group="Medicaid KY", kind="medicaid", payer="Kentucky Medicaid", charges=15000, written=9000,
+                reasons=(("CO", "16", "info"),))
+    got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
+    assert got == [("ZZ00T0672|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0674|2026-03-02|99213", 9000, "Otherplan Health"),
+                   ("ZZ00T0675|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0676|2026-03-02|99212", 0, "Otherplan Health")]
