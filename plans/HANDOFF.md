@@ -65,8 +65,8 @@ edits in selfcheck.py where both sides are kept).
 
 **Not done yet:** the review's fixes and its two unread areas; the four test environments on the final head (the audit
 test files pass on 3.11 with SQLite 3.40 at d785ca3b, with no failure main does not have); the private measure (no
-commit is measured on the world copies: this container cannot download Dropbox's files until the environment allows the
-download links' hosts, `*.dl.dropboxusercontent.com`); the release.
+commit is measured on the world copies yet; the downloads work since 10 Dec: the progress file's step 5 says how); the
+release.
 
 **Next work, in order:**
 1. Resume money-gaps from the progress file's "Resume here": the review's fixes first, then the build agents' work in

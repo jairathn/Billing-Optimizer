@@ -28,11 +28,15 @@ them. What the session's scratch folder held that matters is in `plans/progress/
 5. The private measure, which no commit here has had: build the world copies (plans/tools/world/README.md, then
    plans/tools/world3/README.md), measure main and the branch head (plans/tools/world3/measure.sh), then run
    plans/tools/probes/audit_probe.py and gap_holdings.py on each, and the draft probes in `money-gaps/probes/` once
-   reviewed. Each kind's gap in lines and dollars, before and after: that is what this work moves. Blocked here: the
-   store image and EMA's reports are in Dropbox, and this environment's network allows api.dropboxapi.com and
-   content.dropboxapi.com but not the hosts Dropbox's download links use (`uc<id>.dl.dropboxusercontent.com`). The owner
-   adds `*.dl.dropboxusercontent.com` to the environment's allowed domains (the cloud environment's settings), or gives
-   a Dropbox token for content.dropboxapi.com (declined so far).
+   reviewed. Each kind's gap in lines and dollars, before and after: that is what this work moves. The files
+   (unblocked on 10 Dec, the owner's leave to add domains): the store image `/RemitWatch-state/store.sqlite.gz` and
+   EMA's four reports in `/Trizetto Data/Trizetto/AR and Collections Reports from EMA` (A/R 2025 and 2026, Production
+   2025 and 2026). Make their single-use links with the Dropbox connector (one call, 900 seconds), add each link's own
+   host (`uc<id>.dl.dropboxusercontent.com`, new for every link; the environment tool takes no wildcard) to the
+   environment's allowed domains in one update, then fetch each with `curl -sS --fail -o <absolute path in a mode-700
+   folder>` (an absolute path: a relative one lands in the shell's folder, which may be the checkout) and check it
+   against the link's content hash. On 10 Dec they came to 512 MB and all five matched. The owner can instead allow
+   `*.dl.dropboxusercontent.com` in the environment's settings once, which the tool cannot do.
 6. Done on 10 Dec: written off by EMA, never answered and never posted are verified, and the second payer with the open
    balance is mapped and verified (`gap_diagnosis_3.js`; the catalog below). Their fixes are marked next.
 7. The suite in the four environments on the final head, one at a time (`plans/tools/shard.sh`); on 3.11 compare the
@@ -51,8 +55,10 @@ checked on main's 92ec068 too).
 On resuming (9 Dec, evening) the session moved to a personal environment named `Billing-Optimizer`: limited network
 allowing cdnjs.cloudflare.com, api.dropboxapi.com and content.dropboxapi.com, package registries and MCP servers, and
 a setup script that runs plans/tools/rw_setup.sh (unproven until a fresh session starts on it). The page tests pass
-there. Dropbox's download links point at hosts with a random name under dl.dropboxusercontent.com, which an exact host
-cannot allow: the world copies need that wildcard allowed in the environment's settings (or a token for the API).
+there. Dropbox's download links point at hosts with a random name under dl.dropboxusercontent.com, new for every link.
+On 10 Dec, with the owner's leave to add domains, the session added the five links' own hosts in one update and the
+downloads worked (step 5 says how); those five names are useless now and can be removed. A future download repeats the
+step, unless the owner allows `*.dl.dropboxusercontent.com` in the environment's settings.
 The venvs in /root/rw-envs were built with plans/tools/rw_setup.sh.
 
 `money-gaps/main_92ec068_py311_failures.txt`: main's failures on Python 3.11 (SQLite 3.40.0) in the Default environment,
