@@ -8,7 +8,8 @@ date] pairs; the owner's codes go under 'not_pursued'), as detection reads it (d
 archive_rules.listed_codes). The audit read it by its bill alone, so it held every denial, write-off and takeback of the
 bill: another service of the bill, a code the owner never pursues, a payment taken back after the payer's denial. It now
 holds the services its evidence lists (its whole bill only when the evidence lists none), and a takeback only when the
-payer's whole-claim denial came on or after the takeback (the denial is then the work: detect._taken_back_items).
+whole-claim denial came on or after the day of the payment the takeback took: the payer answered the service again since
+that payment, and detection reads that answer as the work, never a takeback of its own (detect._taken_back_items).
 
 Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
 tests/test_audit_holdings.py).
@@ -197,10 +198,18 @@ def test_a_takeback_of_a_payment_after_a_whole_claim_item_a_person_marked_paid_i
 @pytest.mark.parametrize("answered,payer,held", [
     ("2026-05-01", None, True),             # the payer took the payment back and denied the claim the same day
     ("2026-05-20", None, True),             # denied it after the takeback
-    ("2026-04-30", None, False),            # its denial came the day before the takeback: not that takeback's work
+    ("2026-04-30", None, True),             # denied it after the payment, the day before taking the payment back
+    ("2026-03-10", None, True),             # the day of the payment, on another claim of the bill
+    ("2026-03-09", None, False),            # the day before the payment: not that takeback's work
     ("2026-05-20", OTHER, True),            # another payer denied it as primary since (detection's reading: that is the work)
 ])
-def test_a_whole_claim_item_holds_a_takeback_only_when_its_denial_came_on_or_after_it(kind, answered, payer, held):
+def test_a_whole_claim_item_holds_a_takeback_only_when_its_denial_came_after_the_payment_taken_back(kind, answered, payer,
+                                                                                                    held):
+    """Bill 601's 99213: $90 paid on Mar 10 (claim C001), taken back on May 1. The bill's claim C002 was denied as a whole,
+    its item listing the 99213, and there is no TAKEBACK item. Detection reads a service the payer answered again since the
+    payment as that answer's work, never a takeback of its own (detect._taken_back_items): the whole claim's item holds
+    the takeback when its denial came on or after the day of the payment, even before the money was taken back. A denial
+    that came before the payment is not that takeback's work: a gap with no item."""
     c = kind.conn
     usual(c)
     _paid_then_taken(c, n=601)
@@ -217,10 +226,10 @@ def test_a_whole_claim_item_holds_a_takeback_only_when_its_denial_came_on_or_aft
     assert not [h for h in a["gaps_by_holding"] if h["held_as"] in ("work_now", "waiting")]
 
 
-def test_a_takeback_the_payer_made_again_after_the_claims_denial_is_a_gap(kind):
-    """Paid $90 on Mar 10; the payer took back $50 on May 1 and denied the claim as a whole on May 20, then took the other
-    $40 on Jun 10. The newest takeback came after the denial: the item answered only part of what was taken, and the line
-    is a gap, never hidden under it."""
+def test_a_takeback_the_payer_finished_after_the_claims_denial_is_held_by_that_denial(kind):
+    """Paid $90 on Mar 10; the payer took back $50 on May 1, denied the claim as a whole on May 20, then took the other $40
+    on Jun 10. Both takebacks took the Mar 10 payment, and the denial came after it: detection reads the denial as the
+    work for the whole takeback (one item per payment taken back, answered again since), so its item holds the line."""
     c = kind.conn
     usual(c)
     remit(c, "2026-03-10", TB_BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], TB_SVC)])
@@ -230,7 +239,84 @@ def test_a_takeback_the_payer_made_again_after_the_claims_denial_is_a_gap(kind):
     _whole(c, "F-cdu-601", TB_BILL + "C002", TB_SVC, "2026-05-20", [["99213", TB_SVC]])
     kind.reopen()
     audit(kind.conn, "2026-07-01")
-    assert _lines(kind.conn)["gap"] == [(TB_KEY, "taken_back_in_window", 9000, None)]
+    lines = _lines(kind.conn)
+    assert lines["listed"] == [(TB_KEY, "taken_back_in_window", 9000, "F-cdu-601")] and not lines["gap"], lines
+
+
+@pytest.mark.parametrize("denied", ["2026-05-20", "2026-06-01"])
+def test_a_takeback_of_a_payment_made_after_the_claims_denial_is_a_gap(kind, denied):
+    """Paid $90 on Mar 10 and taken back on May 1; the claim denied as a whole (C002); paid again on Jun 1 and that payment
+    taken back too on Jul 1. The newest takeback took the Jun 1 payment: a denial that came before it (May 20) is not its
+    work, and the line is a gap; one on the day of that payment holds it."""
+    c = kind.conn
+    usual(c)
+    _paid_then_taken(c, n=601)
+    remit(c, denied, TB_BILL + "C002", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)], status="4")
+    remit(c, "2026-06-01", TB_BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], TB_SVC)])
+    remit(c, "2026-07-01", TB_BILL + "C001", [("99213", -150, -90, [("CO", "45", -60)], TB_SVC)], status="22")
+    _whole(c, "F-cdu-601", TB_BILL + "C002", TB_SVC, denied, [["99213", TB_SVC]])
+    kind.reopen()
+    audit(kind.conn, "2026-07-15")
+    lines = _lines(kind.conn)
+    if denied == "2026-05-20":
+        assert lines["gap"] == [(TB_KEY, "taken_back_in_window", 9000, None)] and not lines["listed"], lines
+    else:
+        assert lines["listed"] == [(TB_KEY, "taken_back_in_window", 9000, "F-cdu-601")] and not lines["gap"], lines
+
+
+def test_a_takeback_paid_again_in_part_is_held_by_a_denial_since_the_payment_taken_back(kind):
+    """Paid $90 on Mar 10, taken back on May 1; the claim denied as a whole on May 20 (C002); the payer then paid $30 on
+    Jun 1, less than half: $60 still taken. The payment taken back is Mar 10's, never the later one: the denial came after
+    it and holds the line."""
+    c = kind.conn
+    usual(c)
+    _paid_then_taken(c, n=601)
+    remit(c, "2026-05-20", TB_BILL + "C002", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)], status="4")
+    remit(c, "2026-06-01", TB_BILL + "C001", [("99213", 150, 30, [("CO", "45", 120)], TB_SVC)])
+    _whole(c, "F-cdu-601", TB_BILL + "C002", TB_SVC, "2026-05-20", [["99213", TB_SVC]])
+    kind.reopen()
+    audit(kind.conn, "2026-07-01")
+    lines = _lines(kind.conn)
+    assert lines["listed"] == [(TB_KEY, "taken_back_in_window", 6000, "F-cdu-601")] and not lines["gap"], lines
+
+
+@pytest.mark.parametrize("status", ["1", "2"])
+def test_the_payment_taken_back_is_the_one_before_the_takeback_whatever_its_turn(kind, status):
+    """Paid $90 on Mar 10 (as primary, or as a second payer: status 2), the claim denied as a whole on Apr 30 (C002), and on
+    May 1 the payer took the Mar 10 payment back and paid $20 on another claim (C003): that new payment is its answer, never
+    the payment it took back. The denial came after the Mar 10 payment and holds the $70 still taken."""
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-03-10", TB_BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], TB_SVC)], status=status)
+    remit(c, "2026-04-30", TB_BILL + "C002", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)], status="4")
+    remit(c, "2026-05-01", TB_BILL + "C001", [("99213", -150, -90, [("CO", "45", -60)], TB_SVC)], status="22")
+    remit(c, "2026-05-01", TB_BILL + "C003", [("99213", 150, 20, [("CO", "45", 130)], TB_SVC)])
+    _whole(c, "F-cdu-601", TB_BILL + "C002", TB_SVC, "2026-04-30", [["99213", TB_SVC]])
+    kind.reopen()
+    audit(kind.conn, "2026-06-01")
+    lines = _lines(kind.conn)
+    assert lines["listed"] == [(TB_KEY, "taken_back_in_window", 7000, "F-cdu-601")] and not lines["gap"], lines
+
+
+@pytest.mark.parametrize("taken_on,paid_on,answered,held", [
+    ("2026-05-01", "2026-03-10", "2026-04-30", True),     # its denial came after the payment the takeback took
+    ("2026-05-01", "2026-03-10", "2026-03-09", False),
+    ("2026-05-01", None, "2026-04-30", False),            # no payment on file: from the takeback's own day
+    ("2026-05-01", None, "2026-05-01", True),
+    ("2026-05-01", "2026-06-01", "2026-05-20", True),     # a payment day after the takeback: never later than the takeback
+    (None, "2026-03-10", "2026-05-20", False),            # a takeback of no known day: nothing shows the denial came after
+])
+def test_a_whole_claim_item_reads_the_payment_a_takeback_took_from_its_line(kind, taken_on, paid_on, answered, held):
+    """The takeback's line says the day of the newest takeback ('taken_on') and of the payment it took back ('paid_on': the
+    newest payment on or before it, _cov_takebacks). The whole claim's denial holds the line from the payment's day; with
+    no payment on file, from the takeback's own day; with no day of the takeback, never."""
+    from remitwatch import selfcheck as sc
+    c = kind.conn
+    _whole(c, "F-601", TB_BILL + "C002", TB_SVC, answered, [["99213", TB_SVC]])
+    kind.reopen()
+    idx = sc._item_index(kind.conn)
+    line = {"key": TB_KEY, "category": "taken_back_in_window", "taken_on": taken_on, "paid_on": paid_on}
+    assert [e[0] for e in sc._line_entries(idx, line)] == (["F-601"] if held else [])
 
 
 def test_a_takeback_across_the_year_end_is_held_by_a_denial_of_the_new_year(kind):
