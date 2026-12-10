@@ -3,19 +3,27 @@ export const meta = {
   description: 'Fetch the claim files (837s) from Dropbox into the private copy, N slices whose work lists are built first (README)',
   phases: [{ title: 'Fetch', detail: 'one agent per slice: links from the Dropbox connector, curl through the private helper' }],
 }
-// args (optional): n, the number of slices the README's split made (default 18); run, a new number for each new run in one
+// FOR A NEW SESSION, pass the settings in the Workflow call's args; never edit them into this file:
+//   priv  a mode-700 private folder outside the checkout ($RW_PRIV; the downloads go to priv/f837/dl)
+//   trn   this session's transcripts folder, /root/.claude/projects/-home-user-Billing-Optimizer/$CLAUDE_CODE_SESSION_ID
+//         (`echo` it; dlx.py finds each agent's Dropbox results there by the marker the agent echoes)
+//   checkout  your checkout of the branch, if it is not /home/user/Billing-Optimizer
+// and, optional: n, the number of slices the README's split made (default 18); run, a new number for each new run in one
 // session (default 1), so that each slice's marker is found in one transcript only.
 const ARGS = (typeof args === 'object' && args) || {}
 const N = ARGS.n || 18
 const RUN = ARGS.run || 1
 if (!/^[0-9]+$/.test(String(N)) || !/^[0-9]+$/.test(String(RUN))) throw new Error('n and run must be numbers')
-// FOR A NEW SESSION, set these three: CHECKOUT (your checkout of the branch), PRIV (a mode-700 private folder outside the
-// checkout; the downloads go to PRIV/f837/dl) and TRN (this session's transcripts folder,
-// /root/.claude/projects/-home-user-Billing-Optimizer/$CLAUDE_CODE_SESSION_ID: `echo` it; dlx.py finds each agent's
-// Dropbox results there by the marker the agent echoes).
-const CHECKOUT = '/home/user/Billing-Optimizer'
-const PRIV = '/tmp/claude-0/s/<session>/scratchpad/priv'
-const TRN = '/root/.claude/projects/-home-user-Billing-Optimizer/<session id>'
+const setting = (key, shape, what) => {
+  const v = String(ARGS[key] === undefined ? '' : ARGS[key])
+  if (!shape.test(v)) throw new Error(`args.${key} must be ${what}: see the note at the top of the script`)
+  return v
+}
+const PATH_SHAPE = /^\/[A-Za-z0-9_.\/-]+$/
+const PRIV = setting('priv', PATH_SHAPE, 'an absolute path')
+const TRN = setting('trn', PATH_SHAPE, 'an absolute path')
+const CHECKOUT = ARGS.checkout === undefined ? '/home/user/Billing-Optimizer'
+  : setting('checkout', PATH_SHAPE, 'an absolute path')
 const W = `RW_PRIV=${PRIV} RW_TRANSCRIPTS=${TRN} bash ${CHECKOUT}/plans/tools/world3/f837.sh`
 const SCHEMA = {
   type: 'object',

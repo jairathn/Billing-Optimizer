@@ -13,8 +13,9 @@ export const meta = {
 const resumeNote = () => 'EARLIER BUILDERS WORKED ON THIS TASK and were stopped by usage limits on 10 Dec 2026. Their work is in ' +
   'your worktree: their commits (git log --oneline ' + HEAD + '..HEAD) and, if any, an uncommitted diff (git status, git diff), ' +
   'applied from the patches in ' + REPO + '/plans/progress/money-gaps/wip/ (read README.md there, in the main checkout: the ' +
-  'checkpoint of 10 Dec 12:40 UTC, what each folder holds and what is not done; the copy of plans/progress/money-gaps/wip/ ' +
-  'inside your worktree is an older one, of 02:00: ignore it and its diffs). ' +
+  'latest checkpoint, what each folder holds and what is not done; the copy of plans/progress/money-gaps/wip/ ' +
+  'inside your worktree is an older one, of 02:00: ignore it and its diffs, except a file your task below ' +
+  'names in it). ' +
   'The task below was written at 06:44 UTC on 10 Dec, before their later commits: where it calls an item unfinished or still ' +
   'to do, trust git log and that README over it. Their transcripts and scratch folders are gone: where the task below names ' +
   'one, skip it. First check each of their commits as a ' +
@@ -27,10 +28,12 @@ async function agentC(prompt, opts) {
 }
 
 // FOR A NEW SESSION, edit S (your scratchpad), REPO (your checkout of the branch), WT (the folder of the worktrees
-// apply.sh made: check with ls that it holds the thirteen g-* folders) and SESSION_LINK (your own session's link, for
-// the commits' Claude-Session line). TR names the old session's transcripts, which are gone (builders are told to skip
-// them); HEAD stays 0a348cbd.
+// apply.sh made: check with `ls -d $WT/g*` that it holds the thirteen folders g-*, g2-* and g3-*), and CO_AUTHOR and
+// SESSION_LINK (the two attribution lines your session's instructions give for commits: Co-Authored-By and
+// Claude-Session). TR names the old session's transcripts, which are gone (builders are told to skip them); HEAD stays
+// 0a348cbd.
 const S = '/tmp/claude-0/s/301116028638/scratchpad'
+const CO_AUTHOR = 'Claude Opus 5.5 <noreply@anthropic.com>'
 const SESSION_LINK = 'https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN'
 const REPO = '/home/user/Billing-Optimizer'
 const WT = `${REPO}/.claude/worktrees`
@@ -80,7 +83,7 @@ HOW TO WORK (the project's "Working on a problem"; CLAUDE.md is the project's ru
    private-word scan skipped. The command, from your worktree: ${TESTCMD}
 6. One commit per item (or per pair sharing one change), house style (plain English, no em dashes: what the rule now does,
    and the id), ending with exactly these two lines:
-   Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+   Co-Authored-By: ${CO_AUTHOR}
    Claude-Session: ${SESSION_LINK}
    Never a model's name or id anywhere else. Fix a problem in an earlier commit with a new commit, never by rewriting history.
    Scratch files go in ${S}/agents/ or in tests/test_scratch_*.py, which you delete before you finish and never commit.

@@ -5,24 +5,28 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 2026-12-10, 16:00 UTC (the "Now" block: money on the table, paused on a branch with the build agents' work
+Last updated: 2026-12-10, 17:45 UTC (the "Now" block: money on the table, paused on a branch with the build agents' work
 kept as patches; the 9 Dec 02:00 block below is the handoff of what is live and what waits on the owner).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
 Since 9 Dec one session at a time works on `claude/serene-rubin-kr4sui` (the Now block): fetch it, and push to it with
-`git push origin <your branch>:claude/serene-rubin-kr4sui` once the privacy scans pass. The two branch names below are
+`git push origin <your branch>:claude/serene-rubin-kr4sui` once the checks of the progress file's step 2a pass
+(`plans/progress/money-gaps.md`). It runs on the personal cloud environment `Billing-Optimizer`, which the owner picks
+when starting the session (its step 1 says why a running session cannot move there). The two branch names below are
 history.
 
 The owner alternates two Claude sessions as their usage limits run out. Either can stop at any moment, so:
 
-- **One integration commit, two names.** `claude/ecstatic-fermi-orfcgo` and `claude/epic-davinci-imb6tj` always point at
-  the same integration commit. (On 29 Nov `claude/epic-davinci-imb6tj` is behind, at 7b2aeb0: the session that owns it
-  fast-forwards it when it resumes.) On resume: `git fetch origin`, then fast-forward your branch to whichever of the two is
-  newer (they never diverge; if they ever do, merge, never force-push). After every merge, push the result to both names.
-- **Every unit works on its own `wip/<unit>` branch** (its own worktree), commits and pushes a WIP commit at each
-  milestone, at least every 45 minutes, and keeps its exact state in `plans/progress/<unit>.md` on that branch: what is
-  done, what is half done (file and function), the next command to run, and the numbers measured so far. A unit that
+- **One integration commit, two names** (history, until 9 Dec). `claude/ecstatic-fermi-orfcgo` and
+  `claude/epic-davinci-imb6tj` always point at the same integration commit. (On 29 Nov `claude/epic-davinci-imb6tj` is
+  behind, at 7b2aeb0: the session that owns it fast-forwards it when it resumes.) On resume: `git fetch origin`, then
+  fast-forward your branch to whichever of the two is newer (they never diverge; if they ever do, merge, never
+  force-push). After every merge, push the result to both names.
+- **Every unit works on its own `wip/<unit>` branch** (its own worktree), commits at each milestone, saves its work at
+  least every hour and pushes it once the checks of the progress file's step 2a pass (on money-gaps: `wip/save.sh`,
+  those checks, then the push), and keeps its exact state in `plans/progress/<unit>.md` on that branch: what is done,
+  what is half done (file and function), the next command to run, and the numbers measured so far. A unit that
   stopped mid-way is resumed by checking out its branch and reading that file.
 - **"Start here" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md`, "Downloading" (the store image is
@@ -32,7 +36,9 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 ### Now (10 Dec 2026, 16:00 UTC, session on `claude/serene-rubin-kr4sui`): money on the table, paused; the build agents' work is kept as patches, to finish, review and measure before any release
 
 **Start here.** No session and no agent is running. The next session follows the progress file's "Resume here"
-(`plans/progress/money-gaps.md`) and restarts the build agents only on the owner's word (its step 0).
+(`plans/progress/money-gaps.md`) and restarts the build agents only on the owner's word (its step 0). It must run on the
+personal environment `Billing-Optimizer`, which the owner picks when starting it: a running session cannot move there
+(step 1 says why, and what to ask the owner).
 
 **Where it stands.** main is unchanged: 92ec068, which both sites run (the 9 Dec block). Nothing of this work is
 released. The branch `claude/serene-rubin-kr4sui` holds the 18 code commits of the block below (606fce7e to 6088df3a;
@@ -62,7 +68,7 @@ $103,712.54 to $71,886.27, and the list's precision stayed at 97.62%; detection 
 
 **Where everything is.**
 - `plans/progress/money-gaps.md`: the state, the measure, the catalog of every way a line lands on no list (each item's
-  status), the owner's questions, and "Resume here", nine steps from a fresh checkout to the release.
+  status), the owner's questions, and "Resume here", steps 0 to 9 (with 2a), from the owner's word to the release.
 - `plans/progress/money-gaps/wip/`: the build agents' work, one folder per worktree with work (ten; its README says
   what each holds, where the groups collide and the order to merge); `apply.sh` makes the thirteen worktrees again from
   it, `save.sh` saves them into it, `conflicts.sh` lists the branches that change the same lines.
@@ -203,10 +209,13 @@ stands at 51% of lines against 95%; the insurer map's pages wait on the answers 
 - Private data (never in git): the owner's private package `remitwatch-private-2026-12-05` (gold.json, private_words.txt,
   sites.txt, PRIVATE-NOTES.md, the billers' review of 5 Dec): ask the owner for it. The world copies: build them with
   plans/tools/world/README.md (about 30 minutes from the store image and EMA's reports in Dropbox), then
-  plans/tools/world3/README.md (world3.sqlite, its EMA ledger and the original world gold_check.py compares with).
-- Measuring a tree: `RW_PRIVATE=<package> KEEP_COPY=1 bash plans/tools/world3/measure.sh <tree> <world3.sqlite>
-  <world3 EMA ledger> <out> <original world>`; since 10 Dec it runs the self-audit's probes itself, and takes `-` as the
-  original for main's own run (plans/tools/world3/README.md). Delete each copy after.
+  plans/tools/world3/README.md (world3.sqlite: the world read again with main's 837 reader; the EMA ledger is the
+  world's own, `$RW_PRIV/world/audit/world_ema_ledger.sqlite`).
+- Measuring a tree (since 10 Dec): `[RW_PRIVATE=<package>] [KEEP_COPY=1] bash plans/tools/world3/measure.sh <tree>
+  $RW_PRIV/world/world3.sqlite $RW_PRIV/world/audit/world_ema_ledger.sqlite <an OUT of its own in $RW_PRIV>
+  <ORIGINAL>`: main first, with `-` as ORIGINAL and KEEP_COPY=1; then a branch with main's kept `<main's
+  OUT>/world.sqlite` as ORIGINAL. It runs the self-audit's probes itself (plans/tools/world3/README.md). Delete each
+  copy after.
 - Releasing: the four environments and the node checks on the exact commit; the private-word docs test
   (`REMITWATCH_PRIVATE_WORDS=<package>/private_words.txt python3 -m pytest -q tests/test_docs.py`; without the
   owner's package, the list plans/tools/privwords/README.md builds, `$RW_PRIV/words/core_small_ok.txt`, and its word
@@ -1870,8 +1879,9 @@ branches). Each unit's progress note says what is done, what is half done and th
 - Four environments: `RW_RUNS=<folder> plans/tools/shard.sh <tree> <python> <label> 2` for each of python3 (newest
   Python), a virtual environment with the newest libraries, Python 3.12 with SQLite 3.45 and Python 3.11.1 with SQLite
   3.40 (only tests that serialize a store image may fail there); then the two node checks.
-- Before any push: `REMITWATCH_PRIVATE_WORDS=<private word list> python3 -m pytest -q tests/test_docs.py`, and the diff
-  scan in mistake 9.
+- Before any push: the checks of `plans/progress/money-gaps.md`, step 2a: the word scan of every tracked file and path
+  against main ("new hits: 0"), the diff scan in mistake 9, the added lines' shapes (no em dash, site address or real
+  id), and `REMITWATCH_PRIVATE_WORDS=<private word list> python3 -m pytest -q tests/test_docs.py`.
 - Each unit on its own `wip/<unit>` branch and worktree, its state in `plans/progress/<unit>.md`, failing tests first on
   both store kinds, a break check, an independent check, a mend for every blocking finding, then merge.
 

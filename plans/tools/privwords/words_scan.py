@@ -4,6 +4,9 @@
 - ids_*.txt: claim, check, member, record and EMA claim numbers, as whole tokens (case ignored); numbers shorter than 7
   digits and date-shaped numbers are counted apart as weak.
 - names.txt: patients' first and last names next to each other (FIRST LAST or LAST, FIRST), case ignored.
+Each tracked file's path (its folders' and its own name) is scanned the same way, as one line, with case ignored (a
+folder's name is often in lower case): a hit there is listed under path_<list> with line 1 (mistake 9 of HANDOFF: a
+private name in a folder's name).
 Prints counts, and each hit as path:line with its list and the list's line number, never the word itself.
 usage: RW_PRIV=<private folder> python3 -I -B words_scan.py TREE [--vocab MAIN_TREE] [--max N] [--json OUT.json]"""
 import re, subprocess, sys
@@ -48,33 +51,42 @@ RAW = []
 def hit(bucket, path, lineno, idx):
     RAW.append((path, lineno, bucket, idx))
     hits.setdefault(bucket, []).append(f"{path}:{lineno} ({bucket} list line {idx})")
-for f in files:
-    p = os.path.join(TREE, f)
-    try: data = open(p, "rb").read()
-    except (IsADirectoryError, FileNotFoundError): continue
-    if b"\0" in data[:8192]: continue
-    text = data.decode("utf-8", errors="replace"); scanned += 1
+def scan(f, text, label=""):
+    """Every list's matches in one text: a file's content (label "") or its path (label "path_")."""
+    global weak
     toks = set(TOK.findall(text))
+    fold = (lambda t: t.lower()) if label else (lambda t: t)   # a path: case ignored
+    ftoks = {fold(t) for t in toks}
     for lst, entries in phr.items():
         for idx, w, pieces in entries:
-            if pieces and all(t in toks for t in pieces):
-                m = re.search(rf"(?<![A-Za-z0-9]){re.escape(w)}(?![A-Za-z0-9])", text)
-                if m: hit({"core_all.txt": "core"}.get(lst, lst[:-4]), f, text.count("\n", 0, m.start()) + 1, idx)
+            if pieces and all(fold(t) in ftoks for t in pieces):
+                m = re.search(rf"(?<![A-Za-z0-9]){re.escape(w)}(?![A-Za-z0-9])", text, re.I if label else 0)
+                if m:
+                    hit(label + {"core_all.txt": "core"}.get(lst, lst[:-4]), f, text.count("\n", 0, m.start()) + 1, idx)
     up = {t.upper() for t in toks}
     for k, s in ids.items():
         for t in up & s.keys():
             weak_one = sum(ch.isdigit() for ch in t) < 4 or (t.isdigit() and len(t) < 7) or bool(DATE.fullmatch(t))
             if weak_one: weak += 1; continue
             m = re.search(rf"(?<![A-Za-z0-9]){re.escape(t)}(?![A-Za-z0-9])", text, re.I)
-            hit("id_" + k, f, text.count("\n", 0, m.start()) + 1 if m else 0, s[t])
+            hit(label + "id_" + k, f, text.count("\n", 0, m.start()) + 1 if m else 0, s[t])
     for n, line in enumerate(text.split("\n"), 1):
         w = [t.upper() for t in re.findall(r"[A-Za-z]+", line)]
         for a, b in zip(w, w[1:]):
-            if (a, b) in names or (b, a) in names: hit("patient_name", f, n, 0); break
+            if (a, b) in names or (b, a) in names: hit(label + "patient_name", f, n, 0); break
+for f in files:
+    scan(f, f, "path_")   # the path itself, binary files' too
+    p = os.path.join(TREE, f)
+    try: data = open(p, "rb").read()
+    except (IsADirectoryError, FileNotFoundError): continue
+    if b"\0" in data[:8192]: continue
+    scanned += 1
+    scan(f, data.decode("utf-8", errors="replace"))
 if "--json" in sys.argv:
     import json
     with open(sys.argv[sys.argv.index("--json") + 1], "w") as fh: json.dump(RAW, fh)
-print(f"scanned {scanned} tracked text files of {len(files)}; weak id tokens (short or date-shaped) {weak}")
+print(f"scanned {scanned} tracked text files of {len(files)}, and every path; "
+      f"weak id tokens (short or date-shaped) {weak}")
 for b in sorted(hits):
     print(f"{b}: {len(hits[b])}")
     for h in hits[b][:MAX]: print("  ", h)

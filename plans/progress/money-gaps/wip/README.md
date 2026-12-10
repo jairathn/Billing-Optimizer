@@ -70,16 +70,18 @@ Round 3 (the second payer):
 1. From the branch's checkout: `bash plans/progress/money-gaps/wip/apply.sh <folder for the worktrees>`. It makes one
    worktree per folder at 0a348cbd, on a branch named like the folder (`g-writeoffs`...), applies the folder's patches
    with `git am -3` and its `uncommitted.diff` with `git apply`, left uncommitted, and prints each one's count of commits
-   and changed files. It leaves alone a worktree or branch that already exists. Checked on 10 Dec in a fresh clone: the
-   commits' trees and the files in hand came out the same as the agents'.
+   and changed files (the progress file's step 2 gives the counts to expect). It leaves alone a worktree or branch that
+   already exists, unchecked; if a patch does not apply, it removes that worktree and its branch and stops. Checked on
+   10 Dec in a fresh clone: the commits' trees and the files in hand came out the same as the agents'.
 2. By hand instead: `git worktree add -b <folder> <path> 0a348cbd`, then in it `git am -3 <folder>/*.patch` and
    `git apply <folder>/uncommitted.diff`.
 3. Only on the owner's word (the progress file's "Resume here", step 0), continue them with `../workflows/round1a.js`,
-   `round1b.js`, `round2.js` and `round3.js`, one at a time (S, REPO, WT and SESSION_LINK edited at their top; WT is the
-   folder of step 1): each builder checks the earlier builders' commits as a reviewer would, finishes its group's items
-   (`../workflows/build_groups.json` and the round 2 and 3 lists in the catalog), then a skeptic reviews the group on the
-   branch head, the builder answers, and a second review follows. Save each script's return value in `results/`, and
-   the worktrees with `save.sh` at least every hour.
+   `round1b.js`, `round2.js` and `round3.js`, one at a time (S, REPO, WT, CO_AUTHOR and SESSION_LINK edited at their
+   top; WT is the folder of step 1): each builder checks the earlier builders' commits as a reviewer would, finishes its
+   group's items (`../workflows/build_groups.json` and the round 2 and 3 lists in the catalog), then a skeptic reviews
+   the group on the branch head, the builder answers, and a second review follows. Save each script's return value in
+   `results/`, and the worktrees with `save.sh` at least every hour; then bring this README (its title's checkpoint
+   time, what each folder holds) and the progress file's step 2 counts up to date from what save.sh prints.
 4. Merge the accepted commits on the branch in this order: writeoffs, short_payments, takebacks, holdings, states,
    detection, denials, then round 2, then round 3. First `bash plans/progress/money-gaps/wip/conflicts.sh` (from the
    checkout; it merges each pair of branches in memory with `git merge-tree` and names where they collide). On the 12:40

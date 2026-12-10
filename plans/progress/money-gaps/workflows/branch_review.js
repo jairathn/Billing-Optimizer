@@ -12,7 +12,8 @@ export const meta = {
 // merged head, a commit in the session's own repository, which every reviewer's worktree is made from), OUT (a folder
 // in your scratchpad, never the repository) and AREAS below (each area's commits on the merged branch, by hash, and
 // what they change). The values here are those of the review of 9 and 10 Dec. CTX also tells the readers which files
-// hold the code under review: keep it true.
+// hold the code under review: keep it true. The critic's sentence on the two earlier areas' findings (search for
+// review_findings_holdings) says round 1's builders fixed them: keep it true as well.
 const MAIN = '92ec0681e6297207ffc751ef5fba700ac3395486'
 const HEAD = 'd785ca3bacaf9e509e744cd7e51fa00e27bdf0b0'
 const OUT = '/tmp/claude-0/s/301116028638/scratchpad/review'
@@ -145,7 +146,7 @@ and the audit tests still pass, then put the fix's diff in "fix" (do not commit)
 phase('Critic')
 const results = reviewed.filter(Boolean)
 const critic = await agent(`${CTX}
-Two earlier finders of this review (areas holdings and takebacks) left their findings in /tmp/claude-0/s/301116028638/scratchpad/sp17/review_findings_holdings.json and review_findings_takebacks.json; fixes for them are being made now. Read them as part of the review.
+Two earlier finders of this review (areas holdings and takebacks) left their findings in plans/progress/money-gaps/review/review_findings_holdings.json and review_findings_takebacks.json (in your worktree at ${HEAD}: read those two files of that folder, and no other). Round 1's builders fixed them on this branch (round1a.js): check that each fix is right and complete, as part of the review.
 A review of the commits between ${MAIN} and ${HEAD} found and verified these (by area):
 ${JSON.stringify(results.map(r => ({ area: r.area, findings: r.found.findings.map(f => ({ id: f.id, commit: f.commit, severity: f.severity, claim: f.claim })), verdicts: r.verdicts.map(v => ({ id: v.id, verdict: v.verdict, severity: v.severity })) })), null, 1)}
 You are the completeness critic. What did the review NOT check that could still be wrong in these commits? For example:

@@ -2,8 +2,10 @@
 
 These build and run private copies of the real store. Everything they touch is patient data: run them only in a private
 scratch folder (mode 700), with `python3 -I -B`, print aggregates only, never copy their outputs into the repository.
-Each script but `world_ingest.py` still names the old session's scratch folder in a constant near its top; point it at
-your own. `world_ingest.py` reads RW_PRIV and RW_TREE (below).
+Some scripts (`build_world2.py`, `build_img_ema.py`, `p2_serverless.py`, `three_cycles.sh`, `trace16.py`) still name the
+old session's scratch folder in a constant near their top: point it at your own. The others take their paths as
+arguments or from the environment: `world_ingest.py` reads RW_PRIV and RW_TREE (below), `cycle_run.py` F5_SRC, P2_DIR and
+P2_DB.
 
 What a world is and is not: it is the serverless site's store image (`/RemitWatch-state/store.sqlite.gz`) with EMA's
 reports read in, so it holds every 835, export and report the hosts read, and the detection a cycle runs on them. It does
@@ -37,9 +39,11 @@ The auditor that scores a run is `../claim_audit_a16.py` with the scripts in `..
 
 ## Downloading the store image and EMA's reports (as on 10 Dec 2026)
 
-Everything here is patient data. Keep it in one private folder outside the checkout, `$RW_PRIV` (`mkdir -p -m 700`), and
-use absolute paths only: a relative output path lands in the shell's folder, which may be the checkout. git ignores
-`*.sqlite`, `*.xlsx`, `*.csv` and `*.gz`, but never rely on that: add files to git by name, never with `git add -A`.
+Everything here is patient data. Keep it in one private folder outside the checkout, `$RW_PRIV`, made with the two
+folders the steps below write into: `(umask 077; mkdir -p "$RW_PRIV/world/audit" "$RW_PRIV/world/reports")` (all of
+them mode 700). Use absolute paths only: a relative output path lands in the shell's folder, which may be the checkout.
+git ignores `*.sqlite`, `*.xlsx`, `*.csv` and `*.gz`, but never rely on that: add files to git by name, never with `git
+add -A`.
 
 1. With the Dropbox connector, find the five files' ids (`id:...`): the store image `/RemitWatch-state/store.sqlite.gz`
    (the serverless site's state folder) and EMA's four reports in `/Trizetto Data/Trizetto/AR and Collections Reports
@@ -48,13 +52,14 @@ use absolute paths only: a relative output path lands in the shell's folder, whi
    dl.dropboxusercontent.com, which the environment allows (`*.dl.dropboxusercontent.com`, since 10 Dec).
 3. Fetch each with curl reading its link from a config file, never from the command line: write `url = "<link>"` and
    `output = "<absolute path in $RW_PRIV>"` into a mode-600 file in `$RW_PRIV`, run `curl -sS --fail -K <that file>`,
-   then delete the file. Never print, log or write a link anywhere else. Keep each report's own file name (the readers
-   record it).
+   then delete the file. Never print, log or write a link anywhere else. Write the image into `$RW_PRIV/world/` and
+   each report straight into `$RW_PRIV/world/reports/` under its own file name (the readers record it): a link works
+   once, so an output path that fails costs a new link.
 4. Check each against the content_hash the connector gave for it: `python3 -I -B plans/tools/dbx_hash.py <file> ...`
    prints Dropbox's content hash of each, by its place in the arguments. On 10 Dec the five came to 512 MB and all
    five matched.
-5. `gunzip -c <the image> > $RW_PRIV/world/audit/world.sqlite`, and put the four reports, and nothing else, in
-   `$RW_PRIV/world/reports/` (world_ingest.py reads every file there).
+5. `gunzip -c <the image> > $RW_PRIV/world/audit/world.sqlite`. `$RW_PRIV/world/reports/` must hold the four reports
+   and nothing else (world_ingest.py reads every file there).
 6. `RW_PRIV=$RW_PRIV RW_TREE=<a worktree of main at 92ec0681> python3 -I -B plans/tools/world/world_ingest.py`
    (`git worktree add --detach <folder> 92ec0681` makes the tree). That is the world the private word list
    (`../privwords/`) and world3 (`../world3/`) start from. About 30 minutes in all.

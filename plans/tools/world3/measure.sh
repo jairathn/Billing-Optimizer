@@ -7,14 +7,28 @@
 #        <ema_ledger.sqlite> <out dir> <original world.sqlite>
 # ORIGINAL is the world whose Work now the measured one is compared with: for a branch, main's measured copy of the same
 # world (measure main first with KEEP_COPY=1); for main's own run, "-" (no comparison: an uncycled world has no
-# work_state column). Paths may be relative: they are made absolute before the script moves into OUT.
+# work_state column). TREE, WORLD, LEDGER and ORIGINAL may be relative (they are made absolute before the script moves
+# into OUT). OUT must be an absolute path outside any git work tree (a folder in $RW_PRIV: the copy is patient data), and
+# each run needs an OUT of its own (for example $RW_PRIV/m_main, then $RW_PRIV/m_head): the run writes its copy into OUT
+# before it compares, so a branch measured into main's OUT would replace main's copy. The script stops on either.
+# The billers' lists leave out the owner's work (the tree's detect.OWNER_WORK_SIGNALS, written to OUT/owner_signals.txt):
+# on ORIGINAL's side too when ORIGINAL is another run's copy (its owner_signals.txt beside it), else on this side only
+# (a world from before the owner's line, whose billers' list still held those items).
 set -e
 umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
 [ -n "${5:-}" ] || { echo "usage: measure.sh TREE WORLD LEDGER OUT ORIGINAL_WORLD|-"; exit 2; }
 abs() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$PWD/$1" ;; esac; }
-TREE=$(abs "$1"); WORLD=$(abs "$2"); LEDGER=$(abs "$3"); OUT=$(abs "$4"); ORIG=$5
+case "$4" in /*) ;; *) echo "measure.sh: OUT must be an absolute path (a folder in \$RW_PRIV)"; exit 2 ;; esac
+TREE=$(abs "$1"); WORLD=$(abs "$2"); LEDGER=$(abs "$3"); OUT=$4; ORIG=$5
 [ "$ORIG" = - ] || ORIG=$(abs "$ORIG")
+p=$OUT; while [ ! -d "$p" ]; do p=$(dirname "$p"); done
+if git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "measure.sh: OUT is inside a git work tree: give a folder in \$RW_PRIV"; exit 2
+fi
+if [ "$ORIG" != - ] && [ "$(realpath -m "$ORIG")" = "$(realpath -m "$OUT/world.sqlite")" ]; then
+  echo "measure.sh: ORIGINAL is this OUT's own copy: give each run an OUT of its own"; exit 2
+fi
 [ -z "${RW_PRIVATE:-}" ] || RW_PRIVATE=$(abs "$RW_PRIVATE")
 for f in "$WORLD" "$LEDGER"; do [ -f "$f" ] || { echo "measure.sh: no such file: $f"; exit 2; }; done
 [ -d "$TREE/remitwatch" ] || { echo "measure.sh: not a code tree: $TREE"; exit 2; }
@@ -33,9 +47,14 @@ F5_SRC=$TREE P2_DIR=$OUT P2_DB=world.sqlite python3 -I -B "$HERE/../world/cycle_
 python3 -I -B "$HERE/apply_api.py" "$TREE" "$OUT/world.sqlite" "$OUT" "${RW_CODES:-77600,96904}" > rule_out.txt 2>&1
 F5_SRC=$TREE P2_DIR=$OUT P2_DB=world.sqlite python3 -I -B "$HERE/../world/cycle_run.py" 2026-11-24 > cycle2_out.txt 2> cycle2_err.txt
 t1=$(date +%s)
+mkdir -p -m 700 "$OUT/tmp"
+OWNERS='import sys; sys.path.insert(0, sys.argv[1]); import remitwatch.detect as d; print(",".join(d.OWNER_WORK_SIGNALS))'
+TMPDIR=$OUT/tmp python3 -I -B -c "$OWNERS" "$TREE" > owner_signals.txt ||
+  { echo "measure.sh: cannot read detect.OWNER_WORK_SIGNALS from $TREE"; exit 1; }
 GOLD=/nonexistent; [ -n "${RW_PRIVATE:-}" ] && GOLD="$RW_PRIVATE/gold.json"
 if [ "$ORIG" = - ]; then echo "no ORIGINAL: no list comparison" > gold_out.txt; else
-GOLD_EXCLUDE_AFTER=SECOND_RATE,OLD_FEE_SCHEDULE,CONTRACT_RATE_GAP,MA_BELOW_MEDICARE,MPPR_POLICY,CHARGE_BELOW_RATE,PROVIDER_RATE_GAP,EMA_DENIAL_AS_CONTRACTUAL,FEE_SKIM \
+BEFORE=; [ -f "$(dirname "$ORIG")/owner_signals.txt" ] && BEFORE=$(cat "$(dirname "$ORIG")/owner_signals.txt")
+GOLD_EXCLUDE_BEFORE=$BEFORE GOLD_EXCLUDE_AFTER=$(cat owner_signals.txt) \
   python3 -I -B "$HERE/gold_check.py" "$ORIG" "$OUT/world.sqlite" 2026-11-24 "$GOLD" > gold_out.txt || echo "gold_check failed: gold_out.txt"
 fi
 python3 -I -B "$HERE/../probes/audit_probe.py" "$TREE" "$OUT/world.sqlite" "$OUT/ema_ledger.sqlite" 2026-11-24 "$OUT/tmp_audit" > audit_out.json 2> audit_err.txt

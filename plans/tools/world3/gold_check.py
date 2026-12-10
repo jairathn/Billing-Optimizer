@@ -19,11 +19,18 @@ def load(p):
         sys.exit(f"gold_check: {p.rsplit('/', 1)[-1]} has no {', '.join(missing)} column: compare with a world a cycle ran on")
     return {r[0]: r[1:] for r in c.execute(q, (today,))}, c
 a, ca = load(orig); b, cb = load(new)
-import os
-_ex = set(x for x in os.environ.get("GOLD_EXCLUDE_AFTER", "").split(",") if x)
-if _ex:   # the billers' list after a change that moves these signals to the owner's line (owner-work)
-    b = {k: v for k, v in b.items() if v[0] not in _ex}
-    print("after: leaving out the owner's work:", ",".join(sorted(_ex)))
+# The billers' lists leave out the owner's work (detect.OWNER_WORK_SIGNALS: such an item stays in work_state work_now on
+# the owner's line). GOLD_EXCLUDE_AFTER filters NEW's list; GOLD_EXCLUDE_BEFORE filters ORIG's, when ORIG is a world of
+# the same kind (measure.sh sets it when ORIG is another run's copy). A world from before the owner's line existed keeps
+# those items on its billers' list: leave GOLD_EXCLUDE_BEFORE empty there, so that they show as having left.
+for _name, _var in (("before", "GOLD_EXCLUDE_BEFORE"), ("after", "GOLD_EXCLUDE_AFTER")):
+    _ex = set(x for x in os.environ.get(_var, "").split(",") if x)
+    if _ex:
+        if _name == "before":
+            a = {k: v for k, v in a.items() if v[0] not in _ex}
+        else:
+            b = {k: v for k, v in b.items() if v[0] not in _ex}
+        print(f"{_name}: leaving out the owner's work:", ",".join(sorted(_ex)))
 d = lambda cents: f"${(cents or 0)/100:,.2f}"
 for name, src in (("before", a), ("after", b)):
     print(f"Work now {name}: {len(src)} items, shortfall {d(sum(x[2] or 0 for x in src.values()))}, sort value {d(sum(x[3] or 0 for x in src.values()))}")

@@ -9,11 +9,13 @@ BASE=0a348cbde803af6ba5895dfbc38ae27afd7ca387
 if [ $# -gt 0 ]; then ALL=("$@"); else
   ALL=(g-writeoffs g-short_payments g-takebacks g-holdings g-states g-detection g-denials g2-unanswered g2-unposted
        g2-unposted_detect g2-unanswered_detect g3-second_audit g3-second_detect); fi
-B=()
+B=(); found=0
 for b in "${ALL[@]}"; do
-  git rev-parse -q --verify "refs/heads/$b" >/dev/null || { echo "$b: no such branch"; continue; }
+  git rev-parse -q --verify "$b^{commit}" >/dev/null || { echo "$b: no such branch"; continue; }
+  found=$((found + 1))
   [ "$(git rev-list --count "$BASE".."$b")" != 0 ] && B+=("$b")
 done
+[ "$found" != 0 ] || { echo "no branch found: run apply.sh first (or name the branches)"; exit 1; }
 WHERE='import re, sys
 CONST = re.compile(r"([A-Z][A-Z0-9_]+)\s*[:=]")
 lines = sys.stdin.read().split("\n"); out = []; enc = "(top)"
