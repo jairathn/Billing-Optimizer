@@ -875,3 +875,140 @@ def test_a_stale_decision_holds_an_open_balance_after_a_crossover_only_when_it_w
     got = {k: [x for x in v if x[0] == key] for k, v in _lines(kind.conn).items()}
     assert got[lst] == [(key, "open_balance_in_window", 3000, "F-961" if lst == "held" else None)], got
     assert sum(len(v) for v in got.values()) == 1, got
+
+
+# ================================================================================== holdings-2, second round: the day a decision came
+@pytest.mark.parametrize("item_on,decided,held", [
+    ("2026-03-05", "2026-03-06T15:00:00+00:00", False),   # let go the day after the first denial: the new one came later
+    ("2026-03-05", None, False),                           # no day of the decision on file: the day of its answer (Mar 5)
+    ("2026-03-05", "2026-06-05T15:00:00+00:00", True),    # let go after the new denial came: that decision is about it
+    ("2026-06-01", None, True),                            # the item answered the new denial itself (no decision day)
+])
+def test_a_stale_decision_never_holds_a_denial_that_came_after_it(kind, item_on, decided, held, monkeypatch):
+    """Bill 601's 99213 (usual $90) was denied CO-197 on Mar 5 on claim C001, and a person let that item go; the rules no
+    longer raise it. On Jun 1 the payer denied the service again, CO-16 on claim C002, and no item is about that denial
+    (detection raises a new denial as a new matter: detect.save, so a missing item is a detection miss). A decision made
+    before the newest denial, on an item raised on an answer before it, was not about it: a $90 gap with no item. A
+    decision on or after the newest denial, or on an item raised on it, holds it."""
+    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-03-05", TB_BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
+    remit(c, "2026-06-01", TB_BILL + "C002", [("99213", 150, 0, [("CO", "16", 150)], TB_SVC)])
+    _line_item(c, "F-den-601", TB_BILL + "C001", TB_SVC, item_on, status="dismissed", work_state="done", stale=1,
+               status_changed_at=decided)
+    kind.reopen()
+    a = audit(kind.conn, "2026-07-01")
+    lines = _lines(kind.conn)
+    if held:
+        assert lines["held"] == [(TB_KEY, "denial_in_window", 9000, "F-den-601")] and not lines["gap"], lines
+        assert (a["coverage"]["missed"], a["coverage"]["held_by_reason"]) == (0, 1)
+    else:
+        assert lines["gap"] == [(TB_KEY, "denial_in_window", 9000, None)] and not lines["held"], lines
+        assert (a["coverage"]["missed"], a["coverage"]["held_by_reason"]) == (1, 0)
+        assert a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 9000}]
+
+
+@pytest.mark.parametrize("item_on,decided,held", [
+    ("2026-09-01", "2026-09-02T15:00:00+00:00", False),   # decided a month before EMA wrote off the denial
+    ("2026-09-01", None, False),                           # no day of the decision on file: its answer's day (Sep 1)
+    ("2026-10-01", None, True),                            # the item was raised on the denial EMA wrote off
+    ("2026-09-01", "2026-10-01T15:00:00+00:00", True),    # decided the day EMA wrote it off
+])
+def test_a_stale_decision_never_holds_a_write_off_of_a_denial_that_came_after_it(kind, item_on, decided, held, monkeypatch):
+    """Bill 501's 99213 ($90 usual): EMA wrote off its denial (CO-197) by its posting rule on Oct 1. A person let go a denial
+    item of the service the rules no longer raise. A decision made before that denial, on an item raised before it, was not
+    about it: a $90 gap. One on or after it, or on an item raised on it, holds it."""
+    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
+    c = kind.conn
+    usual(c)
+    _written_off(c, 501, SVC, "2026-10-01", code="197", cls="auth", group="Testcare Health", payer="TESTCARE HEALTH")
+    _line_item(c, "F-501", BILL + "C001", SVC, item_on, signal="DENIED_AUTH", category="denial", status="dismissed",
+               work_state="done", stale=1, status_changed_at=decided)
+    kind.reopen()
+    audit(kind.conn)
+    lines = _lines(kind.conn)
+    key = f"{BILL}|{SVC}|99213"
+    if held:
+        assert lines["held"] == [(key, "auto_written_off_appealable", 9000, "F-501")] and not lines["gap"], lines
+    else:
+        assert lines["gap"] == [(key, "auto_written_off_appealable", 9000, None)] and not lines["held"], lines
+
+
+@pytest.mark.parametrize("status,auto,held", [
+    ("resolved", None, False),                      # marked Paid: the payment came, the very money the takeback took
+    ("dismissed", None, True),                      # let go after the takeback: the person's decision on that money
+])
+def test_a_denial_marked_paid_after_a_takeback_never_holds_it(kind, status, auto, held, monkeypatch):
+    """Bill 601's 99213 was denied on Mar 5, paid $90 on Mar 10 and taken back on May 1, with no TAKEBACK item. A person
+    decided the denial's item on May 3, after the takeback's day (before its 835 could have come); the rules no longer raise
+    it. Marked Paid, it says the payment came, which is the money the takeback took: it can never own that loss (the
+    owner's rule 2), a $90 gap. Let go on that day, it is the person's decision on the service's money and holds it."""
+    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-03-05", TB_BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
+    _paid_then_taken(c, n=601)
+    _line_item(c, "F-den-601", TB_BILL + "C001", TB_SVC, "2026-03-05", status=status, auto_note=auto, work_state="done",
+               stale=1, status_changed_at="2026-05-03T15:00:00+00:00")
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    lines = _lines(kind.conn)
+    if held:
+        assert lines["held"] == [(TB_KEY, "taken_back_in_window", 9000, "F-den-601")] and not lines["gap"], lines
+    else:
+        assert lines["gap"] == [(TB_KEY, "taken_back_in_window", 9000, None)] and not lines["held"], lines
+        assert a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 9000}]
+
+
+def test_a_denial_since_the_payment_marked_paid_still_holds_its_takeback(kind):
+    """Bill 601's 99213: paid $90 on Mar 10, taken back on May 1. The payer denied the service on Apr 1 on claim C002, after
+    the payment: detection reads that denial as the takeback's work. A person marked its item Paid on Apr 2, and the rules no
+    longer raise it: the decision on the takeback's own work holds it."""
+    c = kind.conn
+    usual(c)
+    _paid_then_taken(c, n=601)
+    remit(c, "2026-04-01", TB_BILL + "C002", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
+    _line_item(c, "F-den-601", TB_BILL + "C002", TB_SVC, "2026-04-01", status="resolved", work_state="done", stale=1,
+               status_changed_at="2026-04-02T15:00:00+00:00")
+    kind.reopen()
+    audit(kind.conn, "2026-06-01")
+    lines = _lines(kind.conn)
+    assert lines["held"] == [(TB_KEY, "taken_back_in_window", 9000, "F-den-601")] and not lines["gap"], lines
+
+
+def test_a_stale_decision_holds_the_write_off_emas_posting_made_after_it_of_the_denial_it_decided(kind, monkeypatch):
+    """Bill 501's 99213 ($90 usual) was denied CO-197 in the 835 of Oct 1, and a person let its item go on Oct 2; the rules no
+    longer raise it. EMA posted that denial, and wrote it off by its posting rule, on Oct 5: the same denial, posted after
+    the payer's check. Its day is the 835's answer (Oct 1), so the decision holds the write-off: no gap."""
+    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)])
+    _written_off(c, 501, SVC, "2026-10-05", code="197", cls="auth", group="Testcare Health", payer="TESTCARE HEALTH")
+    _line_item(c, "F-501", BILL + "C001", SVC, "2026-10-01", signal="DENIED_AUTH", category="denial", status="dismissed",
+               work_state="done", stale=1, status_changed_at="2026-10-02T15:00:00+00:00")
+    kind.reopen()
+    audit(kind.conn)
+    lines = _lines(kind.conn)
+    assert not lines["gap"] and lines["held"] and all(x[3] == "F-501" for x in lines["held"]), lines
+    assert all(x[0] == f"{BILL}|{SVC}|99213" for x in lines["held"]), lines
+
+
+@pytest.mark.parametrize("item_on,held", [("2026-06-01", True), ("2026-03-05", False)])
+def test_a_stale_decision_on_a_level_denied_with_no_day_on_file_is_dated_by_its_answer(kind, item_on, held):
+    """Bill 601's 99213 was denied CO-16 on Jun 1. A person let go an item about a level denied (a downcoding), with no day
+    of the decision on file, and the rules no longer raise it. Raised on that denial, it holds the line; raised on an answer
+    of Mar 5, before the denial, it was not about it: a $90 gap."""
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-06-01", TB_BILL + "C002", [("99213", 150, 0, [("CO", "16", 150)], TB_SVC)])
+    _line_item(c, "F-lvl-601", TB_BILL + "C002", TB_SVC, item_on, signal="DOWNCODE_LEVEL_DENIED", category="downcoding",
+               status="dismissed", work_state="done", stale=1)
+    kind.reopen()
+    audit(kind.conn, "2026-07-01")
+    lines = _lines(kind.conn)
+    if held:
+        assert lines["held"] == [(TB_KEY, "denial_in_window", 9000, "F-lvl-601")] and not lines["gap"], lines
+    else:
+        assert lines["gap"] == [(TB_KEY, "denial_in_window", 9000, None)] and not lines["held"], lines
