@@ -27,8 +27,8 @@ scratch folder held that matters is in `plans/progress/money-gaps/` (below).
    (plans/tools/world3/measure.sh), then run plans/tools/probes/audit_probe.py and gap_holdings.py on each, and the two
    draft probes in `money-gaps/probes/` once reviewed. Each kind's gap in lines and dollars, before and after: that is
    what this work moves, and the 95 it is measured against.
-6. Verify the three kinds whose verifiers never ran (written off by EMA, never answered, never posted), and map the
-   second payer and the open balance: run `money-gaps/workflows/gap_diagnosis_2.js` again with its paths edited (below).
+6. Done on 10 Dec: written off by EMA, never answered and never posted are verified, and the second payer with the open
+   balance is mapped and verified (`gap_diagnosis_3.js`; the catalog below). Their fixes are marked next.
 7. An independent review of the commits (a fresh reader given the diff and the rules, not these notes), the private-word
    docs test, then the release, with the owner's yes (HANDOFF's "Releasing").
 
@@ -243,47 +243,130 @@ scenarios/writeoffs_scenarios.py). Each way's verdict and the fix it proposes ar
 - **AW9** (key mismatch, medium). Key mismatch: an item holds the line under another bill (the audit never reads its link index), or the line takes another payer's group. *Status: verified. Next: (a) find the item through the posting trace (ema_line_payments.check_no to claims.trace_number, same date, code and patient key) when nothing holds the line's own key; (b) take the window's payer group from the payer that denied, not EMA's primary payer.*
 - **AW10** (audit overcounts, low). EMA lines that are not insurer money: voided, charge reversed, product or patient-side rows. *Status: part built, e731bc59 (a charge EMA reversed). Left: a void with its charge kept needs a named holding ('voided in EMA'), never a gap and never dropped.*
 
-### Never answered (`unanswered_in_filing_limit`): 10 ways, mapped only (its verifier did not run)
+### Never answered (`unanswered_in_filing_limit`): 10 ways, verified on 10 Dec (readers/reproduce_unanswered_in_filing_limit.json)
 
-- **NA1** (detection misses, high). One line of a claim the payer answered on its other lines has no answer: every never-answered pass is claim-level. *Status: verify first.*
-- **NA2** (audit overcounts, high). The audit adds the appeal window to every line; detection dates Medicare and claims not sent on time by the first-filing limit. *Status: verify first.*
-- **NA3** (audit overcounts, high). Detection's clock is later than the audit's: a claim sent again, first sent long after its charge, or not due by the feeds' last day. *Status: verify first.*
-- **NA4** (detection misses, high). A payer that answers rarely is read as a stopped feed; G8 says nothing about what it skips. *Status: verify first.*
-- **NA5** (key mismatch, high). A listed claim item names the line's EMA claim, but the audit looks it up under another key ('link:<n>' or another bill) and never reads the link index. *Status: verify first.*
-- **NA6** (audit overcounts, high). The visit was answered on another EMA claim, or under another bill or patient key (a duplicate EMA claim, a visit billed again). *Status: verify first.*
-- **NA7** (detection misses, high). A claim whose newest EMA status is an old Rejected or not-sent status falls between G8 and the rejected and not-sent checks. *Status: verify first.*
-- **NA8** (owner question, medium). G8 hides a whole claim when any line has a product row or a row whose payer is 'Patient'. *Status: the owner's question.*
-- **NA9** (state closes, medium). A claim item the states closed or set aside while one line is still open. *Status: verify first.*
-- **NA10** (audit overcounts, medium). An 835 line dated only by a service period or the claim's dates: the audit never sees the answer. *Status: verify first.*
+- **NA1** (detection misses, high). One line of a claim the payer answered on its other lines has no answer: every never-answered pass is claim-level. *Status: verified (reproduced); next, detection: a line-level never-answered rule (a new check: its design first), and the audit's part NA1c (a G2211 beside a visit billed with modifier 25, as `_cov_denials` reads it).*
+- **NA2** (audit overcounts, high). The audit adds the appeal window to every line; detection dates Medicare and claims not sent on time by the first-filing limit. *Status: verified; next, the audit: date the line by the deadline detection uses (one helper for both).*
+- **NA3** (audit overcounts, high). Detection's clock is later than the audit's: a claim sent again, first sent long after its charge, or not due by the feeds' last day. *Status: verified (short-lived); next, the audit: the due date as detection works it out, a line not yet due held as waiting.*
+- **NA4** (detection misses, high). A payer that answers rarely is read as a stopped feed; G8 says nothing about what it skips. *Status: verified; next, detection: count what G8 skips (a quiet payer, an old Production) in dollars; whether 'unseen' counts as held is the owner's question.*
+- **NA5** (key mismatch, high). A listed claim item names the line's EMA claim, but the audit looks it up under another key ('link:<n>' or another bill) and never reads the link index. *Status: verified; next, the audit: file a listed claim item under its EMA claim's key too.*
+- **NA6** (audit overcounts, high). The visit was answered on another EMA claim, or under another bill or patient key (a duplicate EMA claim, a visit billed again). *Status: verified for a copy of the visit; next, the audit: a line answered on another EMA claim of the same patient is counted apart (charge within 2%, same part).*
+- **NA7** (detection misses, high). A claim whose newest EMA status is an old Rejected or not-sent status falls between G8 and the rejected and not-sent checks. *Status: verified; next, detection: an old Rejected or not-sent status is listed as never answered.*
+- **NA8** (owner question, medium). G8 hides a whole claim when any line has a product row or a row whose payer is 'Patient'. *Status: the owner's question (verified: detection drops the claim, the audit counts the line).*
+- **NA9** (state closes, medium). A claim item the states closed or set aside while one line is still open. *Status: partly verified: the state-closes mechanism is refuted; the gap is NA1's, through EMA's postings; next, detection with NA1.*
+- **NA10** (audit overcounts, medium). An 835 line dated only by a service period or the claim's dates: the audit never sees the answer. *Status: verified; next, the audit: date a line by its service period as detection does (archive.LINE_DAY_SQL), in the answers and in never posted.*
 
-### Never posted (`era_payment_not_posted`): 11 ways, mapped only (its verifier did not run)
+### Never posted (`era_payment_not_posted`): 11 ways and 2 more found, verified on 10 Dec (readers/reproduce_era_payment_not_posted.json)
 
-- **NP1** (detection misses, high). C4 judges only the last 365 days; the audit judges every 2025 payment in Production's span. *Status: verify first.*
-- **NP2** (detection misses, high). Several standing 835s carry one check number: EMA's check is given to one, and C4 skips the others. *Status: verify first.*
-- **NP3** (detection misses, medium). C4 cancels a short payment against another check's over-posting by the same payer within 60 days. *Status: verify first.*
-- **NP4** (detection misses, high). C4's floors: a posted-short check with less than $25 left after K8, and a never-posted remainder of $1 or less, are dropped. *Status: verify first.*
-- **NP5** (other, high). A listed multi-claim payment that turns 365 days old leaves the list: the self-check lets it go as 'facts changed'. *Status: verify first.*
-- **NP6** (detection misses, medium). C4 needs every claim's date of service inside Production's service box; the audit judges the claims it can see. *Status: verify first.*
-- **NP7** (audit overcounts, medium). The audit's whole check sums every 835 of a number across payers and years, so a reused number inflates the shortfall. *Status: verify first.*
-- **NP8** (audit overcounts, low). Lines the audit cannot compare or net, counted as money to post, that C4 explains or reaches only through its gates. *Status: verify first.*
-- **NP9** (other, medium). Production older than 14 days: C4 lists nothing, but the audit still judges with the old report's checks. *Status: verify first.*
-- **NP10** (detection misses, medium). An 835 with no trace number: C4 never reads it, and the audit counts it whole. *Status: verify first.*
-- **NP11** (state closes, medium). A REMIT_NOT_POSTED item exists but holds nothing: done by P4, or stale after a person worked it. *Status: verify first.*
+- **NP1** (detection misses, high). C4 judges only the last 365 days; the audit judges every 2025 payment in Production's span. *Status: verified; next, detection (C4 judges every payment in Production's span).*
+- **NP2** (detection misses, high). Several standing 835s carry one check number: EMA's check is given to one, and C4 skips the others. *Status: verified; next, detection (a check number carried by several 835s).*
+- **NP3** (detection misses, medium). C4 cancels a short payment against another check's over-posting by the same payer within 60 days. *Status: verified; next, detection (offset a short only by the same claim's over-posting).*
+- **NP4** (detection misses, high). C4's floors: a posted-short check with less than $25 left after K8, and a never-posted remainder of $1 or less, are dropped. *Status: partly verified; next, detection for the floors once the owner sets them (the $25 floor is a setting).*
+- **NP5** (other, high). A listed multi-claim payment that turns 365 days old leaves the list: the self-check lets it go as 'facts changed'. *Status: verified; next, the self-check (`_facts_of`: an item about a payment keeps its fingerprint).*
+- **NP6** (detection misses, medium). C4 needs every claim's date of service inside Production's service box; the audit judges the claims it can see. *Status: verified; next, detection (coverage per claim). Its reverse, NP6b (a payment line whose service date no Production covers, counted as a gap), is an audit overcount: next, the audit.*
+- **NP7** (audit overcounts, medium). The audit's whole check sums every 835 of a number across payers and years, so a reused number inflates the shortfall. *Status: verified; next, the audit (`_whole_checks` keyed by check and payer).*
+- **NP8** (audit overcounts, low). Lines the audit cannot compare or net, counted as money to post, that C4 explains or reaches only through its gates. *Status: case 1 refuted, case 2 not tested, cases 3 and 4 verified; next, the audit (a $0 or NON remittance funds nothing; a provider-level adjustment's reference resolved).*
+- **NP9** (other, medium). Production older than 14 days: C4 lists nothing, but the audit still judges with the old report's checks. *Status: verified: (a) the owner's question (is an old Production blind?), (b) is NP5.*
+- **NP10** (detection misses, medium). An 835 with no trace number: C4 never reads it, and the audit counts it whole. *Status: verified; next, detection (judge a payment with no trace by its claims).*
+- **NP11** (state closes, medium). A REMIT_NOT_POSTED item exists but holds nothing: done by P4, or stale after a person worked it. *Status: partly verified; next, the audit (a check with no trusted link) and the self-check (NP5's fix).*
+- **NP12** (detection misses, and the audit mislabels it; found by the verifier). A check EMA posted all but a small
+  part of (inside C4's tolerance): C4 lists nothing, and the audit puts the short part in its 'posted to other lines'
+  note, though EMA posted it nowhere. *Status: verified; next, the audit (only what EMA posted over the 835 elsewhere
+  is moved) and detection (K8 on the check's claims before the tolerance).*
+- **NP-L** (audit misattribution; found by the verifier). For never posted, `_line_entries` looks an item up by service,
+  so an unrelated item on the same service (an underpayment) holds the payment's line or names its holding.
+  *Status: verified; next, the audit (look the payment up first; only the posting signal holds it).*
+
+### A second payer never billed and an open balance (`secondary_not_billed`, `open_balance_in_window`): 21 and 8 ways, verified on 10 Dec
+
+Mapped (readers/map_second_payer.json) and reproduced (readers/reproduce_second_payer.json) in one pass. The OB ways are
+the SB ways seen from the open balance (each names the SB way it shares). Small money (45 lines, $1,729 and 35 lines, $793
+on 8 Dec): built after the larger kinds.
+
+- **SB1** (audit overcounts). C22: the second payer's last day, which the audit counts from EMA's posting of the first
+  payer's payment and detection from the date of service. *Status: verified; next, the audit (dated as detection dates
+  it, by the owner's C22 default of 2 Dec).*
+- **SB2** (audit overcounts). The second payer's $0 answer or denial in an 835 status the audit ignores (1, 4, 19, 22,
+  23), most often a second payer on file that is no longer real. *Status: verified; next, the audit.*
+- **SB3** (detection misses). The first payer's payment is in EMA but no 835 answers the key (basis 'ema'): a paper
+  check, an 835 missing from the feed, or the 835 under another bill, date or code than EMA's. *Status: verified;
+  next, detection.*
+- **SB4** (owner question). 209 money (the patient cannot be billed; a next payer may be) on a line EMA wrote off or
+  still holds. *Status: verified; the owner's question and next, detection.*
+- **SB5** (state closes). The second payer paid the claim's whole share in one posting on another line of the EMA
+  claim (the state closes the item as done). *Status: verified; next, the audit.*
+- **SB6** (audit overcounts). The patient paid the share, but EMA's balance is still open (a write-down never posted,
+  or a misposting). *Status: verified; next, the audit.*
+- **SB7** (audit overcounts). The second payer on file is the first payer's own company: a duplicate entry, or another
+  product of the same company (a supplement sold by the MA plan's company). *Status: verified; next, the audit (the
+  same payer matched as detection matches it); a true second policy with the same payer is a sample question.*
+- **SB8** (owner question). G2211 and 99024, which detection leaves out of the second-payer rule (one line's item, the
+  E/M's, works a multi-line claim). *Status: verified; the owner's question (G2211); until then the audit holds the
+  line by a listed second-payer item on the same bill and date.*
+- **SB9** (key mismatch). Key mismatch on the claim map: a link-map conflict, a link held only by the A/R's claim ids,
+  or a stale ema_lines.bill. *Status: verified; next, detection.*
+- **SB10** (detection misses). EMA's line is flagged (flags & 17): a product row, or any 'Patient' row posted on the
+  claim's link. *Status: verified; next, detection.*
+- **SB11** (audit overcounts). The second payer paid on the patient's other EMA claim (another bill for the same date
+  and code). *Status: verified; next, the audit.*
+- **SB12** (detection misses). Another patient with the same keyed name, seen the same day for the same code and paid
+  by another payer, stops detection (it joins on the name alone). *Status: verified; next, detection.*
+- **SB13** (detection misses). A line the first payer recoded (SVC06): detection keys the adjudicated code, while EMA
+  holds the billed code. *Status: verified in part; next, detection.*
+- **SB14** (audit overcounts). The patient's spending account paid the share through the first payer (PR-187), which
+  the audit ignores. *Status: verified; next, the audit.*
+- **SB15** (audit overcounts). Self pay or the patient named as the second payer. *Status: verified; next, the audit
+  (detection's self-pay pattern, shared).*
+- **SB16** (audit overcounts). Medicaid by the owner's EMA payer aliases (and learned aliases), which only detection
+  reads. *Status: verified; next, the audit.*
+- **SB17** (other). The two crossover waits differ: a status 1 claim that names a carrier, or EMA's posting older than
+  the newest 835. *Status: verified; next, the audit.*
+- **SB18** (other). Another payer id of the same group still paid on the key, or reversed under another id:
+  detection's other_paid ignores the group. *Status: verified; next, detection.*
+- **SB19** (key mismatch). A claim-level item for the second payer's claim holds only one line: its row names one code
+  and date. *Status: verified; next, the audit.*
+- **SB20** (state closes). Other automatic closures and stale items: can't check, an archive 'done' hint, hindsight, a
+  person-billed item closed on a payment found on another claim, a stale item nobody decided. *Status: verified in
+  part; next, the audit.*
+- **SB21** (other). Operational: the secondary-not-billed step failed (_ema_step catches the error), EMA reports are
+  absent, or the audit read data newer than the last analysis. *Status: verified in part; next, the audit.*
+- **OB1** (audit overcounts). C22 on a crossover: the supplement's limit (365 days, how it counts a second claim
+  unknown), counted by the audit from EMA's posting of Medicare's payment and by detection from the date of service.
+  *Status: verified; next, the audit (as SB1).*
+- **OB2** (audit overcounts). The crossover carrier (supplement) answered $0 or denied with status 1, 4, 19, 22 or 23,
+  and EMA posted nothing of it: an old supplement, Plan G's Part B deductible, a COB denial. *Status: verified; next,
+  the audit.*
+- **OB3** (state closes). The supplement's payment for the whole claim is posted on one line; the other lines show a
+  balance (the state closes them done). *Status: verified; next, the audit.*
+- **OB4** (audit overcounts). The supplement paid on the patient's other EMA claim (another bill), or another patient
+  of the same name was paid that day. *Status: verified; next, the audit (as SB11) and detection (as SB12).*
+- **OB5** (owner question). G2211's coinsurance after a crossover, which the supplement often covers in the E/M line's
+  posting. *Status: verified; the owner's question.*
+- **OB6** (key mismatch). Detection cannot find EMA's line (map conflict, flags & 17, a recoded code) and the
+  crossover names no carrier, or Production does not reach the date of service. *Status: verified; next, detection.*
+- **OB7** (other). The 45-day wait, when EMA's last posting is older than the newest 835 (a reprocessing EMA has not
+  posted). *Status: verified; next, the audit.*
+- **OB8** (audit overcounts). The SB mirrors on a crossover: the MA plan crossing to its own company's product, self
+  pay, the patient paid the share, PR-187, Medicaid by the owner's aliases. *Status: verified; next, the audit (as
+  SB6, SB7, SB14, SB15 and SB16).*
 
 ## The material in plans/progress/money-gaps/
 
 - `readers/`: the readers' results as JSON. `map_<kind>.json`: each way's mechanism, the code on both sides (file and
   function), a proposed fix and its risk. `reproduce_<kind>.json`: each way's invented-data test and its verdict
-  (takebacks, denials, short payments and, since 9 Dec, written off by EMA). Invented NPIs in them are written as "an
-  invented NPI".
+  (takebacks, denials, short payments, written off by EMA, and since 10 Dec never answered, never posted and the
+  second payer with the open balance; `map_second_payer.json` maps the last two kinds together). Invented NPIs in them
+  are written as "an invented NPI".
 - `scenarios/`: the reproducers' pytest files for takebacks, denials and short payments (two files and a helper), kept
   for reading. Each asserts the gaps that existed at main's 92ec068, so several fail on the branch by design (the fixes
   removed those gaps). pytest never collects them here. To run them, copy each into `tests/` under the name it was
   written with (the short-payment files import each other by these names): `takebacks_scenarios.py` as
   `test_scratch_gapdiag_takebacks.py`, `denials_scenarios.py` as `test_scratch_gapdiag_denials.py`,
   `short_payments_scenarios.py` as `test_scratch_gapdiag_short_payments.py`, `short_payments_more_scenarios.py` as
-  `test_scratch_gapdiag_short_payments_probes.py`, `writeoffs_scenarios.py` as `test_scratch_gapdiag_writeoffs.py`, and
-  `gapdiag_sp_helpers.py` as it is. Delete the copies after.
+  `test_scratch_gapdiag_short_payments_probes.py`, `writeoffs_scenarios.py` as `test_scratch_gapdiag_writeoffs.py`,
+  `unanswered_scenarios.py` as `test_scratch_gapdiag_unanswered.py`, `unposted_scenarios.py` as
+  `test_scratch_gapdiag_unposted.py`, `second_payer_scenarios.py` as `test_scratch_gapdiag_second_payer.py`, and
+  `gapdiag_sp_helpers.py` as it is. Delete the copies after. The three newest assert what the head 0c2e56d2 did.
 - `probes/`: two aggregate probes for the private copy, drafts never run: `takeback_gaps.py` (the takeback gap by
   mechanism) and `short_pay_mechanisms.py` (the short-payment gap by mechanism, through detection's own checks). Review
   each before running it (they must print aggregates only, and open the copy without writing it), run them with
@@ -291,5 +374,8 @@ scenarios/writeoffs_scenarios.py). Each way's verdict and the fix it proposes ar
 - `workflows/`: the two workflow scripts that ran the readers. `gap_diagnosis_1.js` (takebacks, denials, short
   payments: map, reproduce, critic) ran whole except its critic. `gap_diagnosis_2.js` (written off by EMA, never
   answered, never posted, second payer with open balance) mapped three kinds before a usage limit stopped it: its
-  second-payer map, its reproducers and its critic did not run. Before running either again, edit SCRATCH and TREE at the
-  top to folders of the new session, and point TREE at a checkout of the branch.
+  second-payer map, its reproducers and its critic did not run. `gap_diagnosis_3.js` (10 Dec) verified written off by
+  EMA, never answered and never posted, and mapped and verified the second payer with the open balance; its critic did
+  not run (a usage limit). `money_gaps_build.js` builds the fixes marked next, one agent per kind in its own worktree,
+  each reviewed. Before running any again, edit the scratch and tree paths at the top to folders of the new session,
+  and point the tree at a checkout of the branch.
