@@ -1,4 +1,4 @@
-# Work in progress, checkpoint of 10 Dec 2026, 12:40 UTC: not merged, not reviewed
+# Work in progress, checkpoint of 10 Dec 2026, 23:55 UTC: not merged, round 1a under way
 
 Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
 branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
@@ -15,6 +15,12 @@ and not yet committed when it stopped (tests and code of the item in hand, not r
 (`tests/test_scratch_*`, `*.keep`) were left out; a change to a tracked file of that name is kept. At 18:40 the hardened
 `save.sh` saved the same work again: the same patches, now with zero commit ids and full blob ids, so a later save of
 unchanged work gives the same files in any clone (`.gitignore` keeps save.sh's working folders out of git).
+
+Checkpoint of 23:55 (the next session's, on the owner's go-ahead of 10 Dec): the builders were restarted one script at a
+time, round 1a first. By 23:55 it had added three commits to g-takebacks (0009 to 0011: tests for takebacks-5 and TB9),
+committed holdings-2 in g-holdings (0003) and written the takeback state in g-states (0001); its review step was still
+running, so g-takebacks and g-holdings hold work in hand again. `save.sh` now writes `uncommitted.diff` with full blob
+ids too, so it is the same file in any clone.
 
 ## What each folder holds
 

@@ -1,5 +1,5 @@
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 446946aa..b2158d56 100644
+index 446946aab5c91488661e9b8236df83d6469e9943..b2158d56caafe98f71df89d3e2bec14fd2449712 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5913,7 +5913,8 @@ class _Facts:
@@ -113,7 +113,7 @@ index 446946aa..b2158d56 100644
              ln = {"key": "|".join(key), "category": "secondary_not_billed", "reason": "209_to_second_payer", "payer_group": own_group,
                    "month": key[1][:7], "cents": int(c209), "deadline": deadline, "held": _held(idx, key)}
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index ba8e0625..c379f425 100644
+index ba8e06250fc9902a0f3ff9821892417ca0f7a3f3..c379f4251454df2c748b8912bb29b55d5ac6d044 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
 @@ -476,6 +476,115 @@ def test_OB1_a_supplements_year_on_a_crossover_counts_from_the_date_of_service(k

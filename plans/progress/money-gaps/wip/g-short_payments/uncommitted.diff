@@ -1,5 +1,5 @@
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 59ea1ac8..78957a17 100644
+index 59ea1ac80859634ff3c0460af2593c417fb14de5..78957a1716ed1df8950fe31273b24cdd313f8768 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7199,13 +7199,15 @@ def _second_end(conn: sqlite3.Connection, second: str, svc: str | None, first_pa
@@ -257,7 +257,7 @@ index 59ea1ac8..78957a17 100644
          grp, kind = _group_kind(name, cfi)
          key = (bill_of(pcn), str(svc)[:10], code)
 diff --git a/tests/test_audit_more_short_payments.py b/tests/test_audit_more_short_payments.py
-index 1936edab..4d76905d 100644
+index 1936edab1c7c9d471b1543257a37b2059092f7c2..4d76905d13dc1c0e7c53b29330ad9f408187eb23 100644
 --- a/tests/test_audit_more_short_payments.py
 +++ b/tests/test_audit_more_short_payments.py
 @@ -1,5 +1,5 @@

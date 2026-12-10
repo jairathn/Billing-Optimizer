@@ -1,0 +1,522 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 80296b1a5a57c5b759fab2c799fee0bb8c601350..884a4c1db38d0f257eeed49d92c624c43f632682 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5848,6 +5848,7 @@ class _Facts:
+         self.ema: dict[tuple, dict] = {}
+         self.past: list[tuple] = []          # (key, category, reason, payer group, month, cents, deadline, sized, charge)
+         self.timely: list[dict] = []         # timely-filing lines inside their window, waiting for _cov_timely's proof
++        self.sized: dict[tuple, bool] = {}   # (key, category): whether a denial line the rule dated was sized (denied_sized)
+         self.counted: dict[str, Counter] = {}    # {category: NOTE_FIGURES}: counted apart, never a line
+         self.part_paid: set[str] = set()     # the services counted apart as part paid (once each, whichever rule saw it)
+         self.plb: dict | None = None         # the payments' own adjustments, every dollar in a named bucket (_cov_fees)
+@@ -6032,6 +6033,11 @@ class _Facts:
+                         self._c209[(b, str(svc)[:10], code)] = int(cents)
+         return self._c209
+ 
++    def denied_sized(self, key: str) -> bool:
++        """Whether the denial rule (which runs before the takeback rule) counted the service a line sized by a usual amount,
++        inside its window or past it (a timely-filing denial, which waits for its proof, is not read here)."""
++        return self.sized.get((key, "denial_in_window")) is True
++
+     def note(self, category: str, **figures: int) -> None:
+         """Count something apart from the lines (NOTE_FIGURES), in the row of its category: never a line, never in the
+         dollars on the table."""
+@@ -6045,9 +6051,11 @@ class _Facts:
+         d = ln.get("deadline")
+         if not d:
+             return None
++        sized = ln.get("sized", True) is not False
++        if ln["category"] == "denial_in_window":
++            self.sized[(ln["key"], ln["category"])] = sized  # inside its window or past it (denied_sized: TB10)
+         if d >= self.today:
+             return ln
+-        sized = ln.get("sized", True) is not False
+         self.past.append((ln["key"], ln["category"], ln.get("reason"), ln.get("payer_group"), ln.get("month"),
+                           int(ln.get("cents") or 0) if sized else 0, d, sized, _charge_of(ln)))
+         return None
+@@ -7515,19 +7523,25 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     # recoded the service paid it again: TB9, _replaced_payments), with its SVC01 (by its line's own key) and the patient's
+     # share it moved (one service a payer filed under two codes is read as one: TB14, _one_service), the units it paid
+     # (a usual amount is one unit's: the review's takebacks-1) and its line's key (whether it answered after another
+-    # payer's answer: _after_other_payer, the review's takebacks-3)
++    # payer's answer: _after_other_payer, the review's takebacks-3) and its charge (which answer a reversal undid:
++    # _standing, TB10 and TB15)
+     days: dict[tuple, list] = defaultdict(list)
+-    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st, tk, ck, pc, pr, n, lk in conn.execute(
++    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st, tk, ck, pc, pr, n, lk, charge in conn.execute(
+             """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.payer, s.cfi, s.plan, s.payer_id, s.st, s.tk, s.ck,
+-                      l.procedure_code, COALESCE(p.pr, 0), l.paid_units, s.line_key
++                      l.procedure_code, COALESCE(p.pr, 0), l.paid_units, s.line_key, s.charge
+                FROM temp.sc_svc s
+                JOIN (SELECT DISTINCT bill, svc FROM temp.sc_svc WHERE paid < 0) k ON k.bill = s.bill AND k.svc = s.svc
+                LEFT JOIN lines l ON l.line_key = s.line_key
+                LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key"""):
+         days[(b, str(svc)[:10])].append((code, str(paid_on), int(paid or 0), payer, cfi, plan, pid, st, tk, ck, svc, pc,
+-                                         int(pr or 0), float(n or 0), lk))
++                                         int(pr or 0), float(n or 0), lk, int(charge or 0)))
++    # the reasons of each of these answers (on its line, or at its claim's level for a line with none of its own): a second
++    # payer's share the first payer's denial left it nothing of (TB15), and a takeback its payer answered with a denial
++    # since (TB10)
++    why = _answer_reasons(conn, {(r[14], r[9]) for rows in days.values() for r in rows})
+     for (b, day), rows in list(days.items()):
+         rows, merged = _one_service(rows)
++        rows = _second_shares_owed_nothing(rows, why)
+         days[(b, day)] = rows
+         taken_codes = {r[0] for r in rows if r[2] < 0 and r[0] is not None}
+         for r in rows:
+@@ -7617,6 +7631,19 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+             if deadline and deadline >= facts.today:
+                 facts.note("taken_back_in_window", not_chased_n=1, not_chased_cents=int(min(taken, worth - left)))
+             continue
++        # the taking payer answered the service again since the payment it took back, and that answer stands: $0 with a
++        # denial reason. Its denial is the work on the service, as detection reads it (no TAKEBACK beside a new answer of
++        # the same payer: detect._taken_back_items), so the money is the denial rule's, judged by its reading of EMA, the
++        # patient's share and the denial's own window, and held by the denial's own items. One that put the service on the
++        # patient (PR-204 not covered by the plan, PR-96) is the patient's money, counted apart as the share a new answer
++        # moved is (TB10)
++        again = _redenied(d["rows"], grp, why)
++        if again == "denial" and facts.denied_sized("|".join(key)):
++            continue
++        if False:
++            if deadline and deadline >= facts.today:
++                facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, worth - left)))
++            continue
+         # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
+         # the patient owes, never the payer, settling the line with what came back by the same bars (the review's
+         # takebacks-5: money paid off the feed at 95% of the worth)
+@@ -7713,6 +7740,121 @@ def _newest_first(p: tuple) -> tuple:
+     return tuple("" if v is None else str(v) for v in p)
+ 
+ 
++def _answer_reasons(conn: sqlite3.Connection, answers: set[tuple]) -> dict[str, list[tuple]]:
++    """{line key: [(group, reason, cents)]}: the reasons of each answer (line key, claim key) _cov_takebacks reads, on its
++    line, or for a line with none of its own the reasons its payer wrote at the claim's level (the denial rule reads a
++    whole claim's denial the same way). One pass over the adjustments, the answers' keys in a temp table (a compact store
++    keeps no index on the adjustments); empty when the adjustments cannot be read."""
++    if not answers or not _has_table(conn, "adjustments"):
++        return {}
++    conn.execute("DROP TABLE IF EXISTS temp.sc_tbr")
++    own: dict[str, list] = defaultdict(list)
++    claim: dict[str, list] = defaultdict(list)
++    try:
++        conn.execute("CREATE TEMP TABLE sc_tbr (k TEXT, t TEXT)")
++        conn.executemany("INSERT INTO temp.sc_tbr (k, t) VALUES (?, ?)",
++                         sorted({(lk, "l") for lk, _ck in answers if lk} | {(ck, "c") for _lk, ck in answers if ck}))
++        conn.execute("CREATE INDEX temp.ix_sc_tbr ON sc_tbr(t, k)")
++        for lk, ck, g, rc, cents in conn.execute(
++                """SELECT a.line_key, a.claim_key, a.group_code, a.reason_code, COALESCE(a.amount_cents, 0) FROM adjustments a
++                   WHERE a.line_key IN (SELECT k FROM temp.sc_tbr WHERE t = 'l')
++                      OR (a.line_key IS NULL AND a.claim_key IN (SELECT k FROM temp.sc_tbr WHERE t = 'c'))"""):
++            if lk:
++                own[lk].append((str(g or ""), str(rc or ""), int(cents)))
++            else:
++                claim[ck].append((str(g or ""), str(rc or ""), int(cents)))
++    finally:
++        conn.execute("DROP TABLE IF EXISTS temp.sc_tbr")
++    return {lk: own.get(lk) or claim.get(ck) or [] for lk, ck in answers if lk}
++
++
++def _standing(rows: list[tuple], why: dict) -> list[tuple]:
++    """The answers of one code that still stand (rows as _cov_takebacks reads them): neither a reversal (claim status 22)
++    nor an answer a reversal undid. Each reversal, oldest first, undoes one answer of its own payer group with the same
++    charge, given on or before it and not undone yet: the one whose reasons it negates exactly first, then the one whose
++    payment it takes back, then one given before it over one of its own day, then the newest (as the states pair them:
++    states._pair_reversals). A payer's reversal never undoes another payer's answer."""
++    group = lambda r: _group_kind(r[3], r[4])[0]       # noqa: E731
++    undone: set[int] = set()
++    for x in sorted((r for r in rows if r[7] == "22"), key=lambda r: (r[1], str(r[14] or ""))):
++        mirror = sorted((g, c, -a) for g, c, a in why.get(x[14], []))
++        cands = [i for i, o in enumerate(rows) if i not in undone and o[7] != "22" and o[1] <= x[1] and group(o) == group(x)
++                 and abs(o[15]) == abs(x[15])]
++        if cands:
++            undone.add(max(cands, key=lambda i: (bool(mirror) and sorted(why.get(rows[i][14], [])) == mirror,
++                                                 rows[i][2] == -x[2], rows[i][1] < x[1], rows[i][1], str(rows[i][14] or ""))))
++    return [r for i, r in enumerate(rows) if r[7] != "22" and i not in undone]
++
++
++def _denies(reasons: list[tuple], *, counted: bool = False) -> bool:
++    """Whether an answer's reasons deny the service on the practice (CO, OA or PI, any amount above zero). `counted`: only
++    by a reason the denial rule counts (never a routine one, the reporting code 246 or the money for a next payer, 209,
++    nor a copy of an answer, CO-18 or B13: a payer restating a payment it made)."""
++    skip = ROUTINE_CARCS | EXCLUDED_DENIAL_CARCS | COPY_CARCS if counted else frozenset()
++    return any(g in ("CO", "OA", "PI") and a > 0 and c not in skip for g, c, a in reasons)
++
++
++def _second_shares_owed_nothing(rows: list[tuple], why: dict) -> list[tuple]:
++    """TB15: a second payer's share taken back rightly is no money. Of a day's rows (as _cov_takebacks reads them), a
++    payer group that took a payment back, every payment of which it gave as the second payer (claim status 2 or 3), after
++    the first payer's newest answer that stands (another payer group's, claim status 1 or 19, on or before its newest
++    takeback: _standing) paid nothing and put nothing on the patient (a denial on the practice: CO, OA or PI, and no PR),
++    owed no share: its rows of that code are left out, so its takeback is never a line. The money is the first payer's
++    denial, which the denial rule counts (the takeback no longer hides it on the service). A first payer that paid, put a
++    share on the patient, answered only after the takeback, or whose denial its reversal undid, leaves the takeback
++    standing, as detection's once.second_share_correct does (its state: second_share_taken_back_correctly); so does a
++    second payer's answer that forwarded the claim on (status 20), which detection never reads as a second payer's."""
++    group = lambda r: _group_kind(r[3], r[4])[0]       # noqa: E731
++    drop: set[tuple] = set()
++    for code in {r[0] for r in rows if r[2] < 0}:
++        mine = [r for r in rows if r[0] == code]
++        stand = None
++        for g in {group(r) for r in mine if r[2] < 0}:
++            pays = [r for r in mine if group(r) == g and r[2] > 0]
++            if not pays or any(r[7] not in ("2", "3") for r in pays):
++                continue
++            upto = max(r[1] for r in mine if group(r) == g and r[2] < 0)
++            stand = _standing(mine, why) if stand is None else stand
++            prior = [r for r in stand if group(r) != g and r[7] in ("1", "19") and r[1] <= upto]
++            if not prior:
++                continue
++            x = max(prior, key=lambda r: (r[1], str(r[14] or "")))
++            reasons = why.get(x[14], [])
++            if x[2] == 0 and not any(gr == "PR" and a > 0 for gr, _c, a in reasons) and _denies(reasons):
++                drop.add((code, g))
++    return [r for r in rows if (r[0], group(r)) not in drop] if drop else rows
++
++
++def _redenied(rows: list[tuple], grp: str, why: dict) -> str | None:
++    """TB10: how the payer group that took a service's payment back answered it again since: 'denial' when its newest
++    answer that stands (_standing), given after its newest payment on file (with none on file, on or after its first
++    takeback), is a first payer's answer (claim status 1, 19 or 4) that pays nothing and denies the service by a reason the
++    denial rule counts (_denies); 'patient' when such an answer puts it on the patient instead (PR, a reason other than
++    the deductible, coinsurance and copay, 1 to 3, which the takeback rule reads as a share moved), denying nothing on the
++    practice; else None (paid again, no new answer, its new answer undone, a copy of the payment, CO-18 or B13, or a $0
++    answer with only a routine reason: the takeback stands)."""
++    mine = [r for r in rows if _group_kind(r[3], r[4])[0] == grp]
++    pays = [r[1] for r in mine if r[2] > 0]
++    takes = [r[1] for r in mine if r[2] < 0]
++    if not takes:
++        return None
++    stand = _standing(mine, why)
++    if not stand:
++        return None
++    last = max(r[1] for r in stand)
++    newest = [r for r in stand if r[1] == last]
++    if (pays and last <= max(pays)) or (not pays and last < min(takes)):
++        return None                     # no answer since the payment taken back: the takeback is the work
++    if any(r[2] != 0 or r[7] not in FIRST_ANSWER for r in newest):
++        return None
++    reasons = [x for r in newest for x in why.get(r[14], [])]
++    if _denies(reasons, counted=True) and any(r[15] > 0 for r in newest):
++        return "denial"
++    if any(g == "PR" and a > 0 and c not in ("1", "2", "3") for g, c, a in reasons):
++        return "patient"
++    return None
++
++
+ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+     """TB14: one service a payer filed under two codes, read as one. A payer that writes the billed code in SVC06 on some
+     processings of a service and not on others (the audit keys a line by its SVC06, else its SVC01) files a payment under
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 6621b8e4a4f9234c672bc6de0dc4f2f3f190ae85..a0de98bdeb6b9ee77ccdcc2143d38334b3ce20f7 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -5,6 +5,10 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
+ - TB9: paid again under another code on the same claim (the payer recoded it, or a corrected claim replaced the code),
+   or billed again on another bill of the same patient and paid there; a denial of that new bill holds the line.
+ - TB14: one service a payer filed under two codes (its SVC06 on some processings only) is one takeback.
++- TB15: a second payer's share taken back after the first payer's standing denial (nothing paid, nothing on the patient)
++  was owed nothing: no takeback; the money is the first payer's denial.
++- TB10: the payer that took a payment back answered the service again with a denial: the denial rule's line (its window,
++  its items); an answer that put it on the patient (PR-204, PR-96) is the patient's, counted apart.
+ 
+ And the independent review's findings on the rule (plans/progress/money-gaps/review/), each under its id: takebacks-6, a
+ malformed 835 (a value missing) never stops the audit; takebacks-1, a takeback paid again is worth the usual amount of
+@@ -775,3 +779,297 @@ def test_a_recode_paid_as_second_payer_is_never_the_services_price(kind):
+     kind.reopen()
+     audit(kind.conn, ON)
+     assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0271|2026-03-02|11102", 8000)]
++
++
++# ================================================================== TB15: a second payer's share taken back rightly
++def _answer(c, on: str, paid: float, adj: list, *, status: str = "1", charge: float = 150, who: dict | None = None) -> str:
++    """One answer of ZZ00T0101C001's 99213 (Testcare's unless `who`); returns its line key."""
++    return remit(c, on, "ZZ00T0101C001", [("99213", charge, paid, adj, SVC_DAY)], status=status, **(who or {}))[0]
++
++
++def _second_share(c, first: str) -> None:
++    """Testcare (usual $90 for 99213) answered ZZ00T0101C001's 99213 ($150 charged) first, on Mar 5; OTHERPLAN paid $40 as
++    the second payer (claim status 2; $80 after a first payment) on Mar 20 and took it back on May 1. `first` says
++    Testcare's answers (and OTHERPLAN's before its payment)."""
++    usual(c)
++    co50, undo = [("CO", "50", 150)], [("CO", "50", -150)]
++    if first in ("co50", "co50_undone", "co50_denied_again", "co50_then_deductible", "co50_taken_as_first", "share_forwarded"):
++        _answer(c, "2026-03-05", 0, co50)
++    elif first == "co50_claim_level":
++        # the reason written at the claim's level only, none on the line
++        lk = _answer(c, "2026-03-05", 0, [])
++        tk, ck = c.execute("SELECT transaction_key, claim_key FROM lines WHERE line_key = ?", (lk,)).fetchone()
++        c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
++                     VALUES (?,?,NULL,'claim','CO','50',15000)""", (tk, ck))
++        c.commit()
++    elif first == "co50_whole_claim":
++        _answer(c, "2026-03-05", 0, co50, status="4")
++    elif first == "paid_no_share":
++        _answer(c, "2026-03-05", 10, [("CO", "45", 140)])
++    elif first == "deductible":
++        _answer(c, "2026-03-05", 0, [("CO", "45", 60), ("PR", "1", 90)])
++    elif first == "co50_after":
++        _answer(c, "2026-05-10", 0, co50)
++    elif first == "paid_then_denied":
++        # paid, denied on a new answer, then the payment reversed: the reversal undoes the payment, the denial stands
++        _answer(c, "2026-03-05", 90, [("CO", "45", 60)])
++        _answer(c, "2026-03-25", 0, co50)
++        _answer(c, "2026-04-01", -90, [("CO", "45", -60)], status="22", charge=-150)
++    elif first == "second_answered_first":
++        # OTHERPLAN answered $0 before Testcare's answer was on file, and reversed that answer: its reversal undoes its
++        # own answer, never Testcare's
++        _answer(c, "2026-03-03", 0, [("OA", "23", 150)], status="2", who=OTHER)
++        _answer(c, "2026-03-05", 0, co50)
++        _answer(c, "2026-03-15", 0, [("OA", "23", -150)], status="22", charge=-150, who=OTHER)
++    if first in ("co50_undone", "co50_denied_again", "co50_then_deductible"):
++        _answer(c, "2026-04-01", 0, undo, status="22", charge=-150)          # Testcare reversed its denial
++    if first == "co50_denied_again":
++        _answer(c, "2026-04-01", 0, co50)
++    elif first == "co50_then_deductible":
++        _answer(c, "2026-04-01", 0, [("CO", "45", 60), ("PR", "1", 90)])
++    status = {"co50_taken_as_first": "1", "share_forwarded": "20"}.get(first, "2")
++    share = 80 if first == "paid_no_share" else 40
++    _answer(c, "2026-03-20", share, [("CO", "45", 150 - share)], status=status, who=OTHER)
++    _answer(c, TAKEN_ON, -share, [("CO", "45", share - 150)], status="22", charge=-150, who=OTHER)
++
++
++@pytest.mark.parametrize("first,want", [
++    ("co50", [("denial_in_window", 9000)]),             # the first payer's denial is the money: its own line, at its usual
++    ("co50_claim_level", [("denial_in_window", 9000)]),  # the same written at the claim's level (the line has no reason)
++    ("co50_denied_again", [("denial_in_window", 9000)]),  # reversed and denied again: the new denial stands
++    ("paid_then_denied", [("denial_in_window", 9000)]),  # its payment reversed, its denial stands: the first payer's money
++    ("second_answered_first", [("denial_in_window", 9000)]),  # OTHERPLAN's reversal of its own $0 answer leaves Testcare's
++    ("paid_no_share", [("taken_back_in_window", 7000)]),  # the first payer paid $10: a payment, no denial (its $80 less $10)
++    ("deductible", [("taken_back_in_window", 4000)]),   # $90 on the patient's deductible: the second payer's share stands
++    ("co50_undone", [("taken_back_in_window", 4000)]),  # the denial reversed with no answer since: no standing answer
++    ("co50_then_deductible", [("taken_back_in_window", 4000)]),  # reversed and answered onto the deductible since
++    ("co50_after", [("taken_back_in_window", 4000)]),   # the denial came after the takeback: not the answer it relied on
++    ("none", [("taken_back_in_window", 4000)]),         # no first payer's answer on file
++    ("co50_taken_as_first", [("taken_back_in_window", 4000)]),  # OTHERPLAN paid as the first payer: its takeback is money
++    ("share_forwarded", [("taken_back_in_window", 4000)]),  # claim status 20: not read as a second payer's (as detection)
++    ("co50_whole_claim", [("taken_back_in_window", 4000)]),  # the claim denied as a whole (4): no answer detection reads
++])
++def test_a_second_payers_share_taken_back_after_the_first_payers_denial_is_the_denials_money(kind, first, want):
++    """TB15. A second payer (claim status 2 or 3) that took its share back after the first payer's newest standing answer
++    (claim status 1 or 19, no reversal of its own payer group undid it) on or before the takeback paid nothing and put
++    nothing on the patient (a CO, OA or PI denial, on the line or, for a line with no reason of its own, at the claim's
++    level) owed no share: its takeback is right, never a line. The money is the first payer's denial, which the denial
++    rule counts (the takeback's line no longer hides it on the service). A first payer that paid, put a share on the
++    patient, answered only after the takeback, or whose denial a reversal undid, or a payer that took back a share it
++    paid as the first payer or forwarded on (status 20), leaves the takeback standing, as detection's
++    once.second_share_correct does."""
++    c = kind.conn
++    _second_share(c, first)
++    kind.reopen()
++    audit(kind.conn, ON)
++    got = [(x["category"], x["cents"]) for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0101")]
++    assert got == want
++
++
++def _reversed_answer(c, case: str) -> None:
++    """Which answer of the service a reversal undid, as the states pair them (by payer group, charge, the reasons it
++    negates, then an answer before it over one of its own day, then the newest): Testcare's answers of ZZ00T0101C001's
++    99213, then OTHERPLAN's $40 share paid on Mar 20 (claim status 2) and taken back on May 1."""
++    usual(c)
++    ded = [("CO", "45", 60), ("PR", "1", 90)]
++    if case == "other_payers_bare_reversal":
++        # OTHERPLAN's $0 answer reversed with no reasons of its own: it undoes OTHERPLAN's answer, never Testcare's denial
++        _answer(c, "2026-03-03", 0, [("OA", "23", 150)], status="2", who=OTHER)
++        _answer(c, "2026-03-05", 0, [("CO", "50", 150)])
++        _answer(c, "2026-03-15", 0, [], status="22", charge=-150, who=OTHER)
++    elif case == "another_charge_reversed":
++        # a Testcare reversal of another charge ($175) reverses no answer on file: the denial stands
++        _answer(c, "2026-03-05", 0, [("CO", "50", 150)])
++        _answer(c, "2026-04-01", 0, [], status="22", charge=-175)
++    elif case == "bare_reversal_and_new_denial":
++        # the deductible answer reversed with no reasons beside a new CO-50 answer of the same day: the reversal undoes the
++        # answer given before it, the new denial stands
++        _answer(c, "2026-03-05", 0, ded)
++        _answer(c, "2026-04-01", 0, [], status="22", charge=-150)
++        _answer(c, "2026-04-01", 0, [("CO", "50", 150)])
++    elif case in ("denied_then_deductible", "deductible_then_denied"):
++        # two answers of Testcare, neither reversed: the newer is the one that stands
++        first, then = ([("CO", "50", 150)], ded) if case == "denied_then_deductible" else (ded, [("CO", "50", 150)])
++        _answer(c, "2026-03-05", 0, first)
++        _answer(c, "2026-04-01", 0, then)
++    elif case == "older_answer_reversed":
++        # the deductible answer of Mar 5 reversed on Apr 1 (its reasons negated) after a CO-50 answer of Mar 10: the denial
++        # stands, never undone in its place for being the newer
++        _answer(c, "2026-03-05", 0, ded)
++        _answer(c, "2026-03-10", 0, [("CO", "50", 150)])
++        _answer(c, "2026-04-01", 0, [(g, r, -a) for g, r, a in ded], status="22", charge=-150)
++    _answer(c, "2026-03-20", 40, [("CO", "45", 110)], status="2", who=OTHER)
++    _answer(c, TAKEN_ON, -40, [("CO", "45", -110)], status="22", charge=-150, who=OTHER)
++
++
++@pytest.mark.parametrize("case,want", [
++    ("other_payers_bare_reversal", ("denial_in_window", 9000)),
++    ("another_charge_reversed", ("denial_in_window", 9000)),
++    ("bare_reversal_and_new_denial", ("denial_in_window", 9000)),
++    ("older_answer_reversed", ("denial_in_window", 9000)),
++    ("deductible_then_denied", ("denial_in_window", 9000)),     # the newer answer, the denial, stands
++    ("denied_then_deductible", ("taken_back_in_window", 4000)),  # the newer answer put $90 on the patient: a share owed
++])
++def test_the_first_payers_answer_that_stands_decides_the_second_share(kind, case, want):
++    """TB15: the first payer's newest answer that stands decides. Its denial stands whatever reversal came beside it that
++    is not its own (another payer's, one of another charge, one that undid the answer before it or the one whose reasons
++    it negates): the second payer's share was owed nothing, and the money is the denial's. A newer answer that put the
++    service on the patient's deductible leaves the second payer a share: its takeback is money."""
++    c = kind.conn
++    _reversed_answer(c, case)
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert [(x["category"], x["cents"]) for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0101")] == [want]
++
++
++@pytest.mark.parametrize("first_on,want", [("2025-12-31", [("denial_in_window", 9000)]),
++                                           ("2026-01-06", [("taken_back_in_window", 4000)])])
++def test_a_second_share_taken_back_across_a_year_end(kind, first_on, want):
++    """TB15 across a year end: Testcare denied the Dec 29 service CO-50 on Dec 31 (or on Jan 6, after the takeback);
++    OTHERPLAN paid $40 as the second payer on Jan 2 and took it back on Jan 5."""
++    c = kind.conn
++    usual(c)
++    remit(c, first_on, "ZZ00T0102C001", [("99213", 150, 0, [("CO", "50", 150)], "2025-12-29")])
++    remit(c, "2026-01-02", "ZZ00T0102C001", [("99213", 150, 40, [("CO", "45", 110)], "2025-12-29")], status="2", **OTHER)
++    remit(c, "2026-01-05", "ZZ00T0102C001", [("99213", -150, -40, [("CO", "45", -110)], "2025-12-29")], status="22", **OTHER)
++    kind.reopen()
++    audit(kind.conn, "2026-03-01")
++    assert [(x["category"], x["cents"]) for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0102")] == want
++
++
++def test_the_first_payers_listed_denial_holds_the_service_once_the_second_share_is_set_aside(kind):
++    """TB15 held: the first payer's denial listed (Work now) holds the service once the second payer's share it left
++    nothing of is set aside: no gap, the denial listed at its usual $90, and the takeback row counts nothing."""
++    c = kind.conn
++    _second_share(c, "co50")
++    add_item(c, "F-first-denial", signal="DENIED_MEDICAL_NECESSITY", patient_control_number="ZZ00T0101C001", service_date=SVC_DAY,
++             procedure_code="99213", payment_date="2026-03-05", carc="50")
++    kind.reopen()
++    a = audit(kind.conn, ON)
++    assert [x for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0101")] == []
++    assert [(x["category"], x["cents"], x["finding_id"]) for x in gaps(kind.conn, lst="listed") if x["key"].startswith("ZZ00T0101")] == [
++        ("denial_in_window", 9000, "F-first-denial")]
++    assert a["rows"]["takebacks"]["listed_n"] == a["rows"]["takebacks"]["gap_n"] == 0
++
++
++# ==================================================================== TB10: the payer answered it again with a denial
++def _redenied(c, case: str, *, code: str = "99213", svc: str = SVC_DAY, paid_on: str = PAID_ON, taken_on: str = TAKEN_ON) -> None:
++    """Testcare (usual $90 for 99213, none for 11102) paid ZZ00T0201C001's `code` $90 and took it back with a reversal;
++    `case` says how it answered the service again (a claim of its own beside the reversal, unless said)."""
++    usual(c)
++    bill = "ZZ00T0201C001"
++    if case == "denied_before_payment":     # denied first, paid on appeal, then taken back: no answer since the payment
++        remit(c, plus(paid_on, -5), bill, [(code, 150, 0, [("CO", "50", 150)], svc)])
++    remit(c, paid_on, bill, [line(c, code, day=svc)])
++    tk = tk_of(c, remit(c, taken_on, bill, [back(c, code, day=svc)], status="22")[0])
++    again = {"co50": [("CO", "50", 150)], "co50_undone": [("CO", "50", 150)], "pr204": [("PR", "204", 150)],
++             "pr96": [("CO", "45", 50), ("PR", "96", 100)], "co45": [("CO", "45", 150)], "co18": [("CO", "18", 150)],
++             "co50_paid_again": [("CO", "50", 150)], "co50_and_pr204": [("CO", "50", 100), ("PR", "204", 50)],
++             "pr1_part": [("CO", "45", 120), ("PR", "1", 30)], "pr204_as_second": [("PR", "204", 150)],
++             "paid_part_pr204": [("PR", "204", 140)]}.get(case)
++    if case == "co50_before":               # denied on a remittance of its own, then the payment reversed
++        remit(c, plus(taken_on, -10), bill, [(code, 150, 0, [("CO", "50", 150)], svc)])
++    elif case == "co50_whole_claim":        # the claim denied as a whole (status 4)
++        add_claim(c, tk, bill, [(code, 150, 0, [("CO", "50", 150)], svc)], status="4")
++    elif again is not None:                 # (as the second payer: status 2)
++        add_claim(c, tk, bill, [(code, 150, 10 if case.startswith("paid_part") else 0, again, svc)],
++                  status="2" if case.endswith("as_second") else "1")
++    if case == "co50_undone":               # the payer reversed its denial since: no answer of it stands
++        remit(c, plus(taken_on, 20), bill, [(code, -150, 0, [("CO", "50", -150)], svc)], status="22")
++    elif case == "co50_paid_again":         # and paid it since
++        remit(c, plus(taken_on, 20), bill, [line(c, code, day=svc)])
++
++
++@pytest.mark.parametrize("case,want,to_patient", [
++    ("co50", [("denial_in_window", 9000)], 0),          # its denial is the money: the denial rule's line
++    ("co50_before", [("denial_in_window", 9000)], 0),   # denied before the reversal came: the same
++    ("co50_whole_claim", [("denial_in_window", 9000)], 0),  # the claim denied as a whole
++    ("pr204", [], 9000),                                # not covered by the plan: the patient's, counted apart
++    ("pr96", [], 9000),                                 # a non-covered charge on the patient: the same
++    ("co50_and_pr204", [("denial_in_window", 9000)], 0),  # a denial on the practice beside it: the denial's
++    ("co45", [("taken_back_in_window", 9000)], 0),      # a routine reason only (TB7's): the takeback stands
++    ("co18", [("taken_back_in_window", 9000)], 0),      # a copy of the payment: the payer restating it, the takeback stands
++    ("co50_undone", [("taken_back_in_window", 9000)], 0),   # its denial reversed since: no answer stands
++    ("co50_paid_again", [], 0),                         # paid again since: nothing to collect
++    ("denied_before_payment", [("taken_back_in_window", 9000)], 0),  # no answer since the payment taken back
++    ("none", [("taken_back_in_window", 9000)], 0),      # taken back and never answered again
++    ("pr1_part", [("taken_back_in_window", 6000)], 0),  # $30 on the deductible: a share moved, read as before ($60 owed)
++    ("pr204_as_second", [("taken_back_in_window", 9000)], 0),  # answered again as a second payer: no first answer
++    ("paid_part_pr204", [("taken_back_in_window", 8000)], 0),  # $10 paid again: a payment, $80 still owed by the payer
++])
++def test_a_takeback_its_payer_answered_again_with_a_denial_is_the_denials_money(kind, case, want, to_patient):
++    """TB10. The payer that took a payment back answered the service again since, and that answer stands: $0 with a denial
++    reason the denial rule counts. As detection reads it, the new answer is the work (no TAKEBACK beside it), so the
++    money is the denial rule's line (its reading of EMA, the patient's share, its window, held by the denial's items),
++    never a takeback beside it. One that put the service on the patient (PR-204, PR-96) is the patient's, counted apart
++    in the row's note. A routine reason only, a copy (CO-18), a denial undone since, a payment since, or no answer since
++    the payment leave the takeback as it was."""
++    c = kind.conn
++    _redenied(c, case)
++    kind.reopen()
++    a = audit(kind.conn, ON)
++    assert [(x["category"], x["cents"]) for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0201")] == want
++    r = a["rows"]["takebacks"]
++    assert (r.get("to_patient_n") or 0, r.get("to_patient_cents") or 0) == ((1, to_patient) if to_patient else (0, 0))
++
++
++def test_a_takeback_answered_again_with_a_denial_no_usual_amount_sizes_stays_a_takeback(kind):
++    """TB10 with no usual amount for the code (11102 at Testcare): the denial rule could count the service only with its
++    charge, never in the dollars, so the takeback's own $90, what was taken, stays the line."""
++    c = kind.conn
++    _redenied(c, "co50", code="11102")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert [(x["category"], x["cents"]) for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0201")] == [
++        ("taken_back_in_window", 9000)]
++
++
++@pytest.mark.parametrize("state,lst", [("work_now", "listed"), ("done", "held")])
++def test_a_takeback_answered_again_with_a_denial_is_held_by_the_denials_item(kind, state, lst):
++    """TB10 held: the denial's own item holds the service as its state says (Work now: listed; done: held by it), the
++    line the denial's, never the takeback's."""
++    c = kind.conn
++    _redenied(c, "co50")
++    add_item(c, "F-redenied", signal="DENIED_MEDICAL_NECESSITY", patient_control_number="ZZ00T0201C001", service_date=SVC_DAY,
++             procedure_code="99213", payment_date=TAKEN_ON, carc="50", work_state=state, status="open" if state == "work_now" else "resolved")
++    kind.reopen()
++    audit(kind.conn, ON)
++    got = [(x["category"], x["cents"]) for x in gaps(kind.conn, lst=lst) if x["key"].startswith("ZZ00T0201")]
++    assert got == [("denial_in_window", 9000)]
++
++
++def test_a_takeback_answered_again_with_a_denial_takes_the_denials_window(kind):
++    """TB10's window: Testcare paid on Jan 10, 2025, denied the service again on Nov 21, 2025 and took the payment back on
++    Dec 1, 2025. On May 25, 2026 the denial's window, from Nov 21, has closed while the takeback's, from Dec 1, has not:
++    the line is the denial's, past its window (as the denial's item expires), never a takeback still inside one."""
++    c = kind.conn
++    _redenied(c, "co50_before", svc="2025-01-06", paid_on="2025-01-10", taken_on="2025-12-01")
++    kind.reopen()
++    audit(kind.conn, "2026-05-25")
++    assert [x for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0201")] == []
++    assert [(x["category"], x["cents"], x["deadline"]) for x in gaps(kind.conn, lst="past_window")
++            if x["key"].startswith("ZZ00T0201")] == [("denial_in_window", 9000, "2026-05-20")]
++
++
++@pytest.mark.parametrize("on,to_patient", [("2026-05-25", 9000), ("2026-07-01", 0)])
++def test_a_takeback_answered_again_onto_the_patient_is_counted_apart_inside_its_window(kind, on, to_patient):
++    """TB10's patient part inside the takeback's window only: Testcare paid on Jan 10, 2025 and on Dec 1, 2025 took it back
++    and answered it again with PR-204. Counted apart as the patient's while the window from Dec 1 is open (May 25, 2026),
++    never once it has closed (Jul 1, 2026), as the share a new answer moved is."""
++    c = kind.conn
++    _redenied(c, "pr204", svc="2025-01-06", paid_on="2025-01-10", taken_on="2025-12-01")
++    kind.reopen()
++    a = audit(kind.conn, on)
++    assert [x for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0201")] == []
++    r = a["rows"]["takebacks"]
++    assert (r.get("to_patient_n") or 0, r.get("to_patient_cents") or 0) == ((1, to_patient) if to_patient else (0, 0))
++
++
++def test_a_takeback_answered_again_with_a_denial_across_a_year_end(kind):
++    """TB10 across a year end: a Dec 29, 2025 visit paid on Dec 31 and answered again on Jan 5, 2026 with the reversal and a
++    $0 CO-50: the denial's line."""
++    c = kind.conn
++    _redenied(c, "co50", svc="2025-12-29", paid_on="2025-12-31", taken_on="2026-01-05")
++    kind.reopen()
++    audit(kind.conn, "2026-03-01")
++    assert [(x["category"], x["cents"]) for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0201")] == [("denial_in_window", 9000)]

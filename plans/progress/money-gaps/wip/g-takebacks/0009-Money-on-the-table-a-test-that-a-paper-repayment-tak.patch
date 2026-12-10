@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 22:55:48 +0000
+Subject: [PATCH 09/11] Money on the table: a test that a paper repayment taken
+ back again on an 835 is no money (takebacks-5)
+
+The review of takebacks-5's commit found one part of the fix no test caught: in
+_what_stands, a reversal on an 835 after a paper check takes that check's money back when
+nothing of the payer's 835 payments still stands. With that line broken, every test still
+passed, and a $90 paper check the payer then took back on an 835 settled the line.
+
+The new test pays $90, takes it back, posts a $90 paper check, then reverses $90 (or $40)
+again on an 835: $90 (or $40) is still owed. It fails on the file store, the compact store
+and its image when the pool is not taken from. No code changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_more_takebacks.py | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index fe265a35d259bc7341b9ca37126e186886fb79a4..74baab6e9e130a8fd58a85fdb49a0418e97709fe 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -688,3 +688,20 @@ def test_a_takeback_paid_again_on_paper_is_listed_while_its_item_stays_open(kind
+     kind.reopen()
+     audit(kind.conn, ON)
+     assert takeback_rows(kind.conn) == ([] if cents is None else [("listed", "ZZ00T0191|2026-03-02|99213", cents, "F-paper")])
++
++
++@pytest.mark.parametrize("again,gap", [
++    (90, 9000),                              # the whole $90 paper check taken back again on an 835: $90 owed
++    (40, 4000),                              # $40 of it taken back again: $40 owed (what was taken, up to the worth)
++])
++def test_a_paper_repayment_a_later_835_reversal_takes_back_again_is_no_money(kind, again, gap):
++    """Takebacks-5 with a reversal after the paper check: $90 paid and taken back on May 1, a $90 paper check posted on
++    May 20 (it would settle the line alone), then on May 28 Testcare takes money back on an 835 again, with no payment of
++    its on the 835s still standing. That reversal takes the paper money back (_what_stands' pool): what is left of the
++    check is what came back, never the whole check."""
++    c = kind.conn
++    _paper(c, "in_full")
++    remit(c, "2026-05-28", "ZZ00T0191C001", [back(c, paid=again)], status="22")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0191|2026-03-02|99213", gap)]
+-- 
+2.43.0
+

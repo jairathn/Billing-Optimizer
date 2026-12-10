@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 23:13:49 +0000
+Subject: [PATCH] A takeback posted late in EMA no longer cancels the payment
+ back after it
+
+states.py's TAKEBACK rule (repaid_after_takeback) counted what came back as the payments after the takeback on checks no
+835 carries, less every negative posting after the first of them. A biller who posts the 835's recoupment after the paper
+repayment made that recoupment cancel the repayment: the item stayed in Work now though the money came back, while the
+self-audit read the line as settled. Each posting now carries the date of the 835 its check matches (transactions, by its
+primary key), and a negative posting on an 835 dated on or before the first repayment is not counted against it: it is the
+takeback the item already measures. A recoupment on a later 835, or a negative off any 835, still is. Tests on the file
+store, the compact store and its image: the late takeback with a full repayment, with a later 835 taking it again, with
+part refunded off the 835s, and with a small repayment. The review's takebacks-4.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/states.py                  |  20 +++--
+ tests/test_taken_back_late_posting.py | 104 ++++++++++++++++++++++++++
+ 2 files changed, 118 insertions(+), 6 deletions(-)
+ create mode 100644 tests/test_taken_back_late_posting.py
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index be6762227be570808f9dc3bff46a94ecb587ccde..ba1e8a85254a0fe783a910aca59eb5b5e3c30633 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -1078,13 +1078,18 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
+         if pcols:
+             in835 = "y.in_835" if "in_835" in pcols else "0"
+             tkey = "y.trace_key" if "trace_key" in pcols else "NULL"
+-            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk in conn.execute(
++            # 'trace_date': the date of the 835 that carries the posting's check (by its primary key, kept in a compact
++            # store too), so a takeback EMA posted late is told from one of money paid after it (the TAKEBACK rule)
++            tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = y.trace_key")
++                            if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
++            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td in conn.execute(
+                     f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835},
+-                               {'y.role' if 'role' in pcols else 'NULL'}, {tkey}
+-                        FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt"""):
++                               {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}
++                        FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt
++                        {tjoin}"""):
+                 pays.setdefault((lk, svc, cpt), []).append({"check": chk or "", "check_tail": tail(chk), "posted": posted, "payer": payer or "",
+                                                            "group": grp, "cents": cents or 0, "in_835": bool(i8), "role": role,
+-                                                           "trace_key": tk})
++                                                           "trace_key": tk, "trace_date": td})
+         if _table(conn, "ema_line_reasons"):
+             for lk, svc, cpt, grp, code, cls, payer, contr, nonc, first, last in conn.execute(
+                     """SELECT z.link, z.svc, z.cpt, z.grp, z.code, z.reason_class, z.payer, z.contractual, z.noncontractual,
+@@ -6458,11 +6463,14 @@ def _decide(fx: dict, today: str) -> dict:
+             # again since on a check no 835 on file carries (EMA posted it after the takeback), and what came back is still
+             # there: done. What came back is those payments less any money taken from the line after the first of them,
+             # never what EMA still holds of the payment the payer took (EMA may never have posted the takeback, or the payer
+-            # took only part of a payment)
++            # took only part of a payment). A negative posting on an 835 dated on or before that first payment is no taking of
++            # it: it is the takeback this item measures (or an earlier one) that the biller posted late (takebacks-4)
+             pays = fx["ema"]["pays"]
+             again = [p for p in pays if (p["cents"] or 0) > 0 and (p["posted"] or "") > str(tb["date"]) and not p.get("in_835")]
++            first = (again[0]["posted"] or "") if again else ""
+             back = (sum(p["cents"] or 0 for p in again)
+-                    + sum(p["cents"] or 0 for p in pays if (p["cents"] or 0) < 0 and (p["posted"] or "") > (again[0]["posted"] or ""))
++                    + sum(p["cents"] or 0 for p in pays if (p["cents"] or 0) < 0 and (p["posted"] or "") > first
++                          and not (p.get("in_835") and p.get("trace_date") and str(p["trace_date"])[:10] <= first[:10]))
+                     if again else 0)
+             if again and back >= 0.95 * int(tb.get("cents") or 0):
+                 p0 = again[0]
+diff --git a/tests/test_taken_back_late_posting.py b/tests/test_taken_back_late_posting.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..64f626c75a95ddcf0fbb77c39580b6969ced2bd1
+--- /dev/null
++++ b/tests/test_taken_back_late_posting.py
+@@ -0,0 +1,104 @@
++"""A takeback EMA posts late, after the payer's repayment (the review's takebacks-4). The TAKEBACK item's state closes a
++takeback as paid again on what came back after it (tests/test_taken_back_states.py): the payments posted after the takeback
++on checks no 835 carries, less what was taken from the line after the first of them. A biller often posts the 835's
++recoupment days or weeks late, after the paper repayment. That negative posting is the takeback the item already measures,
++not money taken from the repayment: it must not cancel the repayment. A recoupment on a later 835, dated after the
++repayment, still does. Every row is invented; each test runs on the server's file store, the serverless compact store and
++that store's image."""
++from __future__ import annotations
++
++import datetime as dt
++
++import pytest
++
++from remitwatch import detect, ema_reports as er
++from remitwatch.store import Store
++from tests import ema_fixtures as F
++from tests.test_states import SALT_HEX, charge, later, ledger, ln, load, new_store, pay, remit, state  # noqa: F401
++from tests.test_taken_back_states import _paid_then_taken
++
++D = dt.date
++
++
++@pytest.fixture(params=["file", "compact", "image"])
++def kind(request):
++    return request.param
++
++
++@pytest.fixture
++def kstore(kind, tmp_path):
++    if kind == "file":
++        s = new_store(str(tmp_path / "store.sqlite"))
++    else:
++        s = Store(":memory:", compact=True)
++        er.ensure_schema(s.conn)
++        detect.ensure_schema(s.conn)
++        s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
++        s.conn.commit()
++    yield s
++    s.close()
++
++
++def _state(kind, s, today):
++    """The item's state on the store, or, for the image, on the store rebuilt from its serialized image (as Vercel's
++    dashboard copy is)."""
++    if kind != "image":
++        return state(s, today=today)
++    img = Store.from_bytes(bytearray(s.to_bytes()))
++    try:
++        return state(img, today=today)
++    finally:
++        img.close()
++
++
++def _recouped_again(s, paid_on: str, cents: float) -> None:
++    """A later Blue Cross 835 (its check 3) that recoups `cents` from the visit's claim, naming it (WO)."""
++    remit(s, trace=F.check_no(3), paid_on=paid_on, claims=[{"pcn": F.claim_id(8), "lines": [ln("99212", 90, 50, [("CO", "45", 40)])]}],
++          plb=[("WO", f"Q{F.claim_id(1)}/123456789012399", cents)])
++
++
++def test_the_takeback_posted_after_the_repayment_does_not_cancel_it(kind, kstore, ledger, tmp_path):
++    """Blue Cross pays $34.00 (check 1) and recoups it on its 835 of April 20 (check 2). It repays $34.00 by paper check,
++    posted May 10; the biller posts the 835's recoupment (-$34.00 on check 2) on May 15. The money came back: done."""
++    _paid_then_taken(kstore)
++    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
++                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
++                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
++    st = _state(kind, kstore, "2026-05-18")
++    assert (st["work_state"], st["rule"]) == ("done", "repaid_after_takeback"), (st["rule"], st["state_basis"])
++    assert "$34.00" in st["state_basis"], st["state_basis"]
++
++
++def test_the_late_takeback_and_a_later_835_taking_the_repayment_leave_it_work_now(kind, kstore, ledger, tmp_path):
++    """The same, and Blue Cross's 835 of June 1 (check 3) recoups the $34.00 repayment, posted June 3: nothing came back
++    to stay. A recoupment on an 835 dated after the repayment takes it back."""
++    _paid_then_taken(kstore)
++    _recouped_again(kstore, "2026-06-01", 34.00)
++    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
++                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
++                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)),
++                                    pay(F.link_no(1), F.check_no(3), -34.00, posted=D(2026, 6, 3)), later(posted=D(2026, 6, 5))])
++    st = _state(kind, kstore, "2026-06-06")
++    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
++
++
++def test_the_late_takeback_and_a_refund_of_part_of_the_repayment_leave_it_work_now(kind, kstore, ledger, tmp_path):
++    """The late posting of the 835's recoupment, then $20.00 of the repayment taken back off any 835 (May 20): $14.00 of
++    the $34.00 stayed, under the bar. Still work now."""
++    _paid_then_taken(kstore)
++    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
++                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
++                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)),
++                                    pay(F.link_no(1), "PAPER-779", -20.00, posted=D(2026, 5, 20)), later(posted=D(2026, 5, 22))])
++    st = _state(kind, kstore, "2026-05-23")
++    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
++
++
++def test_a_small_repayment_with_the_late_takeback_stays_work_now(kind, kstore, ledger, tmp_path):
++    """Only $5.00 came back by paper check, then the 835's recoupment was posted late: $5.00 of $34.00, still work now."""
++    _paid_then_taken(kstore)
++    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
++                                    pay(F.link_no(1), "PAPER-778", 5.00, posted=D(2026, 5, 10)),
++                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
++    st = _state(kind, kstore, "2026-05-18")
++    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+-- 
+2.43.0
+

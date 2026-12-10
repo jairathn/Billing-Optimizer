@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 23:03:43 +0000
+Subject: [PATCH 10/11] Money on the table: tests for two parts of TB9 no test
+ caught (TB9)
+
+The review of TB9's commit broke each part of the rule on purpose. Two breaks passed every
+test, so two cases are added, each on the file store, the compact store and its image:
+
+- A second payer's share on the bill the service was billed again on (claim status 2) is
+  money that came back, but never the service's price: with Otherplan's usual $20 standing
+  in, the $90 takeback settled on $20. It stays worth $90, $70 left.
+- A recode is read against an answer that paid the code before the takeback. A claim that
+  answered the code again after it (17311 again beside 11102) is no first answer: a later
+  claim with 11102 and 17312 is a service of its own, never 17311 paid again.
+
+No code changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_more_takebacks.py | 35 ++++++++++++++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 74baab6e9e130a8fd58a85fdb49a0418e97709fe..2a2d02074e671e3f7b3c0c5dfbde2ae342a0aef2 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -705,3 +705,38 @@ def test_a_paper_repayment_a_later_835_reversal_takes_back_again_is_no_money(kin
+     kind.reopen()
+     audit(kind.conn, ON)
+     assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0191|2026-03-02|99213", gap)]
++
++
++# ======================================================================= TB9, parts the first tests did not reach (review)
++def test_a_second_payers_share_on_the_bill_billed_again_is_never_the_services_price(kind):
++    """TB9 (b): billed again on the patient's other bill, where Otherplan paid $20 as second payer (claim status 2). That
++    $20 came back, but a second payer's share is never the service's price: only a payer's first answer (claim status 1
++    or 19) stands in with its usual amount (Otherplan's usual $20 would settle the line). The service is still worth the
++    $90 taken: $70 left."""
++    c = kind.conn
++    usual(c, payer="OTHERPLAN HEALTH", payer_id="OP001", paid=20, start=460)
++    remit(c, PAID_ON, "ZZ00T0241C001", [line(c)])
++    remit(c, TAKEN_ON, "ZZ00T0241C001", [back(c)], status="22")
++    remit(c, "2026-05-20", "ZZ00T0242C001", [line(c, paid=20)], status="2", **OTHER)
++    patient(c, "ZZ00T0241C001")
++    patient(c, "ZZ00T0242C001")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks") if x["key"].startswith("ZZ00T0241")] == [
++        ("ZZ00T0241|2026-03-02|99213", 7000)]
++
++
++def test_a_claim_that_answered_the_code_again_after_the_takeback_is_no_first_answer_a_recode_replaced(kind):
++    """TB9 (a): a recode replaces the code a payment taken back paid, so the first answer it is read against paid the code
++    before the takeback. 17311 paid $90 on Mar 10 and taken back on May 1; with the reversal Testcare answers the claim
++    again, 17311 $10 beside 11102 $50 (the code answered again: no recode). On May 20 it pays 11102 and 17312 on a claim of
++    their own. Read against the May 1 answer (17311 gone, 17312 new) that would look like a recode, and its $80 would
++    settle the takeback; but 17311 was answered again on May 1, so 17312 is a service of its own: $10 came back, $80 left."""
++    c = kind.conn
++    remit(c, PAID_ON, "ZZ00T0251C001", [line(c, "17311")])
++    tk = tk_of(c, remit(c, TAKEN_ON, "ZZ00T0251C001", [back(c, "17311")], status="22")[0])
++    add_claim(c, tk, "ZZ00T0251C001", [line(c, "17311", paid=10), line(c, "11102", paid=50)])
++    remit(c, "2026-05-20", "ZZ00T0251C001", [line(c, "11102", paid=50), line(c, "17312", paid=80)])
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0251|2026-03-02|17311", 8000)]
+-- 
+2.43.0
+

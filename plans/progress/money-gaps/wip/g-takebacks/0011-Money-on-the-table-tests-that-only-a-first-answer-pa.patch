@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 23:11:02 +0000
+Subject: [PATCH 11/11] Money on the table: tests that only a first answer paid
+ again sets a takeback's price (TB9)
+
+Two more parts of TB9 no test caught when broken on purpose, each now tested on the file
+store, the compact store and its image:
+
+- A first answer (claim status 1) on the bill the service was billed again on is the
+  payer's answer again: the takeback is judged by that payer's usual amount ($40 of a usual
+  $60 settles it; $20 leaves $40 short).
+- A code that replaced the one taken back, paid by the payer as second payer (claim status
+  2), is money that came back but never the service's price: $80 left of the $90.
+
+No code changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_more_takebacks.py | 35 ++++++++++++++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 2a2d02074e671e3f7b3c0c5dfbde2ae342a0aef2..6621b8e4a4f9234c672bc6de0dc4f2f3f190ae85 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -740,3 +740,38 @@ def test_a_claim_that_answered_the_code_again_after_the_takeback_is_no_first_ans
+     kind.reopen()
+     audit(kind.conn, ON)
+     assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0251|2026-03-02|17311", 8000)]
++
++
++@pytest.mark.parametrize("paid,gap", [
++    (40, None),                              # $40 of Testcare's usual $60: half of it, settled (a short payment's rest)
++    (20, 4000),                              # $20 of the usual $60: $40 short of it, never the $70 left of the $90
++])
++def test_a_first_answer_on_the_bill_billed_again_is_judged_by_its_payers_usual_amount(kind, paid, gap):
++    """TB9 (b): billed again on the patient's other bill and paid there by Testcare as first payer (claim status 1). That
++    payment is the payer's answer again: the service is worth Testcare's usual amount for 99213 ($60, below the $90 taken
++    back), so $40 settles it at half, and $20 leaves $40 short of the usual."""
++    c = kind.conn
++    usual(c, paid=60, start=470)
++    remit(c, PAID_ON, "ZZ00T0261C001", [line(c)])
++    remit(c, TAKEN_ON, "ZZ00T0261C001", [back(c)], status="22")
++    remit(c, "2026-05-20", "ZZ00T0262C001", [line(c, paid=paid)])
++    patient(c, "ZZ00T0261C001")
++    patient(c, "ZZ00T0262C001")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks") if x["key"].startswith("ZZ00T0261")] == (
++        [] if gap is None else [("ZZ00T0261|2026-03-02|99213", gap)])
++
++
++def test_a_recode_paid_as_second_payer_is_never_the_services_price(kind):
++    """TB9 (a): with the reversal of 11102's $90, Testcare answers the claim again as second payer (claim status 2) and pays
++    11104 $10. That $10 came back, but a second payer's share is never the service's price (its usual $15 for 11104 would
++    settle the line): the service stays worth the $90 taken, $80 left."""
++    c = kind.conn
++    usual(c, code="11104", paid=15, start=480)
++    remit(c, PAID_ON, "ZZ00T0271C001", [line(c, "11102")])
++    tk = tk_of(c, remit(c, TAKEN_ON, "ZZ00T0271C001", [back(c, "11102")], status="22")[0])
++    add_claim(c, tk, "ZZ00T0271C001", [line(c, "11104", paid=10)], status="2")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0271|2026-03-02|11102", 8000)]
+-- 
+2.43.0
+

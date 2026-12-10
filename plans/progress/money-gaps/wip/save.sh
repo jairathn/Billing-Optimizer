@@ -39,10 +39,10 @@ for name in g-writeoffs g-short_payments g-takebacks g-holdings g-states g-detec
   tmp=$(mktemp -d "$HERE/.save.XXXXXX")
   if [ "$n" != 0 ]; then git -C "$w" format-patch -q --zero-commit --full-index "$BASE"..HEAD -o "$tmp"; fi
   {
-    git -C "$w" diff --binary --no-renames HEAD -- . "${SCRATCH[@]}"
-    git -C "$w" diff --binary --no-renames --diff-filter=a HEAD -- 'tests/test_scratch_*' '*.keep'
+    git -C "$w" diff --binary --full-index --no-renames HEAD -- . "${SCRATCH[@]}"
+    git -C "$w" diff --binary --full-index --no-renames --diff-filter=a HEAD -- 'tests/test_scratch_*' '*.keep'
     git -C "$w" ls-files -z --others --exclude-standard -- . "${SCRATCH[@]}" |
-      while IFS= read -r -d '' f; do (cd "$w" && git diff --binary --no-index -- /dev/null "$f") || true; done
+      while IFS= read -r -d '' f; do (cd "$w" && git diff --binary --full-index --no-index -- /dev/null "$f") || true; done
   } > "$tmp/uncommitted.diff"
   [ -s "$tmp/uncommitted.diff" ] || rm "$tmp/uncommitted.diff"
   if [ -z "$(ls -A "$tmp")" ]; then rmdir "$tmp"; tmp=; echo "$name: nothing to save, its folder left as it was"; continue; fi

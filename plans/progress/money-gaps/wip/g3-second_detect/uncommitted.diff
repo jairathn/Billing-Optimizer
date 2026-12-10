@@ -1,5 +1,5 @@
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 22d4f9b0..8ad75c8d 100644
+index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -15216,13 +15216,15 @@ class Detector:
@@ -273,7 +273,7 @@ index 22d4f9b0..8ad75c8d 100644
          # the first payer's own payment, or, for a crossover that names no carrier, the patient's one line of the date and
          # code (SB9, OB6: the share was on no list)
 diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
-index 663fbb74..5aeae915 100644
+index 663fbb7454e45d8bc6d23d4eed921b41782ff504..5aeae9154e512c4e0e9c7200d11b7404951c8adb 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
 @@ -15,6 +15,9 @@ test's name), each turned into the behaviour the rules have now:

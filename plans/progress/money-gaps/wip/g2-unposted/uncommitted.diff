@@ -1,5 +1,5 @@
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 6d14142c..674c8eca 100644
+index 6d14142ca72f683b31fcf8603346c365c06dabcd..674c8ecac1b460670101c017bcd14ed0cb318945 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6642,16 +6642,18 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
@@ -120,7 +120,7 @@ index 6d14142c..674c8eca 100644
      # what a payer that sent no 835 for this bill posted in EMA (a second payer that paid on paper) is not the 835s' money
      paper: dict[tuple, int] = defaultdict(int)
 diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
-index 5294c770..2108e306 100644
+index 5294c77086b3c3b92fb4ee9702ed956a9940ec75..2108e30662e04d63382d88317a0e9d6a2be387a4 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
 @@ -14,6 +14,9 @@ each fixed in the audit's own rule (never detection's code):
