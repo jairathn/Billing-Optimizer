@@ -1,0 +1,104 @@
+"""A takeback EMA posts late, after the payer's repayment (the review's takebacks-4). The TAKEBACK item's state closes a
+takeback as paid again on what came back after it (tests/test_taken_back_states.py): the payments posted after the takeback
+on checks no 835 carries, less what was taken from the line after the first of them. A biller often posts the 835's
+recoupment days or weeks late, after the paper repayment. That negative posting is the takeback the item already measures,
+not money taken from the repayment: it must not cancel the repayment. A recoupment on a later 835, dated after the
+repayment, still does. Every row is invented; each test runs on the server's file store, the serverless compact store and
+that store's image."""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+
+from remitwatch import detect, ema_reports as er
+from remitwatch.store import Store
+from tests import ema_fixtures as F
+from tests.test_states import SALT_HEX, charge, later, ledger, ln, load, new_store, pay, remit, state  # noqa: F401
+from tests.test_taken_back_states import _paid_then_taken
+
+D = dt.date
+
+
+@pytest.fixture(params=["file", "compact", "image"])
+def kind(request):
+    return request.param
+
+
+@pytest.fixture
+def kstore(kind, tmp_path):
+    if kind == "file":
+        s = new_store(str(tmp_path / "store.sqlite"))
+    else:
+        s = Store(":memory:", compact=True)
+        er.ensure_schema(s.conn)
+        detect.ensure_schema(s.conn)
+        s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
+        s.conn.commit()
+    yield s
+    s.close()
+
+
+def _state(kind, s, today):
+    """The item's state on the store, or, for the image, on the store rebuilt from its serialized image (as Vercel's
+    dashboard copy is)."""
+    if kind != "image":
+        return state(s, today=today)
+    img = Store.from_bytes(bytearray(s.to_bytes()))
+    try:
+        return state(img, today=today)
+    finally:
+        img.close()
+
+
+def _recouped_again(s, paid_on: str, cents: float) -> None:
+    """A later Blue Cross 835 (its check 3) that recoups `cents` from the visit's claim, naming it (WO)."""
+    remit(s, trace=F.check_no(3), paid_on=paid_on, claims=[{"pcn": F.claim_id(8), "lines": [ln("99212", 90, 50, [("CO", "45", 40)])]}],
+          plb=[("WO", f"Q{F.claim_id(1)}/123456789012399", cents)])
+
+
+def test_the_takeback_posted_after_the_repayment_does_not_cancel_it(kind, kstore, ledger, tmp_path):
+    """Blue Cross pays $34.00 (check 1) and recoups it on its 835 of April 20 (check 2). It repays $34.00 by paper check,
+    posted May 10; the biller posts the 835's recoupment (-$34.00 on check 2) on May 15. The money came back: done."""
+    _paid_then_taken(kstore)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
+    st = _state(kind, kstore, "2026-05-18")
+    assert (st["work_state"], st["rule"]) == ("done", "repaid_after_takeback"), (st["rule"], st["state_basis"])
+    assert "$34.00" in st["state_basis"], st["state_basis"]
+
+
+def test_the_late_takeback_and_a_later_835_taking_the_repayment_leave_it_work_now(kind, kstore, ledger, tmp_path):
+    """The same, and Blue Cross's 835 of June 1 (check 3) recoups the $34.00 repayment, posted June 3: nothing came back
+    to stay. A recoupment on an 835 dated after the repayment takes it back."""
+    _paid_then_taken(kstore)
+    _recouped_again(kstore, "2026-06-01", 34.00)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)),
+                                    pay(F.link_no(1), F.check_no(3), -34.00, posted=D(2026, 6, 3)), later(posted=D(2026, 6, 5))])
+    st = _state(kind, kstore, "2026-06-06")
+    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+
+
+def test_the_late_takeback_and_a_refund_of_part_of_the_repayment_leave_it_work_now(kind, kstore, ledger, tmp_path):
+    """The late posting of the 835's recoupment, then $20.00 of the repayment taken back off any 835 (May 20): $14.00 of
+    the $34.00 stayed, under the bar. Still work now."""
+    _paid_then_taken(kstore)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)),
+                                    pay(F.link_no(1), "PAPER-779", -20.00, posted=D(2026, 5, 20)), later(posted=D(2026, 5, 22))])
+    st = _state(kind, kstore, "2026-05-23")
+    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+
+
+def test_a_small_repayment_with_the_late_takeback_stays_work_now(kind, kstore, ledger, tmp_path):
+    """Only $5.00 came back by paper check, then the 835's recoupment was posted late: $5.00 of $34.00, still work now."""
+    _paid_then_taken(kstore)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "PAPER-778", 5.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
+    st = _state(kind, kstore, "2026-05-18")
+    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
