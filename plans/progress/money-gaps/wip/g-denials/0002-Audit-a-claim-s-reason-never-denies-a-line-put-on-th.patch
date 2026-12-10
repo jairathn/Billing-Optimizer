@@ -1,7 +1,7 @@
 From 13f9ff4b9b5d5a23a8dbbfcd81fcb04e6da828f4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:58:32 +0000
-Subject: [PATCH 2/5] Audit: a claim's reason never denies a line put on the
+Subject: [PATCH 2/7] Audit: a claim's reason never denies a line put on the
  patient's share (DN10)
 
 A payer can write a reason at the claim's level only (CO-16, say) on an

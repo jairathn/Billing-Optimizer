@@ -1,152 +1,292 @@
-diff --git a/remitwatch/codes.py b/remitwatch/codes.py
-index 5bd3599a..07156652 100644
---- a/remitwatch/codes.py
-+++ b/remitwatch/codes.py
-@@ -467,6 +467,12 @@ def names_medicaid_plan(name: str | None) -> bool:
-     return bool(MEDICAID_BRANDS.search(u)) and not _NOT_A_MEDICAID_BRAND.search(u)
- 
- 
-+# A payer's name that names the patient (self pay, cash, no insurance): no payer to bill. One pattern for detection's rules
-+# (detect.SELF_PAY: the second payer on file, the payer behind an open claim) and the self-audit's second-payer rule
-+# (selfcheck._cov_secondary), so the two sides can never read the same name two ways. Read on the name with its spaces made
-+# single (PRIVATE PAY)
-+SELF_PAY = re.compile(r"SELF|PATIENT|CASH|PRIVATE PAY|NO INSURANCE|UNINSURED", re.I)
-+
- def payer_kind_from_cfi(cfi: str | None, default: str) -> str:
-     """Refine kind with the claim filing indicator (CLP06)."""
-     if cfi == "16":
-diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index cf49a604..afb698f4 100644
---- a/remitwatch/detect.py
-+++ b/remitwatch/detect.py
-@@ -208,7 +208,7 @@ CORRECTABLE_APPEAL_SIGNALS = frozenset({"DENIED_AUTH", "DENIED_PROVIDER", "DENIE
- # Claims EMA shows sent and unpaid with no answer from the payer (Detector.run_ema_open_claims): how long a payer has to
- # answer before a claim counts as unanswered (Kentucky's prompt-pay law gives 30 days for a clean claim, KRS 304.17A-702).
- NO_ANSWER_DAYS = int(os.environ.get("REMITWATCH_NO_ANSWER_DAYS", "30") or 30)
--SELF_PAY = re.compile(r"SELF|PATIENT|CASH|PRIVATE PAY|NO INSURANCE|UNINSURED", re.I)
-+SELF_PAY = _codes.SELF_PAY          # the patient named as the payer: one pattern with the self-audit's (codes.py)
- # EMA's claim statuses, matched by words. The practice's exports use Payment Pending, Resolved/Paid, Resolved/Other,
- # Denied, Batched for Printing, Rejected, Ready for Posting, Invalid and Inactive/Voided (tests/test_workable.py pins how
- # each is read). EMA's "Claims State" column is a US state, never part of the status.
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 8483984a..3bc7735d 100644
+index 446946aa..b2158d56 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7106,8 +7106,9 @@ def _by_whole_check(facts: _Facts, lines: list[dict]) -> list[dict]:
+@@ -5913,7 +5913,8 @@ class _Facts:
+                                     c.payer_name AS payer, c.claim_filing_indicator AS cfi, l.line_key AS line_key,
+                                     l.patient_control_number AS pcn, COALESCE(l.charge_cents, 0) AS charge,
+                                     c.contract_class AS plan, c.payer_id AS payer_id, l.modifiers AS mods,
+-                                    l.transaction_key AS tk, l.claim_key AS ck
++                                    l.transaction_key AS tk, l.claim_key AS ck,
++                                    CASE WHEN TRIM(COALESCE(c.crossover_carrier_name, '')) <> '' THEN 1 ELSE 0 END AS carrier
+                              FROM lines l JOIN claims c ON c.claim_key = l.claim_key
+                              JOIN transactions t ON t.transaction_key = l.transaction_key
+                              WHERE COALESCE(t.superseded, 0) = 0 AND l.service_date >= ?""", (SERVICE_FROM,))
+@@ -5975,6 +5976,15 @@ class _Facts:
+                                     LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
+                                     WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", key).fetchall()
+ 
++    def names_carrier(self, key: tuple) -> bool:
++        """Whether a payment on a service (status 1 or 19, more than $0) came on a remittance that names the carrier the
++        payer sent the claim on to (NM1*TT): the payer crossed the claim over itself, as detection reads a crossover
++        (Detector.crossover_carrier), whatever the claim's status says."""
++        if not self.has_835:
++            return False
++        return self.conn.execute("""SELECT 1 FROM temp.sc_svc WHERE bill = ? AND svc = ? AND code = ? AND carrier = 1
++                                    AND paid > 0 LIMIT 1""", key).fetchone() is not None
++
+     def patient_share(self, key: tuple, group: str) -> int:
+         """What a payer group's answers to a service put on the patient's share (PR 1-3, a reversal's own taken back), as
+         the run's 835 table keys it: the patient's to pay, never the payer's."""
+@@ -7126,21 +7136,23 @@ def _first_paid_on(ans: list, own_group: Any, own_kind: Any) -> str | None:
+ 
  
  def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
-     """Second payer never billed (answer key R5, simplified): a 2025+ EMA line whose primary paid more than 30 days ago (in
--    EMA, or in an 835 on a check EMA never posted), with a second payer on file (not Medicaid), no money or answer from any
--    other payer in EMA or the 835s, and a balance left, inside the second payer's filing limit from that payment (a line
-+    EMA, or in an 835 on a check EMA never posted), with a second payer on file (not Medicaid, and not the patient: self
-+    pay, cash or no insurance, codes.SELF_PAY as detection reads the name), no money or answer from any other payer in EMA
-+    or the 835s, and a balance left, inside the second payer's filing limit from that payment (a line
-     past it is counted past its window). Worth the second payer's share as the 835s name it, where they answered the
-     service: the patient's share (PR 1-3 net of PR-187, the part the patient's spending account paid through the payer,
-     less what EMA shows the patient paid on the line, as detection's rule reads it, and nothing when that leaves $1 or
-@@ -7118,6 +7119,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+-    """Second payer never billed (answer key R5, simplified): a 2025+ EMA line whose primary paid more than 30 days ago (in
+-    EMA, or in an 835 on a check EMA never posted), with a second payer on file (not Medicaid, by the one test
++    """Second payer never billed (answer key R5, simplified): a 2025+ EMA line whose primary paid more than 30 days ago
++    (by its newest own 835 payment, a check EMA never posted included, as detection counts it; EMA's posting where no
++    835 paid it), 45 days where it crossed the claim over itself (a status 19, or a remittance that names the carrier,
++    as detection reads a crossover: open_balance_in_window), with a second payer on file (not Medicaid, by the one test
+     detection's rule calls: ema_reports.medicaid_payer; not the patient: self pay, cash or no insurance, codes.SELF_PAY
+     as detection reads the name; and not the first payer itself, matched as detection matches the two:
+     ema_checks._same_payer), no money or answer from any other payer in EMA or the 835s (the first payer's own answer
+     under any spelling of its group is its own: _own_payer), and a balance left, inside the second payer's filing limit
+-    as detection dates it (_second_end: from the first payer's newest own 835 payment, EMA's posting only where no 835
+-    paid it, and from the date of service for a payer silent on how it counts a claim it gets second; a line past it is
+-    counted past its window). Worth the second payer's share as the 835s name it, where they answered the service: the
+-    patient's share (PR 1-3 net of PR-187, the part the patient's spending account paid through the payer, less what EMA
+-    shows the patient paid on the line, as detection's rule reads it, and nothing when that leaves $1 or less) and the
+-    money for a next payer (CO/OA-209), never more than EMA's balance (a payment EMA never posted, or money it adjusted
+-    off, is no second payer's money); EMA's balance where no 835 answered it (basis 'ema'). The money a payer put on
+-    CO/OA-209 (the patient cannot be billed for it; it may go to a next payer) counts even when EMA's balance is $0
+-    (written off): reason 209_to_second_payer, worth the 209 money (hole 3)."""
++    as detection dates it (_second_end: from that same day, and from the date of service for a payer silent on how it
++    counts a claim it gets second; a line past it is counted past its window). Worth the second payer's share as the
++    835s name it, where they answered the service: the patient's share (PR 1-3 net of PR-187, the part the patient's
++    spending account paid through the payer, less what EMA shows the patient paid on the line, as detection's rule reads
++    it, and nothing when that leaves $1 or less) and the money for a next payer (CO/OA-209), never more than EMA's
++    balance (a payment EMA never posted, or money it adjusted off, is no second payer's money); EMA's balance where no
++    835 answered it (basis 'ema'). The money a payer put on CO/OA-209 (the patient cannot be billed for it; it may go to
++    a next payer) counts even when EMA's balance is $0 (written off): reason 209_to_second_payer, worth the 209 money
++    (hole 3)."""
      conn = facts.conn
      if not _has_table(conn, "ema_line_payments"):
          return []
-+    from .codes import SELF_PAY
-     from .ema_checks import answer_row_sql
-     to_second = facts.cost_share_209()
-     out = []
-@@ -7130,6 +7132,10 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7169,13 +7181,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+             # one's either. Detection's rule reads the name by the same pattern, its spaces made single
              continue
-         if re.search(r"MEDICAID|PASSPORT|HEALTHY HORIZONS", str(second).upper()) or _group_kind(second)[1] == "medicaid":
+         own_group, own_kind = e["group"], e["kind"]
+-        ans = None
+-        paid_on = e["last_paid"]
+-        if e["ins_paid"] <= 0:
+-            # EMA shows no payment, but the primary may have paid on a check EMA never posted (money to post on its own
+-            # line): its 835 answer still opens the second payer's turn
+-            ans = facts.second_answers(key)
+-            paid_on = _first_paid_on(ans, own_group, own_kind)
++        # the day the first payer paid the service, the one day both waits and the second payer's limit count from, as
++        # detection counts them from the first payer's remittance: its newest own 835 payment (a check EMA never posted
++        # included); EMA's posting of the payment only where no 835 paid it, days or weeks after the 835 as it may be
++        ans = facts.second_answers(key)
++        paid_on = _first_paid_on(ans, own_group, own_kind) or (e["last_paid"] if e["ins_paid"] > 0 else None)
+         if not paid_on or (_days(paid_on, facts.today) or 0) < 30:
              continue
-+        if SELF_PAY.search(" ".join(str(second).split())):
-+            # the patient named as the second payer (self pay, cash, no insurance): no payer to bill, its 209 money no
-+            # one's either. Detection's rule reads the name by the same pattern, its spaces made single
-+            continue
-         own_group = e["group"]
-         ans = None
-         paid_on = e["last_paid"]
+         # an answer on the line from a payer other than the primary, as the product reads one (detect._ema_lines_for): a
+@@ -7196,8 +7206,6 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+                         roles.add("other")
+         if roles - {"primary"}:
+             continue
+-        if ans is None:
+-            ans = facts.second_answers(key)
+         if any(st in ("2", "3", "20", "21") or (p > 0 and not _own_payer(*_group_kind(py, cfi), own_group, own_kind))
+                for _d, p, st, py, cfi, _pr, _lk in ans):
+             continue
+@@ -7211,14 +7219,15 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         if _same_payer(sgrp, own_group) or any(p > 0 and st in ("1", "19") and _same_payer(sgrp, _group_kind(py, cfi)[0])
+                                                for _d, p, st, py, cfi, _pr, _lk in ans):
+             continue
+-        crossed = any(st == "19" for _d, _p, st, _py, _cfi, _pr, _lk in ans)
++        # a crossover: the first payer sent the claim on to the next payer itself, as detection reads one: a status 19 on
++        # the service, or a payment on a remittance that names the carrier it went to (NM1*TT) whatever its status (any
++        # payment left on the line here is the first payer's own). It waits the carrier's usual 45 days, as detection does
++        crossed = any(st == "19" for _d, _p, st, _py, _cfi, _pr, _lk in ans) or facts.names_carrier(key)
+         if crossed and (_days(paid_on, facts.today) or 0) < 45:
+             continue
+         # the second payer's own first-filing rule, as it counts a claim it gets second (codes.second_claim_window, as the
+-        # product dates the item), from the group its name gives: never its name read as a group. Counted from the first
+-        # payer's newest own 835 payment on the service, as detection counts it from that remittance; EMA's posting of
+-        # the payment only where no 835 paid it (a posting days or weeks after the 835 moves no payer's limit)
+-        deadline = _second_end(conn, second, key[1], _first_paid_on(ans, own_group, own_kind) or paid_on, own_group)
++        # product dates the item), from the group its name gives: never its name read as a group
++        deadline = _second_end(conn, second, key[1], paid_on, own_group)
+         if e["balance"] <= 0:
+             ln = {"key": "|".join(key), "category": "secondary_not_billed", "reason": "209_to_second_payer", "payer_group": own_group,
+                   "month": key[1][:7], "cents": int(c209), "deadline": deadline, "held": _held(idx, key)}
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index 40546529..aade2a57 100644
+index ba8e0625..c379f425 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
-@@ -162,6 +162,53 @@ def test_SB6_the_patients_payment_pays_the_patients_share_never_the_next_payers_
-     assert cents_of(lines(kind.conn)) == [3000]
+@@ -476,6 +476,115 @@ def test_OB1_a_supplements_year_on_a_crossover_counts_from_the_date_of_service(k
+                                           "crossover_no_answer")
  
  
-+# ----------------------------------------------------------------------------- SB15: the patient named as the second payer
-+@pytest.mark.parametrize("second,want", [
-+    ("SELF PAY", []),
-+    ("PATIENT RESPONSIBILITY", []),
-+    ("CASH", []),
-+    ("Private  Pay", []),               # detection reads the name with its spaces made single
-+    ("NO INSURANCE ON FILE", []),
-+    ("Uninsured", []),
-+    (CIGNA, [3000]),                    # a plan: the share is its money
++# ----------------------------------------------------------------------------- SB17 and OB7: the waits
++MED = dict(payer="MEDICARE TEST REGION", payer_id="MR001", cfi="MB", status="19", paid=72,
++           adjs=[("CO", "45", 60), ("PR", "2", 18)])          # Medicare paid $72 of $150, the patient's $18 left, crossed over
++MED_BACK = dict(MED, status="22", paid=-72, adjs=[("CO", "45", -60), ("PR", "2", -18)], charge=-150)     # its reversal
++
++
++def ema_med(c, n: int, **kw) -> None:
++    """EMA's line of Medicare's payment, a supplement carrier on file as the second payer."""
++    ema(c, n, second=SUP, group="Medicare (other)", kind_="medicare", primary="MEDICARE TEST REGION", ins_paid=7200,
++        balance=1800, **kw)
++
++
++@pytest.mark.parametrize("carrier,today,want", [
++    ("TEST SUPPLEMENT CO", "2026-05-15", None),           # 44 days from the 835: the carrier's usual time has not passed
++    ("TEST SUPPLEMENT CO", "2026-05-16", "crossover"),    # 45 days: the carrier is chased for its payment
++    ("  ", TODAY, "second"),                              # a blank carrier names none: a second payer to bill
++    (None, TODAY, "second"),
 +])
-+def test_SB15_the_patient_named_as_the_second_payer_is_no_payer_to_bill(kind, second, want):
-+    """EMA's second payer on file names the patient (self pay, cash, no insurance): detection's rule makes no item of the
-+    share (detect.SELF_PAY) and the audit, reading the name by the same pattern (codes.SELF_PAY), counts no line."""
++def test_SB17_a_remittance_that_names_the_carrier_is_a_crossover(kind, carrier, today, want):
++    """The first payer paid with claim status 1 and named the carrier it sent the claim on to (NM1*TT): a crossover, as
++    detection reads one (Detector.crossover_carrier), whatever the status says. It waits the carrier's 45 days from the
++    835 and is counted as an open balance to chase, never as a second payer to bill after 30 days."""
++    c = kind.conn
++    first(c, 8, carrier=carrier)
++    ema(c, 8)
++    kind.reopen()
++    lists = {None: EMPTY, "crossover": one(K8, "gap", 3000, "2026-05-31", "open_balance_in_window", "crossover_no_answer"),
++             "second": one(K8, "gap", 3000, "2026-05-31")}
++    assert lines(kind.conn, today) == lists[want]
++
++
++@pytest.mark.parametrize("other", ["zero", "reversal"])
++def test_SB17_a_carrier_named_on_a_remittance_that_paid_nothing_is_no_crossover(kind, other):
++    """The carrier is named on a remittance of the first payer's that paid nothing of the service (a denial, a reversal
++    that pays a takeback back): no crossover, as detection reads one only on the payment it dates the share from; its
++    payment of April 1 names none, a second payer to bill after 30 days."""
++    c = kind.conn
++    if other == "zero":
++        first(c, 8, paid=0, paid_on="2026-03-20", adjs=[("CO", "16", 150)], carrier="TEST SUPPLEMENT CO")
++    else:
++        first(c, 8, paid=10, paid_on="2026-03-20", status="22", adjs=[], charge=0, carrier="TEST SUPPLEMENT CO")
++    first(c, 8)
++    ema(c, 8)
++    kind.reopen()
++    assert lines(kind.conn) == one(K8, "gap", 3000, "2026-05-31")
++
++
++@pytest.mark.parametrize("today,counted", [("2026-04-30", False), ("2026-05-01", True)])
++def test_SB17_the_30_days_count_from_the_first_payers_835(kind, today, counted):
++    """The first payer's 835 paid on April 1 and EMA posted it on April 20: the 30 days count from the 835 (May 1), as
++    detection lists its item from that remittance, never from EMA's posting (May 20)."""
 +    c = kind.conn
 +    first(c, 8)
-+    ema(c, 8, second=second)
++    ema(c, 8, posted="2026-04-20")
 +    kind.reopen()
-+    assert cents_of(lines(kind.conn)) == want
++    assert lines(kind.conn, today) == (one(K8, "gap", 3000, "2026-05-31") if counted else EMPTY)
 +
 +
-+def test_SB15_money_on_209_with_the_patient_as_the_second_payer_is_no_ones_to_bill(kind):
-+    """The first payer put $30 on OA-209 (the patient cannot be billed for it; a next payer may be) and EMA wrote it off.
-+    With the patient on file as the second payer there is no next payer to bill it to; with Cigna on file the audit
-+    still counts it (whether that money is a next payer's stays the owner's question, SB4)."""
++@pytest.mark.parametrize("today,counted", [("2026-05-19", False), ("2026-05-20", True)])
++def test_SB17_the_30_days_count_from_the_first_payers_newest_835(kind, today, counted):
++    """The first payer took its April 1 payment back and paid again on April 20, a reprocessing EMA never posted (it
++    posted the first on April 3): the 30 days count from April 20, the remittance detection dates the share from."""
 +    c = kind.conn
-+    for n, second in ((8, "SELF PAY"), (9, CIGNA)):
-+        first(c, n, adjs=[("CO", "45", 30), ("OA", "209", 30)])
-+        ema(c, n, second=second, balance=0)
++    first(c, 8)
++    first(c, 8, paid=-90, paid_on="2026-04-20", status="22", adjs=[("CO", "45", -30), ("PR", "2", -30)], charge=-150)
++    first(c, 8, paid_on="2026-04-20")
++    ema(c, 8)
 +    kind.reopen()
-+    got = lines(kind.conn)
-+    assert [(x[0].split("|")[0], x[2], x[3]) for lst in got.values() for x in lst] == [
-+        ("ZZ00T0009", "209_to_second_payer", 3000)], got
++    assert lines(kind.conn, today) == (one(K8, "gap", 3000, "2026-05-31") if counted else EMPTY)
 +
 +
-+def test_SB15_one_pattern_for_both_sides():
-+    """Detection's self-pay test and the audit's are one pattern (codes.SELF_PAY): neither module keeps a copy of its
-+    words (Python's own cache would hand back the same object for a copy compiled twice), so the two can never drift
-+    apart."""
-+    import inspect
-+    from remitwatch import codes, detect
-+    assert detect.SELF_PAY is codes.SELF_PAY
-+    for mod in (detect, sc):
-+        assert "SELF|PATIENT" not in inspect.getsource(mod), mod.__name__
-+    assert all(codes.SELF_PAY.search(x) for x in ("SELF PAY", "Patient", "cash", "PRIVATE PAY", "No Insurance", "UNINSURED"))
-+    assert not any(codes.SELF_PAY.search(x) for x in (CIGNA, "TESTCARE HEALTH", "TEST MEDIGAP LIFE", "OTHERPLAN HEALTH"))
++def test_SB17_a_payment_ema_took_back_opens_no_second_payers_turn(kind):
++    """EMA posted the first payer's payment and took it back (its insurance money on the line nets to $0, the day of
++    the posting kept), and no 835 of the first payer's paid the service: the first payer paid nothing, no second
++    payer's turn, as before. The day EMA posted the payment dates nothing."""
++    c = kind.conn
++    ema_line(c, 508, svc=SVC, cpt="99213", bill="ZZ00T0008", secondary_payer=CIGNA, primary_payer="TESTCARE HEALTH",
++             ins_paid=0, balance=15000, last_ins_paid="2026-04-03", status_class="pending", first_charge_posted=SVC)
++    kind.reopen()
++    assert lines(kind.conn) == EMPTY
++
++
++@pytest.mark.parametrize("today,counted", [("2026-05-25", False), ("2026-06-28", False), ("2026-06-29", True)])
++def test_OB7_the_crossovers_wait_counts_from_the_first_payers_newest_835(kind, today, counted):
++    """Medicare crossed the claim over on April 1 (EMA posted it on April 3), then took its payment back and paid again on
++    May 15, a reprocessing EMA never posted: the carrier's 45 days count from May 15 (June 29), as detection waits from
++    its newest remittance, never from EMA's posting of the first (May 18)."""
++    c = kind.conn
++    first(c, 10, **MED)
++    first(c, 10, paid_on="2026-05-15", **MED_BACK)
++    first(c, 10, paid_on="2026-05-15", **MED)
++    ema_med(c, 10)
++    kind.reopen()
++    want = one("ZZ00T0010|2026-03-02|99213", "gap", 1800, "2027-03-02", "open_balance_in_window", "crossover_no_answer")
++    assert lines(kind.conn, today) == (want if counted else EMPTY)
++
++
++@pytest.mark.parametrize("today,counted", [("2026-01-28", False), ("2026-01-29", True)])
++def test_OB7_a_crossover_over_the_year_end(kind, today, counted):
++    """Medicare crossed the claim over on December 15 and EMA posted it on December 30: the carrier's 45 days end on
++    January 29, counted from the 835 over the year end (from EMA's posting they would end on February 13)."""
++    c = kind.conn
++    first(c, 10, svc="2025-12-01", paid_on="2025-12-15", **MED)
++    ema_med(c, 10, svc="2025-12-01", posted="2025-12-30")
++    kind.reopen()
++    want = one("ZZ00T0010|2025-12-01|99213", "gap", 1800, "2026-12-01", "open_balance_in_window", "crossover_no_answer")
++    assert lines(kind.conn, today) == (want if counted else EMPTY)
 +
 +
  # ====================================================================== the readers' scenarios, end to end (w)
  S = SVC
  SALT_HEX = "ab" * 32
-@@ -408,3 +455,28 @@ def test_SB6_on_a_crossover_the_patients_payment_of_the_share_leaves_no_open_bal
-     assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
-     got, _ = w.audit("2026-05-25")
-     assert got == EMPTY, got
+@@ -937,3 +1046,57 @@ def test_OB1_a_supplements_year_from_the_date_of_service_on_both_sides(w):
+     got, _ = w.audit("2026-11-22")
+     assert got == {**EMPTY, "past_window": [line + (("expired", "expired", "SECONDARY_NOT_BILLED"),)]}, got
+     assert w.deadlines() == ["2026-11-10"]
 +
 +
-+# ----------------------------------------------------------------------------- SB15, end to end
-+@pytest.mark.parametrize("second", ["SELF PAY", "PATIENT RESPONSIBILITY", "CASH"])
-+def test_SB15_the_patient_named_as_the_second_payer_and_neither_side_counts_it(w, second):
-+    """EMA names the patient as the second payer: detection makes no item (detect.SELF_PAY) and the audit counts no line
-+    (before: a gap of the $30 share with no item)."""
-+    first_payer(w, 8)
-+    w.load(ema_claim(8, second=second) + [late(D(2026, 5, 8))], [ar(8, second=second)])
++# ----------------------------------------------------------------------------- SB17 and OB7, end to end
++def test_SB17_a_status_1_remittance_that_names_the_carrier_waits_45_days_on_both_sides(w):
++    """The first payer paid with claim status 1 and named the carrier it sent the claim on to. Detection reads a
++    crossover and waits the carrier's 45 days from the 835 (April 1): no item on May 10. The audit counted it after 30
++    days as a second payer never billed, a gap with no item; now it waits as detection does, then counts the open
++    balance listed with detection's item."""
++    first_payer(w, 8, crossover="TEST SUPPLEMENT CO")
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
 +    w.run(TODAY)
-+    assert w.snb() == [] and other_items(w) == [], (w.snb(), other_items(w))
++    assert w.snb() == [], w.snb()
 +    got, _ = w.audit(TODAY)
 +    assert got == EMPTY, got
++    w.load([late(D(2026, 5, 15))])
++    w.run("2026-05-17")
++    assert [x[:2] for x in w.snb()] == [("work_now", "open")], w.snb()
++    got, _ = w.audit("2026-05-17")
++    assert got == {**EMPTY, "listed": [("2026-03-02|99213", "open_balance_in_window", "crossover_no_answer", 3000,
++                                        ("work_now", "open", "SECONDARY_NOT_BILLED"))]}, got
 +
 +
-+def test_SB15_on_a_crossover_self_pay_as_the_next_payer_is_no_open_balance(w):
-+    """OB8's mirror: Medicare crossed the claim over with $18 coinsurance while EMA names self pay as the second payer.
-+    After the crossover's 45 days neither side counts it."""
++def test_SB17_the_30_days_count_from_the_835_on_both_sides(w):
++    """EMA posted the first payer's payment on April 20, 19 days after its 835: detection lists its item from the 835 on
++    May 10; the audit counted nothing until 30 days after EMA's posting, and now counts the line listed with it."""
++    first_payer(w, 8)
++    w.load(ema_claim(8, posted=D(2026, 4, 20)) + [late(D(2026, 5, 8))], [ar(8, aging=D(2026, 4, 20))])
++    w.run(TODAY)
++    assert [x[:2] for x in w.snb()] == [("work_now", "open")], w.snb()
++    got, _ = w.audit(TODAY)
++    assert got == {**EMPTY, "listed": [LINE8 + (("work_now", "open", "SECONDARY_NOT_BILLED"),)]}, got
++
++
++def test_OB7_the_45_days_count_from_a_reprocessing_ema_never_posted(w):
++    """Medicare crossed the claim over on April 1 (EMA posted it on April 3), then took its payment back and paid it
++    again on May 15, a reprocessing EMA never posted. Detection waits the carrier's 45 days from May 15: no item on May
++    25. The audit counted it from EMA's posting, a gap with no item; now it waits as detection does, then counts it
++    listed with detection's item."""
 +    medicare_crossed(w, 10)
-+    w.load(ema_medicare(10, second="SELF PAY") + [late(D(2026, 5, 23))],
-+           [ar(10, second="SELF PAY", current=18, primary=P["medicare"])])
++    first_payer(w, 10, paid_on="2026-05-15", status="22", crossover=SUP, payer=MED835, trace=F.check_no(310),
++                lines_=[(S, "99213", -150, -72, [("CO", "45", -60), ("PR", "2", -18)], {"allowed_cents": -9000})])
++    first_payer(w, 10, paid_on="2026-05-15", status="19", crossover=SUP, payer=MED835, trace=F.check_no(310),
++                lines_=[(S, "99213", 150, 72, [("CO", "45", 60), ("PR", "2", 18)], {"allowed_cents": 9000})])
++    w.load(ema_medicare(10) + [late(D(2026, 5, 23))], [ar(10, second=SUP, current=18, primary=P["medicare"])])
 +    w.run("2026-05-25")
-+    assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
++    assert w.snb() == [], w.snb()
 +    got, _ = w.audit("2026-05-25")
 +    assert got == EMPTY, got
++    w.load([late(D(2026, 6, 28))])
++    w.run("2026-06-30")
++    assert [x[:2] for x in w.snb()] == [("work_now", "open")], w.snb()
++    got, _ = w.audit("2026-06-30")
++    assert got == {**EMPTY, "listed": [("2026-03-02|99213", "open_balance_in_window", "crossover_no_answer", 1800,
++                                        ("work_now", "open", "SECONDARY_NOT_BILLED"))]}, got

@@ -1,31 +1,50 @@
-# Progress: unit money-gaps (money on the table, toward the first 95), resumed on 9 Dec 2026, checkpoint 10 Dec 06:50 UTC
+# Progress: unit money-gaps (money on the table, toward the first 95), resumed on 9 Dec 2026, checkpoint 10 Dec 12:40 UTC
 
 Brief: plans/HANDOFF.md, the "Now" block of 9 Dec 02:00 UTC, "Next work" item 1 (with CLAUDE.md).
 Branch: `claude/serene-rubin-kr4sui`: 18 code commits on main's 92ec068 (606fce7e to 6088df3a, in the table below) and
 notes-only commits. None of it is on main. The session works in a second checkout, on a local branch `wip/money-gaps`.
 
-## Where this stands (10 Dec, 06:50 UTC)
+## Where this stands (10 Dec, 12:40 UTC)
 
 - The owner said to finish the checklist and to release when every check passes: the measure on the real data, the
   private-word scan, the four environments and the independent review; if one cannot run, stop before main and say
-  which.
-- Ten build agents (round 1: the review's findings and the audit's rules; round 2: never answered and never posted;
-  round 3: the second payer) worked in worktrees made at 0a348cbd. A usage limit stopped them all at about 06:00 UTC;
-  four runs restarted them at 06:44 on the same worktrees. Their work so far, 26 commits and eight items in hand, none
-  reviewed yet, is kept as patches in `money-gaps/wip/` (its README says what each holds and how to apply it).
-- The real data is fetched and the world copies are built (below, step 5): every one of the store's 5,383 claim files
-  (837s) was fetched (5,425 files listed in the claim folders, and eight weekly folders for October and November that
-  the listing missed), and the 837 world was rebuilt with main's reader (READ_VERSION 6, 158,573 claims, 41 s).
-- Main measured on that world (two cycles, the people's decisions applied between them; detection 312 s, 1.5 GB): the
-  self-audit (version 3) gives coverage 50.73% (4,031 lines: 1,771 listed, 540 held by a decision, 1,720 missed,
-  $103,712.54) and precision 97.62% (2,188 in Work now, 52 with a sign of being settled, $19,290.97). The missed money
-  by kind: takebacks 114 lines, $44,360; denials 303, $22,009; short payments 160, $12,296; written off by EMA 669,
-  $8,757; never answered 319, $7,506; never posted 75, $6,263; second payer 45, $1,729; open balance 35, $793. The
-  branch head is measured after the merges, the same way, and compared line by line with main's copy.
+  which. At 12:40 the owner asked not to restart the build agents yet.
+- Ten build agents (round 1: the review's findings, the audit's rules and detection; round 2: never answered and never
+  posted; round 3: the second payer) work in worktrees made at 0a348cbd. A usage limit stopped them all at about 06:00
+  UTC; four runs restarted them at 06:44; a second usage limit stopped them again at about 08:05. Their work so far,
+  52 commits and five items in hand, none reviewed yet, is kept as patches in `money-gaps/wip/` (its README says what
+  each holds and how to apply it).
+- The independent review read its last two areas (short payments; denials and write-offs) at 0a348cbd: two high and two
+  medium findings, all of them money hidden from the audit, not verified yet (`money-gaps/review/`).
+- The real data is fetched and the world copies are built (step 5): every one of the store's 5,383 claim files (837s)
+  was fetched (5,425 files listed in the claim folders, and eight weekly folders for October and November that the
+  listing missed), and the 837 world was rebuilt with main's reader (READ_VERSION 6, 158,573 claims, 41 s).
+- Measured on that world (two cycles, the people's decisions applied between them), main against the branch's code
+  head 0a348cbd (the 18 commits; the self-audit is version 3 on main, 4 on the branch):
+
+  | | main 92ec068 | branch 0a348cbd |
+  |---|---|---|
+  | coverage (lines) | 50.73%: 4,031 lines, 1,771 listed, 540 held, 1,720 missed | 64.23%: 3,584 lines, 1,862 listed, 685 held, 1,037 missed |
+  | missed dollars | $103,712.54 | $71,886.27 |
+  | precision | 97.62% (2,188 in Work now, 52 with a sign of being settled, $19,290.97) | the same |
+  | takebacks | 114 lines, $44,360 | 82, $40,594 |
+  | denials | 303, $22,009 | 219, $11,761 |
+  | short payments | 160, $12,296 | 61, $3,684 |
+  | written off by EMA | 669, $8,757 | 226, $1,459 |
+  | never answered | 319, $7,506 | 297, $5,884 |
+  | never posted | 75, $6,263 | 75, $6,263 |
+  | second payer | 45, $1,729 | 45, $1,729 |
+  | open balance | 35, $793 | 32, $512 |
+
+  Detection gives the same items on both but one takeback more in Work now ($41.77, ce156973's reading). Of the 147
+  lines the branch holds that main did not, 136 are the two codes the owner never pursues (17955c98); the rest are the
+  kind holdings-1 and -2 take back. Part of the short-payment and write-off drop is what the unverified findings above
+  say is hidden: the merged head's measure will tell. Detection took 808 s on the branch against 312 s on main only
+  because 13 agents shared the 4 CPUs.
 - A private word list (the practice's own words, names and ids read from the store) lives only in the session's
-  mode-700 scratch folder, never here. Scanned against main and the branch head 0a348cbd: nothing new on the branch.
-  Main's own hits are words with another meaning in the code (set aside in the private list). The release runs the scan
-  again on the final head, and tests/test_docs.py with REMITWATCH_PRIVATE_WORDS pointing at that list.
+  mode-700 scratch folder, never here. Scanned against main and the branch head: nothing new on the branch. Main's own
+  hits are words with another meaning in the code (set aside in the private list). The release runs the scan again on
+  the final head, and tests/test_docs.py with REMITWATCH_PRIVATE_WORDS pointing at that list.
 
 ## Resume here, in order
 

@@ -1,0 +1,104 @@
+From b2e21fe90cf82f5f66d3d82586770822ceecbb2b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:25:38 +0000
+Subject: [PATCH 09/10] Money on the table: a G2211 beside a visit billed with
+ modifier 25 is no money never answered (NA1c)
+
+The audit's rule for money never answered now reads a G2211 as the denial
+and write-off rules read it: beside a visit its payer answered billed with
+modifier 25 that day (same bill, same payer group), a G2211 is never paid
+(MLN Matters MM13473), so it is no money to chase and never a gap. Before,
+a G2211 the payer never answered beside such a visit was a gap of its
+usual payment. A visit billed with another modifier or none, a visit with
+25 another payer answered, another day's G2211 or another patient's visit
+leaves the G2211 a gap, and the claim's other lines are untouched.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py             |  7 +++++-
+ tests/test_audit_unanswered_more.py | 39 +++++++++++++++++++++++++++++
+ 2 files changed, 45 insertions(+), 1 deletion(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 86f4897f..a5256528 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6553,7 +6553,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     payment on file it is counted with EMA's amount as its charge (in the lines, not in the dollars). Counted apart,
+     never a line: a line not yet due that no item lists (waiting), and a copy of a service its payer answered on another
+     of EMA's claims (copy, NA6). A line due by today whose due day the feeds on file do not reach is a gap named as one
+-    they cannot check yet (feed_behind)."""
++    they cannot check yet (feed_behind). A G2211 beside a visit its payer answered billed with modifier 25 that day is no
++    money, as the denial rule reads it (MLN Matters MM13473, NA1c)."""
+     from .ema_checks import g8_due, never_answered_dates, sent_due
+     turn = meta_get(facts.conn, "ema:turnaround", {}) or {}
+     groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
+@@ -6565,6 +6566,10 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+             continue
+         if facts.answers(key) or key[0] in facts.claim_only_bills():
+             continue                    # the payer answered it in an 835 (on its line, or the whole claim): not unanswered
++        if key[2] == "G2211" and (key[0], key[1], e["group"]) in facts.visits_25():
++            # never paid beside a visit its payer answered billed with modifier 25 that day (MLN Matters MM13473), as the
++            # denial and write-off rules read it (NA1c): no money to chase, never a gap
++            continue
+         if e["links"] and all((int(lk), key[1], key[2]) in facts.copies() for lk in e["links"]):
+             # the same service on another of EMA's claims, which its payer answered (NA6): a balance to take off in EMA,
+             # counted apart with its dollars at any age, never a gap and never money to recover
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 7115a6e3..c4dc4827 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -12,6 +12,8 @@ from __future__ import annotations
+ import os
+ import sys
+ 
++import pytest
++
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import ema_checks as ec  # noqa: E402
+@@ -570,3 +572,40 @@ def test_NA10_a_period_dated_payment_that_names_no_claim_is_money_to_post_on_its
+     got = [(g["key"], g["cents"]) for lst in ("gap", "listed") for g in gaps(kind.conn, lst=lst)
+            if g["category"] == "era_payment_not_posted" and g["key"].endswith("|99213") and not g["key"].startswith("ZZ00T")]
+     assert got == [("|2026-03-02|99213", 8000)], got
++
++
++# ============================================================================== NA1c: a G2211 beside a visit with modifier 25
++@pytest.mark.parametrize("mods,visit_payer,visit_bill,g2211_day,gap", [
++    ('["25"]', None, "ZZ00T0341", "2026-03-02", False),
++    ('["59"]', None, "ZZ00T0341", "2026-03-02", True),
++    (None, None, "ZZ00T0341", "2026-03-02", True),
++    ('["25"]', ("OTHERPLAN HEALTH", "OP001"), "ZZ00T0341", "2026-03-02", True),
++    ('["25"]', None, "ZZ00T0341", "2026-03-03", True),
++    ('["25"]', None, "ZZ00T0342", "2026-03-02", True)])
++def test_NA1c_a_g2211_never_answered_beside_a_visit_billed_with_modifier_25_is_no_money(kind, mods, visit_payer, visit_bill,
++                                                                                        g2211_day, gap):
++    """Blue Cross answered claim ZZ00T0341C001's visit (99214 of Mar 2, 2026, paid $90) and never answered its G2211, which
++    EMA leaves open at $40. G2211 is never paid beside a visit billed with modifier 25 (MLN Matters MM13473), as the denial
++    and write-off rules read it: with the visit billed 99214-25 the G2211 is no money, never a gap of money no payer
++    answered (before: a gap of $16, its usual payment). Beside a visit billed with another modifier or none, a visit with
++    25 another payer answered, a G2211 of another day, or another patient's visit with 25 that day (bill ZZ00T0342), it
++    stays a gap. The claim's biopsy (11102) no payer answered stays a gap whatever the visit's modifier."""
++    c = kind.conn
++    usual(c, "G2211", payer="BLUE CROSS TEST", payer_id="BC001", paid=16, charge=40, start=5400)
++    usual(c, "11102", payer="BLUE CROSS TEST", payer_id="BC001", start=5410)
++    name, pid = visit_payer or ("BLUE CROSS TEST", "BC001")
++    remit(c, "2026-03-28", visit_bill + "C001", [("99214", 180, 90, [("CO", "45", 90)], "2026-03-02", {"mods": mods})],
++          payer=name, payer_id=pid)
++    ema_line(c, 341, svc="2026-03-02", cpt="99214", bill=visit_bill, charges=18000, ins_charges=18000, ins_paid=9000,
++             contractual=9000, balance=0, ins_answer_rows=1, first_charge_posted="2026-03-04", **BCT)
++    link = 341 if visit_bill == "ZZ00T0341" else 343      # the G2211 and the biopsy on the visit's own EMA claim
++    ema_line(c, link, svc=g2211_day, cpt="G2211", bill="ZZ00T0341", charges=4000, ins_charges=4000, balance=4000,
++             first_charge_posted="2026-03-04", **BCT)
++    ema_line(c, link, svc="2026-03-02", cpt="11102", bill="ZZ00T0341", first_charge_posted="2026-03-04", **BCT)
++    kind.reopen()
++    audit(kind.conn, "2026-06-10")
++    got = [(g["category"], g["cents"]) for g in gaps(kind.conn) if g["key"] == f"ZZ00T0341|{g2211_day}|G2211"]
++    assert got == ([("unanswered_in_filing_limit", 1600)] if gap else []), got
++    assert gap or where(kind.conn, f"ZZ00T0341|{g2211_day}|G2211") is None     # no money: on no list, past its window or not
++    assert [(g["category"], g["cents"]) for g in gaps(kind.conn) if g["key"] == "ZZ00T0341|2026-03-02|11102"] == [
++        ("unanswered_in_filing_limit", 9000)]
+-- 
+2.43.0
+

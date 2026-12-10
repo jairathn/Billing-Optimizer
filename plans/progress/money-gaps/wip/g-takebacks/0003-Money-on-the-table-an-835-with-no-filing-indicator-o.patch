@@ -1,7 +1,7 @@
 From 8b6acce0351617d6f51fe05996e23acb0f3a745d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:19:06 +0000
-Subject: [PATCH 3/5] Money on the table: an 835 with no filing indicator or
+Subject: [PATCH 3/8] Money on the table: an 835 with no filing indicator or
  payer name never stops the takeback audit (takebacks-6)
 
 The takeback rule finds the newest answer of a service since its takeback by comparing the

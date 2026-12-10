@@ -1,7 +1,7 @@
 From fe744b0bdbbbc655428b9151d1d8a0793d324163 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:26:43 +0000
-Subject: [PATCH 4/5] Audit: a denial billed again under the corrected code or
+Subject: [PATCH 4/7] Audit: a denial billed again under the corrected code or
  date and paid is settled (DN5)
 
 The self-audit read a denied service by its code and date only. When the

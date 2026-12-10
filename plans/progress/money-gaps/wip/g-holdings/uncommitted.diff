@@ -1,21 +1,22 @@
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 710fc1ff..a01987d1 100644
+index cf17f5bb..01c32038 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -4822,7 +4822,11 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -4823,7 +4823,12 @@ def _item_index(conn: sqlite3.Connection) -> dict:
      are (_Facts: the bill the claim map knows, else 'link:<EMA claim number>'), and an item that lists several lines of
      its EMA claim (LISTED_LINES_SIGNALS) holds each of them, not only the one code it names. The items for many claims
      (RATE_LINES_SIGNALS: a routine-rate review, a clinician's rate gap, a repricing request) hold the short payments of the
 -    lines their evidence lists ('rate': _rate_index), and nothing else on those services."""
 +    lines their evidence lists ('rate': _rate_index), and nothing else on those services.
 +    An item the rules no longer raise (stale) is indexed only when a person decided it, and holds only what that decision
-+    was about (_live): what each item is about ('matter': _matter) and the day each such decision came ('stale_on': the
-+    later of the practice's day of its status and the day of the answer it was raised on)."""
++    was about (_live): what each item is about ('matter': _matter), the practice's day each such decision came ('stale_on':
++    the day of its status), and the day of the answer each item about a takeback's money was raised on ('answered': a
++    takeback's own item, a denial's)."""
 +    from .runtime import practice_date
      from .stakes import WHOLE_CLAIM_SIGNALS
      link_bill = _link_bills(conn)
      cols = set(_cols(conn, "findings"))
-@@ -4830,6 +4834,10 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -4831,6 +4836,11 @@ def _item_index(conn: sqlite3.Connection) -> dict:
      link = "ema_link" if "ema_link" in cols else "NULL"
      auto = "auto_note IS NOT NULL" if "auto_note" in cols else "0"
      tkc = "transaction_key" if "transaction_key" in cols else "NULL"
@@ -23,10 +24,11 @@ index 710fc1ff..a01987d1 100644
 +    catc = "category" if "category" in cols else "NULL"
 +    matter: dict[str, str] = {}
 +    stale_on: dict[str, str] = {}
++    answered: dict[str, str] = {}
      by_service: dict[tuple, list] = defaultdict(list)
      by_link: dict[tuple, list] = defaultdict(list)
      by_bill: dict[str, list] = defaultdict(list)
-@@ -4842,10 +4850,10 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -4843,10 +4853,10 @@ def _item_index(conn: sqlite3.Connection) -> dict:
      # the evidence of the whole claims' items only (the services they list), read in the same scan
      wev = (f"CASE WHEN signal IN ({','.join('?' * len(WHOLE_CLAIM_SIGNALS))}) THEN evidence END" if "evidence" in cols
             else "NULL")
@@ -39,28 +41,58 @@ index 710fc1ff..a01987d1 100644
              WHOLE_CLAIM_SIGNALS if "evidence" in cols else ()):
          b = bill_of(pcn)
          if not b and lk is not None:
-@@ -4855,6 +4863,11 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -4856,6 +4866,13 @@ def _item_index(conn: sqlite3.Connection) -> dict:
              # an item the rules no longer raise holds its line only by a person's decision on it (the owner's rule 2: the
              # money has its owner); a decision is never listed (its status is not an open one)
              continue
-+        matter[fid] = _matter(sig, cat)
++        matter[fid] = m = _matter(sig, cat)
++        if m in TAKEBACK_WORK:
++            answered[fid] = str(paid_on or "")[:10]
 +        if stale:
 +            # ... and only what that decision was about, from the day it came (_live): an answer or a takeback that came
 +            # after it is a new matter, as detection reads one (detect.save)
-+            stale_on[fid] = max(practice_date(str(changed)) if changed else "", str(paid_on or "")[:10])
++            stale_on[fid] = practice_date(str(changed)) if changed else ""
          codes = {pc, opc, bc} - {None, ""}
          for code in codes:
              by_service[(b, str(svc or "")[:10], code)].append(entry)
-@@ -4902,7 +4915,7 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -4903,7 +4920,7 @@ def _item_index(conn: sqlite3.Connection) -> dict:
              by_g2211[(who[0], who[1], str(year)[:4])].append(entry)
      return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "whole_of": whole_of,
              "payment": by_payment, "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211,
 -            "rate": _rate_index(conn, cols, ws, auto)}
-+            "rate": _rate_index(conn, cols, ws, auto), "matter": matter, "stale_on": stale_on}
++            "rate": _rate_index(conn, cols, ws, auto), "matter": matter, "stale_on": stale_on, "answered": answered}
  
  
  def _whole_services(evidence: Any, svc: Any) -> frozenset | None:
-@@ -5060,41 +5073,95 @@ def _whole_entries(idx: dict, parts: tuple, ln: dict) -> list:
+@@ -5041,6 +5058,16 @@ DENIAL_CATEGORIES = ("denial_in_window", "auto_written_off_appealable")
+ WHOLE_CLAIM_HELD = DENIAL_CATEGORIES + ("taken_back_in_window",)
+ 
+ 
++def _taken(ln: dict) -> tuple[str | None, str]:
++    """A takeback line's days, as _cov_takebacks gives them: the newest takeback's ('taken_on'), and the day of the payment
++    it took back ('paid_on'), never later than the takeback (a line of no known payment: the takeback's own day). (None, '')
++    for a line of another kind, ('', '') for a takeback of no known day."""
++    if ln.get("category") != "taken_back_in_window":
++        return None, ""
++    took = str(ln.get("taken_on") or "")[:10]
++    return took, (min(str(ln.get("paid_on") or "")[:10] or took, took) if took else "")
++
++
+ def _whole_entries(idx: dict, parts: tuple, ln: dict) -> list:
+     """The whole-claim items of a line's bill that hold it: each whose evidence lists the line's service, or lists none (a
+     claim with no service lines: its whole bill), as detection reads the services it pursues (idx['whole_of'],
+@@ -5051,9 +5078,7 @@ def _whole_entries(idx: dict, parts: tuple, ln: dict) -> list:
+     (detect._taken_back_items), even when the money was taken back after the denial. A denial that came before the payment
+     is not that takeback's work, and a takeback of no known day is held by none."""
+     whole_of = idx.get("whole_of") or {}
+-    took = str(ln.get("taken_on") or "")[:10] if ln.get("category") == "taken_back_in_window" else None
+-    # the day of the payment taken back, never later than the takeback (a line of no known payment: the takeback's day)
+-    since = min(str(ln.get("paid_on") or "")[:10] or took, took) if took else ""
++    took, since = _taken(ln)
+     out = []
+     for e in (idx.get("whole") or {}).get(parts[0]) or ():
+         answered, services = whole_of.get(e[0], ("", None))
+@@ -5065,41 +5090,123 @@ def _whole_entries(idx: dict, parts: tuple, ln: dict) -> list:
      return out
  
  
@@ -68,11 +100,11 @@ index 710fc1ff..a01987d1 100644
 -    """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
 -    holding): a credit's or a month's payment fees' own (_key_entries); else its service's, and when nothing on the service
 -    holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), the
--    whole-claim denial of its bill that lists its service, for a denial, a write-off or a takeback the denial came on or
--    after (_whole_entries), the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
--    group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
--    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
--    line of money to post was paid by (its 'tks')."""
+-    whole-claim denial of its bill that lists its service, for a denial, a write-off, or a takeback of a payment the
+-    denial came on or after (_whole_entries), the owner's G2211 question of a G2211 denial's payer and year (its
+-    'g2211': the payer group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a
+-    short payment's line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of
+-    the 835 payments a line of money to post was paid by (its 'tks')."""
 -    own = _key_entries(idx, ln["key"])
 -    if own is not None:
 -        return own
@@ -80,52 +112,80 @@ index 710fc1ff..a01987d1 100644
 -    ents = idx["service"].get(parts) or []
 -    if _covered(ents) is not None:
 -        return ents
-+# the items about the next payer's turn (a second payer never billed, a claim sent on to another carrier), and that turn's
-+# lines (a second payer never billed, an open balance the second payer never answered)
++# the items about the next payer's turn (a second payer never billed, a claim sent on to another carrier)
 +NEXT_PAYER_SIGNALS = ("SECONDARY_NOT_BILLED", "FORWARDED_TO_CARRIER")
-+NEXT_PAYER_LINES = ("secondary_not_billed", "open_balance_in_window")
++# what a person's decision on an item the rules no longer raise can hold, by the kind of line (_live): the works on such a
++# line, each the matters (_matter) detection reads as one work on it. A denial, or EMA's write-off of one: a denial's item
++# (the 835's, an EMA-only one, a whole claim's) or a level denied, the same denial, and apart from them the owner's G2211
++# question (the payer's policy for every G2211, never one line's denial). A takeback: its own item, or the payer's denial
++# since the payment, which detection names it on (detect._taken_back_items). A short payment: the payer's rate or a level
++# cut, the same shortfall. A claim no payer answered: a claim's item. The next payer's turn: its own item. A payment EMA
++# never posted: its payment's item. Nothing else: a decision on a claim's chase never holds the denial or the short payment
++# the payer answered it with since, and one on a denial never holds the short payment the payer paid it with since
++LINE_WORKS = {"denial_in_window": (("denial", "downcoding"), ("G2211_DENIED",)),
++              "auto_written_off_appealable": (("denial", "downcoding"), ("G2211_DENIED",)),
++              "taken_back_in_window": (("TAKEBACK", "denial"),),
++              "short_vs_payer_rate": (("rate", "downcoding"),),
++              "unanswered_in_filing_limit": (("claim",),),
++              "secondary_not_billed": (("next_payer",),),
++              "open_balance_in_window": (("next_payer",),),
++              "era_payment_not_posted": (("REMIT_NOT_POSTED",),)}
++TAKEBACK_WORK = LINE_WORKS["taken_back_in_window"][0]
 +
 +
 +def _matter(signal: Any, category: Any) -> str:
-+    """What kind of money an item is about, as far as a new item takes the place of a person's decision on an older one
-+    (_live), by detection's category: the next payer's turn (NEXT_PAYER_SIGNALS), the payer's rate (underpayment and
-+    contract: a one-off and the review for many claims a short line goes to instead), a denial (denial, bundling and
-+    downcoding: the 835's item and an EMA-only one, a line's and its whole claim's, a claim no payer answered), else its own
-+    signal (a takeback, a payment to post, a credit, a fee, the owner's G2211 question)."""
++    """What kind of money an item is about, as far as a person's decision on it counts once the rules no longer raise it
++    (_live, LINE_WORKS): a claim no payer answered, rejected or never sent (CLAIM_SIGNALS: 'claim'), the next payer's turn
++    (NEXT_PAYER_SIGNALS: 'next_payer'), the payer's rate (underpayment and contract: a one-off, and the review for many
++    claims a short line goes to instead), a level cut (downcoding), a denial (denial and bundling: the 835's item and an
++    EMA-only one, a line's and its whole claim's), else its own signal (a takeback, a payment to post, the owner's G2211
++    question, a credit, a fee: detection files them under fees and info). The claim's and the next payer's signals first:
++    detection files them under denial."""
++    if signal in CLAIM_SIGNALS:
++        return "claim"
 +    if signal in NEXT_PAYER_SIGNALS:
 +        return "next_payer"
-+    if category in ("underpayment", "contract"):
++    if category == "contract":
 +        return "rate"
-+    if category in ("denial", "bundling", "downcoding"):
++    if category == "downcoding":
++        return "downcoding"
++    if category in ("denial", "bundling"):
 +        return "denial"
 +    return str(signal)
 +
 +
 +def _live(idx: dict, ents: list, more: list, ln: dict) -> tuple[list, list]:
 +    """The items that may hold a line (its service's, and those that name no code: _more_entries), less a person's decision
-+    on an item the rules no longer raise (stale: idx 'stale_on') that was not about the line's money. Never one beside a
-+    current item about the same kind of money (_matter): detection raised that item as a new matter, which never takes the
-+    earlier decision (detect.save), so its state decides and a gap names it. A takeback only by a decision that came on or
-+    after the newest takeback (the line's 'taken_on'; none known, none: money taken after a decision was not what it
-+    decided). A next payer's line only by a decision on the next payer's own item (never the first payer's denial)."""
++    on an item the rules no longer raise (stale: idx 'stale_on') that was not about the line's money. Such a decision holds
++    only a line of a work it was about (LINE_WORKS), and never beside a current item of that work: detection raised that
++    item as a new matter, which never takes the earlier decision (detect.save), so its state decides and a gap names it. A
++    takeback only by a decision that came on or after the newest takeback, or on an item that answered the service on or
++    after the day of the payment taken back (the line's days: _taken), which detection reads as the takeback's work; a
++    current item is that work only so too. None for a takeback of no known day: money taken after a decision was not what
++    it decided. Current items are as they were."""
 +    stale = idx.get("stale_on") or {}
 +    if not stale:
 +        return ents, more
 +    matter = idx.get("matter") or {}
-+    now = {matter.get(e[0]) for e in (*ents, *more) if e[0] not in stale}
-+    cat = ln.get("category")
-+    took = str(ln.get("taken_on") or "")[:10] if cat == "taken_back_in_window" else None
++    answered = idx.get("answered") or {}
++    works = LINE_WORKS.get(ln.get("category"), ())
++    took, since = _taken(ln)
++
++    def work(e: tuple) -> int | None:
++        return next((i for i, w in enumerate(works) if matter.get(e[0]) in w), None)
++
++    def since_payment(e: tuple) -> bool:
++        # a takeback's work is an item that answered the service since the payment it took (detect._taken_back_items)
++        return took is None or bool(since and answered.get(e[0], "") >= since)
++    now = {work(e) for e in (*ents, *more) if e[0] not in stale and since_payment(e)}
 +
 +    def held_by(e: tuple) -> bool:
 +        if e[0] not in stale:
 +            return True
-+        if matter.get(e[0]) in now:
-+            return False                # a current item about the same money: its state decides
-+        if took is not None:
-+            return bool(took) and stale[e[0]] > took
-+        if cat in NEXT_PAYER_LINES:
-+            return matter.get(e[0]) == "next_payer"
-+        return True
++        w = work(e)
++        if w is None or w in now:
++            return False                # not about the line's money, or a current item of its work decides
++        return took is None or (bool(took) and (stale[e[0]] >= took or since_payment(e)))
 +    return [e for e in ents if held_by(e)], [e for e in more if held_by(e)]
 +
 +
@@ -164,12 +224,12 @@ index 710fc1ff..a01987d1 100644
 +    """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
 +    holding): a credit's or a month's payment fees' own (_key_entries); else its service's, and when nothing on the service
 +    holds it, the items that name no code but are about the line (_more_entries): an unanswered claim's bill (a claim
-+    item), the whole-claim denial of its bill that lists its service, for a denial, a write-off or a takeback the denial
-+    came on or after (_whole_entries), the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
-+    group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
-+    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
-+    line of money to post was paid by (its 'tks'). A person's decision on an item the rules no longer raise counts only
-+    for the money it was about (_live)."""
++    item), the whole-claim denial of its bill that lists its service, for a denial, a write-off, or a takeback of a
++    payment the denial came on or after (_whole_entries), the owner's G2211 question of a G2211 denial's payer and year
++    (its 'g2211': the payer group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence
++    lists a short payment's line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the
++    items of the 835 payments a line of money to post was paid by (its 'tks'). A person's decision on an item the rules no
++    longer raise counts only for the money it was about (_live)."""
 +    own = _key_entries(idx, ln["key"])
 +    if own is not None:
 +        return own
@@ -180,18 +240,18 @@ index 710fc1ff..a01987d1 100644
      # the items that hold it, else (a gap) its service's own items first, as its holding names them
      return more if _covered(more) is not None else (ents or more)
  
-@@ -6148,7 +6215,9 @@ def _cov_all(conn: sqlite3.Connection, today: str, idx: dict) -> dict:
+@@ -6153,7 +6260,9 @@ def _cov_all(conn: sqlite3.Connection, today: str, idx: dict) -> dict:
  
  
  def _held(idx: dict, key: tuple) -> str | None:
 -    return _covered(idx["service"].get(key))
 +    """How a next payer's line (_cov_secondary: both its categories read alike) is held: by its service's items, as every
 +    reader reads them (_line_entries)."""
-+    return _covered(_line_entries(idx, {"key": "|".join(key), "category": NEXT_PAYER_LINES[0]}))
++    return _covered(_line_entries(idx, {"key": "|".join(key), "category": "secondary_not_billed"}))
  
  
  COPY_CARCS = frozenset({"18", "B13"})       # a denial of a copy (an exact duplicate, or paid before): archive_rules.COPY_CARCS
-@@ -6518,7 +6587,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6523,7 +6632,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
          cents = max(0, min(amount, int(usual) - max(0, int(e["ins_paid"])))) if usual else 0
          if usual and cents <= 0:
              continue
@@ -201,50 +261,54 @@ index 710fc1ff..a01987d1 100644
          ln = facts.dated({"key": "|".join(key), "category": "unanswered_in_filing_limit",
                            "reason": ",".join(sorted(x for x in e["status"] if x)), "payer_group": e["group"],
                            "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held, "sized": bool(usual),
-@@ -7592,7 +7662,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
-         cents = min(taken, worth - left - moved)
-         if cents <= 0:
-             continue
--        # taken_on: the newest takeback's day, which a whole claim's denial must reach to hold it (_whole_entries)
-+        # taken_on: the newest takeback's day, which a whole claim's denial, or a person's decision on an item the rules no
-+        # longer raise, must reach to hold it (_whole_entries, _live)
+@@ -7602,7 +7712,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         # taken_on: the newest takeback's day; paid_on: the day of the payment it took back (the newest payment before it: a
+         # payment of the takeback's own day is the payer's new answer, never the one it took), which a whole claim's denial
+         # must reach to hold it: detection reads the payer's answer since that payment as the work, never a takeback of its
+-        # own (_whole_entries)
++        # own (_whole_entries); a person's decision on an item the rules no longer raise holds it from either day (_live)
+         paid_on = max((x for x in d["pays"] if x < d["day"]), default=None)
          ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "taken_back_in_window", "reason": "taken_back",
                                            "payer_group": grp, "month": key[1][:7], "cents": int(cents), "deadline": deadline,
-                                           "taken_on": d["day"]}))
 diff --git a/tests/test_audit_review_holdings.py b/tests/test_audit_review_holdings.py
-index 295f91d7..65d84cd1 100644
+index 42a72020..d434e161 100644
 --- a/tests/test_audit_review_holdings.py
 +++ b/tests/test_audit_review_holdings.py
-@@ -10,6 +10,13 @@ bill: another service of the bill, a code the owner never pursues, a payment tak
- holds the services its evidence lists (its whole bill only when the evidence lists none), and a takeback only when the
- payer's whole-claim denial came on or after the takeback (the denial is then the work: detect._taken_back_items).
+@@ -11,6 +11,17 @@ holds the services its evidence lists (its whole bill only when the evidence lis
+ whole-claim denial came on or after the day of the payment the takeback took: the payer answered the service again since
+ that payment, and detection reads that answer as the work, never a takeback of its own (detect._taken_back_items).
  
 +holdings-2. A person's decision on an item the rules no longer raise (stale) held every later line of any kind on its
 +service or bill: a takeback after a Paid, a line a new item of the same kind is about (detect.save: a new item is a new
-+matter, never the earlier Let go), a second payer never billed after a Let go of the first payer's denial. It now holds
-+only what it was about: never beside a current item about the same kind of money (that item's state decides, and a gap
-+names it), a takeback only from a decision on or after it, a next payer's line only by a decision on the next payer's
-+item, and a claim no payer answered only by one on a claim's item.
++matter, never the earlier Let go), a second payer never billed after a Let go of the first payer's denial, the denial or
++the short payment a payer answered a claim with after a Let go of the claim's chase. It now holds only what it was about
++(selfcheck.LINE_WORKS): a denial or EMA's write-off of one by a decision on a denial, a level denied or the owner's G2211
++question; a takeback by one on the takeback or on the payer's denial, made on or after the takeback or on a denial since
++the payment taken back; a short payment by one on the payer's rate or a level cut; a claim no payer answered by one on a
++claim's item; the next payer's line by one on the next payer's item; a payment EMA never posted by one on the payment's
++item. And never beside a current item of that work: detection raised it as a new matter, its state decides, and a gap
++names it.
 +
  Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
  tests/test_audit_holdings.py).
  """
-@@ -23,9 +30,11 @@ import pytest
+@@ -24,9 +35,12 @@ import pytest
  
  sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
  
 -from tests.test_audit_holdings import BILL, SVC, _lines, _listed_holders_of_gaps, _owner_rule  # noqa: E402
 -from tests.test_audit_money_rules import OTHER, _env, _paid_then_taken, _written_off, audit, kind, usual  # noqa: E402,F401
 -from tests.test_selfcheck import add_item, remit  # noqa: E402
-+from tests.test_audit_holdings import (BILL, SHORT_BILL, SHORT_SVC, SVC, _claim_row, _ema_denied_item, _lines,  # noqa: E402
-+                                       _listed_holders_of_gaps, _owner_rule, _rate_item, _short_held, _short_paid)
-+from tests.test_audit_money_rules import (AFTER, OTHER, SVC2, _env, _paid_then_taken, _second_payer_world,  # noqa: E402,F401
-+                                          _written_off, audit, kind, usual)
-+from tests.test_selfcheck import add_item, ema_line, remit  # noqa: E402
++from tests.test_audit_holdings import (BILL, G2211_KEY, SHORT_BILL, SHORT_SVC, SVC, _claim_row, _ema_denied_item,  # noqa: E402
++                                       _g2211_denied, _g2211_question, _g2211_written_off, _lines, _listed_holders_of_gaps,
++                                       _owner_rule, _rate_item, _short_held, _short_paid)
++from tests.test_audit_money_rules import (AFTER, OTHER, SVC2, _env, _paid_then_taken, _partial,  # noqa: E402,F401
++                                          _second_payer_world, _written_off, audit, gaps, kind, usual)
++from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
  
  TB_BILL, TB_SVC = "ZZ00T0601", "2026-03-02"
  TB_KEY = f"{TB_BILL}|{TB_SVC}|99213"
-@@ -265,3 +274,239 @@ def test_a_code_the_owner_never_pursues_left_out_of_a_whole_claim_item_is_held_b
+@@ -351,3 +365,513 @@ def test_a_code_the_owner_never_pursues_left_out_of_a_whole_claim_item_is_held_b
      assert lines["listed"] == [(f"{BILL}|{SVC}|99213", "denial_in_window", 9000, "F-cdu-501")], lines
      assert lines["held"] == [(f"{BILL}|{SVC}|77600", "denial_in_window", 12000, None)] and not lines["gap"], lines
      assert (a["coverage"]["listed"], a["coverage"]["held_by_reason"], a["coverage"]["missed"]) == (1, 1, 0)
@@ -484,3 +548,277 @@ index 295f91d7..65d84cd1 100644
 +    line = {"key": TB_KEY, "category": "taken_back_in_window"}
 +    assert sc._line_entries(idx, line) == []
 +    assert [e[0] for e in sc._line_entries(idx, dict(line, taken_on="2026-05-01"))] == ["F-601"]
++
++
++# ================================================================================== holdings-2: what a stale decision was about
++def _stale(**kw) -> dict:
++    """A person's decision (let go) on an item the rules no longer raise, made after every answer below."""
++    return {"carc": None, "status": "dismissed", "work_state": "done", "stale": 1,
++            "status_changed_at": "2026-10-05T15:00:00+00:00", **kw}
++
++
++@pytest.mark.parametrize("line", ["denial", "write_off"])
++@pytest.mark.parametrize("item,held", [
++    (dict(signal="DENIED_AUTH", category="denial"), True),                 # the denial's own item
++    (dict(signal="EMA_DENIED", category="bundling"), True),                # EMA's denial of the line, a bundling class
++    (dict(signal="DOWNCODE_LEVEL_DENIED", category="downcoding"), True),   # a level denied: the same denial
++    (dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment"), False),
++    (dict(signal="NO_ANSWER", category="denial", line_key=None), False),   # the chase of a claim no payer had answered
++    (dict(signal="TAKEBACK", category="fees"), False),
++    (dict(signal="SECONDARY_NOT_BILLED", category="denial"), False),
++    (dict(signal="REMIT_NOT_POSTED", category="fees"), False),
++])
++def test_a_stale_decision_holds_a_denial_or_its_write_off_only_when_it_was_about_a_denial(kind, line, item, held):
++    """Bill 501's 99213 ($90 usual), denied CO-197 on Oct 1 (or that denial written off by EMA's posting rule). A person let
++    go an item of the service that the rules no longer raise. A decision on a denial, its bundling or its level holds the
++    line; one on the payer's rate, on a claim no payer had answered, on a takeback, on the next payer or on a payment to post
++    was never about the denial: a $90 gap with no item."""
++    c = kind.conn
++    usual(c)
++    if line == "denial":
++        remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)])
++        cat = "denial_in_window"
++    else:
++        _written_off(c, 501, SVC, "2026-10-01", code="197", cls="auth", group="Testcare Health", payer="TESTCARE HEALTH")
++        cat = "auto_written_off_appealable"
++    _line_item(c, "F-501", BILL + "C001", SVC, "2026-10-01", **_stale(**item))
++    kind.reopen()
++    a = audit(kind.conn)
++    lines = _lines(kind.conn)
++    key = f"{BILL}|{SVC}|99213"
++    if held:
++        assert lines["held"] == [(key, cat, 9000, "F-501")] and not lines["gap"], lines
++    else:
++        assert lines["gap"] == [(key, cat, 9000, None)] and not lines["held"], lines
++        assert a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 9000}]
++
++
++@pytest.mark.parametrize("line", ["denial", "write_off"])
++@pytest.mark.parametrize("beside", [None, "closed"])
++def test_the_owners_g2211_question_decided_and_no_longer_raised_holds_its_payers_g2211(kind, line, beside):
++    """The owner's G2211 question, decided and no longer raised, still holds its payer's G2211 of the year, denied or written
++    off by EMA. It is about the payer's policy for every G2211, never one line's denial: a person's decision on the line
++    stands beside it when RemitWatch closed the question by itself."""
++    c = kind.conn
++    if line == "denial":
++        _g2211_denied(c)
++    else:
++        _g2211_written_off(c)
++    if beside is None:
++        _g2211_question(c, status="dismissed", work_state="accepted", stale=1)
++        fid = "F-g2211"
++    else:
++        _g2211_question(c, **CLOSED)
++        add_item(c, "F-line", signal="DENIED_MISSING_INFO", patient_control_number=BILL + "C001", service_date=SVC,
++                 procedure_code="G2211", payment_date="2026-10-01", shortfall_cents=1600, expected_cents=1600,
++                 **_stale(carc="16"))
++        fid = "F-line"
++    kind.reopen()
++    audit(kind.conn, "2026-11-24")
++    lines = _lines(kind.conn)
++    cat = "denial_in_window" if line == "denial" else "auto_written_off_appealable"
++    got = {lst: [x for x in lines[lst] if x[0] == G2211_KEY] for lst in lines}
++    assert got["held"] == [(G2211_KEY, cat, 1600, fid)] and not got["gap"], got
++
++
++@pytest.mark.parametrize("item,held", [
++    (dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment"), True),
++    (dict(signal="CHARGE_BELOW_RATE", category="contract"), True),
++    (dict(signal="DOWNCODE_RATE", category="downcoding"), True),        # paid at a lower level's rate: the same shortfall
++    (dict(signal="DENIED_AUTH", category="denial"), False),             # let go when the payer denied it; paid short since
++    (dict(signal="NO_ANSWER", category="denial", line_key=None), False),
++    (dict(signal="TAKEBACK", category="fees"), False),
++    (dict(signal="REMIT_NOT_POSTED", category="fees"), False),
++])
++def test_a_stale_decision_holds_a_short_payment_only_when_it_was_about_the_payers_payment(kind, item, held):
++    """Bill 601's 99214 paid $110 where the payer's own rate is $120. A person let go an item of the service the rules no
++    longer raise. A decision on the payer's rate or on a level cut holds the $10; one on a denial, on a claim no payer had
++    answered, on a takeback or on a payment to post was never about it: a gap with no item."""
++    c = kind.conn
++    _short_paid(c)
++    _line_item(c, "F-601", SHORT_BILL + "C001", SHORT_SVC, "2026-08-25", code="99214", shortfall_cents=1000, **_stale(**item))
++    kind.reopen()
++    audit(kind.conn)
++    assert _short_held(kind.conn) == (("held", "F-601") if held else ("gap", None))
++
++
++@pytest.mark.parametrize("beside,lst,fid", [
++    ("closed", "gap", "F-one-601"),          # RemitWatch closed the one-off for the shortfall by itself
++    ("listed", "listed", "F-one-601"),
++])
++@pytest.mark.parametrize("signal,category", [("NO_ANSWER", "denial"), ("DOWNCODE_RATE", "downcoding")])
++def test_a_stale_decision_gives_way_to_the_current_item_for_the_short_payment(kind, signal, category, beside, lst, fid):
++    """Bill 601's 99214 paid $110 where the payer's own rate is $120, and detection's one-off item for the $10 is current. A
++    person's Let go of the claim's chase (before the payer answered) never holds the $10, and one of a level cut on the line
++    is the same shortfall, which the current item now carries: its state decides, and a gap names it."""
++    c = kind.conn
++    _short_paid(c)
++    _line_item(c, "F-old-601", SHORT_BILL + "C001", SHORT_SVC, "2026-08-25", code="99214", shortfall_cents=1000,
++               **_stale(signal=signal, category=category, status_changed_at="2026-08-28T15:00:00+00:00"))
++    _line_item(c, "F-one-601", SHORT_BILL + "C001", SHORT_SVC, "2026-09-01", code="99214", signal="UNDERPAID_VS_OWN_RATE",
++               category="underpayment", carc=None, shortfall_cents=1000, **(CLOSED if beside == "closed" else {}))
++    kind.reopen()
++    audit(kind.conn)
++    assert _short_held(kind.conn) == (lst, fid)
++
++
++@pytest.mark.parametrize("item,held", [
++    (dict(signal="TAKEBACK", category="fees"), True),
++    (dict(signal="DENIED_AUTH", category="denial"), True),
++    (dict(signal="ADDON_BUNDLED", category="bundling"), True),
++    (dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment"), False),    # measured on the payment taken back
++    (dict(signal="DOWNCODE_RATE", category="downcoding"), False),
++    (dict(signal="NO_ANSWER", category="denial", line_key=None), False),
++])
++def test_a_stale_decision_holds_a_takeback_only_when_it_was_about_the_takeback_or_the_payers_denial(kind, item, held):
++    """Bill 601's 99213: $90 paid on Mar 10 and taken back on May 1. A person let go an item of the service on May 5, after the
++    takeback, and the rules no longer raise it. A decision on the takeback or on the payer's denial of the service holds
++    it; one on the payer's rate, a level cut measured on the payment taken back, or the chase of a claim no payer had
++    answered was never about it: a gap with no item."""
++    c = kind.conn
++    usual(c)
++    _paid_then_taken(c, n=601)
++    _line_item(c, "F-601", TB_BILL + "C001", TB_SVC, "2026-05-01",
++               **_stale(status_changed_at="2026-05-05T15:00:00+00:00", **item))
++    kind.reopen()
++    audit(kind.conn, "2026-06-01")
++    lines = _lines(kind.conn)
++    if held:
++        assert lines["held"] == [(TB_KEY, "taken_back_in_window", 9000, "F-601")] and not lines["gap"], lines
++    else:
++        assert lines["gap"] == [(TB_KEY, "taken_back_in_window", 9000, None)] and not lines["held"], lines
++
++
++@pytest.mark.parametrize("answered,held", [("2026-04-30", True), ("2026-03-10", True), ("2026-03-05", False)])
++def test_a_decision_on_the_payers_denial_since_the_payment_holds_its_takeback_whenever_it_came(kind, answered, held):
++    """Bill 601's 99213: $90 paid on Mar 10 and taken back on May 1, with no TAKEBACK item. The payer denied the service on
++    the bill's claim C002, and a person let that denial's item go the day it came; the rules no longer raise it. A denial
++    since the payment is the takeback's work as detection reads it (detect._taken_back_items): the decision on it holds the
++    takeback, though it came before the money was taken back. A denial before the payment is not: a gap."""
++    c = kind.conn
++    usual(c)
++    _paid_then_taken(c, n=601)
++    remit(c, answered, TB_BILL + "C002", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
++    _line_item(c, "F-den-601", TB_BILL + "C002", TB_SVC, answered, **_stale(signal="DENIED_AUTH", category="denial",
++                                                                             status_changed_at=answered + "T15:00:00+00:00"))
++    kind.reopen()
++    audit(kind.conn, "2026-06-01")
++    lines = _lines(kind.conn)
++    if held:
++        assert lines["held"] == [(TB_KEY, "taken_back_in_window", 9000, "F-den-601")] and not lines["gap"], lines
++    else:
++        assert lines["gap"] == [(TB_KEY, "taken_back_in_window", 9000, None)] and not lines["held"], lines
++
++
++@pytest.mark.parametrize("denial,lst", [(CLOSED, "gap"), (dict(status="open", work_state="work_now"), "listed")])
++def test_a_takeback_a_person_let_go_gives_way_to_the_payers_denial_since_the_payment(kind, denial, lst):
++    """Bill 601's 99213: $90 paid on Mar 10, taken back on May 1; a person let the TAKEBACK item go on May 5. On Jun 1 the
++    payer denied the service on the bill's claim C002: detection reads that denial as the takeback's work (answered again
++    since the payment), an item of a new matter that never takes the earlier Let go, and the TAKEBACK item is no longer
++    raised. The denial's item decides: listed in Work now, a gap naming it once RemitWatch closed it by itself."""
++    c = kind.conn
++    usual(c)
++    _paid_then_taken(c, n=601)
++    remit(c, "2026-06-01", TB_BILL + "C002", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
++    _line_item(c, "F-tb-601", TB_BILL + "C001", TB_SVC, "2026-05-01",
++               **_stale(signal="TAKEBACK", category="fees", status_changed_at="2026-05-05T15:00:00+00:00"))
++    _line_item(c, "F-den-601", TB_BILL + "C002", TB_SVC, "2026-06-01", **denial)
++    kind.reopen()
++    a = audit(kind.conn, "2026-07-01")
++    lines = _lines(kind.conn)
++    assert lines[lst] == [(TB_KEY, "taken_back_in_window", 9000, "F-den-601")] and not lines["held"], lines
++    if lst == "gap":
++        assert a["gaps_by_holding"] == [{"held_as": "closed_by_remitwatch", "n": 1, "cents": 9000}]
++
++
++def test_a_takeback_a_person_let_go_never_gives_way_to_a_denial_from_before_the_payment(kind):
++    """Bill 601's 99213 was denied on Mar 5 and paid $90 on Mar 10, which the payer took back on May 1. RemitWatch set the
++    Mar 5 denial's item aside by itself (past its window), and a person let the TAKEBACK item go on May 5; the rules no
++    longer raise it. A denial from before the payment is not the takeback's work: the Let go still holds the $90."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-03-05", TB_BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
++    _paid_then_taken(c, n=601)
++    _line_item(c, "F-den-601", TB_BILL + "C001", TB_SVC, "2026-03-05", status="expired", work_state="expired",
++               auto_note="past its window")
++    _line_item(c, "F-tb-601", TB_BILL + "C001", TB_SVC, "2026-05-01",
++               **_stale(signal="TAKEBACK", category="fees", status_changed_at="2026-05-05T15:00:00+00:00"))
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-01")
++    lines = _lines(kind.conn)
++    assert [x[:3] for x in lines["held"]] == [(TB_KEY, "taken_back_in_window", 9000)] and not lines["gap"], lines
++    assert (a["coverage"]["missed"], a["coverage"]["held_by_reason"]) == (0, 1)
++
++
++@pytest.mark.parametrize("item,held", [
++    (dict(signal="NO_ANSWER"), True),
++    (dict(signal="REJECTED_PRE_PAYER"), True),
++    (dict(signal="NOT_SENT"), True),
++    (dict(signal="DENIED_AUTH", carc="197"), False),
++    (dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment"), False),
++])
++def test_a_stale_decision_holds_a_claim_no_payer_answered_only_when_it_was_about_the_claim(kind, item, held):
++    """Bill 61's 99213: EMA shows it billed and never answered. A person let go an item of the service the rules no longer
++    raise: one on the claim (unanswered, rejected before the payer, never sent) holds the line, any other was never about
++    it."""
++    c = kind.conn
++    usual(c)
++    ema_line(c, 601, svc="2026-09-01", cpt="99213", bill="ZZ00T0061", balance=15000, first_charge_posted="2026-09-02")
++    add_item(c, "F-61", patient_control_number="ZZ00T0061C001", service_date="2026-09-01", procedure_code="99213",
++             line_key=None, payment_date=None, **_stale(**{"category": "denial", **item}))
++    kind.reopen()
++    audit(kind.conn)
++    lines = _lines(kind.conn)
++    key = "ZZ00T0061|2026-09-01|99213"
++    assert lines["held" if held else "gap"] == [(key, "unanswered_in_filing_limit", 9000, "F-61" if held else None)], lines
++
++
++@pytest.mark.parametrize("item,held", [("payment", True), ("service", True), ("denial", False)])
++def test_a_stale_decision_holds_a_payment_ema_never_posted_only_when_it_was_about_that_payment(kind, item, held):
++    """One check pays bill 52's 99212 $60, which EMA never posted. A person let go an item the rules no longer raise: the
++    payment's own item (REMIT_NOT_POSTED, by its 835 payment or naming the service) holds the $60; a denial's item on the
++    service was never about posting it: a gap with no item."""
++    c = kind.conn
++    tk = _partial(c)
++    kw = {"payment": dict(signal="REMIT_NOT_POSTED", category="fees", transaction_key=tk, patient_control_number=None,
++                          service_date=None, procedure_code=None),
++          "service": dict(signal="REMIT_NOT_POSTED", category="fees", patient_control_number="ZZ00T0052C001",
++                          service_date=SVC2, procedure_code="99212"),
++          "denial": dict(signal="DENIED_AUTH", category="denial", patient_control_number="ZZ00T0052C001",
++                         service_date=SVC2, procedure_code="99212")}[item]
++    add_item(c, "F-52", payment_date="2026-09-01", shortfall_cents=6000, expected_cents=6000, **_stale(**kw))
++    kind.reopen()
++    audit(kind.conn, AFTER)
++    key = f"ZZ00T0052|{SVC2}|99212"
++    got = {lst: [(x["key"], x["finding_id"]) for x in gaps(kind.conn, "not_posted", lst)] for lst in ("held", "gap")}
++    assert got == ({"held": [(key, "F-52")], "gap": []} if held else {"held": [], "gap": [(key, None)]}), got
++
++
++def _crossed_over(c) -> None:
++    """Bill 961's 99213 as _second_payer_world, but the primary paid $90 on Sep 1 and crossed the claim over to the second
++    payer on file (status 19), which never answered: $30 open, an open balance nobody answered."""
++    usual(c)
++    remit(c, "2026-09-01", "ZZ00T0961C001", [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC2)], status="19",
++          method="NON")
++    ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", secondary_payer="AETNA", ins_paid=9000, balance=3000,
++             last_ins_paid="2026-09-05", status_class="pending", first_charge_posted="2026-08-21")
++    payment(c, 961, "2026-09-05", 9000, svc=SVC2, cpt="99213", in_835=1)
++
++
++@pytest.mark.parametrize("item,lst", [
++    (dict(signal="DENIED_MISSING_INFO", carc="16", payment_date="2026-08-25"), "gap"),
++    (dict(signal="FORWARDED_TO_CARRIER", carc="B11", payment_date="2026-09-01"), "held"),
++])
++def test_a_stale_decision_holds_an_open_balance_after_a_crossover_only_when_it_was_about_the_next_payer(kind, item, lst):
++    """The open balance the second payer never answered after the crossover is the next payer's turn: held by a decision on
++    the next payer's item, never by one on the first payer's denial."""
++    c = kind.conn
++    _crossed_over(c)
++    add_item(c, "F-961", patient_control_number="ZZ00T0961C001", service_date=SVC2, procedure_code="99213",
++             status="dismissed", work_state="done", stale=1, shortfall_cents=3000, expected_cents=3000, **item)
++    kind.reopen()
++    audit(kind.conn, AFTER)
++    key = f"ZZ00T0961|{SVC2}|99213"
++    got = {k: [x for x in v if x[0] == key] for k, v in _lines(kind.conn).items()}
++    assert got[lst] == [(key, "open_balance_in_window", 3000, "F-961" if lst == "held" else None)], got
++    assert sum(len(v) for v in got.values()) == 1, got

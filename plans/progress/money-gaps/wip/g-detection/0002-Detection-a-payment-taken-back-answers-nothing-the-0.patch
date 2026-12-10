@@ -1,0 +1,420 @@
+From df9c096b850db0be141b5b911880de9b924a736c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:26:17 +0000
+Subject: [PATCH 2/5] Detection: a payment taken back answers nothing; the $0
+ answer after it is listed (TB7)
+
+A takeback followed by the payer's answer paying $0 with a reason no rule
+lists was on no list. Now:
+
+- A whole-charge CO-45 is no longer counted as answered elsewhere by a payment
+  the payer took back in full before it. It is listed as the payer's denial,
+  with the takeback named on it and worked inside the takeback's window. A
+  CO-45 dated before the takeback (a piece of the payer's restatement of the
+  payment) is answered elsewhere, as before.
+- A $0 answer that says only that another payer adjudicated the service
+  (OA-23, on the line or on its claim), with no other payer's answer on file,
+  nothing on the patient's share and no item of its own, no longer counts as
+  the payer answering again: the TAKEBACK stays listed, the reversal its proof.
+
+A standing payment, the patient's share, a second payer's payment or another
+payer's answer on file is an answer as before. A payment the ledger never
+held (claim status 20) still answers the service.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/detect.py                 |  56 +++++-
+ tests/test_detect_more_money_gaps.py | 254 ++++++++++++++++++++++++++-
+ 2 files changed, 303 insertions(+), 7 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index a643d315..05d017b9 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -1812,6 +1812,9 @@ class Detector:
+         # event, the line): a denial's later payment that did not settle it (later_payment's `denied`; _note_paid_short lists
+         # the rest)
+         self.paid_short: dict[str, tuple] = {}
++        # the whole-charge CO-45 lines whose only answer elsewhere was a payment taken back since: their item carries the
++        # takeback (_settle_co45_candidates, _taken_back_items: TB7)
++        self.co45_after_takeback: set[str] = set()
+         self.rest_denied: dict[str, dict] = {}          # line_key -> what a later part payment left denied (rest_denied)
+         self.used_payments: set[tuple] = set()          # payments already counted as recovered on a finding (EMA's, by date)
+         # an 835 payment counted as recovered, by its paying line: [units of it used, cents credited from it]. Each unit pays
+@@ -7588,7 +7591,9 @@ class Detector:
+         line's claim at the claim level (its CLP04 more than its lines pay: a secondary paying the coinsurance on the claim);
+         the bill was answered since for the date under another code the payer paid, one billed in its place (the same kind
+         of service, or a code corrected after the payer's coding remark on this line); or the payer has no rate for the code
+-        (it never allowed or paid it: a payer in a group of many payers by its own name)."""
++        (it never allowed or paid it: a payer in a group of many payers by its own name).
++        A payment the payer took back in full since is no answer of the service (TB7): a whole-charge CO-45 whose only answer
++        elsewhere was such a payment is listed, and the takeback is named on it (co45_after_takeback, _taken_back_items)."""
+         cands = self.__dict__.pop("_co45_cands", None) or []
+         if not cands:
+             return
+@@ -7628,12 +7633,26 @@ class Detector:
+             # a person's work is never dropped: an item someone worked stays listed, the first payer's denial named on it
+             from .archive_rules import worked_ids
+             kept = worked_ids(self.conn, [_fid("DENIED_OTHER", lk) for lk in follows])
++        # a payment the payer took back in full since (one the ledger held, as first, second or third payer, and holds no
++        # more) answers nothing: after its takeback, the payer's whole-charge CO-45 is its answer of the service (TB7). A
++        # CO-45 dated before the takeback answered while the payment stood (a piece of the payer's restatement of it): as
++        # before, answered elsewhere
++        stands = lambda x: not ((x.get("paid_cents") or 0) > 0 and x.get("claim_status_code") in ("1", "19", "2", "3")     # noqa: E731
++                                and x["line_key"] not in self.standing)
++        back_on = lambda x: max((d for p, d, _c in self.took.get((bill_of(x["patient_control_number"]), x.get("procedure_code"),      # noqa: E731
++                                                                  x.get("service_date")), ()) if p["line_key"] == x["line_key"]), default="")
+         for l, rarc in cands:
+             me = who.get(l["claim_key"])
+-            if me and any(x["line_key"] != l["line_key"] and who.get(x["claim_key"]) == me and x.get("payer_group") == l.get("payer_group")
+-                          for x in answered.get((l.get("service_date"), l.get("procedure_code")), [])):
++            same = [x for x in answered.get((l.get("service_date"), l.get("procedure_code")), [])
++                    if x["line_key"] != l["line_key"] and who.get(x["claim_key"]) == me and x.get("payer_group") == l.get("payer_group")] if me else []
++            if any(stands(x) or at(l) < back_on(x) for x in same):
+                 self.ema_counts["co45_answered_elsewhere"] += 1
+                 continue
++            if same:
++                # answered elsewhere only by payments taken back since: listed, and the takeback is named on its item
++                # (_taken_back_items: the payer's own denial carries the takeback)
++                self.co45_after_takeback.add(l["line_key"])
++                self.ema_counts["co45_after_takeback"] += 1
+             first = follows.get(l["line_key"])
+             if first is not None and _fid("DENIED_OTHER", l["line_key"]) not in kept:
+                 self.ema_counts["co45_follows_first_payers_denial"] += 1
+@@ -16347,7 +16366,10 @@ class Detector:
+           the item to work), or as primary by another payer (the right payer was billed). The payer restating the payment it
+           took back (a duplicate denial, B13 or CO-18, on or before the takeback) is no such answer, and neither is another
+           payer's answer processed after this one's (CARC 22 or 23, whatever its claim status: a supplement's share)
+-          (fx-ledger-r1-1, r1-3);
++          (fx-ledger-r1-1, r1-3). Nor is the payer's own answer since paying $0 with the whole charge as CO-45 (its denial,
++          listed with the takeback named on it: co45_after_takeback), or one that says only that another payer adjudicated
++          the service (OA-23) while no other payer's answer is on file and no rule lists it (_says_nothing): the takeback
++          stays the work (TB7);
+         - a service of the same patient billed again on another claim since the payment (a claim voided and billed again:
+           a global billed again as its two parts): the new claim's answer is the work;
+         - a claim whose recoupment took a payment only in part (a payer's repricing) and is listed on its own (a WO of
+@@ -16415,6 +16437,7 @@ class Detector:
+             if who.get(x["claim_key"]):
+                 same_svc[(who[x["claim_key"]], x.get("procedure_code"), x.get("service_date"))].append(x)
+         taken_lines = set(by_line)
++        itemed = {f.get("line_key") for f in self.findings.values() if f.get("line_key")}     # the lines a rule listed
+         line_by_key = {x["line_key"]: x for xs in answers.values() for x in xs}
+         voided = self._voided_services({(bill_of(p["patient_control_number"]), p.get("procedure_code"), p.get("service_date"), when(p),
+                                          p["patient_control_number"], p.get("claim_key"), p.get("payer_group") or "") for p, *_x in took})
+@@ -16490,12 +16513,18 @@ class Detector:
+             paid_on = when(p)
+             ours = lambda x: payer(x) == payer(p) or x.get("payer_group") == p.get("payer_group")     # noqa: E731
+             # the payer restating this payment (a duplicate denial, B13 or CO-18) on or before the day it took the payment back
+-            # is not the takeback's work: the takeback is, inside its own window (fx-ledger-r1-1)
++            # is not the takeback's work: the takeback is, inside its own window (fx-ledger-r1-1). Nor is the payer's own $0
++            # answer since whose whole-charge CO-45 item carries the takeback (co45_after_takeback: named on it below, as on
++            # any denial of the payer), or one that says nothing of the service while no other payer's answer is on file
++            # (_says_nothing: OA-23, which no rule lists): the takeback stays the work, listed (TB7)
++            others = any(not ours(x) for x in answers.get((bill, code, dos), []))
+             again = [x for x in answers.get((bill, code, dos), []) if x["line_key"] not in taken_lines and fits(x.get("modifiers_list"))
+                      and (when(x) > paid_on or (when(x) == paid_on and x["patient_control_number"] != p["patient_control_number"]))
+                      and (ours(x) or (x.get("claim_status_code") in ("1", "19", "4") and not self._after_other_payer(x))
+                           or (second and x.get("claim_status_code") in ("2", "3")))
+-                     and not (ours(x) and when(x) <= day and self._restates(x))]
++                     and not (ours(x) and when(x) <= day and self._restates(x))
++                     and not (ours(x) and (x["line_key"] in self.co45_after_takeback
++                                           or (not others and x["line_key"] not in itemed and self._says_nothing(x))))]
+             me = who.get(p["claim_key"])
+             rebilled = [x for x in same_svc.get((me, code, dos), []) if me and bill_of(x["patient_control_number"]) != bill and when(x) > paid_on
+                         and fits(x.get("modifiers_list"))]
+@@ -16581,6 +16610,21 @@ class Detector:
+                    if x["line_key"] != l["line_key"] and x.get("procedure_code") == l.get("procedure_code")
+                    and x.get("service_date") == l.get("service_date") and (x.get("paid_cents") or 0) <= 0)
+ 
++    def _says_nothing(self, l: dict) -> bool:
++        """A $0 answer that says nothing of the service but that another payer adjudicated it (TB7): nothing paid, nothing on
++        the patient's share, and the prior payer's adjudication (CARC 23, on the line or, for a line with no reason of its
++        own, on its claim). With no other payer's answer on file it names no payer to bill, and where no rule lists it (no
++        reason a rule acts on beside it), a takeback it follows stays the work (_taken_back_items)."""
++        if l.get("paid_cents") or 0:
++            return False
++        adj = self.adj.get(l["line_key"], [])
++        if any(g == "PR" and a for g, _rc, a in adj):
++            return False
++        reasons = {rc for g, rc, a in adj if g in ("CO", "OA", "PI") and a}
++        if not reasons:
++            reasons = {rc for g, rc, a in self.claim_adj.get(l.get("claim_key"), []) if g in ("CO", "OA", "PI") and a}
++        return "23" in reasons
++
+     def _carry_takeback_window(self, f: dict, p: dict, day: str) -> None:
+         """An item that carries a takeback (the payer's own denial of the service, which the payment taken back had answered)
+         is worked until the payer's window to dispute that takeback closes, when that is later than its own: the window a
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index d41c3244..128dbf53 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -8,8 +8,13 @@ held.
+   (PR 1-3) 80% of it: the self-audit's own test for the same money (selfcheck._cov_denials). A token payment ($3.50 of
+   $90) or $40 of $90 leaves the denial listed, sized at the rest, the payment its evidence and a hint to check it. Another
+   payer's payment as primary is that payer's answer at its own rate and closes it as before.
++- TB7: a payment the payer took back, then an answer of the same payer paying $0 with a reason no rule lists. The whole
++  charge as CO-45: the payment taken back answers nothing, so the CO-45 is listed as the payer's denial with the takeback
++  named on it. OA-23 (another payer adjudicated it) with no other payer's answer on file: the takeback stays listed. A
++  standing payment, the patient's share, a second payer's payment or another payer's answer on file is an answer as before.
+ 
+-Invented data only: claim ids ZZ00T....C..., the payers TESTCARE HEALTH and OTHERPLAN HEALTH, invented amounts and dates.
++Invented data only: claim ids ZZ00T....C..., the payers TESTCARE HEALTH, OTHERPLAN HEALTH and the 835 builder's ANTHEM,
++invented patients, amounts and dates.
+ Every test runs on the server's file store, the compact store of the serverless host and that store's image opened again.
+ """
+ from __future__ import annotations
+@@ -389,3 +394,250 @@ def test_what_carries_the_rest_of_a_part_paid_denial(kind):
+     det._note_paid_short()
+     assert (det.findings["den"]["shortfall_cents"], det.findings["den"]["hint"]) == (0, None), det.findings["den"]
+     assert "paid_short" not in json.loads(det.findings["den"]["evidence"])
++
++
++# ================================================================== TB7: taken back, then answered again with $0 and no reason
++# The payer's remittances as 835 text (the ledger pairs a reversal with the payment it takes back by the payer, the claim's
++# payer number and the amount; the claims carry a patient, as every real remittance does)
++WHO = "ELM*BO****MI*W55500302"          # an invented patient (name and member id)
++TB_CH, TB_PAY = "1800.00", "1200.00"     # a procedure-sized charge and payment (17311)
++TB_KEY = "ZZ00T0001|2026-06-01|17311"    # the audit's key of the service (bill, date of service, code)
++TB_TODAY = "2026-11-24"
++
++
++def _sv(code, charge, paid, units=1, cas="", dos="20260601", allowed=None):
++    """One service line (SVC, DTM 472, its CAS, AMT B6)."""
++    return f"SVC*HC:{code}*{charge}*{paid}**{units}~DTM*472*{dos}~{cas}" + (f"AMT*B6*{allowed}~" if allowed else "")
++
++
++def _clm(pcn, status, charge, paid, lines, who=WHO, ctl="PCX1", dos="20260601", cfi="12"):
++    """One claim (CLP): status is CLP02, ctl the payer's claim number (CLP07), cfi the filing indicator (CLP06)."""
++    from tests.test_features import NPI
++    return (f"CLP*{pcn}*{status}*{charge}*{paid}*0.00*{cfi}*{ctl}*11*1~NM1*QC*1*{who}~NM1*82*2*TEST PROVIDER*****XX*{NPI}~"
++            f"DTM*232*{dos}~{lines}")
++
++
++def _paid(pcn, paid=TB_PAY, ctl="PCX1", status="1"):
++    co = f"{float(TB_CH) - float(paid):.2f}"
++    return _clm(pcn, status, TB_CH, paid, _sv("17311", TB_CH, paid, 1, f"CAS*CO*45*{co}~", allowed=paid), ctl=ctl)
++
++
++def _reversal(pcn, paid=TB_PAY, ctl="PCX1"):
++    co = f"{float(TB_CH) - float(paid):.2f}"
++    return _clm(pcn, "22", f"-{TB_CH}", f"-{paid}", _sv("17311", f"-{TB_CH}", f"-{paid}", -1, f"CAS*CO*45*-{co}~"), ctl=ctl)
++
++
++def _zero(pcn, cas, ctl="PCX2", status="1", allowed=None):
++    """The payer's answer paying $0, with these CAS segments on the line."""
++    return _clm(pcn, status, TB_CH, "0.00", _sv("17311", TB_CH, "0.00", 1, cas, allowed=allowed), ctl=ctl)
++
++
++class Feed:
++    """Remittance files fed one at a time into the store of `kind` (the image: built in a compact store, opened again
++    before the analysis, as detect() does)."""
++
++    def __init__(self, kind):
++        self.kind, self.n = kind, 0
++
++    def remit(self, claims: list[str], pay_date: str, payer: str = "ANTHEM", payer_id: str = "ANTHM") -> None:
++        from tests.test_remitwatch import remit as remit_text
++        self.n += 1
++        p = self.kind.tmp / f"r{self.n:04d}.RMT"
++        p.write_bytes(remit_text("".join(claims), "100.00", payer=payer, payer_id=payer_id, seg_count=99, isa_ctrl=f"{self.n:09d}",
++                                 pay_date=pay_date))
++        self.kind.store.ingest_835_paths([str(p)])
++
++    def usual(self) -> None:
++        """Anthem's usual payment for 17311 is $1,200: 25 invented patients' paid one-unit lines (DOS 2026-02-01)."""
++        co = f"{float(TB_CH) - float(TB_PAY):.2f}"
++        self.remit([_clm(f"ZZ00T{900 + i:04d}C001", "1", TB_CH, TB_PAY, _sv("17311", TB_CH, TB_PAY, 1, f"CAS*CO*45*{co}~", "20260201",
++                                                                             allowed=TB_PAY),
++                         who=f"U{i}*X****MI*W5550{900 + i:04d}", ctl=f"U{900 + i}", dos="20260201") for i in range(25)], "20260215")
++
++    def paid_then_taken(self, *answers: str, on: str = "20260901") -> None:
++        """Anthem pays ZZ00T0001C001's 17311 $1,200 on 2026-06-15, then reverses it (CLP02 22) with these answers beside."""
++        self.usual()
++        self.remit([_paid("ZZ00T0001C001")], "20260615")
++        self.remit([_reversal("ZZ00T0001C001"), *answers], on)
++
++
++def tb_items(c) -> list[tuple]:
++    """The live items on the scenario's bill: (signal, claim id, work state, cents)."""
++    return sorted((i["signal"], i["pcn"], i["work_state"], i["shortfall_cents"]) for i in items(c, "ZZ00T0001"))
++
++
++def tb_audit(c) -> list[tuple]:
++    """The self-audit's lists that hold the service's taken-back line: [(list, cents)]."""
++    return audit_line(c, TB_KEY, "taken_back_in_window", today=TB_TODAY)
++
++
++def test_taken_back_then_the_whole_charge_as_contractual_is_listed_with_the_takeback_named(kind):
++    """TB7: Anthem paid $1,200, took it back, and answered the claim again paying $0 with the whole charge as CO-45. The
++    only answer 'elsewhere' was the payment the reversal took back, which pays nothing now: the $0 answer is a denial in all
++    but name (DENIED_OTHER at the payer's $1,200), the takeback named on it as on any denial that carries one. Before: no
++    item, a gap of $1,200."""
++    f = Feed(kind)
++    f.paid_then_taken(_zero("ZZ00T0001C001", f"CAS*CO*45*{TB_CH}~"))
++    detect(kind, today=TB_TODAY)
++    c = kind.conn
++    assert tb_items(c) == [("DENIED_OTHER", "ZZ00T0001C001", "work_now", 120000)], items(c, "ZZ00T0001")
++    it = items(c, "ZZ00T0001")[0]
++    assert it["evidence"]["taken_back"]["date"] == "2026-09-01" and it["evidence"]["taken_back"]["paid"]["cents"] == 120000, it
++    assert it["hint"].startswith("Paid on 2026-06-15 ($1,200.00), then taken back by "), it["hint"]
++    assert tb_audit(c) == [("listed", 120000)]
++
++
++def test_taken_back_then_a_prior_payers_adjustment_with_no_other_payer_on_file_lists_the_takeback(kind):
++    """TB7: the same, answered again with $0 and OA-23 (another payer's adjudication) at the whole charge, and no other payer
++    has answered the service: no rule lists that answer, so it is no answer of the service. The TAKEBACK is listed (find out
++    why, then dispute or bill the right payer), the reversal its proof. Before: no item, a gap of $1,200."""
++    f = Feed(kind)
++    f.paid_then_taken(_zero("ZZ00T0001C001", f"CAS*OA*23*{TB_CH}~"))
++    detect(kind, today=TB_TODAY)
++    c = kind.conn
++    assert tb_items(c) == [("TAKEBACK", "ZZ00T0001C001", "work_now", 120000)], items(c, "ZZ00T0001")
++    it = items(c, "ZZ00T0001")[0]
++    assert it["evidence"]["taken_back"]["date"] == "2026-09-01", it
++    assert tb_audit(c) == [("listed", 120000)]
++
++
++def test_taken_back_then_a_prior_payers_adjustment_written_on_the_claim_lists_the_takeback_the_same(kind):
++    """TB7: the OA-23 written at the claim's level, the line carrying no reason of its own: the same answer, the same
++    TAKEBACK."""
++    f = Feed(kind)
++    zero = _zero("ZZ00T0001C001", "").replace("DTM*232*20260601~", f"DTM*232*20260601~CAS*OA*23*{TB_CH}~")
++    f.paid_then_taken(zero)
++    detect(kind, today=TB_TODAY)
++    assert tb_items(kind.conn) == [("TAKEBACK", "ZZ00T0001C001", "work_now", 120000)], items(kind.conn, "ZZ00T0001")
++
++
++def test_a_whole_charge_co45_piece_of_a_restatement_before_the_takeback_is_no_denial(kind):
++    """The guard: the payer restated its payment in pieces before it took the payment back (the $1,200 marked B13 on one
++    $0 line, the whole charge of another piece as CO-45), then reversed it. That CO-45 answered while the payment stood: it
++    is a piece of the restatement, never the payer's answer after the takeback. The TAKEBACK is listed, as before (TB7
++    reads only a CO-45 dated on or after the takeback)."""
++    f = Feed(kind)
++    f.usual()
++    f.remit([_paid("ZZ00T0001C001")], "20260615")
++    pieces = _clm("ZZ00T0001C001", "1", TB_CH, "0.00", _sv("17311", "600.00", "0.00", 1, "CAS*CO*45*600.00~")
++                  + _sv("17311", TB_PAY, "0.00", 1, f"CAS*CO*B13*{TB_PAY}~"), ctl="PCX1")
++    f.remit([pieces], "20260620")
++    f.remit([_reversal("ZZ00T0001C001")], "20260901")
++    detect(kind, today=TB_TODAY)
++    c = kind.conn
++    assert ("TAKEBACK", "ZZ00T0001C001", "work_now", 120000) in tb_items(c), items(c, "ZZ00T0001")
++    assert not [i for i in items(c, "ZZ00T0001") if i["signal"] == "DENIED_OTHER"], items(c, "ZZ00T0001")
++    assert tb_audit(c) == [("listed", 120000)]
++
++
++TB7_ANSWERS = pytest.mark.parametrize("cas, signal", [(f"CAS*CO*45*{TB_CH}~", "DENIED_OTHER"), (f"CAS*OA*23*{TB_CH}~", "TAKEBACK")],
++                                      ids=["whole_charge_co45", "prior_payer_oa23"])
++
++
++@TB7_ANSWERS
++def test_the_zero_answer_sent_twice_is_one_item(kind, cas, signal):
++    """TB7 edge: the payer sent its $0 answer again (a second remittance, under another payer claim number): one item,
++    sized once."""
++    f = Feed(kind)
++    f.paid_then_taken(_zero("ZZ00T0001C001", cas))
++    f.remit([_zero("ZZ00T0001C001", cas, ctl="PCX3")], "20260920")
++    detect(kind, today=TB_TODAY)
++    assert tb_items(kind.conn) == [(signal, "ZZ00T0001C001", "work_now", 120000)], items(kind.conn, "ZZ00T0001")
++    assert tb_audit(kind.conn) == [("listed", 120000)]
++
++
++@TB7_ANSWERS
++def test_taken_back_on_the_last_day_of_the_year_then_answered_with_nothing_in_the_new_year(kind, cas, signal):
++    """TB7 edge: the reversal alone on 31 December, the $0 answer on a remittance of its own in January: the same item, the
++    takeback dated 2026-12-31."""
++    f = Feed(kind)
++    f.usual()
++    f.remit([_paid("ZZ00T0001C001")], "20260615")
++    f.remit([_reversal("ZZ00T0001C001")], "20261231")
++    f.remit([_zero("ZZ00T0001C001", cas)], "20270104")
++    detect(kind, today="2027-01-20")
++    c = kind.conn
++    assert tb_items(c) == [(signal, "ZZ00T0001C001", "work_now", 120000)], items(c, "ZZ00T0001")
++    assert items(c, "ZZ00T0001")[0]["evidence"]["taken_back"]["date"] == "2026-12-31"
++    assert audit_line(c, TB_KEY, "taken_back_in_window", today="2027-01-20") == [("listed", 120000)]
++
++
++def test_a_prior_payers_adjustment_with_the_other_payers_answer_on_file_answers_the_service(kind):
++    """The guard: the other payer answered the service as primary before Anthem paid it (OTHERPLAN HEALTH put it on the
++    patient's deductible), so Anthem's OA-23 applies that answer: the takeback is a coordination of benefits, answered, as
++    before. No TAKEBACK."""
++    f = Feed(kind)
++    f.usual()
++    f.remit([_zero("ZZ00T0001C002", "CAS*PR*1*1200.00~CAS*CO*45*600.00~", ctl="OP1", allowed="1200.00")], "20260610",
++            payer="OTHERPLAN HEALTH", payer_id="OP001")
++    f.remit([_paid("ZZ00T0001C001")], "20260615")
++    f.remit([_reversal("ZZ00T0001C001"), _zero("ZZ00T0001C001", f"CAS*OA*23*{TB_CH}~")], "20260901")
++    detect(kind, today=TB_TODAY)
++    assert not [i for i in items(kind.conn, "ZZ00T0001") if i["signal"] == "TAKEBACK"], items(kind.conn, "ZZ00T0001")
++
++
++@pytest.mark.parametrize("cas, allowed", [("CAS*PR*1*1200.00~CAS*CO*45*600.00~", "1200.00"),
++                                          ("CAS*OA*23*600.00~CAS*PR*1*1200.00~", None)], ids=["deductible", "prior_payer_and_deductible"])
++def test_taken_back_then_put_on_the_patients_deductible_is_answered(kind, cas, allowed):
++    """The guard: the payer's new answer put the service on the patient's deductible (TB4), alone or beside another payer's
++    adjudication: the patient owes it, nothing is listed, as before."""
++    f = Feed(kind)
++    f.paid_then_taken(_zero("ZZ00T0001C001", cas, allowed=allowed))
++    detect(kind, today=TB_TODAY)
++    assert tb_items(kind.conn) == [], items(kind.conn, "ZZ00T0001")
++
++
++def test_taken_back_then_paid_as_second_payer_is_an_answer_as_before(kind):
++    """The guard: the payer answered again as second payer and paid $100, the rest as another payer's adjudication (OA-23):
++    an answer that pays is the payer's answer of the service, as before (TB7 is the answer that pays nothing)."""
++    f = Feed(kind)
++    f.paid_then_taken(_clm("ZZ00T0001C001", "2", TB_CH, "100.00", _sv("17311", TB_CH, "100.00", 1, "CAS*OA*23*1100.00~CAS*CO*45*600.00~"),
++                           ctl="PCX2"))
++    detect(kind, today=TB_TODAY)
++    assert not [i for i in items(kind.conn, "ZZ00T0001") if i["signal"] == "TAKEBACK"], items(kind.conn, "ZZ00T0001")
++
++
++def test_taken_back_then_the_claim_paid_at_its_own_level_is_paid(kind):
++    """The guard: the payer's new answer took the line's whole charge as CO-45 and paid the claim $1,200 at the claim's own
++    level (its CLP04): the service is paid there (co45_claim_level_paid), nothing is listed, as before."""
++    f = Feed(kind)
++    f.paid_then_taken(_clm("ZZ00T0001C001", "1", TB_CH, TB_PAY, _sv("17311", TB_CH, "0.00", 1, f"CAS*CO*45*{TB_CH}~"), ctl="PCX2"))
++    detect(kind, today=TB_TODAY)
++    assert tb_items(kind.conn) == [], items(kind.conn, "ZZ00T0001")
++
++
++@pytest.mark.parametrize("status", ["1", "20"], ids=["first_payer", "second_payer_forwarding"])
++def test_the_whole_charge_as_contractual_beside_a_standing_answer_of_the_payer_is_no_denial(kind, status):
++    """The guard: the payer still allows the service on another of its answers (its payment of the corrected claim stands),
++    so its whole-charge CO-45 on the first claim is no denial (co45_answered_elsewhere), as before. A payment the ledger
++    never held (claim status 20: paid as second payer, the claim forwarded on) was never taken back either: it answers the
++    service as before."""
++    f = Feed(kind)
++    f.usual()
++    f.remit([_zero("ZZ00T0001C001", f"CAS*CO*45*{TB_CH}~")], "20260901")
++    f.remit([_paid("ZZ00T0001C002", ctl="PCX3", status=status)], "20260915")
++    detect(kind, today=TB_TODAY)
++    assert not [i for i in items(kind.conn, "ZZ00T0001") if i["signal"] == "DENIED_OTHER"], items(kind.conn, "ZZ00T0001")
++
++
++def test_an_answer_saying_nothing_that_a_rule_lists_is_that_items_work(kind):
++    """_taken_back_items' guard, read on the OA-23 world's own analysis: where a rule lists the payer's $0 answer itself (an
++    item on its line), that item is the work, as for any answer since: no TAKEBACK beside it."""
++    f = Feed(kind)
++    f.paid_then_taken(_zero("ZZ00T0001C001", f"CAS*OA*23*{TB_CH}~"))
++    kind.reopen()
++    det = Detector(kind.store, "d1", today=TB_TODAY)
++    det.run()
++    zero = next(l for l in det.lines if l["patient_control_number"] == "ZZ00T0001C001" and l.get("claim_status_code") == "1"
++                and not (l.get("paid_cents") or 0))
++    took = [fid for fid, g in det.findings.items() if g.get("signal") == "TAKEBACK"]
++    assert len(took) == 1
++    for fid in took:
++        det.findings.pop(fid)
++    det.findings["planted"] = {"finding_id": "planted", "line_key": zero["line_key"], "signal": "DENIED_OTHER", "category": "denial",
++                               "auto_status": "resolved", "patient_control_number": "ZZ00T0001C001"}
++    det._taken_back_items()
++    assert not [g for g in det.findings.values() if g.get("signal") == "TAKEBACK"]
++    det.findings.pop("planted")
++    det._taken_back_items()
++    assert [g["signal"] for g in det.findings.values() if g.get("signal") == "TAKEBACK"] == ["TAKEBACK"]
+-- 
+2.43.0
+

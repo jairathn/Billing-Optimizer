@@ -1,10 +1,12 @@
-# The independent review of the branch's commits (10 Dec 2026): half done, nothing fixed yet
+# The independent review of the branch's commits (10 Dec 2026): every area read, findings being fixed
 
 The workflow `../workflows/branch_review.js` gave fresh readers the diff between main (92ec068) and d785ca3b and the
 project's rules, not these notes, in four areas. Two areas finished: their findings are here as JSON (claim, failure
 scenario, evidence from invented-data probes on the file store, the compact store and the image, and a suggested fix).
-The verifiers, the other two areas and the critic were stopped by a usage limit, then by the pause. No finding has been
-fixed: the fix workflow (`../workflows/review_fixes.js`) was stopped before its first commit.
+The verifiers, the other two areas and the critic were stopped by a usage limit, then by the pause. On 10 Dec the other
+two areas were read at 0a348cbd (below); their verifiers and the critic were stopped by the usage limit of 08:05. The
+fixes of the first two areas' findings are in `../wip/`, not merged yet: takebacks-1, -2, -3, -5 and -6 in
+`g-takebacks`, holdings-1 in `g-holdings` (holdings-2 in hand, -3 not done), takebacks-4 not started (`g-states`).
 
 ## Holdings (`review_findings_holdings.json`, commits 606fce7e, 6a84dde0, 3d8604cb, f30b6717, fc0b29cf, 17955c98, 99b3ec84)
 
@@ -34,9 +36,40 @@ fixed: the fix workflow (`../workflows/review_fixes.js`) was stopped before its 
 - takebacks-6 (low, but it stops the whole weekly audit; a95a0068). Two answers on the same day where one has no
   filing indicator or payer name raise a TypeError in the comparison of `again`.
 
+## Short payments (`review_findings_short_payments.json`, commits 03b9ee4b, 6088df3a; read on 10 Dec at 0a348cbd)
+
+Not verified yet: the verifiers and the critic were stopped by the usage limit of 08:05.
+- short_payments-1 (high, hides money; 6088df3a). The plan-rate rule holds a short line to a "plan rate" made of as few
+  as 3 lines at a 2-in-3 share, under keys detection never uses this way (the group number, the product type, the
+  contract class), counting the lines being judged, the PA/NP 85% lines and facility claims; the first key with a rate
+  wins. Underpaid lines can make their own rate and drop out, while detection lists them (and the owner's SECOND_RATE
+  line). Which lines drop depends on the filing indicator. Fix: hold a line only where detection's K12 would (its own
+  amount on 2 in 3 of at least 3 lines of detection's narrow key, on another line), read a plan apart only where
+  detection's _plan_schedules does, keep SECOND_RATE lines counted on the owner's line.
+- short_payments-2 (medium, hides money; 03b9ee4b). "Made up since" counts every later answer to the same bill, date
+  and code, so another lesion of the code paid later makes up the first one's shortfall. Fix: only the same line, as
+  states.same_line decides it.
+- Also noted (not a finding): the rule's run time on a large store grew (17 s on Vercel's SQLite at 0a348cbd against
+  6.4 s before); folding the plan counts into the second pass would remove most of it.
+
+## Denials and write-offs (`review_findings_denials_writeoffs.json`, commits 7dbe2a51, 37795dc0, b0a0812e, 4e6fc6cf, e731bc59)
+
+Not verified yet, as above.
+- denials_writeoffs-1 (high, hides money; e731bc59). The write-off rule takes EMA's allowed amount less the insurance
+  money as the patient's share, so a priced denial (the payer priced the line, paid $0, EMA wrote the denied money off)
+  reads as settled and drops out; detection lists it (a bundled visit beside a paid biopsy, D2). Fix: take the
+  patient's share only from evidence of one (the 835's PR, EMA's patient rows, EMA's patient money), or cap EMA's
+  allowed amount at what the charge leaves after EMA's write-offs.
+- denials_writeoffs-2 (medium, hides money; e731bc59). A write-off whose only reasons are CO-42 or B6 is dropped as
+  routine; detection lists a whole-charge CO-42 or B6 denial (DENIED_OTHER). Fix: routine only beside a payment, an
+  allowed amount or a patient share, in both audit rules.
+- denials_writeoffs-3 (low, counts money not there; 37795dc0). The G2211 question that holds a written-off line is
+  found by EMA's payer name; in the many-payer groups, where the 835's name is part of the key, a differently spelled
+  EMA name leaves the line a gap.
+- Judged right: 4e6fc6cf, b0a0812e, 7dbe2a51.
+
 ## Not reviewed yet
 
-- Short payments (03b9ee4b, 6088df3a) and denials and write-offs (7dbe2a51, 37795dc0, b0a0812e, 4e6fc6cf, e731bc59):
-  run `branch_review.js` with args `{"only": ["short_payments", "denials_writeoffs"], "noVerify": true}` after editing
-  its paths, then its critic.
+- The verifiers of the four high and medium findings above, and the critic: `branch_review.js` with HEAD 0a348cbd
+  (the session's copy `branch-review-unread.js`, run wf_c6dd65fa-7b1, resumes from its two finders).
 - Every commit in `../wip/` (their own review stage).

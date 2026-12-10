@@ -1,0 +1,348 @@
+From 720575e25a1573d036d04d8db4c12220c41aae4f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:30:24 +0000
+Subject: [PATCH 8/8] Money on the table: a takeback paid again on paper
+ settles only at the bar its item closes on (takebacks-5)
+
+The takeback rule settled a line once what came back reached half of the service's worth,
+counting what EMA posted from payers on checks no 835 on file carries (a paper check). The
+takeback's own item closes on that money only once it reaches 95% of what was taken (the
+item state's repaid_after_takeback). Between the two bars the item stayed in Work now while
+the audit counted the line nowhere, and no other rule saw what was still owed: the short
+payment rule reads the 835s alone. $90 taken back and a $50 paper check left $40 owed on
+no list.
+
+Money posted off the 835 feed now settles the line only once all that came back reaches 95%
+of the service's worth, the item's own bar; below it the line is worth what is still owed
+($40 after the $50 check, listed by the item that stays in Work now). The 835s' own money,
+on the service or under another key, settles it at half, as before: a payment on an 835 is
+the payer's answer, and what it leaves short is a short payment's. A share the payer's new
+answer put on the patient settles the line with what came back by the same bars.
+
+Tests on the file store, the compact store and its image: at the bar and around it, two
+checks, a check taken back again in part, a $0 posting, another payer's check, money on an
+835 beside a check, the patient's share, and the year's end. Each part broken on purpose
+and seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 106 +++++++++++++---------
+ tests/test_audit_more_takebacks.py | 139 ++++++++++++++++++++++++++++-
+ 2 files changed, 203 insertions(+), 42 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index ae569be3..80296b1a 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7463,41 +7463,50 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     return out
+ 
+ 
++# money paid again off the 835 feed (a check no 835 on file carries: _ema_paid_back) settles a takeback at this share of
++# its worth: the bar the takeback's own item closes on (states: repaid_after_takeback, 95% of what was taken)
++TAKEBACK_REPAID_SHARE = 0.95
++
++
+ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     """Takebacks (plan step 3c): a 2025+ service a payer paid and then took back (a reversal, claim status 22, or a line
+     paid below zero), never paid again. Per service: what was taken (the takebacks' sum), the days of the first and the
+     newest takeback, what the service is worth (W) and what came back (N): what stands of its payments once its
+     takebacks are applied, the payments on file and what EMA posted from payers after the first takeback on checks no
+-    835 on file carries (paid again off the feed: _ema_paid_back, the proof the takeback's own state rule closes it on),
+-    a takeback of a payment no 835 on file carries taking that payment, as if it were on file, never one on file of
+-    another payer or one made after it (_what_stands, the review's takebacks-2), and what the service was paid again
+-    under another key (TB9): the payment of the one code that replaced it on the claim when the taking payer recoded it
+-    (_replaced_payments), and the payments of the same code and date on the patient's other bills since its first
+-    payment (billed again on another bill: _rebilled_payments). A payer that writes the billed code in SVC06 on some
+-    processings of a service and not on others files it under two codes: a takeback that matches a payment of its payer
+-    group under one other code of the same SVC01 exactly, with none of its own amount before it under its own code,
+-    joins that payment's service (TB14: _one_service). W is the usual amount for the code paid of the payer that has
+-    paid the service as primary since the first takeback (or under such a key) by a payment that stands (one its payer
+-    group took back after it is no payment again: nothing of that payer stands, and its own payments say the price; an
+-    answer processed after another payer's, CARC 22 or 23 by the payer, is a second payer's share whatever its claim
+-    status, a supplement's coinsurance, never the price: _after_other_payer, the review's takebacks-3), for every unit a
+-    payment of it paid (a usual amount is one unit's), when known and below the largest payment (paid again at the
+-    payer's own rate after an overpayment, or the right primary paid after a coordination of benefits), else the largest
+-    payment or takeback (a takeback is never more than the payment it takes back, so a payment no 835 on file carries is
+-    worth at least what was taken of it): one payment's worth at most, so a second takeback of a payment no 835 on file
+-    carries adds nothing, and what a repayment leaves short of a higher usual amount is a short payment's (the review's
+-    takebacks-1: a repayment for fewer units than the payment taken back paid leaves the other units short).
+-    Nothing when N reaches half of W (paid again, or a duplicate payment returned) or less than $1 was taken. The share
+-    the taking payer's answers since the first takeback put on the patient (PR 1-3, net of the reversals' own:
+-    re-processed to a deductible or a coinsurance) is the patient's to pay, never the payer's: a line it brings to half
+-    of W is counted apart (the row's note), never a line, and so is a takeback of G2211 or 99024, which detection never
+-    chases (detect._taken_back_items). Else worth what was taken, up to W less N and that share, dated by the window of
+-    the payer that took it back from the newest takeback (a line past it is counted past its window), and held by the
+-    items of the service's own key and of the keys it was paid again, billed again or filed under ('also': a listed
+-    denial of the bill it was billed again on is the work on it). Read from the run's 835 table, and the adjustments of
+-    the answers that can set the price in one pass (_after_other_payer). The recoupments a payer takes from whole
+-    payments (PLB WO, FB, J1) are counted in the account of the payments' own adjustments (_cov_fees), not judged claim
+-    by claim here: that needs detection's ledger of what each took (ledger_taken)."""
++    835 on file carries (paid again off the feed: _ema_paid_back), a takeback of a payment no 835 on file carries taking
++    that payment, as if it were on file, never one on file of another payer or one made after it (_what_stands, the
++    review's takebacks-2), and what the service was paid again under another key (TB9): the payment of the one code that
++    replaced it on the claim when the taking payer recoded it (_replaced_payments), and the payments of the same code
++    and date on the patient's other bills since its first payment (billed again on another bill: _rebilled_payments). A
++    payer that writes the billed code in SVC06 on some processings of a service and not on others files it under two
++    codes: a takeback that matches a payment of its payer group under one other code of the same SVC01 exactly, with
++    none of its own amount before it under its own code, joins that payment's service (TB14: _one_service). W is the
++    usual amount for the code paid of the payer that has paid the service as primary since the first takeback (or under
++    such a key) by a payment that stands (one its payer group took back after it is no payment again: nothing of that
++    payer stands, and its own payments say the price; an answer processed after another payer's, CARC 22 or 23 by the
++    payer, is a second payer's share whatever its claim status, a supplement's coinsurance, never the price:
++    _after_other_payer, the review's takebacks-3), for every unit a payment of it paid (a usual amount is one unit's),
++    when known and below the largest payment (paid again at the payer's own rate after an overpayment, or the right
++    primary paid after a coordination of benefits), else the largest payment or takeback (a takeback is never more than
++    the payment it takes back, so a payment no 835 on file carries is worth at least what was taken of it): one
++    payment's worth at most, so a second takeback of a payment no 835 on file carries adds nothing, and what a repayment
++    leaves short of a higher usual amount is a short payment's (the review's takebacks-1: a repayment for fewer units
++    than the payment taken back paid leaves the other units short).
++    Nothing when less than $1 was taken, when the money that came back on the 835s reaches half of W (paid again, or a
++    duplicate payment returned: what a repayment leaves short is a short payment's), or when N reaches 95% of W (money
++    paid again off the feed settles it only at the bar the takeback's own item closes on, states: repaid_after_takeback;
++    below it the item stays in Work now, and no other rule sees what is still owed: _takeback_settled, the review's
++    takebacks-5). The share the taking payer's answers since the first takeback put on the patient (PR 1-3, net of the
++    reversals' own: re-processed to a deductible or a coinsurance) is the patient's to pay, never the payer's: a line it
++    settles with what came back, by the same bars, is counted apart (the row's note), never a line, and so is a takeback
++    of G2211 or 99024, which detection never chases (detect._taken_back_items). Else worth what was taken, up to W less
++    N and that share, dated by the window of the payer that took it back from the newest takeback (a line past it is
++    counted past its window), and held by the items of the service's own key and of the keys it was paid again, billed
++    again or filed under ('also': a listed denial of the bill it was billed again on is the work on it). Read from the
++    run's 835 table, and the adjustments of the answers that can set the price in one pass (_after_other_payer). The
++    recoupments a payer takes from whole payments (PLB WO, FB, J1) are counted in the account of the payments' own
++    adjustments (_cov_fees), not judged claim by claim here: that needs detection's ledger of what each took
++    (ledger_taken)."""
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+@@ -7592,7 +7601,11 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         if usual_again:
+             usual_again = int(round(usual_again * d["units"]))
+         worth = min(usual_again, top) if usual_again else top
+-        if taken < 100 or left >= SETTLED_SHARE * worth or not key[0]:
++        # the 835s' money settles the line at half of the worth, as before; money EMA posted off the 835 feed (a paper
++        # check) only once all that came back reaches 95% of it, the bar the takeback's own item closes on: below it the
++        # item stays in Work now and no other rule sees what is still owed, so the line is worth that (the review's
++        # takebacks-5: settled at half, it was counted nowhere)
++        if taken < 100 or _takeback_settled(on_835 + d["elsewhere"], left, worth) or not key[0]:
+             continue
+         payer, cfi, plan, pid = d["who"]
+         grp, kind = _group_kind(payer, cfi)
+@@ -7605,9 +7618,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+                 facts.note("taken_back_in_window", not_chased_n=1, not_chased_cents=int(min(taken, worth - left)))
+             continue
+         # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
+-        # the patient owes, never the payer
++        # the patient owes, never the payer, settling the line with what came back by the same bars (the review's
++        # takebacks-5: money paid off the feed at 95% of the worth)
+         moved = max(0, sum(r[12] for r in d["rows"] if r[1] >= d["first"] and _group_kind(r[3], r[4])[0] == grp))
+-        if moved and left + moved >= SETTLED_SHARE * worth:
++        if moved and _takeback_settled(on_835 + d["elsewhere"] + moved, left + moved, worth):
+             if deadline and deadline >= facts.today:
+                 facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, worth - left)))
+             continue
+@@ -7626,6 +7640,16 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     return out
+ 
+ 
++def _takeback_settled(on_835s: int, came_back: int, worth: int) -> bool:
++    """Whether what came back of a service taken back settles it (_cov_takebacks): the money the 835s carry at half of
++    its worth (the payer answered the service again: what it left short is a short payment's), and all that came back,
++    with money EMA posted off the 835 feed, at 95% of it (TAKEBACK_REPAID_SHARE: the bar the takeback's own item closes
++    on, states: repaid_after_takeback; below it the item stays in Work now, and no other rule sees what is still owed,
++    since the short payment rule reads the 835s alone: the review's takebacks-5). A share the taking payer's new answers
++    put on the patient is added to both."""
++    return on_835s >= SETTLED_SHARE * worth or came_back >= TAKEBACK_REPAID_SHARE * worth
++
++
+ def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple[int, int]:
+     """What stands of a service's payments once its takebacks are applied: (on the 835s, off the feed), from its rows as
+     _cov_takebacks reads them (code, paid on, paid, payer, filing indicator...) and what EMA posted from payers off the
+@@ -7832,13 +7856,15 @@ def _rebilled_payments(facts: _Facts, want: dict[tuple, dict]) -> None:
+ 
+ 
+ def _ema_paid_back(facts: _Facts, since: dict[tuple, str]) -> dict[tuple, tuple[int, str]]:
+-    """{service: (what EMA posted to its lines from payers after since[service] (the day of its first takeback) on checks
+-    no 835 on file carries, the day of the first such posting)}: the money that came back off the 835 feed (a paper check,
+-    a payer the feed does not carry), and when it came (a reversal on an 835 after it takes it back: _what_stands),
+-    the proof the takeback's own state rule closes it on (states: repaid_after_takeback). A posting of an 835's check (one
+-    the ledger matched to an 835 payment, exactly or loosely, or a number it found mistyped or damaged, as ema_checks reads
+-    them) is that 835's own money, already in the service's payments: never counted twice. A posting below zero after the
+-    first repayment takes that money back again. Empty when EMA's postings cannot be read."""
++    """{service: (what EMA posted to its lines from payers after since[service] (the day of its first takeback) on
++    checks no 835 on file carries, the day of the first such posting)}: the money that came back off the 835 feed (a
++    paper check, a payer the feed does not carry), and when it came (a reversal on an 835 after it takes it back:
++    _what_stands), the money the takeback's own item closes on once it reaches 95% of what was taken (states:
++    repaid_after_takeback), and so money that settles the takeback's line only at 95% of the service's worth
++    (TAKEBACK_REPAID_SHARE: _cov_takebacks), where the 835s' own money settles it at half. A posting of an 835's check
++    (one the ledger matched to an 835 payment, exactly or loosely, or a number it found mistyped or damaged, as
++    ema_checks reads them) is that 835's own money, already in the service's payments: never counted twice. A posting
++    below zero after the first repayment takes that money back again. Empty when EMA's postings cannot be read."""
+     conn = facts.conn
+     if not since or not _has_table(conn, "ema_line_payments"):
+         return {}
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index bd71eccc..fe265a35 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -10,7 +10,8 @@ And the independent review's findings on the rule (plans/progress/money-gaps/rev
+ malformed 835 (a value missing) never stops the audit; takebacks-1, a takeback paid again is worth the usual amount of
+ every unit it paid, and a repayment its payer took back again is no repayment; takebacks-2, a takeback of a payment no
+ 835 on file carries took that payment, as if it were on file: counted, never dropped; takebacks-3, an answer processed
+-after another payer's (CARC 22 or 23: a supplement answering with claim status 1) is never the service's price.
++after another payer's (CARC 22 or 23: a supplement answering with claim status 1) is never the service's price;
++takebacks-5, money paid again on a check no 835 on file carries settles a takeback only at the bar its item closes on.
+ 
+ Invented data only: made-up claim ids (ZZ00T...), payers (TESTCARE HEALTH, OTHERPLAN HEALTH), members, names and amounts
+ (tests/test_selfcheck.py's builders). Every test runs on the server's file store, the compact store of the serverless host
+@@ -26,7 +27,7 @@ import pytest
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import selfcheck as sc  # noqa: E402
+-from tests.test_audit_money_rules import OTHER, _env, audit, gaps, kind, tk_of, usual  # noqa: E402,F401  (fixtures by name)
++from tests.test_audit_money_rules import OTHER, _env, audit, gaps, kind, plus, tk_of, usual  # noqa: E402,F401  (fixtures by name)
+ from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
+ 
+ SVC_DAY, PAID_ON, TAKEN_ON, ON = "2026-03-02", "2026-03-10", "2026-05-01", "2026-06-01"
+@@ -553,3 +554,137 @@ def test_a_supplements_answer_under_another_key_is_never_the_services_price(kind
+     kind.reopen()
+     audit(kind.conn, ON)
+     assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == want
++
++
++# ================================================== the review's takebacks-5: money paid again on paper, the item's own bar
++def _paper(c, case: str, svc: str = SVC_DAY, paid_on: str = PAID_ON, taken_on: str = TAKEN_ON, posted: str = "2026-05-20") -> str:
++    """Testcare pays ZZ00T0191C001's 99213 $90 and takes it back (a reversal), and EMA posted both from the 835s (in_835);
++    `case` says what came back since: checks no 835 on file carries (paper checks EMA posted, from `posted`), Testcare's
++    own repayment on an 835 (claim status 1, and EMA's posting of it), or both. Returns the paying line's key."""
++    lk = remit(c, paid_on, "ZZ00T0191C001", [line(c, day=svc)])[0]
++    remit(c, taken_on, "ZZ00T0191C001", [back(c, day=svc)], status="22")
++    ema_line(c, 7191, svc=svc, cpt="99213", bill="ZZ00T0191", ins_paid=0, balance=15000)
++    payment(c, 7191, plus(paid_on, 2), 9000, svc=svc, check="880000191", in_835=1)
++    payment(c, 7191, plus(taken_on, 2), -9000, svc=svc, check="880000192", in_835=1)
++    repaid = {"an_835_at_half": 50, "an_835_and_a_check": 30, "an_835_at_half_and_a_check": 50,
++              "an_835_and_a_check_at_the_bar": 40}.get(case)
++    if repaid:
++        remit(c, plus(taken_on, 14), "ZZ00T0191C001", [line(c, paid=repaid, day=svc)])
++        payment(c, 7191, plus(taken_on, 16), repaid * 100, svc=svc, check="880000193", in_835=1)
++    checks = {"half": [5000], "most": [8500], "at_the_bar": [8550], "in_full": [9000], "under_half": [3000],
++              "two_checks": [3000, 3000], "taken_back_in_part": [9000, -4000], "a_zero_check": [0],
++              "another_payers_check": [5000], "an_835_and_a_check": [3000], "an_835_at_half_and_a_check": [2000],
++              "an_835_and_a_check_at_the_bar": [4600]}
++    for i, cents in enumerate(checks.get(case, [])):
++        payment(c, 7191, plus(posted, 5 * i), cents, svc=svc, check=f"88000019{4 + i}",
++                payer="Otherplan Health" if case == "another_payers_check" else "Testcare Health")
++    return lk
++
++
++@pytest.mark.parametrize("case,gap", [
++    ("half", 4000),                          # a $50 paper check: $40 still owed, never $0
++    ("most", 500),                           # $85, under 95% of the $90 taken: $5 still owed
++    ("at_the_bar", None),                    # $85.50, 95% of it: the item's own bar, settled
++    ("in_full", None),                       # $90: settled
++    ("under_half", 6000),                    # $30: $60 still owed, as before
++    ("two_checks", 3000),                    # $30 and $30: $60 came back, $30 still owed
++    ("taken_back_in_part", 4000),            # $90 on paper, then $40 of it taken back again (EMA's -$40): $40 owed
++    ("a_zero_check", 9000),                  # a $0 posting brings nothing back
++    ("another_payers_check", 4000),          # Otherplan's $50 paper check came back too: $40 owed
++    ("an_835_at_half", None),                # Testcare paid $50 again on an 835: the half rule, as before
++    ("an_835_and_a_check", 3000),            # $30 on an 835 and a $30 paper check: $30 owed
++    ("an_835_at_half_and_a_check", None),    # $50 on an 835 settles it alone, a $20 paper check beside it
++    ("an_835_and_a_check_at_the_bar", None),  # $40 on an 835 and a $46 paper check: $86 of the $90, past 95%
++])
++def test_a_takeback_paid_again_on_paper_settles_only_at_the_bar_its_item_closes_on(kind, case, gap):
++    """Takebacks-5. $90 paid and taken back on May 1 (a reversal), then money came back on checks no 835 on file carries
++    (paper checks EMA posted). The takeback's own item closes on that money only once it reaches 95% of what was taken
++    (states: repaid_after_takeback); below it the item stays in Work now, and no other rule sees what is still owed (the
++    short payment rule reads the 835s alone). So money off the 835 feed settles the line only at 95% of its worth, and
++    below that the line is worth what is still owed: $40 after a $50 check, $5 after $85, nothing at $85.50. A payment on
++    an 835 is the payer's answer and settles it at half, as before (what it leaves short is a short payment's); when the
++    835s' money alone is under half, a paper check beside it is held to 95% too, of all that came back. A check taken
++    back again in part brings back what is left of it, a $0 posting brings nothing, and another payer's check is money
++    that came back."""
++    c = kind.conn
++    _paper(c, case)
++    kind.reopen()
++    a = audit(kind.conn, ON)
++    got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
++    assert got == ([] if gap is None else [("ZZ00T0191|2026-03-02|99213", gap)])
++    assert a["rows"]["takebacks"]["gap_cents"] == (gap or 0)
++    assert a["rows"]["takebacks"]["listed_n"] == a["rows"]["takebacks"]["held_n"] == 0
++
++
++@pytest.mark.parametrize("paper", [False, True])
++def test_a_takeback_paid_again_on_an_835_under_another_key_settles_at_half(kind, paper):
++    """Takebacks-5: the 835s' money settles a takeback at half of its worth wherever it paid the service again, under its
++    own key or another (TB9 (b): the patient's other bill, here $60 of the $90 taken), with a $10 paper check beside it
++    or not: the payer answered the service again, and what it left short is a short payment's."""
++    c = kind.conn
++    remit(c, PAID_ON, "ZZ00T0201C001", [line(c)])
++    remit(c, TAKEN_ON, "ZZ00T0201C001", [back(c)], status="22")
++    remit(c, "2026-05-20", "ZZ00T0202C001", [line(c, paid=60)])
++    patient(c, "ZZ00T0201C001")
++    patient(c, "ZZ00T0202C001")
++    if paper:
++        ema_line(c, 7201, svc=SVC_DAY, cpt="99213", bill="ZZ00T0201", ins_paid=0, balance=15000)
++        payment(c, 7201, "2026-03-12", 9000, svc=SVC_DAY, check="880000201", in_835=1)
++        payment(c, 7201, "2026-05-03", -9000, svc=SVC_DAY, check="880000202", in_835=1)
++        payment(c, 7201, "2026-05-25", 1000, svc=SVC_DAY, check="880000203")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == []
++
++
++@pytest.mark.parametrize("pr,paid,paper,gap,to_patient", [
++    (10, 0, "half", 3000, None),             # $10 on the patient and $50 on paper: $30 still owed by the payer
++    (40, 0, "half", None, 4000),             # $40 on the patient and $50 on paper: the $40 the check left is the patient's
++    (30, 20, "none", None, 7000),            # $30 on the patient and $20 paid on the 835: half reached, as before
++])
++def test_a_takeback_paid_again_on_paper_after_its_payer_put_a_share_on_the_patient(kind, pr, paid, paper, gap, to_patient):
++    """Takebacks-5 with the patient's share: the payer's new answer on the day of the takeback puts a deductible on the
++    patient (PR-1), then a $50 paper check comes. The patient's share settles the line with what came back by the same
++    bars as that money alone: at half of its worth with the 835s' money, at 95% with money paid off the feed. $10 on the
++    patient leaves $30 the payer still owes (a line, never the patient's $40); $40 on the patient brings what came back
++    to the whole $90, so the $40 the check left is the patient's, counted apart in the row's note. With no paper check,
++    the answer's own $20 and the patient's $30 reach half: counted apart, as before."""
++    c = kind.conn
++    _paper(c, paper)
++    remit(c, TAKEN_ON, "ZZ00T0191C002", [("99213", 150, paid, [("CO", "45", 150 - pr - paid), ("PR", "1", pr)], SVC_DAY)])
++    kind.reopen()
++    a = audit(kind.conn, ON)
++    assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == (
++        [] if gap is None else [("ZZ00T0191|2026-03-02|99213", gap)])
++    r = a["rows"]["takebacks"]
++    assert (r.get("to_patient_n") or 0, r.get("to_patient_cents") or 0) == ((1, to_patient) if to_patient else (0, 0))
++
++
++def test_a_takeback_paid_again_on_paper_at_the_year_end_counts_what_is_still_owed(kind):
++    """Takebacks-5 at the year's end: a Dec 1, 2025 visit paid on Dec 10, taken back on Dec 31, and a $50 paper check
++    posted on Jan 5, 2026 (after the takeback, in the next year): $40 still owed."""
++    c = kind.conn
++    _paper(c, "half", svc="2025-12-01", paid_on="2025-12-10", taken_on="2025-12-31", posted="2026-01-05")
++    kind.reopen()
++    audit(kind.conn, "2026-02-01")
++    assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0191|2025-12-01|99213", 4000)]
++
++
++@pytest.mark.parametrize("case,state,cents", [
++    ("half", "work_now", 4000),              # $50 of $90 on paper: the item stays in Work now, and lists the $40 owed
++    ("most", "work_now", 500),               # $85, under 95%: the same, $5
++    ("at_the_bar", "done", None),            # $85.50, 95%: the item closes on the paper check; the line is settled too
++])
++def test_a_takeback_paid_again_on_paper_is_listed_while_its_item_stays_open(kind, case, state, cents):
++    """Takebacks-5, the item's side: the TAKEBACK item of the paying line holds what is still owed while it stays in Work
++    now (listed, never dropped: the list asks for the work, so the audit counts it), and once it closes on the paper check
++    (repaid_after_takeback, at 95% of what was taken) the line is settled too: never a gap the item's own closing made."""
++    c = kind.conn
++    lk = _paper(c, case)
++    add_item(c, "F-paper", signal="TAKEBACK", category="fees", line_key=lk, patient_control_number="ZZ00T0191C001",
++             service_date=SVC_DAY, procedure_code="99213", payment_date=TAKEN_ON, work_state=state,
++             status="open" if state == "work_now" else "resolved",
++             auto_note=None if state == "work_now" else "Paid again after the takeback")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == ([] if cents is None else [("listed", "ZZ00T0191|2026-03-02|99213", cents, "F-paper")])
+-- 
+2.43.0
+

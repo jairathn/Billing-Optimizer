@@ -1,0 +1,48 @@
+From 2840e8e2f47f0e68a87a9bf58c13268b562639c4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:37:16 +0000
+Subject: [PATCH 10/10] Money on the table: test that a claim item holds the
+ lines of its bill it does not name (NA5)
+
+The rule that files a claim item under its bill and under the EMA claim it
+names had no test that failed when the bill was dropped. A never-answered
+item naming a claim's visit is now tested to hold the claim's other line
+that no item names (a biopsy never answered either) through its bill:
+both lines listed, each once, never a gap.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/test_audit_unanswered_more.py | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index c4dc4827..2e739ac8 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -405,6 +405,22 @@ def test_NA5_guard_an_item_of_a_bill_ema_knows_holds_its_line_and_a_denial_item_
+     assert holding(a) == {"no_item": (1, 9000)}
+ 
+ 
++def test_NA5_guard_a_claim_item_holds_the_lines_of_its_bill_it_does_not_name(kind):
++    """Detection's never-answered item for claim ZZ00T0351C001 names its visit (99213); the claim's biopsy (11102), never
++    answered either, has no item of its own: the item holds it through its bill, so both lines are listed, never a gap.
++    The same claim's item names EMA claim 351 too: filing it there as well never lists the line twice."""
++    c = kind.conn
++    key = open_line(c, 351, "2026-01-05", "2026-01-07", BCT, start=5500)
++    two = open_line(c, 351, "2026-01-05", "2026-01-07", BCT, cpt="11102", start=5510)
++    add_item(c, "F-na5-bill2", signal="NO_ANSWER", category="denial", patient_control_number="ZZ00T0351C001", ema_link=351,
++             service_date="2026-01-05", procedure_code="99213", payer_group="Anthem / BCBS", appeal_deadline="2028-04-04")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, k)[0] for k in (key, two)] == ["listed", "listed"]
++    listed = [g for g in gaps(kind.conn, lst="listed") if g["key"] in (key, two)]
++    assert len(listed) == 2 and a["rows"]["never_answered"]["gap_n"] == 0, listed
++
++
+ # ============================================================================== NA6: a copy of a claim a payer answered
+ def visit(c, link: int, nk: int, *, charge: int = 15000, answered: bool = False, cpt: str = "99213", payer: dict = BCT,
+           svc: str = "2026-03-02") -> str:
+-- 
+2.43.0
+

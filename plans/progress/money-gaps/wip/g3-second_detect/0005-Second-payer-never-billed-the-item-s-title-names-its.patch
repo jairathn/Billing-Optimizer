@@ -1,0 +1,77 @@
+From 465bb9309f1152abc640e24996fe83e6ca0aed0e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:36:32 +0000
+Subject: [PATCH 5/5] Second payer never billed: the item's title names its own
+ code
+
+The title of a SECONDARY_NOT_BILLED item named the code left over from the rule's first pass over every 835 line,
+the last line read (another patient's, as often as not), not the item's own. It now names the item's own code, as
+the rule's other titles do, for a share to bill and for a crossover to chase alike. Found while building SB9.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/detect.py                   |  3 +++
+ tests/test_detect_second_payer_more.py | 28 ++++++++++++++++++++++++++
+ 2 files changed, 31 insertions(+)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index c46a0075..22d4f9b0 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -15913,6 +15913,9 @@ class Detector:
+                 continue
+             share = ", ".join(w for rc, w in (("1", "deductible"), ("2", "coinsurance"), ("3", "copay"))
+                               if any(g == "PR" and c == rc for g, c, _a in self.adj.get(l["line_key"], [])))
++            # the item's own code, as its other titles name it (_snb_billed_answer, _snb_paid_by_account): `code` above is
++            # left from the first pass over every line, the last line read, another patient's as often as not
++            code = l.get("procedure_code")
+             title = (f"{code}: crossed over to {sgrp}, nothing paid by it yet ({_usd(owed)} {share})" if crossed else
+                      f"{code}: {l['payer_group']} paid and left {_usd(owed)} ({share}); {sgrp} is on file and was never billed"
+                      + ("; EMA wrote the share off" if wrote_off else ""))
+diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
+index c0f7de78..663fbb74 100644
+--- a/tests/test_detect_second_payer_more.py
++++ b/tests/test_detect_second_payer_more.py
+@@ -14,6 +14,7 @@ test's name), each turned into the behaviour the rules have now:
+   line is the one on which EMA posted this 835's own payment (its check, date, code and amount, under the patient's keyed
+   name where EMA's row has one); for a crossover that names no carrier and whose payment no posting shows, the patient's
+   one EMA line of the date and code.
++- Found on the way: the item's title names the item's own code (it named the code of the last line the rule read).
+ 
+ Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
+ payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
+@@ -841,3 +842,30 @@ def test_OB6_the_patients_own_other_claim_under_another_payer_does_not_hide_medi
+     kk = dict(patient=2, primary=P["bcbs"])
+     _crossed_no_carrier(w, check="PAPER-10", extra=[charge(F.link_no(18), **kk)])
+     assert [x[4:] for x in w.snb()] == [(1800, "99213", F.link_no(10))], w.snb()
++
++
++# ================================================================================ the item's title names its own code
++def _another_bill_read_last(w):
++    """Another patient's bill, paid in full by Blue Cross a day later (no share): an 11102 the rule reads after the item's
++    own line."""
++    remit(w.s, trace=F.check_no(109), paid_on="2026-04-02",
++          claims=[{"pcn": F.claim_id(9), "lines": [(S, "11102", 200, 120, [("CO", "45", 80)], {"allowed_cents": 12000})]}])
++
++
++@pytest.mark.parametrize("crossed", [False, True])
++def test_the_items_title_names_its_own_code_never_the_last_line_the_rule_read(w, crossed):
++    """Found on the way: the title of a SECONDARY_NOT_BILLED item named the code of whichever 835 line the rule read last
++    (another patient's 11102 here), not the item's own 99213, for a share to bill and for a crossover to chase alike. The
++    title names the item's own code."""
++    if crossed:
++        medicare_crossed(w, 10)
++        _another_bill_read_last(w)
++        w.load(ema_medicare(10) + [late(D(2026, 5, 23))], [ar(10, second=SUP, current=18, primary=P["medicare"])])
++        w.run("2026-05-25")
++    else:
++        first_payer(w, 8)
++        _another_bill_read_last(w)
++        w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++        w.run("2026-05-10")
++    got = [(f["procedure_code"], f["title"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
++    assert [(c, t.split(":")[0]) for c, t in got] == [("99213", "99213")], got
+-- 
+2.43.0
+

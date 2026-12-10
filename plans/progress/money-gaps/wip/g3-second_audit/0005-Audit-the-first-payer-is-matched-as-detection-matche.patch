@@ -1,0 +1,295 @@
+From 4145d6b7072c92220e93812ef8db686ef8b21382 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:19:22 +0000
+Subject: [PATCH 5/6] Audit: the first payer is matched as detection matches
+ it, as the second payer on file and in its own answers (SB7, other finding 3)
+
+Two ways the self-audit's second-payer rule read one payer as two. EMA names the first payer's own company as the
+second payer on file (a duplicate entry, or its same plan under another name): detection's rule matches the two
+(ema_checks._same_payer) and makes no item, while the audit counted the share as a gap (SB7). And the audit compared
+group names exactly in its own-payer tests: Medicare's 835 under its Kentucky contractor's group read as another
+payer's payment against EMA's plain Medicare, so the line was in neither the audit's listed nor its gaps while
+detection lists it (other finding 3), and the same for a company's Medicare Advantage plan as the 835 and EMA spell it.
+
+The audit's rule (selfcheck._cov_secondary) now skips a second payer on file that is the first payer itself, by
+ema_checks._same_payer against EMA's group and against the group of the first payer's 835 payment, as detection does.
+Its own-payer tests on the 835s (the payment where EMA shows none, another payer's answer) read an answer as the first
+payer's by a small helper, _own_payer: ema_checks._same_payer, or traditional Medicare under any of its names, since
+Medicare is one payer whatever contractor answers for it (detection needs no such bridge: it takes the first payer from
+the 835s themselves). A reason EMA posted under another of the first payer's names is read by EMA's own name rules and
+the owner's aliases (payer_group_of) and matched by ema_checks._same_payer, as detection reads it.
+
+The audit now counts lines it did not: the first payer's own answer under another spelling of its group no longer
+hides the line (listed where detection lists it). A true second policy with the same company stays a sample's question.
+
+Tests on invented data, on the file store, the compact store and its image: the first payer itself, two spaces, its
+company under another name, its Medicare Advantage plan under two spellings, its company's other kind of plan and
+another company as controls, the 835's group, a line no 835 answered; Medicare's contractor and the Medicare Advantage
+spellings where EMA posted the payment and where only the 835 shows it; a reason under an aliased name; and end to end
+with detection (two names, a crossover, Medicare's contractor). Each part broken on purpose and seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py               |  58 ++++++++---
+ tests/test_audit_second_payer_more.py | 134 ++++++++++++++++++++++++++
+ 2 files changed, 176 insertions(+), 16 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index e9b70e89..3b9007a7 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7104,27 +7104,40 @@ def _by_whole_check(facts: _Facts, lines: list[dict]) -> list[dict]:
+     return out
+ 
+ 
++def _own_payer(group: Any, kind: Any, own_group: Any, own_kind: Any) -> bool:
++    """Whether an 835's answer (its group and kind by codes.payer_group_kind) is the line's first payer's, EMA's group and
++    kind for it (ema_reports.payer_group_of): the same payer as detection matches two (ema_checks._same_payer: the two
++    vocabularies' spellings of one group, a company's Medicare Advantage or Medicaid plan by its company), or traditional
++    Medicare under any of its names (an 835 under a contractor's group, EMA's name in the catch-all group of a name that
++    starts with Medicare): Medicare is one payer whatever contractor answers for it, never a second payer's answer to
++    itself. Detection never needs the bridge: it takes the first payer from the 835s themselves."""
++    from .ema_checks import _same_payer
++    return _same_payer(group, own_group) or (kind == "medicare" and own_kind == "medicare")
++
++
+ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     """Second payer never billed (answer key R5, simplified): a 2025+ EMA line whose primary paid more than 30 days ago (in
+-    EMA, or in an 835 on a check EMA never posted), with a second payer on file (not Medicaid, by the one test detection's
+-    rule calls: ema_reports.medicaid_payer; and not the patient: self pay, cash or no insurance, codes.SELF_PAY as
+-    detection reads the name), no money or answer from any other payer in EMA
+-    or the 835s, and a balance left, inside the second payer's filing limit from that payment (a line
+-    past it is counted past its window). Worth the second payer's share as the 835s name it, where they answered the
+-    service: the patient's share (PR 1-3 net of PR-187, the part the patient's spending account paid through the payer,
+-    less what EMA shows the patient paid on the line, as detection's rule reads it, and nothing when that leaves $1 or
+-    less) and the money for a next payer (CO/OA-209),
+-    never more than EMA's balance (a payment EMA never posted, or money it adjusted off, is no second payer's money);
+-    EMA's balance where no 835 answered it (basis 'ema'). The money a payer put on CO/OA-209 (the patient cannot be billed for it; it may go to a next payer)
++    EMA, or in an 835 on a check EMA never posted), with a second payer on file (not Medicaid, by the one test
++    detection's rule calls: ema_reports.medicaid_payer; not the patient: self pay, cash or no insurance, codes.SELF_PAY
++    as detection reads the name; and not the first payer itself, matched as detection matches the two:
++    ema_checks._same_payer), no money or answer from any other payer in EMA or the 835s (the first payer's own answer
++    under any spelling of its group is its own: _own_payer), and a balance left, inside the second payer's filing limit
++    from that payment (a line past it is counted past its window). Worth the second payer's share as the 835s name it,
++    where they answered the service: the patient's share (PR 1-3 net of PR-187, the part the patient's spending account
++    paid through the payer, less what EMA shows the patient paid on the line, as detection's rule reads it, and nothing
++    when that leaves $1 or less) and the money for a next payer (CO/OA-209), never more than EMA's balance (a payment
++    EMA never posted, or money it adjusted off, is no second payer's money); EMA's balance where no 835 answered it
++    (basis 'ema'). The money a payer put on CO/OA-209 (the patient cannot be billed for it; it may go to a next payer)
+     counts even when EMA's balance is $0 (written off): reason 209_to_second_payer, worth the 209 money (hole 3)."""
+     conn = facts.conn
+     if not _has_table(conn, "ema_line_payments"):
+         return []
+     from .codes import SELF_PAY
+-    from .ema_checks import answer_row_sql
+-    from .ema_reports import medicaid_payer
++    from .ema_checks import _same_payer, answer_row_sql
++    from .ema_reports import medicaid_payer, payer_group_of
+     to_second = facts.cost_share_209()
+     medicaid: dict[str, bool] = {}          # second payer on file -> a Medicaid plan (read once a name)
++    second_groups: dict[str, str] = {}      # second payer on file -> its group by EMA's name rules and the owner's aliases
+     out = []
+     for key, e in facts.ema.items():
+         second = e["second"]
+@@ -7143,7 +7156,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+             # the patient named as the second payer (self pay, cash, no insurance): no payer to bill, its 209 money no
+             # one's either. Detection's rule reads the name by the same pattern, its spaces made single
+             continue
+-        own_group = e["group"]
++        own_group, own_kind = e["group"], e["kind"]
+         ans = None
+         paid_on = e["last_paid"]
+         if e["ins_paid"] <= 0:
+@@ -7151,7 +7164,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+             # line): its 835 answer still opens the second payer's turn
+             ans = facts.second_answers(key)
+             days = [str(d)[:10] for d, p, st, py, cfi, _pr, _lk in ans
+-                    if p > 0 and st in ("1", "19") and _group_kind(py, cfi)[0] == own_group and d]
++                    if p > 0 and st in ("1", "19") and _own_payer(*_group_kind(py, cfi), own_group, own_kind) and d]
+             if not days:
+                 continue
+             paid_on = max(days)
+@@ -7168,15 +7181,28 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+             if _has_table(conn, "ema_line_reasons"):
+                 for (who,) in conn.execute("""SELECT DISTINCT payer FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?
+                                               AND COALESCE(grp, '') NOT IN ('', 'PR') AND payer IS NOT NULL""", (link, key[1], key[2])):
+-                    if who != e.get("payer") and _group_kind(who)[0] != e["group"]:
++                    # EMA's name read by EMA's own name rules and the owner's aliases (payer_group_of) and matched with
++                    # the line's group by ema_checks._same_payer, as detection reads the payer behind a reason on EMA's
++                    # line (_ema_lines_for): never by the exact group name
++                    if who != e.get("payer") and not _same_payer(payer_group_of(conn, who)[0], own_group):
+                         roles.add("other")
+         if roles - {"primary"}:
+             continue
+         if ans is None:
+             ans = facts.second_answers(key)
+-        if any(st in ("2", "3", "20", "21") or (_group_kind(py, cfi)[0] != own_group and p > 0)
++        if any(st in ("2", "3", "20", "21") or (p > 0 and not _own_payer(*_group_kind(py, cfi), own_group, own_kind))
+                for _d, p, st, py, cfi, _pr, _lk in ans):
+             continue
++        # the second payer on file is the first payer itself (a duplicate entry, its company's same plan under another
++        # name), matched as detection's rule matches it (ema_checks._same_payer, against EMA's group and against the group
++        # of the first payer's 835 payment: any payment left on the line here is the first payer's own): no item, no line.
++        # A true second policy with the same company is a sample's question, never counted here
++        if second not in second_groups:
++            second_groups[second] = payer_group_of(conn, second)[0]
++        sgrp = second_groups[second]
++        if _same_payer(sgrp, own_group) or any(p > 0 and st in ("1", "19") and _same_payer(sgrp, _group_kind(py, cfi)[0])
++                                               for _d, p, st, py, cfi, _pr, _lk in ans):
++            continue
+         crossed = any(st == "19" for _d, _p, st, _py, _cfi, _pr, _lk in ans)
+         if crossed and (_days(paid_on, facts.today) or 0) < 45:
+             continue
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index c0b04e43..e2e5d4a8 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -271,6 +271,98 @@ def test_SB16_the_one_medicaid_test(kind, monkeypatch, name, alias, medicaid):
+     assert er.medicaid_payer(kind.conn, name) is medicaid
+ 
+ 
++# ----------------------------------------------------------------------------- SB7 and other finding 3: the same payer
++@pytest.mark.parametrize("payer,cfi,group,kind_,second,want", [
++    # the first payer itself, a duplicate entry, and spelt with two spaces
++    ("TESTCARE HEALTH", "CI", "Testcare Health", "commercial", "TESTCARE HEALTH", []),
++    ("TESTCARE HEALTH", "CI", "Testcare Health", "commercial", "Testcare  Health", []),
++    # the first payer's company under another name
++    ("BLUE CROSS TEST", "CI", "Anthem / BCBS", "commercial", "ANTHEM BLUE CROSS TEST", []),
++    # a company's Medicare Advantage plan as its 835 spells it (CLP06 16) and as EMA's name rules spell it
++    ("ANTHEM TEST", "16", "Anthem / BCBS Medicare Advantage", "medicare_advantage", "ANTHEM MEDICARE ADVANTAGE TEST", []),
++    # the company's other kind of plan, and another company: a second payer to bill
++    ("BLUE CROSS TEST", "CI", "Anthem / BCBS", "commercial", "ANTHEM MEDICARE ADVANTAGE TEST", [3000]),
++    ("TESTCARE HEALTH", "CI", "Testcare Health", "commercial", CIGNA, [3000]),
++])
++def test_SB7_the_second_payer_on_file_is_the_first_payer_itself(kind, payer, cfi, group, kind_, second, want):
++    """EMA names the first payer (or its company's same plan under another spelling) as the second payer on file:
++    detection's rule matches the two by ema_checks._same_payer and makes no item, and so does the audit. A company's
++    other kind of plan (its Medicare Advantage plan after its commercial one) is another payer, as detection reads it."""
++    c = kind.conn
++    first(c, 8, payer=payer, payer_id="FP001", cfi=cfi)
++    ema(c, 8, second=second, group=group, kind_=kind_, primary="FIRST PAYER ON FILE")
++    kind.reopen()
++    assert cents_of(lines(kind.conn)) == want
++
++
++def test_SB7_the_first_payers_company_on_file_where_no_835_answered_the_service(kind):
++    """EMA shows the first payer's payment but no 835 answered the service (the audit sizes it by EMA's balance, basis
++    'ema'): the second payer on file is the first payer's own company by EMA's group alone, no second payer to bill;
++    another company on file still is."""
++    c = kind.conn
++    ema(c, 8, second="ANTHEM BLUE CROSS TEST", group="Anthem / BCBS", primary="FIRST PAYER ON FILE")
++    ema(c, 9, second=CIGNA, group="Anthem / BCBS", primary="FIRST PAYER ON FILE")
++    kind.reopen()
++    got = lines(kind.conn)
++    assert [(x[0].split("|")[0], x[2], x[3]) for lst in got.values() for x in lst] == [("ZZ00T0009", "second_payer", 3000)], got
++
++
++def test_SB7_the_second_payer_is_the_first_payers_own_835_group(kind):
++    """Detection matches the second payer on file against the group of the first payer's own 835 as well as EMA's group:
++    EMA names Medicare plainly (its catch-all group) while the 835 and the second payer on file name its Kentucky
++    contractor. Medicare is never its own second payer."""
++    c = kind.conn
++    first(c, 10, payer="MEDICARE OF KENTUCKY TEST", payer_id="MK001", cfi="MB", status="19", paid=72,
++          adjs=[("CO", "45", 60), ("PR", "2", 18)])
++    ema(c, 10, second="KENTUCKY MEDICARE TEST", group="Medicare (other)", kind_="medicare", primary="MEDICARE TEST REGION",
++        ins_paid=7200, balance=1800)
++    kind.reopen()
++    assert lines(kind.conn, "2026-05-25") == EMPTY
++
++
++@pytest.mark.parametrize("ema_paid", [7200, 0])
++@pytest.mark.parametrize("payer,cfi,group,kind_,want", [
++    # other finding 3: Medicare's 835 under its contractor's group, EMA's Medicare under its catch-all: one payer
++    ("MEDICARE OF KENTUCKY TEST", "MB", "Medicare (other)", "medicare", [1800]),
++    ("MEDICARE TEST REGION", "MB", "Medicare (other)", "medicare", [1800]),            # the same group: as before
++    # a company's Medicare Advantage plan as its 835 spells it (with CLP06 16) and as EMA's name rules spell it
++    ("ANTHEM TEST", "16", "Anthem Medicare Advantage", "medicare_advantage", [1800]),
++    # another payer paid the line: no second payer's turn
++    ("OTHERPLAN HEALTH", "CI", "Medicare (other)", "medicare", []),
++    ("ANTHEM TEST", "CI", "Anthem Medicare Advantage", "medicare_advantage", []),       # the company's commercial plan
++])
++def test_other3_the_first_payers_own_answer_under_another_spelling_of_its_group(kind, payer, cfi, group, kind_, want, ema_paid):
++    """The first payer's own 835 answer is read as its own whatever spelling of its group it comes under (ema_checks.
++    _same_payer, and traditional Medicare as one payer whatever contractor answers for it), both where EMA posted its
++    payment and where only the 835 shows it: compared by exact group names, Medicare's own payment under its
++    contractor's name was read as another payer's and the line was in neither list, while detection lists it."""
++    c = kind.conn
++    first(c, 10, payer=payer, payer_id="FP001", cfi=cfi, status="19", paid=72, adjs=[("CO", "45", 60), ("PR", "2", 18)])
++    ema(c, 10, second=SUP, group=group, kind_=kind_, primary="FIRST PAYER ON FILE", ins_paid=ema_paid,
++        balance=1800 if ema_paid else 9000)
++    kind.reopen()
++    assert cents_of(lines(kind.conn, "2026-05-25")) == want
++
++
++@pytest.mark.parametrize("alias,want", [(True, [3000]), (False, [])])
++def test_other3_a_reason_the_first_payer_posted_under_another_name_is_its_own(kind, monkeypatch, alias, want):
++    """EMA posted a reason of the first payer's (CO-45) under another of its names. Read by EMA's own name rules and the
++    owner's aliases (payer_group_of, as detection reads EMA's names) and matched by ema_checks._same_payer, it is the
++    first payer's own reason, not another payer's answer; with no alias the name is another payer's, as detection
++    reads it too."""
++    if alias:
++        monkeypatch.setenv("REMITWATCH_EMA_PAYER_ALIASES", json.dumps({"Testcare Claims Office": "Testcare Health"}))
++    c = kind.conn
++    first(c, 8)
++    ema(c, 8)
++    c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
++                 first_posted, last_posted) VALUES (508, ?, '99213', 'CO', '45', 'routine', 'TESTCARE CLAIMS OFFICE', 3000, 0, 1,
++                 '2026-04-03', '2026-04-03')""", (SVC,))
++    c.commit()
++    kind.reopen()
++    assert cents_of(lines(kind.conn)) == want
++
++
+ # ====================================================================== the readers' scenarios, end to end (w)
+ S = SVC
+ SALT_HEX = "ab" * 32
+@@ -623,3 +715,45 @@ def test_SB16_detection_and_the_audit_call_one_medicaid_test(w, monkeypatch, say
+         assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [("2026-03-02|99213", "secondary_not_billed",
+                                                                         "second_payer", 3000)], got
+ 
++
++# ----------------------------------------------------------------------------- SB7 and other finding 3, end to end
++@pytest.mark.parametrize("second", ["BLUE CROSS TEST PLAN", "ANTHEM BLUE CROSS TEST"])
++def test_SB7_the_first_payers_own_company_on_file_as_the_second_payer_and_neither_side_counts_it(w, second):
++    """EMA names Blue Cross's own company as the second payer on file: detection matches the two (ema_checks._same_payer)
++    and makes no item; the audit, by the same test, counts no line (before: a gap of $30 with no item). Whether a true
++    second policy with the same company is ever on file stays a sample's question."""
++    first_payer(w, 8)
++    w.load(ema_claim(8, second=second) + [late(D(2026, 5, 8))], [ar(8, second=second)])
++    w.run(TODAY)
++    assert er.payer_group_of(w.conn, second)[0] == "Anthem / BCBS"
++    assert w.snb() == [] and other_items(w) == [], (w.snb(), other_items(w))
++    got, _ = w.audit(TODAY)
++    assert got == EMPTY, got
++
++
++def test_SB7_on_a_crossover_to_the_first_payers_own_company_is_no_open_balance(w):
++    """OB8's mirror: Blue Cross crossed the claim over (status 19) with $18 coinsurance while EMA names its own company as
++    the second payer. After the crossover's 45 days neither side counts it."""
++    second = "ANTHEM BLUE CROSS TEST"
++    first_payer(w, 10, status="19", lines_=[(S, "99213", 150, 72, [("CO", "45", 60), ("PR", "2", 18)], {"allowed_cents": 9000})])
++    w.load(ema_claim(10, second=second, paid=72, co45=60) + [late(D(2026, 5, 23))], [ar(10, second=second, current=18)])
++    w.run("2026-05-25")
++    assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
++    got, _ = w.audit("2026-05-25")
++    assert got == EMPTY, got
++
++
++def test_other3_medicares_own_payment_under_its_contractors_name_is_the_first_payers(w):
++    """Other finding 3: Medicare's 835 comes under its Kentucky contractor's name (group Medicare KY), while EMA names
++    Medicare plainly (its catch-all group). Detection lists the crossover's share; compared by exact group names the
++    audit read Medicare's own payment as another payer's and the line was in neither its listed nor its gaps. Now the
++    audit counts it listed, held by detection's item."""
++    medicare_crossed(w, 10, payer="MEDICARE OF KENTUCKY TEST")
++    w.load(ema_medicare(10) + [late(D(2026, 5, 23))], [ar(10, second=SUP, current=18, primary=P["medicare"])])
++    w.run("2026-05-25")
++    assert sc._group_kind("MEDICARE OF KENTUCKY TEST")[0] == "Medicare KY (CGS J15)"
++    assert er.payer_group_of(w.conn, P["medicare"])[0] == "Medicare (other)"
++    assert [x[:2] + (x[4],) for x in w.snb()] == [("work_now", "open", 1800)], w.snb()
++    got, _ = w.audit("2026-05-25")
++    assert got["gap"] == [] and got["listed"] == [("2026-03-02|99213", "open_balance_in_window", "crossover_no_answer", 1800,
++                                                   ("work_now", "open", "SECONDARY_NOT_BILLED"))], got
+-- 
+2.43.0
+

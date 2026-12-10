@@ -1,3 +1,42 @@
+From fc7290b8f7efec1e70ec36a90a84d5300429cce6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 06:57:58 +0000
+Subject: [PATCH 6/8] Money on the table: a takeback of a payment no 835 on
+ file carries is counted, never dropped (takebacks-2)
+
+A payer that reverses a payment whose own 835 is not on file (the archive starts after it,
+or the file is missing) took back money the audit could not see. The takeback rule read the
+service as worth nothing, so the takeback dropped out with no line and no note, though
+detection lists none of these reversals either: the money was off the table with no trace.
+
+The rule now reads such a takeback as taking back a payment of its own payer as if that
+payment were on file. What came back is what stands of the service's payments once its
+takebacks are applied in date order: each takeback takes first from its own payer group's
+payments on file before it, then from the money EMA posted off the feed before it, and the
+rest from the payment that is not on file. Another payer's payment is never taken, nor one
+made after the takeback (a payment beside a reversal on the same day is its repayment). The
+service is worth at least the largest takeback, since a takeback is never more than the
+payment it takes back.
+
+So a reversal with nothing paid since is on the table at what it took; a second reversal of
+the same payment adds nothing; a repayment on an 835, in the reversal's own remittance or on
+a paper check EMA posted settles it, as it would beside the payment on file; and another
+payer's payment that stands settles it as a coordination of benefits does.
+
+Four TB14 cases change with it: a takeback under the other code that no payment matches
+exactly is now counted at what it took, under its own code, instead of dropped. A TB14 case
+of a same-day repayment taken back again keeps the join's own check tested.
+
+Tests on the file store, the compact store and its image; each part broken on purpose and
+seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 87 +++++++++++++++++++++---------
+ tests/test_audit_more_takebacks.py | 72 ++++++++++++++++++++++---
+ 2 files changed, 126 insertions(+), 33 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index d5e20e86..02fb0adf 100644
 --- a/remitwatch/selfcheck.py
@@ -266,3 +305,6 @@ index 9e5a8b21..4dff12f4 100644
 +    got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
 +    assert got == ([] if gap is None else [("ZZ00T0141|2026-03-02|99213", gap)])
 +    assert a["rows"]["takebacks"]["gap_cents"] == (gap or 0)
+-- 
+2.43.0
+

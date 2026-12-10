@@ -1,0 +1,230 @@
+From 5f728f7c0e4fb038dfb194313bb6a158a39778bd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:14:26 +0000
+Subject: [PATCH 3/4] Money on the table: only an item that asks for the
+ posting lists or names money to post (NP-L)
+
+The audit read a line of money to post through its service's items first. An item of
+another kind on the same service, such as a short payment's in Work now, counted the
+line as listed although no item asked anyone to post it; an item of another kind
+RemitWatch had set aside by itself was the item the gap named.
+
+Now the line is listed and named only by an item of the posting kind: the items of the
+835 payments that paid it first, then a REMIT_NOT_POSTED item named by its service. A
+person's or the owner's decision on any item of the service still holds it (the
+decision owns the service's money, as the figures of two kinds on one service already
+show). Other kinds of money are read as before.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store and
+its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py           |  24 ++++--
+ tests/test_audit_unposted_more.py | 122 +++++++++++++++++++++++++++++-
+ 2 files changed, 138 insertions(+), 8 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index a6af7e8b..0719e20f 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -4807,6 +4807,9 @@ LISTED_LINES_SIGNALS = ("EMA_DENIED",)
+ # lists their lines (line_keys) with a claim row for each, as detection keeps a worked one's claims with it (Detector.__init__).
+ # (The owner's E/M-25 question lists visits billed with 25, which the short-payment rule never reads.)
+ RATE_LINES_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE", "PROVIDER_RATE_GAP")
++# the items whose work is posting a payment in EMA (insights' 'post' work): the only ones that list or name a line of money
++# to post (_line_entries, NP-L)
++POSTING_SIGNALS = frozenset({"REMIT_NOT_POSTED"})
+ 
+ 
+ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -5010,16 +5013,28 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), a denial's
+     whole-claim denial of its bill, the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
+     group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
+-    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
+-    line of money to post was paid by (its 'tks')."""
++    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request). A line of money to post is listed
++    and named only by an item that asks someone to post it (NP-L): the items of the 835 payments it was paid by (its
++    'tks') first, then its service's items of the posting kind (POSTING_SIGNALS); a person's or the owner's decision on
++    any item of the service still holds it (_decided: the decision owns the service's money). An item of another kind on
++    the service (a short payment's in Work now, a denial's RemitWatch set aside) neither lists it nor is named by its gap."""
+     own = _key_entries(idx, ln["key"])
+     if own is not None:
+         return own
+     parts = tuple(str(ln["key"]).split("|"))
+     ents = idx["service"].get(parts) or []
++    cat = ln.get("category")
++    if cat == "era_payment_not_posted":
++        # an item in Work now about other money on the service asks nobody to post this, and one set aside by itself is no
++        # item about it; a person's decision on the service is the money's owner, whatever kind of item it was made on
++        pay = idx.get("payment") or {}
++        posting = [e for tk in ln.get("tks") or () for e in pay.get(tk, ())] + [e for e in ents if e[3] in POSTING_SIGNALS]
++        if _covered(posting) is not None:
++            return posting
++        decided = [e for e in ents if _decided(e)]
++        return decided or posting
+     if _covered(ents) is not None:
+         return ents
+-    cat = ln.get("category")
+     if cat == "unanswered_in_filing_limit":
+         more = idx["bill"].get(parts[0]) or []
+     elif cat in WHOLE_CLAIM_HELD:
+@@ -5029,9 +5044,6 @@ def _line_entries(idx: dict, ln: dict) -> list:
+             # a G2211 denied under its payer's G2211 policy: the owner's question for that payer and year holds it
+             g = idx.get("g2211") or {}
+             more = list(more) + list(g.get((who[0], who[1], parts[1][:4])) or []) + list(g.get((who[0], "*", parts[1][:4])) or [])
+-    elif cat == "era_payment_not_posted":
+-        pay = idx.get("payment") or {}
+-        more = [e for tk in ln.get("tks") or () for e in pay.get(tk, ())]
+     elif cat == "short_vs_payer_rate":
+         # a routine-rate review, a clinician's rate gap or a repricing request that lists the line (RATE_LINES_SIGNALS): the
+         # payer's rate is what it asks for, never a takeback's or a denial's money on the same service
+diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
+index a6002062..3e4f234d 100644
+--- a/tests/test_audit_unposted_more.py
++++ b/tests/test_audit_unposted_more.py
+@@ -8,6 +8,9 @@ each fixed in the audit's own rule (never detection's code):
+   left out (the audit counts it unchecked), unless another 835 of the check was paid the same day (one check split in two).
+ - NP12: a check is posted in full only within $1 (or over), never within C4's 0.5% share: a large check's short line goes
+   to the posted-elsewhere note only up to what EMA posted over the 835 on the check's other bills; the rest stays a line.
++- NP-L (the line lookup): a line of money to post is listed and named only by an item that asks someone to post it (the
++  payment's REMIT_NOT_POSTED item, or one of that kind on the service); an item of another kind on the service neither
++  lists it nor is named by its gap, and a person's decision on the service still holds it.
+ 
+ Each scenario builds a store with the builders of tests/test_guard_unposted_claims.py (835s written straight into the
+ store, EMA's Production and A/R reports read by the real readers and the ledger), runs the real detection, then the weekly
+@@ -33,8 +36,8 @@ from remitwatch import selfcheck as sc  # noqa: E402
+ from remitwatch.store import Store  # noqa: E402
+ from tests import ema_fixtures as F  # noqa: E402
+ import tests.test_guard_unposted_claims as G  # noqa: E402
+-from tests.test_audit_money_rules import kind, tk_of  # noqa: E402,F401  (the store kinds' fixture, by name)
+-from tests.test_selfcheck import CAN_SERIALIZE, remit  # noqa: E402
++from tests.test_audit_money_rules import AFTER, audit, check, ema_check, gaps, kind, tk_of  # noqa: E402,F401  (kind: the fixture)
++from tests.test_selfcheck import CAN_SERIALIZE, add_item, ema_line, remit  # noqa: E402
+ 
+ D = dt.date
+ TODAY = "2026-05-03"
+@@ -414,3 +417,118 @@ def test_np12_the_payments_own_fee_explains_what_the_big_check_is_short_by(world
+     explains it (the payment's own fee), never money to post nor a posting to move."""
+     o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, fee=40))
+     assert o["gaps"] == [] and not moved(o)[0] and o["row"].get("explained_cents") == 4000
++
++
++
++# ================================================ NP-L: only an item that asks someone to post the money lists or names it
++SVC_L = "2026-08-20"
++KEY_L = f"ZZ00T0061|{SVC_L}|99213"
++
++
++def never_posted(c, *, n: int = 61, dollars: float = 250) -> str:
++    """Hand-built: Production's postings run from 1 Jun to 20 Oct 2026 (a check EMA posted in full, matched to its 835),
++    and a check of 2 Sep EMA never posted paid bill n's 99213 `dollars`; EMA's line for it shows nothing paid. Returns
++    that check's 835 payment."""
++    ema_check(c, "CHK-0", "2026-06-01", "2026-06-01")
++    posted = check(c, "2026-09-01", [("ZZ00T0060", SVC_L, "99212", 60)])
++    ema_check(c, "CHK-T", "2026-09-05", "2026-10-20", trace_key=posted, cents=6000)
++    ema_line(c, 560, svc=SVC_L, cpt="99212", bill="ZZ00T0060", ins_paid=6000, balance=0, status_class="paid")
++    tk = check(c, "2026-09-02", [(f"ZZ00T{n:04d}", SVC_L, "99213", dollars)])
++    ema_line(c, 500 + n, svc=SVC_L, cpt="99213", bill=f"ZZ00T{n:04d}", charges=30000, ins_charges=30000, balance=30000)
++    return tk
++
++
++def on_the_service(c, fid: str, **kw) -> None:
++    """An item on bill 61's 99213 of another kind (a short payment's), in the state `kw` gives."""
++    add_item(c, fid, **{**dict(signal="UNDERPAID", category="underpayment", actionable="review", patient_control_number="ZZ00T0061C001",
++                               service_date=SVC_L, procedure_code="99213", payment_date="2026-09-02", carc=None), **kw})
++
++
++def to_post(kind) -> tuple:
++    """The not_posted row's figures and its gaps (key, reason, cents, the item a gap names) and how they are held."""
++    a = audit(kind.conn, AFTER)
++    r = a["rows"]["not_posted"]
++    return ((r["listed_n"], r["listed_cents"], r["held_n"], r["held_cents"], r["gap_n"], r["gap_cents"]),
++            [(g["key"], g["reason"], g["cents"], g["finding_id"]) for g in gaps(kind.conn, "not_posted")],
++            [(h["held_as"], h["cents"]) for h in a["gaps_by_holding"]])
++
++
++def test_np_l_an_item_of_another_kind_in_work_now_never_lists_money_to_post(kind):
++    """The CAVEAT's (b): a short payment's item in Work now on the same service asks nobody to post the $250."""
++    never_posted(kind.conn)
++    on_the_service(kind.conn, "e" * 24, work_state="work_now", status="open")
++    kind.reopen()
++    figures, got, holding = to_post(kind)
++    assert figures == (0, 0, 0, 0, 1, 25000), figures
++    assert got == [(KEY_L, "check_not_posted", 25000, None)] and holding == [("no_item", 25000)]
++
++
++@pytest.mark.parametrize("state", ["expired", "done", "cant_check"])
++def test_np_l_a_gap_never_names_an_item_of_another_kind(kind, state):
++    """The CAVEAT's (a): an item of another kind RemitWatch set aside by itself is no item about this money."""
++    never_posted(kind.conn)
++    on_the_service(kind.conn, "f" * 24, work_state=state, status="open")
++    kind.reopen()
++    figures, got, holding = to_post(kind)
++    assert got == [(KEY_L, "check_not_posted", 25000, None)] and holding == [("no_item", 25000)], (got, holding)
++
++
++@pytest.mark.parametrize("state,status,want", [("work_now", "open", "listed"), ("waiting", "in_progress", "listed"),
++                                                ("expired", "open", "expired"), ("accepted", "dismissed", "held")])
++def test_np_l_the_payments_own_item_holds_or_names_the_line(kind, state, status, want):
++    """Detection's item for the payment (REMIT_NOT_POSTED, one per 835 payment, no code) holds the line by the payment, even
++    beside an item of another kind in Work now on the service; set aside by itself, it is the item a gap names."""
++    tk = never_posted(kind.conn)
++    on_the_service(kind.conn, "e" * 24, work_state="work_now", status="open")
++    add_item(kind.conn, "a" * 24, signal="REMIT_NOT_POSTED", category="fees", actionable="review", transaction_key=tk,
++             patient_control_number="ZZ00T0061C001", service_date=SVC_L, procedure_code=None, payment_date="2026-09-02",
++             shortfall_cents=25000, expected_cents=25000, carc=None, work_state=state, status=status)
++    kind.reopen()
++    figures, got, holding = to_post(kind)
++    if want == "listed":
++        assert figures == (1, 25000, 0, 0, 0, 0) and [x["finding_id"] for x in gaps(kind.conn, "not_posted", "listed")] == ["a" * 24]
++    elif want == "held":
++        assert figures == (0, 0, 1, 25000, 0, 0) and [x["finding_id"] for x in gaps(kind.conn, "not_posted", "held")] == ["a" * 24]
++    else:
++        assert got == [(KEY_L, "check_not_posted", 25000, "a" * 24)] and holding == [("expired", 25000)], (got, holding)
++
++
++def test_np_l_an_item_on_the_service_that_asks_for_the_posting_lists_it(kind):
++    """An item of the posting kind (REMIT_NOT_POSTED) named by the service, not by the payment, lists the line too."""
++    never_posted(kind.conn)
++    on_the_service(kind.conn, "b" * 24, signal="REMIT_NOT_POSTED", category="posting", work_state="work_now", status="open")
++    kind.reopen()
++    figures, _got, _holding = to_post(kind)
++    assert figures == (1, 25000, 0, 0, 0, 0), figures
++
++
++def test_np_l_a_persons_decision_on_the_service_still_holds_its_money_to_post(kind):
++    """A person let the service go on an item of another kind: the decision owns the service's money (the owner's rule 2,
++    as tests/test_money_review_fixes2.py's two kinds on one service hold it): held, never a gap."""
++    never_posted(kind.conn)
++    on_the_service(kind.conn, "d" * 24, work_state="accepted", status="dismissed")
++    kind.reopen()
++    figures, _got, _holding = to_post(kind)
++    assert figures == (0, 0, 1, 25000, 0, 0), figures
++
++
++def test_np_l_the_payments_item_in_work_now_lists_it_beside_a_decision_on_the_service(kind):
++    """The payment's own item in Work now lists the line: a person's decision on another item of the service never turns it
++    into money a person decided."""
++    tk = never_posted(kind.conn)
++    on_the_service(kind.conn, "d" * 24, work_state="accepted", status="dismissed")
++    add_item(kind.conn, "a" * 24, signal="REMIT_NOT_POSTED", category="fees", actionable="review", transaction_key=tk,
++             patient_control_number="ZZ00T0061C001", service_date=SVC_L, procedure_code=None, payment_date="2026-09-02",
++             shortfall_cents=25000, expected_cents=25000, carc=None, work_state="work_now", status="open")
++    kind.reopen()
++    figures, _got, _holding = to_post(kind)
++    assert figures == (1, 25000, 0, 0, 0, 0), figures
++
++
++def test_np_l_other_kinds_of_money_are_still_held_by_their_services_items():
++    """_line_entries is shared: a line of another kind is held by its service's items as before."""
++    work = ("e" * 24, "work_now", "open", "UNDERPAID", False)
++    idx = {"service": {("ZZ00T0061", SVC_L, "99213"): [work]}, "payment": {}, "bill": {}, "whole": {}, "rate": {}}
++    for cat in ("denial_in_window", "short_vs_payer_rate", "unanswered_in_filing_limit", "taken_back_in_window"):
++        assert sc._line_entries(idx, {"key": KEY_L, "category": cat}) == [work], cat
++    assert sc._line_entries(idx, {"key": KEY_L, "category": "era_payment_not_posted", "tks": ["TX1"]}) == []
+-- 
+2.43.0
+

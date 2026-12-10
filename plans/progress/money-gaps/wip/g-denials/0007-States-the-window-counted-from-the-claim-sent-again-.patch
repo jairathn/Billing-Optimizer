@@ -1,0 +1,91 @@
+From 23c2d527f06209989f0ba4bb5ba87c104cdfee75 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:31:57 +0000
+Subject: [PATCH 7/7] States: the window counted from the claim sent again
+ names the payer's answer (DN3)
+
+The basis of the payer's dispute window that answered_again dates read "Counted from its answer of <day> to the claim
+sent again", where "its" could be read as the item's. It now reads "Counted from the payer's answer of <day> to the
+claim sent again", and the DN3 states tests check those words and the day they name (Oct 15, Nov 10 for a reprocessed
+claim, Jan 20 across a year end), and that no such words are added where no answer came since.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/states.py             |  2 +-
+ tests/test_audit_more_denials.py | 21 ++++++++++++---------
+ 2 files changed, 13 insertions(+), 10 deletions(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 5f24727a..d287c234 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -2871,7 +2871,7 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
+             # the label of the rule the window was counted by (before an effective date, the one before it)
+             out.append({"what": "the payer's dispute window", "date": d, "process": "appeal", "own": False,
+                         "basis": codes.rule_at(start, r)["label"]
+-                        + (f". Counted from its answer of {day(again)} to the claim sent again" if again else "")})
++                        + (f". Counted from the payer's answer of {day(again)} to the claim sent again" if again else "")})
+         cr = None
+         if kind != "medicare" and (no_appeal or f.get("actionable") == "correct_and_resubmit" or sig in CORRECTABLE_SIGNALS or carc in AUTH_CARCS):
+             cr = codes.corrected_rule(grp, kind, f.get("rarc"), sig, carc, **facts)
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index bce49282..9220c44f 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -869,13 +869,13 @@ def _resent(kind, case: str = "the_same_reason", who: dict = TC, on: tuple = ("2
+ 
+ 
+ def _dispute_windows(kind, claim: str, today: str = TODAY) -> list:
+-    """The payer's dispute windows states.windows gives the bill's item of this claim id: (last day, counted from the
+-    payer's answer to the claim sent again)."""
++    """The payer's dispute windows states.windows gives the bill's item of this claim id: (last day, the words that say it
++    is counted from the payer's answer to the claim sent again, or None)."""
+     from remitwatch import states
+     item = dict(kind.conn.execute("SELECT * FROM findings WHERE patient_control_number = ?", (RA + claim,)).fetchone())
+     fx = states.facts_of(kind.conn, [item], today=today)[item["finding_id"]]
+-    return [(w["date"], "claim sent again" in w["basis"]) for w in states.windows(item, item["appeal_deadline"], item["deadline_basis"], fx)
+-            if w["what"] == "the payer's dispute window"]
++    wins = states.windows(item, item["appeal_deadline"], item["deadline_basis"], fx)
++    return [(w["date"], w["basis"].partition(". Counted from ")[2] or None) for w in wins if w["what"] == "the payer's dispute window"]
+ 
+ 
+ @pytest.mark.parametrize("case, late_until", [
+@@ -895,7 +895,8 @@ def test_a_whole_claim_denied_again_after_a_resend_stays_in_work_now_under_the_n
+     got = _resent(kind, case)
+     state = ("waiting", "listed_under") if case == "another_payer_too" else ("work_now", "open_late")
+     assert got[0] == ("C001", *state, late_until)
+-    assert _dispute_windows(kind, "C001") == [(late_until, True)]
++    answered = "Nov 10, 2026" if case == "reprocessed" else "Oct 15, 2026"
++    assert _dispute_windows(kind, "C001") == [(late_until, f"the payer's answer of {answered} to the claim sent again")]
+     if case == "another_payer_too":
+         assert got[1:] == [("C002", "work_now", "open", None)]
+     r = _row(kind)
+@@ -917,18 +918,20 @@ def test_a_whole_claim_denied_again_across_a_years_end(kind):
+     Jan 20, 2026. On Jul 10 the first answer's 180 days have closed (Jun 28), the new answer's run to Jul 19: Work now."""
+     got = _resent(kind, on=("2025-12-30", "2026-01-20"), svc="2025-12-15", runs=("2026-01-05", "2026-07-10"))
+     assert got == [("C001", "work_now", "open_late", "2026-07-19")]
+-    assert _dispute_windows(kind, "C001", "2026-07-10") == [("2026-07-19", True)]
++    words = "the payer's answer of Jan 20, 2026 to the claim sent again"
++    assert _dispute_windows(kind, "C001", "2026-07-10") == [("2026-07-19", words)]
+ 
+ 
+ @pytest.mark.parametrize("case, items, windows", [
+-    ("one_analysis", [("C002", "work_now", "open", None)], ("C002", [("2027-04-13", False)])),
+-    ("initial_decision", [("C001", "expired", "expired", None)], ("C001", [("2026-09-16", False)])),
++    ("one_analysis", [("C002", "work_now", "open", None)], ("C002", [("2027-04-13", None)])),
++    ("initial_decision", [("C001", "expired", "expired", None)], ("C001", [("2026-09-16", None)])),
+ ])
+ def test_a_resend_read_in_one_analysis_or_by_a_payer_counting_from_its_first_decision_is_dated_as_before(kind, case, items, windows):
+     """One analysis that reads both answers lists the claim on the newest submission, dated from its own answer (Oct 15):
+     no later answer, nothing counted from a resend. Aetna counts from its initial claim decision: the first claim id's item
+     keeps the window from Mar 20 and has expired (the audit counts the line past its window: DN3's audit side)."""
+-    got = _resent(kind, who=AE if case == "initial_decision" else TC, runs=(None, TODAY) if case == "one_analysis" else ("2026-04-01", TODAY))
++    runs = (None, TODAY) if case == "one_analysis" else ("2026-04-01", TODAY)
++    got = _resent(kind, who=AE if case == "initial_decision" else TC, runs=runs)
+     assert got == items
+     assert _dispute_windows(kind, windows[0]) == windows[1]
+ 
+-- 
+2.43.0
+

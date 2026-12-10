@@ -1,19 +1,528 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 22d4f9b0..8ad75c8d 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -15216,13 +15216,15 @@ class Detector:
+     # the line's pat_paid_joined: such a line still has a second payer to bill (SB10 of the money-gaps catalog)
+     SNB_LINE_SQL = "(COALESCE({p}flags,0) & 1) = 0 AND COALESCE({p}facility,0) = 0"
+ 
+-    def _ema_lines_for(self, keys: list[tuple], links: dict[tuple, int] | None = None) -> dict[tuple, dict]:
++    def _ema_lines_for(self, keys: list[tuple], links: dict[tuple, int] | None = None,
++                       codes: dict[tuple, str] | None = None) -> dict[tuple, dict]:
+         """EMA's line for each (bill, date, code) of a remittance, through the map (no conflict, never the ASC's facility
+         claim, never a product line: SNB_LINE_SQL), or, where `links` is given, on the EMA claim it names for the key
+-        (_snb_ema_by_posting: the map pairs no claim with the bill): {key: {link, secondary_payer, primary_payer,
+-        payer_group, balance, pat_paid, charges, other_paid}}, where other_paid is what payers other than the line's primary
+-        posted on it, or on the patient's other EMA claims of the date and code (the same name and date of birth: never a
+-        namesake's)."""
++        (_snb_ema_by_posting: the map pairs no claim with the bill). EMA's line holds the key's code, or, where `codes` gives
++        one for the key, that code (the code a payer paid a recoded line as: SB13): {key: {link, cpt (EMA's code),
++        secondary_payer, primary_payer, payer_group, balance, pat_paid, charges, other_paid}}, where other_paid is what payers
++        other than the line's primary posted on it, or on the patient's other EMA claims of the date and code (the same name
++        and date of birth: never a namesake's)."""
+         from . import ema_checks as ec
+         from . import ema_reports as er
+         out: dict[tuple, dict] = {}
+@@ -15231,21 +15233,22 @@ class Detector:
+         for i in range(0, len(keys), 400):
+             part = keys[i:i + 400]
+             self.conn.execute("DROP TABLE IF EXISTS temp.dt_keys")
+-            self.conn.execute("CREATE TEMP TABLE dt_keys (bill TEXT, svc TEXT, cpt TEXT, link INTEGER)")
+-            self.conn.executemany("INSERT INTO temp.dt_keys VALUES (?,?,?,?)", [k + ((links or {}).get(k),) for k in part])
++            self.conn.execute("CREATE TEMP TABLE dt_keys (bill TEXT, svc TEXT, cpt TEXT, link INTEGER, ecpt TEXT)")
++            self.conn.executemany("INSERT INTO temp.dt_keys VALUES (?,?,?,?,?)",
++                                  [k + ((links or {}).get(k), (codes or {}).get(k) or k[2]) for k in part])
+             self.conn.execute("CREATE INDEX temp.ix_dt_keys ON dt_keys(bill)")
+             if links is None:
+                 rows = self.conn.execute("""SELECT k.bill, k.svc, k.cpt, l.link, l.secondary_payer, l.primary_payer, l.payer_group, l.balance,
+-                                                   COALESCE(l.pat_paid_joined, 0), l.charges, l.person
++                                                   COALESCE(l.pat_paid_joined, 0), l.charges, l.person, l.cpt
+                                             FROM temp.dt_keys k JOIN ema_link_map m ON m.bill = k.bill AND COALESCE(m.conflict,0) = 0
+                                                  AND COALESCE(m.facility,0) = 0
+-                                            JOIN ema_lines l ON l.link = m.link AND l.svc = k.svc AND l.cpt = k.cpt
++                                            JOIN ema_lines l ON l.link = m.link AND l.svc = k.svc AND l.cpt = k.ecpt
+                                             WHERE """ + self.SNB_LINE_SQL.format(p="l.")).fetchall()
+             else:
+                 # the EMA claim named for each key, its line read by its own key (link, date, code)
+                 rows = self.conn.execute("""SELECT k.bill, k.svc, k.cpt, l.link, l.secondary_payer, l.primary_payer, l.payer_group, l.balance,
+-                                                   COALESCE(l.pat_paid_joined, 0), l.charges, l.person
+-                                            FROM temp.dt_keys k JOIN ema_lines l ON l.link = k.link AND l.svc = k.svc AND l.cpt = k.cpt
++                                                   COALESCE(l.pat_paid_joined, 0), l.charges, l.person, l.cpt
++                                            FROM temp.dt_keys k JOIN ema_lines l ON l.link = k.link AND l.svc = k.svc AND l.cpt = k.ecpt
+                                             WHERE """ + self.SNB_LINE_SQL.format(p="l.")).fetchall()
+             pays: dict[tuple, list] = defaultdict(list)
+             elsewhere: dict[tuple, list] = defaultdict(list)     # (person, date, code) -> payments on the patient's other EMA claims
+@@ -15253,7 +15256,7 @@ class Detector:
+             if rows:
+                 self.conn.execute("DROP TABLE IF EXISTS temp.dt_links")
+                 self.conn.execute("CREATE TEMP TABLE dt_links (link INTEGER, svc TEXT, cpt TEXT)")
+-                self.conn.executemany("INSERT INTO temp.dt_links VALUES (?,?,?)", {(r[3], r[1], r[2]) for r in rows})
++                self.conn.executemany("INSERT INTO temp.dt_links VALUES (?,?,?)", {(r[3], r[1], r[11]) for r in rows})
+                 # each payment row and whether it answers (ema_checks.answer_row_sql: a bare $0 row under a check, with no
+                 # reason, allowed amount or adjustment, is no second payer's answer), and whether only its check makes it
+                 # one (a $0 row on the check that paid another line of the claim: run_secondary_not_billed reads it so)
+@@ -15273,7 +15276,7 @@ class Detector:
+                 # keyed name alone is shared by another patient of the same name, whose payment by another payer is no
+                 # answer of this line (SB12, OB4 of the money-gaps catalog). A line with no person (no birth date on
+                 # file) has no other claims found: its own postings answer it
+-                pks = sorted({(r[10], r[1], r[2]) for r in rows if r[10] is not None})
++                pks = sorted({(r[10], r[1], r[11]) for r in rows if r[10] is not None})
+                 if pks:
+                     self.conn.execute("DROP TABLE IF EXISTS temp.dt_nk")
+                     self.conn.execute("CREATE TEMP TABLE dt_nk (pk INTEGER, svc TEXT, cpt TEXT)")
+@@ -15285,21 +15288,21 @@ class Detector:
+                                WHERE COALESCE(y.ins_paid,0) > 0"""):
+                         elsewhere[(pk, svc, cpt)].append((lk, grp, cents))
+                     self.conn.execute("DROP TABLE IF EXISTS temp.dt_nk")
+-            for b, svc, cpt, lk, sec, prim, grp, bal, pat, chg, pk in rows:
+-                other = sum(c for g, c, _p, _a, _o in pays.get((lk, svc, cpt), []) if c > 0 and g and grp and not ec._same_payer(g, grp))
+-                other += sum(c for olk, g, c in elsewhere.get((pk, svc, cpt), []) if olk != lk and c > 0 and g and grp
++            for b, svc, cpt, lk, sec, prim, grp, bal, pat, chg, pk, ecpt in rows:
++                other = sum(c for g, c, _p, _a, _o in pays.get((lk, svc, ecpt), []) if c > 0 and g and grp and not ec._same_payer(g, grp))
++                other += sum(c for olk, g, c in elsewhere.get((pk, svc, ecpt), []) if olk != lk and c > 0 and g and grp
+                              and not ec._same_payer(g, grp))
+                 # every answer on the line from a payer other than the primary: a payment row ($0 included, with its proof) or
+                 # its own reason
+-                answers = [(p or "", g, c, "payment" if o else "same_check") for g, c, p, a, o in pays.get((lk, svc, cpt), [])
++                answers = [(p or "", g, c, "payment" if o else "same_check") for g, c, p, a, o in pays.get((lk, svc, ecpt), [])
+                            if a and g and grp and not ec._same_payer(g, grp)]
+-                for zg, code, payer, first, cents in reasons.get((lk, svc, cpt), []):
++                for zg, code, payer, first, cents in reasons.get((lk, svc, ecpt), []):
+                     if payer not in groups_of:
+                         groups_of[payer] = er.payer_group_of(self.conn, payer)[0] if payer else None
+                     g = groups_of[payer]
+                     if g and grp and not ec._same_payer(g, grp):
+                         answers.append((first or "", g, cents, f"{zg}-{code}"))
+-                out.setdefault((b, svc, cpt), {"link": lk, "secondary_payer": sec, "primary_payer": prim, "payer_group": grp,
++                out.setdefault((b, svc, cpt), {"link": lk, "cpt": ecpt, "secondary_payer": sec, "primary_payer": prim, "payer_group": grp,
+                                                "balance": bal or 0, "pat_paid": pat or 0, "charges": chg or 0, "other_paid": other,
+                                                "answers": sorted(answers)})
+             self.conn.execute("DROP TABLE IF EXISTS temp.dt_keys")
+@@ -15324,13 +15327,15 @@ class Detector:
+         link = "f.ema_link" if "ema_link" in cols else "NULL"
+         from .ema_reports import bill_of_claim
+         basis = "f.deadline_basis" if "deadline_basis" in cols else "NULL"
++        # the service as the rule keys it: the code billed, where the payer recoded the line (SB13)
++        billed_code = "COALESCE(f.original_procedure_code, f.procedure_code)" if "original_procedure_code" in cols else "f.procedure_code"
+         has_ev = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='finding_events'").fetchone() is not None
+         newest = ("(SELECT e.to_status FROM finding_events e WHERE e.finding_id = f.finding_id AND e.kind = 'manual' "
+                   "ORDER BY e.at DESC, e.id DESC LIMIT 1)") if has_ev else "NULL"
+         out: dict[str, dict] = {}
+         for fid, lk, st, prev, short, ev, ad, ld, db, by, el, pcn, svc, code in c.execute(
+                 f"""SELECT f.finding_id, f.line_key, f.status, {was}, f.shortfall_cents, f.evidence, f.appeal_deadline, {legal},
+-                           {basis}, {newest}, {link}, f.patient_control_number, f.service_date, f.procedure_code
++                           {basis}, {newest}, {link}, f.patient_control_number, f.service_date, {billed_code}
+                     FROM findings f WHERE f.signal = 'SECONDARY_NOT_BILLED' AND f.line_key IS NOT NULL
+                      AND (f.status IN ('appealed', 'in_progress')
+                           OR (f.status = 'resolved' AND {auto} IS NOT NULL AND {was} IN ('appealed', 'in_progress')))"""):
+@@ -15351,7 +15356,7 @@ class Detector:
+         name seen the same day for the same code is another patient, and his payer's money is never this item's answer
+         (review r1 of replay-fix-2a). No date of birth, no other claim: a name alone proves nothing."""
+         from . import ema_checks as ec
+-        svc, cpt, link = key[1], key[2], e.get("link")
++        svc, cpt, link = key[1], e.get("cpt") or key[2], e.get("link")       # EMA's code of the line (SB13)
+         links = {link}
+         pk = self.conn.execute("SELECT person FROM ema_lines WHERE link=? AND svc=? AND cpt=?", (link, svc, cpt)).fetchone()
+         if pk and pk[0] is not None:
+@@ -15367,17 +15372,40 @@ class Detector:
+                 out.append((posted, payer or grp, grp, str(check or "")[-4:], int(cents), lk))
+         return sorted(out)
+ 
+-    def _snb_ema_line_of(self, link: int, key: tuple) -> dict | None:
++    @staticmethod
++    def _snb_answered_by(groups: set | None, grp: str | None) -> bool:
++        """Whether the payer group `grp` is among the payer groups that answered a service as first payer."""
++        from . import ema_checks as ec
++        return any(g == grp or (g and grp and ec._same_payer(g, grp)) for g in groups or ())
++
++    def _snb_ema_lines(self, keys: list[tuple], line_of: dict, as_first: dict) -> dict[tuple, dict]:
++        """EMA's line of each service (_ema_lines_for) by the code billed; for a service the payer recoded whose code billed
++        finds no EMA line, EMA's line of the code paid (EMA's charge corrected to it after the answer), as the rule read it
++        before it keyed the code billed (SB13). Never where the payer answered another service of the bill and day billed
++        with that code (`as_first`: the line is that service's), nor where two recoded services were paid as it."""
++        ema = self._ema_lines_for(keys)
++        alt = {k: line_of.get(k) or {} for k in keys if k not in ema}
++        alt = {k: l["procedure_code"] for k, l in alt.items() if l.get("procedure_code") and l["procedure_code"] != k[2]
++               and not self._snb_answered_by(as_first.get((k[0], k[1], l["procedure_code"])), l.get("payer_group"))}
++        twice = Counter((k[0], k[1], p) for k, p in alt.items())
++        alt = {k: p for k, p in alt.items() if twice[(k[0], k[1], p)] == 1}
++        if alt:
++            ema.update(self._ema_lines_for(list(alt), codes=alt))
++        return ema
++
++    def _snb_ema_line_of(self, link: int, key: tuple, paid_as: str | None = None) -> dict | None:
+         """EMA's line for the service on the item's own EMA claim, where the link map no longer pairs the bill with it (a
+         vote split, a claim mapped again): the person billed this claim's line, so its postings are still its answer. The
+-        fields run_secondary_not_billed reads (_ema_lines_for's shape, with no answers of its own)."""
+-        r = self.conn.execute("""SELECT link, secondary_payer, primary_payer, payer_group, COALESCE(balance,0), COALESCE(pat_paid_joined,0),
+-                                        COALESCE(charges,0) FROM ema_lines WHERE link=? AND svc=? AND cpt=?
+-                                 AND """ + self.SNB_LINE_SQL.format(p=""), (link, key[1], key[2])).fetchone()
+-        if r is None:
+-            return None
+-        return {"link": r[0], "secondary_payer": r[1], "primary_payer": r[2], "payer_group": r[3], "balance": r[4], "pat_paid": r[5],
+-                "charges": r[6], "other_paid": 0, "answers": [], "by_item_link": True}
++        line of the code billed (the key's), else of the code the payer paid it as (`paid_as`: EMA's charge corrected to
++        it, SB13). The fields run_secondary_not_billed reads (_ema_lines_for's shape, with no answers of its own)."""
++        for code in dict.fromkeys(x for x in (key[2], paid_as) if x):
++            r = self.conn.execute("""SELECT link, secondary_payer, primary_payer, payer_group, COALESCE(balance,0), COALESCE(pat_paid_joined,0),
++                                            COALESCE(charges,0) FROM ema_lines WHERE link=? AND svc=? AND cpt=?
++                                     AND """ + self.SNB_LINE_SQL.format(p=""), (link, key[1], code)).fetchone()
++            if r is not None:
++                return {"link": r[0], "cpt": code, "secondary_payer": r[1], "primary_payer": r[2], "payer_group": r[3], "balance": r[4],
++                        "pat_paid": r[5], "charges": r[6], "other_paid": 0, "answers": [], "by_item_link": True}
++        return None
+ 
+     # how _snb_ema_by_posting found EMA's line of a service whose bill the link map pairs with no EMA claim (the item's
+     # evidence, ema_line_found_by)
+@@ -15529,7 +15557,7 @@ class Detector:
+         paying = [x for x in answers if self._claim_paid(x["line_key"]) > 0]
+         paid_835 = sum(self._claim_paid(x["line_key"]) for x in paying)
+         if e is None and row.get("ema_link") is not None:
+-            e = self._snb_ema_line_of(row["ema_link"], key)
++            e = self._snb_ema_line_of(row["ema_link"], key, l.get("procedure_code"))
+         posts = self._snb_second_postings(e, key) if e else []
+         paid_ema = sum(p[4] for p in posts)
+         pat_since = max(0, int(e.get("pat_paid") or 0) - int(ev0.get("ema_patient_paid_cents") or 0)) if e else 0
+@@ -15581,7 +15609,7 @@ class Detector:
+         pat_day = None
+         if pat_since > 0 and e:
+             r = self.conn.execute("SELECT last_posted, as_of FROM ema_lines WHERE link=? AND svc=? AND cpt=?",
+-                                  (e.get("link"), key[1], key[2])).fetchone()
++                                  (e.get("link"), key[1], e.get("cpt") or key[2])).fetchone()
+             pat_day = (r[0] or r[1]) if r else None
+             proof.append({"date": pat_day, "source": "production", "kind": "patient_payment", "payer": "the patient",
+                           "amount_cents": pat_since, "codes": [], "decisive": True,
+@@ -15706,7 +15734,10 @@ class Detector:
+         posting or reason of its own on EMA's line after the first payer's payment, no payment by another payer in EMA,
+         the patient has not paid the share, and EMA still shows a balance. A product EMA sold on the claim has no second
+         payer; a line on which EMA posted the patient's own payment on the claim still has one (SB10: its patient money is
+-        read from the line). One item per line, sized at the share left (at
++        read from the line). A service is keyed by the code billed (SVC06 where the payer recoded the line), as EMA's
++        charge holds it, and the item keeps the code paid; another payer's line naming the code paid answers it too, and
++        EMA's line of the code paid stands in where EMA holds none of the code billed (SB13: _snb_ema_lines). One item per
++        line, sized at the share left (at
+         most EMA's balance), dated by the second payer's filing limit as it counts a second claim (codes.second_claim_window). A claim
+         the first payer forwarded itself (claim status 19, or a carrier named) is listed only once that second payer's
+         usual time has passed, to be chased rather than billed; one whose EMA line the store does not hold is listed from
+@@ -15728,10 +15759,13 @@ class Detector:
+         second_835: dict[tuple, list] = defaultdict(list)       # (bill, date, code) -> second payers' remittances: (date, payer)
+         crossed_nil: dict[tuple, str] = {}                      # (bill, date, code) -> first crossover that carried no share of it
+         by_account: dict[tuple, Line] = {}                      # (bill, date, code) -> a line whose share PR-187 set off
++        as_first: dict[tuple, set] = defaultdict(set)           # (bill, date, code) -> payer groups that answered it as first payer
+         for l in self.lines:
+             if l["line_key"] in billed:
+                 own_lines[l["line_key"]] = l
+-            code, dos = l.get("procedure_code"), l.get("service_date")
++            # the code billed (SVC06 where the payer recoded the line, else SVC01): EMA's charge holds it, and the item keeps
++            # the code paid (SB13: keyed by the code paid, a recoded line found no EMA line and its share was on no list)
++            code, dos = l.get("original_procedure_code") or l.get("procedure_code"), l.get("service_date")
+             if not code or not dos or code in ("99024", "G2211"):
+                 continue
+             key = (er.bill_of_claim(l["patient_control_number"]), dos, code)
+@@ -15740,6 +15774,7 @@ class Detector:
+                 # processed as a second (or third) payer, or reversed: an answer from a second payer, whatever it paid
+                 second_835[key].append((l.get("payment_date") or l.get("txn_payment_date") or "", l.get("payer_id") or l.get("payer_name")))
+                 continue
++            as_first[key].add(l.get("payer_group"))
+             if st == "19" and not (self.standing.get(l["line_key"]) or 0) and l.get("payer_kind") != "supplement" \
+                     and sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE) <= 100:
+                 # the first payer crossed the claim over when it paid nothing of this line and left no share of it
+@@ -15760,6 +15795,15 @@ class Detector:
+             was = cands.get(key)
+             if was is None or (l.get("payment_date") or "") > (was.get("payment_date") or ""):
+                 cands[key] = l
++        # another payer's line of a service the first payer recoded may name the code paid, with no code billed beside it:
++        # the pass below reads it as the service's (SB13), unless the first payer answered another service of the bill and
++        # day billed with that code, or two recoded services were paid as it
++        paid_as: dict[tuple, tuple | None] = {}
++        for key, c in cands.items():
++            k2 = (key[0], key[1], c.get("procedure_code"))
++            if k2[2] and k2 != key and not self._snb_answered_by(as_first.get(k2), c.get("payer_group")):
++                paid_as[k2] = None if k2 in paid_as else key
++        paid_as = {k2: key for k2, key in paid_as.items() if key is not None}
+         for key, c in cands.items():
+             who = c.get("payer_id") or c.get("payer_name")
+             if any(p != who for _d, p in second_835.get(key, [])):
+@@ -15768,7 +15812,9 @@ class Detector:
+         # a second line of the code on the bill and date from another payer: paid by it, or answered by another payer group
+         # after the first payer's remittance (a supplement's own $0 answer as if primary, a deductible it does not cover)
+         for l in self.lines:
+-            key = (er.bill_of_claim(l["patient_control_number"]), l.get("service_date"), l.get("procedure_code"))
++            key = (er.bill_of_claim(l["patient_control_number"]), l.get("service_date"),
++                   l.get("original_procedure_code") or l.get("procedure_code"))
++            key = paid_as.get(key, key)
+             c = cands.get(key)
+             own = own_lines.get(billed_keys[key]) if key in billed_keys else None
+             if own is not None and l["line_key"] != own["line_key"] \
+@@ -15793,7 +15839,7 @@ class Detector:
+         # answer closes or lists the person's item instead of leaving it stale
+         orphans = [(lk0, r0) for lk0, r0 in billed.items() if r0.get("key") and r0["key"] not in cands and lk0 in own_lines]
+         if orphans:
+-            oema = self._ema_lines_for([r0["key"] for _lk, r0 in orphans])
++            oema = self._snb_ema_lines([r0["key"] for _lk, r0 in orphans], {r0["key"]: own_lines[lk0] for lk0, r0 in orphans}, as_first)
+             for lk0, r0 in orphans:
+                 own, key0 = own_lines[lk0], r0["key"]
+                 e0 = oema.get(key0)
+@@ -15805,7 +15851,7 @@ class Detector:
+         self._snb_paid_by_account(by_account, cands)
+         if not keys:
+             return
+-        ema = self._ema_lines_for(keys)
++        ema = self._snb_ema_lines(keys, cands, as_first)
+         # a service whose bill the map pairs with no EMA claim free of conflict: EMA's line is the one on which EMA posted
+         # the first payer's own payment, or, for a crossover that names no carrier, the patient's one line of the date and
+         # code (SB9, OB6: the share was on no list)
 diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
-index 4cc08816..87765be6 100644
+index 663fbb74..5aeae915 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -10,6 +10,14 @@ test's name), each turned into the behaviour the rules have now:
-   only a product line (flag 1) has no second payer. The patient's payment there is in the line's patient money already.
- - SB12 and OB4: another patient of the same keyed name, seen the same day for the same code and paid by another payer,
-   no longer stops the rule: the patient's other EMA claims are found by name and date of birth (ema_lines.person).
-+- SB9 and OB6: where the link map holds the 835's bill only as a conflict, EMA's line is the one on which EMA posted
-+  this 835's own payment (its check, date, code and amount, the patient's keyed name where EMA has one); a crossover that
-+  names no carrier finds EMA's line by the patient, date and code.
-+- SB13: a line the first payer recoded (SVC06) is keyed by the code billed, as EMA holds it.
-+- SB3: EMA posted the first payer's payment, a second payer is on file and no 835 answers the service: the rule
-+  lists the share from EMA's postings alone.
-+- Other finding 7: every line the rule leaves out is counted in meta ema:wiring with its cents, by reason.
-+- SB18: the first payer's own group under another payer id or name is never the second payer's answer.
+@@ -15,6 +15,9 @@ test's name), each turned into the behaviour the rules have now:
+   name where EMA's row has one); for a crossover that names no carrier and whose payment no posting shows, the patient's
+   one EMA line of the date and code.
+ - Found on the way: the item's title names the item's own code (it named the code of the last line the rule read).
++- SB13: a line the first payer recoded (SVC06) is keyed by the code billed, as EMA holds it; the item keeps the code
++  paid. Another payer's line naming the code paid answers it, and EMA's line of the code paid stands in where EMA holds
++  none of the code billed, unless the first payer answered another service of that code or two services were paid as it.
  
  Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
  payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
+@@ -869,3 +872,239 @@ def test_the_items_title_names_its_own_code_never_the_last_line_the_rule_read(w,
+         w.run("2026-05-10")
+     got = [(f["procedure_code"], f["title"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
+     assert [(c, t.split(":")[0]) for c, t in got] == [("99213", "99213")], got
++
++
++# ================================================================================ SB13: the code billed
++LISTED = ("work_now", "waiting")
++
++
++def recoded(w, n=8, *, billed="99213", paid_as="99212", svc=S, **kw):
++    """The first payer paid bill n's line as a 99212 (SVC01) though it was billed as a 99213 (SVC06): $90 paid of $150,
++    CO-45 $30, the patient's $30 coinsurance."""
++    lines = [(svc, paid_as, 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000, "original_procedure_code": billed})]
++    return first_payer(w, n, lines=lines, **kw)
++
++
++def cigna_answer(w, code, billed=None, *, n=8, paid=30, on="2026-05-09", status="2"):
++    """Cigna's own 835 of claim n, as second payer (status 2) or as if primary (status 1): its line names `code`, and
++    `billed` beside it (SVC06) when given."""
++    extra = {"allowed_cents": 12000, **({"original_procedure_code": billed} if billed else {})}
++    remit(w.s, trace=F.check_no(200 + n), paid_on=on, payer="CIGNA TEST", status=status,
++          claims=[{"pcn": F.claim_id(n), "last": "SAMPLE", "first": "DELTA",
++                   "lines": [(S, code, 150, paid, [("CO", "45", 30), ("OA", "23", 120 - paid)], extra)]}])
++
++
++def test_SB13_a_line_the_first_payer_recoded_is_read_on_emas_line_of_the_code_billed(w):
++    """Blue Cross paid the 99213 as a 99212 (SVC06 names the 99213 billed) and left $30; EMA's claim 8 holds the 99213, as
++    billed, with Cigna on file. The rule keyed the service by the code paid, found no EMA line of a 99212, and the share
++    was on no list (the downcode item on the line hid it from the audit). Keyed by the code billed, it reads EMA's line:
++    the $30 is listed, the item keeping the code paid and the code billed. It waits under the downcode item of the same
++    line, Work now, while that item carries the line's money (the line's money worked once: once.listed_once)."""
++    recoded(w)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    w.run("2026-05-10")
++    got = w.snb()
++    assert [x[2:] for x in got] == [("open", 0, 3000, "99212", F.link_no(8))] and got[0][0] in LISTED, got
++    f = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]
++    assert f["original_procedure_code"] == "99213" and json.loads(f["evidence"])["ema_line_on_file"] is True
++    assert failing_checks(w, "2026-05-10") == []
++
++
++def test_SB13_a_persons_decision_on_the_first_payers_downcode_leaves_the_second_payers_share_on_work_now(w):
++    """A person dismissed the downcode item (Blue Cross's 99212 stands). The share Blue Cross left is Cigna's to pay all
++    the same: the next run lists it Work now (it used to be on no list, the audit holding it through the downcode)."""
++    recoded(w)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    w.run("2026-05-10")
++    down = w.items("signal = 'DOWNCODE_SVC06'")
++    assert len(down) == 1, [(f["signal"], f["procedure_code"]) for f in w.items()]
++    assert actions.apply_status(w.conn, down[0]["finding_id"], "dismissed", "The 99212 stands", None, "Biller One")
++    w.run("2026-05-11")
++    assert w.snb() == [("work_now", "open", "open", 0, 3000, "99212", F.link_no(8))], w.snb()
++
++
++@pytest.mark.parametrize("status", ["2", "1"])
++@pytest.mark.parametrize("code,billed", [("99213", None), ("99212", "99213"), ("99212", None)])
++def test_SB13_the_second_payers_answer_under_either_code_answers_the_recoded_line(w, code, billed, status):
++    """Cigna paid the claim on May 9, as second payer or as if primary: its line names the code billed, or the code Blue
++    Cross paid with the code billed beside it, or the code Blue Cross paid alone. Each is Cigna's answer to the service:
++    nothing listed."""
++    recoded(w)
++    cigna_answer(w, code, billed, status=status)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    w.run("2026-05-10")
++    assert w.snb() == [], w.snb()
++
++
++def test_SB13_a_second_payers_answer_of_another_service_billed_with_the_code_paid_is_not_this_ones(w):
++    """Bill 8 also holds a 99212 billed as such, which Blue Cross paid in full. Cigna's line of a 99212 (no code billed
++    beside it) answers that 99212, never the 99213 Blue Cross paid as a 99212: its $30 is still listed."""
++    lines = [(S, "99212", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000, "original_procedure_code": "99213"}),
++             (S, "99212", 100, 80, [("CO", "45", 20)], {"allowed_cents": 8000})]
++    first_payer(w, 8, lines=lines)
++    cigna_answer(w, "99212", paid=0)
++    kk = dict(patient=2, secondary=SEC, primary=P["bcbs"])
++    w.load(ema_claim(8) + [charge(F.link_no(8), cpt="99212", amount=100, **kk),
++                           pay(F.link_no(8), F.check_no(108), 80, cpt="99212", posted=D(2026, 4, 3), **kk),
++                           adj(F.link_no(8), "CO-45", 20, cpt="99212", posted=D(2026, 4, 3), contractual=True, **kk),
++                           late(D(2026, 5, 8))], [ar(8)])
++    w.run("2026-05-10")
++    got = w.snb()
++    assert [x[2:] for x in got] == [("open", 0, 3000, "99212", F.link_no(8))] and got[0][0] in LISTED, got
++    assert w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["original_procedure_code"] == "99213"
++
++
++def test_SB13_emas_line_holding_the_code_paid_is_still_read(w):
++    """EMA's charge holds the code Blue Cross paid (99212: the charge corrected in EMA after the answer). No EMA line of the
++    code billed: the rule reads EMA's line of the code paid, as it did before it keyed the code billed. Listed."""
++    recoded(w)
++    w.load(ema_claim(8, cpt="99212") + [late(D(2026, 5, 8))], [ar(8, cpt="99212")])
++    w.run("2026-05-10")
++    got = w.snb()
++    assert [x[2:] for x in got] == [("open", 0, 3000, "99212", F.link_no(8))] and got[0][0] in LISTED, got
++
++
++def test_SB13_a_recoded_line_a_person_billed_stays_one_item_when_the_first_payer_pays_it_again(w):
++    """A person billed Cigna for the recoded line's share (Sent). Blue Cross then processed the claim again (a new 835 line
++    of the service, paid as a 99212 again): the person's item stays the one item of the service, never a second beside
++    it."""
++    recoded(w)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    w.run("2026-05-10")
++    fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]
++    assert actions.apply_status(w.conn, fid, "appealed", "Billed: Cigna", None, "Biller One")
++    recoded(w, paid_on="2026-05-12", trace=F.check_no(300))
++    w.load([late(D(2026, 5, 14))])
++    w.run("2026-05-15")
++    got = [(f["finding_id"] == fid, f["status"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED' AND COALESCE(stale, 0) = 0")]
++    assert got == [(True, "appealed")], got
++
++
++def test_SB13_a_billed_recoded_line_closes_on_the_second_payers_payment_on_emas_line_of_the_code_paid(w):
++    """EMA's charge holds the code paid; the share was listed and a person billed Cigna. Cigna's $30 is posted on EMA's
++    line, and the map no longer pairs the bill with EMA's claim (a vote split): the item reads its own EMA claim's line of
++    the code paid, where the code billed finds none, and closes as Paid with Cigna's posting as its proof."""
++    recoded(w)
++    kk = dict(patient=2, secondary=SEC, primary=P["bcbs"])
++    w.load(ema_claim(8, cpt="99212") + [late(D(2026, 5, 8))], [ar(8, cpt="99212")])
++    w.run("2026-05-10")
++    fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]
++    assert actions.apply_status(w.conn, fid, "appealed", "Billed: Cigna", None, "Biller One")
++    w.load([pay(F.link_no(8), "CIGNA-8", 30, cpt="99212", posted=D(2026, 5, 20), payer=SEC, **kk), late(D(2026, 5, 22))])
++    forced_conflict(w, 8)
++    w.run("2026-05-25")
++    f = w.items("finding_id = ?", fid)[0]
++    assert (f["status"], f["recovered_cents"]) == ("resolved", 3000) and f["auto_note"], (f["status"], f["recovered_cents"], f["auto_note"])
++    assert failing_checks(w, "2026-05-25") == []
++
++
++def test_SB13_a_recoded_line_whose_bill_the_map_holds_only_as_a_conflict_is_found_by_its_posting(w):
++    """SB9 and SB13 together: the map keeps EMA's claim only as a conflict and Blue Cross paid the 99213 as a 99212. EMA's
++    posting of the payment is on its line of the code billed, where the posting finds it: listed."""
++    recoded(w, last=ME[0], first=ME[1])
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    forced_conflict(w, 8)
++    w.run("2026-05-10")
++    got = w.snb()
++    assert [x[2:] for x in got] == [("open", 0, 3000, "99212", F.link_no(8))] and got[0][0] in LISTED, got
++
++
++def _two_paid_as_one(w):
++    """Blue Cross paid a 99213 and a 99214 of bill 8 both as a 99212 (SVC06 names each code billed): $30 and $40 left."""
++    lines = [(S, "99212", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000, "original_procedure_code": "99213"}),
++             (S, "99212", 200, 100, [("CO", "45", 60), ("PR", "2", 40)], {"allowed_cents": 14000, "original_procedure_code": "99214"})]
++    first_payer(w, 8, lines=lines)
++
++
++def test_SB13_a_second_payers_line_of_a_code_two_recoded_services_were_paid_as_answers_neither(w):
++    """Blue Cross paid the 99213 and the 99214 both as a 99212; Cigna's line of a 99212 (no code billed beside it) could
++    answer either: it answers neither, and both shares stay listed from EMA's lines of the codes billed."""
++    _two_paid_as_one(w)
++    cigna_answer(w, "99212")
++    kk = dict(patient=2, secondary=SEC, primary=P["bcbs"])
++    w.load(ema_claim(8) + [charge(F.link_no(8), cpt="99214", amount=200, **kk),
++                           pay(F.link_no(8), F.check_no(108), 100, cpt="99214", posted=D(2026, 4, 3), **kk),
++                           adj(F.link_no(8), "CO-45", 60, cpt="99214", posted=D(2026, 4, 3), contractual=True, **kk),
++                           late(D(2026, 5, 8))], [ar(8)])
++    w.run("2026-05-10")
++    got = sorted((x[4], x[6]) for x in w.snb())
++    assert got == [(3000, F.link_no(8)), (4000, F.link_no(8))], w.snb()
++    assert sorted(f["original_procedure_code"] for f in w.items("signal = 'SECONDARY_NOT_BILLED'")) == ["99213", "99214"]
++
++
++def test_SB13_emas_one_line_of_a_code_two_recoded_services_were_paid_as_is_neither_ones(w):
++    """EMA's claim 8 holds one line, of the code Blue Cross paid both services as (99212): which service's it is cannot be
++    told, so neither reads it (one EMA line is never two shares). Nothing is listed."""
++    _two_paid_as_one(w)
++    w.load(ema_claim(8, cpt="99212") + [late(D(2026, 5, 8))], [ar(8, cpt="99212")])
++    w.run("2026-05-10")
++    assert w.snb() == [], w.snb()
++
++
++def test_SB13_emas_line_of_the_code_paid_is_never_read_for_a_service_the_first_payer_answered_under_that_code(w):
++    """Bill 8 holds a 99213 Blue Cross paid as a 99212, and a 99212 billed as such that Blue Cross paid in full. EMA holds
++    the 99212 only (no line of the 99213): that line is the 99212's, never read for the 99213's share. Nothing is listed
++    from it."""
++    lines = [(S, "99212", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000, "original_procedure_code": "99213"}),
++             (S, "99212", 100, 80, [("CO", "45", 20)], {"allowed_cents": 8000})]
++    first_payer(w, 8, lines=lines)
++    w.load(ema_claim(8, cpt="99212", amount=100, paid=80, co45=20) + [late(D(2026, 5, 8))], [ar(8, cpt="99212", current=0)])
++    w.run("2026-05-10")
++    assert w.snb() == [], w.snb()
++
++
++def test_SB13_the_patients_payment_on_emas_line_of_the_code_paid_closes_a_billed_recoded_line_dated_by_that_line(w):
++    """EMA's charge holds the code paid; the share was listed and a person billed Cigna. The patient then paid the $30 on
++    the claim (EMA posted it on its line of the code paid): the item closes as paid by the patient, its proof dated by
++    that line's newest posting (May 20)."""
++    recoded(w)
++    kk = dict(primary=P["bcbs"], secondary=SEC)
++    w.load(ema_claim(8, cpt="99212") + [late(D(2026, 5, 8))], [ar(8, cpt="99212")])
++    w.run("2026-05-10")
++    fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]
++    assert actions.apply_status(w.conn, fid, "appealed", "Billed: Cigna", None, "Biller One")
++    w.load([patient_paid(8, 3000, on_link=True, cpt="99212", posted=D(2026, 5, 20), **kk), late(D(2026, 5, 22))])
++    w.run("2026-05-25")
++    f = w.items("finding_id = ?", fid)[0]
++    pl = json.loads(f["evidence"])["paid_later"]
++    assert (f["status"], pl["how"], pl["payment_date"]) == ("resolved", "settled by the patient", "2026-05-20"), (f["status"], pl)
++
++
++def test_SB13_a_billed_recoded_line_the_first_payer_took_back_reads_the_second_payers_answer_on_emas_line_of_the_code_paid(w):
++    """EMA's charge holds the code paid; a person billed Cigna for the share. Blue Cross then took its payment back (status
++    22), so no line of the service is the rule's candidate any more, and Cigna answered on EMA's line without paying
++    (CO-96). The person's item is still read on EMA's line of the code paid, the code billed finding none: it stays
++    listed with Cigna's answer to work."""
++    recoded(w)
++    kk = dict(patient=2, primary=P["bcbs"], secondary=SEC)
++    w.load(ema_claim(8, cpt="99212") + [late(D(2026, 5, 8))], [ar(8, cpt="99212")])
++    w.run("2026-05-10")
++    fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]
++    assert actions.apply_status(w.conn, fid, "appealed", "Billed: Cigna", None, "Biller One")
++    remit(w.s, trace=F.check_no(400), paid_on="2026-05-12", status="22",
++          claims=[{"pcn": F.claim_id(8), "last": "SAMPLE", "first": "DELTA",
++                   "lines": [(S, "99212", -150, -90, [("CO", "45", -30), ("PR", "2", -30)],
++                              {"allowed_cents": -12000, "original_procedure_code": "99213"})]}])
++    w.load([adj(F.link_no(8), "CO-96", 30, cpt="99212", posted=D(2026, 5, 20), payer=SEC, **kk), late(D(2026, 5, 22))])
++    w.run("2026-05-25")
++    f = w.items("finding_id = ?", fid)[0]
++    ans = json.loads(f["evidence"]).get("second_answer") or {}
++    assert (f["status"], int(f["stale"] or 0), ans.get("paid_cents")) == ("appealed", 0, 0) and "CO-96" in (ans.get("codes") or []), \
++        (f["status"], f["stale"], ans)
++
++
++def test_SB13_another_payers_line_naming_both_codes_answers_the_recoded_line_beside_a_service_of_the_code_paid(w):
++    """Bill 8 holds a 99213 Blue Cross paid as a 99212, and a 99212 billed as such that Blue Cross paid in full. Cigna then
++    paid as if primary (status 1), its line naming the 99212 it paid with the 99213 billed beside it (SVC06): that is its
++    answer to the 99213, by the code billed, whatever the 99212 beside it. Nothing is listed."""
++    lines = [(S, "99212", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000, "original_procedure_code": "99213"}),
++             (S, "99212", 100, 80, [("CO", "45", 20)], {"allowed_cents": 8000})]
++    first_payer(w, 8, lines=lines)
++    cigna_answer(w, "99212", "99213", status="1")
++    kk = dict(patient=2, secondary=SEC, primary=P["bcbs"])
++    w.load(ema_claim(8) + [charge(F.link_no(8), cpt="99212", amount=100, **kk),
++                           pay(F.link_no(8), F.check_no(108), 80, cpt="99212", posted=D(2026, 4, 3), **kk),
++                           adj(F.link_no(8), "CO-45", 20, cpt="99212", posted=D(2026, 4, 3), contractual=True, **kk),
++                           late(D(2026, 5, 8))], [ar(8)])
++    w.run("2026-05-10")
++    assert w.snb() == [], w.snb()

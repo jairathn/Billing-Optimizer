@@ -1,5 +1,27 @@
+From 013cd89e4abf41c56167e653ee38df4dc8eda845 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:08:16 +0000
+Subject: [PATCH 05/10] Money on the table: an 835 line dated by its service
+ period is read as detection reads it (NA10)
+
+The self-audit now dates an 835 line with no date of service of its own by
+its one-day service period, else its claim's one-day statement, as detection
+does (archive.LINE_DAY_SQL). It does so in the answers it reads, in the
+lines of a check EMA may have left short, and in never posted's line read.
+Such a line now answers its EMA line, and a payment of it that EMA never
+posted is money to post on its own day. Before, the answer was never read,
+so the service was counted as a claim no payer answered. A period of
+several days still names no one day and stays undated, as in detection.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py             | 55 +++++++++++-------
+ tests/test_audit_unanswered_more.py | 87 ++++++++++++++++++++++++++++-
+ 2 files changed, 120 insertions(+), 22 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 7cf2a560..8ac871af 100644
+index 7cf2a560..6c1eac92 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -86,6 +86,8 @@ from collections import Counter, defaultdict
@@ -33,13 +55,25 @@ index 7cf2a560..8ac871af 100644
                            AND l.claim_status_code IN ('1','2','3','19','20','21','22')"""
  # the money a claim was paid at its own level, above its service lines (CLP04 less its SVC03s: all of it when the payer
  # answered the claim with no service line, else interest or a claim-level adjustment), dated by the claim's first date of
-@@ -5920,16 +5923,21 @@ class _Facts:
+@@ -5843,7 +5846,9 @@ CLAIM_MONEY_TK_SQL = f"""SELECT c.transaction_key, k.np, c.patient_control_numbe
+ 
+ class _Facts:
+     """What the self-audit reads once, by service (bill, date of service, code), from the raw tables: EMA's lines (the
+-    store's lean summaries), the 835 answers of 2025+ service, each payer group's pay share and usual amount per code; and
++    store's lean summaries), the 835 answers of 2025+ service (each line on the day detection gives it: its own date of
++    service, else its one-day service period or its claim's one-day statement, archive.LINE_DAY_SQL), each payer group's
++    pay share and usual amount per code; and
+     what its rules hand on: the lines past their window (counted, never dropped), the timely-filing lines waiting for their
+     proof, what a rule counted apart from its lines (NOTE_FIGURES), and the account of the payments' own adjustments."""
+ 
+@@ -5920,16 +5925,22 @@ class _Facts:
          bill = _bill_sql("l.patient_control_number")
          if self.has_835:
              conn.execute("DROP TABLE IF EXISTS temp.sc_svc")
 +            # a line with no date of service of its own is dated by its one-day service period, else its claim's one-day
 +            # statement, as detection dates it (archive.LINE_DAY_SQL, NA10): before, its answer was never read, so the
-+            # service read as a claim no payer answered
++            # service read as a claim no payer answered. (The line's own date is tested first, so that the file store's
++            # index on it still picks the 2025+ lines.)
              conn.execute(f"""CREATE TEMP TABLE sc_svc AS
 -                             SELECT {bill} AS bill, l.service_date AS svc, COALESCE(l.original_procedure_code, l.procedure_code) AS code,
 +                             SELECT {bill} AS bill, {LINE_DAY_SQL} AS svc, COALESCE(l.original_procedure_code, l.procedure_code) AS code,
@@ -60,7 +94,23 @@ index 7cf2a560..8ac871af 100644
              conn.execute("CREATE INDEX temp.ix_sc_svc ON sc_svc(bill, svc, code)")
              conn.execute("DROP TABLE IF EXISTS temp.sc_pr")
              # the patient's share each line moved (PR 1-3), and in the same scan the money a payer put on CO/OA-209 (the
-@@ -6673,11 +6681,12 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6611,10 +6622,11 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+     what EMA holds on it, so a dollar EMA holds is credited once, whatever check it came on. The money a claim was paid at its
+     own level (all of it when the payer answered the claim with no service line; the part above its lines on a check EMA
+     never posted) is a service of the bill with no code. A line no bill names cannot be compared with EMA's: what a check
+-    EMA never posted paid it is to post as it is. A payment outside that span (too recent to say EMA never posted it, or
+-    before the first posting Production holds and matched to none, or every one when no Production is on file) cannot be
+-    checked: counted in one note row {category, unchecked_n, unchecked_cents} after the lines, never dropped and never a
+-    line."""
++    EMA never posted paid it is to post as it is. Each payment line is on the day detection gives it (archive.LINE_DAY_SQL:
++    a line with no date of service of its own by its one-day service period or its claim's one-day statement). A payment
++    outside that span (too recent to say EMA never posted it, or before the first posting Production holds and matched to
++    none, or every one when no Production is on file) cannot be checked: counted in one note row {category, unchecked_n,
++    unchecked_cents} after the lines, never dropped and never a line."""
+     conn = facts.conn
+     if not _has_table(conn, "transactions"):
+         return []
+@@ -6673,11 +6685,12 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
          odd: dict[tuple, list] = {}
          try:
              rows = conn.execute(
@@ -78,7 +128,7 @@ index 7cf2a560..8ac871af 100644
              for tk, is_np, pcn, b, svc, above, st, has_lines in conn.execute(CLAIM_MONEY_TK_SQL):
                  if above and str(svc or "") >= SERVICE_FROM and (is_np or not has_lines):
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index c418ccfa..39c0b3f0 100644
+index c418ccfa..b38839b8 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -90,7 +140,7 @@ index c418ccfa..39c0b3f0 100644
  from tests.test_selfcheck import add_item, ema_line, remit  # noqa: E402
  
  # the invented payers as EMA names them on its lines (payer group, kind, primary payer), and their 835 names for the usual
-@@ -387,3 +387,68 @@ def test_NA6_guard_another_charge_another_payer_or_a_second_service_stays_a_gap(
+@@ -387,3 +387,88 @@ def test_NA6_guard_another_charge_another_payer_or_a_second_service_stays_a_gap(
      assert {cheap, other, part} <= gap and len({first, second} & gap) == 1, gap
      r = a["rows"]["never_answered"]
      assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (4, 1, 15000)
@@ -159,3 +209,26 @@ index c418ccfa..39c0b3f0 100644
 +    kind.reopen()
 +    audit(kind.conn, "2026-06-10")
 +    assert where(kind.conn, "ZZ00T0317|2026-03-02|99213")[0] == "gap"
++
++
++def test_NA10_a_period_dated_payment_that_names_no_claim_is_money_to_post_on_its_own_day(kind):
++    """A payment line whose claim carries no claim id cannot be compared with EMA's lines: what a check EMA never posted paid
++    it is money to post as it is, keyed by its own day, the one-day service period of Mar 2, 2026 (before: its payment was
++    on no line at all)."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5330)
++    ema_check(c, "CHK-0", "2026-03-10", "2026-03-10")
++    ema_check(c, "CHK-X", "2026-03-10", "2026-05-20")
++    lk = period_remit(c, 318, "2026-03-02")
++    c.execute("UPDATE lines SET patient_control_number = NULL WHERE line_key = ?", (lk,))
++    c.execute("UPDATE claims SET patient_control_number = NULL WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)",
++              (lk,))
++    c.commit()
++    kind.reopen()
++    audit(kind.conn, "2026-06-10")
++    got = [(g["key"], g["cents"]) for lst in ("gap", "listed") for g in gaps(kind.conn, lst=lst)
++           if g["category"] == "era_payment_not_posted" and g["key"].endswith("|99213") and not g["key"].startswith("ZZ00T")]
++    assert got == [("|2026-03-02|99213", 8000)], got
+-- 
+2.43.0
+

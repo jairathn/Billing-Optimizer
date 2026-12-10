@@ -1,7 +1,7 @@
 From 62c71f160fbb4750c9534c6c88a016fcf096d09c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 22:04:00 +0000
-Subject: [PATCH 3/5] Audit: a denial paid on another bill of the same patient
+Subject: [PATCH 3/7] Audit: a denial paid on another bill of the same patient
  counts that money (DN4)
 
 The self-audit read a service's answers and EMA's lines by bill only. When

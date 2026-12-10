@@ -1,0 +1,138 @@
+From bac601ea4322390e7f52c008038798954d91c03f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:37:15 +0000
+Subject: [PATCH 4/5] Detection: undo the company pairing of reversals; the
+ claim number decides (TB2)
+
+This takes back 5fe37628. Pairing a reversal with a payment of the same
+company when the payer id, the name and the payer claim number all differ
+contradicts the ledger's own rule, which its tests hold: another payer claim
+number is another version's payment, one that is not on file (T-I5, the
+reversal under a company's former name in test_fx_ledger). The 835s alone
+cannot tell which payment such a reversal takes back, so the reversal stays
+counted on the Data tab as one whose payment is not on file, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/detect.py                 | 12 +----
+ tests/test_detect_more_money_gaps.py | 76 ----------------------------
+ 2 files changed, 1 insertion(+), 87 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 20159405..05d017b9 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4027,10 +4027,7 @@ class Detector:
+         when it names one (the payer by any of its ids and names seen together on the reversal's claim or the payment's: a
+         payer reverses under another of its payer ids than it paid under), and of the reversal's own amount (as paid, or as
+         it still stands), preferring the same claim id,
+-        then the same payer claim number, then the most recent. A reversal no payer id or name ties to a payment pairs with
+-        the service's payment of its amount by the same payer company: by the payer's claim number first, then any such
+-        payment (a company reversing under another of its ids, names and claim numbers: TB2).
+-        A reversal restates the payment it takes back: when no
++        then the same payer claim number, then the most recent. A reversal restates the payment it takes back: when no
+         payment of its amount is on file, the version it reverses is not on file, and it cancels nothing (another version's
+         payment stays paid; trace finding T-I5). Those reversals are counted for the Data tab (REVERSALS_NOT_ON_FILE_META).
+         Only a payment dated before the reversal can be cancelled: the archive starts in 2024, and a same-day payment beside
+@@ -4177,13 +4174,6 @@ class Detector:
+                     cands = [p for p in pos.get(svc(r), []) if left[p["line_key"]] > 0 and (when(p) < when(r) or (same_day and when(p) == when(r)))
+                              and (p["paid_cents"] == amount or left[p["line_key"]] == amount)
+                              and pccn.get(p["claim_key"]) == pccn.get(r["claim_key"]) and company(p) and company(p) == company(r)]
+-                if not cands:
+-                    # nor its claim number: a company reversing under another of its payer ids, names and claim numbers than it
+-                    # paid under (ANTHEM BLUE CROSS reversing what ANTHEM paid) pairs with the service's payment of the
+-                    # reversal's own amount by that company (TB2). Another company's reversal, or one of another amount,
+-                    # reverses a payment that is not on file (T-I5)
+-                    cands = [p for p in pos.get(svc(r), []) if left[p["line_key"]] > 0 and (when(p) < when(r) or (same_day and when(p) == when(r)))
+-                             and (p["paid_cents"] == amount or left[p["line_key"]] == amount) and company(p) and company(p) == company(r)]
+                 if not cands:
+                     lost.append((r["patient_control_number"], amount, r.get("service_date"), payer(r)))
+                     continue
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index fc2cbe65..128dbf53 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -641,79 +641,3 @@ def test_an_answer_saying_nothing_that_a_rule_lists_is_that_items_work(kind):
+     det.findings.pop("planted")
+     det._taken_back_items()
+     assert [g["signal"] for g in det.findings.values() if g.get("signal") == "TAKEBACK"] == ["TAKEBACK"]
+-
+-
+-# ================================================================== TB2: a reversal the ledger paired with no payment
+-def not_on_file(c) -> dict:
+-    """The Data tab's count of the reversals whose payment is not on file (REVERSALS_NOT_ON_FILE_META)."""
+-    from remitwatch.detect import REVERSALS_NOT_ON_FILE_META
+-    r = c.execute("SELECT value FROM meta WHERE key = ?", (REVERSALS_NOT_ON_FILE_META,)).fetchone()
+-    nof = json.loads(r[0]) if r and r[0] else {}
+-    return {k: nof.get(k) for k in ("cents", "lines", "older_cents", "older_lines")}
+-
+-
+-def _reversed_by(f: Feed, payer: str, payer_id: str, ctl: str = "PCX7", paid: str = TB_PAY, on: str = "20260901") -> None:
+-    """ANTHEM (ANTHM, payer claim number PCX1) pays ZZ00T0001C001's 17311 $1,200 on 2026-06-15; `payer` reverses `paid` of
+-    it under payer claim number `ctl`."""
+-    f.usual()
+-    f.remit([_paid("ZZ00T0001C001")], "20260615")
+-    f.remit([_reversal("ZZ00T0001C001", paid=paid, ctl=ctl)], on, payer=payer, payer_id=payer_id)
+-
+-
+-def test_a_reversal_under_another_id_name_and_claim_number_of_the_same_company_takes_the_payment_back(kind):
+-    """TB2: the same company reversed the payment under another payer id, another name and another payer claim number
+-    (ANTHEM BLUE CROSS, ANTH2, PCX7), and nothing paid the service since. The ledger pairs the reversal with the service's
+-    payment of the reversal's own amount by that company: the TAKEBACK is listed at $1,200, the reversal its proof, and
+-    the Data tab no longer counts the reversal as one whose payment is not on file. Before: the payment stood in the
+-    ledger, no item, a gap of $1,200."""
+-    f = Feed(kind)
+-    _reversed_by(f, "ANTHEM BLUE CROSS", "ANTH2")
+-    detect(kind, today=TB_TODAY)
+-    c = kind.conn
+-    assert tb_items(c) == [("TAKEBACK", "ZZ00T0001C001", "work_now", 120000)], items(c, "ZZ00T0001")
+-    tb = items(c, "ZZ00T0001")[0]["evidence"]["taken_back"]
+-    assert (tb["date"], tb["cents"], tb["reasons"], tb["paid"]["date"], tb["paid"]["cents"]) == \
+-        ("2026-09-01", 120000, ["reversal"], "2026-06-15", 120000), tb
+-    assert tb_audit(c) == [("listed", 120000)]
+-    assert not_on_file(c) == {"cents": 0, "lines": 0, "older_cents": 0, "older_lines": 0}
+-
+-
+-@pytest.mark.parametrize("payer, payer_id, ctl, paid", [
+-    ("OTHERPLAN HEALTH", "OP001", "PCX7", TB_PAY),            # another company: its own payment, not on file
+-    ("ANTHEM BLUE CROSS", "ANTH2", "PCX7", "1150.00"),         # another amount: another version's payment (T-I5)
+-], ids=["another_company", "another_amount"])
+-def test_a_reversal_the_company_and_amount_do_not_tie_to_the_payment_is_paired_with_nothing_as_before(kind, payer, payer_id, ctl, paid):
+-    """The guard: only the same company and the reversal's own amount pair a reversal no payer id, name or claim number
+-    ties to the payment. Another company's reversal, or one of another amount, reverses a payment that is not on file: the
+-    $1,200 stands, no TAKEBACK, the reversal counted on the Data tab, as before."""
+-    f = Feed(kind)
+-    _reversed_by(f, payer, payer_id, ctl=ctl, paid=paid)
+-    detect(kind, today=TB_TODAY)
+-    c = kind.conn
+-    assert not [i for i in items(c, "ZZ00T0001") if i["signal"] == "TAKEBACK"], items(c, "ZZ00T0001")
+-    nof = not_on_file(c)
+-    assert nof["cents"] + nof["older_cents"] == int(float(paid) * 100) and nof["lines"] + nof["older_lines"] == 1, nof
+-
+-
+-def test_a_reversal_of_the_same_company_dated_before_the_payment_is_paired_with_nothing_as_before(kind):
+-    """The guard: a reversal takes back only a payment made before it. The same company's reversal dated before the
+-    payment reverses another payment: the payment made after it stands, as before."""
+-    f = Feed(kind)
+-    f.usual()
+-    f.remit([_reversal("ZZ00T0001C001", ctl="PCX7")], "20260601", payer="ANTHEM BLUE CROSS", payer_id="ANTH2")
+-    f.remit([_paid("ZZ00T0001C001")], "20260615")
+-    detect(kind, today=TB_TODAY)
+-    c = kind.conn
+-    assert not [i for i in items(c, "ZZ00T0001") if i["signal"] == "TAKEBACK"], items(c, "ZZ00T0001")
+-
+-
+-def test_the_company_reversing_one_of_two_payments_of_the_service_leaves_the_other_standing(kind):
+-    """TB2 edge, a duplicate: the company paid the service twice (C001 and C002, $1,200 each) and reversed one under its
+-    other payer id, name and claim number. The reversal takes back the payment of its own claim id; the other payment still
+-    pays the service, so nothing is listed (the reversal recovered a double payment)."""
+-    f = Feed(kind)
+-    _reversed_by(f, "ANTHEM BLUE CROSS", "ANTH2")
+-    f.remit([_paid("ZZ00T0001C002", ctl="PCX2")], "20260620")
+-    detect(kind, today=TB_TODAY)
+-    c = kind.conn
+-    assert not [i for i in items(c, "ZZ00T0001") if i["signal"] == "TAKEBACK"], items(c, "ZZ00T0001")
+-- 
+2.43.0
+

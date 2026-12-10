@@ -1,0 +1,84 @@
+From f24b22b49e6e6398b94124510975128afa9f9e19 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:11:36 +0000
+Subject: [PATCH 06/10] Money on the table: a service any of whose EMA claims
+ has no status reached the payer (NA2)
+
+The audit now dates a line never answered as one that reached the payer
+unless every one of its EMA claims is rejected before the payer or never
+sent. Detection's never-answered pass (G8) lists a claim EMA shows with no
+status, or with a status word EMA's dictionary does not know, as a claim
+the payer has, and runs the appeal window past the first-filing limit.
+Before, the audit read only the rejected claim beside it, so the line was
+past its window while its item was still worked.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py             |  9 +++++----
+ tests/test_audit_unanswered_more.py | 22 ++++++++++++++++++++++
+ 2 files changed, 27 insertions(+), 4 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 6c1eac92..665868c2 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6544,8 +6544,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     ema_checks.sent_due; a claim EMA alone knows, by its first charge, ema_checks.g8_due), up to the last day its item is
+     worked, as detection dates that item (ema_checks.never_answered_dates, G8's own call, from the line's date of service
+     and first charge: Medicare's year from the date of service is firm; a claim charged after the first-filing limit, or
+-    that EMA shows rejected before the payer or never sent, ends with the limit; one charged on time runs the payer's
+-    appeal window past it; NA2). A line past that day is counted past its window. Worth the payer's usual payment, up to
++    every one of whose EMA claims EMA shows rejected before the payer or never sent, ends with the limit; one charged on
++    time runs the payer's appeal window past it; NA2). A line past that day is counted past its window. Worth the payer's usual payment, up to
+     EMA's amount (said beside it: the owner's choice 2); with no usual payment on file it is counted with EMA's amount as
+     its charge (in the lines, not in the dollars). Counted apart, never a line: a line not yet due that no item lists
+     (waiting), and a copy of a service its payer answered on another of EMA's claims (copy, NA6). A line due by today whose
+@@ -6573,8 +6573,9 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         # (G8 dates a claim of several days by its first: each line here keeps its own date of service and first charge, the
+         # day a professional claim's limit runs from, so a later day's line outlives its claim's item as a gap, never early)
+         grp, kind = e["group"] or "Unknown", e["kind"] or "other"
+-        known = {x for x in e["status"] if x not in (None, "none", "unknown")}
+-        reached = not (known and known <= {"rejected", "not_sent"})
++        # it reached the payer unless every one of its EMA claims is rejected or never sent: G8 lists a claim EMA shows with
++        # no status, or a status its dictionary does not know, as one the payer has, and runs the appeal window past the limit
++        reached = not e["status"] <= {"rejected", "not_sent"}
+         fc = e["first_charge"]
+         # the day its answer is due, by detection's own clock (NA3): a bill that went out (an 837, or EMA's exports'
+         # submission date) is due its newest send's answer NO_ANSWER_DAYS after that send, or the payer's 95th percentile
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index b38839b8..12d1000e 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -131,6 +131,28 @@ def test_NA2_a_claim_rejected_before_the_payer_is_dated_by_the_limit(kind):
+     assert where(kind.conn, again) == ("gap", "2028-04-05", 9000)
+ 
+ 
++def test_NA2_a_service_one_of_whose_claims_ema_shows_with_no_status_or_an_unknown_one_reached_the_payer(kind):
++    """The service's first claim was rejected; EMA shows its second with no status, or with a status word EMA's dictionary
++    does not know. Detection's never-answered pass (G8) lists such a claim as one that reached the payer and runs the appeal
++    window past the limit, to Apr 5, 2028: the line is dated the same, a gap on Jun 10, 2026. Before: only the rejected
++    claim was read, and the line was past its window on Apr 5, 2026 while its item was still worked. A service whose two
++    claims were rejected and never sent never reached the payer: dated by the limit."""
++    c = kind.conn
++    blank = open_line(c, 715, "2026-01-05", "2026-01-07", BCT, status_class="rejected", start=5100)
++    ema_line(c, 716, svc="2026-01-05", cpt="99213", bill="ZZ00T0715", first_charge_posted="2026-01-20", status_class="none",
++             **BCT)
++    odd = open_line(c, 717, "2026-01-05", "2026-01-07", BCT, status_class="rejected", start=5110)
++    ema_line(c, 718, svc="2026-01-05", cpt="99213", bill="ZZ00T0717", first_charge_posted="2026-01-20",
++             status_class="unknown", **BCT)
++    never = open_line(c, 719, "2026-01-05", "2026-01-07", BCT, status_class="rejected", start=5120)
++    ema_line(c, 720, svc="2026-01-05", cpt="99213", bill="ZZ00T0719", first_charge_posted="2026-01-20",
++             status_class="not_sent", **BCT)
++    kind.reopen()
++    audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, k) for k in (blank, odd, never)] == [("gap", "2028-04-05", 9000), ("gap", "2028-04-05", 9000),
++                                                                ("past_window", "2026-04-05", 9000)]
++
++
+ def test_NA2_the_first_filing_limits_own_last_day_counts_where_it_is_the_latest(monkeypatch):
+     """The last day is the latest of the item's date, its payer's own limit and the first-filing limit with its own last
+     day, as states.windows keeps an item: a first-filing limit whose own last day falls after the appeal window keeps it."""
+-- 
+2.43.0
+

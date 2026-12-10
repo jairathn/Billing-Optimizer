@@ -1,7 +1,7 @@
 From 0048b2bccac1d435e7912d47672f2a58a3498447 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:44:26 +0000
-Subject: [PATCH 1/4] Money on the table: a line never answered is dated as
+Subject: [PATCH 01/10] Money on the table: a line never answered is dated as
  detection dates its item (NA2)
 
 The self-audit's rule for money never answered now dates each line by the call G8 dates

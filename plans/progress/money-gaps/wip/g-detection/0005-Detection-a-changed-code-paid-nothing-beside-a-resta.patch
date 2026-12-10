@@ -1,0 +1,246 @@
+From 062d669fe3a5c03679991418629cd0011d21e661 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 08:03:13 +0000
+Subject: [PATCH 5/5] Detection: a changed code paid nothing beside a restated
+ line is read as its own denial (DN13)
+
+A line the payer answered under another code than the one billed (SVC06),
+paid nothing on and with no restatement (B13) of its own, was on no list when
+another line of its claim carried a B13: the code-change rule leaves a claim
+with a B13 anywhere to the payer's re-adjudication, whose pieces are not
+appealable. A B13 on another service restates that service, never this one.
+Now such a line, with a charge of $20 or more and nothing on the patient's
+share, goes to the rule for lines paid nothing. That rule reads its own denial
+(CO-16 on a visit beside a restated biopsy is a denial for missing
+information) at the payer's rate for the code it answered, with the billed
+code kept on the item. A visit the payer paid on an earlier answer of the bill
+is then closed by the states as paid before, that payment its proof.
+
+These stay with the code-change rule, as before: the B13 line itself, a token
+piece under $20, a line paid something or put on the patient's share, a
+duplicate's reason (B13 or 18) on the line or on its claim, and a piece of the
+visit's own restatement: a B13 on another line of the same date under its
+billed or its answered code, whether the payment restated is on file or not.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/detect.py                 |  28 ++++-
+ tests/test_detect_more_money_gaps.py | 151 +++++++++++++++++++++++++++
+ 2 files changed, 177 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 05d017b9..df25449d 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -6913,8 +6913,9 @@ class Detector:
+             level_amt = sum(a for g, rc, a in adj if rc in LEVEL_CARCS and g in ("CO", "PI", "OA"))
+             level_flag = bool(carcs & LEVEL_CARCS) or (code in EM_CODES and any(r in LEVEL_RARCS for r in rarcs))
+ 
+-            # ---- downcoding and code changes (any claim status)
+-            if orig and orig != code:
++            # ---- downcoding and code changes (any claim status). A line paid nothing beside another line the payer restated
++            # (B13) is not this rule's: its own denial is read by the rule for lines paid nothing below (_restated_beside, DN13)
++            if orig and orig != code and not self._restated_beside(l, adj, paid, pr):
+                 # re-adjudication remits split lines into pieces (B13 "previously paid", token charges): not appealable events
+                 claim_lines = self.lines_by_claim.get(l["claim_key"], [])
+                 readjudicated = any(rc == "B13" for ln in claim_lines for _g, rc, _a in self.adj.get(ln["line_key"], [])) \
+@@ -7680,6 +7681,29 @@ class Detector:
+                              f"the claim on to this payer: this CO-45 follows that answer, which is the one to work. Kept listed because a "
+                              "person worked it.")
+ 
++    def _restated_beside(self, l: dict, adj: list, paid: int, pr: int) -> bool:
++        """A line the payer answered under another code than the one billed (SVC06) and paid nothing on, with no restatement
++        (B13) of its own and nothing on the patient's share, on a claim where the payer restated another line it had paid
++        (CO-B13 on that line): the restatement is that line's, never this one's (DN13). The code-change rule leaves the lines
++        of a restated claim to the payer's re-adjudication (pieces of a line paid before), which left such a line on no list:
++        its own denial (CO-16 on the visit beside a biopsy restated) is read by the rule for lines paid nothing, worth the
++        payer's rate for the code it answered (a visit the payer paid on an earlier answer of the bill is then closed by the
++        states as paid before, that payment its proof). A charge under $20 stays a token piece, and a duplicate's reason
++        (B13 or 18) of its own or on its claim is the payer restating it or the whole claim (_restates): neither is this.
++        Nor is a piece of this service's own restatement, a B13 on another line of the same service (its date, and its
++        billed or its answered code): the payer split its restatement of this visit into pieces, the payment marked B13 and
++        the contractual part, a duplicate's reason or another answer on lines of their own, whether the payment it restates
++        is on file or not."""
++        if paid or pr or (l.get("charge_cents") or 0) < 2000 or any(rc == "B13" for _g, rc, _a in adj) or self._restates(l):
++            return False
++        mine = {l.get("procedure_code"), l.get("original_procedure_code")} - {None, ""}
++        restated = [ln for ln in self.lines_by_claim.get(l["claim_key"], []) if ln["line_key"] != l["line_key"]
++                    and any(rc == "B13" for _g, rc, _a in self.adj.get(ln["line_key"], []))]
++        if any(ln.get("service_date") == l.get("service_date") and mine & {ln.get("procedure_code"), ln.get("original_procedure_code")}
++               for ln in restated):
++            return False
++        return bool(restated)
++
+     def _outranked(self, l: dict, rate: int) -> bool:
+         """Whether a reducible procedure the payer cut as a second one (ranked below another on its claim by what was
+         allowed) rightly was the second one. The payer's own ranking decides: it was the payer's error only when the same
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 128dbf53..93842eed 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -12,6 +12,11 @@ held.
+   charge as CO-45: the payment taken back answers nothing, so the CO-45 is listed as the payer's denial with the takeback
+   named on it. OA-23 (another payer adjudicated it) with no other payer's answer on file: the takeback stays listed. A
+   standing payment, the patient's share, a second payer's payment or another payer's answer on file is an answer as before.
++- DN13: a visit the payer answered under another code (SVC06) and paid nothing on, with no restatement (B13) of its own,
++  on a claim where the payer restated another line it had paid. The code-change rule leaves a restated claim's lines to
++  the payer's re-adjudication, which left this one on no list: its own denial is now read by the rule for lines paid
++  nothing. A token charge under $20, a line paid something or put on the patient's share, a B13 on the line or on the
++  claim, and a visit the payer paid before stay as they were.
+ 
+ Invented data only: claim ids ZZ00T....C..., the payers TESTCARE HEALTH, OTHERPLAN HEALTH and the 835 builder's ANTHEM,
+ invented patients, amounts and dates.
+@@ -641,3 +646,149 @@ def test_an_answer_saying_nothing_that_a_rule_lists_is_that_items_work(kind):
+     det.findings.pop("planted")
+     det._taken_back_items()
+     assert [g["signal"] for g in det.findings.values() if g.get("signal") == "TAKEBACK"] == ["TAKEBACK"]
++
++
++# ================================================================== DN13: a code changed on a line paid nothing, beside a
++# line the payer restated
++def _changed(c, pcn: str, *, b13: str | None, charge: float = 220, paid: float = 0, adj: list | None = None,
++             on: str = "2026-10-01", allowed: float | None = None) -> str:
++    """The payer's usual amounts (99214 $120, 99213 $90, 11102 $100); a visit billed 99214 that it answered as 99213 (SVC06
++    99214), paying `paid` with `adj` (CO-16 on the whole charge by default); `b13` puts the payer's restatement (CO-B13) on
++    another line of the claim ('other'), on this line ('own'), at the claim's level beside the other line's ('claim'), or
++    nowhere (None). Returns the visit's line key."""
++    usual(c, "99214", allowed=120, charge=220, start=900)
++    usual(c, "99213", allowed=90, charge=150, start=910)
++    usual(c, "11102", allowed=100, charge=180, start=920)
++    adj = adj if adj is not None else [("CO", "16", charge)] + ([("CO", "B13", 1)] if b13 == "own" else [])
++    ls = [("99213", charge, paid, adj, SVC) + (({"allowed": allowed},) if allowed is not None else ())]
++    if b13 in ("other", "claim"):
++        ls.append(("11102", 180, 65, [("PR", "2", 20), ("CO", "45", 80), ("CO", "B13", 15)], SVC, {"allowed": 85}))
++    lk = remit(c, on, pcn, ls, **TC)[0]
++    c.execute("UPDATE lines SET original_procedure_code = '99214' WHERE line_key = ?", (lk,))
++    if b13 == "claim":
++        tk, ck = c.execute("SELECT transaction_key, claim_key FROM lines WHERE line_key = ?", (lk,)).fetchone()
++        c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
++                     VALUES (?,?,NULL,'claim','CO','B13',500)""", (tk, ck))
++    c.commit()
++    return lk
++
++
++def test_a_changed_code_paid_nothing_beside_a_restated_line_is_listed_as_the_denial_it_is(kind):
++    """DN13: the visit billed 99214, answered as 99213 and denied (CO-16), on a claim where the payer restated another line
++    it had paid (CO-B13 on the biopsy): the restatement is that line's, never this one's. The code-change rule leaves such
++    a claim's lines to the payer's re-adjudication, so the line's own denial is read by the rule for lines paid nothing: it
++    is listed, worth the payer's rate for the code it answered ($90), the billed code on the item; the self-audit finds
++    the service held. Before: no item, a gap of $120."""
++    c = kind.conn
++    _changed(c, "ZZ00T0121C001", b13="other")
++    detect(kind)
++    c = kind.conn
++    got = [i for i in items(c, "ZZ00T0121") if i["work_state"] != "done"]
++    assert [(i["signal"], i["work_state"], i["shortfall_cents"]) for i in got] == [("DENIED_MISSING_INFO", "work_now", 9000)], got
++    row = c.execute("""SELECT procedure_code, original_procedure_code FROM findings WHERE patient_control_number = 'ZZ00T0121C001'
++                       AND signal = 'DENIED_MISSING_INFO'""").fetchone()
++    assert tuple(row) == ("99213", "99214"), tuple(row)
++    assert audit_line(c, "ZZ00T0121|2026-09-10|99214") == [("listed", 12000)]
++
++
++@pytest.mark.parametrize("b13, charge, paid, adj, want", [
++    ("own", 220, 0, None, []),                                                  # the line restates itself: the payer's own copy
++    (None, 220, 0, None, [("DOWNCODE_SVC06", "work_now", 12000)]),              # no restatement: the code change rule, as before
++    ("other", 15, 0, None, []),                                                 # a token charge under $20: a piece, as before
++    ("other", 220, 40, [("CO", "45", 180)], []),                                # paid: the re-adjudication's, as before
++    ("other", 220, 0, [("PR", "1", 50), ("CO", "45", 170)], []),                # on the patient's deductible: the patient's, as before
++    ("claim", 220, 0, None, []),                                                # a B13 on the claim restates the claim, as before
++    ("other", 220, 0, [("CO", "18", 220)], []),                                 # a duplicate's reason of its own: a restatement
++], ids=["b13_on_the_line", "no_b13", "token_charge", "paid", "patients_share", "b13_on_the_claim", "duplicate_reason"])
++def test_the_code_change_rule_keeps_its_own_lines(kind, b13, charge, paid, adj, want):
++    """The guards: B13 on the line itself is the payer restating it; with no B13 on the claim the code-change rule lists it
++    as a downcode at the billed code's rate; a charge under $20 is a token piece; a line paid something, or put on the
++    patient's share (allowed $50, all of it the deductible), is the re-adjudication's; a B13 at the claim's level restates
++    the whole claim; a duplicate's reason of its own (CO-18) is the payer restating the visit (_restates). Each as before."""
++    c = kind.conn
++    _changed(c, "ZZ00T0122C001", b13=b13, charge=charge, paid=paid, adj=adj, allowed=50 if adj and adj[0][0] == "PR" else None)
++    detect(kind)
++    got = [i for i in items(kind.conn, "ZZ00T0122") if i["work_state"] != "done"]
++    assert [(i["signal"], i["work_state"], i["shortfall_cents"]) for i in got] == want, got
++
++
++def test_a_restated_claim_whose_visit_the_payer_paid_before_lists_nothing_new(kind):
++    """DN13 edge: the payer paid the visit (99214, $96) on the bill's first answer, then restated the claim: the biopsy's
++    payment marked B13 and the visit answered again as 99213, paid nothing (CO-16). The visit's earlier payment stands, so
++    the denial the rule for lines paid nothing reads on the restated visit line is closed as paid before, that payment
++    its proof: nothing new is listed."""
++    c = kind.conn
++    remit(c, "2026-09-25", "ZZ00T0123C001", [("99214", 220, 96, [("PR", "2", 24), ("CO", "45", 100)], SVC, {"allowed": 120})], **TC)
++    _changed(c, "ZZ00T0123C002", b13="other")
++    detect(kind)
++    got = [i for i in items(kind.conn, "ZZ00T0123") if i["signal"].startswith("DENIED")]
++    want = [("DENIED_MISSING_INFO", "done", "paid_before_same_payer")]
++    assert [(i["signal"], i["work_state"], i["state_rule"]) for i in got] == want, got
++
++
++
++@pytest.mark.parametrize("first", [True, False], ids=["paid_on_file", "payment_not_on_file"])
++@pytest.mark.parametrize("pieces, changed", [
++    ([("99213", 96, 0, [("CO", "B13", 96)]), ("99213", 100, 0, [("CO", "45", 100)])], (0, 1)),     # the contractual part
++    ([("99213", 96, 0, [("CO", "B13", 96)]), ("99213", 100, 0, [("CO", "18", 100)])], (0, 1)),     # a duplicate's reason
++    ([("99214", 96, 0, [("CO", "B13", 96)]), ("99213", 100, 0, [("CO", "16", 100)])], (1,)),       # B13 under the billed code
++    ([("99213", 96, 0, [("CO", "B13", 96)]), ("99212", 100, 0, [("CO", "16", 100)])], (0, 1)),     # under another answered code
++], ids=["contractual_piece", "duplicate_piece", "b13_under_the_billed_code", "b13_under_another_answered_code"])
++def test_a_piece_of_the_visits_own_restatement_stays_the_code_change_rules(kind, pieces, changed, first):
++    """DN13's limit: a B13 on another line of the same service (its date, and its billed or its answered code) is the payer
++    restating this visit itself, split in pieces: the payment marked B13, and the contractual part, a duplicate's reason or
++    another answer on lines of their own (_restates). Those pieces stay with the code-change rule, which leaves a restated
++    claim to the payer's re-adjudication: nothing is listed for them, as before, whether the payment restated is on file
++    (the visit paid $96 as 99214 on the bill's first answer) or not. The restatement answers the visit as 99213 (SVC06
++    99214) on the lines `changed` names. (A B13 under the billed code whose payment is not on file is the duplicate rule's
++    own item, as before: not these pieces'.)"""
++    c = kind.conn
++    usual(c, "99214", allowed=120, charge=220, start=900)
++    usual(c, "99213", allowed=90, charge=150, start=910)
++    if first:
++        remit(c, "2026-09-25", "ZZ00T0125C001", [("99214", 220, 96, [("PR", "2", 24), ("CO", "45", 100)], SVC, {"allowed": 120})], **TC)
++    lks = remit(c, "2026-10-01", "ZZ00T0125C002", [p + (SVC,) for p in pieces], **TC)
++    for i in changed:
++        c.execute("UPDATE lines SET original_procedure_code = '99214' WHERE line_key = ?", (lks[i],))
++    c.commit()
++    detect(kind)
++    keys = [lks[i] for i in changed]
++    got = kind.conn.execute(f"""SELECT signal, work_state, state_rule, shortfall_cents FROM findings WHERE COALESCE(stale, 0) = 0
++                                AND line_key IN ({','.join('?' * len(keys))})""", keys).fetchall()
++    assert [tuple(r) for r in got] == [], [tuple(r) for r in got]
++
++
++def test_a_b13_on_another_days_visit_is_that_visits_own(kind):
++    """DN13 across days: one claim with two visits, the one of September 10 billed 99214, answered as 99213 and denied
++    (CO-16), the one of September 17 paid with the payer's restatement (CO-B13) on it. The same code on another date is
++    another service: its B13 restates that visit, never this one, so this visit's denial is listed as in the first test."""
++    c = kind.conn
++    usual(c, "99214", allowed=120, charge=220, start=900)
++    usual(c, "99213", allowed=90, charge=150, start=910)
++    lks = remit(c, "2026-10-01", "ZZ00T0126C001", [("99213", 220, 0, [("CO", "16", 220)], SVC),
++                                                   ("99214", 220, 81, [("PR", "2", 24), ("CO", "45", 100), ("CO", "B13", 15)],
++                                                    "2026-09-17", {"allowed": 120})], **TC)
++    c.execute("UPDATE lines SET original_procedure_code = '99214' WHERE line_key = ?", (lks[0],))
++    c.commit()
++    detect(kind)
++    got = [i for i in items(kind.conn, "ZZ00T0126") if i["work_state"] != "done"]
++    assert [(i["signal"], i["work_state"], i["shortfall_cents"]) for i in got] == [("DENIED_MISSING_INFO", "work_now", 9000)], got
++
++
++def test_what_the_code_change_rule_lets_fall_through(kind):
++    """_restated_beside, read on the DN13 world's own lines: only a line paid nothing, with nothing on the patient's share,
++    no B13 of its own and a charge of $20 or more falls through to the rule for lines paid nothing. The others stay the
++    code-change rule's (the re-adjudication's pieces), and their rate bookkeeping is never touched."""
++    c = kind.conn
++    lk = _changed(c, "ZZ00T0124C001", b13="other")
++    kind.reopen()
++    det = Detector(kind.store, "d1", today=TODAY)
++    det.run()
++    l = next(x for x in det.lines if x["line_key"] == lk)
++    adj = [("CO", "16", 22000)]
++    assert det._restated_beside(l, adj, 0, 0) is True
++    assert det._restated_beside(l, adj, 4000, 0) is False                       # paid something
++    assert det._restated_beside(l, adj, 0, 5000) is False                       # on the patient's share
++    assert det._restated_beside(l, adj + [("CO", "B13", 100)], 0, 0) is False   # it restates itself
++    assert det._restated_beside(dict(l, charge_cents=1999), adj, 0, 0) is False  # a token piece under $20
++    assert det._restated_beside(dict(l, charge_cents=2000), adj, 0, 0) is True   # $20 is no token
+-- 
+2.43.0
+

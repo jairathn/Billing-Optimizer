@@ -1,107 +1,251 @@
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index b68b14cb..a6af7e8b 100644
+index 6d14142c..674c8eca 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6951,9 +6951,11 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
-     """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
-     C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
-     superseded) against EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
--    matched or paired to one of its payments). A check EMA posted within max($1, 0.5%) of it (C4's DIFF_MIN, DIFF_SHARE)
--    holds no money to post: EMA posted it, to other lines or claims where the bill-by-bill comparison sees a line short
--    ('full'). One posted short, or not at all, holds at most what it is short by, less what its payments' claims explain
-+    matched or paired to one of its payments). A check EMA posted within $1 of it (C4's DIFF_MIN), or over it, holds no
-+    money to post: EMA posted it, to other lines or claims where the bill-by-bill comparison sees a line short ('full').
-+    C4's 0.5% share is not used (NP12): on a large check it lets a whole visit pass, which EMA may have posted nowhere,
-+    so such a check is judged as one posted short and only what EMA posted over the 835 on its other bills is a posting
-+    to move. One posted short, or not at all, holds at most what it is short by, less what its payments' claims explain
-     (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
-     of another claim, money posted under another number, a payment made twice, the payment's own fee), read for a payment
-     whose every bill has an EMA claim on file (the claim-link map C4 reads: without it C4 sees nothing of EMA's side, and
-@@ -6968,7 +6970,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
-     'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
-     check."""
-     from . import ema_reports as er
--    from .ema_checks import DIFF_MIN, DIFF_SHARE, _family, payment_shortfalls
-+    from .ema_checks import DIFF_MIN, _family, payment_shortfalls
-     from .ema_ledger import check_key
-     want = {str(t) for t in tks if t}
-     out_tk: dict[str, tuple] = {}
-@@ -7050,9 +7052,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
-     for k, ms in members.items():
-         p = sum(paid.get(tk, 0) for tk, _d in ms)
-         short = p - posted.get(k, 0)
--        # within C4's rounding of what EMA posted under it (a check EMA holds nothing under is never posted, whatever its size:
--        # the audit has no dollar floor)
--        full = posted.get(k, 0) != 0 and short <= max(DIFF_MIN, DIFF_SHARE * abs(p))
-+        # within C4's $1 of rounding of what EMA posted under it (a check EMA holds nothing under is never posted, whatever its
-+        # size: the audit has no dollar floor). Never C4's 0.5% share (NP12): $40 short of a $10,000 check is a visit's money,
-+        # which the bill-by-bill comparison sees short and no line of the check holds over
-+        full = posted.get(k, 0) != 0 and short <= DIFF_MIN
-         checks[k] = {"paid": p, "posted": posted.get(k, 0), "short": max(0, short), "cap": 0 if full else short, "full": full}
-     short_ones = {tk: day for k, ms in members.items() if not checks[k]["full"] for tk, day in ms}
-     linked: set[str] = set()
+@@ -6642,16 +6642,18 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
+     cut (money paid back after it is not checked yet). A takeback counts whatever its day, as a negative line does: EMA
+     applies it to the claim's own line, so the bill's 835 money is compared with EMA's less it, beyond what that claim's own
+     reversals took back (_plb_beyond: a payer that reversed a claim and carried the balance forward recovers it later under
+-    the claim's id). One scan of the PLB table."""
++    the claim's id). A reference that names no claim id names the claim whose payer's claim number it is, or holds as a
++    word (_claims_by_number, NP8 (4)). One scan of the PLB table."""
+     out: dict[str, dict[str, int]] = defaultdict(dict)
+     if not lo or not (_has_table(conn, "plb") and _has_table(conn, "transactions")):
+         return out
+     if not {"reference", "amount_cents", "reason_code"} <= set(_cols(conn, "plb")):
+         return out
+     nets: dict[str, list] = {}
+-    for ref, code, day, amt in conn.execute(
++    entries: list[tuple] = []
++    for ref, code, day, amt, who in conn.execute(
+             f"""SELECT p.reference, UPPER(TRIM(COALESCE(p.reason_code, ''))), COALESCE(p.payment_date, t.payment_date),
+-                      COALESCE(p.amount_cents, 0)
++                      COALESCE(p.amount_cents, 0), COALESCE(t.payer_id, t.payer_name)
+                FROM plb p JOIN transactions t ON t.transaction_key = p.transaction_key
+                WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(p.payment_date, t.payment_date) >= ?
+                  AND UPPER(TRIM(COALESCE(p.reason_code, ''))) IN ({','.join("'" + c + "'" for c in LEDGER_NET_PLB)})""", (lo,)):
+@@ -6660,7 +6662,11 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
+             continue                    # a payment vendor's fee (the fees' bucket), or not a takeback
+         if amt < 0 and cut and str(day or "") > cut:
+             continue                    # paid back after the cut: like a payment, not checked yet
+-        named = _claim_named(ref)
++        entries.append((ref, code, amt, who))
++    # a payer that names the claim by its own claim number (CLP07) instead of the claim id, as detection's ledger reads it
++    by_number = _claims_by_number(conn, [(ref, who) for ref, _code, _amt, who in entries if not _claim_named(ref)])
++    for ref, code, amt, who in entries:
++        named = _claim_named(ref) or by_number.get((str(ref or "").strip(), who))
+         if named:
+             n = nets.setdefault(named, [0, False])
+             n[0] += amt
+@@ -6671,6 +6677,49 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
+     return out
+ 
+ 
++def _claims_by_number(conn: sqlite3.Connection, refs: Iterable[tuple]) -> dict[tuple, str]:
++    """What payment adjustments' references that name no claim id name by the payer's own claim number (CLP07), as
++    detection's ledger reads one (detect._plb_names), NP8 (4): {(reference, payer): claim id}. The whole reference, or else
++    (when it holds no claim id at all) a word of it of six characters or more, any case, must be that payer's claim
++    number (the payer by its id, else its name) on exactly one claim id on file. A number on two claim ids, even two of
++    one bill, on another payer's claims only, or two words naming two claims, names nothing: a takeback is never placed on
++    a claim it may not be about (then its money stays counted). One pass over the 835 claims: no index of either store
++    holds the payer's claim number."""
++    from .detect import CLAIM_ID_IN_TEXT
++    out: dict[tuple, str] = {}
++    want: dict[tuple, tuple] = {}
++    for ref, who in refs:
++        x = str(ref or "").strip()
++        if x and (x, who) not in want:
++            words = () if CLAIM_ID_IN_TEXT.search(x.upper()) else tuple(
++                w.upper() for w in re.split(r"[^0-9A-Za-z]+", x) if len(w) >= 6 and w != x)
++            want[(x, who)] = (x.upper(), words)
++    if not want or not _has_table(conn, "claims") or "payer_claim_control_number" not in set(_cols(conn, "claims")):
++        return out
++    ids: dict[tuple, set] = defaultdict(set)        # (number, payer) -> the claim ids that carry it
++    conn.execute("DROP TABLE IF EXISTS temp.sc_pn")
++    conn.execute("CREATE TEMP TABLE sc_pn (w TEXT PRIMARY KEY)")
++    try:
++        conn.executemany("INSERT OR IGNORE INTO temp.sc_pn VALUES (?)",
++                         sorted({(w,) for up, words in want.values() for w in (up,) + words}))
++        for number, pcn, who in conn.execute(
++                """SELECT UPPER(TRIM(c.payer_claim_control_number)), c.patient_control_number, COALESCE(t.payer_id, t.payer_name)
++                   FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
++                   WHERE UPPER(TRIM(c.payer_claim_control_number)) IN (SELECT w FROM temp.sc_pn)"""):
++            if pcn:
++                ids[(number, who)].add(str(pcn).strip().upper())
++    finally:
++        conn.execute("DROP TABLE IF EXISTS temp.sc_pn")
++    for (x, who), (up, words) in want.items():
++        if (up, who) in ids:
++            names = {next(iter(ids[(up, who)])) if len(ids[(up, who)]) == 1 else None}
++        else:
++            names = {next(iter(ids[(w, who)])) if len(ids[(w, who)]) == 1 else None for w in words if (w, who) in ids}
++        if len(names) == 1 and None not in names:
++            out[(x, who)] = names.pop()
++    return out
++
++
+ def _plb_beyond(plb_b: int, reversed_b: int) -> int:
+     """A claim's PLB takeback (_plb_by_bill) that its own lines do not already take back. A takeback is counted only beyond
+     the claim's reversals (its lines paid below zero, which its 835 money already holds): a payer that reverses a claim and
+@@ -6741,8 +6790,9 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+     back from whole payments naming the bill's claims (PLB: EMA applies that to the claim's line); EMA's is its insurance
+     money on the bill's lines, less what a payer that sent no 835 for the bill posted (a second payer that paid on paper).
+     What is missing, up to what the checks EMA never posted and the checks it posted paid the bill, is placed once
+-    (_place_bill). A bill EMA has no lines for: what a check EMA never posted paid it is to post, and what a check EMA
+-    posted paid it is counted apart (nolines: not checked line by line). A remittance that moved no money (`info`: BPR04
++    (_place_bill). A bill EMA has no lines for: what a check EMA never posted paid it is to post, less what a takeback
++    naming its claims took beyond what the checks EMA posted paid it (NP8 (4)), and what a check EMA posted paid it is
++    counted apart (nolines: not checked line by line). A remittance that moved no money (`info`: BPR04
+     'NON' or $0, no recovery took it, no EMA check under its number) is no bill's 835 money (NP8 (3)): the money it reports
+     came, if at all, on another 835, so counting it would make EMA's posting of that one look short. The candidates are
+     found in one pass over the run's own 835 table; only their bills are read again (through the claim index the compact
+@@ -6909,10 +6959,16 @@ def _place_bill(facts: _Facts, idx: dict, b: str, d: dict, ema_by_bill: dict, pl
+     if b not in ema_by_bill:
+         if ck_total > 0:
+             facts.note("era_payment_not_posted", nolines_n=1, nolines_cents=ck_total)
++        put = {sc: min(max(0, s["np"]), max(0, s["all"])) for sc, s in svcs.items()}    # never more than its payers paid it, net
++        # a takeback naming the bill's claims takes from its money as the comparison below takes it (NP8 (4)): from what the
++        # checks EMA posted paid it first, then from what is to post, the largest services placed first
++        room = sum(put.values()) - max(0, plb_b - ck_total)
++        for sc in sorted(put, key=lambda x: (-put[x], x)):
++            put[sc] = take = max(0, min(put[sc], room))
++            room -= take
+         for sc, s in sorted(svcs.items()):
+-            cents = min(max(0, s["np"]), max(0, s["all"]))       # never more than its payers paid it, net
+-            if cents > 0:
+-                out.append(_post_line(idx, b, sc, s, cents, 0))
++            if put[sc] > 0:
++                out.append(_post_line(idx, b, sc, s, put[sc], 0))
+         return out
+     # what a payer that sent no 835 for this bill posted in EMA (a second payer that paid on paper) is not the 835s' money
+     paper: dict[tuple, int] = defaultdict(int)
 diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
-index 32d20ae8..9ed6345d 100644
+index 5294c770..2108e306 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -284,6 +284,60 @@ def test_np7_an_over_posting_of_one_payers_check_never_pays_another_payers_check
-     assert [g[:3] for g in o["gaps"]] == [gap(14, 7000)[:3]] and not moved(o)[0]
+@@ -14,6 +14,9 @@ each fixed in the audit's own rule (never detection's code):
+ - NP8 (3): a remittance that moved no money (BPR04 'NON', or a $0 deposit) funds nothing unless the payer took the money
+   by a recovery (a PLB reason of C4's OFFSET_PLB that took money): its claims' money is no money to post, whoever else paid
+   them (C4 counts it informational, or asks the payer for it).
++- NP8 (4): a takeback (PLB) whose reference holds no claim id names the claim whose payer's own claim number it is, when
++  that payer's number is on exactly one claim; on a bill EMA has no line for, a takeback takes from the money to post as
++  the bill-by-bill comparison takes it (after what the checks EMA posted paid the bill).
  
- 
-+
-+# ================================================ NP12: a check C4 lets pass within 0.5% keeps what it is short by
-+def big_check(s, rows, pcns, *, on_200: float = 460, on_201: float = 500, fee: float = 0):
-+    """A $10,000 check of 20 claims, $500 each (bills 200 to 219, 99214). EMA posted it under its number: claim 200 at
-+    `on_200`, claim 201 at `on_201`, the rest in full. With `fee`, the payment's vendor kept that much of the deposit (a PLB
-+    CS naming no claim). C4 lets any difference within max($1, 0.5%) pass: $50 on this check."""
-+    claims = [{"pcn": F.claim_id(200 + i), "lines": [G.ln("99214", 700, 500, [("CO", "45", 200)])]} for i in range(20)]
-+    tk = G.remit(s, trace="880000200", paid_on="2026-03-20", claims=claims, plb=[("CS", "PROCESSING FEE", fee)] if fee else ())
-+    for i in range(20):
-+        rows += [G.charge(F.link_no(200 + i), cpt="99214", amount=700),
-+                 G.pay(F.link_no(200 + i), "880000200", on_200 if i == 0 else on_201 if i == 1 else 500, cpt="99214",
-+                       posted=D(2026, 3, 24))]
-+        pcns.append(200 + i)
-+    return {"check": tk}
+ Each scenario builds a store with the builders of tests/test_guard_unposted_claims.py (835s written straight into the
+ store, EMA's Production and A/R reports read by the real readers and the ledger), runs the real detection, then the weekly
+@@ -665,3 +668,115 @@ def test_np8_3_a_remittance_that_moved_no_money_ema_posted_a_check_under_stays_t
+         return out
+     o = one_run(world, monkeypatch, build)
+     assert [(k, c) for k, c, _h in held(o)] == [(lk(73), 9000)], (held(o), o["elsewhere"], o["row"])
 +
 +
-+def test_np12_a_big_check_posted_40_dollars_short_keeps_the_40_dollars_to_post(world, monkeypatch):
-+    """EMA posted the check $40 short (0.4%), all on claim 200, and posted that $40 nowhere else: money to post, on no list
-+    (C4 lets it pass), never 'posted to other lines of the check'."""
-+    o = one_run(world, monkeypatch, big_check)
-+    assert o["items"] == [] and o["gaps"] == [gap(200, 4000, "posted_short", cpt="99214")] and not moved(o)[0]
++# ================================================ NP8 (4): a takeback named by the payer's own claim number
++def recouped(s, rows, pcns, *, ref="PAYERICN81001", dollars=100, lined=False, paid_by="BLUE CROSS TEST", twin_icn=None):
++    """Check A (12 Mar, `paid_by`) paid claim 81's 99213 $100 under the payer's claim number PAYERICN81001, and EMA never
++    posted it; check B (30 Mar, BLUE CROSS TEST) paid claim 82's 99214 $300, which EMA posted, and took back `dollars` by a
++    PLB WO whose reference is `ref`. With `lined`, EMA has bill 81's charge (payment pending; the A/R pairs it); without,
++    EMA has no line for bill 81. With `twin_icn`, check C (15 Mar, BLUE CROSS TEST) paid claim `twin_icn[0]`'s 99212 $50
++    under the payer's claim number `twin_icn[1]`, and EMA never posted that either."""
++    out = {"paid": G.remit(s, trace="880000081", paid_on="2026-03-12", payer=paid_by,
++                           claims=[{"pcn": F.claim_id(81), "icn": "PAYERICN81001", "lines": [G.ln("99213", 150, 100, [("CO", "45", 50)])]}]),
++           "recouped_on": G.remit(s, trace="880000082", paid_on="2026-03-30", plb=[("WO", ref, dollars)],
++                                  claims=[{"pcn": F.claim_id(82), "lines": [G.ln("99214", 400, 300, [("CO", "45", 100)])]}])}
++    rows += [G.charge(F.link_no(82), cpt="99214", amount=400),
++             G.pay(F.link_no(82), "880000082", 300, cpt="99214", posted=D(2026, 4, 2))]
++    pcns += [82]
++    if lined:
++        rows += [G.charge(F.link_no(81), status="Payment Pending")]
++        pcns += [81]
++    if twin_icn:
++        pcn, icn = twin_icn
++        out["other"] = G.remit(s, trace="880000083", paid_on="2026-03-15",
++                               claims=[{"pcn": pcn, "icn": icn, "lines": [G.ln("99212", 120, 50, [("CO", "45", 70)])]}])
++    return out
 +
 +
-+def test_np12_80_cents_short_on_a_big_check_is_rounding(world, monkeypatch):
-+    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, on_200=499.20))
-+    assert o["items"] == [] and o["gaps"] == [] and o["lines"] == [] and not moved(o)[0]
++def to_post_of(o: dict, n: int) -> list[tuple]:
++    """The audit's lines of money to post on bill n: (key, cents)."""
++    return [(k, c) for k, c, _h in held(o) if k.startswith(F.claim_id(n)[:-4] + "|")]
 +
 +
-+def test_np12_a_check_short_by_80_cents_beside_a_posting_to_move_keeps_no_rounding_line(world, monkeypatch):
-+    """Claim 200 is $40.80 short, claim 201 $40 over: the check is 80 cents short, C4's rounding. The $40.80 is a posting
-+    to move, and no line of 80 cents is kept."""
-+    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, on_200=459.20, on_201=540))
-+    assert o["gaps"] == [] and o["lines"] == [] and moved(o) == (1, 4080)
++@pytest.mark.parametrize("lined", [False, True], ids=["no_ema_lines", "linked"])
++def test_np8_4_a_takeback_named_by_the_payers_claim_number_takes_the_payment_back(world, monkeypatch, lined):
++    """Check B took claim 81's $100 back naming the payer's claim number, not the claim id: there is nothing to post (C4
++    accounts for it), on a bill EMA has no line for too (before: a gap of $100 no item holds)."""
++    o = one_run(world, monkeypatch, lambda s, r, p: recouped(s, r, p, lined=lined))
++    assert c4(world).get("accounted_cents") == 10000, c4(world)
++    assert o["items"] == [] and o["gaps"] == [] and to_post_of(o, 81) == [], (held(o), o["gaps"])
 +
 +
-+def test_np12_only_what_ema_posted_over_on_the_checks_other_bills_moves(world, monkeypatch):
-+    """Claim 200 is $60 short, claim 201 $20 over: the check is $40 short. $20 of claim 200's is a posting to move (it is on
-+    claim 201), the other $40 is money to post."""
-+    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, on_200=440, on_201=520))
-+    assert o["gaps"] == [gap(200, 4000, "posted_short", cpt="99214")] and moved(o) == (1, 2000)
++@pytest.mark.parametrize("ref", ["RECOUP PAYERICN81001 0326", "payericn81001"], ids=["a_word", "lower_case"])
++def test_np8_4_the_payers_claim_number_inside_the_reference_or_in_lower_case_names_the_claim(world, monkeypatch, ref):
++    o = one_run(world, monkeypatch, lambda s, r, p: recouped(s, r, p, ref=ref))
++    assert o["gaps"] == [] and to_post_of(o, 81) == [], (held(o), o["gaps"])
 +
 +
-+def test_np12_a_big_check_ema_posted_over_moves_its_short_line(world, monkeypatch):
-+    """Claim 200 is $40 short, claim 201 $50 over: EMA posted the check $10 over. The $40 is on claim 201: to move."""
-+    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, on_201=550))
-+    assert o["gaps"] == [] and moved(o) == (1, 4000)
++def test_np8_4_a_takeback_named_by_the_claim_id_on_a_bill_with_no_ema_lines_takes_the_payment_back(world, monkeypatch):
++    """The claim id itself named the takeback: before, a bill EMA has no line for kept the whole $100 to post."""
++    o = one_run(world, monkeypatch, lambda s, r, p: recouped(s, r, p, ref=F.claim_id(81)))
++    assert o["gaps"] == [] and to_post_of(o, 81) == [], (held(o), o["gaps"])
 +
 +
-+def test_np12_the_payments_own_fee_explains_what_the_big_check_is_short_by(world, monkeypatch):
-+    """The vendor kept $40 of the deposit and EMA posted the deposit, $40 short on claim 200: C4's claim-by-claim reading
-+    explains it (the payment's own fee), never money to post nor a posting to move."""
-+    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, fee=40))
-+    assert o["gaps"] == [] and not moved(o)[0] and o["row"].get("explained_cents") == 4000
++@pytest.mark.parametrize("dollars,left", [(40, 6000), (150, 0)], ids=["part", "more_than_paid"])
++def test_np8_4_a_takeback_of_part_of_the_payment_leaves_the_rest_to_post(world, monkeypatch, dollars, left):
++    """$40 taken back of the $100: $60 is still to post. $150 taken back: nothing, never less than nothing."""
++    o = one_run(world, monkeypatch, lambda s, r, p: recouped(s, r, p, dollars=dollars))
++    assert to_post_of(o, 81) == ([(lk(81), left)] if left else []), held(o)
 +
- # The checks of one number, read straight (hand-built stores: the `kind` fixture's file store, compact store and image)
- def ema_row(c, check: str, payer: str, cents: int, *, group=None, trace_key=None, pair=None) -> None:
-     """One check EMA posted (ema_checks): its number, its payer as EMA names it (and the payer group the ledger gave it), the
++
++def test_np8_4_a_reference_that_names_no_claim_on_file_leaves_the_money_to_post(world, monkeypatch):
++    o = one_run(world, monkeypatch, lambda s, r, p: recouped(s, r, p, ref="PAYERICN99999"))
++    assert to_post_of(o, 81) == [(lk(81), 10000)], held(o)
++
++
++def test_np8_4_a_payers_claim_number_two_bills_carry_names_neither(world, monkeypatch):
++    """Bill 83's claim carries the same payer's claim number: the takeback names no one claim, so it takes from neither
++    (the $100 stays to post, and bill 83's $50)."""
++    o = one_run(world, monkeypatch, lambda s, r, p: recouped(s, r, p, twin_icn=(F.claim_id(83), "PAYERICN81001")))
++    assert to_post_of(o, 81) == [(lk(81), 10000)] and to_post_of(o, 83) == [(lk(83, cpt="99212"), 5000)], held(o)
++
++
++def test_np8_4_a_claim_number_on_two_claims_of_one_bill_names_no_one_claim(world, monkeypatch):
++    """A second claim of bill 81 carries the same number: the reference names no one claim, so it takes nothing."""
++    o = one_run(world, monkeypatch, lambda s, r, p: recouped(s, r, p, twin_icn=(F.claim_id(81, 2), "PAYERICN81001")))
++    assert to_post_of(o, 81) == [(lk(81, cpt="99212"), 5000), (lk(81), 10000)], held(o)
++
++
++def test_np8_4_a_reference_with_claim_ids_of_two_bills_names_no_claim_by_a_number_beside_them(world, monkeypatch):
++    """The reference holds two claim ids of two bills and claim 81's number: it names no one claim (a number is read only
++    from a reference that holds no claim id), so the $100 stays to post."""
++    ref = f"{F.claim_id(91)} {F.claim_id(92)} PAYERICN81001"
++    o = one_run(world, monkeypatch, lambda s, r, p: recouped(s, r, p, ref=ref))
++    assert to_post_of(o, 81) == [(lk(81), 10000)], held(o)
++
++
++def test_np8_4_another_payers_claim_number_names_none_of_this_payers_claims(world, monkeypatch):
++    """Check A was OTHERPLAN HEALTH's: BLUE CROSS TEST's takeback names a number of its own, never the other payer's claim."""
++    o = one_run(world, monkeypatch, lambda s, r, p: recouped(s, r, p, paid_by=OTHER))
++    assert to_post_of(o, 81) == [(lk(81), 10000)], held(o)
++
++
++@pytest.mark.parametrize("dollars,left", [(50, 10000), (120, 3000)], ids=["what_the_posted_check_paid", "more"])
++def test_np8_4_on_a_bill_with_no_ema_lines_a_takeback_takes_what_a_posted_check_paid_first(world, monkeypatch, dollars, left):
++    """Bill 84 (no EMA line): check D, which EMA posted (on bill 85), paid claim 84-1 $50; check E, never posted, paid claim
++    84-2's 99213 $100. A WO naming claim 84-1 took `dollars` back: it takes the posted check's $50 first, as the comparison
++    of a bill EMA has lines for does, and only the rest of it from the $100 to post."""
++    def build(s, rows, pcns):
++        out = {"posted": G.remit(s, trace="880000084", paid_on="2026-03-12",
++                                 claims=[{"pcn": F.claim_id(84), "lines": [G.ln("99212", 120, 50, [("CO", "45", 70)])]},
++                                         {"pcn": F.claim_id(85), "lines": [G.ln("99213", 150, 70, [("CO", "45", 80)])]}]),
++               "never": G.remit(s, trace="880000086", paid_on="2026-03-14",
++                                claims=[{"pcn": F.claim_id(84, 2), "lines": [G.ln("99213", 150, 100, [("CO", "45", 50)])]}]),
++               "took": G.remit(s, trace="880000087", paid_on="2026-03-30", plb=[("WO", F.claim_id(84), dollars)],
++                               claims=[{"pcn": F.claim_id(87), "lines": [G.ln("99214", 400, 300, [("CO", "45", 100)])]}])}
++        rows += [G.charge(F.link_no(85)), G.pay(F.link_no(85), "880000084", 70, posted=D(2026, 3, 16)),
++                 G.charge(F.link_no(87), cpt="99214", amount=400),
++                 G.pay(F.link_no(87), "880000087", 300, cpt="99214", posted=D(2026, 4, 2))]
++        pcns += [85, 87]
++        return out
++    o = one_run(world, monkeypatch, build)
++    assert to_post_of(o, 84) == [(lk(84), left)], (held(o), o["row"])
++    assert o["row"].get("nolines_cents") == 5000, o["row"]

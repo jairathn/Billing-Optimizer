@@ -1,0 +1,311 @@
+From ffd40dbc9d1a37e7ae8a5197e87cf94469e5bbe4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:28:10 +0000
+Subject: [PATCH 6/7] States: a denial the payer denied again as a whole claim
+ after a resend stays in Work now under that answer's window (DN3)
+
+A first analysis lists a whole claim's denial on the bill's first claim id, and detection keeps that item as the carrier
+of the payer's later denials of the bill. A line's denial carries the claim sent again and denied whole in the same way
+(denied again as a line). The item was dated by its own first answer only, so it expired while the new answer's window
+was open, and the weekly audit counted the money nobody worked.
+
+states.answered_again now dates the payer's dispute window of such an item (a whole claim's denial, or a line's $0
+denial) from the newest whole-claim denial (claim status 4) of its services by the same payer since, where the payer's
+window runs from each remittance, and the window's basis says so. One analysis that reads every answer already lists the
+claim that way, on the newest submission. A payer that counts from its original or initial decision keeps the start
+first_denial gives. A reversal, another payer's answer, a claim the payer processed since and a line the payer paid date
+nothing. Where another payer denied the whole claim since, the item now waits under that payer's newer item (K15, one
+claim-level item per bill) instead of expiring, as one analysis lists it.
+
+Tests: tests/test_audit_more_denials.py (two analyses and one, a new service beside the visit, a year end, another payer,
+a reversal and a reprocessing, the payer that counts from its initial decision, and the rule's limits), on the three
+store kinds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/states.py             |  35 +++++-
+ tests/test_audit_more_denials.py | 193 ++++++++++++++++++++++++++++++-
+ 2 files changed, 219 insertions(+), 9 deletions(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index be676222..5f24727a 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -2828,7 +2828,9 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
+           every denial and short payment, a correct-and-resubmit item too (Humana's 18 months behind its 1-year corrected
+           claim, C21 and C25); never for a claim forwarded to another carrier (CO-B11: the first payer denied nothing).
+           A payer that counts from the original determination ("original", "initial" in its rule) counts from the first
+-          denial of the same service with the same reason (fx: the item's facts), never from a later repeat of it
++          denial of the same service with the same reason (fx: the item's facts), never from a later repeat of it. Any
++          other payer counts a denial from its newest whole-claim denial of the item's services since, the claim sent
++          again and denied again, which the item carries (answered_again)
+       the corrected-claim clock (codes.corrected_rule) where the route can be a corrected claim: an authorization number,
+           a modifier, a code, missing information
+       a Medicare reopening, one year from the remittance, where the fix can be clerical (medicare_reopening): a code or
+@@ -2861,11 +2863,15 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
+         no_appeal = bool(r.get("no_appeal")) and sig != "TAKEBACK"
+         start = first_denial(fx, r) if fx is not None else None
+         start = start if start and start < str(pay)[:10] else pay
++        # the claim sent again and denied again by a payer whose window runs from each remittance: from that answer (DN3)
++        again = answered_again(fx, r)
++        start = again or start
+         d = None if no_appeal else _later(codes.window_end(start, r), codes.legal_deadline(start, r))
+         if d:
+             # the label of the rule the window was counted by (before an effective date, the one before it)
+-            out.append({"what": "the payer's dispute window", "date": d, "basis": codes.rule_at(start, r)["label"], "process": "appeal",
+-                        "own": False})
++            out.append({"what": "the payer's dispute window", "date": d, "process": "appeal", "own": False,
++                        "basis": codes.rule_at(start, r)["label"]
++                        + (f". Counted from its answer of {day(again)} to the claim sent again" if again else "")})
+         cr = None
+         if kind != "medicare" and (no_appeal or f.get("actionable") == "correct_and_resubmit" or sig in CORRECTABLE_SIGNALS or carc in AUTH_CARCS):
+             cr = codes.corrected_rule(grp, kind, f.get("rarc"), sig, carc, **facts)
+@@ -2955,6 +2961,29 @@ def first_denial(fx: dict | None, rule: dict) -> str | None:
+     return days[0] if days else None
+ 
+ 
++def answered_again(fx: dict | None, rule: dict) -> str | None:
++    """The day the same payer last denied the item's services as a whole claim (claim status 4) after the item's own
++    answer: the claim sent again, under the bill's next claim id or its own, and denied again. Detection lists one payer's
++    repeated denials of a bill once, on the item that already carries them (a whole claim's denial, or the line's own
++    denial the new one is folded into: denied again as a line), and the payer's window runs from each remittance, so that
++    answer opens a window of its own, as it does when the newest submission carries the claim. Without it the item expired
++    by its first answer's window while the new one was open, and the audit counted the money nobody worked (DN3). Only an
++    item whose own answer paid nothing on its service: a whole claim's denial (any answer of its services, lines or none),
++    or a line's denial (a line of its service): a line the payer paid keeps its payment's window. A reversal, another
++    payer's answer and a claim the payer processed since (a line's own item carries that one, or a payment settles it)
++    date nothing. None for a payer whose window runs from its original or initial determination (first_denial)."""
++    if not fx or re.search(r"\b(original|initial)\b", str(rule.get("label") or ""), re.I):
++        return None
++    f = fx["item"]
++    line = bool(f.get("line_key"))
++    if f.get("signal") != "CLAIM_DENIED_UNPAID" and not (line and f.get("category") == "denial" and int(f.get("paid_cents") or 0) <= 0):
++        return None
++    pay = str(f.get("payment_date") or "")[:10]
++    days = [str(x["date"])[:10] for x in fx["r835"]["rows"] if x["status"] == "4" and x["date"] and str(x["date"])[:10] > pay
++            and (x.get("line_key") or not line) and _same_payer(row_group(x)[0], f.get("payer_group"))]
++    return max(days) if days else None
++
++
+ def last_window(f: dict, deadline: str | None = None, dbasis: str | None = None, wins: list | None = None) -> dict | None:
+     """The window that closes last (windows()), or None when the item has no date at all. The item's own deadline wins a
+     tie, so the basis named is the one the item was dated by."""
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index f648be23..bce49282 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -4,7 +4,10 @@ denials group): a claim the practice voided after the denial, or whose charge EM
+ removed (DN9), and a takeback of a voided claim's payment (TB12); a reason written at the claim's level over a line the
+ same answer put on the patient's share (DN10); a denial paid on another bill of the same patient, by an 835 or in EMA
+ (DN4); a denial billed again on the same bill under the corrected code or date and paid there (DN5); a denial the payer
+-repeated on a later remittance, dated from its first decision where the payer's rule counts from that (DN3).
++repeated on a later remittance, dated from its first decision where the payer's rule counts from that (DN3), and, on the
++states' side, a whole claim denied again after a resend that a first analysis had listed, or a line's denial whose
++service the payer denied again as a whole claim, kept in Work now under the payer's new answer's window where its window
++runs from each remittance (DN3).
+ 
+ Invented data only (tests/test_selfcheck.py's builders): made-up claim ids, payers and amounts. Every rule test runs on the
+ server's file store, the compact store of the serverless host and that store's image opened again.
+@@ -744,11 +747,11 @@ def test_a_denial_repeated_by_a_payer_that_counts_from_its_first_decision_is_dat
+                                  "answered_the_same_day"])
+ def test_a_repeated_denial_stays_dated_by_the_newest_answer(kind, how):
+     """dn3a's payer, whose window runs from each remittance (TESTCARE HEALTH: 180 days), dates the claim sent again and
+-    denied on Oct 15 from that answer: a gap until 2027-04-13 (detection's item, the first claim id's, expires on Sep 16:
+-    the detection group's part of DN3). Aetna counts from its first decision of the same service with the same reason,
+-    so a first answer that gave another reason (CO-16, then CO-50), a first denial by another payer, a first denial the
+-    payer has reversed since (it reprocessed the claim: that decision no longer stands) and a copy of the denial on the
+-    same remittance each leave the denial dated from Oct 15."""
++    denied on Oct 15 from that answer: open until 2027-04-13, a gap here where no item holds it (detection's item, the
++    first claim id's, stays in Work now under that answer's window: DN3's states side, below). Aetna counts from its first
++    decision of the same service with the same reason, so a first answer that gave another reason (CO-16, then CO-50), a
++    first denial by another payer, a first denial the payer has reversed since (it reprocessed the claim: that decision no
++    longer stands) and a copy of the denial on the same remittance each leave the denial dated from Oct 15."""
+     c = kind.conn
+     if how == "window_from_the_remittance":
+         _repeated(c, first=TC, again=TC)
+@@ -827,3 +830,181 @@ def test_detection_and_the_audit_agree_on_a_repeated_denial_past_the_first_decis
+     assert (r["gap_n"], r["listed_n"], r["held_n"]) == (0, 0, 0)
+     assert (a["past_window"]["denials"]["n"], a["past_window"]["denials"]["cents"]) == (1, 9000)
+     assert _dated(kind) == ([], [(RS_KEY, 9000, "2026-09-16")])
++
++
++# ================================ DN3: the states' side, a whole claim denied again after a resend, read by two analyses
++RA = "ZZ00T0986"
++OP = dict(payer="OTHERPLAN HEALTH", payer_id="OP001")
++
++
++def _resent(kind, case: str = "the_same_reason", who: dict = TC, on: tuple = ("2026-03-20", "2026-10-15"), svc: str = "2026-03-02",
++            runs: tuple = ("2026-04-01", TODAY)) -> list:
++    """`who`'s usual $90 for 99213 and its CO-16 denial of the whole claim on the bill's first claim id, which a first
++    analysis lists (none when runs[0] is None); then the claim sent again (under the bill's next claim id, or its own) and
++    denied again, which a second analysis reads. The serverless host's image is saved and loaded again after each analysis.
++    Each item of the bill as (its claim id's last part, work state, state rule, the later window it is open under)."""
++    c = kind.conn
++    usual(c, payer=who["payer"], payer_id=who["payer_id"])
++    remit(c, on[0], RA + "C001", [("99213", 150, 0, [("CO", "16", 150)], svc)], status="4", **who)
++    if runs[0]:
++        Detector(kind.store, "d1", today=runs[0]).run()
++        kind.reopen()
++    c = kind.conn
++    again = RA + ("C001" if case == "under_its_own_claim_id" else "C002")
++    lines = [("99213", 150, 0, [("CO", {"another_reason": "50", "a_copy": "18"}.get(case, "16"), 150)], svc)]
++    if case == "a_new_service_beside_it":
++        usual(c, code="11102", paid=100, charge=180, start=620)
++        lines.append(("11102", 180, 0, [("CO", "16", 180)], svc))
++    remit(c, on[1], again, lines, status="4", **who)
++    if case in ("reprocessed", "reversed_since"):
++        remit(c, "2026-11-10", again, [("99213", -150, 0, [("CO", "16", -150)], svc)], status="22", **who)
++        if case == "reprocessed":
++            remit(c, "2026-11-10", again, [("99213", 150, 0, [("CO", "16", 150)], svc)], status="4", **who)
++    elif case == "another_payer_too":
++        remit(c, "2026-11-01", again, [("99213", 150, 0, [("CO", "16", 150)], svc)], status="4", **OP)
++    Detector(kind.store, "d2", today=runs[1]).run()
++    kind.reopen()
++    return [tuple(x) for x in kind.conn.execute("""SELECT substr(patient_control_number, 10), work_state, state_rule, late_until
++                                                   FROM findings WHERE patient_control_number LIKE ? ORDER BY 1""", (RA + "%",))]
++
++
++def _dispute_windows(kind, claim: str, today: str = TODAY) -> list:
++    """The payer's dispute windows states.windows gives the bill's item of this claim id: (last day, counted from the
++    payer's answer to the claim sent again)."""
++    from remitwatch import states
++    item = dict(kind.conn.execute("SELECT * FROM findings WHERE patient_control_number = ?", (RA + claim,)).fetchone())
++    fx = states.facts_of(kind.conn, [item], today=today)[item["finding_id"]]
++    return [(w["date"], "claim sent again" in w["basis"]) for w in states.windows(item, item["appeal_deadline"], item["deadline_basis"], fx)
++            if w["what"] == "the payer's dispute window"]
++
++
++@pytest.mark.parametrize("case, late_until", [
++    ("the_same_reason", "2027-04-13"), ("another_reason", "2027-04-13"), ("a_copy", "2027-04-13"),
++    ("under_its_own_claim_id", "2027-04-13"), ("reprocessed", "2027-05-09"), ("reversed_since", "2027-04-13"),
++    ("another_payer_too", "2027-04-13")])
++def test_a_whole_claim_denied_again_after_a_resend_stays_in_work_now_under_the_new_answers_window(kind, case, late_until):
++    """dn3a: TESTCARE HEALTH, whose window runs from each remittance (180 days), denied the whole claim on Mar 20, and a first
++    analysis listed it on Apr 1. The claim sent again was denied again on Oct 15 (the same reason, another reason, as a copy,
++    under the bill's next claim id or its own), and the second analysis, on Nov 22, keeps the first claim id's item as the
++    claim's carrier. Its own deadline passed on Sep 16, but the payer's new answer opened a window until Apr 13, 2027, as
++    when one analysis reads both answers (the newest submission carries the claim): the item stays in Work now under that
++    window, and the audit finds the line listed. The payer reprocessed the claim sent again on Nov 10 (reversed and denied
++    it again): its window runs from Nov 10. A reversal is no answer of its own. Another payer's denial of the claim since
++    (Nov 1) is that payer's own item, never this one's window: as when one analysis reads every answer, the bill's newest
++    whole-claim denial carries the bill (K15) and this item waits under it, open until Apr 13 (expired before)."""
++    got = _resent(kind, case)
++    state = ("waiting", "listed_under") if case == "another_payer_too" else ("work_now", "open_late")
++    assert got[0] == ("C001", *state, late_until)
++    assert _dispute_windows(kind, "C001") == [(late_until, True)]
++    if case == "another_payer_too":
++        assert got[1:] == [("C002", "work_now", "open", None)]
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == (0, 0)
++
++
++def test_a_resend_that_adds_a_service_keeps_the_first_claims_item_open_under_the_new_answer(kind):
++    """The claim sent again on Oct 15 bills a biopsy beside the visit and the payer denies both: the second analysis lists the
++    biopsy on the new claim id's own item and keeps the visit on the first claim id's, whose own deadline passed on Sep 16.
++    The payer's new answer of the visit keeps that item in Work now until Apr 13, 2027."""
++    got = _resent(kind, "a_new_service_beside_it")
++    assert got == [("C001", "work_now", "open_late", "2027-04-13"), ("C002", "work_now", "open", None)]
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == (0, 0)
++
++
++def test_a_whole_claim_denied_again_across_a_years_end(kind):
++    """The visit of Dec 15, 2025, denied as a whole claim on Dec 30 and listed on Jan 5; the claim sent again was denied on
++    Jan 20, 2026. On Jul 10 the first answer's 180 days have closed (Jun 28), the new answer's run to Jul 19: Work now."""
++    got = _resent(kind, on=("2025-12-30", "2026-01-20"), svc="2025-12-15", runs=("2026-01-05", "2026-07-10"))
++    assert got == [("C001", "work_now", "open_late", "2026-07-19")]
++    assert _dispute_windows(kind, "C001", "2026-07-10") == [("2026-07-19", True)]
++
++
++@pytest.mark.parametrize("case, items, windows", [
++    ("one_analysis", [("C002", "work_now", "open", None)], ("C002", [("2027-04-13", False)])),
++    ("initial_decision", [("C001", "expired", "expired", None)], ("C001", [("2026-09-16", False)])),
++])
++def test_a_resend_read_in_one_analysis_or_by_a_payer_counting_from_its_first_decision_is_dated_as_before(kind, case, items, windows):
++    """One analysis that reads both answers lists the claim on the newest submission, dated from its own answer (Oct 15):
++    no later answer, nothing counted from a resend. Aetna counts from its initial claim decision: the first claim id's item
++    keeps the window from Mar 20 and has expired (the audit counts the line past its window: DN3's audit side)."""
++    got = _resent(kind, who=AE if case == "initial_decision" else TC, runs=(None, TODAY) if case == "one_analysis" else ("2026-04-01", TODAY))
++    assert got == items
++    assert _dispute_windows(kind, windows[0]) == windows[1]
++
++
++def _line_resent(kind, runs: tuple = ("2026-04-01", TODAY), again: dict = TC) -> list:
++    """TESTCARE HEALTH paid the biopsy of Mar 2 and denied the visit beside it (CO-16) on Mar 20, which a first analysis lists
++    (none when runs[0] is None); the visit sent again alone (the bill's next claim id) was denied as a whole claim on Oct
++    15 by `again`, and a second analysis reads it. Each item of the bill as (claim id's last part, code, signal, work
++    state, state rule, the later window it is open under)."""
++    c = kind.conn
++    usual(c)
++    usual(c, code="11102", paid=100, charge=180, start=620)
++    remit(c, "2026-03-20", RA + "C001", [("99213", 150, 0, [("CO", "16", 150)], "2026-03-02"),
++                                         ("11102", 180, 100, [("CO", "45", 80)], "2026-03-02")], status="1", **TC)
++    if runs[0]:
++        Detector(kind.store, "d1", today=runs[0]).run()
++        kind.reopen()
++    remit(kind.conn, "2026-10-15", RA + "C002", [("99213", 150, 0, [("CO", "16", 150)], "2026-03-02")], status="4", **again)
++    Detector(kind.store, "d2", today=runs[1]).run()
++    kind.reopen()
++    return [tuple(x) for x in kind.conn.execute("""SELECT substr(patient_control_number, 10), procedure_code, signal, work_state,
++                                                          state_rule, late_until FROM findings
++                                                   WHERE patient_control_number LIKE ? ORDER BY 1, 2""", (RA + "%",))]
++
++
++@pytest.mark.parametrize("runs", [("2026-04-01", TODAY), (None, TODAY)], ids=["two_analyses", "one_analysis"])
++def test_a_line_denied_then_sent_again_and_denied_as_a_whole_claim_stays_in_work_now_under_the_new_answer(kind, runs):
++    """DN3 in a line's form: the payer paid the biopsy and denied the visit on Mar 20; the visit sent again alone was denied as
++    a whole claim on Oct 15. Detection lists that denial on the visit's own line item (denied again as a line: one service,
++    one listing), dated by Mar 20's answer, whose 180 days closed on Sep 16. The payer's new answer opened a window until
++    Apr 13, 2027: the item stays in Work now under it, whether one analysis or two read the answers, and the audit finds
++    the line listed (before, the item expired and the audit counted $90 nobody worked)."""
++    assert _line_resent(kind, runs) == [("C001", "99213", "DENIED_MISSING_INFO", "work_now", "open_late", "2027-04-13")]
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"], r["listed_n"]) == (0, 0, 1)
++
++
++def test_another_payers_whole_claim_denial_since_never_dates_a_lines_denial(kind):
++    """The visit sent again went to OTHERPLAN HEALTH, which denied the whole claim on Oct 15: that answer is no answer of
++    TESTCARE HEALTH's, so TESTCARE's line item keeps its own window (Sep 16) and has expired."""
++    got = _line_resent(kind, again=OP)
++    assert got[0] == ("C001", "99213", "DENIED_MISSING_INFO", "expired", "expired", None)
++
++
++def test_only_the_same_payers_whole_claim_denial_since_dates_a_denial_from_that_answer():
++    """states.answered_again, answer by answer, for TESTCARE HEALTH's whole-claim denial of Mar 20 (a window from each
++    remittance): its own answer, an answer before it, a reversal, another payer's answer and a claim the payer processed
++    since (a line's own item carries that one, or a payment settles it) date nothing; the payer's whole claim denied again
++    since does, the newest of them, with or without service lines. A line's denial counts a line of its service only, and
++    an underpayment (its line was paid) or an item of another kind never; nor does a payer whose window runs from its
++    initial decision (first_denial), nor an item without its facts."""
++    from remitwatch import states
++    item = dict(signal="CLAIM_DENIED_UNPAID", category="denial", payment_date="2026-03-20", payer_group="Testcare Health",
++                line_key=None, paid_cents=0)
++    rule = {"label": "Default 180 days"}
++
++    def row(day: str, status: str = "4", payer: str = "TESTCARE HEALTH", line: str | None = "L1") -> dict:
++        return {"date": day, "status": status, "payer": payer, "cfi": "CI", "line_key": line}
++
++    def again(rows: list, **kw) -> str | None:
++        return states.answered_again({"item": dict(item, **kw), "r835": {"rows": rows}}, rule)
++
++    assert again([row("2026-03-20"), row("2026-02-01")]) is None
++    assert again([row("2026-10-15")]) == "2026-10-15"
++    assert again([row("2027-01-04"), row("2026-10-15")]) == "2027-01-04"
++    assert again([row("2026-10-15"), row("2026-11-10", "22")]) == "2026-10-15"
++    assert again([row("2026-10-15", "1"), row("2026-10-16", "19"), row("2026-10-17", "2")]) is None
++    assert again([row("2026-10-15", payer="OTHERPLAN HEALTH")]) is None
++    assert again([row("2026-10-15", line=None)]) == "2026-10-15"
++    assert again([row("2026-10-15", None)]) is None
++    line = dict(signal="DENIED_MISSING_INFO", line_key="LK1")
++    assert again([row("2026-10-15")], **line) == "2026-10-15"
++    assert again([row("2026-10-15", line=None)], **line) is None
++    assert again([row("2026-10-15")], **dict(line, paid_cents=5000)) is None
++    assert again([row("2026-10-15")], **dict(line, signal="UNDERPAID", category="underpayment")) is None
++    assert again([row("2026-10-15")], signal="NO_ANSWER", category="no_answer") is None
++    assert states.answered_again({"item": item, "r835": {"rows": [row("2026-10-15")]}},
++                                 {"label": "Within 180 days of the initial claim decision"}) is None
++    assert states.answered_again(None, rule) is None
+-- 
+2.43.0
+

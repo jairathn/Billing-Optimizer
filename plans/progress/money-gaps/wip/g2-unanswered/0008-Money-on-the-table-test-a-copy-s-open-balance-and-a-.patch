@@ -1,0 +1,55 @@
+From 21a894ecc3abb9cf755486e2fa745f2349cd4d78 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 07:21:37 +0000
+Subject: [PATCH 08/10] Money on the table: test a copy's open balance and a
+ bill with one copy of two claims (NA6)
+
+Two parts of the rule for a copy of a service its payer answered had no
+test that failed when they were broken. A copy is now tested to count its
+open balance (a claim holding $120 of a $150 charge counts $120), and a
+bill with two open EMA claims beside one answered claim of another bill
+to stay a gap of one usual payment: only a line all of whose EMA claims
+are copies is counted apart.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/test_audit_unanswered_more.py | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index fce4cc57..7115a6e3 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -465,6 +465,28 @@ def test_NA6_guard_another_charge_another_payer_or_a_second_service_stays_a_gap(
+     assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (4, 1, 15000)
+ 
+ 
++def test_NA6_a_copy_counts_its_open_balance_and_a_bill_with_one_copy_of_two_claims_stays_a_gap(kind):
++    """A copy whose EMA claim (320) holds $120 of its $150 charge open is counted apart at $120, the balance to take off in
++    EMA. A bill with two open EMA claims for the service (330 and 331), beside one answered claim of another bill (332),
++    holds one copy and one claim no payer answered: the line stays a gap of one usual payment ($90), never counted apart."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5230)
++    ema_line(c, 320, svc="2026-03-02", cpt="99213", bill="ZZ00T0320", name_key=82, charges=15000, ins_charges=15000,
++             balance=12000, first_charge_posted="2026-03-03", **BCT)
++    visit(c, 321, 82, answered=True)
++    for link in (330, 331):
++        ema_line(c, link, svc="2026-03-02", cpt="99213", bill="ZZ00T0330", name_key=83, charges=15000, ins_charges=15000,
++                 balance=15000, first_charge_posted="2026-03-03", **BCT)
++    visit(c, 332, 83, answered=True)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, "ZZ00T0320|2026-03-02|99213") is None
++    got = where(kind.conn, "ZZ00T0330|2026-03-02|99213")
++    assert (got[0], got[2]) == ("gap", 9000), got
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (1, 1, 12000)
++
++
+ # ============================================================================== NA10: an 835 line dated by its period
+ def period_remit(c, n: int, svc: str, *, end: str | None = None, statement: tuple | None = None, period: bool = True) -> str:
+     """Blue Cross's 835 of Mar 28, 2026 for claim ZZ00T<n>C001: one 99213 line, $150, paid $80 (CO-45 $70), with no date of
+-- 
+2.43.0
+
