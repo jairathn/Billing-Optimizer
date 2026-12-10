@@ -4,7 +4,7 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-10, 04:20 UTC (the "Now" block: money on the table, paused on a branch; the 9 Dec 02:00 block
+Last updated: 2026-12-10, 04:23 UTC (the "Now" block: money on the table, paused on a branch; the 9 Dec 02:00 block
 below it is the handoff of what is live and what waits on the owner).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
@@ -119,12 +119,13 @@ stands at 51% of lines against 95%; the insurer map's pages wait on the answers 
 
 **The environment** (the personal cloud environment `Billing-Optimizer`):
 - Network: limited, with package registries (PyPI, npm; uv's Python downloads work) and MCP servers allowed. Allowed
-  hosts (10 Dec): cdnjs.cloudflare.com, api.dropboxapi.com, content.dropboxapi.com and `*.dl.dropboxusercontent.com`
-  (Dropbox's download links, each on a host of its own; the owner added the wildcard). No network secrets: the files
-  come through the Dropbox connector's single-use links (the progress file's step 5). The server's own host is not
-  allowed yet: add it before the release's /api/health check (the address is in the private package's sites.txt: never
-  write it in the repository). The serverless site's host is not allowed: its deployment is read from GitHub's commit
-  status.
+  hosts (10 Dec): cdnjs.cloudflare.com, api.dropboxapi.com, content.dropboxapi.com, `*.dl.dropboxusercontent.com`
+  (Dropbox's download links, each on a host of its own) and the server's own host, so its /api/health answers. The
+  owner added the last two on 10 Dec. The server's address is in the private package's sites.txt and in the
+  environment's settings: never write it in the repository. On 10 Dec the server answered ok, mode server, commit
+  92ec068 (main's head), and GitHub's commit status showed Vercel's deployment of 92ec068 complete. No network
+  secrets: the files come through the Dropbox connector's single-use links (the progress file's step 5). The
+  serverless site's host is not allowed: its deployment is read from GitHub's commit status.
 - Setup: `plans/tools/rw_setup.sh` installs python3's libraries and builds three venvs under /root/rw-envs: `pinned`
   (newest Python with requirements-dev.txt), `py312` (the system's Python 3.12.3, SQLite 3.45.1), `py311` (uv's Python
   3.11.1, SQLite 3.40.0), in about two minutes. It is the environment's setup script since 9 Dec (the owner approved

@@ -57,8 +57,10 @@ a setup script that runs plans/tools/rw_setup.sh (unproven until a fresh session
 there. Dropbox's download links point at hosts with a random name under dl.dropboxusercontent.com, new for every link.
 On 10 Dec the session first added the five links' own hosts and the downloads worked. Then the owner allowed
 `*.dl.dropboxusercontent.com` in the environment's settings; a download through a new link's host matched its content
-hash, and the five single names were removed. Allowed now: cdnjs.cloudflare.com, api.dropboxapi.com,
-content.dropboxapi.com and `*.dl.dropboxusercontent.com`; no network secrets.
+hash, and the five single names were removed. The owner then added the server's own host (its address stays out of
+the repository), and its /api/health answered: ok, mode server, commit 92ec068, main's head. Allowed now:
+cdnjs.cloudflare.com, api.dropboxapi.com, content.dropboxapi.com, `*.dl.dropboxusercontent.com` and the server's
+host; no network secrets.
 The venvs in /root/rw-envs were built with plans/tools/rw_setup.sh.
 
 `money-gaps/main_92ec068_py311_failures.txt`: main's failures on Python 3.11 (SQLite 3.40.0) in the Default environment,
