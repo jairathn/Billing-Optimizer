@@ -1,36 +1,43 @@
-# Progress: unit money-gaps (money on the table, toward the first 95), resumed on 9 Dec 2026
+# Progress: unit money-gaps (money on the table, toward the first 95), resumed on 9 Dec 2026, paused on 10 Dec
 
 Brief: plans/HANDOFF.md, the "Now" block of 9 Dec 02:00 UTC, "Next work" item 1 (with CLAUDE.md).
-Branch: `claude/serene-rubin-kr4sui`: 13 commits on main's 92ec068 (606fce7e to b0a0812e), then the commit that adds
-this file. None of it is on main. The session worked in a second checkout, on a local branch `wip/money-gaps`.
-State: paused at the owner's request on 9 Dec, about 16:00 UTC, and resumed the same evening ("finish all remaining
-tasks"). Since then: both open points settled (6518764e), DN2 built in part (4e6fc6cf), SP4, SP5 and SP11 built
-(03b9ee4b, AUDIT_VERSION 4), the write-off kind verified and AW5, AW7c and part of AW10 built (e731bc59). Everything
-built is committed and pushed, and nothing is half written: each commit is whole, with its tests and its break check. What the session's
-scratch folder held that matters is in `plans/progress/money-gaps/` (below).
+Branch: `claude/serene-rubin-kr4sui`: 18 code commits on main's 92ec068 (606fce7e to 6088df3a, in the table below) and
+notes-only commits. None of it is on main. The session worked in a second checkout, on a local branch `wip/money-gaps`.
+State: paused at the owner's request on 10 Dec, about 02:00 UTC. Everything on the branch is whole, with its tests and its
+break check. Not on the branch: the four build agents' work (13 commits and two unfinished items, none reviewed yet),
+kept as patches in `money-gaps/wip/` (its README says what each holds and how to apply it). An independent review of
+the branch found problems in five of its commits (`money-gaps/review/`): none is fixed yet, and the release waits for
+them. What the session's scratch folder held that matters is in `plans/progress/money-gaps/` (below).
 
 ## Resume here, in order
 
 1. Check out the branch: `git fetch origin claude/serene-rubin-kr4sui && git checkout -B wip/money-gaps FETCH_HEAD`.
    Check that /root/rw-envs exists (else, from the folder above the checkout: `bash Billing-Optimizer/plans/tools/rw_setup.sh`).
-   Unset ANTHROPIC_BASE_URL and every SRFAX_, DROPBOX_, TRIZETTO_, SMTP_ and MODMED_ variable before any test.
-2. Run the suite in the four environments on the branch head, one environment at a time (`plans/tools/shard.sh`, as
-   HANDOFF's environment notes say). Only the default Python has run the whole suite on b0a0812e (see "How each commit
-   was checked"). On 3.11, compare the failure list with main's: only the missing Connection.serialize may fail.
-3. Done: both open points below are settled (6518764e).
-4. Done: DN2 in part (4e6fc6cf; what is left of it is under "DN2" below), SP4, SP5 and SP11 (03b9ee4b), AW5, AW7c and
-   the reversed charge of AW10 (e731bc59), SP1 with SP7 (6088df3a). Next: the rest marked "next" in the catalog, built by
-   the workflow money-gaps-build (one agent per kind in its own worktree, each reviewed; its script is in
-   `money-gaps/workflows/money_gaps_build.js`), then merged here with docs and notes.
-5. The private measure, which no commit here has had (this container never rebuilt the world copies): build them
-   (plans/tools/world/README.md, then plans/tools/world3/README.md), measure main and the branch head
-   (plans/tools/world3/measure.sh), then run plans/tools/probes/audit_probe.py and gap_holdings.py on each, and the two
-   draft probes in `money-gaps/probes/` once reviewed. Each kind's gap in lines and dollars, before and after: that is
-   what this work moves, and the 95 it is measured against.
+   Unset ANTHROPIC_BASE_URL and every SRFAX_, DROPBOX_, TRIZETTO_, SMTP_, MODMED_ and REMITWATCH_ variable before any test.
+2. Fix the review's findings (`money-gaps/review/README.md`), test first, each fix reviewed: holdings-1 and -2 with -3
+   (selfcheck's item index), takebacks-4 (states.py: what the billers see), and takebacks-1, -2, -3, -5, -6 (the audit's
+   takeback rule; -6 stops the whole weekly audit, so first). `money-gaps/workflows/review_fixes.js` does the first two
+   (edit its paths). Then the review's two unread areas and its critic (`branch_review.js`, as that README says).
+3. Finish the build agents' work (`money-gaps/wip/README.md`): apply each kind's patches in a worktree, run
+   `money_gaps_continue.js` with its paths edited (it checks each commit, finishes the kind's items, then reviews it),
+   and merge the accepted commits here with their docs, any AUDIT_VERSION words and the catalog's statuses. The
+   takebacks group overlaps step 2's takeback findings: give them to it, as the paused run did.
+4. Then the rest marked "next" in the catalog, largest money first: DN2 with AW7b in detection (min_paid at half the
+   expected amount), TB7, TB2, DN13, DN7 (`build_groups.json`, group "detection"); the never-answered and never-posted
+   audit fixes (NA2, NA3, NA5, NA6, NA10, NA1c; NP6b, NP7, NP8, NP11, NP12, NP-L); then the second payer's.
+5. The private measure, which no commit here has had: build the world copies (plans/tools/world/README.md, then
+   plans/tools/world3/README.md), measure main and the branch head (plans/tools/world3/measure.sh), then run
+   plans/tools/probes/audit_probe.py and gap_holdings.py on each, and the draft probes in `money-gaps/probes/` once
+   reviewed. Each kind's gap in lines and dollars, before and after: that is what this work moves. Blocked here: the
+   store image and EMA's reports are in Dropbox, and this environment's network allows api.dropboxapi.com and
+   content.dropboxapi.com but not the hosts Dropbox's download links use (`uc<id>.dl.dropboxusercontent.com`). The owner
+   adds `*.dl.dropboxusercontent.com` to the environment's allowed domains (the cloud environment's settings), or gives
+   a Dropbox token for content.dropboxapi.com (declined so far).
 6. Done on 10 Dec: written off by EMA, never answered and never posted are verified, and the second payer with the open
    balance is mapped and verified (`gap_diagnosis_3.js`; the catalog below). Their fixes are marked next.
-7. An independent review of the commits (a fresh reader given the diff and the rules, not these notes), the private-word
-   docs test, then the release, with the owner's yes (HANDOFF's "Releasing").
+7. The suite in the four environments on the final head, one at a time (`plans/tools/shard.sh`); on 3.11 compare the
+   failures with `main_92ec068_py311_failures.txt`. The private-word docs test (REMITWATCH_PRIVATE_WORDS, never set in
+   this session). Then the release, with the owner's yes (HANDOFF's "Releasing"), and both sites' /api/health.
 
 ## The environment this session ran in (read before judging a test run)
 
@@ -86,7 +93,13 @@ docs/OPERATIONS.md's audit section says each rule in words (updated with each co
 
 - Each commit's own test files passed on the default Python when it was made. The last two, with tests/test_docs.py:
   99b3ec84, 897 passed and 1 skipped (test_docs, the audit and selfcheck files); b0a0812e, 613 passed and 1 skipped
-  (test_docs, test_audit_money_rules, test_audit_holdings).
+  (test_docs, test_audit_money_rules, test_audit_holdings). Since then, the audit test set (the 20 files that name
+  self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, and test_docs) on each code commit; on 6088df3a: 1,993
+  passed, 1 skipped (the private-word scan).
+- The audit test set on Python 3.11.1 with SQLite 3.40.0 (/root/rw-envs/py311), on d785ca3b (the code of 6088df3a):
+  1,477 passed, 367 skipped, 62 failed, 88 errors. Every one of the 150 failures and errors is in main's 3.11 list
+  (`money-gaps/main_92ec068_py311_failures.txt`): the tests that need Connection.serialize, which that build lacks.
+  The branch adds none.
 - The whole suite on the default Python (3.13.18, SQLite 3.53.1), on the branch head a3cf2d41 (the code of
   b0a0812e), in three shards (plans/tools/shard.sh): 11,874 passed, 8 failed, 3 skipped, 1 xfailed. All 8 are page
   tests whose page could not load its library from cdnjs.cloudflare.com in this session's network, and each fails with
@@ -99,8 +112,8 @@ docs/OPERATIONS.md's audit section says each rule in words (updated with each co
   tests/test_swing.py::test_every_page_of_the_server_site_shows_it_at_the_top_until_acknowledged and
   ::test_every_page_of_the_serverless_site_shows_it_from_the_dashboard_copy_until_acknowledged.
   Run them again where cdnjs is allowed before the release.
-- Not done: the other three environments (the pinned venv, 3.12, 3.11); the private measure; an independent review;
-  the release. The node checks are not needed: no page changed.
+- Not done: the whole suite in the other three environments (the pinned venv, 3.12, 3.11); the private measure; the
+  fixes the independent review asks for (`money-gaps/review/`); the release. The node checks are not needed: no page changed.
 - AUDIT_VERSION is "4" since 03b9ee4b. A new version makes the first audit's alert name the new rules, because lines
   they count for the first time are new to the audit, not to the practice. Reading the allowed amount beside the
   patient's share (SP4) can raise a payer's rate, so it can count a line main did not: NEW_RULES_WORDS["4"] names it.
@@ -152,7 +165,13 @@ dispute), DN10 (CO-24 capitation with a copay), DN12 (a B11 forward with no answ
 short payment of 3 to 5 percent: the audit's floor is the larger of $2 and 3%, detection's $2 and 5%), SP10 (T-N4: a
 rate item past the target date but inside the payer's own last day is never made), SP12 (a partial bundling cut on a
 paid line: no item of any kind), AW3 (CO-24 on lines no 835 covers), NA8 (a whole claim hidden when any line has a
-product row or a row whose payer is "Patient"). Each is written out in the readers' JSON under its id.
+product row or a row whose payer is "Patient"). Added on 10 Dec by the verifiers: AW4 (the same root as SP12: a cut as
+bundled on a line the payer paid in part), AW8 (i) (C5's $5 floor on an EMA-only denial), NA4 (a claim the
+never-answered check skips for a quiet payer or an old Production: is "cannot be checked, shown in dollars" held, or a
+gap?), NP4 (the never-posted floors: $25 left on a check after the claims are matched, and $1 or less never posted),
+NP9 (a Production report older than 14 days: is the audit blind for never posted until a fresh one arrives?), SB4 (209
+money a next payer that is not Medicaid may owe) and SB8 (G2211 on the second payer's share). Each is written out in
+the readers' JSON under its id.
 
 ## Sizes before this work (the audit of 8 Dec, HANDOFF's 9 Dec block)
 
@@ -377,5 +396,10 @@ on 8 Dec): built after the larger kinds.
   second-payer map, its reproducers and its critic did not run. `gap_diagnosis_3.js` (10 Dec) verified written off by
   EMA, never answered and never posted, and mapped and verified the second payer with the open balance; its critic did
   not run (a usage limit). `money_gaps_build.js` builds the fixes marked next, one agent per kind in its own worktree,
-  each reviewed. Before running any again, edit the scratch and tree paths at the top to folders of the new session,
-  and point the tree at a checkout of the branch.
+  each reviewed; `build_groups.json` holds its groups and items. `money_gaps_continue.js` continues stopped builders
+  in their worktrees and reviews each kind; `review_fixes.js` fixes the review's holdings and takeback-state findings;
+  `branch_review.js` is the independent review (args `only` and `noVerify` run part of it). Before running any again,
+  edit the scratch, worktree and tree paths at the top to folders of the new session, and point the tree at a checkout
+  of the branch.
+- `wip/`: the build agents' commits and unfinished items as patches, not merged and not reviewed (its README).
+- `review/`: the independent review's findings so far, none fixed yet (its README).

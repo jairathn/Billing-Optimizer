@@ -1,0 +1,370 @@
+From c175557c7454577365e2b0431b8972e9ea14b1f9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 22:04:00 +0000
+Subject: [PATCH 3/3] Audit: a denial paid on another bill of the same patient
+ counts that money (DN4)
+
+The self-audit read a service's answers and EMA's lines by bill only. When
+the practice made the claim again under a new bill, or sent it to the right
+payer, and that bill was paid, the audit still counted the first bill's
+denial at its full usual amount, while detection rightly closed it.
+
+For a code paid once per patient and date (at least 20 patient-dates paid,
+at most 1.5% of them on two lines or more, counted as detection's
+resolve_elsewhere counts them), the audit now counts as money that came in
+what a payer paid for the same service on another bill of the same patient
+after the denial (_paid_elsewhere):
+- the other bill is one an 835 answers for the same patient (the member
+  id's core and the name, the middle initial too where both carry one), or
+  one EMA keeps under the same patient;
+- on each such bill the money counts once: its answers' net money when a
+  primary payment came after the denial, or EMA's insurance money posted
+  after the denial, whichever is larger.
+
+A token payment there ($9 of a usual $90) leaves $81 counted. A payment
+before the denial, another patient, a code often paid twice a day, or a
+payment taken back since settles nothing. The money is read in one pass of
+the answers, and a store that cannot be read so counts nothing elsewhere
+(logged). This never counts a line the audit did not count before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py          | 131 +++++++++++++++++++++++++-
+ tests/test_audit_more_denials.py | 155 ++++++++++++++++++++++++++++++-
+ 2 files changed, 281 insertions(+), 5 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index afce2f7f..8ba3a043 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6279,14 +6279,134 @@ FIRST_ANSWER = ("1", "19", "4")             # the first payer's answers (paid, o
+ LATER_ANSWER = ("2", "20", "3", "21")       # a second or third payer's answers
+ 
+ 
++def _paid_elsewhere(facts: _Facts, latest: dict) -> dict[tuple, int]:
++    """{service: the money its payers paid for it on the patient's other bills after its denial}, for the denials in
++    `latest` ({service: (denial day, ..., the denying claim's key)}): a claim made again under a new bill, or sent to the
++    right payer, pays the denied one (DN4). Only for a code paid once per patient and date (at least 20 patient-dates
++    paid, at most 1.5% of them on two lines or more, counted as detection's resolve_elsewhere counts them), where a
++    second line that day can only be the same service billed again. The other bill is one an 835 answers for the same
++    patient (the member id's core and the name, and the middle initial where both answers carry one: detect.patient_keys),
++    or one EMA keeps under the same patient (its keyed name and birth date). On each such bill the money counts once, the
++    larger of its answers' net money for the service, when a primary payment of it came after the denial (a payment
++    before the denial may be for something else; one taken back since nets to nothing), and EMA's insurance money for it,
++    when posted after the denial. A store this cannot read counts nothing elsewhere (logged): the denial is counted as
++    before."""
++    if not latest:
++        return {}
++    from .codes import register_member_core
++    from .detect import patient_keys
++    conn = facts.conn
++    initial = lambda m: "".join(ch for ch in str(m or "").upper() if ch.isalpha())[:1]      # noqa: E731
++    out: dict[tuple, int] = {}
++    try:
++        # the denying answers' patients
++        cks = sorted({str(v[9]) for v in latest.values() if v[9]})
++        who: dict[str, tuple] = {}
++        for i in range(0, len(cks), 500):
++            part = cks[i:i + 500]
++            for ck, pid, last, first, middle in conn.execute(
++                    f"""SELECT claim_key, patient_id, patient_last, patient_first, patient_middle FROM claims
++                        WHERE claim_key IN ({','.join('?' * len(part))})""", part):
++                who[ck] = (patient_keys(pid, last, first)[0], initial(middle))
++        # the other bills EMA keeps under the same patient: the denied bill's EMA patient, and that patient's lines of the
++        # same date and code on any other bill
++        tied: dict[tuple, set] = defaultdict(set)
++        if facts.ema and "person" in set(_cols(conn, "ema_lines")):
++            want: dict[str, set] = defaultdict(set)
++            for k in latest:
++                want[k[0]].add((k[1], k[2]))
++            for b, services in want.items():
++                for (person,) in conn.execute("SELECT DISTINCT person FROM ema_lines WHERE bill = ? AND person IS NOT NULL", (b,)).fetchall():
++                    for ob, link, svc, cpt in conn.execute("SELECT bill, link, svc, cpt FROM ema_lines WHERE person = ?", (person,)):
++                        ob = ob or facts.bill_of_link.get(int(link)) or _link_key(link)
++                        if ob != b and (str(svc)[:10], cpt or "") in services:
++                            tied[(b, str(svc)[:10], cpt or "")].add(ob)
++        patients = {p for p, _m in who.values() if p}
++        others = set().union(*tied.values()) if tied else set()
++        # every 835 answer of those dates and codes, in one pass of the answers: (bill, patient, middle initial, day, money,
++        # status), kept for the denials' patients and the bills EMA ties to them
++        conn.execute("DROP TABLE IF EXISTS temp.sc_need")
++        conn.execute("CREATE TEMP TABLE sc_need (svc TEXT, code TEXT, PRIMARY KEY (svc, code)) WITHOUT ROWID")
++        conn.executemany("INSERT OR IGNORE INTO temp.sc_need VALUES (?, ?)", sorted({(k[1], k[2]) for k in latest}))
++        rows: dict[tuple, list] = defaultdict(list)
++        for b, svc, code, d, paid, st, pid, last, first, middle in conn.execute(
++                """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.st, c.patient_id, c.patient_last, c.patient_first,
++                          c.patient_middle
++                   FROM temp.sc_svc s CROSS JOIN temp.sc_need n ON n.svc = s.svc AND n.code = s.code
++                   JOIN claims c ON c.claim_key = s.ck"""):
++            p = patient_keys(pid, last, first)[0]
++            if (p and p in patients) or b in others:
++                rows[(str(svc)[:10], code)].append((b, p, initial(middle), str(d or ""), int(paid or 0), str(st or "")))
++        # each service's other bills and their money
++        cand: dict[tuple, dict] = {}
++        for key, v in latest.items():
++            day, (p, mid) = str(v[0]), who.get(str(v[9]), (None, ""))
++            ties = tied.get(key, set())
++            money: dict[str, list] = {}
++            for b, q, m, d, paid, st in rows.get((key[1], key[2]), ()):
++                if b == key[0] or not (b in ties or (p and q == p and not (mid and m and mid != m))):
++                    continue                    # the denied bill itself; another patient (a father and son: the initial)
++                x = money.setdefault(b, [0, False])
++                if st in ("1", "2", "3", "19", "20", "21", "22"):
++                    x[0] += paid
++                x[1] = x[1] or (st in ("1", "19") and paid > 0 and d > day)
++            for b in ties:
++                money.setdefault(b, [0, False])
++            if money:
++                cand[key] = money
++        if not cand:
++            return {}
++        # the codes paid once per patient and date, counted one patient-date at a time (sorted in SQL: no patient-date's
++        # lines are held at once), over the 2025+ answers the audit reads
++        codes_needed = sorted({k[2] for k in cand})
++        register_member_core(conn)
++        groups, repeats = Counter(), Counter()
++        last_pd, members = None, set()
++        for code, core, svc, b, seq in conn.execute(
++                f"""SELECT s.code, rw_member_core(c.patient_id), s.svc, s.bill, l.line_seq FROM temp.sc_svc s
++                    JOIN claims c ON c.claim_key = s.ck JOIN lines l ON l.line_key = s.line_key
++                    WHERE s.code IN ({','.join('?' * len(codes_needed))}) AND s.st IN ('1','19') AND s.paid > 0
++                      AND COALESCE(c.patient_id, '') <> '' ORDER BY 1, 2, 3""", codes_needed):
++            if core is None:
++                continue
++            if (code, core, svc) != last_pd:
++                if last_pd is not None:
++                    groups[last_pd[0]] += 1
++                    repeats[last_pd[0]] += len(members) > 1
++                last_pd, members = (code, core, svc), set()
++            members.add((b, seq))
++        if last_pd is not None:
++            groups[last_pd[0]] += 1
++            repeats[last_pd[0]] += len(members) > 1
++        once = {code for code, g in groups.items() if g >= 20 and repeats[code] <= 0.015 * g}
++        for key, money in cand.items():
++            if key[2] not in once:
++                continue
++            day, total = str(latest[key][0]), 0
++            for b, (net, after) in money.items():
++                e = facts.ema.get((b, key[1], key[2])) or {}
++                posted = int(e.get("ins_paid") or 0) if str(e.get("last_paid") or "") > day else 0
++                total += max(0, net if after else 0, posted)
++            if total > 0:
++                out[key] = total
++        return out
++    except sqlite3.Error as exc:
++        _caught(exc, "paid_elsewhere")
++        return {}
++    finally:
++        conn.execute("DROP TABLE IF EXISTS temp.sc_need")
++
++
+ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     """Denials (answer key R2, R3, R9, R10, R19, simplified): a 2025+ service whose primary payer's newest answer denies it
+     (nothing paid, a denial reason other than the routine ones, the reporting code 246 and the money for a next payer,
+     209; on the line, or written at the claim's level for a line with none of its own, unless the same answer put that
+     line on the patient's share, PR 1-3, the patient's share of an allowed service and never a denial of it: DN10; the
+-    claim denied as a whole, status 4, too), with no money for it since or before from any payer (835 or EMA) reaching half its usual amount, nor that
+-    money and what a later answer moved to the patient reaching 80% of it, not a code the payer never pays (5% of 20
+-    answers), worth the usual amount less what came in and what moved to the patient. Each unit
++    claim denied as a whole, status 4, too), with no money for it since or before from any payer (835 or EMA) reaching
++    half its usual amount, nor that money and what a later answer moved to the patient reaching 80% of it (for a code
++    paid once per patient and date, what a payer paid for it after the denial on another bill of the same patient counts
++    too: a claim made again under a new bill, or sent to the right payer: _paid_elsewhere, DN4), not a code the payer
++    never pays (5% of 20 answers), worth the usual amount less what came in and what moved to the patient. Each unit
+     the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
+     answer paid on another line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is
+     no unit). A copy of a service an answer of the same payer still allows (paid, or put on the patient's share), on any
+@@ -6349,6 +6469,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         conn.execute("DROP TABLE IF EXISTS temp.sc_cden")
+     out = []
+     visit_25 = facts.visits_25() if any(k[2] == "G2211" for k in latest) else set()
++    # what the payers paid for each denied service on the patient's other bills after its denial (a claim made again under
++    # a new bill, or sent to the right payer), for a code paid once per patient and date: money that came in (DN4)
++    elsewhere = _paid_elsewhere(facts, latest)
+     for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in latest.items():
+         grp, kind = _group_kind(payer, cfi)
+         if facts.policy(grp, key[2]) or key[2] == "99024":
+@@ -6381,7 +6504,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         if not denied:
+             continue                            # only copies of a service the payer's answers allow
+         n_units, charge = len(denied), sum(c for c, _r in denied)
+-        got = max(0, max(r835, int(e.get("ins_paid") or 0)) - same)
++        got = max(0, max(r835, int(e.get("ins_paid") or 0)) - same) + elsewhere.get(key, 0)
+         usual = facts.usual.get((grp, key[2]))
+         exp = usual * n_units if usual else None
+         # what came back and what a later answer moved to the patient settle it together at 80% of the usual amount (a
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 42403b9d..00022789 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -2,7 +2,8 @@
+ Money on the table, the denials the weekly self-audit counted that no one can recover (plans/progress/money-gaps.md, the
+ denials group): a claim the practice voided after the denial, or whose charge EMA voided, moved to another claim or
+ removed (DN9), and a takeback of a voided claim's payment (TB12); a reason written at the claim's level over a line the
+-same answer put on the patient's share (DN10).
++same answer put on the patient's share (DN10); a denial paid on another bill of the same patient, by an 835 or in EMA
++(DN4).
+ 
+ Invented data only (tests/test_selfcheck.py's builders): made-up claim ids, payers and amounts. Every rule test runs on the
+ server's file store, the compact store of the serverless host and that store's image opened again.
+@@ -360,3 +361,155 @@ def test_a_capitation_denial_with_a_copay_on_the_line_is_left_to_the_owners_ques
+     r = _row(kind)
+     assert (r["gap_n"], r["gap_cents"]) == (1, 9000)
+     assert [(x["key"], x["reason"].split(":")[0]) for x in gaps(kind.conn, "denials")] == [(KEY, "24")]
++
++
++# =================================================== DN4: paid on another bill of the same patient, or posted paid in EMA
++DEN_BILL, OTHER_BILL = "ZZ00T0961", "ZZ00T0962"
++
++
++def who(c, pcn: str, member: str = "ZZM0000961", last: str = "TESTPERSON", first: str = "ALPHA", middle: str | None = None) -> None:
++    """The invented patient on every answer of this claim id: member id, last, first and middle name."""
++    c.execute("""UPDATE claims SET patient_id = ?, patient_last = ?, patient_first = ?, patient_middle = ?, insured_id = ?
++                 WHERE patient_control_number = ?""", (member, last, first, middle, member, pcn))
++    c.commit()
++
++
++def _once(c, n: int = 24, start: int = 700) -> None:
++    """99213 paid once per patient and date: n invented patients with one paid 99213 each (allowed $90: $72 paid, $18
++    coinsurance), so the payer's usual amount is $90."""
++    for i in range(n):
++        pcn = f"ZZ00T{start + i:04d}C001"
++        remit(c, "2026-02-05", pcn, [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], "2026-02-01", {"allowed": 90})])
++        who(c, pcn, member=f"ZZM00007{i:02d}", last=f"TESTPERSON{chr(65 + i)}", first="BETA")
++
++
++def _paid_elsewhere(c, paid: float = 72, pr: float = 18, on: str = "2026-10-20", once: bool = True, svc: str = SVC,
++                    denied_on: str = "2026-10-01", payer: str = "TESTCARE HEALTH", **patient) -> None:
++    """The denial (CO-16, `denied_on`) of the visit on bill 961, and the same visit paid on bill 962 on `on`."""
++    if once:
++        _once(c)
++    else:
++        usual(c)
++    denial(c, 961, svc=svc, paid_on=denied_on, carc="16")
++    allowed = round(paid + pr, 2)
++    remit(c, on, OTHER_BILL + "C001", [("99213", 150, paid, [("PR", "2", pr), ("CO", "45", round(150 - allowed, 2))], svc,
++                                       {"allowed": allowed})], payer=payer, payer_id="OP001" if payer != "TESTCARE HEALTH" else "TC001")
++    who(c, DEN_BILL + "C001")
++    who(c, OTHER_BILL + "C001", **patient)
++
++
++@pytest.mark.parametrize("case", ["same_patient", "member_id_with_its_plan_prefix", "sent_to_another_payer", "year_end"])
++def test_a_denial_paid_on_another_bill_of_the_same_patient_is_settled(kind, case):
++    """dn4a: a code paid once per patient and date, denied on one bill and paid on another bill of the same patient (the
++    member id's core and the name) after the denial: the service is paid, nothing to recover on the denial. The same with
++    the member id written with the payer's plan prefix on one answer only, with the claim sent to another payer, and
++    across a year's end."""
++    c = kind.conn
++    today = TODAY
++    if case == "member_id_with_its_plan_prefix":
++        _paid_elsewhere(c, member="100000961")
++        who(c, DEN_BILL + "C001", member="ZZM100000961")
++    elif case == "sent_to_another_payer":
++        _paid_elsewhere(c, payer="OTHERPLAN HEALTH")
++    elif case == "year_end":
++        _paid_elsewhere(c, svc="2025-12-20", denied_on="2025-12-30", on="2026-01-05")
++        today = "2026-02-15"
++    else:
++        _paid_elsewhere(c)
++    r = _row(kind, today)
++    assert (r["gap_n"], r["gap_cents"], r["listed_n"]) == (0, 0, 0)
++
++
++@pytest.mark.parametrize("case", ["token_payment", "paid_before_the_denial", "another_patient", "another_member_id",
++                                  "another_middle_initial", "not_paid_once_a_day", "paid_twice_a_day_often", "taken_back_since",
++                                  "year_end_before"])
++def test_a_payment_on_another_bill_that_does_not_settle_the_denial_leaves_it_counted(kind, case):
++    """A $9 payment there (10% of the usual $90) leaves $81 to recover; a payment before the denial (across a year's end
++    too), another patient (first name, member id or middle initial), a code with no population paid once per patient and
++    date, or one often paid twice in a patient's day (5 of 25 patient-dates: a second line can be another service), or a
++    payment taken back since settles nothing: the denial is counted at its usual $90."""
++    c = kind.conn
++    today = TODAY
++    kw = {"token_payment": dict(paid=9, pr=0), "paid_before_the_denial": dict(on="2026-09-25"),
++          "another_patient": dict(first="GAMMA"), "another_member_id": dict(member="ZZM0000999"),
++          "another_middle_initial": dict(middle="Q"), "not_paid_once_a_day": dict(once=False), "paid_twice_a_day_often": {},
++          "taken_back_since": {}, "year_end_before": dict(svc="2025-12-20", denied_on="2026-01-05", on="2025-12-30")}[case]
++    _paid_elsewhere(c, **kw)
++    if case == "another_middle_initial":
++        who(c, DEN_BILL + "C001", middle="R")
++    if case == "paid_twice_a_day_often":
++        for i in range(5):              # five of the population's patients paid 99213 on a second bill that day too
++            pcn = f"ZZ00T{780 + i:04d}C001"
++            remit(c, "2026-02-06", pcn, [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], "2026-02-01", {"allowed": 90})])
++            who(c, pcn, member=f"ZZM00007{i:02d}", last=f"TESTPERSON{chr(65 + i)}", first="BETA")
++    if case == "taken_back_since":
++        remit(c, "2026-11-02", OTHER_BILL + "C001", [("99213", -150, -72, [("PR", "2", -18), ("CO", "45", -60)], SVC)], status="22")
++        who(c, OTHER_BILL + "C001")
++    if case == "year_end_before":
++        today = "2026-02-15"
++    r = _row(kind, today)
++    assert (r["gap_n"], r["gap_cents"]) == ((1, 8100) if case == "token_payment" else (1, 9000))
++
++
++def test_another_patients_payment_the_same_day_settles_only_that_patients_denial(kind):
++    """Two patients' visits denied the same day for the same code; the second patient's visit was paid on another bill
++    after: that settles the second patient's denial only. The first patient's is counted at its usual $90."""
++    c = kind.conn
++    _paid_elsewhere(c, member="ZZM0000963", first="GAMMA")
++    denial(c, 963, carc="16")
++    who(c, "ZZ00T0963C001", member="ZZM0000963", first="GAMMA")
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == (1, 9000)
++    assert [x["key"] for x in gaps(kind.conn, "denials")] == [f"{DEN_BILL}|{SVC}|99213"]
++
++
++def test_a_payment_on_the_denied_bill_itself_is_counted_once(kind):
++    """The denied bill's own next claim id paid $9 after the denial: that money is the bill's own, counted with its own
++    answers, never again as paid elsewhere. $81 is left."""
++    c = kind.conn
++    _once(c)
++    denial(c, 961, carc="16")
++    remit(c, "2026-10-20", DEN_BILL + "C002", [("99213", 150, 9, [("CO", "45", 141)], SVC, {"allowed": 9})])
++    who(c, DEN_BILL + "C001")
++    who(c, DEN_BILL + "C002")
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == (1, 8100)
++
++
++def _ema_person(c, link: int, bill: str, person: int, **kw) -> None:
++    row = dict(svc=SVC, cpt="99213", bill=bill, claim_id=bill + "C001", charges=15000, ins_charges=15000, units=1, balance=15000,
++               first_charge_posted="2026-09-21", status="Payment Pending", status_class="pending", person=person)
++    row.update(kw)
++    ema_line(c, link, **row)
++
++
++@pytest.mark.parametrize("person, posted, settled", [(961001, "2026-10-22", True), (962001, "2026-10-22", False),
++                                                     (961001, "2026-09-28", False)],
++                         ids=["same_patient_after", "another_patient", "posted_before_the_denial"])
++def test_emas_insurance_money_on_the_patients_other_bill_settles_the_denial(kind, person, posted, settled):
++    """EMA's line of the same visit on another bill of the same patient (EMA's own patient key) holds the payer's $72,
++    posted after the denial: paid there. Another patient's line, or money posted before the denial, settles nothing."""
++    c = kind.conn
++    _once(c)
++    denial(c, 961, carc="16")
++    who(c, DEN_BILL + "C001")
++    _ema_person(c, 961, DEN_BILL, 961001)
++    _ema_person(c, 962, OTHER_BILL, person, ins_paid=7200, contractual=6000, balance=1800, last_ins_paid=posted,
++                first_ins_paid=posted, status="Resolved/Paid", status_class="paid")
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == ((0, 0) if settled else (1, 9000))
++
++
++def test_emas_money_on_another_bill_the_835s_tie_to_the_patient_settles_the_denial(kind):
++    """The other bill's own answer ties it to the same patient but paid nothing (denied); EMA's line of that bill holds the
++    payer's $72 posted after this denial (a payment no 835 on file carries): paid there."""
++    c = kind.conn
++    _once(c)
++    denial(c, 961, carc="16")
++    denial(c, 962, paid_on="2026-10-20", carc="16")
++    who(c, DEN_BILL + "C001")
++    who(c, OTHER_BILL + "C001")
++    _ema_person(c, 962, OTHER_BILL, 962001, ins_paid=7200, contractual=6000, balance=1800, last_ins_paid="2026-10-24",
++                status="Resolved/Paid", status_class="paid")
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == (0, 0)
+-- 
+2.43.0
+

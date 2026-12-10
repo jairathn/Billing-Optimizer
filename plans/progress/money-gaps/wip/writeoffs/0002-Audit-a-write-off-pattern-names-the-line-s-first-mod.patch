@@ -1,0 +1,118 @@
+From 428a57328d52cff154519610d579814c8c5e61b2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 21:42:16 +0000
+Subject: [PATCH 2/4] Audit: a write-off pattern names the line's first
+ modifier
+
+The weekly self-audit's rule for EMA's automatic write-offs now reads the first modifier the 835 billed the line with,
+from the first payer's newest answer, before it asks whether the owner's write-off policy accepts the line's pattern.
+Detection's item for the line names that modifier, so a pattern the owner accepted for modifier 59 now holds a line
+billed with 59 that has no item. A line with no 835 answer from its first payer has no modifier, as EMA's lines carry
+none.
+
+This also means a pattern accepted for no modifier no longer holds a line the 835 billed with one: that line now counts
+until the owner decides its own pattern (catalog AW6c).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 19 +++++++++++++++--
+ tests/test_audit_more_writeoffs.py | 34 +++++++++++++++++++++++++++++-
+ 2 files changed, 50 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b8947a4e..02809e49 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5958,6 +5958,17 @@ class _Facts:
+         return any(k in self.accepts for k in _pattern_key({"payer_group": group, "procedure_code": code, "modifiers": mod,
+                                                              "carc": str(carc)}))
+ 
++    def first_mod(self, key: tuple) -> str:
++        """The first modifier the 835 billed a service with ('' for none, or with no 835 line: EMA's lines carry none), read
++        from the payer's newest first answer, a denial before a payment, as the denial rule reads it: the write-off
++        policy's pattern names it (_pattern_key), as detection's item for the line does."""
++        if not self.has_835:
++            return ""
++        row = self.conn.execute(f"""SELECT mods FROM temp.sc_svc WHERE bill = ? AND svc = ? AND code = ?
++                                     AND st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER)})
++                                     ORDER BY paid = 0 DESC, paid_on DESC, line_key LIMIT 1""", key).fetchone()
++        return _first_mod(row[0]) if row else ""
++
+     def policy_holds(self, group: str, code: str, svc: str, carcs: Iterable[Any]) -> bool:
+         """Whether the owner accepted the payer's policy for this code on this date of service (rarely_paid.pattern_key: the
+         period of the payer's rule where the research names one, read with the decision for the pair at every date, the
+@@ -6350,7 +6361,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     money to collect, inside the window or past it). With no usual payment on file, such money is counted apart as part
+     paid with no usual payment to judge what is left, once per service (the denial rule may have counted it). One whose
+     only reason is timely filing waits for its proof (_cov_timely); a pattern the owner's write-off policy accepts is held
+-    by that decision, as is a code the owner accepted as the payer's policy for that date of service when the pattern's
++    by that decision (the pattern names the first modifier the 835 billed the line with, none with no 835 line:
++    _Facts.first_mod), as is a code the owner accepted as the payer's policy for that date of service when the pattern's
+     evidence named every reason of the line (_Facts.policy_holds). G2211 and the post-op visit are read as the denial
+     rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
+     G2211). Dated by the payer's window from that day: a line past it is counted past its window. Its reasons are read as the denial rule reads them (CO-42 and B6 are
+@@ -6409,7 +6421,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+             from .stakes import g2211_who
+             who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
+         held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
+-        if held is None and (any(facts.accepted(grp, key[2], "", c) for c in top) or facts.policy_holds(grp, key[2], key[1], top)):
++        # the write-off pattern names the line's first modifier, as detection's item for it does: a pattern for '59' holds a
++        # line billed with 59, and the pattern with none never holds it (read only when the owner accepted any pattern)
++        mod = facts.first_mod(key) if held is None and facts.accepts else ""
++        if held is None and (any(facts.accepted(grp, key[2], mod, c) for c in top) or facts.policy_holds(grp, key[2], key[1], top)):
+             held = "reason"                     # a pattern the owner's write-off or payer policy accepts: the owner decided
+         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
+         # what is left beyond it: _one_per_kind)
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 92d8971a..0af5d425 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -1,7 +1,8 @@
+ """
+ The weekly self-audit's rule for EMA's automatic write-offs (auto_written_off_appealable) and the denials beside it, read
+ as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a and
+-the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its evidence named.
++AW6c and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its evidence named,
++and a write-off pattern that names a modifier holds the lines billed with it.
+ 
+ Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
+ builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
+@@ -254,3 +255,34 @@ def test_the_owners_accept_of_a_payer_policy_holds_the_line_its_run_took_off_the
+     assert "CO-96" in [r[0] for r in sc.meta_get(kstore.conn, rp.WHY_META, {})["pairs"][PERIOD]["reasons"]]
+     got = world_lines(kstore, "2026-05-04", "77600")
+     assert got["held"] == [line] and not got["gap"] and not got["listed"]
++
++
++# ============================================================================== AW6c: a write-off pattern that names a modifier
++def test_a_write_off_pattern_that_names_a_modifier_holds_the_lines_billed_with_it(kind):
++    """Cigna denied 11102 CO-97 and EMA wrote it off at posting, with no item. The 835 billed it with modifier 59 on bill
++    631, with RT then 59 on bill 632 (its first modifier is RT), with none on bill 633; bill 634 has no 835 (EMA's lines
++    carry no modifier), and on bill 635 only a second payer's 835 answered, billed with 59 (Cigna's own answer is EMA's
++    only). The owner's write-off pattern for no modifier ('Cigna|11102||CO-97') holds the lines billed with none (633, 634
++    and 635: the first payer's answer names the modifier), never the one billed with 59 (another pattern, never decided);
++    the pattern for 59 holds 631 too. With no decision at all every line counts."""
++    c = kind.conn
++    usual(c, code="11102", payer="CIGNA", payer_id="CG001", paid=100, charge=200)
++    for n, mods in ((631, '["59"]'), (632, '["RT","59"]'), (633, None), (634, "none"), (635, "second")):
++        if mods == "second":
++            remit(c, "2026-04-02", f"ZZ00T{n:04d}C001", [("11102", 200, 0, [("CO", "45", 200)], "2026-03-02", {"mods": '["59"]'})],
++                  payer="OTHERPLAN HEALTH", payer_id="OP001", status="2")
++        elif mods != "none":
++            remit(c, POSTED, f"ZZ00T{n:04d}C001", [("11102", 200, 0, [("CO", "97", 200)], "2026-03-02", {"mods": mods})],
++                  payer="CIGNA", payer_id="CG001")
++        written_off(c, n, code="11102", group="Cigna", payer="CIGNA", reasons=(("CO", "97", "bundling"),), charges=20000,
++                    written=20000)
++    key = {n: (f"ZZ00T{n:04d}|2026-03-02|11102", CAT, 10000) for n in (631, 632, 633, 634, 635)}
++    assert lines_of(kind)["gap"] == [key[n] for n in (631, 632, 633, 634, 635)]
++    decide(kind.conn, "Cigna|11102||CO-97")
++    got = lines_of(kind)
++    assert got["held"] == [key[633], key[634], key[635]] and got["gap"] == [key[631], key[632]]
++    decide(kind.conn, "Cigna|11102|59|CO-97")
++    got = lines_of(kind)
++    assert got["held"] == [key[631], key[633], key[634], key[635]] and got["gap"] == [key[632]]
++
++
+-- 
+2.43.0
+

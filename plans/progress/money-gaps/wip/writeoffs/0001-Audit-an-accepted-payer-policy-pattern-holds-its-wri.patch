@@ -1,0 +1,422 @@
+From fc321fb67fe9d3b12b8a28cb16528a3231eb224f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 21:40:09 +0000
+Subject: [PATCH 1/4] Audit: an accepted payer-policy pattern holds its
+ write-offs and denials
+
+The weekly self-audit now holds a line by the owner's decision when the owner accepted a payer-policy pattern for its
+code (rarely_paid.pattern_key: group, code and the period of the payer's rule). Detection deletes such an item
+(fold_payer_policy), so the line used to show as a gap with no item. The line is held only for the reasons the
+pattern's evidence named on the policy page (the 835s' and EMA's unpaid lines in rarely_paid:why), and every reason of
+a write-off must be among them. A date of service before the pattern's period, another payer group's code, a reason
+the evidence never named, or no evidence on file still count. The newer of the period's decision and the pair's
+decision wins, as rarely_paid.decision_for reads them.
+
+This covers EMA's automatic write-offs, the remittances' denials and a second payer's denial of the first payer's
+share (catalog AW6a, with the denial kind's DN8).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            |  72 ++++++--
+ tests/test_audit_more_writeoffs.py | 256 +++++++++++++++++++++++++++++
+ 2 files changed, 317 insertions(+), 11 deletions(-)
+ create mode 100644 tests/test_audit_more_writeoffs.py
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b65a9218..b8947a4e 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5847,6 +5847,12 @@ class _Facts:
+         self.plb: dict | None = None         # the payments' own adjustments, every dollar in a named bucket (_cov_fees)
+         self._claim_only: set[str] | None = None
+         self.accepts = _policy_accepts(conn)  # the patterns the owner's write-off policy accepts
++        # the owner's decisions on codes a payer almost never pays (rarely_paid.pattern_key: 'group|code|period|payer_policy',
++        # kept in the same meta key as the write-off patterns), read with the reasons their evidence named (policy_holds)
++        pol = meta_get(conn, "ema:writeoff_policy", {}) or {}
++        self.payer_policy: dict = ({k: v for k, v in pol.items() if str(k).endswith("|payer_policy") and isinstance(v, dict)}
++                                   if isinstance(pol, dict) else {})
++        self._named: dict[str, set] | None = None
+         self._c209: dict[tuple, int] | None = None
+         self._v25: set[tuple] | None = None
+         self._billed: dict[str, dict] = {}          # bill: {(code, date): lines its claim file billed} (billed_lines)
+@@ -5952,6 +5958,42 @@ class _Facts:
+         return any(k in self.accepts for k in _pattern_key({"payer_group": group, "procedure_code": code, "modifiers": mod,
+                                                              "carc": str(carc)}))
+ 
++    def policy_holds(self, group: str, code: str, svc: str, carcs: Iterable[Any]) -> bool:
++        """Whether the owner accepted the payer's policy for this code on this date of service (rarely_paid.pattern_key: the
++        period of the payer's rule where the research names one, read with the decision for the pair at every date, the
++        newer winning: rarely_paid.decision_for), for reasons that pattern's evidence named: detection deletes such an item
++        (fold_payer_policy), so the owner's decision holds the line. The evidence is what the owner's policy page shows
++        with the pattern (meta rarely_paid:why: the reasons on its unpaid lines, the 835s' and EMA's), and every reason of
++        the line must be among them. A date outside the period, another payer group's code, a reason the evidence never
++        named, or no evidence on file: not held (counted)."""
++        rs = {str(c).strip().upper() for c in carcs or () if c}
++        if not rs or not group or not code or not any(v.get("decision") == "accept" for v in self.payer_policy.values()):
++            return False
++        from . import rarely_paid as rp
++        key = rp.pattern_key(group, code, svc)
++        dec = rp.decision_for(self.payer_policy, key)
++        if not dec or dec.get("decision") != "accept":
++            return False
++        return rs <= (self._named_reasons(key) | self._named_reasons(rp.whole_key(key)))
++
++    def _named_reasons(self, key: str | None) -> set:
++        """The reason codes (CO-96 is '96') a payer-policy pattern's evidence named on its unpaid lines, read once per audit."""
++        if self._named is None:
++            from .rarely_paid import WHY_META
++            self._named = {}
++            why = meta_get(self.conn, WHY_META, {}) or {}
++            pairs = why.get("pairs") if isinstance(why, dict) else None
++            for k, p in (pairs.items() if isinstance(pairs, dict) else ()):
++                if not isinstance(p, dict):
++                    continue
++                got: set = set()
++                for src in (p, p.get("ema")):
++                    for r in (src.get("reasons") or ()) if isinstance(src, dict) else ():
++                        if isinstance(r, (list, tuple)) and r and isinstance(r[0], str):
++                            got.add(r[0].rpartition("-")[2].strip().upper())
++                self._named[str(k)] = got
++        return self._named.get(key or "", set())
++
+     def answers(self, key: tuple) -> list[tuple]:
+         if not self.has_835:
+             return []
+@@ -6112,7 +6154,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     allow (a second lesion: _Facts.billed_lines). With no usual amount on file (hole 1) the line is never sized by a guess: it is counted with its charge (in
+     the lines, not in the dollars), or, when some money came, counted apart as part paid with no usual payment to judge
+     it. A timely-filing denial (CO-29) waits for its proof (_cov_timely); a capitation denial (CO-24) is a denial like any
+-    other, and a pattern the owner's write-off policy accepts is held by that decision. A post-op visit (99024) has no fee,
++    other, and a pattern the owner's write-off policy accepts is held by that decision, as is a code the owner accepted as
++    the payer's policy for that date of service, for the reasons its evidence named (_Facts.policy_holds: detection
++    deletes such an item). A post-op visit (99024) has no fee,
+     and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
+     neither is money. A G2211 its payer denies under its G2211 policy is held by the owner's question for that payer and
+     year (G2211_DENIED: _line_entries). Dated by the payer's window from that answer: a line past it is counted past its
+@@ -6226,8 +6270,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+             from .stakes import g2211_who
+             ln["g2211"] = g2211_who({"payer_group": grp, "payer_name": payer, "payer_id": pid})
+         ln = _line_held(idx, ln)
+-        if ln["held"] is None and facts.accepted(grp, key[2], _first_mod(mods), carc):
+-            ln["held"] = "reason"               # a pattern the owner's write-off policy accepts: the owner decided
++        if ln["held"] is None and (facts.accepted(grp, key[2], _first_mod(mods), carc)
++                                   or facts.policy_holds(grp, key[2], key[1], (carc,))):
++            ln["held"] = "reason"               # a pattern the owner's write-off or payer policy accepts: the owner decided
+         if timely and deadline >= facts.today:
+             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
+                                  "facts": _rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi)})
+@@ -6256,7 +6301,8 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
+     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
+     newest answer moved (PR 1-3) less what any later payer paid (in an 835, or EMA's insurance money beyond the first
+     payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
+-    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid."""
++    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
++    of the second payer's policy for the code, for the reasons its evidence named, holds it (_Facts.policy_holds)."""
+     out = []
+     for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, _ck) in later.items():
+         if key in first_denied:
+@@ -6283,8 +6329,11 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
+         cents = max(0, min(int(charge), share - max(0, got)))
+         if cents <= 0:
+             continue
+-        ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc),
+-                                          "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline}))
++        ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
++                              "month": key[1][:7], "cents": cents, "deadline": deadline})
++        if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (carc,)):
++            ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
++        ln = facts.dated(ln)
+         if ln:
+             out.append(ln)
+     return out
+@@ -6301,9 +6350,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     money to collect, inside the window or past it). With no usual payment on file, such money is counted apart as part
+     paid with no usual payment to judge what is left, once per service (the denial rule may have counted it). One whose
+     only reason is timely filing waits for its proof (_cov_timely); a pattern the owner's write-off policy accepts is held
+-    by that decision. G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with
+-    modifier 25, or for 99024; the owner's G2211 question holds its payer's G2211). Dated by the payer's window from that
+-    day: a line past it is counted past its window. Its reasons are read as the denial rule reads them (CO-42 and B6 are
++    by that decision, as is a code the owner accepted as the payer's policy for that date of service when the pattern's
++    evidence named every reason of the line (_Facts.policy_holds). G2211 and the post-op visit are read as the denial
++    rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
++    G2211). Dated by the payer's window from that day: a line past it is counted past its window. Its reasons are read as the denial rule reads them (CO-42 and B6 are
+     routine: a line with only routine reasons is no denial); what the payer allowed onto the patient's share (the 835's
+     PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money) is the patient's, never the
+     payer's: with what came in it settles the line at 80% of the usual amount, and an open line is worth what both leave;
+@@ -6359,8 +6409,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+             from .stakes import g2211_who
+             who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
+         held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
+-        if held is None and any(facts.accepted(grp, key[2], "", c) for c in top):
+-            held = "reason"                     # a pattern the owner's write-off policy accepts: the owner decided
++        if held is None and (any(facts.accepted(grp, key[2], "", c) for c in top) or facts.policy_holds(grp, key[2], key[1], top)):
++            held = "reason"                     # a pattern the owner's write-off or payer policy accepts: the owner decided
+         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
+         # what is left beyond it: _one_per_kind)
+         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+new file mode 100644
+index 00000000..92d8971a
+--- /dev/null
++++ b/tests/test_audit_more_writeoffs.py
+@@ -0,0 +1,256 @@
++"""
++The weekly self-audit's rule for EMA's automatic write-offs (auto_written_off_appealable) and the denials beside it, read
++as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a and
++the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its evidence named.
++
++Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
++builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
++rule test runs on the server's file store, the compact store of the serverless host and that store's image opened again;
++every world on the file store and the compact store.
++"""
++from __future__ import annotations
++
++import datetime as dt
++import json
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import ema_checks as ec  # noqa: E402
++from remitwatch import ema_reports as er  # noqa: E402
++from remitwatch import rarely_paid as rp  # noqa: E402
++from remitwatch import selfcheck as sc  # noqa: E402
++from tests import ema_fixtures as F  # noqa: E402
++from tests.test_audit_money_rules import audit, denial, gaps, kind, usual  # noqa: E402,F401  (kind: a fixture)
++from tests.test_ema_wiring import adj, charge, items, ledger, load, pay, run  # noqa: E402,F401  (ledger: a fixture)
++from tests.test_ema_wiring import remit as remit_835  # noqa: E402
++from tests.test_selfcheck import ema_line, remit  # noqa: E402
++
++D = dt.date
++
++
++@pytest.fixture(autouse=True)
++def _env(monkeypatch):
++    """The environments of tests/test_audit_money_rules.py and tests/test_ema_wiring.py together: no live feed, no host's
++    settings, EMA's errors raised."""
++    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
++    monkeypatch.setenv("REMITWATCH_MODE", "server")
++    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
++    for k in ("VERCEL", "VERCEL_ENV", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_LEDGER",
++              "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES", "REMITWATCH_TODAY",
++              "REMITWATCH_MEMORY_BUDGET_MB", "REMITWATCH_MAX_SECONDS", "REMITWATCH_CYCLE_BUDGET_SECONDS", "REMITWATCH_STALE_DAYS",
++              "REMITWATCH_AUDIT_WASTED_ITEMS", "REMITWATCH_STATE_DIR", "DROPBOX_APP_KEY", "DROPBOX_APP_SECRET",
++              "DROPBOX_REFRESH_TOKEN", "SMTP_HOST", "REPORT_TO", "ALERT_WEBHOOK_URL", "TRIZETTO_SFTP_USER", "SRFAX_ACCESS_ID",
++              "CRON_SECRET"):
++        monkeypatch.delenv(k, raising=False)
++    sc._GROUPS.clear()
++    ec._LAST_POST.clear()
++
++
++@pytest.fixture(params=["file", "compact"])
++def kstore(request, tmp_path):
++    """A world's store: the server's file store, or the serverless host's compact in-memory store (tests/test_runlog.py's
++    compact_store), each salted as tests/test_ema_wiring.py salts its store."""
++    from tests.test_ema_wiring import SALT_HEX, _new_store
++    if request.param == "file":
++        s = _new_store(str(tmp_path / "kstore.sqlite"))
++    else:
++        from tests.test_runlog import compact_store
++        s = compact_store()
++        er.ensure_schema(s.conn)
++        s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
++        s.conn.commit()
++    yield s
++    s.close()
++
++CAT = "auto_written_off_appealable"
++TODAY = "2026-05-03"
++POSTED = "2026-03-28"                       # the payer's first answer, posted in EMA (and written off by its posting rule)
++BC = dict(payer="BLUE CROSS TEST", payer_id="BC001")     # an invented Blue Cross plan: the 'Anthem / BCBS' group
++OWNER_AT = "2026-04-01T15:00:00+00:00"
++
++
++# ------------------------------------------------------------------------------------------------------------ the world
++def written_off(c, link: int, *, svc: str = "2026-03-02", code: str = "77600", group: str = "Anthem / BCBS", kind: str = "commercial",
++                payer: str = "BLUE CROSS TEST", reasons=(("CO", "96", "other"),), charges: int = 40000, written: int = 40000,
++                posted: str = POSTED, bill: str | None = None, status_class: str = "denied", **kw) -> None:
++    """EMA claim `link`'s line for `code`: the payer's first answer posted `posted` and EMA's posting rule wrote off `written`
++    under the reasons given ((group, code, EMA's class), or with the payer that posted it, its cents and its day after
++    them)."""
++    ema_line(c, link, svc=svc, cpt=code, bill=bill if bill is not None else f"ZZ00T{link:04d}", payer_group=group, payer_kind=kind,
++             primary_payer=payer, charges=charges, ins_charges=charges, nonroutine=written, noncontractual=written,
++             balance=0, denial_first_posted=posted, first_charge_posted=svc, status_class=status_class, **kw)
++    for r in reasons:
++        grp, carc, cls = r[:3]
++        by, cents, day = (tuple(r[3:]) + (payer, written, posted)[len(r) - 3:])[:3]
++        c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
++                     first_posted, last_posted) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)""",
++                  (link, svc, code, grp, carc, cls, by, cents, day, day))
++    c.commit()
++
++
++def decide(c, key: str, decision: str = "accept", at: str = OWNER_AT) -> None:
++    """The owner's decision on a pattern (the Write-off policy page: meta ema:writeoff_policy), made at `at`."""
++    pol = sc.meta_get(c, ec.POLICY_KEY, {}) or {}
++    pol[key] = {"decision": decision, "by": "Owner Test", "at": at}
++    c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (ec.POLICY_KEY, json.dumps(pol)))
++    c.commit()
++
++
++def evidence(c, pairs: dict[str, tuple]) -> None:
++    """The run's evidence for payer-policy patterns (meta rarely_paid:why, what the owner's policy page shows): for each key,
++    the reasons on the 835's unpaid lines and on EMA's, as (code, lines) pairs."""
++    out = {}
++    for key, (on_835, on_ema) in pairs.items():
++        out[key] = {"answered": 6, "paid": 0, "unpaid": 6, "reasons": [list(r) for r in on_835]}
++        if on_ema:
++            out[key]["ema"] = {"answered": 3, "paid": 0, "reasons": [list(r) for r in on_ema]}
++    rp.save(c, out, at=OWNER_AT, run_id="r-test")
++    c.commit()
++
++
++def lines_of(kind, today: str = TODAY, categories=(CAT, "denial_in_window")) -> dict[str, list[tuple]]:
++    """The audit's lines of these kinds on each list: (key, category, cents)."""
++    kind.reopen()
++    audit(kind.conn, today)
++    return {lst: sorted((x["key"], x["category"], x["cents"]) for x in gaps(kind.conn, lst=lst) if x["category"] in categories)
++            for lst in ("gap", "listed", "held")}
++
++
++PERIOD = rp.pattern_key("Anthem / BCBS", "77600", "2026-03-02")      # 'Anthem / BCBS|77600|from 2026-01-01|payer_policy'
++WHOLE = rp.whole_key(PERIOD)                                          # 'Anthem / BCBS|77600||payer_policy'
++
++
++# ============================================================================== AW6a and DN8: an accepted payer-policy pattern
++def test_an_accepted_payer_policy_holds_a_write_off_of_its_code_for_the_reasons_its_evidence_named(kind):
++    """Blue Cross's 77600 (never payable from 2026 by the research: rarely_paid's period key). The owner accepted the
++    pattern after its evidence named CO-96 on the remittances' unpaid lines and CO-204 on EMA's: detection deletes such an
++    item (fold_payer_policy), so a write-off of a 2026 service for those reasons is held by the owner's decision. A service
++    of the year before (Dec 31: outside the period), another payer group's 77600, a reason the evidence never named, and a
++    line with a named reason beside one it never named still count."""
++    assert PERIOD == "Anthem / BCBS|77600|from 2026-01-01|payer_policy" and WHOLE == "Anthem / BCBS|77600||payer_policy"
++    c = kind.conn
++    usual(c, code="77600", paid=150, charge=400, **BC)
++    usual(c, code="77600", payer="CIGNA", payer_id="CG001", paid=150, charge=400, start=410)
++    written_off(c, 601)                                                          # held
++    written_off(c, 602, svc="2025-12-31")                                        # the year before the period: counts
++    written_off(c, 603, group="Cigna", payer="CIGNA")                            # another group's 77600: counts
++    written_off(c, 604, reasons=(("CO", "16", "info"),))                         # a reason never named: counts
++    written_off(c, 605, reasons=(("CO", "96", "other"), ("CO", "16", "info")))   # one reason never named: counts
++    written_off(c, 606, reasons=(("CO", "204", "other"),))                       # named on EMA's lines: held
++    written_off(c, 607, svc="2026-01-01")                                        # the period's first day: held
++    keys = {n: f"ZZ00T{n:04d}|{'2025-12-31' if n == 602 else '2026-01-01' if n == 607 else '2026-03-02'}|77600" for n in range(601, 608)}
++    before = lines_of(kind)
++    assert before["gap"] == sorted((keys[n], CAT, 15000) for n in range(601, 608)) and not before["held"]
++    decide(kind.conn, PERIOD)
++    evidence(kind.conn, {PERIOD: ((("CO-96", 6),), (("CO-204", 2),))})
++    after = lines_of(kind)
++    assert after["held"] == sorted((keys[n], CAT, 15000) for n in (601, 606, 607))
++    assert after["gap"] == sorted((keys[n], CAT, 15000) for n in (602, 603, 604, 605))
++
++
++def test_an_accepted_payer_policy_holds_the_remittances_denial_of_its_code_never_another_reason_or_date(kind):
++    """The same pattern on lines only the 835s hold (no EMA line): Blue Cross denied 77600 CO-96 (held once the owner
++    accepted it), CO-16 (a reason the evidence never named: counts) and CO-96 on a service of Dec 31, 2025 (counts)."""
++    c = kind.conn
++    usual(c, code="77600", paid=150, charge=400, **BC)
++    denial(c, 611, svc="2026-03-02", paid_on=POSTED, charge=400, code="77600", carc="96", **BC)
++    denial(c, 612, svc="2026-03-02", paid_on=POSTED, charge=400, code="77600", carc="16", **BC)
++    denial(c, 613, svc="2025-12-31", paid_on=POSTED, charge=400, code="77600", carc="96", **BC)
++    want = [("ZZ00T0611|2026-03-02|77600", "denial_in_window", 15000), ("ZZ00T0612|2026-03-02|77600", "denial_in_window", 15000),
++            ("ZZ00T0613|2025-12-31|77600", "denial_in_window", 15000)]
++    assert lines_of(kind)["gap"] == want
++    decide(kind.conn, PERIOD)
++    evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ())})
++    after = lines_of(kind)
++    assert after["held"] == want[:1] and after["gap"] == want[1:]
++
++
++def test_a_second_payers_denial_under_its_accepted_payer_policy_is_held(kind):
++    """Testcare (first) paid a 77600 and put $150 on the patient's deductible; Blue Cross, the second payer, denied that
++    share CO-96. The owner accepted Blue Cross's 77600 pattern for that reason: the second payer's denial is held too."""
++    c = kind.conn
++    usual(c, code="77600", paid=150, charge=400, **BC)
++    remit(c, "2026-03-20", "ZZ00T0614C001", [("77600", 400, 100, [("CO", "45", 150), ("PR", "1", 150)], "2026-03-02")])
++    remit(c, POSTED, "ZZ00T0614C001", [("77600", 400, 0, [("CO", "96", 150)], "2026-03-02")], status="2", **BC)
++    want = [("ZZ00T0614|2026-03-02|77600", "denial_in_window", 15000)]
++    assert lines_of(kind, categories=("denial_in_window",))["gap"] == want
++    decide(kind.conn, PERIOD)
++    evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ())})
++    after = lines_of(kind, categories=("denial_in_window",))
++    assert after["held"] == want and not after["gap"]
++
++
++def test_the_newer_of_the_owners_two_decisions_for_the_pair_decides(kind):
++    """A decision made for the pair at every date (the key with no period, before the owner's decision 4) covers each
++    period, and the newer of the two decisions wins (rarely_paid.decision_for): the whole pair accepted holds the 2025 and
++    the 2026 write-off; a later 'pursue' of the 2026 period counts the 2026 one again; a later accept of the period after a
++    pursue of the pair holds it again. With no evidence on file (no run named its reasons), nothing is held."""
++    c = kind.conn
++    usual(c, code="77600", paid=150, charge=400, **BC)
++    written_off(c, 621)
++    written_off(c, 622, svc="2025-06-02")
++    k26, k25 = "ZZ00T0621|2026-03-02|77600", "ZZ00T0622|2025-06-02|77600"
++    decide(c, WHOLE, at="2026-04-01T15:00:00+00:00")
++    assert lines_of(kind)["gap"] == [(k26, CAT, 15000), (k25, CAT, 15000)]              # no evidence: nothing named
++    evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ()), WHOLE: ((("CO-96", 9),), ())})
++    assert lines_of(kind)["held"] == [(k26, CAT, 15000), (k25, CAT, 15000)]
++    decide(kind.conn, PERIOD, "pursue", at="2026-04-02T15:00:00+00:00")
++    got = lines_of(kind)
++    assert got["held"] == [(k25, CAT, 15000)] and got["gap"] == [(k26, CAT, 15000)]
++    decide(kind.conn, WHOLE, "pursue", at="2026-04-03T15:00:00+00:00")
++    decide(kind.conn, PERIOD, "accept", at="2026-04-04T15:00:00+00:00")
++    got = lines_of(kind)
++    assert got["held"] == [(k26, CAT, 15000)] and got["gap"] == [(k25, CAT, 15000)]
++
++
++# ------------------------------------------------------------------------------------------------ the worlds, end to end
++P = F.PAYERS
++MC = "MEDICARE PART B TEST"
++
++
++def history(store, codes: dict, n: int = 5, start: int = 500, payer: str = "BLUE CROSS TEST", paid_on: str = "2026-02-10",
++            svc: str = "2026-02-02") -> None:
++    """n paid one-unit 835 lines per code from one payer: its group's usual amount. codes: {code: (charge $, paid $)}."""
++    for i in range(n):
++        lines = [(svc, code, chg, paid, [("CO", "45", chg - paid)]) for code, (chg, paid) in codes.items()]
++        remit_835(store, trace=F.check_no(start + i), paid_on=paid_on, payer=payer,
++                  claims=[{"pcn": F.claim_id(start + i), "lines": lines}])
++
++
++def later_charge(posted=D(2026, 5, 1), svc=D(2026, 3, 20)):
++    """A later charge on another EMA claim carries Production's as_of past the answers."""
++    return charge(F.link_no(99), cpt="99212", patient=3, svc=svc, posted=posted, status="Payment Pending")
++
++
++def world_lines(store, today: str, code: str, categories=(CAT, "denial_in_window")) -> dict[str, list[tuple]]:
++    """The weekly self-audit itself, then the lines of `code` of these kinds on each list: (key, category, cents)."""
++    sc.self_audit(store.conn, today=today, force=True, why=f"world-{today}")
++    return {lst: sorted((x["key"], x["category"], x["cents"]) for x in sc.audit_lists(store.conn, lst, limit=10_000)
++                        if x["category"] in categories and x["key"].endswith("|" + code))
++            for lst in ("gap", "listed", "held", "past_window")}
++
++
++def test_the_owners_accept_of_a_payer_policy_holds_the_line_its_run_took_off_the_list(kstore, ledger, tmp_path):
++    """The real run: Blue Cross denied 77600 CO-96 on its 835 of Mar 28 and EMA wrote it off at posting: listed. The owner
++    accepts the pattern on the policy page; the next run deletes the item (fold_payer_policy) and keeps the pattern's
++    evidence (CO-96 on its unpaid lines): the line is held by the owner's decision, never a gap with no item."""
++    s = "2026-03-02"
++    history(kstore, {"77600": (400, 150), "99213": (150, 90)}, svc="2025-06-02", paid_on="2025-06-20")
++    remit_835(kstore, trace=F.check_no(1), paid_on=POSTED,
++              claims=[{"pcn": F.claim_id(1), "lines": [(s, "77600", 400, 0, [("CO", "96", 400)])]}])
++    load(kstore, ledger, tmp_path, [charge(F.link_no(1), cpt="77600", amount=400), pay(F.link_no(1), F.check_no(1), 0, cpt="77600"),
++                                    adj(F.link_no(1), "CO-96", 400, cpt="77600"), later_charge()])
++    run(kstore, today=TODAY)
++    assert [f for f in items(kstore) if f["procedure_code"] == "77600"]
++    line = ("ZZ00T0001|2026-03-02|77600", CAT, 15000)
++    assert world_lines(kstore, TODAY, "77600")["listed"] == [line]
++    ec.set_policy(kstore.conn, PERIOD, "accept", "Owner Test")
++    run(kstore, today="2026-05-04")
++    assert not [f for f in items(kstore) if f["procedure_code"] == "77600"]
++    assert "CO-96" in [r[0] for r in sc.meta_get(kstore.conn, rp.WHY_META, {})["pairs"][PERIOD]["reasons"]]
++    got = world_lines(kstore, "2026-05-04", "77600")
++    assert got["held"] == [line] and not got["gap"] and not got["listed"]
+-- 
+2.43.0
+

@@ -1,0 +1,640 @@
+From 675ec53f631ac5de3dada6340e46b686d051a198 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 21:48:22 +0000
+Subject: [PATCH 1/3] Audit: a denial or takeback of a claim the practice
+ voided is counted apart (DN9, TB12)
+
+The weekly self-audit counted a denial as money on the table when the practice
+had withdrawn the claim since: it voided the claim with an 837 (frequency 8,
+nothing sent after), the denying answer is the payer's answer to a void
+(CLP09 8), a later void answer of the same claim id from the same payer has
+nothing answered after it, or EMA voided the charge or moved it to another
+claim. Nothing is left to recover on such a line.
+
+The audit now reads what the practice withdrew once per bill, the way
+detection's void reading does (_Facts.withdrawn, void_of, charge_off), and:
+- counts a voided or moved line apart in its row (voided_n, voided_cents and,
+  for a line no usual payment sizes, voided_charge_cents), never as a gap;
+- holds a charge a person removed in EMA (charge 0, units 0, no money on it,
+  not rebilled) by that person's decision;
+- reads a takeback of a voided claim's payment the same way (TB12: one call
+  at the top of _cov_takebacks; the takeback is counted apart).
+
+A void before the denial, a claim sent again after the void, another payer's
+void or another service's void leaves the line counted as before. This only
+removes gaps or holds them; it never counts a line the audit did not count.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py          | 217 +++++++++++++++++++++-
+ tests/test_audit_more_denials.py | 300 +++++++++++++++++++++++++++++++
+ 2 files changed, 508 insertions(+), 9 deletions(-)
+ create mode 100644 tests/test_audit_more_denials.py
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b65a9218..75c90187 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5401,11 +5401,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # what a rule counts apart from its lines, never a line and never in the dollars on the table (each row's own figures):
+ # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
+ # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
+-# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
++# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
++# line on a claim the practice voided or whose charge EMA voided or moved to another claim (voided: nothing to recover
++# there, its worth or, with no usual payment to size it, its charge: _Facts.unvoided)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+-                "not_chased_n", "not_chased_cents")
++                "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -5835,7 +5837,9 @@ class _Facts:
+     """What the self-audit reads once, by service (bill, date of service, code), from the raw tables: EMA's lines (the
+     store's lean summaries), the 835 answers of 2025+ service, each payer group's pay share and usual amount per code; and
+     what its rules hand on: the lines past their window (counted, never dropped), the timely-filing lines waiting for their
+-    proof, what a rule counted apart from its lines (NOTE_FIGURES), and the account of the payments' own adjustments."""
++    proof, what a rule counted apart from its lines (NOTE_FIGURES), and the account of the payments' own adjustments. One
++    reading of what the practice withdrew (a claim it voided, a charge EMA voided, moved or a person removed: withdrawn,
++    void_of, charge_off), read once per bill from the claims and the claim files, serves the denials and the takebacks."""
+ 
+     def __init__(self, conn: sqlite3.Connection, today: str):
+         self.conn, self.today = conn, today
+@@ -5851,6 +5855,13 @@ class _Facts:
+         self._v25: set[tuple] | None = None
+         self._billed: dict[str, dict] = {}          # bill: {(code, date): lines its claim file billed} (billed_lines)
+         self._has_837: bool | None = None
++        self._claims: dict[str, list] = {}          # bill: its claims in the remittances (claims_of)
++        self._sends: dict[str, list] = {}           # bill: its claim files' sends (sends_of)
++        self._has_c837: bool | None = None
++        self._ecols: set[str] | None = None
++        # (category, line key): how the practice withdrew the line's service, for a rule that hands it to dated (a takeback
++        # of a voided claim's payment: void_takebacks)
++        self.withdrawn_lines: dict[tuple, str] = {}
+         # an EMA claim number's bill: from the map (835 claims) and from the A/R's claim ids (claims no 835 answered)
+         self.bill_of_link: dict[int, str] = _link_bills(conn)
+         if _has_table(conn, "ema_lines"):
+@@ -6033,9 +6044,179 @@ class _Facts:
+         for k, v in figures.items():
+             c[k] += int(v or 0)
+ 
++    def claims_of(self, b: str) -> list[tuple]:
++        """A bill's claims in the remittances not superseded (every claim id of it, every payer): [(claim, claim id,
++        frequency code, day, status, trace, payer, filing indicator, the payer's claim number)], read once per bill by the
++        claim-id index when first asked (archive_rules reads a bill's claims the same way)."""
++        got = self._claims.get(b)
++        if got is None:
++            got = self._claims[b] = []
++            if self.has_835 and b:
++                for row in self.conn.execute(
++                        """SELECT c.claim_key, c.patient_control_number, TRIM(COALESCE(c.claim_frequency_code, '')),
++                                  COALESCE(c.payment_date, t.payment_date, ''), c.claim_status_code, t.trace_number,
++                                  COALESCE(c.payer_name, t.payer_name), c.claim_filing_indicator,
++                                  TRIM(COALESCE(c.payer_claim_control_number, ''))
++                           FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
++                           WHERE COALESCE(t.superseded, 0) = 0 AND c.patient_control_number >= ? AND c.patient_control_number < ?""",
++                        (b, b + "~")):
++                    if bill_of(row[1]) == b:
++                        got.append(tuple(row))
++        return got
++
++    def sends_of(self, b: str) -> list[tuple]:
++        """A bill's claim files (837: every claim id of it, every payer), each with the services its lines list, both read
++        by the claim-id index: [(day sent, frequency code, claim id, original reference, payer group, {(code, date)})], read
++        once per bill when first asked; [] with no claim file on file. The payer group is the payer name's, as detection
++        reads a send's (normalize_payer, blank when it names none)."""
++        got = self._sends.get(b)
++        if got is None:
++            got = self._sends[b] = []
++            if self._has_c837 is None:
++                self._has_c837 = _has_table(self.conn, "claims_837") and _has_table(self.conn, "lines_837")
++            if b and self._has_c837:
++                from .codes import normalize_payer
++                svcs: dict[str, set] = defaultdict(set)
++                for k837, code, dos in self.conn.execute(
++                        """SELECT claim_837_key, procedure_code, service_date FROM lines_837
++                           WHERE patient_control_number >= ? AND patient_control_number < ?""", (b, b + "~")):
++                    if code:
++                        svcs[k837].add((code, str(dos or "")[:10]))
++                for k837, pcn, bht, freq, ref, pname in self.conn.execute(
++                        """SELECT claim_837_key, patient_control_number, bht_created, TRIM(COALESCE(frequency_code, '')),
++                                  TRIM(COALESCE(original_reference_number, '')), payer_name FROM claims_837
++                           WHERE patient_control_number >= ? AND patient_control_number < ?""", (b, b + "~")):
++                    if bht and bill_of(pcn) == b:
++                        day, grp = _d(bht), normalize_payer(pname)[0] if pname else ""
++                        got.append((day.isoformat() if day else "", freq, pcn, ref, "" if grp == "Unknown" else grp,
++                                    svcs.get(k837, set())))
++        return got
++
++    def void_of(self, key: tuple, pcn: Any, since: str, grp: str, pccn: str) -> bool:
++        """Whether the practice voided the claim that answered a service since that answer, as detection's _voided_services
++        reads it: the newest claim file since `since` that names the claim (its claim id `pcn`; one whose original reference
++        is the payer's claim number `pccn`; or one to the same payer group `grp` listing the service's code and date) is a
++        void (frequency 8) with nothing else sent for it that day or later (a void and a new claim the same day is a
++        replacement); or EMA's lines of the service show its charge voided (every line a void, the charges netting to
++        nothing: a posted void, not a status alone)."""
++        mine = [(day, freq) for day, freq, x, ref, g, svcs in self.sends_of(key[0])
++                if (pcn and x == pcn) or (pccn and ref == pccn) or (grp and g == grp and (key[2], key[1]) in svcs)]
++        last = max((day for day, freq in mine if freq == "8" and day and day >= (since or "")), default=None)
++        if last and not any(freq != "8" and day >= last for day, freq in mine):
++            return True
++        e = self.ema.get(key)
++        return bool(e) and e["status"] == {"void"} and e["charges"] <= 0
++
++    def charge_off(self, key: tuple, pcn: Any, carc: Any) -> str | None:
++        """EMA took a denied service's charge off its claim, as the states read it (settled.charge_reversed): every EMA line
++        of the service holds no charge, no units, no money and no adjustment, and carried the charge first (or the payer's
++        reason named another payer: the visit billed on another claim to the right one). 'moved' when the service is billed
++        again (the same patient's line of the day and code on another EMA claim with a charge, or a claim file of the bill
++        under another claim id listing it, not a void: settled._rebill); else 'removed' where every line carried the charge
++        first (a person removed it: on the owner's report of staff write-offs); else None."""
++        e = self.ema.get(key)
++        if not e or e["charges"] != 0:
++            return None
++        from .settled import MOVED_CARCS
++        if self._ecols is None:
++            self._ecols = set(_cols(self.conn, "ema_lines"))
++        cols = ("link", "svc", "cpt", "charges", "units", "first_charge_posted", "ins_paid", "pat_paid_joined", "pat_adj_joined",
++                "contractual", "noncontractual", "balance", "person")
++        sel = ", ".join(c if c in self._ecols else "NULL" for c in cols)
++        lines = [r for link in sorted(set(e["links"])) for r in self.conn.execute(
++            f"SELECT {sel} FROM ema_lines WHERE link = ? AND substr(svc, 1, 10) = ? AND COALESCE(cpt, '') = ?", (link, key[1], key[2]))]
++        moved = str(carc or "") in MOVED_CARCS
++        if not lines or any((charges or 0) != 0 or (units or 0) != 0 or not (first or moved) or any((ins, pp, pa, con, non))
++                            or (bal or 0) != 0 for _l, _s, _c, charges, units, first, ins, pp, pa, con, non, bal, _p in lines):
++            return None
++        for link, svc, cpt, *_x, person in lines:
++            if person is not None and self.conn.execute(
++                    """SELECT 1 FROM ema_lines WHERE person = ? AND svc = ? AND cpt = ? AND link <> ? AND COALESCE(charges, 0) > 0
++                       LIMIT 1""", (person, svc, cpt, link)).fetchone():
++                return "moved"
++        if any(x != pcn and freq != "8" and (key[2], key[1]) in svcs for _day, freq, x, _r, _g, svcs in self.sends_of(key[0])):
++            return "moved"
++        return "removed" if all(first for _l, _s, _c, _ch, _u, first, *_x in lines) else None
++
++    def withdrawn(self, key: tuple, since: str, grp: str, ck: Any, carc: Any = None) -> str | None:
++        """How the practice withdrew a denied service, as detection and the states read it (DN9): 'voided' when the denying
++        answer is the payer's answer to the practice's void (frequency 8: detection makes no item of it, T-N5), when the
++        payer answered a void of the same claim id after it and nothing on the bill was answered since but a void or a
++        reversal (archive rule h), or when the practice voided the claim since (void_of); 'moved' or 'removed' when EMA
++        took the charge off the claim (charge_off); None otherwise."""
++        cls = self.claims_of(key[0])
++        me = next((x for x in cls if x[0] == ck), None)
++        if me is None:
++            return None
++        if me[2] == "8":
++            return "voided"
++        g, kind = _group_kind(me[6], me[7])
++        from .detect import MANY_PAYER_GROUPS
++
++        def one_payer(x: tuple) -> bool:
++            # archive_rules._same_payer_loose: the same payer name, or one payer group (not one that holds many payers),
++            # never two plans of one company
++            xg, xk = _group_kind(x[6], x[7])
++            if xk != kind and "other" not in (xk, kind):
++                return False
++            return " ".join(str(x[6] or "").upper().split()) == " ".join(str(me[6] or "").upper().split()) \
++                or (xg == g and g not in MANY_PAYER_GROUPS and g != "Unknown")
++        voids = [x for x in cls if x[1] == me[1] and x[2] == "8" and x[0] != me[0] and one_payer(x)
++                 and (x[3] > me[3] or (x[3] == me[3] and x[5] != me[5]))]
++        if voids:
++            v = max(voids, key=lambda x: (x[3], x[5] or ""))
++            if not any(x[2] != "8" and x[4] != "22" and x[3] > v[3] for x in cls):
++                return "voided"
++        if self.void_of(key, me[1], since, grp, me[8]):
++            return "voided"
++        return self.charge_off(key, me[1], carc)
++
++    def unvoided(self, ln: dict, how: str | None) -> dict | None:
++        """A line as the practice's withdrawal leaves it (DN9, TB12): a service it voided, or whose charge EMA voided or
++        moved to another claim, is no money to recover there: counted apart in its row inside its window (the line's worth,
++        or its charge where no usual payment sizes it), never a line, and nothing past its window (no money was lost to a
++        deadline). A charge a person removed in EMA is that person's decision: the line is held by it. Any other line as
++        it is."""
++        if how in ("voided", "moved"):
++            if (ln.get("deadline") or "") >= self.today:
++                sized = ln.get("sized", True) is not False
++                self.note(ln["category"], voided_n=1, voided_cents=int(ln.get("cents") or 0) if sized else 0,
++                          voided_charge_cents=0 if sized else int(_charge_of(ln) or 0))
++            return None
++        if how == "removed" and ln.get("held") is None:
++            ln["held"] = "reason"
++        return ln
++
++    def void_takebacks(self) -> None:
++        """TB12: a payer's takeback of a payment whose claim the practice voided since answers the void, as detection reads
++        it (detect._voided_services, read with the payment taken back: no TAKEBACK item). The payment taken back is the
++        newest payment of the service on or before its first takeback; a service whose claim void_of reads voided is handed
++        to dated (withdrawn_lines), which counts its takeback line apart."""
++        if not self.has_835:
++            return
++        paid: dict[tuple, tuple] = {}
++        for b, svc, code, day, ck, payer, cfi in self.conn.execute(
++                """SELECT s.bill, s.svc, s.code, s.paid_on, s.ck, s.payer, s.cfi FROM temp.sc_svc s
++                   JOIN (SELECT bill, svc, code, MIN(paid_on) AS first FROM temp.sc_svc WHERE paid < 0 GROUP BY bill, svc, code) k
++                     ON k.bill = s.bill AND k.svc = s.svc AND k.code = s.code
++                   WHERE s.paid > 0 AND s.paid_on <= k.first"""):
++            key = (b, str(svc)[:10], code)
++            if b and (key not in paid or str(day) > paid[key][0]):
++                paid[key] = (str(day), ck, payer, cfi)
++        for key, (day, ck, payer, cfi) in paid.items():
++            me = next((x for x in self.claims_of(key[0]) if x[0] == ck), None)
++            if me and self.void_of(key, me[1], day, _group_kind(payer, cfi)[0], me[8]):
++                self.withdrawn_lines[("taken_back_in_window", "|".join(key))] = "voided"
++
+     def dated(self, ln: dict) -> dict | None:
+         """A line inside its window as it is. One whose window closed (by RemitWatch's own window rules, codes.py's) is
+-        counted past its window (self.past: never on the table, never dropped: hole 4). None for a line no window dates."""
++        counted past its window (self.past: never on the table, never dropped: hole 4). None for a line no window dates.
++        A line its rule handed to the practice's withdrawal reading (withdrawn_lines) is first read by it (unvoided)."""
++        how = self.withdrawn_lines.get((ln.get("category"), ln.get("key")))
++        if how:
++            ln = self.unvoided(ln, how)
++            if ln is None:
++                return None
+         d = ln.get("deadline")
+         if not d:
+             return None
+@@ -6116,7 +6297,10 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
+     neither is money. A G2211 its payer denies under its G2211 policy is held by the owner's question for that payer and
+     year (G2211_DENIED: _line_entries). Dated by the payer's window from that answer: a line past it is counted past its
+-    window (_Facts.dated). A second payer's denial of the share the first payer left it is a denial too (_second_denials)."""
++    window (_Facts.dated). A second payer's denial of the share the first payer left it is a denial too (_second_denials).
++    A claim the practice withdrew since the denial (it voided the claim, or the denying answer is the payer's answer to a
++    void; or EMA voided the charge or moved it to another claim) has nothing to recover: counted apart in the row, never a
++    line; a charge a person removed in EMA is held by that decision (_Facts.withdrawn: DN9)."""
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+@@ -6228,6 +6412,11 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         ln = _line_held(idx, ln)
+         if ln["held"] is None and facts.accepted(grp, key[2], _first_mod(mods), carc):
+             ln["held"] = "reason"               # a pattern the owner's write-off policy accepts: the owner decided
++        # a claim the practice withdrew since the denial (voided, or its charge voided or moved to another claim in EMA) has
++        # nothing to recover: counted apart, never a line; a charge a person removed in EMA is held by that decision (DN9)
++        ln = facts.unvoided(ln, facts.withdrawn(key, str(paid_on), grp, ck, carc))
++        if ln is None:
++            continue
+         if timely and deadline >= facts.today:
+             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
+                                  "facts": _rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi)})
+@@ -6256,9 +6445,10 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
+     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
+     newest answer moved (PR 1-3) less what any later payer paid (in an 835, or EMA's insurance money beyond the first
+     payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
+-    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid."""
++    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. A claim the practice
++    withdrew since the second payer's answer is read as the first payer's denial is (_Facts.withdrawn: DN9)."""
+     out = []
+-    for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, _ck) in later.items():
++    for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in later.items():
+         if key in first_denied:
+             continue
+         e = facts.ema.get(key) or {}
+@@ -6283,8 +6473,10 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
+         cents = max(0, min(int(charge), share - max(0, got)))
+         if cents <= 0:
+             continue
+-        ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc),
+-                                          "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline}))
++        ln = facts.unvoided(_line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc),
++                                             "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline}),
++                            facts.withdrawn(key, str(paid_on), grp, ck, carc))
++        ln = facts.dated(ln) if ln else None
+         if ln:
+             out.append(ln)
+     return out
+@@ -7351,6 +7543,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     run's own 835 table (no new pass over the store). The recoupments a payer takes from whole payments (PLB WO, FB, J1)
+     are counted in the account of the payments' own adjustments (_cov_fees), not judged claim by claim here: that needs
+     detection's ledger of what each took (ledger_taken)."""
++    facts.void_takebacks()      # TB12: a takeback of a voided claim's payment answers the void (counted apart: _Facts.dated)
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+@@ -8023,6 +8216,12 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+         out.append(f"{_dollars(r['moved_cents'])} on {_lines_word(r['moved_n'])}: EMA posted this money under the right check, "
+                    "but to other lines or claims. Move the postings to the right lines in EMA; it is not money to recover "
+                    "and is never counted in the money on the table.")
++    if r.get("voided_n"):
++        # the lines' worth, and the charge of those no usual payment sizes (never "$0")
++        parts = [x for x in (_dollars(r["voided_cents"]) if _num(r.get("voided_cents")) else "",
++                             f"{_dollars(r['voided_charge_cents'])} charged" if _num(r.get("voided_charge_cents")) else "") if x]
++        out.append(f"{_lines_word(r['voided_n'])} on claims the practice voided, or whose charge EMA voided or moved to another "
++                   f"claim{' (' + ' and '.join(parts) + ')' if parts else ''}: nothing to recover there; not counted.")
+     p = r.get("past") or {}
+     if p.get("n"):
+         out.append(f"Past its window: {_past_words(p)}.")
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+new file mode 100644
+index 00000000..7f6c6134
+--- /dev/null
++++ b/tests/test_audit_more_denials.py
+@@ -0,0 +1,300 @@
++"""
++Money on the table, the denials the weekly self-audit counted that no one can recover (plans/progress/money-gaps.md, the
++denials group): a claim the practice voided after the denial, or whose charge EMA voided, moved to another claim or
++removed (DN9), and a takeback of a voided claim's payment (TB12).
++
++Invented data only (tests/test_selfcheck.py's builders): made-up claim ids, payers and amounts. Every rule test runs on the
++server's file store, the compact store of the serverless host and that store's image opened again.
++"""
++from __future__ import annotations
++
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import selfcheck as sc  # noqa: E402
++from remitwatch.detect import Detector  # noqa: E402
++from tests.test_audit_money_rules import (SVC, _env, _paid_then_taken, audit, denial, gaps, kind, usual)  # noqa: E402,F401
++from tests.test_selfcheck import TODAY, ema_line, remit  # noqa: E402
++
++BILL = "ZZ00T0951"
++CLAIM = BILL + "C001"
++KEY = f"{BILL}|{SVC}|99213"
++TB_TODAY, TB_SVC = "2026-06-01", "2026-03-02"
++TB_KEY = f"ZZ00T0021|{TB_SVC}|99213"
++
++
++def send(c, key: str, pcn: str, day: str, freq: str = "1", codes: tuple = ("99213",), payer: str = "TESTCARE HEALTH",
++         ref: str | None = None, svc: str = SVC) -> None:
++    """A claim file (837) the practice sent on `day`: one $150 line per code on `svc`, `freq` its frequency (1 a new claim, 7
++    a replacement, 8 a void), `ref` the payer's claim number it names."""
++    from remitwatch import x12_837
++    x12_837.ensure_schema(c)
++    c.execute("""INSERT INTO claims_837 (claim_837_key, bht_created, patient_control_number, total_charge_cents, frequency_code,
++                 payer_name, service_date, filing_indicator, original_reference_number) VALUES (?,?,?,?,?,?,?,?,?)""",
++              (key, day + "T10:00:00", pcn, 15000 * len(codes), freq, payer, svc, "CI", ref))
++    for j, code in enumerate(codes):
++        c.execute("""INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code,
++                     charge_cents, units, service_date) VALUES (?,?,?,?,?,?,?,?)""", (f"{key}L{j}", key, pcn, j + 1, code, 15000, 1, svc))
++    c.commit()
++
++
++def void_answer(c, line_key: str) -> None:
++    """The payer's answer of this line's claim is its answer to the practice's void (CLP09 8)."""
++    c.execute("UPDATE claims SET claim_frequency_code = '8' WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)",
++              (line_key,))
++    c.commit()
++
++
++def _denied(c) -> str:
++    """The payer's usual $90 for 99213, and its CO-16 denial of the Sep 20 visit on Oct 1 (no item works it: a gap today)."""
++    usual(c)
++    return denial(c, 951, carc="16")
++
++
++def _row(kind, today: str = TODAY, row: str = "denials") -> dict:
++    kind.reopen()
++    return audit(kind.conn, today)["rows"][row]
++
++
++def _words(kind, today: str = TODAY, row: str = "denials") -> str:
++    return " ".join(next(x for x in sc.money_table(kind.conn, today)["latest"]["rows"] if x["key"] == row)["notes"])
++
++
++def _apart(r: dict) -> tuple:
++    """(gap lines, gap dollars, lines counted apart as withdrawn, their dollars)."""
++    return r["gap_n"], r["gap_cents"], r.get("voided_n", 0), r.get("voided_cents", 0)
++
++
++# ======================================================================== DN9: the practice's void of the denied claim
++@pytest.mark.parametrize("sends, apart", [
++    ([("K1", CLAIM, "2026-09-22", "1"), ("K2", CLAIM, "2026-10-05", "8")], True),
++    ([("K2", CLAIM, "2026-10-01", "8")], True),                                     # the void the day of the denial
++    ([("K2", CLAIM, "2026-09-25", "8")], False),                                    # a void before the denial withdraws nothing it says
++    ([("K2", CLAIM, "2026-10-05", "8"), ("K3", CLAIM, "2026-10-09", "1")], False),  # voided, then sent again
++    ([("K2", CLAIM, "2026-10-05", "8"), ("K3", BILL + "C002", "2026-10-05", "1")], False),   # a void and a new claim that day
++    ([("K2", BILL + "C002", "2026-10-05", "8")], True),                             # another claim id to the payer, listing it
++    ([("K2", BILL + "C002", "2026-10-05", "8", ("99213",), "OTHERPLAN HEALTH")], False),     # another payer's claim voided
++    ([("K2", BILL + "C002", "2026-10-05", "8", ("99214",))], False),                # a void of another service
++    ([("K2", "ZZ00T09512C001", "2026-10-05", "8")], False),                         # another bill whose id begins with this one
++    ([("K2", BILL + "C003", "2026-10-05", "8", ("99214",), "OTHERPLAN HEALTH", "ZZPCCN0951")], True),   # names the payer's number
++], ids=["void_after", "void_the_same_day", "void_before", "void_then_sent_again", "void_and_a_new_claim_the_same_day",
++        "void_under_another_claim_id", "void_to_another_payer", "void_of_another_service", "another_bill", "void_by_reference"])
++def test_a_denial_of_a_claim_the_practice_voided_since_is_counted_apart_never_a_gap(kind, sends, apart):
++    """The newest 837 send since the denial that names the claim (its claim id, the payer's claim number, or a send to the
++    same payer listing the service) is a void with nothing sent after it (a void and a new claim the same day is a
++    replacement): the claim is withdrawn, as detection's _voided_services reads it. Counted apart in the row, at the line's
++    worth, never a gap; anything else leaves the denial a gap as before."""
++    c = kind.conn
++    _denied(c)
++    c.execute("UPDATE claims SET payer_claim_control_number = 'ZZPCCN0951' WHERE patient_control_number = ?", (CLAIM,))
++    c.commit()
++    for s in sends:
++        send(c, *s)
++    r = _row(kind)
++    assert _apart(r) == ((0, 0, 1, 9000) if apart else (1, 9000, 0, 0))
++    assert [x["key"] for x in gaps(kind.conn, "denials")] == ([] if apart else [KEY])
++    assert kind.conn.execute("SELECT COUNT(*) FROM selfcheck_audit_items WHERE key = ?", (KEY,)).fetchone()[0] == (0 if apart else 1)
++
++
++def test_the_row_says_the_voided_denials_and_their_dollars(kind):
++    c = kind.conn
++    _denied(c)
++    send(c, "K2", CLAIM, "2026-10-05", "8")
++    r = _row(kind)
++    assert (r["voided_n"], r["voided_cents"], r["voided_charge_cents"]) == (1, 9000, 0)
++    words = _words(kind)
++    assert "1 line on claims the practice voided" in words and "($90)" in words and "not counted" in words, words
++    t = audit(kind.conn)["totals"]
++    assert (t["on_table_cents"], t["voided_n"], t["voided_cents"]) == (0, 1, 9000)
++
++
++def test_a_voided_denial_with_no_usual_payment_is_counted_apart_with_its_charge(kind):
++    c = kind.conn
++    denial(c, 951, carc="16")               # no usual payment on file: never sized, counted with its charge
++    send(c, "K2", CLAIM, "2026-10-05", "8")
++    r = _row(kind)
++    assert (r["gap_n"], r["voided_n"], r["voided_cents"], r["voided_charge_cents"]) == (0, 1, 0, 15000)
++    assert "($150 charged)" in _words(kind)
++
++
++def test_a_voided_denial_past_its_window_is_neither_lost_nor_counted_apart(kind):
++    """A claim the practice withdrew is no money lost to a deadline, and the row counts apart only what is inside its window
++    (as its other notes do)."""
++    c = kind.conn
++    usual(c)
++    denial(c, 951, svc="2025-03-03", paid_on="2025-03-20", carc="16")
++    send(c, "K2", CLAIM, "2025-04-01", "8", svc="2025-03-03")
++    kind.reopen()
++    a = audit(kind.conn)
++    r = a["rows"]["denials"]
++    assert (r["gap_n"], r["voided_n"], r["voided_cents"]) == (0, 0, 0)
++    assert "denials" not in a["past_window"]
++
++
++def test_the_payers_answer_to_the_void_withdraws_the_claim(kind):
++    """dn9b: the denying answer is the payer's answer to the practice's void (CLP09 8): detection makes no item of it (T-N5)
++    and nothing in it is owed. Counted apart, never a gap."""
++    c = kind.conn
++    void_answer(c, _denied(c))
++    assert _apart(_row(kind)) == (0, 0, 1, 9000)
++
++
++@pytest.mark.parametrize("after, apart", [(None, True), ("another_claim_answered", False), ("another_payers_void", False)])
++def test_a_later_answer_to_the_void_of_the_claim_withdraws_it(kind, after, apart):
++    """Archive rule h: the payer answered the practice's void (CLP09 8) of the denied claim id after the denial, and nothing
++    on the bill was answered since (but a void or a reversal): withdrawn. Another claim of the bill answered after the void,
++    or a void another payer answered, leaves the denial standing."""
++    c = kind.conn
++    _denied(c)
++    payer = dict(payer="OTHERPLAN HEALTH", payer_id="OP001") if after == "another_payers_void" else {}
++    void_answer(c, remit(c, "2026-10-20", CLAIM, [("99213", 150, 0, [], SVC)], **payer)[0])
++    if after == "another_claim_answered":
++        remit(c, "2026-11-02", BILL + "C002", [("99212", 120, 50, [("CO", "45", 70)], SVC)])
++    assert _apart(_row(kind)) == ((0, 0, 1, 9000) if apart else (1, 9000, 0, 0))
++
++
++def test_a_second_payers_denial_of_a_claim_voided_since_is_counted_apart(kind):
++    """A second payer's denial of the share the first payer left it (_second_denials) reads the same void."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-10-01", CLAIM, [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], SVC, {"allowed": 90})])
++    remit(c, "2026-10-15", CLAIM, [("99213", 150, 0, [("CO", "16", 18)], SVC)], payer="OTHERPLAN HEALTH", payer_id="OP001",
++          status="2")
++    assert _apart(_row(kind)) == (1, 1800, 0, 0)
++    send(kind.conn, "K2", CLAIM, "2026-10-20", "8", payer="OTHERPLAN HEALTH")
++    assert _apart(_row(kind)) == (0, 0, 1, 1800)
++
++
++# ========================================================================== DN9: EMA's charge voided, moved or removed
++def _ema(c, link: int = 951, bill: str = BILL, **kw) -> None:
++    row = dict(svc=SVC, cpt="99213", bill=bill, claim_id=bill + "C001", charges=0, ins_charges=0, units=0, balance=0,
++               first_charge_posted="2026-09-21", last_posted="2026-10-03", status="Payment Pending", status_class="pending",
++               person=951001)
++    row.update(kw)
++    ema_line(c, link, **row)
++
++
++@pytest.mark.parametrize("ema, apart", [
++    (dict(status="Inactive/Voided", status_class="void"), True),                                 # EMA's charge voided
++    (dict(status="Inactive/Voided", status_class="void", charges=15000, balance=15000, units=1), False),   # the charge stands
++])
++def test_a_denial_whose_charge_ema_voided_is_counted_apart(kind, ema, apart):
++    """Every EMA line of the service a void and the charges netting to nothing: the charge is withdrawn (_voided_services'
++    EMA branch). A void status over a charge that still stands withdraws nothing."""
++    c = kind.conn
++    _denied(c)
++    _ema(c, **ema)
++    r = _row(kind)
++    assert _apart(r) == ((0, 0, 1, 9000) if apart else (1, 9000, 0, 0))
++    assert (r["held_n"], r["held_cents"]) == (0, 0)
++
++
++@pytest.mark.parametrize("how", ["ema_line_of_the_same_patient", "837_under_another_claim_id"])
++def test_a_denial_whose_charge_ema_moved_to_another_claim_is_counted_apart(kind, how):
++    """EMA's line holds no charge, no units and no money, and the service is billed again: the same patient's line of the
++    day and code on another EMA claim, or an 837 of the bill under another claim id (settled.charge_reversed's
++    charge_moved). Its money is followed on the new bill: counted apart, never a gap."""
++    c = kind.conn
++    _denied(c)
++    _ema(c)
++    if how == "ema_line_of_the_same_patient":
++        _ema(c, link=952, bill="ZZ00T0952", charges=15000, ins_charges=15000, units=1, balance=15000, first_charge_posted="2026-10-03")
++    else:
++        send(c, "K3", BILL + "C002", "2026-10-03", "1")
++    assert _apart(_row(kind)) == (0, 0, 1, 9000)
++
++
++def test_a_denial_whose_charge_a_person_removed_in_ema_is_held_by_that_decision(kind):
++    """EMA's line holds no charge, no units and no money, and no new bill of the service is on file: a person removed the
++    charge (charge_removed, on the owner's report of staff write-offs). Held by that decision, never a gap."""
++    c = kind.conn
++    _denied(c)
++    _ema(c)
++    # another patient's line of the day and code on another claim is no new bill of this one
++    _ema(c, link=953, bill="ZZ00T0953", charges=15000, ins_charges=15000, units=1, balance=15000, person=953001)
++    r = _row(kind)
++    assert (r["gap_n"], r["held_n"], r["held_cents"], r["voided_n"]) == (0, 1, 9000, 0)
++    assert [x["key"] for x in gaps(kind.conn, "denials", "held")] == [KEY]
++
++
++@pytest.mark.parametrize("ema", [
++    dict(units=1),                                                       # units left on the line: no reversal
++    dict(contractual=6000),                                              # an adjustment on it
++    dict(balance=-500),                                                  # a credit on it
++    dict(first_charge_posted=None),                                      # never carried the charge, not a moved reason
++])
++def test_a_zero_charge_line_that_is_no_reversal_leaves_the_denial_a_gap(kind, ema):
++    c = kind.conn
++    _denied(c)
++    _ema(c, **ema)
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"], r["held_n"], r["voided_n"]) == (1, 9000, 0, 0)
++
++
++@pytest.mark.parametrize("carc, moved", [("22", True), ("16", False)])
++def test_a_line_that_never_carried_the_charge_is_moved_only_on_a_moved_reason_and_a_new_bill(kind, carc, moved):
++    """A line with no first charge holds no posting of a person's: only a reason naming another payer (CO-22) with a new bill
++    on file shows a move (charge_moved); with no new bill, or another reason (CO-16), nothing is read from it."""
++    c = kind.conn
++    usual(c)
++    denial(c, 951, carc=carc)
++    _ema(c, first_charge_posted=None)
++    assert _apart(_row(kind)) == (1, 9000, 0, 0)
++    send(kind.conn, "K3", BILL + "C002", "2026-10-03", "1", payer="OTHERPLAN HEALTH")
++    assert _apart(_row(kind)) == ((0, 0, 1, 9000) if moved else (1, 9000, 0, 0))
++
++
++# ======================================================== detection and the audit read the same void (both store kinds)
++def test_detection_closes_the_voided_denial_and_the_audit_counts_it_apart(kind):
++    c = kind.conn
++    _denied(c)
++    send(c, "K2", CLAIM, "2026-10-05", "8")
++    Detector(kind.store, "d1", today=TODAY).run()
++    got = c.execute("SELECT work_state, state_rule FROM findings WHERE patient_control_number = ?", (CLAIM,)).fetchall()
++    assert [tuple(x) for x in got] == [("done", "archive_voided")]
++    assert _apart(_row(kind)) == (0, 0, 1, 9000)
++
++
++def test_detection_makes_no_takeback_of_a_voided_claims_payment_and_the_audit_counts_it_apart(kind):
++    c = kind.conn
++    _paid_then_taken(c)
++    send(c, "K1", "ZZ00T0021C001", "2026-04-15", "8", svc=TB_SVC)
++    Detector(kind.store, "d1", today=TB_TODAY).run()
++    assert c.execute("SELECT COUNT(*) FROM findings WHERE signal = 'TAKEBACK'").fetchone()[0] == 0
++    assert _apart(_row(kind, TB_TODAY, "takebacks")) == (0, 0, 1, 9000)
++
++
++# =========================================================================== TB12: a takeback of a voided claim's payment
++@pytest.mark.parametrize("sends, apart", [
++    ([("K1", "ZZ00T0021C001", "2026-04-15", "8")], True),                     # voided, then the payer took its payment back
++    ([("K1", "ZZ00T0021C001", "2026-05-10", "8")], True),                     # the void after the takeback
++    ([("K1", "ZZ00T0021C001", "2026-03-05", "8")], False),                    # a void before the payment
++    ([("K1", "ZZ00T0021C001", "2026-04-15", "8"), ("K2", "ZZ00T0021C001", "2026-04-20", "7")], False),   # then sent again
++    ([("K1", "ZZ00T0021C002", "2026-04-15", "8", ("99213",), "OTHERPLAN HEALTH")], False),             # another payer's claim
++], ids=["void_then_takeback", "void_after_the_takeback", "void_before_the_payment", "void_then_sent_again", "another_payer"])
++def test_a_takeback_of_a_voided_claims_payment_is_counted_apart_never_a_gap(kind, sends, apart):
++    """TB12: the practice voided the claim of the payment taken back after the payment, and sent nothing for it since: the
++    takeback answers the void (detect._voided_services, read with the payment taken back). Counted apart in the takebacks
++    row, never a gap."""
++    c = kind.conn
++    _paid_then_taken(c)
++    for s in sends:
++        send(c, *s, svc=TB_SVC)
++    r = _row(kind, TB_TODAY, "takebacks")
++    assert _apart(r) == ((0, 0, 1, 9000) if apart else (1, 9000, 0, 0))
++    if apart:
++        assert "1 line on claims the practice voided" in _words(kind, TB_TODAY, "takebacks")
++
++
++@pytest.mark.parametrize("ema, apart", [(dict(status="Inactive/Voided", status_class="void"), True),
++                                        (dict(status="Inactive/Voided", status_class="void", charges=15000, balance=15000), False),
++                                        (dict(), False)])           # a charge removed is no void of the payment's claim
++def test_a_takeback_whose_charge_ema_voided_is_counted_apart(kind, ema, apart):
++    c = kind.conn
++    _paid_then_taken(c)
++    _ema(c, link=21, bill="ZZ00T0021", svc=TB_SVC, first_charge_posted="2026-03-03", **ema)
++    assert _apart(_row(kind, TB_TODAY, "takebacks")) == ((0, 0, 1, 9000) if apart else (1, 9000, 0, 0))
+-- 
+2.43.0
+

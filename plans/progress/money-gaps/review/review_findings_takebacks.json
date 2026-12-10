@@ -1,0 +1,79 @@
+{
+ "area": "takebacks",
+ "findings": [
+  {
+   "id": "takebacks-1",
+   "commit": "a95a0068 (kept by 6518764e)",
+   "file": "remitwatch/selfcheck.py",
+   "line": 7514,
+   "severity": "high",
+   "category": "hides_money",
+   "claim": "Once any claim-status 1/19 answer of the service is dated on or after the first takeback, the audit judges the takeback against facts.usual: the payer GROUP's median allowed amount over one-unit lines, capped at the largest payment (worth = min(usual_again, top)). A repayment worth half of that settles the line. Three cases get a worth that is too small. (a) A multi-unit service: the usual amount for one unit is set against a payment for several units. (b) A plan of the group that pays above the group's median. (c) A repayment that was itself taken back: `again` is the newest status-1 answer since the first takeback, whether or not it still stands. The docs say the shortfall is 'a short payment's to count'. But _cov_short_pay reads only one-unit lines with no modifier and a five-digit CPT code, from a plan with a consistent rate (n>=8, mode>=60%). So a -25 E/M, a J-code, or units such as 11103/17003/88305 are counted by no rule.",
+   "failure_scenario": "(UNITS) 11103 x3 paid $90 Mar 10, reversed May 1, reprocessed the same day paying 1 unit ($30) with CO-151 on the other two. The group's one-unit usual is $30, so worth = $30 and left = $30 >= $15: no row, no note. Main counted $60. (GROUPUSUAL) The plan paid 99214-25 $150, reversed it, then paid it again at $50. The group median is $95, so worth = $95 and $50 >= $47.50: $0 on the table. Main counted $100. By the commit's own reading at least $45 is short of the usual, and the short-pay rule skips lines with modifiers. (TAKENAGAIN) $90 paid, reversed and repaid $90 Apr 1, that repayment reversed May 1, group usual $60. Counted $60 where main counted $90, though the payer's own two payments say $90 and nothing still stands.",
+   "evidence": "Scratch tests with invented data, run on the file store, the compact store and the image at d785ca3b and at main 92ec0681. On the table: UNITS 0 (main 6000), GROUPUSUAL 0 (main 10000), TAKENAGAIN 6000 (main 9000 by the same code's arithmetic). _usual_rates (selfcheck.py 5749-5772) keys on _group_kind(...)[0] and keeps only lines with COALESCE(paid_units,1) <= 1. SHORT_PAY_SQL (7200-7207) needs paid_units = 1 and a code matching GLOB '[0-9][0-9][0-9][0-9][0-9]', and _short_pay_lines skips any line with modifiers (about line 7398). docs/OPERATIONS.md 788-790 says 'the usual amount of the payer' (not of its group) and says nothing about units.",
+   "suggested_fix": "Size the worth from the repayment's own facts: the usual per unit times the units the payment taken back paid (carry paid_units into sc_svc), read by plan first (as _Plans does for short pay), then by group. Take `again` only from a status 1/19 payment that still stands after the newest takeback (date >= d['day']). Where _cov_short_pay cannot judge the remainder (units > 1, a modifier, a code that is not CPT, no consistent plan rate), keep worth = top. Add the three cases as tests on the three store kinds."
+  },
+  {
+   "id": "takebacks-2",
+   "commit": "a95a0068",
+   "file": "remitwatch/selfcheck.py",
+   "line": 7515,
+   "severity": "medium",
+   "category": "hides_money",
+   "claim": "A takeback of a payment that no 835 on file carries now drops out of the audit and leaves no trace. With no positive payment of the service on file, top = 0 and nothing has paid since, so worth = 0. Then `left (0) >= SETTLED_SHARE * 0` is true and the code hits `continue`: no line and no note. Before the commit, left = pos - taken went negative and the line was counted at what was taken. The commit message meant only that 'a second takeback of a payment no 835 on file carries adds nothing'. The first takeback of such a payment now adds nothing too, and no test covers it.",
+   "failure_scenario": "A payer reverses (claim status 22) a $90 payment for a 2026 visit, on an 835 that is on file. The 835 that paid the visit never arrived. Detection puts the reversal only in its not-on-file counts and raises no item. Main's audit counted $90 on the table as a gap. At d785ca3b the takebacks row is all zeros with no note. The 95% coverage figure no longer includes that money. Only the home screen's data-health card (insights reversal_not_on_file) names the dollars, and the audit never reads that card.",
+   "evidence": "NOTONFILE scratch test on file, compact and image: on the table 0 at d785ca3b, 9000 at main; rows['takebacks'] all zero. Line 7506: left = max(0, d['pos'] - taken + back.get(key, 0)). Line 7514: worth falls back to top, which is 0. Line 7515 then skips. selfcheck.py never reads detect.REVERSALS_NOT_ON_FILE_META.",
+   "suggested_fix": "When top is 0, take the worth as the largest single takeback (what the payer says it paid). Or count the line apart in the row's note (for example not_on_file_n and not_on_file_cents) so the dollars stay visible. Add a test on the three kinds."
+  },
+  {
+   "id": "takebacks-3",
+   "commit": "a95a0068",
+   "file": "remitwatch/selfcheck.py",
+   "line": 7500,
+   "severity": "medium",
+   "category": "hides_money",
+   "claim": "`firsts` takes every positive answer with claim status 1 or 19 as 'paid as primary since the takeback'. A supplement or second payer that answers with status 1 and CARC 22/23 (the crossover pattern detection's _after_other_payer exists for) therefore becomes `again`. Its group's usual then becomes the worth. When its 835s carry no allowed amount, _usual_rates falls back to the payment, so that usual is the size of a coinsurance. max() also picks the newest answer, so a supplement answering after the primary's own repayment replaces the primary's usual. This contradicts the commit message ('A second payer's payment is never taken for the primary's price') and the docs ('the payer that has paid it as primary').",
+   "failure_scenario": "A Medicare-like primary pays $80 (PR-2 $20) on Mar 10 and reverses it May 1 with no new payment. The supplement pays its $20 coinsurance May 15 with claim status 1 and CO-23, and its lines carry no allowed amount, so its usual is $20. Worth = min($20, $80) = $20 and left = $20 >= $10, so $0 is on the table. Main counted $60. The primary's $80 never came back. The same happens when the primary repays $30 and the supplement then pays $8: main $42, d785ca3b $0.",
+   "evidence": "SUPP scratch test on file, compact and image: 0 at d785ca3b, 6000 at main. _usual_rates returned 2000 for the supplement's group. detect.py 16370-16376 keeps a status-1 answer processed after another payer from covering a primary's takeback except at half the expected amount (fx-ledger-r1-3). The audit has no such filter.",
+   "suggested_fix": "Leave out of firsts any answer with CARC 22 or 23, or reuse detection's _after_other_payer rule. When both exist, prefer the taking payer's own repayment. Add the supplement case as a test."
+  },
+  {
+   "id": "takebacks-4",
+   "commit": "ce156973",
+   "file": "remitwatch/states.py",
+   "line": 6465,
+   "severity": "medium",
+   "category": "counts_money_not_there",
+   "claim": "The new `back` subtracts every negative posting after the first repayment, whatever its in_835 flag. That includes EMA's own late posting of the 835's takeback (in_835 = 1), the same money tb already measures. When the biller applies the 835's recoupment to the line after posting the paper repayment, back = repayment - takeback = 0. The item then stays in Work now though the money came back. The old rule (the sum of all postings) closed it.",
+   "failure_scenario": "Blue Cross pays $34 (check 1) and recoups it Apr 20 on its 835 (check 2). The payer repays $34 by paper check, posted May 10. The biller applies the 835's recoupment to the line on May 15. At d785ca3b the item is work_now / fees ('Paid, then taken back ... find out why'). With ce156973 reverted it is done / repaid_after_takeback. A biller is sent to chase a takeback that was already repaid. Meanwhile the audit, which skips 835 postings, reads the same line as settled ($0 on the table), so the two disagree.",
+   "evidence": "Scratch state test with invented rows on the file store, the same on py3.11: work_now/fees at d785ca3b, done/repaid_after_takeback with states.py at ce156973^. The audit's LATEPOST case on file, compact and image: $0 at d785ca3b. states.py 6464-6466 sums the negatives in `pays` with no in_835 test, though each posting's in_835 and trace_key are already loaded (states.py 1079-1086).",
+   "suggested_fix": "Subtract only negatives that took the repayment back: an off-835 negative, or an in_835 negative whose 835 is dated after the first repayment (trace_key, then transactions.payment_date). Never subtract the 835 takeback that tb already measures. Add the late-posting test on file, compact and the image."
+  },
+  {
+   "id": "takebacks-5",
+   "commit": "347b67ee",
+   "file": "docs/OPERATIONS.md",
+   "line": 793,
+   "severity": "low",
+   "category": "docs_mismatch",
+   "claim": "The docs, and _ema_paid_back's docstring, call EMA's off-835 postings 'the proof the takeback's own item closes on'. The two do not use the same bar. The audit settles at half the worth; the item closes at 95% of what was taken. Between the two, the audit drops the line (neither listed nor a gap) while the item stays in Work now. The part still owed is then counted by no rule, because the short-pay rule reads 835 lines only and cannot see a paper repayment. They also read different checks: states treats any posting not matched exactly (in_835 is set for exact matches only) as off-835, while the audit also leaves out loose, misnumbered and damaged 835 checks.",
+   "failure_scenario": "$90 paid, reversed May 1. EMA posts a $50 paper repayment May 20. The TAKEBACK item stays in Work now, since $50 is under 95% of $90. Main listed the line at $90. d785ca3b counts it nowhere (listed 0, gap 0), so the $40 still owed is off the table though the list asks for the work.",
+   "evidence": "HALF95 scratch test on file, compact and image at d785ca3b: rows['takebacks'] listed_n 0, listed_cents 0, gap_n 0. Main does not read EMA, so by the code's arithmetic it listed the line at 9000. Bars: states.py 6467 (0.95 * tb cents) against selfcheck.py 7515 (SETTLED_SHARE * worth).",
+   "suggested_fix": "Hold off-835 repayments to the item's own bar (95% of what was taken), or keep the line at what was taken less what came back. Then say in the docs what the audit and the state each require."
+  },
+  {
+   "id": "takebacks-6",
+   "commit": "a95a0068",
+   "file": "remitwatch/selfcheck.py",
+   "line": 7512,
+   "severity": "low",
+   "category": "other",
+   "claim": "`again = max(p for p in d['firsts'] ...)` compares (date, payer, cfi) tuples. Take two status 1/19 answers of the service, on the same day, with the same payer name, where one claim has no filing indicator (CLP06 empty: x12_835.py 525 stores None) or no payer name. The comparison raises TypeError. _cov_all catches only sqlite3.Error, so the whole weekly self-audit fails every week while that data stands (callers log it as selfcheck_audit), and the Results tab's 95/95 figures go stale.",
+   "failure_scenario": "$90 paid, reversed May 1. On May 20 the payer answers two claims of the bill for the service, one with CLP06 missing. self_audit raises TypeError: '>' not supported between instances of 'NoneType' and 'str'.",
+   "evidence": "NULLCFI scratch test: the TypeError comes up on file, compact and image. x12_835.py 525: \"claim_filing_indicator\": seg.get(6) or None.",
+   "suggested_fix": "Use max(..., key=lambda p: p[0]), or compare (p[0], p[1] or '', p[2] or ''). Add a test with a malformed 835."
+  }
+ ],
+ "checks_run": "I read each commit with git show and read the code at d785ca3b: selfcheck.py (_cov_takebacks, _ema_paid_back, _usual_rates, SHORT_PAY_SQL, _short_pay_lines, _one_per_kind, _cov_all), the states.py TAKEBACK branch and its EMA gathering (1009-1200), detect.py (_taken_back_items, paid_cover, _count_not_on_file), how ema_ledger sets in_835, and docs/OPERATIONS.md 786-799. I compared main 92ec0681 against d785ca3b.\n\nTest runs:\n- Default Python 3.13.18 with SQLite 3.53.1:\n  - test_taken_back_states.py and test_audit_money_rules.py with -k takeback/taken: 119 passed.\n  - All 87 test files that mention takebacks, run serially: 5591 passed (17m48s).\n- Both of the first two files in full, in each environment:\n  - Python 3.12.3 with SQLite 3.45.1: 446 passed.\n  - Pinned venv (requirements-dev, 3.13.18 with SQLite 3.53.1): 446 passed.\n  - Python 3.11.1 with SQLite 3.40.0: 302 passed, 143 skipped (image kind), 1 failed. The failure is test_on_vercel_the_tidy_run_counts_them_and_the_copy_carries_them, because that build has no Connection.serialize, the exception CLAUDE.md allows.\n- 15 state takeback test files: 288 passed on Python 3.12 and 288 passed on Python 3.11.\n\nRevert checks (only the commit's code reverted, its tests kept, then restored with git checkout):\n- ce156973: 4 failed, 6 passed.\n- 347b67ee: back={} gave 6 failed; moved=0 gave 12 failed.\n- a95a0068: removing the floor gave 6 failed; worth=top gave 15 failed.\n- 6518764e: worth=usual_again or top gave 6 failed.\n\nOther checks:\n- ce156973's five cases on a store image (compact, serialized, reopened): 5 passed.\n- Scratch cases with invented data on file, compact and image, at d785ca3b and at main: UNITS, GROUPUSUAL, TAKENAGAIN, NOTONFILE, SUPP, SECONDPAPER, HALF95, LATEPOST, NULLCFI.\n- Two state cases with ce156973 applied and reverted: a second payer's paper payment, and a takeback posted after the repayment.\n- Read the SQL for functions newer than SQLite 3.40 and for outer tables named in a subquery's ORDER BY.\n- Checked per-line lookups against the compact store's keys: _ema_paid_back uses the ema_line_payments primary key (link first) and the ema_checks primary key.\n- Checked for added try/except: none.\n\nAll scratch files were deleted. The worktree is clean at d785ca3b. Nothing was pushed and no network was used.",
+ "notes": "What holds:\n- All four commits' tests use invented data and fail without their code.\n- 347b67ee, a95a0068 and 6518764e test file, compact and image. ce156973's tests use file and compact only, as the rest of test_taken_back_states.py does; I ran its scenarios on an image and they pass.\n- The SQL runs on SQLite 3.40.\n- There is no per-line scan on an unindexed column.\n- No exception is caught silently.\n- A person's decision cannot be overwritten. The TAKEBACK rule runs after the person-status checks in _decide, and ce156973 only makes the automatic 'done' rarer.\n\nAnswers to the area questions:\n- Another service: no. The audit keys by (bill, date, code), and the states rule uses the item's own (link, svc, cpt) postings. Claim-level negatives go to link_negs, not pays.\n- An earlier date: no. Both sides require a posting after the takeback.\n- Another payer: yes, any payer's off-835 posting counts as paid again, on both sides. I did not report this. It matches detection's paid_cover (a second payer covering at least half the expected amount) and the audit's 835 handling (pos sums every payer of the bill). ce156973 did not change the states rule's payer-blind `again`.\n- A real loss read as paid: yes, through takebacks-1 and takebacks-3, and through the cases below.\n\nPre-existing, not raised against these commits:\n- Aggregating by (bill, svc, code) lets a second line of the same code settle a takeback.\n- states treats a loose, misnumbered or damaged 835 check as an off-835 repayment, since in_835 is set only for exact matches.\n- An original payment that EMA posts late, under an unrecognised check number, after a quick takeback can read as repaid. The audit now shares that risk for checks with cause other or feed_gap.\n- The 0.5 settled share predates these commits."
+}

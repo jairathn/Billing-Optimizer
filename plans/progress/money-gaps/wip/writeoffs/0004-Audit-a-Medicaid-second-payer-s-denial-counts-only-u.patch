@@ -1,0 +1,112 @@
+From 45805154a4d1f0af84881e81b8d890fd3bc0c84b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 22:01:03 +0000
+Subject: [PATCH 4/4] Audit: a Medicaid second payer's denial counts only up to
+ Medicaid's rate
+
+When the payer that denied an automatic write-off is the claim's second payer on file and that payer is Medicaid, the
+weekly self-audit now leaves the line out, as detection's C5 does (second_payer_medicaid): Medicaid as the second payer
+owes nothing beyond its own rate (the answer key's R3). The line still counts, at Medicaid's usual payment less what
+came in, when Medicaid's usual amount for the code is above what the first payer paid. Another second payer's denial,
+and Medicaid's own denial as the first payer, count as before (catalog AW8 (ii)).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 11 ++++++++-
+ tests/test_audit_more_writeoffs.py | 38 +++++++++++++++++++++++++++---
+ 2 files changed, 45 insertions(+), 4 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 1c76621e..01fdef76 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6405,7 +6405,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
+     G2211). Dated by the payer's window from that day: a line past it is counted past its window. The payer is the one
+     that denied, whose name EMA posted the first denial's reasons under (_Facts.denier), never EMA's primary payer when
+-    that is another payer group: its window, its usual payment and its rules size and date the line. Its reasons are
++    that is another payer group: its window, its usual payment and its rules size and date the line. When that payer is
++    Medicaid as the second payer on file, it owes nothing beyond its own rate (the answer key's R3, as detection's C5
++    reads it): the line counts only where Medicaid's usual payment is above what came in. Its reasons are
+     read as the denial rule reads them (CO-42 and B6 are routine: a line with only routine reasons is no denial); what
+     the payer allowed onto the patient's share (the 835's PR 1-3 of its answers, or what EMA's allowed amount leaves
+     beyond the insurance money) is the patient's, never the payer's: with what came in it settles the line at 80% of the
+@@ -6428,7 +6430,12 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # payer, which need not be the payer whose denial EMA posted (a Medicare denial is dated by Medicare's window)
+         by = facts.denier(key, e["den_first"])
+         dgrp, dkind = facts.group_of(by)
++        second_medicaid = False
+         if dgrp and not _same_payer(dgrp, grp):
++            sgrp, skind = facts.group_of(e.get("second"))
++            # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
++            # rate (the answer key's R3), as detection's C5 leaves the line out (second_payer_medicaid)
++            second_medicaid = bool(sgrp) and _same_payer(dgrp, sgrp) and "medicaid" in (skind, dkind)
+             grp, kind, payer, plan = dgrp, dkind or "other", by, None
+         if facts.policy(grp, key[2]) or key[2] == "99024":
+             continue                            # a code the payer never pays; a post-op visit (no fee: nothing to pursue)
+@@ -6440,6 +6447,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # the money in: EMA's, or the 835s' when they show more (a payment EMA never posted, or one too recent to check)
+         r835 = facts.paid_net(key) or 0
+         got = max(int(e["ins_paid"]), r835)
++        if second_medicaid and not (usual and usual > got):
++            continue                            # nothing beyond Medicaid's rate: none on file, or the first payer paid it
+         # what the payer allowed onto the patient's share: the patient's to pay, never the payer's
+         moved = max(facts.patient_share(key, grp), max(0, int(e["allowed"]) - int(e["ins_paid"])))
+         if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 14d57ccb..3b530ce8 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -1,9 +1,9 @@
+ """
+ The weekly self-audit's rule for EMA's automatic write-offs (auto_written_off_appealable) and the denials beside it, read
+ as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a,
+-AW6c and AW9b and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its evidence
+-named, a write-off pattern that names a modifier holds the lines billed with it, and the payer who denied dates and
+-sizes the line.
++AW6c, AW9b and AW8 (ii) and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its
++evidence named, a write-off pattern that names a modifier holds the lines billed with it, the payer who denied dates and
++sizes the line, and a Medicaid second payer owes nothing beyond its rate.
+ 
+ Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
+ builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
+@@ -328,3 +328,35 @@ def test_the_payer_that_denied_gives_the_window_and_the_rate_never_emas_primary_
+                              ("ZZ00T0655|2025-12-15|17003", 0, "Anthem / BCBS", blue)]
+     assert [k for k, *_r in rows_of(kind, "2026-06-01")] == ["ZZ00T0652|2025-12-15|17003", "ZZ00T0654|2025-12-15|17003",
+                                                              "ZZ00T0655|2025-12-15|17003"]      # past Medicare's window
++
++
++# ============================================================================== AW8 (ii): a Medicaid second payer
++KYM = dict(payer="Kentucky Medicaid", payer_id="KYM01")
++
++
++def test_a_medicaid_second_payers_denial_of_the_first_payers_share_is_counted_only_up_to_medicaids_rate(kind):
++    """Blue Cross (first) allowed a visit and put it all on the deductible; Kentucky Medicaid, the second payer on file,
++    denied that share CO-16 and EMA wrote it off. A Medicaid second payer owes nothing beyond its own rate (the answer key's
++    R3; ema_checks C5 leaves the line out as second_payer_medicaid): with no Medicaid rate on file for the code (a 99212)
++    nothing is owed; where Medicaid's usual amount ($50 for a 99213) is above what the first payer paid ($0), it is counted
++    at Medicaid's rate, and where the first payer paid that much ($50) nothing is left. Another second payer's denial
++    (Otherplan: sized by its usual amount, or with no usual on file counted with its charge) and Medicaid's own denial as
++    the first payer still count."""
++    c = kind.conn
++    for code in ("99212", "99213"):
++        usual(c, code=code, **BC, start=400 if code == "99213" else 440)
++    usual(c, code="99213", paid=50, start=420, **KYM)
++    usual(c, code="99213", payer="OTHERPLAN HEALTH", payer_id="OP001", start=430)
++    for n, code in ((671, "99212"), (672, "99213")):
++        written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000, secondary_payer="Kentucky Medicaid",
++                    reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000, POSTED),))
++    written_off(c, 673, code="99213", payer=BC_EMA, charges=15000, written=4000, ins_paid=5000, secondary_payer="Kentucky Medicaid",
++                reasons=(("CO", "16", "info", "Kentucky Medicaid", 4000, POSTED),))
++    for n, code in ((674, "99213"), (676, "99212")):
++        written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000, secondary_payer="OTHERPLAN HEALTH",
++                    reasons=(("CO", "16", "info", "OTHERPLAN HEALTH", 9000, POSTED),))
++    written_off(c, 675, code="99213", group="Medicaid KY", kind="medicaid", payer="Kentucky Medicaid", charges=15000, written=9000,
++                reasons=(("CO", "16", "info"),))
++    got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
++    assert got == [("ZZ00T0672|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0674|2026-03-02|99213", 9000, "Otherplan Health"),
++                   ("ZZ00T0675|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0676|2026-03-02|99212", 0, "Otherplan Health")]
+-- 
+2.43.0
+

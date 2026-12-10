@@ -1,0 +1,144 @@
+From 0f4706180c9a262a8e27fc2292b6acb477729cd2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 21:58:32 +0000
+Subject: [PATCH 2/3] Audit: a claim's reason never denies a line put on the
+ patient's share (DN10)
+
+A payer can write a reason at the claim's level only (CO-16, say) on an
+answer that allowed a line and put it on the deductible, coinsurance or
+copay. The self-audit gave that claim-level reason to every line paid
+nothing with no reason of its own, so it counted the line at its usual
+amount as a denial, though the payer owes nothing on it.
+
+The audit now gives a claim-level reason only to a line the same answer
+put nothing on the patient for (PR 1-3 above zero). Such a line's PR 1-3 is
+the patient's share of an allowed service, never a denial of it. The line
+beside it with nothing on the patient still takes the claim's reason, and a
+line's own reason (a capitation denial beside a copay, the owner's question)
+is counted as before. This only removes gaps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py          | 11 ++++--
+ tests/test_audit_more_denials.py | 64 +++++++++++++++++++++++++++++++-
+ 2 files changed, 70 insertions(+), 5 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 75c90187..afce2f7f 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6282,8 +6282,9 @@ LATER_ANSWER = ("2", "20", "3", "21")       # a second or third payer's answers
+ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     """Denials (answer key R2, R3, R9, R10, R19, simplified): a 2025+ service whose primary payer's newest answer denies it
+     (nothing paid, a denial reason other than the routine ones, the reporting code 246 and the money for a next payer,
+-    209; on the line, or written at the claim's level for a line with none of its own; the claim denied as a whole, status
+-    4, too), with no money for it since or before from any payer (835 or EMA) reaching half its usual amount, nor that
++    209; on the line, or written at the claim's level for a line with none of its own, unless the same answer put that
++    line on the patient's share, PR 1-3, the patient's share of an allowed service and never a denial of it: DN10; the
++    claim denied as a whole, status 4, too), with no money for it since or before from any payer (835 or EMA) reaching half its usual amount, nor that
+     money and what a later answer moved to the patient reaching 80% of it, not a code the payer never pays (5% of 20
+     answers), worth the usual amount less what came in and what moved to the patient. Each unit
+     the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
+@@ -6312,7 +6313,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+                        AND a.reason_code NOT IN ({excluded}) GROUP BY a.line_key""")
+     conn.execute("CREATE INDEX temp.ix_sc_den ON sc_den(line_key)")
+     # the reasons a payer wrote at the claim's level only (no line named): a line it paid nothing with no reason of its own
+-    # takes them
++    # takes them, unless the same answer put that line on the patient's share (PR 1-3, sc_pr): the payer allowed it and
++    # the patient owes it, so the claim's reason is about something else, never a denial of that line (DN10)
+     conn.execute("DROP TABLE IF EXISTS temp.sc_cden")
+     conn.execute(f"""CREATE TEMP TABLE sc_cden AS SELECT a.claim_key AS claim_key, MAX(a.reason_code) AS carc,
+                             MAX(a.reason_code = '29') AS timely
+@@ -6327,7 +6329,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+                 f"""SELECT s.bill, s.svc, s.code, s.paid_on, s.payer, s.cfi, COALESCE(d.carc, cd.carc), s.charge, s.pcn, s.plan,
+                            s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck
+                     FROM temp.sc_svc s LEFT JOIN temp.sc_den d ON d.line_key = s.line_key
+-                    LEFT JOIN temp.sc_cden cd ON cd.claim_key = s.ck AND d.line_key IS NULL
++                    LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
++                    LEFT JOIN temp.sc_cden cd ON cd.claim_key = s.ck AND d.line_key IS NULL AND COALESCE(p.pr, 0) <= 0
+                     WHERE s.st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER + LATER_ANSWER)}) AND s.paid = 0 AND s.charge > 0
+                       AND (d.line_key IS NOT NULL OR cd.claim_key IS NOT NULL)"""):
+             key = (b, str(svc)[:10], code)
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 7f6c6134..42403b9d 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -1,7 +1,8 @@
+ """
+ Money on the table, the denials the weekly self-audit counted that no one can recover (plans/progress/money-gaps.md, the
+ denials group): a claim the practice voided after the denial, or whose charge EMA voided, moved to another claim or
+-removed (DN9), and a takeback of a voided claim's payment (TB12).
++removed (DN9), and a takeback of a voided claim's payment (TB12); a reason written at the claim's level over a line the
++same answer put on the patient's share (DN10).
+ 
+ Invented data only (tests/test_selfcheck.py's builders): made-up claim ids, payers and amounts. Every rule test runs on the
+ server's file store, the compact store of the serverless host and that store's image opened again.
+@@ -298,3 +299,64 @@ def test_a_takeback_whose_charge_ema_voided_is_counted_apart(kind, ema, apart):
+     _paid_then_taken(c)
+     _ema(c, link=21, bill="ZZ00T0021", svc=TB_SVC, first_charge_posted="2026-03-03", **ema)
+     assert _apart(_row(kind, TB_TODAY, "takebacks")) == ((0, 0, 1, 9000) if apart else (1, 9000, 0, 0))
++
++
++# ======================================================= DN10: a claim-level reason over a line put on the patient's share
++def _claim_reason(c, pcn: str, carc: str = "16", dollars: float = 0.01) -> None:
++    """A reason the payer wrote at the claim's level only (no line named), on the newest answer of this claim id."""
++    ck, tk = c.execute("SELECT claim_key, transaction_key FROM claims WHERE patient_control_number = ? ORDER BY claim_key DESC",
++                       (pcn,)).fetchone()
++    c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
++                 VALUES (?,?,?,?,?,?,?)""", (tk, ck, None, "claim", "CO", carc, int(round(dollars * 100))))
++    c.commit()
++
++
++@pytest.mark.parametrize("pr", ["1", "2", "3"])
++def test_a_claim_level_reason_never_denies_a_line_the_same_answer_put_on_the_patients_share(kind, pr):
++    """dn10c: the line was allowed $90 and the same answer put it on the deductible (PR-1), the coinsurance (PR-2) or the
++    copay (PR-3), CO-45 the rest; a reason the payer wrote at the claim's level only (CO-16) is no denial of that line:
++    its PR 1-3 is the patient's share of an allowed service. Never a gap."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-10-01", CLAIM, [("99213", 150, 0, [("PR", pr, 90), ("CO", "45", 60)], SVC, {"allowed": 90})])
++    _claim_reason(c, CLAIM)
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"], r["listed_n"], r["held_n"]) == (0, 0, 0, 0)
++
++
++def test_a_claim_level_reason_still_denies_the_line_beside_it_with_nothing_on_the_patient(kind):
++    """The same claim's other line, paid nothing with no reason of its own and nothing on the patient, takes the claim's
++    reason as before: a denial."""
++    c = kind.conn
++    usual(c)
++    usual(c, code="99212", paid=50, charge=120, start=500)
++    remit(c, "2026-10-01", CLAIM, [("99213", 150, 0, [("PR", "1", 90), ("CO", "45", 60)], SVC, {"allowed": 90}),
++                                   ("99212", 120, 0, [], SVC)])
++    _claim_reason(c, CLAIM, dollars=120)
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == (1, 5000)
++    assert [x["key"] for x in gaps(kind.conn, "denials")] == [f"{BILL}|{SVC}|99212"]
++
++
++@pytest.mark.parametrize("pr, gap", [(0, (1, 9000)), (-90, (1, 9000))])
++def test_a_line_with_no_patients_share_on_the_answer_takes_the_claims_reason(kind, pr, gap):
++    """Nothing on the patient (no PR, or a PR that nets below zero: a reversal's own) leaves the claim's reason over the line:
++    a denial as before."""
++    c = kind.conn
++    usual(c)
++    adj = [("CO", "45", 60)] + ([("PR", "1", pr)] if pr else [])
++    remit(c, "2026-10-01", CLAIM, [("99213", 150, 0, adj, SVC)])
++    _claim_reason(c, CLAIM, dollars=90)
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == gap
++
++
++def test_a_capitation_denial_with_a_copay_on_the_line_is_left_to_the_owners_question(kind):
++    """dn10a: the line's own CO-24 (capitation) beside a $20 copay (PR-3) is the owner's question (is the practice capitated
++    with that plan?), never decided by this rule: the audit counts it as before."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-10-01", CLAIM, [("99213", 150, 0, [("PR", "3", 20), ("CO", "24", 130)], SVC)])
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == (1, 9000)
++    assert [(x["key"], x["reason"].split(":")[0]) for x in gaps(kind.conn, "denials")] == [(KEY, "24")]
+-- 
+2.43.0
+

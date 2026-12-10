@@ -1,0 +1,262 @@
+From 3c909fbbc3e588e32d46d33190a43378b5c3ca61 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 22:02:49 +0000
+Subject: [PATCH 2/2] Money on the table: one service a payer filed under two
+ codes is one takeback (TB14)
+
+A payer that writes the billed code in SVC06 on some processings of a service and not on
+others files its payment under one code and the reversal, or the payment again, under the
+other. The takeback audit now reads such a takeback as part of the payment's service: a
+takeback with no payment of its own amount under its own code, that matches exactly one
+payment of the same payer group under one other code of the same SVC01, joins it, under the
+SVC01's code. An item under either code holds the line, and the patient's share is read from
+the joined rows. A service repaid under the other code is no longer counted as taken back,
+and a reversal filed under the other code is counted once, on the service it took back.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 94 +++++++++++++++++++++++-------
+ tests/test_audit_more_takebacks.py | 81 +++++++++++++++++++++++++
+ 2 files changed, 153 insertions(+), 22 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 6cf420c4..b7bd58f2 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7471,7 +7471,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     (paid again off the feed: _ema_paid_back, the proof the takeback's own state rule closes it on), and what the service
+     was paid again under another key (TB9): the payment of the one code that replaced it on the claim when the taking
+     payer recoded it (_replaced_payments), and the payments of the same code and date on the patient's other bills since
+-    its first payment (billed again on another bill: _rebilled_payments). W is the usual amount for the code paid of the
++    its first payment (billed again on another bill: _rebilled_payments). A payer that writes the billed code in SVC06 on
++    some processings of a service and not on others files it under two codes: a takeback that matches a payment of its
++    payer group under one other code of the same SVC01 exactly, with none of its own amount before it under its own code,
++    joins that payment's service (TB14: _one_service). W is the usual amount for the code paid of the
+     payer that has paid the service as primary since the first takeback (or under such a key), when known and below the
+     largest payment (paid again at the payer's own rate after an overpayment, or the right primary paid after a
+     coordination of benefits), else the largest payment: one payment's worth at most, so a second takeback of a payment
+@@ -7482,8 +7485,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     W is counted apart (the row's note), never a line, and so is a takeback of G2211 or 99024, which detection never
+     chases (detect._taken_back_items). Else worth what was taken, up to W less N and that share, dated by the window
+     of the payer that took it back from the newest takeback (a line past it is counted past its window), and held by the
+-    items of the service's own key and of the keys it was paid again or billed again under ('also': a listed denial of
+-    the bill it was billed again on is the work on it). Read from the run's 835 table (no new pass over the store). The
++    items of the service's own key and of the keys it was paid again, billed again or filed under ('also': a listed denial
++    of the bill it was billed again on is the work on it). Read from the run's 835 table (no new pass over the store). The
+     recoupments a payer takes from whole payments (PLB WO, FB, J1) are counted in the account of the payments' own
+     adjustments (_cov_fees), not judged claim by claim here: that needs detection's ledger of what each took
+     (ledger_taken)."""
+@@ -7491,23 +7494,32 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         return []
+     conn = facts.conn
+     per: dict[tuple, dict] = {}
+-    # every row of each bill's date of service a takeback names, any code: the claim's other codes are where a payer that
+-    # recoded the service paid it again (TB9: _replaced_payments)
++    # every row of each bill's date of service a takeback names, any code (the claim's other codes are where a payer that
++    # recoded the service paid it again: TB9, _replaced_payments), with its SVC01 (by its line's own key) and the patient's
++    # share it moved (one service a payer filed under two codes is read as one: TB14, _one_service)
+     days: dict[tuple, list] = defaultdict(list)
+-    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st, tk, ck in conn.execute(
+-            """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.payer, s.cfi, s.plan, s.payer_id, s.st, s.tk, s.ck
++    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st, tk, ck, pc, pr in conn.execute(
++            """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.payer, s.cfi, s.plan, s.payer_id, s.st, s.tk, s.ck,
++                      l.procedure_code, COALESCE(p.pr, 0)
+                FROM temp.sc_svc s
+-               JOIN (SELECT DISTINCT bill, svc FROM temp.sc_svc WHERE paid < 0) k ON k.bill = s.bill AND k.svc = s.svc"""):
+-        days[(b, str(svc)[:10])].append((code, str(paid_on), int(paid or 0), payer, cfi, plan, pid, st, tk, ck, svc))
+-    for (b, day), rows in days.items():
++               JOIN (SELECT DISTINCT bill, svc FROM temp.sc_svc WHERE paid < 0) k ON k.bill = s.bill AND k.svc = s.svc
++               LEFT JOIN lines l ON l.line_key = s.line_key
++               LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key"""):
++        days[(b, str(svc)[:10])].append((code, str(paid_on), int(paid or 0), payer, cfi, plan, pid, st, tk, ck, svc, pc,
++                                         int(pr or 0)))
++    for (b, day), rows in list(days.items()):
++        rows, merged = _one_service(rows)
++        days[(b, day)] = rows
+         taken_codes = {r[0] for r in rows if r[2] < 0 and r[0] is not None}
+-        for code, paid_on, paid, payer, cfi, plan, pid, st, _tk, ck, svc in rows:
++        for r in rows:
++            code, paid_on, paid, payer, cfi, plan, pid, st, _tk, ck, svc = r[:11]
+             if code not in taken_codes:
+                 continue
+             d = per.setdefault((b, day, code), {"taken": 0, "day": None, "first": None, "who": None, "top": 0, "pos": 0,
+                                                 "firsts": [], "paid1": None, "svcs": set(), "elsewhere": 0, "again": [],
+-                                                "also": set()})
++                                                "also": {(b, day, c) for c in merged.get(code, ())}, "rows": []})
+             d["svcs"].add(svc)
++            d["rows"].append(r)
+             if paid < 0:
+                 d["taken"] -= paid
+                 if d["day"] is None or paid_on > d["day"]:
+@@ -7561,8 +7573,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+             continue
+         # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
+         # the patient owes, never the payer
+-        moved = max(0, sum(int(pr or 0) for day, _p, _st, py, cf, pr, _lk in facts.answers(key)
+-                           if str(day) >= d["first"] and _group_kind(py, cf)[0] == grp))
++        moved = max(0, sum(r[12] for r in d["rows"] if r[1] >= d["first"] and _group_kind(r[3], r[4])[0] == grp))
+         if moved and left + moved >= SETTLED_SHARE * worth:
+             if deadline and deadline >= facts.today:
+                 facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, worth - left)))
+@@ -7582,6 +7593,45 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     return out
+ 
+ 
++def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
++    """TB14: one service a payer filed under two codes, read as one. A payer that writes the billed code in SVC06 on some
++    processings of a service and not on others (the audit keys a line by its SVC06, else its SVC01) files a payment under
++    one code and its reversal, or its payment again, under the other. A takeback (a row below zero) with no payment of its
++    own amount before it under its own code, that matches exactly a payment of the same payer group before it under one
++    other code of the same SVC01, is a processing of that payment's service: the rows of the two codes that carry that
++    SVC01 are one service, under the SVC01's code when one of the two is it (else under the payment's). Two services of a
++    day each paid under its own code (a takeback that matches its own code's payment) are never joined, nor a takeback of
++    another payer group, nor one that matches no payment or several codes' payments. Returns the day's rows with their
++    codes so joined (rows as _cov_takebacks reads them: code, paid on, paid, payer, filing indicator, plan, payer id,
++    claim status, remittance, claim, date, SVC01, patient's share) and {code: the codes joined into it}."""
++    group = lambda r: _group_kind(r[3], r[4])[0]       # noqa: E731
++    moves: dict[tuple, str] = {}
++    for r in rows:
++        if r[2] >= 0 or r[0] is None or not r[11]:
++            continue
++        g = group(r)
++        before = [p for p in rows if p[2] == -r[2] and p[1] < r[1] and group(p) == g]
++        if any(p[0] == r[0] for p in before):
++            continue                    # its own payment of that amount is on file under its own code
++        to = {p[0] for p in before if p[0] is not None and p[11] == r[11]}
++        if len(to) != 1:
++            continue
++        other = next(iter(to))
++        into = r[11] if r[11] in (r[0], other) else other
++        moves[(r[0] if into == other else other, r[11])] = into
++    if not moves:
++        return rows, {}
++    merged: dict[str, set] = defaultdict(set)
++    out = []
++    for r in rows:
++        into = moves.get((r[0], r[11]))
++        if into and into != r[0]:
++            merged[into].add(r[0])
++            r = (into,) + tuple(r[1:])
++        out.append(r)
++    return out, merged
++
++
+ # the answers that pay (a payer's first answer, or a second or third payer's share): a claim that replaced a code taken
+ # back must be one, with money on it, to have paid the service again (once.PAYING)
+ PAID_ANSWERS = ("1", "19", "2", "3")
+@@ -7590,14 +7640,14 @@ PAID_ANSWERS = ("1", "19", "2", "3")
+ def _replaced_payments(rows: list[tuple], code: str, first: str, grp: str) -> list[tuple[str, list]]:
+     """TB9 (a): the code that replaced `code` on its claim when the payer that took its payment back recoded it, and the
+     rows that paid it ([(new code, rows)]), read from the rows of the bill's date of service (_cov_takebacks: code, paid
+-    on, paid, payer, filing indicator, plan, payer id, claim status, remittance, claim, date). A claim of that payer group
+-    that paid `code` before the first takeback, against a later processing of the payer group (a claim that pays:
+-    PAID_ANSWERS, with money on it) that either came in the remittance of a takeback of `code`, or answered the claim again
+-    whole after it (every other code the first answer had beside it): exactly `code` gone of the first answer's codes
+-    and exactly one code new is a recode (14301 answered again as 14021), as detection's once.replaced_by reads it. Two
+-    codes new (which replaced it is unknown), a new answer that still answers `code`, or a code another payer group paid
+-    are none. The payer claim number detection also joins a reversal by is not in the run's 835 table: a replacement
+-    joined only by it is not read here (the takeback stays a line)."""
++    on, paid, payer, filing indicator, plan, payer id, claim status, remittance, claim, date, SVC01, patient's share). A
++    claim of that payer group that paid `code` before the first takeback, against a later processing of the payer group (a
++    claim that pays: PAID_ANSWERS, with money on it) that either came in the remittance of a takeback of `code`, or
++    answered the claim again whole after it (every other code the first answer had beside it): exactly `code` gone of the
++    first answer's codes and exactly one code new is a recode (14301 answered again as 14021), as detection's
++    once.replaced_by reads it. Two codes new (which replaced it is unknown), a new answer that still answers `code`, or a
++    code another payer group paid are none. The payer claim number detection also joins a reversal by is not in the
++    run's 835 table: a replacement joined only by it is not read here (the takeback stays a line)."""
+     group = lambda r: _group_kind(r[3], r[4])[0]       # noqa: E731
+     claims: dict[Any, list] = defaultdict(list)
+     for r in rows:
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 7b924615..03cec5ed 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -236,3 +236,84 @@ def test_a_service_billed_again_paid_and_taken_back_there_too_is_one_line(kind):
+     kind.reopen()
+     audit(kind.conn, ON)
+     assert [(x[1], x[2]) for x in takeback_rows(kind.conn)] == [("ZZ00T0082|2026-03-02|99213", 9000)]
++
++
++# ============================================================================== TB14: one service under two codes (SVC06)
++def billed_as(c, line_key: str, code: str) -> None:
++    """The payer's SVC06 on a line: the code the practice billed, when the payer paid another (SVC01)."""
++    c.execute("UPDATE lines SET original_procedure_code = ? WHERE line_key = ?", (code, line_key))
++    c.commit()
++
++
++def _svc06(c, case: str) -> None:
++    """Testcare paid ZZ00T0091C001's 17311 $200 on Mar 10 and took it back on May 1; `case` says which of its processings
++    carry the billed code 17312 in SVC06 (the payer's answers name 17311 in SVC01 every time)."""
++    pay = remit(c, PAID_ON, "ZZ00T0091C001", [line(c, "11102" if case == "other_service" else "17311", paid=200, charge=300)])[0]
++    if case == "own_code_paid":                 # a service of its own paid under 17312 that day, the same $200
++        remit(c, PAID_ON, "ZZ00T0091C001", [line(c, "17312", paid=200, charge=300)])
++    elif case == "two_matches":                 # another $200 of SVC01 17311 that day, billed 17313
++        billed_as(c, remit(c, PAID_ON, "ZZ00T0091C001", [line(c, "17311", paid=200, charge=300)])[0], "17313")
++    if case == "two_services":                  # a second service of the day, billed 17312 and paid as 17311
++        second = remit(c, PAID_ON, "ZZ00T0091C001", [line(c, "17311", paid=100, charge=150)])[0]
++        billed_as(c, second, "17312")
++        rev = remit(c, TAKEN_ON, "ZZ00T0091C001", [back(c, "17311", paid=100, charge=150)], status="22")[0]
++        billed_as(c, rev, "17312")
++        return
++    if case == "payment_billed_as":
++        billed_as(c, pay, "17312")
++    payer = OTHER if case == "another_payers_reversal" else {}
++    rev = remit(c, TAKEN_ON, "ZZ00T0091C001", [back(c, "17311", paid=150 if case == "partial" else 200, charge=300)],
++                status="22", **payer)[0]
++    if case != "payment_billed_as":
++        billed_as(c, rev, "17312")
++    if case == "repaid":                        # paid again with the reversal, SVC06 17312 too
++        again = add_claim(c, tk_of(c, rev), "ZZ00T0091C001", [line(c, "17311", paid=200, charge=300)])[0]
++        billed_as(c, again, "17312")
++    elif case == "to_patient":                  # answered again with the reversal, SVC06 17312: all on the deductible
++        again = add_claim(c, tk_of(c, rev), "ZZ00T0091C001", [("17311", 300, 0, [("PR", "1", 200), ("CO", "45", 100)], SVC_DAY)])[0]
++        billed_as(c, again, "17312")
++
++
++@pytest.mark.parametrize("case,want", [
++    ("repaid", None),                        # reversed and paid again, both with SVC06 17312: the service is paid
++    ("reversal_only", 20000),                # only the reversal carries SVC06: its payment, taken back, under 17311
++    ("payment_billed_as", 20000),            # only the payment carries SVC06 17312, the reversal plain 17311
++    ("two_services", ("17312", 10000)),      # two services of the day: the one taken back is the one paid under 17312
++    ("another_payers_reversal", None),       # another payer reversed: no payment of its own on file to take back
++    ("to_patient", None),                    # answered again under 17312 onto the patient's deductible: the patient's
++    ("own_code_paid", ("17312", 20000)),     # a payment of its own amount under its own code: the takeback is that one's
++    ("partial", None),                       # $150 of the $200: no payment matches it exactly, nothing is joined
++    ("other_service", None),                 # the $200 paid was 11102's, another SVC01: nothing is joined
++    ("two_matches", None),                   # $200 paid under two other codes of 17311: which it took is unknown
++])
++def test_one_service_answered_under_two_codes_is_one_takeback(kind, case, want):
++    """TB14. A payer that writes the billed code in SVC06 on some processings of a service and not on others files one
++    service under two codes. A takeback with no payment of its own amount before it under its code, that matches a payment
++    of the same payer group under one other code of the same SVC01 exactly, is a processing of that payment's service:
++    the two codes' rows of that SVC01 are one service, under the SVC01's code. Two services of the day (each paid under its
++    own code) are never merged, nor a takeback of another payer."""
++    c = kind.conn
++    _svc06(c, case)
++    kind.reopen()
++    audit(kind.conn, ON)
++    got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
++    if want is None:
++        assert got == []
++    elif isinstance(want, tuple):
++        assert got == [(f"ZZ00T0091|2026-03-02|{want[0]}", want[1])]
++    else:
++        assert got == [("ZZ00T0091|2026-03-02|17311", want)]
++
++
++@pytest.mark.parametrize("case", ["reversal_only", "payment_billed_as"])
++@pytest.mark.parametrize("code,billed", [("17311", None), ("17312", None), ("17311", "17312")])
++def test_a_takeback_of_one_service_under_two_codes_is_held_by_an_item_under_either(kind, case, code, billed):
++    """TB14: the takeback's item names the paying line (detection: its SVC01, and its SVC06 when it has one); an item under
++    either code of the service holds the one line."""
++    c = kind.conn
++    _svc06(c, case)
++    add_item(c, "F-svc06", signal="TAKEBACK", category="takeback", patient_control_number="ZZ00T0091C001", service_date=SVC_DAY,
++             procedure_code=code, original_procedure_code=billed, payment_date=TAKEN_ON)
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == [("listed", "ZZ00T0091|2026-03-02|17311", 20000, "F-svc06")]
+-- 
+2.43.0
+

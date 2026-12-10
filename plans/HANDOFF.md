@@ -4,8 +4,8 @@ Keep this file current. Whoever works on RemitWatch next (any Claude session, on
 in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
 "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
 
-Last updated: 2026-12-09, 16:00 UTC (the "Now" block: money on the table, paused on a branch; the 02:00 block below it is
-the handoff of what is live and what waits on the owner).
+Last updated: 2026-12-10, 02:00 UTC (the "Now" block: money on the table, paused on a branch; the 9 Dec 02:00 block
+below it is the handoff of what is live and what waits on the owner).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -23,15 +23,15 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 - **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
 
-### Now (9 Dec 2026, evening, session on `claude/serene-rubin-kr4sui`): money on the table, 17 audit fixes on a branch
+### Now (10 Dec 2026, 02:00 UTC, session on `claude/serene-rubin-kr4sui`): money on the table, paused; a review found problems to fix first
 
 **Where it stands.** main is unchanged: 92ec068, which both sites run (the block below). The work on that block's
-"Next work" item 1 is on the branch `claude/serene-rubin-kr4sui`: 17 commits on 92ec068 (with notes-only commits
-between them), none released. The owner paused it on 9 Dec at about 16:00 UTC and it resumed the same evening ("finish
-all remaining tasks"). Its exact state is in `plans/progress/money-gaps.md`: each commit, how it was checked, the
-catalog of the 78 ways a line lands on no list in six kinds (each with its status), the owner's questions it found,
-and the steps to resume. The readers' results, their test scenarios, two draft probes and the workflow scripts are in
-`plans/progress/money-gaps/`.
+"Next work" item 1 is on the branch `claude/serene-rubin-kr4sui`: 18 code commits on 92ec068 (with notes-only commits
+between them), none released. The owner paused it again on 10 Dec at about 02:00 UTC. Its exact state is in
+`plans/progress/money-gaps.md`: each commit, how it was checked, the catalog of every way a line lands on no list in
+eight kinds (each with its status), the owner's questions it found, and the steps to resume. The readers' results,
+their test scenarios, draft probes, the workflow scripts, the build agents' unmerged work (`wip/`) and the review's
+findings (`review/`) are in `plans/progress/money-gaps/`.
 
 **What the commits do** (the weekly self-audit's money on the table; tests on invented data on the file store, the
 compact store and its image, each part broken on purpose and seen to fail):
@@ -43,23 +43,37 @@ compact store and its image, each part broken on purpose and seen to fail):
   share, paid again at the paying payer's own rate, or taken twice (one payment at most); a G2211 beside a visit with
   modifier 25, and the post-op visit 99024; a copy (CO-18, OA-18, B13) of a service the payer already allowed; a
   denial a later answer settled between payment and the patient's share; a short payment read from an allowed amount
-  that only repeats the payment, short only up to a charge below the rate, split into pieces, or made up since; and
-  EMA's automatic write-off with only routine reasons, allowed onto the patient's share, or of a charge EMA reversed.
+  that only repeats the payment, short only up to a charge below the rate, split into pieces, made up since, or paid at
+  its own plan's rate or in its own line of business (a Medicare Advantage plan filed as commercial); and EMA's
+  automatic write-off with only routine reasons, allowed onto the patient's share, or of a charge EMA reversed.
 - One state rule: a takeback is closed as paid again only on what came back after it (states.py).
 - AUDIT_VERSION is 4: the allowed amount read beside the patient's share can raise a payer's rate, so the first audit
   names that rule.
 
-**Not done yet:** the four test environments on the branch head; the private measure (no commit is measured on the
-world copies: this container cannot download Dropbox's files until the environment allows the download links' hosts,
-`*.dl.dropboxusercontent.com`); an independent review; the release. The progress file's "Resume here" lists them in
-order.
+**What the independent review found** (fresh readers given the diff and the rules; two of four areas read so far;
+`plans/progress/money-gaps/review/README.md`). Five commits hide money in some cases: a whole-claim denial item holds
+every line of its bill (606fce7e); a person's decision on a stale item holds later lines of other kinds (f30b6717,
+fc0b29cf); a repaid takeback is sized by the payer group's one-unit usual amount, a takeback of a payment not on file
+drops out, and a supplement's crossover answer reads as the primary paying again (a95a0068, 6518764e). One state rule
+keeps a repaid takeback in Work now when EMA posts the 835's recoupment late (ce156973). And a missing filing indicator
+can stop the whole weekly audit (a95a0068). None is fixed yet: the branch must not be released before they are.
+
+**Not on the branch yet:** the build agents' 13 commits (denials DN9 with TB12, DN10, DN4; write-offs AW6a with DN8,
+AW6c, AW9b, AW8; short payments SP3; takebacks TB9, TB14) and two unfinished items (DN5, SP8), kept as patches in
+`plans/progress/money-gaps/wip/`, none reviewed. Its README says how to apply them (denials last: five neighbouring
+edits in selfcheck.py where both sides are kept).
+
+**Not done yet:** the review's fixes and its two unread areas; the four test environments on the final head (the audit
+test files pass on 3.11 with SQLite 3.40 at d785ca3b, with no failure main does not have); the private measure (no
+commit is measured on the world copies: this container cannot download Dropbox's files until the environment allows the
+download links' hosts, `*.dl.dropboxusercontent.com`); the release.
 
 **Next work, in order:**
-1. Resume money-gaps from the progress file's "Resume here": SP1 with SP7 (each line read in its own plan and line of
-   business), the rest marked "next" in the catalog, the never-answered and never-posted verifiers, the private
-   measure, the four environments, the review, the release.
-2. Then the block below's items 2 to 4. Its "Waiting on the owner" list stands; the progress file adds eight questions
-   (TB11, DN10, DN12, SP9, SP10, SP12, AW3, NA8) to ask with them, and AW8's $5 floor.
+1. Resume money-gaps from the progress file's "Resume here": the review's fixes first, then the build agents' work in
+   `wip/`, the rest marked "next" (detection's DN2 with AW7b, then never answered and never posted), the private
+   measure, the four environments, the release.
+2. Then the block below's items 2 to 4. Its "Waiting on the owner" list stands; the progress file adds questions (TB11,
+   DN10, DN12, SP9, SP10, SP12, AW3, AW4, AW8's $5 floor, NA4, NA8, NP4's floors, NP9, SB4, SB8) to ask with them.
 
 ### Earlier on 9 Dec (02:00 UTC, session on `claude/epic-davinci-imb6tj`): handoff. Three releases are live; how to take over
 

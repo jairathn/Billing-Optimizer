@@ -1,0 +1,454 @@
+From 928e86f4ec706b84c95040357902c884806f8227 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 21:37:44 +0000
+Subject: [PATCH] Money on the table: short payments read the place of service
+ (SP3)
+
+The weekly self-audit's short-payment rule now reads each line's place of
+service as detection does: the remittance's own (CLP08), else the one its
+claim id's latest 837 names (a correction first, then the newest file). The
+payer's rates, and its plans' rates, are kept by setting, so a line in a
+facility setting (a hospital, a surgery center, a telehealth visit) is held to
+the payer's facility rate, never to its office rate. A facility line whose
+payer has no facility rate of its own is counted apart in the row's note,
+with what it falls below the office rate, never as a line in the gap: nothing
+proves it short.
+
+The rule can now count lines it did not count before: office lines whose
+rate the facility lines split below a 60% share, and office lines at the
+facility amount, which read as another schedule of the payer's.
+AUDIT_VERSION and NEW_RULES_WORDS are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py                 | 101 ++++++++---
+ tests/test_audit_more_short_payments.py | 214 ++++++++++++++++++++++++
+ 2 files changed, 291 insertions(+), 24 deletions(-)
+ create mode 100644 tests/test_audit_more_short_payments.py
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c9c434b0..59ea1ac8 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5402,11 +5402,12 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # what a rule counts apart from its lines, never a line and never in the dollars on the table (each row's own figures):
+ # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
+ # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
+-# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
++# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
++# line in a facility setting whose payer has no facility rate of its own to judge it by (no_facility_rate)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+-                "not_chased_n", "not_chased_cents")
++                "not_chased_n", "not_chased_cents", "no_facility_rate_n", "no_facility_rate_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -7197,12 +7198,14 @@ def _second_end(conn: sqlite3.Connection, second: str, svc: str | None, first_pa
+ # temp.sc_b6 (_b6_table), joined as b
+ ALLOWED_SQL = """CASE WHEN b.line_key IS NOT NULL THEN MAX(l.allowed_cents, l.charge_cents - COALESCE(b.payer_adj, 0))
+                       ELSE COALESCE(l.allowed_cents, 0) END"""
++# the place of service of a line as detection reads it (detect.load, _fill_setting): the remittance's own (CLP08), else
++# that of the claim id's latest 837 (temp.sc_pos), which is never read over the remittance's
+ SHORT_PAY_SQL = f"""SELECT l.line_key, l.patient_control_number, l.service_date, l.procedure_code, l.payment_date, l.payer_name,
+                           c.claim_filing_indicator, {ALLOWED_SQL}, COALESCE(l.paid_cents, 0), l.modifiers,
+                           c.contract_class, c.payer_id, COALESCE(l.charge_cents, 0), l.line_control_number,
+-                          NULLIF(TRIM(c.group_number), ''), l.payer_id
++                          NULLIF(TRIM(c.group_number), ''), l.payer_id, COALESCE(NULLIF(c.facility_type_code, ''), p.pos)
+                    FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
+-                   LEFT JOIN temp.sc_b6 b ON b.line_key = l.line_key
++                   LEFT JOIN temp.sc_b6 b ON b.line_key = l.line_key LEFT JOIN temp.sc_pos p ON p.pcn = l.patient_control_number
+                    WHERE COALESCE(t.superseded, 0) = 0 AND l.claim_status_code IN ('1','19') AND COALESCE(l.paid_cents, 0) > 0
+                      AND COALESCE(l.paid_units, 1) = 1 AND l.service_date >= ? AND l.procedure_code GLOB '[0-9][0-9][0-9][0-9][0-9]'"""
+ # the services a payer split into pieces: lines of one claim id, date, code and remittance day that share the service's
+@@ -7323,6 +7326,31 @@ def _b6_table(conn: sqlite3.Connection) -> None:
+     conn.execute("CREATE INDEX temp.ix_sc_b6 ON sc_b6(line_key)")
+ 
+ 
++# the place of service a claim id's latest 837 names, as detection reads it for a line whose remittance names none
++# (_fill_setting): a correction (frequency 7) over the claim first sent, then the newest file; kept for the claim ids it
++# puts in a facility setting only (any other place of service is an office's, as no place of service is)
++POS_837_SQL = """SELECT pcn, pos FROM (
++                     SELECT patient_control_number AS pcn, TRIM(place_of_service) AS pos,
++                            ROW_NUMBER() OVER (PARTITION BY patient_control_number
++                                               ORDER BY COALESCE(TRIM(frequency_code), '') = '7' DESC, COALESCE(bht_created, '') DESC,
++                                                        claim_837_key DESC) AS rn
++                     FROM claims_837 WHERE patient_control_number IS NOT NULL AND COALESCE(TRIM(place_of_service), '') <> '')
++                 WHERE rn = 1 AND pos IN ({marks})"""
++POS_837_COLS = {"patient_control_number", "place_of_service", "frequency_code", "bht_created", "claim_837_key"}
++
++
++def _pos_table(conn: sqlite3.Connection) -> None:
++    """temp.sc_pos: the claim ids whose latest 837 puts them in a facility setting (POS_837_SQL), with that place of
++    service, for SHORT_PAY_SQL's lines whose remittance names none. One grouped pass over the 837s, kept by claim id (its
++    primary key indexes it); empty where the store holds no 837. Dropped by its caller."""
++    from .codes import FACILITY_POS
++    conn.execute("DROP TABLE IF EXISTS temp.sc_pos")
++    conn.execute("CREATE TEMP TABLE sc_pos (pcn TEXT PRIMARY KEY, pos TEXT)")
++    if POS_837_COLS <= set(_cols(conn, "claims_837")):
++        fac = sorted(FACILITY_POS)
++        conn.execute(f"INSERT INTO temp.sc_pos (pcn, pos) {POS_837_SQL.format(marks=','.join('?' * len(fac)))}", fac)
++
++
+ def _made_up_since(facts: _Facts, key: tuple, grp: str, paid_on: str, exp: int, short: int) -> bool:
+     """Whether the payer that paid a service short made it up since, read from its later answers (states: paid_later_835,
+     on its own): what it paid after the short answer (a reversal takes its payment back) reaches 95% of the shortfall, or
+@@ -7357,9 +7385,14 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     another line of business is read in that line's base), and a line is held to the lower of its base's rate and the
+     rate of its own plan (its employer group, product type or contract class, or the product in its office's state,
+     the first with a rate of its own: _plan_rate), so a plan that pays less is the owner's contract question, never a
+-    short line, and a plan that pays more never makes one. Its lines are read in streamed passes (the rates, the lines
+-    short of them, the rates of their plans), never held in memory at once: the audit's peak is here, on the serverless
+-    host's tidy run."""
++    short line, and a plan that pays more never makes one. Each line is read in its setting, as detection reads it: its
++    place of service is the remittance's (CLP08), else the one its claim id's latest 837 names (temp.sc_pos), and the
++    rates of a payer and of its plans are kept by setting (codes.pos_class), so a line in a facility setting (a hospital,
++    a surgery center, a telehealth visit) is held to the payer's facility rate, which is lower than its office rate. A
++    facility line whose payer has no facility rate of its own is counted apart, with what it falls below the office rate
++    (the most it could be short; the row's note, inside its window), never a line: nothing proves it short. Its lines are
++    read in streamed passes (the rates, the lines short of them, the rates of their plans), never held in memory at once:
++    the audit's peak is here, on the serverless host's tidy run."""
+     conn = facts.conn
+     if not facts.has_835:
+         return []
+@@ -7367,23 +7400,26 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+         from .codes import MPPR_CODES as mppr
+     except ImportError:
+         mppr = frozenset()
+-    _b6_table(conn)
+     try:
++        _b6_table(conn)
++        _pos_table(conn)
+         return _short_pay_lines(facts, idx, mppr)
+     finally:
+-        conn.execute("DROP TABLE IF EXISTS temp.sc_b6")
++        for tb in ("sc_b6", "sc_pos"):
++            conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
+ 
+ 
+ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+-    """_cov_short_pay's passes, beside temp.sc_b6: the rates by rate base, the lines short of them, the rates of those
+-    lines' own plans, then each line judged."""
++    """_cov_short_pay's passes, beside temp.sc_b6 and temp.sc_pos: the rates by rate base and setting, the lines short of
++    them, the rates of those lines' own plans in their setting, then each line judged."""
++    from .codes import pos_class
+     conn = facts.conn
+     plans = _Plans()
+     modes: dict[tuple, Counter] = defaultdict(Counter)
+     for (_lk, _pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, _grp_no,
+-         lpid) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
++         lpid, pos) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+         if allowed > 0 and not (mods and mods not in ("[]", "")):
+-            modes[(plans.base(name, cfi, cc, lpid), code, str(svc)[:4])][allowed] += 1
++            modes[(plans.base(name, cfi, cc, lpid), code, str(svc)[:4], pos_class(pos))][allowed] += 1
+     usual = {}
+     for k, cnt in modes.items():
+         n = sum(cnt.values())
+@@ -7394,10 +7430,16 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     splits = {tuple(r[:5]): (int(r[5] or 0), int(r[6] or 0)) for r in conn.execute(SPLIT_SQL, (SERVICE_FROM,))}
+     short = []
+     for (lk, pcn, svc, code, paid_on, name, cfi, allowed, paid, mods, cc, pid, charge, lcn, grp_no,
+-         lpid) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
++         lpid, pos) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+         if (mods and mods not in ("[]", "")) or is_facility(pcn) or allowed <= 0:
+             continue
+-        u = usual.get((plans.base(name, cfi, cc, lpid), code, str(svc)[:4]))
++        base, yr, setting = plans.base(name, cfi, cc, lpid), str(svc)[:4], pos_class(pos)
++        u = usual.get((base, code, yr, setting))
++        # a facility line whose payer has no facility rate of its own: read against the office rate only to be counted
++        # apart below (detection's office figure is good enough to size a denial, never to call a line underpaid)
++        unrated = u is None and setting == "facility"
++        if unrated:
++            u = usual.get((base, code, yr, "office"))
+         if not u:
+             continue
+         rate, cnt, n = u
+@@ -7410,29 +7452,30 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         exp = min(rate, int(charge)) if charge and charge > 0 else rate
+         if exp - allowed <= max(200, int(rate * 0.03)) or cnt.get(allowed, 0) >= 0.10 * n or _a_cut(allowed, (rate, exp), code, mppr):
+             continue
+-        short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate))
++        short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated))
+     del usual, splits
+     if not short:
+         return []
+-    # the plans of the lines short of their base's rate, and the rates those plans pay the code that year (one more pass,
+-    # counting only the plans and codes these lines need)
++    # the plans of the lines short of their base's rate, and the rates those plans pay the code that year in that setting
++    # (one more pass, counting only the plans, codes and settings these lines need)
+     plans.states = _office_states(conn)
+-    want = {(k, x[2], str(x[1])[:4]) for x in short for k in plans.keys(x[0], x[4], x[5], x[7], x[10], x[11])}
++    want = {(k, x[2], str(x[1])[:4], x[13]) for x in short for k in plans.keys(x[0], x[4], x[5], x[7], x[10], x[11])}
+     own: dict[tuple, Counter] = defaultdict(Counter)
+     if want:
+         codes_years = {(w[1], w[2]) for w in want}
+         for (_lk, pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
+-             lpid) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
++             lpid, pos) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+             yr = str(svc)[:4]
+             if allowed > 0 and (code, yr) in codes_years and not (mods and mods not in ("[]", "")):
++                setting = pos_class(pos)
+                 for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
+-                    if (k, code, yr) in want:
+-                        own[(k, code, yr)][allowed] += 1
++                    if (k, code, yr, setting) in want:
++                        own[(k, code, yr, setting)][allowed] += 1
+     out = []
+-    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate in short:
++    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated in short:
+         rate = base_rate
+         for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
+-            got = _plan_rate(own.get((k, code, str(svc)[:4])))
++            got = _plan_rate(own.get((k, code, str(svc)[:4], setting)))
+             if got is not None:
+                 rate = min(base_rate, got)      # a plan that pays more never makes a line short
+                 break
+@@ -7451,6 +7494,12 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         # the window keeps the payer group's (product_of: only the rates follow the plan its contract class names)
+         deadline = _appeal_end(grp, kind, paid_on, str(svc)[:10], **_rule_facts(plan=cc, payer_name=name, payer_id=pid,
+                                                                                     cfi=cfi, paid=True))
++        if unrated:
++            # nothing proves a facility line with no facility rate of its own short: counted apart inside its window, with
++            # what it falls below the office rate (the most it could be short), never a line and never past its window
++            if deadline and deadline >= facts.today:
++                facts.note("short_vs_payer_rate", no_facility_rate_n=1, no_facility_rate_cents=int(gap))
++            continue
+         ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "short_vs_payer_rate", "reason": "below_own_rate",
+                                           "payer_group": grp, "month": key[1][:7], "cents": int(gap), "deadline": deadline}))
+         if ln:
+@@ -8145,6 +8194,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+     if r.get("to_patient_n"):
+         out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
+                    "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")
++    if r.get("no_facility_rate_n"):
++        out.append(f"{_lines_word(r['no_facility_rate_n'])} in a facility setting whose payer has no facility rate of its own on "
++                   f"file: up to {_dollars(r['no_facility_rate_cents'])} below its office rate, which a facility setting is "
++                   f"not paid. Nothing proves {'it' if r['no_facility_rate_n'] == 1 else 'them'} short: not counted.")
+     if r.get("moved_n"):
+         out.append(f"{_dollars(r['moved_cents'])} on {_lines_word(r['moved_n'])}: EMA posted this money under the right check, "
+                    "but to other lines or claims. Move the postings to the right lines in EMA; it is not money to recover "
+diff --git a/tests/test_audit_more_short_payments.py b/tests/test_audit_more_short_payments.py
+new file mode 100644
+index 00000000..1936edab
+--- /dev/null
++++ b/tests/test_audit_more_short_payments.py
+@@ -0,0 +1,214 @@
++"""
++Money on the table: the weekly self-audit's short-payment rule (selfcheck._cov_short_pay) reads three more things about a
++line as detection reads them, so it never counts as money on no list a line detection rightly leaves alone:
++
++- SP3, the place of service. A service in a facility setting (a hospital, a surgery center, a telehealth visit: codes.
++  FACILITY_POS) is paid the payer's lower facility rate. The audit read no place of service and held such a line to the
++  payer's office rate. It now reads the place of service as detection does (the remittance's CLP08, else the claim id's
++  latest 837: a correction first, then the newest file) and keys the payer's rates by setting. A facility line with no
++  facility rate of its own is counted apart, never a line in the gap.
++
++Invented data only: made-up claim ids (ZZ00T....), payers, plans and amounts (tests/test_selfcheck.py's builders). Every
++test runs on the server's file store, the compact store of the serverless host and that store's image opened again (the
++fixture `kind`).
++"""
++from __future__ import annotations
++
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import selfcheck as sc  # noqa: E402
++from tests.test_audit_money_rules import (OTHER, SP_PAID, SP_SVC, SP_TODAY, TC, _env, audit, gaps, kind, plus,  # noqa: E402,F401
++                                          usual)
++from tests.test_selfcheck import remit  # noqa: E402
++
++OTHER_PAYER = dict(payer=OTHER["payer"], payer_id=OTHER["payer_id"])
++
++
++# ------------------------------------------------------------------------------------------------------------ the world
++def _visit(c, n: int, code: str, paid: float, *, pos: str | None = None, charge: float = 150, svc: str = SP_SVC,
++           paid_on: str = SP_PAID, payer: dict | None = None, group: str | None = None, adj: list | None = None) -> str:
++    """One paid one-unit line of bill ZZ00T<n>, seen on `svc` and allowed what it paid (the rest contractual unless `adj`
++    says otherwise): its claim's place of service (CLP08) and employer group (REF*1L) as given."""
++    adj = [("CO", "45", round(charge - paid, 2))] if adj is None else adj
++    lk = remit(c, paid_on, f"ZZ00T{n:04d}C001", [(code, charge, paid, adj, svc)], **(payer or {}))[0]
++    if pos or group:
++        c.execute("UPDATE claims SET facility_type_code = ?, group_number = ? WHERE claim_key = (SELECT claim_key FROM lines "
++                  "WHERE line_key = ?)", (pos, group, lk))
++        c.commit()
++    return lk
++
++
++def _rate(c, code: str, paid: float, n: int, *, start: int, pos: str | None = None, svc: str = "2026-02-01",
++          paid_on: str = "2026-02-05", **kw) -> None:
++    """The payer's rate for a code in a setting: n lines allowed `paid`, before the lines judged."""
++    for i in range(n):
++        _visit(c, start + i, code, paid, pos=pos, svc=svc, paid_on=paid_on, **kw)
++
++
++def _sent_at(c, n: int, pos: str, *, freq: str = "1", made: str = "2026-04-02") -> None:
++    """An 837 for bill ZZ00T<n>'s claim id that names a place of service (a correction when `freq` is 7)."""
++    from remitwatch import x12_837
++    x12_837.ensure_schema(c)
++    k = c.execute("SELECT COUNT(*) FROM claims_837").fetchone()[0]
++    c.execute("""INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, place_of_service,
++                 payer_name, payer_id) VALUES (?,?,?,?,?,?,?)""", (f"K837-{k:04d}", f"ZZ00T{n:04d}C001", made, freq, pos,
++                                                                  "TESTCARE HEALTH", "TC001"))
++    c.commit()
++
++
++def _short(kind, today: str = SP_TODAY) -> tuple[dict, list, str]:
++    """The short payments row of an audit run now, its gap lines (key, cents) and its words."""
++    kind.reopen()
++    r = audit(kind.conn, today)["rows"]["short_payments"]
++    lines = sorted((x["key"], x["cents"]) for x in gaps(kind.conn, "short_payments"))
++    words = " ".join(next(x for x in sc.money_table(kind.conn, today)["latest"]["rows"] if x["key"] == "short_payments")["notes"])
++    return r, lines, words
++
++
++def _key(n: int, code: str, svc: str = SP_SVC) -> str:
++    return f"ZZ00T{n:04d}|{svc}|{code}"
++
++
++# ============================================================================== SP3: the place of service
++FACILITY_CASES = {
++    # case: (code, the payer's office rate on sixty lines, what four lines in the setting were allowed, the place of service)
++    "hospital_outpatient": ("11102", 100, 70, "22"),
++    "telehealth": ("99213", 90, 80, "02"),
++}
++
++
++@pytest.mark.parametrize("case", sorted(FACILITY_CASES))
++def test_a_facility_line_with_no_facility_rate_of_its_own_is_counted_apart_never_a_gap(kind, case):
++    """Sixty office visits (place of service 11) allowed the payer's office rate, and four in a facility setting (a
++    hospital outpatient department, 22, or a telehealth visit, 02) allowed less: the payer's facility rate, which
++    Medicare and the contracts that follow it pay a facility setting. Four lines are too few for a facility rate of the
++    payer's own, so nothing proves them short: detection makes no item (usual_rate: the office figure is good enough to
++    size a denial, never to call a line underpaid). The audit held them to the office rate and counted each short. They
++    are counted apart now, with what they fall below the office rate (the most they could be short), never a gap."""
++    c = kind.conn
++    code, office, fac, pos = FACILITY_CASES[case]
++    _rate(c, code, office, 60, start=400, pos="11")
++    for n in range(31, 35):
++        _visit(c, n, code, fac, pos=pos)
++    r, lines, words = _short(kind)
++    assert (r["gap_n"], r["gap_cents"], lines) == (0, 0, []), lines
++    assert (r.get("no_facility_rate_n"), r.get("no_facility_rate_cents")) == (4, 4 * (office - fac) * 100), r
++    assert (f"4 lines in a facility setting whose payer has no facility rate of its own on file: up to "
++            f"${4 * (office - fac)} below its office rate") in words, words
++    assert "not counted" in words
++
++
++def test_a_facility_line_is_held_to_the_payers_facility_rate_and_an_office_line_to_its_office_rate(kind):
++    """The payer's facility rate for 11102 is $70 (twenty-five lines in a hospital outpatient department) and its office
++    rate $100 (sixty office lines). A facility line allowed $70 is paid in full; one allowed $50 is $20 short of the
++    facility rate, never $50 short of the office rate; an office line allowed $78 is $22 short of the office rate. (The
++    audit pooled the settings: the facility amount on a tenth of the lines read as another schedule of the payer's, and
++    the facility line at $50 was counted $50 short.)"""
++    c = kind.conn
++    _rate(c, "11102", 100, 60, start=400, pos="11")
++    _rate(c, "11102", 70, 25, start=500, pos="22")
++    _visit(c, 31, "11102", 70, pos="22")
++    _visit(c, 32, "11102", 50, pos="22")
++    _visit(c, 33, "11102", 78, pos="11")
++    r, lines, _w = _short(kind)
++    assert lines == [(_key(32, "11102"), 2000), (_key(33, "11102"), 2200)], lines
++    assert (r["gap_n"], r["gap_cents"]) == (2, 4200) and not r.get("no_facility_rate_n")
++
++
++def test_the_place_of_service_is_the_remittances_else_the_latest_837s(kind):
++    """A remittance that names no place of service (CLP08) leaves it to the claim id's latest 837, as detection reads it
++    (_fill_setting): a correction (frequency 7) over the claim first sent whatever their dates, then the newest file. The
++    office rate is $100 on sixty lines, and five lines were allowed $70, the payer's facility amount:
++    - bill 31: no CLP08, its 837 says 22: a facility line with no facility rate of its own, counted apart;
++    - bill 32: no CLP08, its 837 said 22 and its correction, sent before that file, says 11: an office line, $30 short;
++    - bill 33: no CLP08, an 837 said 11 and a newer one says 22: a facility line, counted apart;
++    - bill 34: CLP08 says 11 and its 837 says 22: the remittance's own place of service stands, $30 short;
++    - bill 35: no CLP08 and no 837: an office line, as before, $30 short;
++    - bill 36: no CLP08, its 837 says 22 and its correction names no place of service: the 837 that names one, 22;
++    - bill 37: no CLP08, two 837s made the same day, neither a correction, say 11 and 22: the one detection reads (the
++      higher store key), 22."""
++    c = kind.conn
++    _rate(c, "11102", 100, 60, start=400, pos="11")
++    for n in range(31, 38):
++        _visit(c, n, "11102", 70, pos="11" if n == 34 else None)
++    _sent_at(c, 31, "22")
++    _sent_at(c, 32, "22", made="2026-04-05")
++    _sent_at(c, 32, "11", freq="7", made="2026-04-03")
++    _sent_at(c, 33, "11", made="2026-04-02")
++    _sent_at(c, 33, "22", made="2026-04-05")
++    _sent_at(c, 34, "22")
++    _sent_at(c, 36, "22", made="2026-04-02")
++    _sent_at(c, 36, " ", freq="7", made="2026-04-05")
++    _sent_at(c, 37, "11", made="2026-04-02")
++    _sent_at(c, 37, "22", made="2026-04-02")
++    r, lines, _w = _short(kind)
++    assert lines == [(_key(32, "11102"), 3000), (_key(34, "11102"), 3000), (_key(35, "11102"), 3000)], lines
++    assert (r.get("no_facility_rate_n"), r.get("no_facility_rate_cents")) == (4, 12000), r
++
++
++def test_a_facility_rate_of_another_year_never_holds_a_line(kind):
++    """The payer's facility rate of 2025 ($70 on twenty-five lines, the last on Dec 31) never holds a facility line of
++    2026 (Jan 1): 2026 has only its office rate ($100 on sixty lines), so the line allowed $60 is counted apart ($40 below
++    the office rate), never $10 short of 2025's facility rate, and never a gap."""
++    c = kind.conn
++    _rate(c, "11102", 70, 25, start=500, pos="22", svc="2025-12-31", paid_on="2026-01-20")
++    _rate(c, "11102", 100, 60, start=400, pos="11", svc="2026-01-01", paid_on="2026-01-20")
++    _visit(c, 31, "11102", 60, pos="22", svc="2026-01-01", paid_on="2026-02-10")
++    r, lines, _w = _short(kind, "2026-03-01")
++    assert lines == [] and r["gap_n"] == 0, lines
++    assert (r.get("no_facility_rate_n"), r.get("no_facility_rate_cents")) == (1, 4000), r
++
++
++def test_a_facility_line_of_another_payer_is_never_held_to_this_payers_facility_rate(kind):
++    """Testcare pays a facility rate of $70 (twenty-five lines). Another payer pays $100 in the office (sixty lines) and has
++    no facility rate of its own: its four facility lines allowed $70 are counted apart, never judged by Testcare's."""
++    c = kind.conn
++    _rate(c, "11102", 70, 25, start=500, pos="22")
++    _rate(c, "11102", 100, 60, start=400, pos="11", payer=OTHER_PAYER)
++    for n in range(31, 35):
++        _visit(c, n, "11102", 70, pos="22", payer=OTHER_PAYER)
++    r, lines, _w = _short(kind)
++    assert lines == [] and (r.get("no_facility_rate_n"), r.get("no_facility_rate_cents")) == (4, 12000), (lines, r)
++
++
++def test_a_plans_own_facility_rate_is_read_apart_from_its_office_rate(kind):
++    """An employer group (REF*1L) pays its own facility rate: $70 on four facility lines, beside six office visits at $108.
++    The payer's facility rate is $80 (forty lines). A facility line of the group allowed $70 is paid the group's own
++    facility rate: no short payment. (Read with its office lines, the group has no rate of its own and the line was held
++    to the payer's $80.)"""
++    c = kind.conn
++    _rate(c, "11102", 120, 80, start=400, pos="11")
++    _rate(c, "11102", 80, 40, start=500, pos="22")
++    _rate(c, "11102", 108, 6, start=600, pos="11", group="BIG001")
++    _rate(c, "11102", 70, 3, start=700, pos="22", group="BIG001")
++    _visit(c, 31, "11102", 70, pos="22", group="BIG001")
++    r, lines, _w = _short(kind)
++    assert lines == [] and r["gap_n"] == 0 and not r.get("no_facility_rate_n"), (lines, r)
++
++
++def test_a_facility_line_past_its_window_is_not_counted_apart(kind):
++    """A facility line with no facility rate of its own whose window has closed is not counted apart, and never past its
++    window either: nothing proves it short."""
++    c = kind.conn
++    _rate(c, "11102", 100, 60, start=400, pos="11")
++    _visit(c, 31, "11102", 70, pos="22")
++    deadline = sc._appeal_end("Testcare Health", "other", SP_PAID, SP_SVC, **TC, paid=True)
++    kind.reopen()
++    a = audit(kind.conn, plus(deadline, 10))
++    r = a["rows"]["short_payments"]
++    assert not r.get("no_facility_rate_n") and r["gap_n"] == 0 and not (a.get("past_window") or {}).get("short_payments"), r
++
++
++def test_a_surgery_centers_own_bill_is_still_left_alone(kind):
++    """A bill of the practice's own surgery center (an F bill) is the center's, priced on its own schedule: never judged
++    and never counted apart, whatever place of service it names."""
++    c = kind.conn
++    _rate(c, "11102", 100, 60, start=400, pos="11")
++    remit(c, SP_PAID, "FZZ00T0031C001", [("11102", 150, 70, [("CO", "45", 80)], SP_SVC)])
++    r, lines, _w = _short(kind)
++    assert lines == [] and r["gap_n"] == 0 and not r.get("no_facility_rate_n"), (lines, r)
+-- 
+2.43.0
+
