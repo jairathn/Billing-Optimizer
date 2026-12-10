@@ -11,6 +11,17 @@ holds the services its evidence lists (its whole bill only when the evidence lis
 whole-claim denial came on or after the day of the payment the takeback took: the payer answered the service again since
 that payment, and detection reads that answer as the work, never a takeback of its own (detect._taken_back_items).
 
+holdings-2. A person's decision on an item the rules no longer raise (stale) held every later line of any kind on its
+service or bill: a takeback after a Paid, a line a new item of the same kind is about (detect.save: a new item is a new
+matter, never the earlier Let go), a second payer never billed after a Let go of the first payer's denial, the denial or
+the short payment a payer answered a claim with after a Let go of the claim's chase. It now holds only what it was about
+(selfcheck.LINE_WORKS): a denial or EMA's write-off of one by a decision on a denial, a level denied or the owner's G2211
+question; a takeback by one on the takeback or on the payer's denial, made on or after the takeback or on a denial since
+the payment taken back; a short payment by one on the payer's rate or a level cut; a claim no payer answered by one on a
+claim's item; the next payer's line by one on the next payer's item; a payment EMA never posted by one on the payment's
+item. And never beside a current item of that work: detection raised it as a new matter, its state decides, and a gap
+names it.
+
 Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
 tests/test_audit_holdings.py).
 """
@@ -24,9 +35,12 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from tests.test_audit_holdings import BILL, SVC, _lines, _listed_holders_of_gaps, _owner_rule  # noqa: E402
-from tests.test_audit_money_rules import OTHER, _env, _paid_then_taken, _written_off, audit, kind, usual  # noqa: E402,F401
-from tests.test_selfcheck import add_item, remit  # noqa: E402
+from tests.test_audit_holdings import (BILL, G2211_KEY, SHORT_BILL, SHORT_SVC, SVC, _claim_row, _ema_denied_item,  # noqa: E402
+                                       _g2211_denied, _g2211_question, _g2211_written_off, _lines, _listed_holders_of_gaps,
+                                       _owner_rule, _rate_item, _short_held, _short_paid)
+from tests.test_audit_money_rules import (AFTER, OTHER, SVC2, _env, _paid_then_taken, _partial,  # noqa: E402,F401
+                                          _second_payer_world, _written_off, audit, gaps, kind, usual)
+from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
 
 TB_BILL, TB_SVC = "ZZ00T0601", "2026-03-02"
 TB_KEY = f"{TB_BILL}|{TB_SVC}|99213"
@@ -351,3 +365,513 @@ def test_a_code_the_owner_never_pursues_left_out_of_a_whole_claim_item_is_held_b
     assert lines["listed"] == [(f"{BILL}|{SVC}|99213", "denial_in_window", 9000, "F-cdu-501")], lines
     assert lines["held"] == [(f"{BILL}|{SVC}|77600", "denial_in_window", 12000, None)] and not lines["gap"], lines
     assert (a["coverage"]["listed"], a["coverage"]["held_by_reason"], a["coverage"]["missed"]) == (1, 1, 0)
+
+
+# ================================================================================== holdings-2: a person's decision on a stale item
+CLOSED = dict(status="resolved", auto_note="Paid on a later remittance", work_state="done")     # closed by RemitWatch itself
+
+
+def _line_item(c, fid: str, pcn: str, svc: str, answered: str, code: str = "99213", **kw) -> None:
+    """Detection's item for one line (by default the builders' denial, DENIED_AUTH, CO-197), worth $90."""
+    add_item(c, fid, **{"patient_control_number": pcn, "service_date": svc, "procedure_code": code, "payment_date": answered,
+                        "shortfall_cents": 9000, "expected_cents": 9000, **kw})
+
+
+@pytest.mark.parametrize("status,decided,held", [
+    ("resolved", "2026-03-12T15:00:00+00:00", False),     # marked Paid when the payer paid, before it took the money back
+    ("dismissed", "2026-03-12T15:00:00+00:00", False),    # let go before the takeback
+    ("dismissed", None, False),                            # no day of the decision on file: the day of its answer (Mar 5)
+    ("dismissed", "2026-05-01T03:00:00+00:00", False),    # 11 PM on Apr 30 where the practice is: the day before it
+    ("dismissed", "2026-05-01T15:00:00+00:00", True),     # let go on the day the payer took the money back
+    ("dismissed", "2026-05-20T15:00:00+00:00", True),     # let go after it
+])
+def test_a_stale_decision_holds_a_takeback_only_when_it_came_on_or_after_it(kind, status, decided, held, monkeypatch):
+    """Bill 601's 99213 was denied on Mar 5 and paid $90 on Mar 10; the denial's item, which a person decided, is no longer
+    raised. The payer took the $90 back on May 1, and there is no TAKEBACK item. A decision made before the takeback was
+    not about that money: a $90 gap with no item, never a person's decision (the owner's rule 2 would count it as owned).
+    One made on or after the day of the takeback, where the practice is, holds it."""
+    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-03-05", TB_BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
+    _paid_then_taken(c, n=601)
+    _line_item(c, "F-den-601", TB_BILL + "C001", TB_SVC, "2026-03-05", status=status, work_state="done", stale=1,
+               status_changed_at=decided)
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    lines = _lines(kind.conn)
+    if held:
+        assert lines["held"] == [(TB_KEY, "taken_back_in_window", 9000, "F-den-601")] and not lines["gap"], lines
+        assert (a["coverage"]["missed"], a["coverage"]["held_by_reason"]) == (0, 1)
+    else:
+        assert lines["gap"] == [(TB_KEY, "taken_back_in_window", 9000, None)] and not lines["held"], lines
+        assert (a["coverage"]["missed"], a["coverage"]["held_by_reason"]) == (1, 0)
+        assert a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 9000}]
+
+
+@pytest.mark.parametrize("again,decided,held", [
+    (False, "2026-05-05T15:00:00+00:00", True),
+    (False, None, True),                        # no day of the decision on file: its own takeback's day (May 1)
+    (True, "2026-05-05T15:00:00+00:00", False),
+])
+def test_a_takeback_a_person_let_go_holds_it_and_never_the_next_one(kind, again, decided, held):
+    """Bill 601's 99213: $90 paid on Mar 10, taken back on May 1. A person let the TAKEBACK item go on May 5, and the rules no
+    longer raise it: that takeback is held by the decision. When the payer paid again on Jun 1 and took that back too on
+    Jul 1, the newest takeback came after the decision: a gap."""
+    c = kind.conn
+    usual(c)
+    _paid_then_taken(c, n=601)
+    if again:
+        remit(c, "2026-06-01", TB_BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], TB_SVC)])
+        remit(c, "2026-07-01", TB_BILL + "C001", [("99213", -150, -90, [("CO", "45", -60)], TB_SVC)], status="22")
+    _line_item(c, "F-tb-601", TB_BILL + "C001", TB_SVC, "2026-05-01", signal="TAKEBACK", category="fees", carc=None,
+               status="dismissed", work_state="done", stale=1, status_changed_at=decided)
+    kind.reopen()
+    audit(kind.conn, "2026-07-15")
+    lines = _lines(kind.conn)
+    assert lines["held" if held else "gap"] == [(TB_KEY, "taken_back_in_window", 9000, "F-tb-601" if held else None)], lines
+
+
+def _ema_let_go_then_835(c, category: str = "denial") -> None:
+    """Bill 501's 99213 (usual $90): EMA saw its denial first, and a person let that EMA-only item go. The 835 then brought
+    the denial (CO-197, Oct 1), and the EMA item is no longer raised (it stays, stale: detect.save)."""
+    usual(c)
+    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)])
+    c.execute("INSERT INTO ema_link_map (link, bill) VALUES (501, ?)", (BILL,))
+    c.commit()
+    _ema_denied_item(c, "F-ema-501", 501, [("99213", 15000)], status="dismissed", work_state="done", stale=1,
+                     status_changed_at="2026-09-25T15:00:00+00:00", category=category)
+
+
+@pytest.mark.parametrize("new,lst,held_as", [
+    (CLOSED, "gap", "closed_by_remitwatch"),                          # RemitWatch closed the new item by itself
+    (dict(status="open", work_state="expired"), "gap", "expired"),    # set aside by RemitWatch: past its window
+    (dict(status="open", work_state="work_now"), "listed", None),
+    (dict(status="dismissed", work_state="done"), "held", None),      # a person let the new item go too
+    (None, "held", None),                                              # no new item: the Let go holds its line
+])
+def test_a_stale_decision_never_holds_a_line_a_new_item_of_its_kind_is_about(kind, new, lst, held_as):
+    """The 835's item for the line is a new matter (detect.save: it starts To do and never takes the earlier Let go): its
+    state decides how the line is held, and a gap names it, never the old Let go. With no new item, the person's decision
+    still holds the line it was about."""
+    c = kind.conn
+    _ema_let_go_then_835(c)
+    if new is not None:
+        _line_item(c, "F-new-501", BILL + "C001", SVC, "2026-10-01", **new)
+    kind.reopen()
+    a = audit(kind.conn)
+    lines = _lines(kind.conn)
+    assert lines[lst] == [(f"{BILL}|{SVC}|99213", "denial_in_window", 9000, "F-ema-501" if new is None else "F-new-501")], lines
+    assert sum(len(v) for v in lines.values()) == 1, lines
+    if lst == "gap":
+        assert a["gaps_by_holding"] == [{"held_as": held_as, "n": 1, "cents": 9000}]
+        assert (a["coverage"]["missed"], a["coverage"]["held_by_reason"]) == (1, 0)
+
+
+@pytest.mark.parametrize("category", ["denial", "bundling", "downcoding"])
+def test_an_ema_only_denial_of_each_of_emas_kinds_gives_way_to_the_835s_item(kind, category):
+    """EMA's denial classes give its item the category denial, bundling, or downcoding (a level denied on a visit code:
+    ema_checks._class_category): each is the same money as the 835's denial item, which decides."""
+    c = kind.conn
+    _ema_let_go_then_835(c, category)
+    _line_item(c, "F-new-501", BILL + "C001", SVC, "2026-10-01", **CLOSED)
+    kind.reopen()
+    a = audit(kind.conn)
+    assert _lines(kind.conn)["gap"] == [(f"{BILL}|{SVC}|99213", "denial_in_window", 9000, "F-new-501")]
+    assert a["gaps_by_holding"] == [{"held_as": "closed_by_remitwatch", "n": 1, "cents": 9000}]
+
+
+@pytest.mark.parametrize("whole,lst", [(CLOSED, "gap"), (dict(status="open", work_state="work_now"), "listed")])
+def test_a_stale_decision_on_a_line_gives_way_to_the_whole_claims_item_that_lists_it(kind, whole, lst):
+    """Bill 501's 99213: a person let its line denial's item go, and it is no longer raised since the payer denied the whole
+    claim (status 4), whose item lists the 99213. That item decides: on Work now it lists the line; closed by RemitWatch
+    itself, the line is a gap that names it."""
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)], status="4")
+    _line_item(c, "F-den-501", BILL + "C001", SVC, "2026-09-25", status="dismissed", work_state="done", stale=1,
+               status_changed_at="2026-09-28T15:00:00+00:00")
+    _whole(c, "F-cdu-501", BILL + "C001", SVC, "2026-10-01", [["99213", SVC]], **whole)
+    kind.reopen()
+    a = audit(kind.conn)
+    lines = _lines(kind.conn)
+    assert lines[lst] == [(f"{BILL}|{SVC}|99213", "denial_in_window", 9000, "F-cdu-501")] and not lines["held"], lines
+    if lst == "gap":
+        assert a["gaps_by_holding"] == [{"held_as": "closed_by_remitwatch", "n": 1, "cents": 9000}]
+
+
+def test_a_stale_decision_on_the_payers_rate_still_holds_its_short_payment_beside_a_closed_denial(kind):
+    """Bill 601's 99214 was denied, then paid $110 where the payer's own rate is $120, and RemitWatch closed the denial's
+    item (paid on a later remittance). The routine-rate review that lists the line was let go by a person and is no longer
+    raised. The denial's item is about other money than the payer's rate: the review's decision still holds the $10."""
+    c = kind.conn
+    lk = _short_paid(c)
+    _rate_item(c, "SECOND_RATE", [lk], [_claim_row("SECOND_RATE")], stale=1, status="dismissed", work_state="done")
+    _line_item(c, "F-den-601", SHORT_BILL + "C001", SHORT_SVC, "2026-08-25", code="99214", **CLOSED)
+    kind.reopen()
+    audit(kind.conn)
+    assert _short_held(kind.conn) == ("held", "F-rate-601")
+
+
+@pytest.mark.parametrize("signal,category", [("UNDERPAID_VS_OWN_RATE", "underpayment"), ("CHARGE_BELOW_RATE", "contract")])
+@pytest.mark.parametrize("beside,lst,fid", [
+    ("denial_closed", "held", "F-one-601"),      # a denial's item RemitWatch closed: other money; the Let go still holds
+    ("review_set_aside", "gap", "F-rate-601"),   # the routine-rate review the line went to, set aside by RemitWatch
+    ("review_listed", "listed", "F-rate-601"),
+])
+def test_a_stale_decision_on_a_short_payment_gives_way_only_to_an_item_about_the_payers_rate(kind, signal, category, beside,
+                                                                                               lst, fid):
+    """Bill 601's 99214 paid $110 where the payer's own rate is $120. A person let the one-off item for the $10 go, and it is
+    no longer raised. A denial's item RemitWatch closed on the service is about other money: the Let go still holds the
+    $10. When the line went to a routine-rate review instead (detection sends a short line to one rather than a one-off),
+    the review decides: listed in Work now, and a gap naming it once RemitWatch set it aside."""
+    c = kind.conn
+    lk = _short_paid(c)
+    _line_item(c, "F-one-601", SHORT_BILL + "C001", SHORT_SVC, "2026-09-01", code="99214", signal=signal, category=category,
+               carc=None, status="dismissed", work_state="done", stale=1, shortfall_cents=1000)
+    if beside == "denial_closed":
+        _line_item(c, "F-den-601", SHORT_BILL + "C001", SHORT_SVC, "2026-08-25", code="99214", **CLOSED)
+    else:
+        kw = {"review_set_aside": dict(work_state="expired", status="expired", auto_note="every claim is past its window"),
+              "review_listed": {}}[beside]
+        _rate_item(c, "SECOND_RATE", [lk], [_claim_row("SECOND_RATE")], **kw)
+    kind.reopen()
+    audit(kind.conn)
+    assert _short_held(kind.conn) == (lst, fid)
+
+
+@pytest.mark.parametrize("item,lst", [
+    (dict(signal="DENIED_MISSING_INFO", carc="16", payment_date="2026-08-25"), "gap"),     # the first payer's denial
+    (dict(signal="SECONDARY_NOT_BILLED", carc=None, payment_date="2026-09-01"), "held"),   # the second payer's own item
+    (dict(signal="FORWARDED_TO_CARRIER", carc="B11", payment_date="2026-09-01"), "held"),  # the claim sent on to it
+])
+def test_a_stale_decision_holds_a_second_payers_line_only_when_it_was_about_the_second_payer(kind, item, lst):
+    """Bill 961's 99213: the primary paid $90 on Sep 1 and left $30 for the second payer on file, never billed. A person let
+    go an item of the service that the rules no longer raise. A Let go of the first payer's denial (before it paid) was
+    never about the second payer: the $30 is a gap with no item. A Let go of the second payer's own item holds it."""
+    c = kind.conn
+    _second_payer_world(c, None)
+    add_item(c, "F-961", patient_control_number="ZZ00T0961C001", service_date=SVC2, procedure_code="99213",
+             status="dismissed", work_state="done", stale=1, shortfall_cents=3000, expected_cents=3000, **item)
+    kind.reopen()
+    audit(kind.conn, AFTER)
+    key = f"ZZ00T0961|{SVC2}|99213"
+    got = {k: [x for x in v if x[0] == key] for k, v in _lines(kind.conn).items()}
+    assert got[lst] == [(key, "secondary_not_billed", 3000, "F-961" if lst == "held" else None)], got
+    assert sum(len(v) for v in got.values()) == 1, got
+
+
+@pytest.mark.parametrize("new,lst,fid", [(CLOSED, "gap", "F-na-c024"), (dict(status="open", work_state="work_now"), "listed", "F-na-c024"),
+                                         (None, "held", "F-na-c001")])
+def test_a_bill_sent_again_is_judged_by_its_new_claims_item_never_by_a_let_go_of_the_first(kind, new, lst, fid):
+    """Bill 61's claim C001 was never answered; a person let its item go, and the bill went out again as claim C024, a new
+    matter (detect.save: it never takes the earlier Let go); the old item stays, stale. EMA still shows the line
+    unanswered. The new claim's item decides: in Work now it lists the line, and RemitWatch's own closing of it is a gap that
+    names it. With no new item, the Let go holds the line."""
+    c = kind.conn
+    usual(c)
+    ema_line(c, 601, svc="2026-09-01", cpt="99213", bill="ZZ00T0061", balance=15000, first_charge_posted="2026-09-02")
+    claim = dict(signal="NO_ANSWER", service_date="2026-09-01", procedure_code=None, line_key=None, payment_date=None, carc=None)
+    add_item(c, "F-na-c001", patient_control_number="ZZ00T0061C001", status="dismissed", work_state="done", stale=1, **claim)
+    if new is not None:
+        add_item(c, "F-na-c024", patient_control_number="ZZ00T0061C024", **claim, **new)
+    kind.reopen()
+    a = audit(kind.conn)
+    lines = _lines(kind.conn)
+    assert lines[lst] == [("ZZ00T0061|2026-09-01|99213", "unanswered_in_filing_limit", 9000, fid)], lines
+    assert sum(len(v) for v in lines.values()) == 1, lines
+    if lst == "gap":
+        assert a["gaps_by_holding"] == [{"held_as": "closed_by_remitwatch", "n": 1, "cents": 9000}]
+
+
+@pytest.mark.parametrize("item", ["stale_decision", "whole_claim"])
+def test_a_takeback_of_no_known_day_is_never_held_by_an_earlier_denial_or_decision(kind, item):
+    """A takeback line that does not say when the money was taken (the audit's own rule always says) cannot show that a
+    whole claim's denial, or a person's decision on an item the rules no longer raise, came after it: neither holds it.
+    Given its day (May 1), each does."""
+    from remitwatch import selfcheck as sc
+    c = kind.conn
+    if item == "stale_decision":
+        _line_item(c, "F-601", TB_BILL + "C001", TB_SVC, "2026-05-20", status="dismissed", work_state="done", stale=1,
+                   status_changed_at="2026-05-25T15:00:00+00:00")
+    else:
+        _whole(c, "F-601", TB_BILL + "C002", TB_SVC, "2026-05-20", [["99213", TB_SVC]])
+    kind.reopen()
+    idx = sc._item_index(kind.conn)
+    line = {"key": TB_KEY, "category": "taken_back_in_window"}
+    assert sc._line_entries(idx, line) == []
+    assert [e[0] for e in sc._line_entries(idx, dict(line, taken_on="2026-05-01"))] == ["F-601"]
+
+
+# ================================================================================== holdings-2: what a stale decision was about
+def _stale(**kw) -> dict:
+    """A person's decision (let go) on an item the rules no longer raise, made after every answer below."""
+    return {"carc": None, "status": "dismissed", "work_state": "done", "stale": 1,
+            "status_changed_at": "2026-10-05T15:00:00+00:00", **kw}
+
+
+@pytest.mark.parametrize("line", ["denial", "write_off"])
+@pytest.mark.parametrize("item,held", [
+    (dict(signal="DENIED_AUTH", category="denial"), True),                 # the denial's own item
+    (dict(signal="EMA_DENIED", category="bundling"), True),                # EMA's denial of the line, a bundling class
+    (dict(signal="DOWNCODE_LEVEL_DENIED", category="downcoding"), True),   # a level denied: the same denial
+    (dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment"), False),
+    (dict(signal="NO_ANSWER", category="denial", line_key=None), False),   # the chase of a claim no payer had answered
+    (dict(signal="TAKEBACK", category="fees"), False),
+    (dict(signal="SECONDARY_NOT_BILLED", category="denial"), False),
+    (dict(signal="REMIT_NOT_POSTED", category="fees"), False),
+])
+def test_a_stale_decision_holds_a_denial_or_its_write_off_only_when_it_was_about_a_denial(kind, line, item, held):
+    """Bill 501's 99213 ($90 usual), denied CO-197 on Oct 1 (or that denial written off by EMA's posting rule). A person let
+    go an item of the service that the rules no longer raise. A decision on a denial, its bundling or its level holds the
+    line; one on the payer's rate, on a claim no payer had answered, on a takeback, on the next payer or on a payment to post
+    was never about the denial: a $90 gap with no item."""
+    c = kind.conn
+    usual(c)
+    if line == "denial":
+        remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], SVC)])
+        cat = "denial_in_window"
+    else:
+        _written_off(c, 501, SVC, "2026-10-01", code="197", cls="auth", group="Testcare Health", payer="TESTCARE HEALTH")
+        cat = "auto_written_off_appealable"
+    _line_item(c, "F-501", BILL + "C001", SVC, "2026-10-01", **_stale(**item))
+    kind.reopen()
+    a = audit(kind.conn)
+    lines = _lines(kind.conn)
+    key = f"{BILL}|{SVC}|99213"
+    if held:
+        assert lines["held"] == [(key, cat, 9000, "F-501")] and not lines["gap"], lines
+    else:
+        assert lines["gap"] == [(key, cat, 9000, None)] and not lines["held"], lines
+        assert a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 9000}]
+
+
+@pytest.mark.parametrize("line", ["denial", "write_off"])
+@pytest.mark.parametrize("beside", [None, "closed"])
+def test_the_owners_g2211_question_decided_and_no_longer_raised_holds_its_payers_g2211(kind, line, beside):
+    """The owner's G2211 question, decided and no longer raised, still holds its payer's G2211 of the year, denied or written
+    off by EMA. It is about the payer's policy for every G2211, never one line's denial: a person's decision on the line
+    stands beside it when RemitWatch closed the question by itself."""
+    c = kind.conn
+    if line == "denial":
+        _g2211_denied(c)
+    else:
+        _g2211_written_off(c)
+    if beside is None:
+        _g2211_question(c, status="dismissed", work_state="accepted", stale=1)
+        fid = "F-g2211"
+    else:
+        _g2211_question(c, **CLOSED)
+        add_item(c, "F-line", signal="DENIED_MISSING_INFO", patient_control_number=BILL + "C001", service_date=SVC,
+                 procedure_code="G2211", payment_date="2026-10-01", shortfall_cents=1600, expected_cents=1600,
+                 **_stale(carc="16"))
+        fid = "F-line"
+    kind.reopen()
+    audit(kind.conn, "2026-11-24")
+    lines = _lines(kind.conn)
+    cat = "denial_in_window" if line == "denial" else "auto_written_off_appealable"
+    got = {lst: [x for x in lines[lst] if x[0] == G2211_KEY] for lst in lines}
+    assert got["held"] == [(G2211_KEY, cat, 1600, fid)] and not got["gap"], got
+
+
+@pytest.mark.parametrize("item,held", [
+    (dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment"), True),
+    (dict(signal="CHARGE_BELOW_RATE", category="contract"), True),
+    (dict(signal="DOWNCODE_RATE", category="downcoding"), True),        # paid at a lower level's rate: the same shortfall
+    (dict(signal="DENIED_AUTH", category="denial"), False),             # let go when the payer denied it; paid short since
+    (dict(signal="NO_ANSWER", category="denial", line_key=None), False),
+    (dict(signal="TAKEBACK", category="fees"), False),
+    (dict(signal="REMIT_NOT_POSTED", category="fees"), False),
+])
+def test_a_stale_decision_holds_a_short_payment_only_when_it_was_about_the_payers_payment(kind, item, held):
+    """Bill 601's 99214 paid $110 where the payer's own rate is $120. A person let go an item of the service the rules no
+    longer raise. A decision on the payer's rate or on a level cut holds the $10; one on a denial, on a claim no payer had
+    answered, on a takeback or on a payment to post was never about it: a gap with no item."""
+    c = kind.conn
+    _short_paid(c)
+    _line_item(c, "F-601", SHORT_BILL + "C001", SHORT_SVC, "2026-08-25", code="99214", shortfall_cents=1000, **_stale(**item))
+    kind.reopen()
+    audit(kind.conn)
+    assert _short_held(kind.conn) == (("held", "F-601") if held else ("gap", None))
+
+
+@pytest.mark.parametrize("beside,lst,fid", [
+    ("closed", "gap", "F-one-601"),          # RemitWatch closed the one-off for the shortfall by itself
+    ("listed", "listed", "F-one-601"),
+])
+@pytest.mark.parametrize("signal,category", [("NO_ANSWER", "denial"), ("DOWNCODE_RATE", "downcoding")])
+def test_a_stale_decision_gives_way_to_the_current_item_for_the_short_payment(kind, signal, category, beside, lst, fid):
+    """Bill 601's 99214 paid $110 where the payer's own rate is $120, and detection's one-off item for the $10 is current. A
+    person's Let go of the claim's chase (before the payer answered) never holds the $10, and one of a level cut on the line
+    is the same shortfall, which the current item now carries: its state decides, and a gap names it."""
+    c = kind.conn
+    _short_paid(c)
+    _line_item(c, "F-old-601", SHORT_BILL + "C001", SHORT_SVC, "2026-08-25", code="99214", shortfall_cents=1000,
+               **_stale(signal=signal, category=category, status_changed_at="2026-08-28T15:00:00+00:00"))
+    _line_item(c, "F-one-601", SHORT_BILL + "C001", SHORT_SVC, "2026-09-01", code="99214", signal="UNDERPAID_VS_OWN_RATE",
+               category="underpayment", carc=None, shortfall_cents=1000, **(CLOSED if beside == "closed" else {}))
+    kind.reopen()
+    audit(kind.conn)
+    assert _short_held(kind.conn) == (lst, fid)
+
+
+@pytest.mark.parametrize("item,held", [
+    (dict(signal="TAKEBACK", category="fees"), True),
+    (dict(signal="DENIED_AUTH", category="denial"), True),
+    (dict(signal="ADDON_BUNDLED", category="bundling"), True),
+    (dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment"), False),    # measured on the payment taken back
+    (dict(signal="DOWNCODE_RATE", category="downcoding"), False),
+    (dict(signal="NO_ANSWER", category="denial", line_key=None), False),
+])
+def test_a_stale_decision_holds_a_takeback_only_when_it_was_about_the_takeback_or_the_payers_denial(kind, item, held):
+    """Bill 601's 99213: $90 paid on Mar 10 and taken back on May 1. A person let go an item of the service on May 5, after the
+    takeback, and the rules no longer raise it. A decision on the takeback or on the payer's denial of the service holds
+    it; one on the payer's rate, a level cut measured on the payment taken back, or the chase of a claim no payer had
+    answered was never about it: a gap with no item."""
+    c = kind.conn
+    usual(c)
+    _paid_then_taken(c, n=601)
+    _line_item(c, "F-601", TB_BILL + "C001", TB_SVC, "2026-05-01",
+               **_stale(status_changed_at="2026-05-05T15:00:00+00:00", **item))
+    kind.reopen()
+    audit(kind.conn, "2026-06-01")
+    lines = _lines(kind.conn)
+    if held:
+        assert lines["held"] == [(TB_KEY, "taken_back_in_window", 9000, "F-601")] and not lines["gap"], lines
+    else:
+        assert lines["gap"] == [(TB_KEY, "taken_back_in_window", 9000, None)] and not lines["held"], lines
+
+
+@pytest.mark.parametrize("answered,held", [("2026-04-30", True), ("2026-03-10", True), ("2026-03-05", False)])
+def test_a_decision_on_the_payers_denial_since_the_payment_holds_its_takeback_whenever_it_came(kind, answered, held):
+    """Bill 601's 99213: $90 paid on Mar 10 and taken back on May 1, with no TAKEBACK item. The payer denied the service on
+    the bill's claim C002, and a person let that denial's item go the day it came; the rules no longer raise it. A denial
+    since the payment is the takeback's work as detection reads it (detect._taken_back_items): the decision on it holds the
+    takeback, though it came before the money was taken back. A denial before the payment is not: a gap."""
+    c = kind.conn
+    usual(c)
+    _paid_then_taken(c, n=601)
+    remit(c, answered, TB_BILL + "C002", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
+    _line_item(c, "F-den-601", TB_BILL + "C002", TB_SVC, answered, **_stale(signal="DENIED_AUTH", category="denial",
+                                                                             status_changed_at=answered + "T15:00:00+00:00"))
+    kind.reopen()
+    audit(kind.conn, "2026-06-01")
+    lines = _lines(kind.conn)
+    if held:
+        assert lines["held"] == [(TB_KEY, "taken_back_in_window", 9000, "F-den-601")] and not lines["gap"], lines
+    else:
+        assert lines["gap"] == [(TB_KEY, "taken_back_in_window", 9000, None)] and not lines["held"], lines
+
+
+@pytest.mark.parametrize("denial,lst", [(CLOSED, "gap"), (dict(status="open", work_state="work_now"), "listed")])
+def test_a_takeback_a_person_let_go_gives_way_to_the_payers_denial_since_the_payment(kind, denial, lst):
+    """Bill 601's 99213: $90 paid on Mar 10, taken back on May 1; a person let the TAKEBACK item go on May 5. On Jun 1 the
+    payer denied the service on the bill's claim C002: detection reads that denial as the takeback's work (answered again
+    since the payment), an item of a new matter that never takes the earlier Let go, and the TAKEBACK item is no longer
+    raised. The denial's item decides: listed in Work now, a gap naming it once RemitWatch closed it by itself."""
+    c = kind.conn
+    usual(c)
+    _paid_then_taken(c, n=601)
+    remit(c, "2026-06-01", TB_BILL + "C002", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
+    _line_item(c, "F-tb-601", TB_BILL + "C001", TB_SVC, "2026-05-01",
+               **_stale(signal="TAKEBACK", category="fees", status_changed_at="2026-05-05T15:00:00+00:00"))
+    _line_item(c, "F-den-601", TB_BILL + "C002", TB_SVC, "2026-06-01", **denial)
+    kind.reopen()
+    a = audit(kind.conn, "2026-07-01")
+    lines = _lines(kind.conn)
+    assert lines[lst] == [(TB_KEY, "taken_back_in_window", 9000, "F-den-601")] and not lines["held"], lines
+    if lst == "gap":
+        assert a["gaps_by_holding"] == [{"held_as": "closed_by_remitwatch", "n": 1, "cents": 9000}]
+
+
+def test_a_takeback_a_person_let_go_never_gives_way_to_a_denial_from_before_the_payment(kind):
+    """Bill 601's 99213 was denied on Mar 5 and paid $90 on Mar 10, which the payer took back on May 1. RemitWatch set the
+    Mar 5 denial's item aside by itself (past its window), and a person let the TAKEBACK item go on May 5; the rules no
+    longer raise it. A denial from before the payment is not the takeback's work: the Let go still holds the $90."""
+    c = kind.conn
+    usual(c)
+    remit(c, "2026-03-05", TB_BILL + "C001", [("99213", 150, 0, [("CO", "197", 150)], TB_SVC)])
+    _paid_then_taken(c, n=601)
+    _line_item(c, "F-den-601", TB_BILL + "C001", TB_SVC, "2026-03-05", status="expired", work_state="expired",
+               auto_note="past its window")
+    _line_item(c, "F-tb-601", TB_BILL + "C001", TB_SVC, "2026-05-01",
+               **_stale(signal="TAKEBACK", category="fees", status_changed_at="2026-05-05T15:00:00+00:00"))
+    kind.reopen()
+    a = audit(kind.conn, "2026-06-01")
+    lines = _lines(kind.conn)
+    assert [x[:3] for x in lines["held"]] == [(TB_KEY, "taken_back_in_window", 9000)] and not lines["gap"], lines
+    assert (a["coverage"]["missed"], a["coverage"]["held_by_reason"]) == (0, 1)
+
+
+@pytest.mark.parametrize("item,held", [
+    (dict(signal="NO_ANSWER"), True),
+    (dict(signal="REJECTED_PRE_PAYER"), True),
+    (dict(signal="NOT_SENT"), True),
+    (dict(signal="DENIED_AUTH", carc="197"), False),
+    (dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment"), False),
+])
+def test_a_stale_decision_holds_a_claim_no_payer_answered_only_when_it_was_about_the_claim(kind, item, held):
+    """Bill 61's 99213: EMA shows it billed and never answered. A person let go an item of the service the rules no longer
+    raise: one on the claim (unanswered, rejected before the payer, never sent) holds the line, any other was never about
+    it."""
+    c = kind.conn
+    usual(c)
+    ema_line(c, 601, svc="2026-09-01", cpt="99213", bill="ZZ00T0061", balance=15000, first_charge_posted="2026-09-02")
+    add_item(c, "F-61", patient_control_number="ZZ00T0061C001", service_date="2026-09-01", procedure_code="99213",
+             line_key=None, payment_date=None, **_stale(**{"category": "denial", **item}))
+    kind.reopen()
+    audit(kind.conn)
+    lines = _lines(kind.conn)
+    key = "ZZ00T0061|2026-09-01|99213"
+    assert lines["held" if held else "gap"] == [(key, "unanswered_in_filing_limit", 9000, "F-61" if held else None)], lines
+
+
+@pytest.mark.parametrize("item,held", [("payment", True), ("service", True), ("denial", False)])
+def test_a_stale_decision_holds_a_payment_ema_never_posted_only_when_it_was_about_that_payment(kind, item, held):
+    """One check pays bill 52's 99212 $60, which EMA never posted. A person let go an item the rules no longer raise: the
+    payment's own item (REMIT_NOT_POSTED, by its 835 payment or naming the service) holds the $60; a denial's item on the
+    service was never about posting it: a gap with no item."""
+    c = kind.conn
+    tk = _partial(c)
+    kw = {"payment": dict(signal="REMIT_NOT_POSTED", category="fees", transaction_key=tk, patient_control_number=None,
+                          service_date=None, procedure_code=None),
+          "service": dict(signal="REMIT_NOT_POSTED", category="fees", patient_control_number="ZZ00T0052C001",
+                          service_date=SVC2, procedure_code="99212"),
+          "denial": dict(signal="DENIED_AUTH", category="denial", patient_control_number="ZZ00T0052C001",
+                         service_date=SVC2, procedure_code="99212")}[item]
+    add_item(c, "F-52", payment_date="2026-09-01", shortfall_cents=6000, expected_cents=6000, **_stale(**kw))
+    kind.reopen()
+    audit(kind.conn, AFTER)
+    key = f"ZZ00T0052|{SVC2}|99212"
+    got = {lst: [(x["key"], x["finding_id"]) for x in gaps(kind.conn, "not_posted", lst)] for lst in ("held", "gap")}
+    assert got == ({"held": [(key, "F-52")], "gap": []} if held else {"held": [], "gap": [(key, None)]}), got
+
+
+def _crossed_over(c) -> None:
+    """Bill 961's 99213 as _second_payer_world, but the primary paid $90 on Sep 1 and crossed the claim over to the second
+    payer on file (status 19), which never answered: $30 open, an open balance nobody answered."""
+    usual(c)
+    remit(c, "2026-09-01", "ZZ00T0961C001", [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC2)], status="19",
+          method="NON")
+    ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", secondary_payer="AETNA", ins_paid=9000, balance=3000,
+             last_ins_paid="2026-09-05", status_class="pending", first_charge_posted="2026-08-21")
+    payment(c, 961, "2026-09-05", 9000, svc=SVC2, cpt="99213", in_835=1)
+
+
+@pytest.mark.parametrize("item,lst", [
+    (dict(signal="DENIED_MISSING_INFO", carc="16", payment_date="2026-08-25"), "gap"),
+    (dict(signal="FORWARDED_TO_CARRIER", carc="B11", payment_date="2026-09-01"), "held"),
+])
+def test_a_stale_decision_holds_an_open_balance_after_a_crossover_only_when_it_was_about_the_next_payer(kind, item, lst):
+    """The open balance the second payer never answered after the crossover is the next payer's turn: held by a decision on
+    the next payer's item, never by one on the first payer's denial."""
+    c = kind.conn
+    _crossed_over(c)
+    add_item(c, "F-961", patient_control_number="ZZ00T0961C001", service_date=SVC2, procedure_code="99213",
+             status="dismissed", work_state="done", stale=1, shortfall_cents=3000, expected_cents=3000, **item)
+    kind.reopen()
+    audit(kind.conn, AFTER)
+    key = f"ZZ00T0961|{SVC2}|99213"
+    got = {k: [x for x in v if x[0] == key] for k, v in _lines(kind.conn).items()}
+    assert got[lst] == [(key, "open_balance_in_window", 3000, "F-961" if lst == "held" else None)], got
+    assert sum(len(v) for v in got.values()) == 1, got
