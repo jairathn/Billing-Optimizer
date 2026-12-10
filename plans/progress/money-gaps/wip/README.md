@@ -1,16 +1,18 @@
 # Work in progress, checkpoint of 10 Dec 2026, 12:40 UTC: not merged, not reviewed
 
-Ten build agents worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
-branch head 0a348cbd. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs restarted them at 06:44
-(the session's `r1a-cont.js`, `r1b-cont.js`, `r2-cont.js`, `r3-cont.js`, copies of `money-gaps-resume-a/-b`,
-`money-gaps-round2` and `money-gaps-round3` with a note telling each builder what its predecessor left), and a second
-usage limit stopped them again at about 08:05. The owner asked not to restart them yet. Their work is kept here as
-patches. None of it is on the branch and none of it has had its independent review.
+Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
+branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
+restarted them at 06:44 (the session's own scripts, not kept: `../workflows/round1a.js` to `round3.js` are their
+general versions, which tell each builder that earlier builders' work is in its worktree), and a second usage limit
+stopped them again at about 08:05. The owner asked not to restart them yet. Their work is kept here as patches. None
+of it is on the branch and none of it has had its independent review.
 
-This checkpoint replaces the one of 06:50. Each folder is one worktree: `NNNN-*.patch` are its commits (from
-`git format-patch 0a348cbd`), in order, each with its tests (invented data, on the file store, the compact store and the
-image) and its commit message; `uncommitted.diff` is what its builder had written and not yet committed when it stopped
-(tests and code of the item in hand, not run in full). Scratch files (`tests/test_scratch_*`, `*.keep`) were left out.
+This checkpoint replaces the one of 06:50 (`save.sh` makes the next one). Each folder is one worktree with work (ten of
+the thirteen; g-states, g2-unposted_detect and g2-unanswered_detect have none, and apply.sh makes them clean):
+`NNNN-*.patch` are its commits (from `git format-patch 0a348cbd`), in order, each with its tests (invented data, on the
+file store, the compact store and the image) and its commit message; `uncommitted.diff` is what its builder had written
+and not yet committed when it stopped (tests and code of the item in hand, not run in full). Scratch files
+(`tests/test_scratch_*`, `*.keep`) were left out.
 
 ## What each folder holds
 
@@ -65,15 +67,33 @@ Round 3 (the second payer):
 
 ## Applying them
 
-1. Make one worktree per folder at 0a348cbd: `git worktree add -b wip/<folder> ../wt-<folder> 0a348cbd`.
-2. In it: `git am -3 <folder>/*.patch`, then `git apply <folder>/uncommitted.diff` (leave it uncommitted, or commit it as
-   work in progress inside the worktree only).
-3. Continue each with its run's script (in `GROUPS`: each worktree as `wt`, 0a348cbd as `base`, an empty `tr`): it
-   checks each commit as a reviewer would, finishes the group's items (`../workflows/build_groups.json` and the round 2
-   and 3 lists in the catalog), then reviews the group on the branch head.
+1. From the branch's checkout: `bash plans/progress/money-gaps/wip/apply.sh <folder for the worktrees>`. It makes one
+   worktree per folder at 0a348cbd, on a branch named like the folder (`g-writeoffs`...), applies the folder's patches
+   with `git am -3` and its `uncommitted.diff` with `git apply`, left uncommitted, and prints each one's count of commits
+   and changed files. It leaves alone a worktree or branch that already exists. Checked on 10 Dec in a fresh clone: the
+   commits' trees and the files in hand came out the same as the agents'.
+2. By hand instead: `git worktree add -b <folder> <path> 0a348cbd`, then in it `git am -3 <folder>/*.patch` and
+   `git apply <folder>/uncommitted.diff`.
+3. Only on the owner's word (the progress file's "Resume here", step 0), continue them with `../workflows/round1a.js`,
+   `round1b.js`, `round2.js` and `round3.js`, one at a time (S, REPO, WT and SESSION_LINK edited at their top; WT is the
+   folder of step 1): each builder checks the earlier builders' commits as a reviewer would, finishes its group's items
+   (`../workflows/build_groups.json` and the round 2 and 3 lists in the catalog), then a skeptic reviews the group on the
+   branch head, the builder answers, and a second review follows. Save each script's return value in `results/`, and
+   the worktrees with `save.sh` at least every hour.
 4. Merge the accepted commits on the branch in this order: writeoffs, short_payments, takebacks, holdings, states,
-   detection, denials, then round 2, then round 3. A trial merge at 06:50 found three places in
-   remitwatch/selfcheck.py where two groups each add to the same lines (`NOTE_FIGURES`, the takeback line's fields
-   in `_cov_takebacks`, and denials' five places of 10 Dec 02:00): keep both sides. Then the docs from each item's
-   `doc_sentence` in docs/OPERATIONS.md, the AUDIT_VERSION "4" words for any item that counts new lines (version 4 is
-   not on main, so no new version), and the catalog's statuses.
+   detection, denials, then round 2, then round 3. First `bash plans/progress/money-gaps/wip/conflicts.sh` (from the
+   checkout; it merges each pair of branches in memory with `git merge-tree` and names where they collide). On the 12:40
+   commits ten pairs collide, all in remitwatch/selfcheck.py:
+   - takebacks with holdings: `_line_entries` (13 lines) and `_cov_takebacks` (76 and 16 lines);
+   - takebacks with denials: `_cov_takebacks` (54 lines); takebacks with unposted: `_line_entries` (9 and 20 lines);
+   - holdings with unanswered: `_item_index` (8 lines); holdings with unposted: `_line_entries` (15 lines);
+   - writeoffs with denials: `_cov_denials` (11 lines) and `_second_denials` (9 and 10 lines);
+   - short_payments with denials, short_payments with unanswered, denials with unanswered: `NOTE_FIGURES` and the
+     comment above it (12 to 14 lines);
+   - unanswered with unposted: `_cov_unposted` (15 lines).
+   Detection, second_audit and second_detect collide with none. The trial merge of 06:50, on fewer commits, found three
+   of these. Resolve each by reading both sides and running both groups' tests, never by keeping both sides blindly:
+   `_line_entries` and `_item_index` decide which lines are held. Then the docs from each item's `doc_sentence` in
+   docs/OPERATIONS.md (from the saved results of the round scripts, `results/`; where none was saved, from the commit's
+   message and tests), the AUDIT_VERSION "4" words for any item that counts new lines (version 4 is not on main, so no
+   new version), and the catalog's statuses.

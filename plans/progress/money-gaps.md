@@ -1,26 +1,31 @@
-# Progress: unit money-gaps (money on the table, toward the first 95), resumed on 9 Dec 2026, checkpoint 10 Dec 12:40 UTC
+# Progress: unit money-gaps (money on the table, toward the first 95), resumed on 9 Dec 2026, checkpoint 10 Dec 12:40 UTC, handoff 16:00 UTC
 
-Brief: plans/HANDOFF.md, the "Now" block of 9 Dec 02:00 UTC, "Next work" item 1 (with CLAUDE.md).
+Brief: plans/HANDOFF.md, the block "Earlier on 9 Dec (02:00 UTC ...)", "Next work" item 1, and the Now block of 10 Dec
+16:00 UTC (with CLAUDE.md).
 Branch: `claude/serene-rubin-kr4sui`: 18 code commits on main's 92ec068 (606fce7e to 6088df3a, in the table below) and
 notes-only commits. None of it is on main. The session works in a second checkout, on a local branch `wip/money-gaps`.
 
-## Where this stands (10 Dec, 12:40 UTC)
+## Where this stands (10 Dec, 16:00 UTC)
 
 - The owner said to finish the checklist and to release when every check passes: the measure on the real data, the
   private-word scan, the four environments and the independent review; if one cannot run, stop before main and say
   which. At 12:40 the owner asked not to restart the build agents yet.
-- Ten build agents (round 1: the review's findings, the audit's rules and detection; round 2: never answered and never
-  posted; round 3: the second payer) work in worktrees made at 0a348cbd. A usage limit stopped them all at about 06:00
-  UTC; four runs restarted them at 06:44; a second usage limit stopped them again at about 08:05. Their work so far,
-  52 commits and five items in hand, none reviewed yet, is kept as patches in `money-gaps/wip/` (its README says what
-  each holds and how to apply it).
+- Thirteen builders, one per worktree made at 0a348cbd (round 1: the review's findings, the audit's rules and
+  detection; round 2: never answered and never posted; round 3: the second payer), ran in several workflows at once, up
+  to ten agents at a time, against HANDOFF's lesson of 2 Dec (at most two at a time). A usage limit stopped them all at
+  about 06:00 UTC; four runs restarted them at 06:44; a second usage limit stopped them again at about 08:05. Ten of the
+  thirteen left work: 52 commits and five items in hand, none reviewed yet, kept as patches in `money-gaps/wip/` (its
+  README says what each holds; `wip/apply.sh` makes the worktrees again). g-states, g2-unposted_detect and
+  g2-unanswered_detect saved nothing. The worktrees themselves are not kept from one session to the next.
 - The independent review read its last two areas (short payments; denials and write-offs) at 0a348cbd: two high and two
   medium findings, all of them money hidden from the audit, not verified yet (`money-gaps/review/`).
-- The real data is fetched and the world copies are built (step 5): every one of the store's 5,383 claim files (837s)
-  was fetched (5,425 files listed in the claim folders, and eight weekly folders for October and November that the
-  listing missed), and the 837 world was rebuilt with main's reader (READ_VERSION 6, 158,573 claims, 41 s).
-- Measured on that world (two cycles, the people's decisions applied between them), main against the branch's code
-  head 0a348cbd (the 18 commits; the self-audit is version 3 on main, 4 on the branch):
+- The real data was fetched and the world copies were built on 10 Dec (they are not kept: steps 2a and 6 build them
+  again): every one of the store's 5,383 claim files (837s) was fetched (5,425 files listed in the claim folders, and
+  eight weekly folders for October and November that the listing missed), and the 837 world was rebuilt with main's
+  reader (READ_VERSION 6, 158,573 claims, 41 s).
+- Measured on that world (two cycles, with the owner's two code rules, 77600 and 96904, applied between them through the
+  app), main against the branch's code head 0a348cbd (the 18 commits; the self-audit is version 3 on main, 4 on the
+  branch):
 
   | | main 92ec068 | branch 0a348cbd |
   |---|---|---|
@@ -40,47 +45,106 @@ notes-only commits. None of it is on main. The session works in a second checkou
   lines the branch holds that main did not, 136 are the two codes the owner never pursues (17955c98); the rest are the
   kind holdings-1 and -2 take back. Part of the short-payment and write-off drop is what the unverified findings above
   say is hidden: the merged head's measure will tell. Detection took 808 s on the branch against 312 s on main only
-  because 13 agents shared the 4 CPUs.
+  because up to ten agents shared the 4 CPUs.
 - A private word list (the practice's own words, names and ids read from the store) lives only in the session's
-  mode-700 scratch folder, never here. Scanned against main and the branch head: nothing new on the branch. Main's own
-  hits are words with another meaning in the code (set aside in the private list). The release runs the scan again on
-  the final head, and tests/test_docs.py with REMITWATCH_PRIVATE_WORDS pointing at that list.
+  mode-700 scratch folder, never here; plans/tools/privwords/README.md says how to build it again from the world copies.
+  Scanned against main and the branch head: nothing new on the branch. Main's own hits are words with another meaning
+  in the code (set aside in the private list). The release runs the scan again on the final head, and
+  tests/test_docs.py with REMITWATCH_PRIVATE_WORDS pointing at that list.
+- At 16:00 the session wrote this handoff for the next one, and two fresh readers checked it as a new session would:
+  the resume steps below; `wip/apply.sh`, `save.sh` and `conflicts.sh`; the restart scripts made general
+  (`workflows/round1a.js` to `round3.js`, `verify_unread.js`); and the tools of the private measure and the word scan
+  (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
+  commits and work in hand. No build agent was restarted.
 
-## Resume here, in order
+## Resume here, in order (written on 10 Dec 2026 at 16:00 UTC for a new session, then checked by two fresh readers)
 
-Steps 2 to 4 are under way in the restarted runs (above). If their worktrees are lost, start them again from
-`money-gaps/wip/` (its README), not from the patches of 10 Dec 02:00 that this replaced.
-
-1. Check out the branch: `git fetch origin claude/serene-rubin-kr4sui && git checkout -B wip/money-gaps FETCH_HEAD`.
-   Check that /root/rw-envs exists (else, from the folder above the checkout: `bash Billing-Optimizer/plans/tools/rw_setup.sh`).
-   Unset ANTHROPIC_BASE_URL and every SRFAX_, DROPBOX_, TRIZETTO_, SMTP_, MODMED_ and REMITWATCH_ variable before any test.
-2. Fix the review's findings (`money-gaps/review/README.md`), test first, each fix reviewed: holdings-1 and -2 with -3
-   (selfcheck's item index), takebacks-4 (states.py: what the billers see), and takebacks-1, -2, -3, -5, -6 (the audit's
-   takeback rule; -6 stops the whole weekly audit, so first). `money-gaps/workflows/review_fixes.js` does the first two
-   (edit its paths). Then the review's two unread areas and its critic (`branch_review.js`, as that README says).
-3. Finish the build agents' work (`money-gaps/wip/README.md`): apply each kind's patches in a worktree, run
-   `money_gaps_continue.js` with its paths edited (it checks each commit, finishes the kind's items, then reviews it),
-   and merge the accepted commits here with their docs, any AUDIT_VERSION words and the catalog's statuses. The
-   takebacks group overlaps step 2's takeback findings: give them to it, as the paused run did.
-4. Then the rest marked "next" in the catalog, largest money first: DN2 with AW7b in detection (min_paid at half the
-   expected amount), TB7, TB2, DN13, DN7 (`build_groups.json`, group "detection"); the never-answered and never-posted
-   audit fixes (NA2, NA3, NA5, NA6, NA10, NA1c; NP6b, NP7, NP8, NP11, NP12, NP-L); then the second payer's.
-5. The private measure, which no commit here has had: build the world copies (plans/tools/world/README.md, then
-   plans/tools/world3/README.md), measure main and the branch head (plans/tools/world3/measure.sh), then run
-   plans/tools/probes/audit_probe.py and gap_holdings.py on each, and the draft probes in `money-gaps/probes/` once
-   reviewed. Each kind's gap in lines and dollars, before and after: that is what this work moves. The files: the
-   store image `/RemitWatch-state/store.sqlite.gz` and EMA's four reports in `/Trizetto Data/Trizetto/AR and
-   Collections Reports from EMA` (A/R 2025 and 2026, Production 2025 and 2026). Make their single-use links with the
-   Dropbox connector (one call, 900 seconds), then fetch each with `curl -sS --fail -o <absolute path in a mode-700
-   folder>` (an absolute path: a relative one lands in the shell's folder, which may be the checkout) and check it
-   against the link's content hash. Each link has its own host under dl.dropboxusercontent.com; the environment allows
-   `*.dl.dropboxusercontent.com` since 10 Dec (the owner added it), so no environment change is needed. On 10 Dec the
-   five files came to 512 MB and all five matched.
-6. Done on 10 Dec: written off by EMA, never answered and never posted are verified, and the second payer with the open
-   balance is mapped and verified (`gap_diagnosis_3.js`; the catalog below). Their fixes are marked next.
-7. The suite in the four environments on the final head, one at a time (`plans/tools/shard.sh`); on 3.11 compare the
-   failures with `main_92ec068_py311_failures.txt`. The private-word docs test (REMITWATCH_PRIVATE_WORDS, never set in
-   this session). Then the release, with the owner's yes (HANDOFF's "Releasing"), and both sites' /api/health.
+0. **The owner's word first.** At 12:40 UTC on 10 Dec the owner asked not to restart the build agents yet. Steps 1, 2
+   and 2a start no build agent and may go first. Start step 3 only when the owner's own message in your session says to
+   restart the build agents; if it does not name them, ask: "The build agents have been paused since 12:40 UTC on
+   10 Dec. May I restart them now, one script (two agents) at a time?" and wait. Never press "Run the analysis now" on
+   the live site and never start a judge read without the owner's yes.
+1. **Where to work.** Use the session's own repository (/home/user/Billing-Optimizer) or a `git worktree add` of it,
+   never a separate clone: the review agents' worktrees are made from the session's repository and need 0a348cbd and
+   the builders' branches in it. `git fetch origin claude/serene-rubin-kr4sui`, then `git checkout -B wip/money-gaps
+   FETCH_HEAD` (or `git worktree add -b wip/money-gaps <folder> FETCH_HEAD`). Push with `git push origin
+   wip/money-gaps:claude/serene-rubin-kr4sui`, only after the scans of step 2a. Check with get_environment that the
+   session runs on the personal environment `Billing-Optimizer` (its allowed hosts: cdnjs.cloudflare.com,
+   api.dropboxapi.com, content.dropboxapi.com, `*.dl.dropboxusercontent.com` and the server's host); if not, move to it
+   with switch_environment, else the downloads, the page tests and the health check fail. If /root/rw-envs is missing:
+   `cd /home/user && bash Billing-Optimizer/plans/tools/rw_setup.sh` (from any other folder it does nothing). Unset
+   ANTHROPIC_BASE_URL and every SRFAX_, DROPBOX_, TRIZETTO_, SMTP_, MODMED_ and REMITWATCH_ variable before any test.
+2. **Make the worktrees again**, from the checkout: `bash plans/progress/money-gaps/wip/apply.sh <folder>`. On 10 Dec
+   the folder was `.claude/worktrees` inside the repository, kept out of git by `.git/info/exclude` (check with `git
+   check-ignore .claude/worktrees/x`; add the line there if it prints nothing). It prints each worktree's commits and
+   changed files, and must print: g-writeoffs 4 and 0, g-short_payments 1 and 2, g-takebacks 8 and 0, g-holdings 2 and
+   2, g-states 0 and 0, g-detection 5 and 0, g-denials 7 and 0, g2-unanswered 10 and 0, g2-unposted 4 and 2,
+   g2-unposted_detect 0 and 0, g2-unanswered_detect 0 and 0, g3-second_audit 6 and 2, g3-second_detect 5 and 2 (52
+   commits; the five with 2 files changed hold the five items in hand). Any other count: a patch did not apply; stop and
+   look.
+   2a. **The private files, before any push** (no agent, about 30 minutes): a mode-700 folder outside the checkout as
+   `$RW_PRIV`; the store image and EMA's four reports as plans/tools/world/README.md, "Downloading", says (with
+   world_ingest.py and a worktree of main at 92ec0681); then the private word list, plans/tools/privwords/README.md steps
+   2 to 5. From then on, every push: `git add` the files by name (never `git add -A`), words_scan.py on the checkout and
+   on main's worktree, words_compare.py ("new hits: 0"), tests/test_docs.py with
+   REMITWATCH_PRIVATE_WORDS=$RW_PRIV/words/core_small_ok.txt, then the push.
+3. **Finish the builds** (only on the owner's word, step 0). At the top of each script set S, REPO, WT (the folder of
+   step 2) and SESSION_LINK (your session's link, for the commits). Run one script at a time: each runs at most two
+   agents at once, as HANDOFF's lesson of 2 Dec asks (on 10 Dec up to ten agents at once ran through the five-hour usage
+   limit twice). Largest money first: `money-gaps/workflows/round1a.js` (the takeback rule's review findings, committed
+   by its builder, checked; then TB15 and TB10; holdings-1 to -3; takebacks-4 in states.py), `round1b.js` (detection's
+   DN7; checking the denials group; write-offs AW9a, AW2 and AW10's void; short payments SP8 and SP6), `round2.js` (never
+   answered and never posted), `round3.js` (the second payer). Each tells every builder that earlier builders' work is
+   in its worktree, finishes its groups' items, then a skeptic reviews each group on the branch head, the builder
+   answers, and a second review follows. What each group has done and has left: `money-gaps/wip/README.md`.
+   - When a script returns, save its return value at once as `money-gaps/wip/results/<script>.json` (the items, their
+     commits by subject and hash, each item's doc_sentence and adds_lines, the reviews' verdicts; no patient data): step
+     4 needs them, and a run's journal cannot be read from another session. apply.sh makes new hashes: match commits by
+     subject.
+   - At least every hour, and whenever a script stops: `bash plans/progress/money-gaps/wip/save.sh <folder>` (each
+     worktree's commits and work in hand, new files too, scratch files left out), update `wip/README.md`, then the
+     checks of step 2a, a commit and a push.
+   - Then `verify_unread.js` (set OUT at its top): the verifiers of the last two areas' high and medium findings
+     (short_payments-1 and -2, denials_writeoffs-1 and -2, `money-gaps/review/README.md`) and the review's critic.
+4. **Merge** on the branch the commits each group's review accepted, in the order of `money-gaps/wip/README.md`
+   (writeoffs, short_payments, takebacks, holdings, states, detection, denials; then round 2; then round 3). First run
+   `bash plans/progress/money-gaps/wip/conflicts.sh` from the checkout: it lists the pairs of branches that change the
+   same lines, touching no worktree. On the 12:40 commits ten pairs collide, all in remitwatch/selfcheck.py: takebacks
+   with holdings (`_line_entries`, `_cov_takebacks`), with denials (`_cov_takebacks`) and with unposted
+   (`_line_entries`); holdings with unanswered (`_item_index`) and with unposted (`_line_entries`); writeoffs with
+   denials (`_cov_denials`, `_second_denials`); short_payments, denials and unanswered on `NOTE_FIGURES` and its
+   comment; unanswered with unposted (`_cov_unposted`). Detection and round 3 collide with none. Resolve each by reading
+   both sides and running both groups' tests, never by keeping both sides blindly: `_line_entries` and `_item_index`
+   decide which lines are held. With each group: the docs from each item's doc_sentence (from the saved results; where
+   none was saved, from the commit's message and tests) in docs/OPERATIONS.md, "Money on the table"; the words of
+   AUDIT_VERSION "4" for any item that counts lines main did not (NEW_RULES_WORDS["4"]; version 4 is not on main, so no
+   new version); the catalog's statuses below; the audit's tests and tests/test_docs.py; the checks of step 2a; a push.
+5. **Fix and review the whole.** Fix the confirmed findings of verify_unread.js on the merged head, test first, each fix
+   reviewed: short_payments-1 and -2 (`_cov_short_pay`), denials_writeoffs-1 and -2 (`_cov_auto_writeoffs` and the
+   routine codes of the 835 denial rule). denials_writeoffs-3 (low) is not tested by the script: write its failing test
+   by hand at 0a348cbd and fix it only if the test fails. Then review the merged branch as a whole, since each group's
+   review saw its group alone: `branch_review.js` with HEAD, OUT and AREAS edited at its top (its note says how), its
+   verifiers and critic.
+6. **The measure on the real data** (about 2 hours): the 837s (plans/tools/world3/README.md, "Every 837": one listing,
+   18 fetch slices, `link_raw.py`), `build_world3.py` with main's tree from the world of step 2a, then
+   plans/tools/world3/measure.sh: main first (ORIGINAL `-`, KEEP_COPY=1), then the final head with main's kept copy as
+   ORIGINAL, both on the same world; compare their audit_out.json (coverage, precision, the gaps by kind) and
+   gold_out.txt (the head's Work now against main's). The table in "Where this stands" came from the store image of 10
+   Dec: it is a guide, not the figures to match. Delete the copies after. The owner's gold.json (the reviewers'
+   verdicts) is in the owner's private package, not in the session: without it gold_check compares the two lists only.
+7. **The four environments** on the final head, one at a time: `RW_RUNS=<folder> bash plans/tools/shard.sh <tree>
+   <python> <tag>_<env> 3` with python3, /root/rw-envs/pinned/bin/python, /root/rw-envs/py312/bin/python and
+   /root/rw-envs/py311/bin/python; on 3.11 compare the failures with `money-gaps/main_92ec068_py311_failures.txt`; the
+   two node checks if static/ changed.
+8. **The scans** on the final head: words_scan.py and words_compare.py ("new hits: 0" against main), and
+   tests/test_docs.py with REMITWATCH_PRIVATE_WORDS=$RW_PRIV/words/core_small_ok.txt, on its own (shard.sh unsets
+   REMITWATCH_ variables). The owner's private_words.txt is in the owner's package, not in the session.
+9. **The release**, only if every check passes (the owner's decision of 10 Dec). Pushing to main deploys both sites:
+   say in the session what is about to be released and push on the owner's word. HANDOFF's 9 Dec block, its bullet
+   "Releasing": the push to main, then `timeout 1900 python3 plans/tools/poll_health.py $RW_PRIV/sites.txt <full sha>`
+   with a mode-600 `$RW_PRIV/sites.txt` holding the server's https address (from the environment's allowed hosts; never
+   write it in the repository); the serverless site's deployment is read from GitHub's commit status. If a check cannot
+   run, stop before main and say which. Ask the owner's questions below together, with the release.
 
 ## The environment this session ran in (read before judging a test run)
 
@@ -160,7 +224,8 @@ docs/OPERATIONS.md's audit section says each rule in words (updated with each co
   tests/test_swing.py::test_every_page_of_the_server_site_shows_it_at_the_top_until_acknowledged and
   ::test_every_page_of_the_serverless_site_shows_it_from_the_dashboard_copy_until_acknowledged.
   Run them again where cdnjs is allowed before the release.
-- Not done: the whole suite in the other three environments (the pinned venv, 3.12, 3.11); the private measure; the
+- Not done: the whole suite in the other three environments (the pinned venv, 3.12, 3.11); the private measure of the
+  final head (the code head 0a348cbd is measured: "Where this stands"); the
   fixes the independent review asks for (`money-gaps/review/`); the release. The node checks are not needed: no page changed.
 - AUDIT_VERSION is "4" since 03b9ee4b. A new version makes the first audit's alert name the new rules, because lines
   they count for the first time are new to the audit, not to the practice. Reading the allowed amount beside the
@@ -226,10 +291,14 @@ the readers' JSON under its id.
 Takebacks inside the window 114 lines, $44,360; denials inside the window 303, $22,009; paid short of the payer's own
 rate 157, $12,018; written off by EMA's posting rule and still appealable 669, $8,757; never answered inside the
 filing limit 319, $7,506; never posted 75, $6,263; a second payer never billed 45, $1,729; an open balance 35, $793;
-and 578 lines with no usual payment ($110,537 charged). Money on the table stood at 51% of lines against 95%. How much
-of each the 13 commits removed is not measured yet (step 5).
+and 578 lines with no usual payment ($110,537 charged). Money on the table stood at 51% of lines against 95%. What the
+18 commits removed is measured in "Where this stands" (main against 0a348cbd); the merged head is measured at step 6.
 
 ## The catalog: every way a line lands on no list, by kind
+
+Statuses are those of 10 Dec 02:00. What the build agents committed since (not merged, not reviewed) is in
+`money-gaps/wip/README.md`: an item it lists as committed is built in a worktree, not on the branch. Update each status
+when its group is merged (step 4).
 
 From the readers (a reader per kind mapped the audit's rule against detection and the states; a reproducer per kind
 wrote invented-data tests that prove or refute each way). Classes: *audit overcounts* (the audit counts money detection
@@ -446,8 +515,13 @@ on 8 Dec): built after the larger kinds.
   not run (a usage limit). `money_gaps_build.js` builds the fixes marked next, one agent per kind in its own worktree,
   each reviewed; `build_groups.json` holds its groups and items. `money_gaps_continue.js` continues stopped builders
   in their worktrees and reviews each kind; `review_fixes.js` fixes the review's holdings and takeback-state findings;
-  `branch_review.js` is the independent review (args `only` and `noVerify` run part of it). Before running any again,
-  edit the scratch, worktree and tree paths at the top to folders of the new session, and point the tree at a checkout
-  of the branch.
-- `wip/`: the build agents' commits and unfinished items as patches, not merged and not reviewed (its README).
-- `review/`: the independent review's findings so far, none fixed yet (its README).
+  `branch_review.js` is the independent review (args `only` and `noVerify` run part of it). The newest, for the next
+  session: `round1a.js`, `round1b.js`, `round2.js` and `round3.js` (the restarts of 10 Dec, made general: every builder is
+  told earlier builders' work is in its worktree; round1a no longer reads the unread areas) and `verify_unread.js` (the
+  verifiers and critic of the last two areas, their findings copied in). Before running any, edit the scratch, worktree
+  and tree paths at the top to folders of the new session, and point the tree at a checkout of the branch.
+- `wip/`: the build agents' commits and unfinished items as patches, not merged and not reviewed (its README), with
+  `apply.sh` (the worktrees made again from them), `save.sh` (a checkpoint of the worktrees into it) and
+  `conflicts.sh` (which branches change the same lines).
+- `review/`: the independent review's findings in all four areas: the first two areas' fixes are in `wip/`, the last
+  two areas' findings wait for `workflows/verify_unread.js` (its README).

@@ -4,13 +4,20 @@ usage: python3 -I -B gold_check.py ORIG.sqlite NEW.sqlite [TODAY] [GOLD.json]"""
 import json, os, sqlite3, sys, collections
 orig, new = sys.argv[1], sys.argv[2]
 today = sys.argv[3] if len(sys.argv) > 3 else '2026-11-24'
-gold_p = sys.argv[4] if len(sys.argv) > 4 else os.path.join(os.environ['RW_PRIVATE'], 'gold.json')   # private: never in git
-gold = json.load(open(gold_p))
+gold_p = sys.argv[4] if len(sys.argv) > 4 else os.path.join(os.environ.get('RW_PRIVATE', '/nonexistent'), 'gold.json')
+gold = json.load(open(gold_p)) if os.path.isfile(gold_p) else {}   # private copy: no gold file, no gold part
 Q = ("select finding_id, signal, payer_group, shortfall_cents, coalesce(expected_value_cents, shortfall_cents) from findings "
      "where stale=0 and status in ('open','in_progress','appealed') and (work_state='work_now' or (work_state='waiting' and follow_up_on<=?))")
 def load(p):
     c = sqlite3.connect(f'file:{p}?mode=ro', uri=True)
-    return {r[0]: r[1:] for r in c.execute(Q, (today,))}, c
+    cols = {r[1] for r in c.execute("pragma table_info(findings)")}
+    q = Q
+    if "expected_value_cents" not in cols:     # an older store (the 11-24 image): its sort value is the shortfall
+        q = q.replace("coalesce(expected_value_cents, shortfall_cents)", "shortfall_cents")
+    missing = [col for col in ("work_state", "follow_up_on", "stale") if col not in cols]
+    if missing:   # an uncycled world: no Work now to compare (measure.sh takes "-" as ORIGINAL for main's own run)
+        sys.exit(f"gold_check: {p.rsplit('/', 1)[-1]} has no {', '.join(missing)} column: compare with a world a cycle ran on")
+    return {r[0]: r[1:] for r in c.execute(q, (today,))}, c
 a, ca = load(orig); b, cb = load(new)
 import os
 _ex = set(x for x in os.environ.get("GOLD_EXCLUDE_AFTER", "").split(",") if x)

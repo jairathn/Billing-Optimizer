@@ -1,5 +1,5 @@
 """Read EMA's four reports (A/R 2025, A/R 2026, Production 2025, Production 2026) into the world store with push 2's own
-code (the fermi tree), the way the command line reads a folder of reports (cli.py: sorted paths, ema_reports.ingest_file
+code (the tree RW_TREE names), the way the command line reads a folder of reports (cli.py: sorted paths, ema_reports.ingest_file
 with via='cli', one ledger, then ema_ledger.refresh). Everything it writes stays in the private audit folder.
 
 Prints counts, file-level date ranges and statuses only. The full results (counts and dates only) go to world_tmp/.
@@ -10,13 +10,20 @@ import re
 import sys
 import time
 
-A = "/tmp/claude-0/-home-user-Billing-Optimizer/5f451de0-d1a3-5988-9a9a-08fbd67159f6/scratchpad/audit"
-FERMI = "/tmp/claude-0/-home-user-Billing-Optimizer/5f451de0-d1a3-5988-9a9a-08fbd67159f6/scratchpad/src/fermi"
-D = ("/tmp/claude-0/-home-user-Billing-Optimizer/5f451de0-d1a3-5988-9a9a-08fbd67159f6/scratchpad/data/dropbox/"
-     "Trizetto Data/Trizetto/AR and Collections Reports from EMA")
+# RW_PRIV: the mode-700 private folder outside the checkout (the store image unzipped as world/audit/world.sqlite, EMA's
+# four reports in world/reports/); RW_TREE: the code tree whose readers read the reports (on 10 Dec, a worktree of main
+# at 92ec0681).
+if not os.environ.get("RW_PRIV") or not os.environ.get("RW_TREE"):
+    sys.exit("usage: RW_PRIV=<private folder> RW_TREE=<code tree> python3 -I -B world_ingest.py")
+A = os.path.join(os.environ["RW_PRIV"], "world", "audit")
+FERMI = os.environ["RW_TREE"]
+D = os.path.join(os.environ["RW_PRIV"], "world", "reports")
 TMP = os.path.join(A, "world_tmp")
 LEDGER = os.path.join(A, "world_ema_ledger.sqlite")
 WORLD = os.path.join(A, "world.sqlite")
+if not os.path.isfile(WORLD) or not os.path.isdir(D):
+    sys.exit("world_ingest: the store image (world/audit/world.sqlite) or the reports folder (world/reports) is missing")
+os.makedirs(TMP, mode=0o700, exist_ok=True)
 
 for k in list(os.environ):
     if k == "ANTHROPIC_BASE_URL" or k.startswith(("SRFAX_", "DROPBOX_", "TRIZETTO_", "SMTP_", "MODMED_", "VERCEL")):

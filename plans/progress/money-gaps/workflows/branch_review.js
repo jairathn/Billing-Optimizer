@@ -8,6 +8,11 @@ export const meta = {
   ],
 }
 
+// FOR A NEW SESSION (the review of the merged branch, step 5 of the progress file's "Resume here"): edit HEAD (the
+// merged head, a commit in the session's own repository, which every reviewer's worktree is made from), OUT (a folder
+// in your scratchpad, never the repository) and AREAS below (each area's commits on the merged branch, by hash, and
+// what they change). The values here are those of the review of 9 and 10 Dec. CTX also tells the readers which files
+// hold the code under review: keep it true.
 const MAIN = '92ec0681e6297207ffc751ef5fba700ac3395486'
 const HEAD = 'd785ca3bacaf9e509e744cd7e51fa00e27bdf0b0'
 const OUT = '/tmp/claude-0/s/301116028638/scratchpad/review'

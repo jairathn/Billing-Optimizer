@@ -7,7 +7,13 @@
   the cycle uses (`dropbox_sync.ingest_new_files`), analyse again (state A); keeps B and A in <workdir> for tracing and
   prints aggregates: what was read, the feed date, open items before and after, and how each item moved.
 - `dlx.py`: lets an agent download Dropbox files through the connector's single-use links without re-typing listings or
-  links (it reads the agent's own transcript; set RW_TRANSCRIPTS). Steps are in its docstring.
+  links (it reads the agent's own transcript; set RW_TRANSCRIPTS). Steps are in its docstring. `world3/f837.sh` and the
+  fetch scripts beside it use it for every 837 (`world3/README.md`, "Every 837").
+- `privwords/`: the release's private-word scan, with lists read from the private copy that never enter git (its README).
+- `world/` and `world3/`: the private world (the store image and EMA's reports, fetched as `world/README.md`'s
+  "Downloading" says, then every 837 read again with `world3/build_world3.py`) and `world3/measure.sh` (two cycles of
+  a code tree on a copy, the list comparison, the weekly self-audit and its gap lines). Their READMEs say how.
+- `dbx_hash.py <file> ...`: Dropbox's content hash of each file, to check a download against the connector's.
 Run anything that opens real data with `python3 -I`, in a private folder, and print aggregates only.
 - `dashboard/figures.py <tree> <world.sqlite> [day]`: the dashboard's own Work now and owner's line on a private copy, read
   read-only with the app's own code as of a chosen day, each split into skin substitutes, radiation and the rest, and

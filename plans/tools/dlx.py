@@ -2,8 +2,10 @@
 re-typing any listing or URL: it reads the agent's own transcript (found by a marker the agent echoed).
   init  <state> <marker>          find the agent's transcript (the subagent .jsonl holding the marker) and remember it
   build <state> <dest_root>       turn every list_folder result in the transcript into the work list (id, size, path)
-  cycle <state>                   fetch the newest unused download_link result once (curl), check size and Dropbox's
-                                  content hash, record what is done, print the next 25 ids to ask links for
+  build <state> <dest_root> K/N   the same, keeping only slice K of N of the files (sorted by id), for N agents at once
+  cycle <state>                   fetch every unused download_link result (the newest link for an id wins) with curl,
+                                  check size and Dropbox's content hash, record what is done, and print the next ids to ask
+                                  links for: up to RW_DL_BATCH (default 100) in arrays of 25, one download_link call each
 Prints counts and ids only (never a file name or content)."""
 import hashlib, json, os, re, subprocess, sys, time
 ROOT = os.environ["RW_TRANSCRIPTS"]     # the session's transcripts folder: ~/.claude/projects/<project>/<session id>
@@ -110,11 +112,20 @@ for i in order:                                     # already on disk with the r
     if i not in done and os.path.isfile(work[i][1]) and os.path.getsize(work[i][1]) == work[i][0] and work[i][0] > 0:
         pass
 if mode == "cycle":
-    last = None
+    # every download_link result not used yet (not only the newest), so an agent can ask for 4 batches of 25 at once
+    batch = int(os.environ.get("RW_DL_BATCH", "100"))
+    ents, seen = [], set()
     for j in results(trn):
-        if j.get("entries") and "download_url" in (j["entries"][0] or {}): last = j
-    ents = [e for e in (last or {}).get("entries", []) if hashlib.sha256(e["download_url"].encode()).hexdigest() not in used]
-    todo = [e for e in ents if e.get("id") in work and e["id"] not in done]
+        es = j.get("entries") or []
+        if not es or "download_url" not in (es[0] or {}): continue
+        for e in es:
+            h = hashlib.sha256(e["download_url"].encode()).hexdigest()
+            if h in used or h in seen: continue
+            seen.add(h); ents.append(e)
+    todo, ids = [], set()
+    for e in reversed(ents):                          # the newest link for an id wins; older ones are only marked used
+        if e.get("id") in work and e["id"] not in done and e["id"] not in ids:
+            ids.add(e["id"]); todo.append(e)
     with open(os.path.join(st, "used"), "a") as f:
         for e in ents: f.write(hashlib.sha256(e["download_url"].encode()).hexdigest() + "\n")
     if todo:
@@ -126,8 +137,8 @@ if mode == "cycle":
                 os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
                 esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
                 c.write('url = "%s"\noutput = "%s"\n' % (esc(e["download_url"]), esc(p)))
-        r = subprocess.run(["curl", "-sS", "--fail", "--parallel", "--parallel-max", "25", "-K", cfg], stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE, text=True)
+        r = subprocess.run(["curl", "-sS", "--fail", "--retry", "0", "--parallel", "--parallel-max", "25", "-K", cfg],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         os.remove(cfg)
         ok = bad = 0
         for e in todo:
@@ -142,4 +153,4 @@ if mode == "cycle":
         print("batch ok", ok, "failed", bad, "curl rc", r.returncode)
     pend = [i for i in order if i not in done]
     print("done", len(done), "of", len(work), "pending", len(pend))
-    print(json.dumps(pend[:25]))
+    for k in range(0, min(batch, len(pend)), 25): print(json.dumps(pend[k:k + 25]))

@@ -1,0 +1,35 @@
+# privwords: the release's private-word scan
+
+The repository is public. Before a release, every tracked file is scanned for the practice's own words, names and ids,
+read from the private copy, and tests/test_docs.py runs with REMITWATCH_PRIVATE_WORDS pointing at a list of them. The
+lists are private: they live only in a mode-700 folder outside the checkout ($RW_PRIV/words, mode 600 files), never in
+git, a log or a message. Every tool here prints counts, paths, line numbers and list line numbers only, never a word.
+Run them with `python3 -I -B`.
+
+1. Build the private world first (`../world/README.md`, "Downloading", about 30 minutes): the store in
+   `$RW_PRIV/world/audit/world.sqlite`, EMA's four reports in `$RW_PRIV/world/reports/`.
+2. `RW_PRIV=<folder> python3 -I -B words_build.py` writes `$RW_PRIV/words/`:
+   - `core.txt`: the practice's payee names, tax id, NPIs, payee ids and address, bank numbers and trading-partner ids,
+     the clinicians' and staff's names in their usual spellings, EMA's host and its first label (on 10 Dec: 4,391);
+     `core_origin.json` says where each came from.
+   - `soft.txt`: last names, cities and zip codes (common words: read its hits by eye).
+   - `names.txt`: patients' first and last names (the scan looks for the two side by side).
+   - `ids_*.txt`: claim, payer claim, member, check, EMA link, record and A/R numbers.
+3. By hand, `$RW_PRIV/words/core_extra.txt`: the live sites' addresses, one a line. The server's host is in the cloud
+   environment's allowed hosts (the owner added it on 10 Dec), with its first label, its www form and the addresses it
+   resolves to; the Vercel deployment hosts are named by GitHub's commit statuses for main's commits
+   (`gh api repos/<owner>/<repo>/commits/<sha>/statuses`). Never write any of them anywhere else. Then
+   `cat core.txt core_extra.txt > core_all.txt` in that folder.
+4. Scan main and the branch, and compare: `words_scan.py <tree> --vocab <main> --json <out.json>` on each, where
+   `<main>` is a worktree of main at 92ec0681 (`git worktree add --detach <folder> 92ec0681`; a local `main` may be an old
+   one), then `words_compare.py <main.json> <branch.json>`. The scan reads the files git tracks: `git add` new files
+   (by name) before scanning the branch. The bar is "new hits: 0". `--vocab` leaves out a word main's own
+   files use in five or more files (ordinary vocabulary). Main's own remaining hits are words with another meaning in the
+   code (a county or city name in the CMS tables, a placeholder id, a test name).
+5. The docs test's list: `words_small.py` writes `core_small_ok.txt` (the core words that are not people's names, plus
+   `core_extra.txt`, less the words in `other_meanings.txt`, if it exists yet). Run
+   `tests/test_docs.py::test_private_words_stay_out_of_the_repository` in main's worktree with
+   REMITWATCH_PRIVATE_WORDS=$RW_PRIV/words/core_small_ok.txt: each word it finds there is one main already uses with
+   another meaning; write it in `other_meanings.txt` (one a line, a tab, then why; three on 10 Dec) and run
+   `words_small.py` again, until main passes (285 words on 10 Dec). Then run all of tests/test_docs.py on the branch with
+   the same setting (about 4 minutes; 42 passed on 10 Dec). shard.sh unsets REMITWATCH_ variables: run this test on its own.

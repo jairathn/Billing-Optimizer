@@ -1,13 +1,18 @@
 # Handoff: where the work stands and what comes next
 
 Keep this file current. Whoever works on RemitWatch next (any Claude session, on either account) reads the owner's rules
-in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
-"Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
+in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and the newest block ("Now") first.
+Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
+plan, briefs and research.
 
-Last updated: 2026-12-10, 04:23 UTC (the "Now" block: money on the table, paused on a branch; the 9 Dec 02:00 block
-below it is the handoff of what is live and what waits on the owner).
+Last updated: 2026-12-10, 16:00 UTC (the "Now" block: money on the table, paused on a branch with the build agents' work
+kept as patches; the 9 Dec 02:00 block below is the handoff of what is live and what waits on the owner).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
+
+Since 9 Dec one session at a time works on `claude/serene-rubin-kr4sui` (the Now block): fetch it, and push to it with
+`git push origin <your branch>:claude/serene-rubin-kr4sui` once the privacy scans pass. The two branch names below are
+history.
 
 The owner alternates two Claude sessions as their usage limits run out. Either can stop at any moment, so:
 
@@ -20,10 +25,65 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   done, what is half done (file and function), the next command to run, and the numbers measured so far. A unit that
   stopped mid-way is resumed by checking out its branch and reading that file.
 - **"Start here" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
-- **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
-  `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
+- **Private data is never in git.** Rebuild it with `plans/tools/world/README.md`, "Downloading" (the store image is
+  `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
+  for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (10 Dec 2026, 02:00 UTC, session on `claude/serene-rubin-kr4sui`): money on the table, paused; a review found problems to fix first
+### Now (10 Dec 2026, 16:00 UTC, session on `claude/serene-rubin-kr4sui`): money on the table, paused; the build agents' work is kept as patches, to finish, review and measure before any release
+
+**Start here.** No session and no agent is running. The next session follows the progress file's "Resume here"
+(`plans/progress/money-gaps.md`) and restarts the build agents only on the owner's word (its step 0).
+
+**Where it stands.** main is unchanged: 92ec068, which both sites run (the 9 Dec block). Nothing of this work is
+released. The branch `claude/serene-rubin-kr4sui` holds the 18 code commits of the block below (606fce7e to 6088df3a;
+the code head is 0a348cbd, with notes-only commits after it) and, as patches, the build agents' work since: 52 commits
+and five unfinished items in thirteen worktrees, none reviewed or merged yet.
+
+**The owner's decisions of 10 Dec.**
+- Finish the checklist, and release only when every check passes: the measure on the real data, the private-word scan,
+  the four environments and the independent review. If one cannot run, stop before main and say which.
+- At 12:40 UTC the owner asked not to restart the build agents yet. They were not restarted. A new session restarts
+  them only when the owner's own message in it says to; if it does not name them, ask first (the progress file's step 0
+  has the question).
+- Dropbox is read through the Dropbox connector, never with a token. The environment allows
+  `*.dl.dropboxusercontent.com` (the connector's download links) and the server's host (its /api/health): never write
+  that host in the repository.
+
+**What happened on 10 Dec.** Thirteen builders worked in worktrees made at 0a348cbd (round 1: the review's findings
+and the audit's rules and detection; round 2: never answered and never posted; round 3: the second payer), up to ten
+agents at a time, which repeated the mistake of 2 Dec below ("Do not repeat them", item 1). The account's five-hour
+usage limit stopped them all twice (about 06:00 and 08:05 UTC), each time in the middle of a task: run one workflow
+script (two agents) at a time and save the worktrees every hour. The review read its last two areas (short payments;
+denials and write-offs): two high and two medium findings, not verified yet. The real data was fetched (the store
+image, EMA's reports and every one of the store's 837 files) and main and the code head 0a348cbd were measured: the
+audit's coverage rose from 50.73% to 64.23% of the lines with money still recoverable, the money on no list fell from
+$103,712.54 to $71,886.27, and the list's precision stayed at 97.62%; detection gives the same items but one takeback
+($41.77). Part of that drop may be the money the unverified findings say is hidden: the merged head's measure tells.
+
+**Where everything is.**
+- `plans/progress/money-gaps.md`: the state, the measure, the catalog of every way a line lands on no list (each item's
+  status), the owner's questions, and "Resume here", nine steps from a fresh checkout to the release.
+- `plans/progress/money-gaps/wip/`: the build agents' work, one folder per worktree with work (ten; its README says
+  what each holds, where the groups collide and the order to merge); `apply.sh` makes the thirteen worktrees again from
+  it, `save.sh` saves them into it, `conflicts.sh` lists the branches that change the same lines.
+- `plans/progress/money-gaps/workflows/`: `round1a.js`, `round1b.js`, `round2.js`, `round3.js` restart the builds,
+  each group followed by a skeptic's review; `verify_unread.js` verifies the last two areas' findings. Edit the
+  settings at their top first (each names them).
+- `plans/progress/money-gaps/review/`: the independent review's findings in all four areas.
+- `plans/tools/world/README.md` ("Downloading": the store image and the reports, about 30 minutes, needed before the
+  first push, for the private-word scan) and `plans/tools/world3/README.md` (every 837 and `measure.sh`, about an hour
+  more); `plans/tools/privwords/`: the private-word scan. The private files of 10 Dec were in the session's own scratch
+  folder and are not kept: build them again.
+
+**Next work, in order:**
+1. The progress file's "Resume here": make the worktrees again and the private files (no agent); then, on the owner's
+   word, finish the builds one script at a time, verify the last findings, merge in the README's order, fix, review the
+   merged branch as a whole, measure on the real data, the four environments, the private-word scan, and the release,
+   which pushing to main makes live on both sites.
+2. Then the 9 Dec block's items 2 to 4. Its "Waiting on the owner" list stands; ask the progress file's questions with
+   the release.
+
+### Earlier on 10 Dec (02:00 UTC, session on `claude/serene-rubin-kr4sui`): money on the table, paused; a review found problems to fix first
 
 **Where it stands.** main is unchanged: 92ec068, which both sites run (the block below). The work on that block's
 "Next work" item 1 is on the branch `claude/serene-rubin-kr4sui`: 18 code commits on 92ec068 (with notes-only commits
@@ -65,7 +125,8 @@ edits in selfcheck.py where both sides are kept).
 
 **Not done yet:** the review's fixes and its two unread areas; the four test environments on the final head (the audit
 test files pass on 3.11 with SQLite 3.40 at d785ca3b, with no failure main does not have); the private measure (no
-commit is measured on the world copies yet; the downloads work since 10 Dec: the progress file's step 5 says how); the
+commit is measured on the world copies yet; the downloads work since 10 Dec: now plans/tools/world/README.md,
+"Downloading", says how); the
 release.
 
 **Next work, in order:**
@@ -124,7 +185,8 @@ stands at 51% of lines against 95%; the insurer map's pages wait on the answers 
   owner added the last two on 10 Dec. The server's address is in the private package's sites.txt and in the
   environment's settings: never write it in the repository. On 10 Dec the server answered ok, mode server, commit
   92ec068 (main's head), and GitHub's commit status showed Vercel's deployment of 92ec068 complete. No network
-  secrets: the files come through the Dropbox connector's single-use links (the progress file's step 5). The
+  secrets: the files come through the Dropbox connector's single-use links (plans/tools/world/README.md,
+  "Downloading"). The
   serverless site's host is not allowed: its deployment is read from GitHub's commit status.
 - Setup: `plans/tools/rw_setup.sh` installs python3's libraries and builds three venvs under /root/rw-envs: `pinned`
   (newest Python with requirements-dev.txt), `py312` (the system's Python 3.12.3, SQLite 3.45.1), `py311` (uv's Python
@@ -143,9 +205,12 @@ stands at 51% of lines against 95%; the insurer map's pages wait on the answers 
   plans/tools/world/README.md (about 30 minutes from the store image and EMA's reports in Dropbox), then
   plans/tools/world3/README.md (world3.sqlite, its EMA ledger and the original world gold_check.py compares with).
 - Measuring a tree: `RW_PRIVATE=<package> KEEP_COPY=1 bash plans/tools/world3/measure.sh <tree> <world3.sqlite>
-  <world3 EMA ledger> <out> <original world>`, then the probes (plans/tools/probes/README.md). Delete each copy after.
+  <world3 EMA ledger> <out> <original world>`; since 10 Dec it runs the self-audit's probes itself, and takes `-` as the
+  original for main's own run (plans/tools/world3/README.md). Delete each copy after.
 - Releasing: the four environments and the node checks on the exact commit; the private-word docs test
-  (`REMITWATCH_PRIVATE_WORDS=<package>/private_words.txt python3 -m pytest -q tests/test_docs.py`); a scan of the
+  (`REMITWATCH_PRIVATE_WORDS=<package>/private_words.txt python3 -m pytest -q tests/test_docs.py`; without the
+  owner's package, the list plans/tools/privwords/README.md builds, `$RW_PRIV/words/core_small_ok.txt`, and its word
+  scan); a scan of the
   diff's added lines for em dashes, site addresses and id-shaped numbers (invented test ids only); the push to main;
   then `timeout 1900 python3 plans/tools/poll_health.py <package>/sites.txt <full sha>`. An automated reviewer checks
   pushes in this environment: push only after the privacy scans (a push tried before them was refused on 9 Dec).

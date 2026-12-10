@@ -2,7 +2,8 @@
 
 These build and run private copies of the real store. Everything they touch is patient data: run them only in a private
 scratch folder (mode 700), with `python3 -I -B`, print aggregates only, never copy their outputs into the repository.
-Each script still names the old session's scratch folder in a constant near its top; point it at your own.
+Each script but `world_ingest.py` still names the old session's scratch folder in a constant near its top; point it at
+your own. `world_ingest.py` reads RW_PRIV and RW_TREE (below).
 
 What a world is and is not: it is the serverless site's store image (`/RemitWatch-state/store.sqlite.gz`) with EMA's
 reports read in, so it holds every 835, export and report the hosts read, and the detection a cycle runs on them. It does
@@ -10,10 +11,10 @@ not hold the billers' work: they work on the server, whose store (statuses, call
 and no route from a Claude session to it or to its backups is set up. Measure only what rests on the files on a world; for
 anything that depends on people's actions, ask the owner for a copy of the server's store first.
 
-- `world_ingest.py`: reads EMA's four reports (A/R and Production, 2025 and 2026) into a copy of the store image with the
-  branch's own readers, then refreshes the posting ledger. The result is the "world" (store + `world_ema_ledger.sqlite`).
-  The reports are in Dropbox under `/Trizetto Data/Trizetto/AR and Collections Reports from EMA`; the store image is
-  `/RemitWatch-state/store.sqlite.gz` (download with the Dropbox connector's single-use link).
+- `world_ingest.py` (`RW_PRIV=<private folder> RW_TREE=<code tree>`): reads EMA's four reports (A/R and Production, 2025
+  and 2026) in `$RW_PRIV/world/reports/` into the store image unzipped as `$RW_PRIV/world/audit/world.sqlite`, with the
+  tree's own readers (main's, a worktree at 92ec0681, on 10 Dec), then refreshes the posting ledger. The result is the
+  "world" (`world.sqlite` and `world_ema_ledger.sqlite` beside it). How to fetch the five files: "Downloading" below.
 - `build_world2.py`: replaces a world's 837 tables with those of a newer Vercel image (the 835 side must be identical).
 - `build_img_ema.py <tree>`: Vercel's compact image plus EMA's tables, as the merged code would hold them on Vercel.
 - `cycle_run.py`: one server cycle on a world copy (`F5_SRC`=code tree, `P2_DIR`=folder, `P2_DB`=store file name;
@@ -33,3 +34,27 @@ anything that depends on people's actions, ask the owner for a copy of the serve
 - `trace_lib.py`, `trace16.py`: private hand-tracing helpers (keys, codes, dollars, days relative to the service).
 
 The auditor that scores a run is `../claim_audit_a16.py` with the scripts in `../a16/` (see `../README.md`).
+
+## Downloading the store image and EMA's reports (as on 10 Dec 2026)
+
+Everything here is patient data. Keep it in one private folder outside the checkout, `$RW_PRIV` (`mkdir -p -m 700`), and
+use absolute paths only: a relative output path lands in the shell's folder, which may be the checkout. git ignores
+`*.sqlite`, `*.xlsx`, `*.csv` and `*.gz`, but never rely on that: add files to git by name, never with `git add -A`.
+
+1. With the Dropbox connector, find the five files' ids (`id:...`): the store image `/RemitWatch-state/store.sqlite.gz`
+   (the serverless site's state folder) and EMA's four reports in `/Trizetto Data/Trizetto/AR and Collections Reports
+   from EMA` (A/R 2025 and 2026, Production 2025 and 2026).
+2. One download_link call for the five, `expiration_in_sec` 900. Each link works once, from a host of its own under
+   dl.dropboxusercontent.com, which the environment allows (`*.dl.dropboxusercontent.com`, since 10 Dec).
+3. Fetch each with curl reading its link from a config file, never from the command line: write `url = "<link>"` and
+   `output = "<absolute path in $RW_PRIV>"` into a mode-600 file in `$RW_PRIV`, run `curl -sS --fail -K <that file>`,
+   then delete the file. Never print, log or write a link anywhere else. Keep each report's own file name (the readers
+   record it).
+4. Check each against the content_hash the connector gave for it: `python3 -I -B plans/tools/dbx_hash.py <file> ...`
+   prints Dropbox's content hash of each, by its place in the arguments. On 10 Dec the five came to 512 MB and all
+   five matched.
+5. `gunzip -c <the image> > $RW_PRIV/world/audit/world.sqlite`, and put the four reports, and nothing else, in
+   `$RW_PRIV/world/reports/` (world_ingest.py reads every file there).
+6. `RW_PRIV=$RW_PRIV RW_TREE=<a worktree of main at 92ec0681> python3 -I -B plans/tools/world/world_ingest.py`
+   (`git worktree add --detach <folder> 92ec0681` makes the tree). That is the world the private word list
+   (`../privwords/`) and world3 (`../world3/`) start from. About 30 minutes in all.

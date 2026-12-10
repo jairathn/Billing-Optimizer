@@ -1,4 +1,4 @@
-# The independent review of the branch's commits (10 Dec 2026): every area read, findings being fixed
+# The independent review of the branch's commits (10 Dec 2026): every area read; the first two areas' fixes paused in `../wip/`
 
 The workflow `../workflows/branch_review.js` gave fresh readers the diff between main (92ec068) and d785ca3b and the
 project's rules, not these notes, in four areas. Two areas finished: their findings are here as JSON (claim, failure
@@ -70,6 +70,8 @@ Not verified yet, as above.
 
 ## Not reviewed yet
 
-- The verifiers of the four high and medium findings above, and the critic: `branch_review.js` with HEAD 0a348cbd
-  (the session's copy `branch-review-unread.js`, run wf_c6dd65fa-7b1, resumes from its two finders).
+- The verifiers of the four high and medium findings of the last two areas (short_payments-1 and -2,
+  denials_writeoffs-1 and -2) and the review's critic: `../workflows/verify_unread.js` (the findings are copied into it;
+  set OUT at its top). It does not test the low denials_writeoffs-3: write its failing test by hand. The session's own
+  copy of the review script and its run of 10 Dec are gone.
 - Every commit in `../wip/` (their own review stage).
