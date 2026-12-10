@@ -1,0 +1,19 @@
+diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
+index 4cc08816..87765be6 100644
+--- a/tests/test_detect_second_payer_more.py
++++ b/tests/test_detect_second_payer_more.py
+@@ -10,6 +10,14 @@ test's name), each turned into the behaviour the rules have now:
+   only a product line (flag 1) has no second payer. The patient's payment there is in the line's patient money already.
+ - SB12 and OB4: another patient of the same keyed name, seen the same day for the same code and paid by another payer,
+   no longer stops the rule: the patient's other EMA claims are found by name and date of birth (ema_lines.person).
++- SB9 and OB6: where the link map holds the 835's bill only as a conflict, EMA's line is the one on which EMA posted
++  this 835's own payment (its check, date, code and amount, the patient's keyed name where EMA has one); a crossover that
++  names no carrier finds EMA's line by the patient, date and code.
++- SB13: a line the first payer recoded (SVC06) is keyed by the code billed, as EMA holds it.
++- SB3: EMA posted the first payer's payment, a second payer is on file and no 835 answers the service: the rule
++  lists the share from EMA's postings alone.
++- Other finding 7: every line the rule leaves out is counted in meta ema:wiring with its cents, by reason.
++- SB18: the first payer's own group under another payer id or name is never the second payer's answer.
+ 
+ Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
+ payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle

@@ -1,0 +1,461 @@
+From 58cfe0851c025869657603999cde12716854fba7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:38:47 +0000
+Subject: [PATCH 1/2] Audit: a second payer's share is what the spending
+ account left of it, as detection reads it (SB14)
+
+The first payer put the patient's coinsurance on PR-2 and took it off again with PR-187 (the patient's spending account
+paid it through the payer). Detection's second-payer rule nets the two (detect.SNB_SHARE) and makes no item; the
+self-audit read PR 1-3 alone, so EMA's open balance (only the plan's part posted) was counted as $30 a second payer owes:
+a gap of money that is not there.
+
+The audit now reads the share as detection does: temp.sc_pr keeps a second column, PR 1-3 net of PR-187 (detect.SNB_SHARE),
+which _Facts.second_answers hands the second-payer rule, and a share of $1 or less is no second payer's money. The
+patient's share the other rules read is unchanged. The audit counts a line it did not only where a line's PR-187 is above
+zero (a share the 835 adds rather than sets off), as detection reads it.
+
+Tests on invented data, on the file store, the compact store and its image: the account paid all, part, all but $1 and
+all but $1.01 of the share, a deductible and a copay, a reprocessing that moved the share to the account; and the
+readers' scenarios end to end with detection (the share set off, part of it, and a crossover's). Each part broken on
+purpose and seen to fail (the column without PR-187, the scan without its rows, no floor, the rule reading the patient's
+share again).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py               |  41 +++-
+ tests/test_audit_second_payer_more.py | 332 ++++++++++++++++++++++++++
+ 2 files changed, 362 insertions(+), 11 deletions(-)
+ create mode 100644 tests/test_audit_second_payer_more.py
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c9c434b0..fdd2e725 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5919,13 +5919,18 @@ class _Facts:
+                              WHERE COALESCE(t.superseded, 0) = 0 AND l.service_date >= ?""", (SERVICE_FROM,))
+             conn.execute("CREATE INDEX temp.ix_sc_svc ON sc_svc(bill, svc, code)")
+             conn.execute("DROP TABLE IF EXISTS temp.sc_pr")
+-            # the patient's share each line moved (PR 1-3), and in the same scan the money a payer put on CO/OA-209 (the
+-            # patient cannot be billed for it; it may go to a next payer: _cov_secondary)
+-            conn.execute("""CREATE TEMP TABLE sc_pr AS SELECT a.line_key AS line_key,
++            # the patient's share each line moved (PR 1-3); the share a next payer is billed for, as detection's second-payer
++            # rule reads it (snb: detect.SNB_SHARE, PR 1-3 net of PR-187, the part the patient's spending account paid
++            # through the payer); and in the same scan the money a payer put on CO/OA-209 (the patient cannot be billed for
++            # it; it may go to a next payer: _cov_secondary)
++            from .detect import SNB_SHARE
++            snb = ",".join(f"'{rc}'" for rc in SNB_SHARE)
++            conn.execute(f"""CREATE TEMP TABLE sc_pr AS SELECT a.line_key AS line_key,
+                                    SUM(CASE WHEN a.group_code = 'PR' AND a.reason_code IN ('1','2','3') THEN a.amount_cents ELSE 0 END) AS pr,
++                                   SUM(CASE WHEN a.group_code = 'PR' AND a.reason_code IN ({snb}) THEN a.amount_cents ELSE 0 END) AS snb,
+                                    SUM(CASE WHEN a.reason_code = '209' THEN a.amount_cents ELSE 0 END) AS c209
+                             FROM adjustments a WHERE a.line_key IS NOT NULL
+-                              AND ((a.group_code = 'PR' AND a.reason_code IN ('1','2','3')) OR a.reason_code = '209')
++                              AND ((a.group_code = 'PR' AND a.reason_code IN ('1','2','3',{snb})) OR a.reason_code = '209')
+                             GROUP BY a.line_key""")
+             conn.execute("CREATE INDEX temp.ix_sc_pr ON sc_pr(line_key)")
+         self.usual = _usual_rates(conn) if self.has_835 else {}
+@@ -5960,6 +5965,16 @@ class _Facts:
+                                     LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
+                                     WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", key).fetchall()
+ 
++    def second_answers(self, key: tuple) -> list[tuple]:
++        """A service's 835 answers as the second-payer rule reads them (_cov_secondary): answers()' rows with the share a
++        next payer is billed for in place of the patient's share: PR 1-3 net of PR-187 (detect.SNB_SHARE: the part the
++        patient's spending account paid through the payer is no one's to bill again)."""
++        if not self.has_835:
++            return []
++        return self.conn.execute("""SELECT s.paid_on, s.paid, s.st, s.payer, s.cfi, COALESCE(p.snb, 0), s.line_key FROM temp.sc_svc s
++                                    LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
++                                    WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", key).fetchall()
++
+     def patient_share(self, key: tuple, group: str) -> int:
+         """What a payer group's answers to a service put on the patient's share (PR 1-3, a reversal's own taken back), as
+         the run's 835 table keys it: the patient's to pay, never the payer's."""
+@@ -7094,9 +7109,10 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     EMA, or in an 835 on a check EMA never posted), with a second payer on file (not Medicaid), no money or answer from any
+     other payer in EMA or the 835s, and a balance left, inside the second payer's filing limit from that payment (a line
+     past it is counted past its window). Worth the second payer's share as the 835s name it, where they answered the
+-    service: the patient's share (PR 1-3) and the money for a next payer (CO/OA-209), never more than EMA's balance (a
+-    payment EMA never posted, or money it adjusted off, is no second payer's money); EMA's balance where no 835 answered
+-    it (basis 'ema'). The money a payer put on CO/OA-209 (the patient cannot be billed for it; it may go to a next payer)
++    service: the patient's share (PR 1-3 net of PR-187, the part the patient's spending account paid through the payer,
++    as detection's rule reads it, and nothing when that leaves $1 or less) and the money for a next payer (CO/OA-209),
++    never more than EMA's balance (a payment EMA never posted, or money it adjusted off, is no second payer's money);
++    EMA's balance where no 835 answered it (basis 'ema'). The money a payer put on CO/OA-209 (the patient cannot be billed for it; it may go to a next payer)
+     counts even when EMA's balance is $0 (written off): reason 209_to_second_payer, worth the 209 money (hole 3)."""
+     conn = facts.conn
+     if not _has_table(conn, "ema_line_payments"):
+@@ -7119,7 +7135,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         if e["ins_paid"] <= 0:
+             # EMA shows no payment, but the primary may have paid on a check EMA never posted (money to post on its own
+             # line): its 835 answer still opens the second payer's turn
+-            ans = facts.answers(key)
++            ans = facts.second_answers(key)
+             days = [str(d)[:10] for d, p, st, py, cfi, _pr, _lk in ans
+                     if p > 0 and st in ("1", "19") and _group_kind(py, cfi)[0] == own_group and d]
+             if not days:
+@@ -7143,7 +7159,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         if roles - {"primary"}:
+             continue
+         if ans is None:
+-            ans = facts.answers(key)
++            ans = facts.second_answers(key)
+         if any(st in ("2", "3", "20", "21") or (_group_kind(py, cfi)[0] != own_group and p > 0)
+                for _d, p, st, py, cfi, _pr, _lk in ans):
+             continue
+@@ -7158,8 +7174,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+                   "month": key[1][:7], "cents": int(c209), "deadline": deadline, "held": _held(idx, key)}
+         else:
+             if ans:
+-                # the share the primary's answer left to a next payer, as its 835s name it, up to EMA's balance
+-                cents, basis = min(sum(int(pr or 0) for _d, _p, _st, _py, _c, pr, _lk in ans) + c209, int(e["balance"])), "835"
++                # the share the primary's answer left to a next payer, as its 835s name it, up to EMA's balance: PR 1-3 net
++                # of the spending account's PR-187 (detect.SNB_SHARE), and $1 or less is no second payer's money (detection
++                # makes no item of it)
++                share = sum(int(sh or 0) for _d, _p, _st, _py, _c, sh, _lk in ans)
++                cents, basis = min((share if share > 100 else 0) + c209, int(e["balance"])), "835"
+             else:
+                 # no 835 answered it: EMA's balance (basis 'ema': it keeps only what is left beyond the first payer's own
+                 # line on the service, _one_per_kind)
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+new file mode 100644
+index 00000000..94c4b87c
+--- /dev/null
++++ b/tests/test_audit_second_payer_more.py
+@@ -0,0 +1,332 @@
++"""
++The weekly self-audit's second payer and open balance (selfcheck._cov_secondary, _second_end and _Facts), made to agree
++with detection (detect.Detector.run_secondary_not_billed) for the same money: the catalog's SB14, SB6, SB15, SB16 with its
++other findings 4 and 12, SB7 with other finding 3, SB1 with OB1, and SB17 with OB7 (plans/progress/money-gaps.md, "A
++second payer never billed and an open balance"; readers/reproduce_second_payer.json).
++
++Two kinds of tests. The audit's own rule on rows written straight into the store (tests/test_selfcheck.py's builders), on
++the server's file store, the compact store and its image (the kind fixture). And the readers' scenarios, each turned into
++a test of the fixed behaviour: EMA's reports read through the real readers and the posting ledger, the Detector run as
++the cycle runs it, then the self-audit, on the file store, the compact store and its image (the w fixture).
++
++Invented data only: ZZ00T bills, invented payers, checks and patients (tests/ema_fixtures.py).
++"""
++from __future__ import annotations
++
++import datetime as dt
++import json
++
++import pytest
++
++from remitwatch import actions, ema_checks as ec, ema_ledger as el, ema_reports as er, selfcheck as sc, states
++from remitwatch.detect import Detector
++from remitwatch.store import Store
++from tests import ema_fixtures as F
++from tests import test_ema_wiring as WR
++from tests.test_audit_money_rules import kind  # noqa: F401  (the file store, the compact store and its image)
++from tests.test_selfcheck import CAN_SERIALIZE, ema_line, payment, remit
++
++D = dt.date
++P = F.PAYERS
++SVC = "2026-03-02"
++NEXT = ("secondary_not_billed", "open_balance_in_window")
++CIGNA = "CIGNA TEST PLAN"           # a commercial second payer: 90 days, its rule does not say how it counts a second claim
++TODAY = "2026-05-10"                # 37 days after EMA posted the first payer's payment (April 3), inside Cigna's 90 days
++EMPTY = {"gap": [], "listed": [], "held": [], "past_window": []}
++_N = iter(range(1, 10_000))
++
++
++@pytest.fixture(autouse=True)
++def _env(monkeypatch):
++    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
++    monkeypatch.setenv("REMITWATCH_MODE", "server")
++    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
++    for k in ("VERCEL", "VERCEL_ENV", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES",
++              "REMITWATCH_EMA_LEDGER", "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES", "REMITWATCH_STATE_DIR",
++              "REMITWATCH_TODAY", "REMITWATCH_MEMORY_BUDGET_MB", "REMITWATCH_MAX_SECONDS", "REMITWATCH_CYCLE_BUDGET_SECONDS",
++              "REMITWATCH_STALE_DAYS", "REMITWATCH_AUDIT_GAP_CENTS", "REMITWATCH_AUDIT_WASTED_ITEMS"):
++        monkeypatch.delenv(k, raising=False)
++    ec._LAST_POST.clear()
++    states._RESPONSE_CACHE.clear()
++    states._RECOVERY_CACHE.clear()
++    sc._GROUPS.clear()
++
++
++# ====================================================================================== the audit's own rule (kind)
++def first(c, n: int, *, adjs: list | None = None, paid: float = 90, paid_on: str = "2026-04-01", status: str = "1",
++          payer: str = "TESTCARE HEALTH", payer_id: str = "TC001", cfi: str = "CI", carrier: str | None = None, svc: str = SVC,
++          code: str = "99213", charge: float = 150) -> str:
++    """The first payer's 835 for bill n: by default $90 paid of a $150 99213 on April 1, CO-45 $30 and the patient's $30
++    coinsurance (PR-2). `carrier`: the carrier the remittance says it sent the claim on to (NM1*TT). Returns the line."""
++    adjs = [("CO", "45", 30), ("PR", "2", 30)] if adjs is None else adjs
++    lk = remit(c, paid_on, f"ZZ00T{n:04d}C001", [(code, charge, paid, adjs, svc)], payer=payer, payer_id=payer_id,
++               status=status, cfi=cfi)[0]
++    if carrier is not None:
++        c.execute("UPDATE claims SET crossover_carrier_name = ? WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)",
++                  (carrier, lk))
++        c.commit()
++    return lk
++
++
++def ema(c, n: int, *, second: str | None = CIGNA, ins_paid: int = 9000, balance: int = 3000, posted: str = "2026-04-03",
++        pat: int = 0, group: str = "Testcare Health", kind_: str = "commercial", primary: str = "TESTCARE HEALTH",
++        svc: str = SVC, code: str = "99213", **kw) -> None:
++    """EMA's line of bill n (EMA claim 500 + n): the first payer's payment posted on `posted` (an 835's check), `second`
++    on file as the second payer, `balance` open, `pat` what the patient paid on the line (pat_paid_joined)."""
++    link = 500 + n
++    ema_line(c, link, svc=svc, cpt=code, bill=f"ZZ00T{n:04d}", secondary_payer=second, primary_payer=primary,
++             payer_group=group, payer_kind=kind_, ins_paid=ins_paid, balance=balance, pat_paid_joined=pat,
++             last_ins_paid=posted if ins_paid else None, status_class="pending", first_charge_posted=svc, **kw)
++    if ins_paid:
++        payment(c, link, posted, ins_paid, svc=svc, cpt=code, in_835=1, payer=primary)
++
++
++def lines(c, today: str = TODAY) -> dict:
++    """The self-audit on `today`, and its lines of the two next-payer kinds in each list: {list: [(key, category,
++    reason, cents, deadline)]}."""
++    sc.self_audit(c, today=today, force=True)
++    return {lst: sorted((x["key"], x["category"], x["reason"], int(x["cents"]), x["deadline"])
++                        for x in sc.audit_lists(c, lst, limit=10_000) if x["category"] in NEXT)
++            for lst in ("gap", "listed", "held", "past_window")}
++
++
++def cents_of(got: dict) -> list[int]:
++    """The dollars of every next-payer line the audit counts, in whichever list."""
++    return sorted(x[3] for lst in got.values() for x in lst)
++
++
++# ----------------------------------------------------------------------------- SB14: the spending account's offset
++@pytest.mark.parametrize("adjs,paid,want", [
++    ([("CO", "45", 30), ("PR", "2", 30), ("PR", "187", -30)], 120, []),             # the account paid the whole share
++    ([("CO", "45", 30), ("PR", "2", 30), ("PR", "187", -29)], 119, []),             # $1 left: no second payer's money
++    ([("CO", "45", 30), ("PR", "2", 30), ("PR", "187", -28.99)], 118.99, [101]),    # $1.01 left
++    ([("CO", "45", 30), ("PR", "2", 30), ("PR", "187", -20)], 110, [1000]),         # the account paid $20 of the $30
++    ([("CO", "45", 30), ("PR", "2", 30)], 90, [3000]),                              # no account: the whole share
++    ([("CO", "45", 30), ("PR", "1", 10), ("PR", "3", 20), ("PR", "187", -5)], 95, [2500]),   # a deductible and a copay
++])
++def test_SB14_the_share_is_what_the_spending_account_left_of_the_patients_share(kind, adjs, paid, want):
++    """The first payer put the patient's share on PR 1, 2 or 3 and took the part the patient's spending account paid
++    through it off again (PR-187, a negative amount), as detection's share reads it (detect.SNB_SHARE): the second payer
++    is owed what is left, and nothing at $1 or less. EMA posted only the plan's $90 and still holds $30 open: an open
++    balance is no second payer's money."""
++    c = kind.conn
++    first(c, 8, adjs=adjs, paid=paid)
++    ema(c, 8)
++    kind.reopen()
++    assert cents_of(lines(kind.conn)) == want
++
++
++def test_SB14_a_reprocessing_that_moved_the_share_to_the_account_leaves_nothing(kind):
++    """The first payer paid $90 and left $30 coinsurance, then reversed its answer (status 22) and paid again with the
++    share set off by the spending account (PR-187): the share nets to nothing over the three answers. EMA posted only the
++    first payment and holds $30."""
++    c = kind.conn
++    first(c, 8)
++    first(c, 8, paid_on="2026-04-10", status="22", paid=-90, charge=-150, adjs=[("CO", "45", -30), ("PR", "2", -30)])
++    first(c, 8, paid_on="2026-04-10", paid=120, adjs=[("CO", "45", 30), ("PR", "2", 30), ("PR", "187", -30)])
++    ema(c, 8)
++    kind.reopen()
++    assert lines(kind.conn) == EMPTY
++
++
++# ====================================================================== the readers' scenarios, end to end (w)
++S = SVC
++SALT_HEX = "ab" * 32
++
++
++class W:
++    """One store of one kind with its ledger: the server's file store, the compact in-memory store a serverless run works
++    on (EMA's reports read in full), or that store's image saved and opened again before each run and each audit."""
++
++    def __init__(self, kind_: str, tmp_path, monkeypatch):
++        self.kind, self.tmp = kind_, tmp_path
++        if kind_ == "file":
++            self.s = Store(str(tmp_path / "store.sqlite"))
++        else:
++            monkeypatch.setenv("REMITWATCH_MODE", "serverless")
++            monkeypatch.setenv("REMITWATCH_EMA_REPORTS", "all")
++            self.s = Store(":memory:", compact=True)
++        er.ensure_schema(self.s.conn)
++        self.s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
++        self.s.conn.commit()
++        actions.ensure_fax_tables(self.s.conn)
++        self.lg = el.Ledger.open(str(tmp_path / f"ema_ledger_{kind_}.sqlite"))
++
++    @property
++    def conn(self):
++        return self.s.conn
++
++    def reopen(self):
++        """The serverless host's next invocation: the image saved and opened again (nothing for the other kinds)."""
++        if self.kind == "image":
++            data = self.s.to_bytes()
++            self.s.close()
++            self.s = Store.from_bytes(data)
++            er.ensure_schema(self.s.conn)
++
++    def load(self, rows, ar_rows=None):
++        if ar_rows is not None:
++            p = F.write(str(self.tmp / f"ar{next(_N)}.xlsx"), F.ar_xlsx(ar_rows))
++            r = er.ingest_file(self.s, p, via="test", log=WR.Log())
++            assert r["status"] == "current", r
++        if rows:
++            p = F.write(str(self.tmp / f"prod{next(_N)}.csv"), F.production_csv(rows))
++            r = er.ingest_file(self.s, p, via="test", ledger=self.lg, log=WR.Log())
++            assert r["status"] == "current", r
++        el.refresh(self.s, self.lg, parts="AB", log=WR.Log())
++
++    def run(self, today):
++        self.reopen()
++        det = Detector(self.s, run_id=f"r{next(_N)}", today=today)
++        det.run()
++        assert det.ema_errors == [], det.ema_errors
++        return det
++
++    def items(self, where="1=1", *args):
++        self.conn.row_factory = None
++        cols = [r[1] for r in self.conn.execute("PRAGMA table_info(findings)")]
++        return [dict(zip(cols, r)) for r in self.conn.execute(f"SELECT * FROM findings WHERE {where} ORDER BY finding_id", args)]
++
++    def snb(self):
++        """The second payer's items: (work state, rule, status, stale, dollars, its day, its last day)."""
++        return [(f["work_state"], f["state_rule"], f["status"], int(f["stale"] or 0), f["shortfall_cents"], f["appeal_deadline"],
++                 f["legal_deadline"]) for f in self.items("signal = 'SECONDARY_NOT_BILLED'")]
++
++    def audit(self, today):
++        """The self-audit, and its lines of the two next-payer kinds: {list: [(key without the bill, category, reason,
++        cents, held as: (work_state, state_rule, signal) of the line's item or 'no_item')]}, and the summary."""
++        self.reopen()
++        summ = sc.self_audit(self.conn, today=today, force=True)
++        out = {}
++        for lst in ("gap", "listed", "held", "past_window"):
++            got = []
++            for x in sc.audit_lists(self.conn, lst, limit=10_000):
++                if x["category"] not in NEXT:
++                    continue
++                how = "no_item"
++                if x["finding_id"]:
++                    r = self.conn.execute("SELECT work_state, state_rule, signal FROM findings WHERE finding_id = ?",
++                                          (x["finding_id"],)).fetchone()
++                    how = tuple(r) if r else "gone"
++                got.append((x["key"].split("|", 1)[1], x["category"], x["reason"], int(x["cents"]), how))
++            out[lst] = sorted(got)
++        return out, summ
++
++    def deadlines(self):
++        """The audit's day for each next-payer line it counts, in whichever list."""
++        return sorted(x["deadline"] for lst in ("gap", "listed", "held", "past_window")
++                      for x in sc.audit_lists(self.conn, lst, limit=10_000) if x["category"] in NEXT)
++
++    def close(self):
++        self.s.close()
++        self.lg.close()
++
++
++@pytest.fixture(params=["file", "compact", "image"])
++def w(request, tmp_path, monkeypatch):
++    if request.param == "image" and not CAN_SERIALIZE:
++        pytest.skip("this SQLite build cannot serialize a store image")
++    got = W(request.param, tmp_path, monkeypatch)
++    yield got
++    got.close()
++
++
++def first_payer(w, n, *, paid_on="2026-04-01", status="1", crossover=None, payer="BLUE CROSS TEST", lines_=None, svc=S,
++                trace=None):
++    """The first payer's 835: by default $90 paid of a $150 99213, CO-45 $30 and the patient's $30 coinsurance (PR-2)."""
++    lines_ = lines_ or [(svc, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000})]
++    return WR.remit(w.s, trace=trace or F.check_no(100 + n), paid_on=paid_on, payer=payer, status=status,
++                    claims=[{"pcn": F.claim_id(n), "last": "SAMPLE", "first": "DELTA", "crossover": crossover, "lines": lines_}])
++
++
++def ema_claim(n, *, second=CIGNA, posted=D(2026, 4, 3), paid=90, co45=30, svc=D(2026, 3, 2), cpt="99213", amount=150,
++              patient=2, primary=P["bcbs"], payer=P["bcbs"], check=None, **kw):
++    """EMA's claim n: the charge, the first payer's payment and its CO-45 write-down, with `second` on file."""
++    kk = dict(patient=patient, secondary=second, primary=primary, **kw)
++    rows = [WR.charge(F.link_no(n), cpt=cpt, amount=amount, svc=svc, **kk)]
++    if paid is not None:
++        rows.append(WR.pay(F.link_no(n), check or F.check_no(100 + n), paid, cpt=cpt, svc=svc, posted=posted, payer=payer, **kk))
++    if co45:
++        rows.append(WR.adj(F.link_no(n), "CO-45", co45, cpt=cpt, svc=svc, posted=posted, contractual=True, payer=payer, **kk))
++    return rows
++
++
++def ar(n, *, second=CIGNA, current=30, svc=D(2026, 3, 2), primary=P["bcbs"], patient=2, aging=D(2026, 4, 3), **kw):
++    return F.ar_row(claim=F.claim_id(n), link=F.link_no(n), status=kw.pop("status", "Payment Pending"), current=current,
++                    aging=aging, svc=svc, patient=patient, primary=primary, secondary=second, **kw)
++
++
++def late(day):
++    """A later posting on another EMA claim (another patient, a 2024 visit the audit never reads): it carries Production's
++    as_of up to `day`."""
++    return WR.charge(F.link_no(999), cpt="99212", patient=3, svc=D(2024, 12, 2), posted=day, status="Payment Pending")
++
++
++def other_items(w, n=8, code="99213"):
++    """The items other than SECONDARY_NOT_BILLED on bill n's service: (signal, work_state, state_rule, payer)."""
++    return [(f["signal"], f["work_state"], f["state_rule"], f["payer_group"]) for f in w.items(
++        "patient_control_number LIKE ? AND procedure_code = ? AND signal <> 'SECONDARY_NOT_BILLED' AND COALESCE(stale, 0) = 0",
++        F.bill_id(n) + "%", code)]
++
++
++def wiring(w):
++    r = w.conn.execute("SELECT value FROM meta WHERE key = 'ema:wiring'").fetchone()
++    got = json.loads(r[0]) if r else {}
++    return {k: v for k, v in (got.get("counts") or {}).items() if str(k).startswith(("snb_", "SECONDARY"))}
++
++
++MED835 = "MEDICARE TEST REGION"      # Medicare's 835 payer name: group Medicare (other), as EMA's P["medicare"] reads
++SUP = "TEST MEDIGAP LIFE"            # a Medicare supplement carrier (group Medicare Supplement carriers, 1 year)
++
++
++def medicare_crossed(w, n, *, paid_on="2026-04-01", carrier=SUP, svc=S, status="19", lines_=None, payer=MED835):
++    """Medicare paid $72 of a $150 99213 (CO-45 $60, the patient's $18 coinsurance) and crossed the claim over."""
++    lines_ = lines_ or [(svc, "99213", 150, 72, [("CO", "45", 60), ("PR", "2", 18)], {"allowed_cents": 9000})]
++    return first_payer(w, n, paid_on=paid_on, status=status, crossover=carrier, payer=payer, lines_=lines_)
++
++
++def ema_medicare(n, *, second=SUP, posted=D(2026, 4, 3), paid=72, co45=60, **kw):
++    return ema_claim(n, second=second, posted=posted, paid=paid, co45=co45, primary=P["medicare"], payer=P["medicare"], **kw)
++
++
++def control(w, n=8):
++    """The base both sides agree on: Blue Cross paid and left $30, Cigna is on file and was never billed (May 10)."""
++    first_payer(w, n)
++    w.load(ema_claim(n) + [late(D(2026, 5, 8))], [ar(n)])
++
++
++# ----------------------------------------------------------------------------- SB14, end to end
++def test_SB14_the_spending_account_paid_the_share_and_neither_side_counts_it(w):
++    """The 835 put $30 coinsurance on the patient and took it off again with PR-187 (paid $120); EMA posted only the
++    plan's $90 and holds $30 open. Detection: the share nets to $0, no item. The audit: no line either."""
++    first_payer(w, 8, lines_=[(S, "99213", 150, 120, [("CO", "45", 30), ("PR", "2", 30), ("PR", "187", -30)],
++                               {"allowed_cents": 12000})])
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    w.run(TODAY)
++    assert w.snb() == [] and other_items(w) == [], (w.snb(), other_items(w))
++    got, _ = w.audit(TODAY)
++    assert got == EMPTY, got
++
++
++def test_SB14_an_offset_of_part_of_the_share_leaves_both_sides_the_same_rest(w):
++    """The account paid $20 of the $30: detection lists $10 and the audit counts the same $10 as listed."""
++    first_payer(w, 8, lines_=[(S, "99213", 150, 110, [("CO", "45", 30), ("PR", "2", 30), ("PR", "187", -20)],
++                               {"allowed_cents": 12000})])
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    w.run(TODAY)
++    assert [(x[0], x[4]) for x in w.snb()] == [("work_now", 1000)], w.snb()
++    got, _ = w.audit(TODAY)
++    assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [("2026-03-02|99213", "secondary_not_billed", "second_payer",
++                                                                    1000)], got
++
++
++def test_SB14_on_a_crossover_the_offset_share_is_no_open_balance(w):
++    """OB8's mirror: Medicare crossed the claim over with $18 coinsurance the spending account set off (PR-187); after
++    the crossover's 45 days neither side counts it."""
++    medicare_crossed(w, 10, lines_=[(S, "99213", 150, 90, [("CO", "45", 60), ("PR", "2", 18), ("PR", "187", -18)],
++                                     {"allowed_cents": 9000})])
++    w.load(ema_medicare(10) + [late(D(2026, 5, 23))], [ar(10, second=SUP, current=18, primary=P["medicare"])])
++    w.run("2026-05-25")
++    assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
++    got, _ = w.audit("2026-05-25")
++    assert got == EMPTY, got
+-- 
+2.43.0
+

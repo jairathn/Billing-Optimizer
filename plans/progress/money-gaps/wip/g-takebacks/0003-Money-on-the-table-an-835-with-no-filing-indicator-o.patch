@@ -1,0 +1,93 @@
+From 8b6acce0351617d6f51fe05996e23acb0f3a745d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:19:06 +0000
+Subject: [PATCH 3/5] Money on the table: an 835 with no filing indicator or
+ payer name never stops the takeback audit (takebacks-6)
+
+The takeback rule finds the newest answer of a service since its takeback by comparing the
+answers. Two answers of the same day, one with no filing indicator (CLP06) or no payer name,
+made that comparison raise a TypeError, and the whole weekly self-audit failed every week
+while the data stood. The answers are now compared with a missing value read as empty, so
+the rule judges such a takeback as any other.
+
+Tests on the file store, the compact store and its image; the fix broken on purpose and
+seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 12 ++++++++++--
+ tests/test_audit_more_takebacks.py | 23 +++++++++++++++++++++++
+ 2 files changed, 33 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b7bd58f2..81cadf17 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7555,8 +7555,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         # file carries is no money, and a usual amount above the payment taken back never raises the bar (what a repayment
+         # leaves short of the usual amount is a short payment, the same payer's money on this service: _one_per_kind). A
+         # payment under another key (the code that replaced it, the bill it was billed again on: TB9) came after the
+-        # payment taken back by its own rule, and is judged by its payer's usual amount for the code it paid
+-        again = max([p for p in d["firsts"] if p[0] >= d["first"]] + d["again"], default=None)
++        # payment taken back by its own rule, and is judged by its payer's usual amount for the code it paid. The newest is
++        # found by comparing the answers' values with a missing one read as empty: an 835 with no filing indicator or payer
++        # name never stops the audit (the review's takebacks-6)
++        again = max([p for p in d["firsts"] if p[0] >= d["first"]] + d["again"], default=None, key=_newest_first)
+         usual_again = facts.usual.get((_group_kind(again[1], again[2])[0], again[3])) if again else None
+         worth = min(usual_again, top) if usual_again else top
+         if taken < 100 or left >= SETTLED_SHARE * worth or not key[0]:
+@@ -7593,6 +7595,12 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     return out
+ 
+ 
++def _newest_first(p: tuple) -> tuple:
++    """The order _cov_takebacks finds the newest answer since a takeback by: its date, then its other values (payer, filing
++    indicator, code), each missing one read as empty, so two answers of a day never compare a missing value with a word."""
++    return tuple("" if v is None else str(v) for v in p)
++
++
+ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+     """TB14: one service a payer filed under two codes, read as one. A payer that writes the billed code in SVC06 on some
+     processings of a service and not on others (the audit keys a line by its SVC06, else its SVC01) files a payment under
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 03cec5ed..3fd96ba9 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -4,6 +4,10 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
+ 
+ - TB9: paid again under another code on the same claim (the payer recoded it, or a corrected claim replaced the code),
+   or billed again on another bill of the same patient and paid there; a denial of that new bill holds the line.
++- TB14: one service a payer filed under two codes (its SVC06 on some processings only) is one takeback.
++
++And the independent review's findings on the rule (plans/progress/money-gaps/review/), each under its id: takebacks-6, a
++malformed 835 (a value missing) never stops the audit.
+ 
+ Invented data only: made-up claim ids (ZZ00T...), payers (TESTCARE HEALTH, OTHERPLAN HEALTH), members, names and amounts
+ (tests/test_selfcheck.py's builders). Every test runs on the server's file store, the compact store of the serverless host
+@@ -317,3 +321,22 @@ def test_a_takeback_of_one_service_under_two_codes_is_held_by_an_item_under_eith
+     kind.reopen()
+     audit(kind.conn, ON)
+     assert takeback_rows(kind.conn) == [("listed", "ZZ00T0091|2026-03-02|17311", 20000, "F-svc06")]
++
++
++# ============================================================ the review's takebacks-6: an answer with a value missing
++@pytest.mark.parametrize("missing", ["filing_indicator", "payer_name"])
++def test_two_answers_of_a_day_one_with_a_value_missing_never_stop_the_audit(kind, missing):
++    """Takebacks-6. $90 paid Mar 10 and taken back May 1; on May 20 the payer answers the service on two claims of the bill,
++    $10 each, one with no filing indicator (CLP06) or no payer name (a malformed 835). The rule picks the newest of the
++    answers since the takeback by comparing them: a value missing never stops it (a TypeError stopped the whole weekly
++    audit), and the takeback is judged as any other: $20 came back of the $90 taken, against the payer's usual $90."""
++    c = kind.conn
++    usual(c, n=4, paid=90)
++    remit(c, PAID_ON, "ZZ00T0111C001", [line(c)])
++    remit(c, TAKEN_ON, "ZZ00T0111C001", [back(c)], status="22")
++    remit(c, "2026-05-20", "ZZ00T0111C001", [line(c, paid=10)])
++    remit(c, "2026-05-20", "ZZ00T0111C002", [line(c, paid=10)],
++          **({"cfi": None} if missing == "filing_indicator" else {"payer": None}))
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0111|2026-03-02|99213", 7000)]
+-- 
+2.43.0
+

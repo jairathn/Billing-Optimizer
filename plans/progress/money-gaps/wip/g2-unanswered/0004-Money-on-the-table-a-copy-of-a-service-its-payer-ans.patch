@@ -1,0 +1,220 @@
+From e7e31a2e1baa58f57a31e60de26add515dc867dc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:52:07 +0000
+Subject: [PATCH 4/4] Money on the table: a copy of a service its payer
+ answered is counted apart (NA6)
+
+A line no payer answered on one of EMA's claims is now counted apart, never as a gap,
+when another of EMA's claims holds the same service for the same patient, date and code
+and a payer of the same group answered it there: the charge within 2% and the same part
+of the service (26, TC or the whole). It is a balance to take off in EMA, counted with
+EMA's open balance at any age and said in the row's words. Each answered line takes one
+copy, so of two open claims beside one answered, the second (a second service that day)
+stays a gap, as do a line of another charge, one another payer answered and a part the
+other claim did not bill. The rule's docstring now also says how NA3 waits.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py             | 76 +++++++++++++++++++++++++----
+ tests/test_audit_unanswered_more.py | 62 +++++++++++++++++++++++
+ 2 files changed, 129 insertions(+), 9 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index f891cb36..7cf2a560 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5410,11 +5410,12 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
+ # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
+ # claim whose answer is not yet due by detection's own clock, no item listing it (waiting: its charge where no usual
+-# payment sizes it)
++# payment sizes it), a claim's line that copies one a payer answered on another of EMA's claims (copy: EMA's balance)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+-                "not_chased_n", "not_chased_cents", "waiting_n", "waiting_cents", "waiting_charge_cents")
++                "not_chased_n", "not_chased_cents", "waiting_n", "waiting_cents", "waiting_charge_cents", "copy_n",
++                "copy_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -5858,6 +5859,7 @@ class _Facts:
+         self._sends: dict[str, str] | None = None     # bill: the day its newest claim went out (sends)
+         self._through: dict[Any, str | None] = {}     # payer group: its answers known through (through)
+         self._fresh: dict | None = None               # the reports' as-of dates (ema_checks.freshness)
++        self._copies: set[tuple] | None = None        # EMA lines that copy a line a payer answered (copies)
+         self.accepts = _policy_accepts(conn)  # the patterns the owner's write-off policy accepts
+         self._c209: dict[tuple, int] | None = None
+         self._v25: set[tuple] | None = None
+@@ -6020,6 +6022,49 @@ class _Facts:
+             self._sends = got
+         return self._sends
+ 
++    def copies(self) -> set[tuple]:
++        """The EMA lines (link, date, code) no payer answered that copy a line of another of EMA's claims for the same
++        patient (EMA's name key), date and code, which a payer of the same group answered: the charge within 2% and the same
++        part of the service (26, TC or the whole, as ema_checks.line_parts reads it). Each answered line takes one copy, so
++        of two open claims beside one answered, the second (a second service that day) stays open. One pass over EMA's
++        lines through an indexed temp table of the patient-day-codes on two claims or more (the compact store keeps no index
++        on the name key)."""
++        if self._copies is not None:
++            return self._copies
++        self._copies = set()
++        if not _has_table(self.conn, "ema_lines") or "name_key" not in set(_cols(self.conn, "ema_lines")):
++            return self._copies
++        from .codes import part_fits
++        from .ema_checks import line_answered_sql, line_parts, other_parts, own_part
++        c = self.conn
++        c.execute("DROP TABLE IF EXISTS temp.sc_dup")
++        c.execute("""CREATE TEMP TABLE sc_dup AS SELECT name_key, svc, cpt FROM ema_lines WHERE svc >= ? AND name_key IS NOT NULL
++                     GROUP BY name_key, svc, cpt HAVING COUNT(DISTINCT link) > 1""", (SERVICE_FROM,))
++        c.execute("CREATE INDEX temp.ix_sc_dup ON sc_dup(name_key, svc, cpt)")
++        same: dict[tuple, list] = defaultdict(list)
++        try:
++            # EMA's lines on the outside (CROSS JOIN keeps that order): each probes the small indexed table once
++            for nk, svc, cpt, link, grp, charge, answered in c.execute(
++                    f"""SELECT l.name_key, l.svc, l.cpt, l.link, l.payer_group, COALESCE(l.charges, 0), {line_answered_sql('l')}
++                        FROM ema_lines l CROSS JOIN temp.sc_dup d
++                        WHERE d.name_key = l.name_key AND d.svc = l.svc AND d.cpt = l.cpt AND l.svc >= ?""", (SERVICE_FROM,)):
++                same[(nk, str(svc)[:10], cpt)].append((int(link), grp, int(charge or 0), bool(answered)))
++        finally:
++            c.execute("DROP TABLE IF EXISTS temp.sc_dup")
++        pp = line_parts(c, [(lk, k[1], k[2]) for k, rows in same.items() for lk, *_x in rows]) if same else {}
++        for (_nk, svc, cpt), rows in same.items():
++            answered = sorted(r for r in rows if r[3])
++            for lk, grp, charge, ans in sorted(rows):
++                if ans:
++                    continue
++                mine = own_part(pp.get((lk, svc, cpt)))
++                hit = next((r for r in answered if r[1] == grp and abs(r[2] - charge) <= 0.02 * max(r[2], charge)
++                            and part_fits(mine, other_parts(pp.get((r[0], svc, cpt)), mine))), None)
++                if hit:
++                    answered.remove(hit)
++                    self._copies.add((lk, svc, cpt))
++        return self._copies
++
+     def fresh(self) -> dict:
+         """The reports' as-of dates and the 835s' newest payment, as detection reads them (ema_checks.freshness), once."""
+         if self._fresh is None:
+@@ -6484,13 +6529,16 @@ def _cov_timely(facts: _Facts, idx: dict) -> list[dict]:
+ 
+ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     """Unanswered claims (answer key R7, R11, simplified): a 2025+ EMA line billed to insurance with no answer in EMA or in
+-    the 835 archive, older than the payer's answer time (at least 30 days), up to the last day its item is worked, as
+-    detection dates that item (ema_checks.never_answered_dates, G8's own call, from the line's date of service and first
+-    charge: Medicare's year from the date of service is firm; a claim charged after the first-filing limit, or that
+-    EMA shows rejected before the payer or never sent, ends with the limit; one charged on time runs the payer's appeal
+-    window past it; NA2). A line past that day is counted past its window. Worth the payer's usual payment, up to EMA's
+-    amount (said beside it: the owner's choice 2); with no usual payment on file it is counted with EMA's amount as its
+-    charge (in the lines, not in the dollars)."""
++    the 835 archive, whose answer is due by detection's own clock (NA3: a bill that went out, by its newest send,
++    ema_checks.sent_due; a claim EMA alone knows, by its first charge, ema_checks.g8_due), up to the last day its item is
++    worked, as detection dates that item (ema_checks.never_answered_dates, G8's own call, from the line's date of service
++    and first charge: Medicare's year from the date of service is firm; a claim charged after the first-filing limit, or
++    that EMA shows rejected before the payer or never sent, ends with the limit; one charged on time runs the payer's
++    appeal window past it; NA2). A line past that day is counted past its window. Worth the payer's usual payment, up to
++    EMA's amount (said beside it: the owner's choice 2); with no usual payment on file it is counted with EMA's amount as
++    its charge (in the lines, not in the dollars). Counted apart, never a line: a line not yet due that no item lists
++    (waiting), and a copy of a service its payer answered on another of EMA's claims (copy, NA6). A line due by today whose
++    due day the feeds on file do not reach is a gap named as one they cannot check yet (feed_behind)."""
+     from .ema_checks import g8_due, never_answered_dates, sent_due
+     turn = meta_get(facts.conn, "ema:turnaround", {}) or {}
+     groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
+@@ -6502,6 +6550,12 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+             continue
+         if facts.answers(key) or key[0] in facts.claim_only_bills():
+             continue                    # the payer answered it in an 835 (on its line, or the whole claim): not unanswered
++        if e["links"] and all((int(lk), key[1], key[2]) in facts.copies() for lk in e["links"]):
++            # the same service on another of EMA's claims, which its payer answered (NA6): a balance to take off in EMA,
++            # counted apart with its dollars at any age, never a gap and never money to recover
++            facts.note("unanswered_in_filing_limit", copy_n=1,
++                       copy_cents=min(int(e["balance"]), int(e["charges"])) if e["charges"] > 0 else int(e["balance"]))
++            continue
+         # the last day its item is worked, as detection dates the item (NA2): before, the payer's appeal window was added to
+         # every first-filing limit, so Medicare's firm year, a claim charged too late and one that never reached the payer
+         # stayed on the table for months after their items had expired
+@@ -8219,6 +8273,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+         out.append(f"{_lines_word(r['waiting_n'])} billed and not yet due an answer by the payer's usual time "
+                    f"({_late_words(r['waiting_n'], r['waiting_cents'], r['waiting_charge_cents'], 'lines with none')}): "
+                    "counted once due, not on the table yet.")
++    if r.get("copy_n"):
++        out.append(f"{_lines_word(r['copy_n'])} left open on a claim whose service was answered on another of EMA's claims "
++                   f"for the same patient, date and code ({_dollars(r['copy_cents'])}): a balance to take off in EMA, not "
++                   "money to recover.")
+     if r.get("not_chased_n"):
+         out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
+                    "does not chase these codes' takebacks; not counted.")
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 883aaecc..c418ccfa 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -325,3 +325,65 @@ def test_NA5_guard_an_item_of_a_bill_ema_knows_holds_its_line_and_a_denial_item_
+     assert where(kind.conn, "ZZ00T0311|2026-04-06|99213")[0] == "listed"
+     assert where(kind.conn, "link:312|2026-04-06|99213")[0] == "gap"
+     assert holding(a) == {"no_item": (1, 9000)}
++
++
++# ============================================================================== NA6: a copy of a claim a payer answered
++def visit(c, link: int, nk: int, *, charge: int = 15000, answered: bool = False, cpt: str = "99213", payer: dict = BCT,
++          svc: str = "2026-03-02") -> str:
++    """One service of a patient (EMA's name key `nk`) on EMA claim `link` (bill ZZ00T<link>): answered (paid $80, nothing
++    left open) or not (its charge open). Returns the audit's key of its line."""
++    open_bal = 0 if answered else charge
++    ema_line(c, link, svc=svc, cpt=cpt, bill=f"ZZ00T{link:04d}", name_key=nk, charges=charge, ins_charges=charge,
++             ins_paid=8000 if answered else 0, balance=open_bal, first_charge_posted="2026-03-03",
++             status_class="paid" if answered else "pending", **payer)
++    return f"ZZ00T{link:04d}|{svc}|{cpt}"
++
++
++def test_NA6_a_line_its_payer_answered_on_another_ema_claim_is_counted_apart_never_a_gap(kind):
++    """One visit on two EMA claims of one patient: 309 and 310, both 99213 $150 on Mar 2, 2026, to Blue Cross. Blue Cross
++    answered 310 (paid $80); 309 was never answered. 309's $150 is a copy to take off in EMA, counted apart with its
++    dollars: never a gap, whatever its age. Before: a gap of $90 with no item."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5200)
++    copy = visit(c, 309, 77)
++    visit(c, 310, 77, answered=True)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, copy) is None
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (0, 1, 15000)
++    row = next(x for x in sc.money_table(kind.conn, "2026-06-10")["latest"]["rows"] if x["key"] == "never_answered")
++    assert any("answered on another of EMA's claims" in w and "$150" in w for w in row["notes"]), row["notes"]
++
++
++def test_NA6_guard_another_charge_another_payer_or_a_second_service_stays_a_gap(kind):
++    """Not a copy, so still a gap: a line charged $95 beside an answered $150 one (more than 2% apart); a line whose
++    other claim another payer answered; of two open claims beside one answered, the second (two services that day);
++    and the professional part (26) of a test whose other claim billed the technical part (TC) at the same charge."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5210)
++    usual(c, "88305", payer="BLUE CROSS TEST", payer_id="BC001", start=5220)
++    cheap = visit(c, 311, 78, charge=9500)
++    visit(c, 312, 78, answered=True)
++    other = visit(c, 313, 79)
++    visit(c, 314, 79, answered=True, payer=dict(BCT, payer_group="Testcare Health"))
++    first, second = visit(c, 315, 80), visit(c, 316, 80)
++    visit(c, 317, 80, answered=True)
++    part = visit(c, 318, 81, cpt="88305")
++    visit(c, 319, 81, cpt="88305", answered=True)
++    from remitwatch import x12_837
++    x12_837.ensure_schema(c)
++    for link, mod in ((318, "26"), (319, "TC")):
++        c.execute("INSERT INTO ema_claim_links (claim_id, link, bill) VALUES (?,?,?)", (f"ZZ00T{link:04d}C001", link, f"ZZ00T{link:04d}"))
++        c.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code) VALUES (?,?,?,?)",
++                  (f"K-{link}", f"ZZ00T{link:04d}C001", "2026-03-03", "1"))
++        c.execute("""INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, procedure_code, modifiers,
++                     charge_cents, service_date) VALUES (?,?,?,?,?,?,?)""",
++                  (f"L-{link}", f"K-{link}", f"ZZ00T{link:04d}C001", "88305", mod, 15000, "2026-03-02"))
++    c.commit()
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    gap = {g["key"] for g in gaps(kind.conn, "never_answered")}
++    assert {cheap, other, part} <= gap and len({first, second} & gap) == 1, gap
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (4, 1, 15000)
+-- 
+2.43.0
+

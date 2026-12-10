@@ -1,0 +1,474 @@
+From d97d7a7a763832331f6d93b46d0c94fac07ec640 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:50:45 +0000
+Subject: [PATCH 1/3] Second payer's own claim: never closed by the first
+ payer's payment (NEW1)
+
+A claim item of the next payer (REJECTED_PRE_PAYER, NOT_SENT or NO_ANSWER
+for the second payer) was closed as paid on the first payer's payment,
+made before that claim was even sent: the share sat on no list, held as
+done. states.paid_proof now dates a claim item with no date of its own
+from the day EMA's report read its status. Once another payer group has
+answered the claim as first payer by that day (a payment, or a share left
+to the patient), only the item's own payer's payment settles it, on an
+835 or in EMA, and with no expected amount it must reach half of the
+share the first payer's answer left. A second payer's earlier answer
+makes no next payer's claim. Tests on the three store kinds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/states.py                   |  30 +-
+ tests/test_detect_second_payer_more.py | 375 +++++++++++++++++++++++++
+ 2 files changed, 401 insertions(+), 4 deletions(-)
+ create mode 100644 tests/test_detect_second_payer_more.py
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index be676222..260586cc 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -3179,7 +3179,10 @@ def paid_proof(fx: dict) -> dict | None:
+     settled: rebilled and paid); a later 835 payment on the same service still standing; the payer reprocessed it to the
+     patient's share; the line was paid before this denial (another plan's answer, a duplicate, or the denial of a
+     replacement claim while the original payment stands); the allowed amounts on the date and code reach the usual rate
+-    (a line the payer split across claims); a claim no payer seemed to answer that EMA shows paid."""
++    (a line the payer split across claims); a claim no payer seemed to answer that EMA shows paid. A claim item with no
++    date of its own is dated from the day EMA's report read its status. The claim to a next payer (another payer answered
++    the claim first by the item's own day) is settled only by its own payer's payment, of at least half the share the
++    first payer's answer left: never by the first payer's payment, on an 835 or in EMA."""
+     f = fx["item"]
+     o = fx.get("outcome") or {}
+     sig, cat = f.get("signal"), f.get("category")
+@@ -3260,8 +3263,20 @@ def paid_proof(fx: dict) -> dict | None:
+     # every service it bills must be paid (a resend that added a service is not paid by the first send's payment: answers-5)
+     whole_claim = sig in CLAIM_SIGNALS and not f.get("line_key")
+     after = max(mine, str(_ev(f).get("sent") or "")[:10]) if whole_claim else mine
++    if whole_claim and not after:
++        # a claim item with no date of its own (no remittance, no send on file) is dated from the day EMA's report read its
++        # status: the claim was still rejected, or still in EMA's batch, that day, so a payment before it answered an
++        # earlier send, never this one (NEW1 of the money-gaps catalog; detect reads a Rejected status so: _protos_answered)
++        after = str(_ev(f).get("status_as_of") or "")[:10]
+     later_paid = [] if short_units else [x for x in stand if (x["date"] or "") > after and (x["paid"] or 0) > 0 and same_line(x)]
+     denier = f.get("payer_group") or _grp_kind(f.get("payer_name"))[0]
++    # the claim to a next payer: another payer group answered the claim as first payer by the item's own day (a payment,
++    # or a share it left to the patient), so the claim item is the second (or third) payer's claim for what that answer
++    # left. Only its own payer's payment settles it: the first payer's payment, or that payer paying again later, never
++    # answers the claim to the next payer (NEW1)
++    first_answers = [x for x in stand if x["status"] in ("1", "19") and (x["date"] or "") <= after and not _same_payer(row_group(x)[0], denier)
++                     and ((x["paid"] or 0) > 0 or any(g == "PR" and a > 0 for g, _c, a in x["adj"]))] if whole_claim and after else []
++    next_payer = bool(first_answers)
+     if later_paid and cat in MONEY:
+         paid = sum(x["paid"] or 0 for x in later_paid)
+         # the payer that denied the claim sent to it as primary later paid the same line as the second payer, after the
+@@ -3306,9 +3321,13 @@ def paid_proof(fx: dict) -> dict | None:
+             # a denial is settled by a later payment of the line as a payer that pays first; a second payer's payment of its
+             # share (claim status 2, 3, 20, 21 from another payer) never settles the primary's denial. With no expected
+             # amount, a payment must reach half of what the payer allowed (else half the charge less its reductions)
+-            prim = [x for x in later_paid if not (x["status"] in SECOND_STATUS and not _same_payer(row_group(x)[0], denier))]
++            prim = [x for x in later_paid if not (x["status"] in SECOND_STATUS and not _same_payer(row_group(x)[0], denier))
++                    and not (next_payer and not _same_payer(row_group(x)[0], denier))]
+             paid = sum(x["paid"] or 0 for x in prim)
+-            floor = thr if thr > 1 else _close_floor(own, prim)
++            # the claim to a next payer with no expected amount: its payment must reach half of what the first payer's
++            # answer left to the patient (the share that claim bills), not half of what the next payer allowed (NEW1)
++            share = sum(a for x in first_answers for g, _c, a in x["adj"] if g == "PR" and a > 0) if next_payer else 0
++            floor = thr if thr > 1 else max(1, share // 2) if share else _close_floor(own, prim)
+             if whole_claim:
+                 # a service the claim bills at $0.00 (a post-operative visit no payer pays) needs no payment of its own
+                 # (T-N7; fx-ledger-r2-6)
+@@ -3478,7 +3497,10 @@ def paid_proof(fx: dict) -> dict | None:
+     # a claim RemitWatch saw no answer to, that EMA shows paid
+     if sig in CLAIM_SIGNALS and tot["n"]:
+         sent = _ev(f).get("sent") or f.get("service_date") or ""
+-        paid = [p for p in fx["ema"]["pays"] if (p["cents"] or 0) > 0 and (p["posted"] or "") >= sent]
++        # the claim to a next payer is paid only by that payer: EMA's posting of the first payer's payment never shows it
++        # paid (NEW1)
++        paid = [p for p in fx["ema"]["pays"] if (p["cents"] or 0) > 0 and (p["posted"] or "") >= sent
++                and not (next_payer and not _same_payer(p.get("group") or _grp_kind(p["payer"])[0], denier))]
+         cents = sum(p["cents"] for p in paid)
+         if cents > 0 and tot["balance"] <= 0:
+             p0 = paid[0]
+diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
+new file mode 100644
+index 00000000..1e464d79
+--- /dev/null
++++ b/tests/test_detect_second_payer_more.py
+@@ -0,0 +1,375 @@
++"""
++A second payer never billed (SECONDARY_NOT_BILLED), more of the ways its money landed on no list, as the diagnosis of
++10 Dec 2026 found them (plans/progress/money-gaps.md, the section on a second payer and an open balance; its ids in each
++test's name), each turned into the behaviour the rules have now:
++
++- NEW1: the second payer's own claim (REJECTED_PRE_PAYER or NOT_SENT for it) is never closed by the FIRST payer's
++  payment, made before that claim was even sent. A claim item with no date of its own is dated from the day EMA's
++  report read its status.
++
++Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
++payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
++runs it, and each test runs on the server's file store, the compact in-memory store a serverless run works on, and that
++store's image saved and opened again.
++"""
++from __future__ import annotations
++
++import datetime as dt
++import json
++import sqlite3
++
++import pytest
++
++from remitwatch import actions, ema_checks as ec, ema_ledger as el, ema_reports as er, selfcheck as sc, states
++from remitwatch.detect import Detector
++from remitwatch.store import Store
++from tests import ema_fixtures as F
++from tests.test_ema_wiring import Log, adj, charge, pay, remit
++
++D = dt.date
++P = F.PAYERS
++SVC = D(2026, 3, 2)
++S = SVC.isoformat()
++SALT_HEX = "ab" * 32
++SEC = "CIGNA TEST PLAN"             # a commercial second payer with a 90-day limit (codes: Cigna)
++SUP = "TEST MEDIGAP LIFE"            # a Medicare supplement carrier (a year)
++MED835 = "MEDICARE TEST REGION"      # Medicare's 835 payer name, the group EMA's Medicare name reads as
++NEXT = ("secondary_not_billed", "open_balance_in_window")
++CAN_SERIALIZE = hasattr(sqlite3.Connection, "serialize")
++_N = iter(range(1, 100_000))
++
++
++@pytest.fixture(autouse=True)
++def _env(monkeypatch):
++    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
++    monkeypatch.setenv("REMITWATCH_MODE", "server")
++    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
++    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_LEDGER",
++              "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES", "REMITWATCH_STATE_DIR", "REMITWATCH_TODAY"):
++        monkeypatch.delenv(k, raising=False)
++    ec._LAST_POST.clear()
++    states._RESPONSE_CACHE.clear()
++    states._RECOVERY_CACHE.clear()
++    sc._GROUPS.clear()
++
++
++class W:
++    """One store of one kind with its ledger: the server's file store; the compact in-memory store a serverless run works
++    on (EMA's reports read in full); or that store's image, saved and opened again before every run (the serverless
++    host's next invocation)."""
++
++    def __init__(self, kind, tmp_path, monkeypatch):
++        self.kind, self.tmp = kind, tmp_path
++        if kind == "file":
++            self.s = Store(str(tmp_path / "store.sqlite"))
++        else:
++            monkeypatch.setenv("REMITWATCH_MODE", "serverless")
++            monkeypatch.setenv("REMITWATCH_EMA_REPORTS", "all")
++            self.s = Store(":memory:", compact=True)
++        er.ensure_schema(self.s.conn)
++        self.s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
++        self.s.conn.commit()
++        actions.ensure_fax_tables(self.s.conn)
++        self.lg = el.Ledger.open(str(tmp_path / f"ema_ledger_{kind}.sqlite"))
++
++    @property
++    def conn(self):
++        return self.s.conn
++
++    def load(self, rows, ar_rows=None):
++        """EMA's A/R (when given) and a Production report. Each Production report holds every posting so far, as a newer
++        export of the same span does (it replaces the older one's)."""
++        if ar_rows is not None:
++            p = F.write(str(self.tmp / f"ar{next(_N)}.xlsx"), F.ar_xlsx(ar_rows))
++            r = er.ingest_file(self.s, p, via="test", log=Log())
++            assert r["status"] == "current", r
++        if rows:
++            self.rows = getattr(self, "rows", []) + list(rows)
++            p = F.write(str(self.tmp / f"prod{next(_N)}.csv"), F.production_csv(self.rows))
++            r = er.ingest_file(self.s, p, via="test", ledger=self.lg, log=Log())
++            assert r["status"] == "current", r
++        el.refresh(self.s, self.lg, parts="AB", log=Log())
++
++    def reopen(self):
++        if self.kind == "image":
++            data = self.s.to_bytes()
++            self.s.close()
++            self.s = Store.from_bytes(data)
++            er.ensure_schema(self.s.conn)
++
++    def run(self, today):
++        self.reopen()
++        det = Detector(self.s, run_id=f"r{next(_N)}", today=today)
++        det.run()
++        assert det.ema_errors == [], det.ema_errors
++        return det
++
++    def items(self, where="1=1", *args):
++        self.conn.row_factory = None
++        cols = [r[1] for r in self.conn.execute("PRAGMA table_info(findings)")]
++        return [dict(zip(cols, r)) for r in self.conn.execute(f"SELECT * FROM findings WHERE {where} ORDER BY finding_id", args)]
++
++    def snb(self):
++        """The SECONDARY_NOT_BILLED items: (work_state, state_rule, status, stale, cents, procedure code, EMA claim)."""
++        return [(f["work_state"], f["state_rule"], f["status"], int(f["stale"] or 0), f["shortfall_cents"], f["procedure_code"],
++                 f["ema_link"]) for f in self.items("signal = 'SECONDARY_NOT_BILLED'")]
++
++    def wiring(self):
++        """The rule's counters in meta ema:wiring (snb_*)."""
++        r = self.conn.execute("SELECT value FROM meta WHERE key = 'ema:wiring'").fetchone()
++        got = json.loads(r[0]) if r else {}
++        return {k: v for k, v in (got.get("counts") or {}).items() if str(k).startswith("snb_")}
++
++    def audit(self, today):
++        """The self-audit's lines of the two next-payer kinds: {list: [(key without bill, category, cents, held as)]}."""
++        sc.self_audit(self.conn, today=today, force=True)
++        out = {}
++        for lst in ("gap", "listed", "held", "past_window"):
++            got = []
++            for x in sc.audit_lists(self.conn, lst, limit=10_000):
++                if x["category"] not in NEXT:
++                    continue
++                how = "no_item"
++                if x["finding_id"]:
++                    r = self.conn.execute("SELECT work_state, signal FROM findings WHERE finding_id = ?", (x["finding_id"],)).fetchone()
++                    how = tuple(r) if r else "gone"
++                got.append((x["key"].split("|", 1)[1], x["category"], int(x["cents"]), how))
++            out[lst] = sorted(got)
++        return out
++
++    def close(self):
++        self.s.close()
++        self.lg.close()
++
++
++@pytest.fixture(params=["file", "compact", "image"])
++def w(request, tmp_path, monkeypatch):
++    if request.param == "image" and not CAN_SERIALIZE:
++        pytest.skip("this SQLite build cannot serialize a store image")
++    got = W(request.param, tmp_path, monkeypatch)
++    yield got
++    got.close()
++
++
++# ------------------------------------------------------------------------------------------------------------ the world
++def first_payer(w, n, *, paid_on="2026-04-01", status="1", crossover=None, payer="BLUE CROSS TEST", lines=None, svc=S,
++                trace=None, pcn=None, last="SAMPLE", first="DELTA"):
++    """The first payer's 835: by default $90 paid of a $150 99213, CO-45 $30 and the patient's $30 coinsurance (PR-2)."""
++    lines = lines or [(svc, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000})]
++    return remit(w.s, trace=trace or F.check_no(100 + n), paid_on=paid_on, payer=payer, status=status,
++                 claims=[{"pcn": pcn or F.claim_id(n), "last": last, "first": first, "crossover": crossover, "lines": lines}])
++
++
++def ema_claim(n, *, second=SEC, posted=D(2026, 4, 3), paid=90, co45=30, svc=SVC, cpt="99213", amount=150, patient=2,
++              primary=P["bcbs"], payer=P["bcbs"], check=None, allowed=None, **kw):
++    """EMA's claim n: the charge, the first payer's payment and its CO-45 write-down, with `second` on file."""
++    kk = dict(patient=patient, secondary=second, primary=primary, **kw)
++    rows = [charge(F.link_no(n), cpt=cpt, amount=amount, svc=svc, **kk)]
++    if paid is not None:
++        extra = {"allowed": allowed} if allowed is not None else {}
++        rows.append(pay(F.link_no(n), check or F.check_no(100 + n), paid, cpt=cpt, svc=svc, posted=posted, payer=payer, **kk, **extra))
++    if co45:
++        rows.append(adj(F.link_no(n), "CO-45", co45, cpt=cpt, svc=svc, posted=posted, contractual=True, payer=payer, **kk))
++    return rows
++
++
++def ema_medicare(n, *, second=SUP, posted=D(2026, 4, 3), paid=72, co45=60, **kw):
++    return ema_claim(n, second=second, posted=posted, paid=paid, co45=co45, primary=P["medicare"], payer=P["medicare"], **kw)
++
++
++def medicare_crossed(w, n, *, paid_on="2026-04-01", carrier=SUP, svc=S, status="19", lines=None, **kw):
++    """Medicare paid $72 of a $150 99213 (CO-45 $60, the patient's $18 coinsurance) and crossed the claim over."""
++    lines = lines or [(svc, "99213", 150, 72, [("CO", "45", 60), ("PR", "2", 18)], {"allowed_cents": 9000})]
++    return first_payer(w, n, paid_on=paid_on, status=status, crossover=carrier, payer=MED835, lines=lines, **kw)
++
++
++def ar(n, *, second=SEC, current=30, svc=SVC, primary=P["bcbs"], patient=2, aging=D(2026, 4, 3), **kw):
++    return F.ar_row(claim=F.claim_id(n), link=F.link_no(n), status=kw.pop("status", "Payment Pending"), current=current,
++                    aging=aging, svc=svc, patient=patient, primary=primary, secondary=second, **kw)
++
++
++def second_ar(n, status, *, lines=(("99213", 30.0),), as_of=D(2026, 5, 8), second=SEC, patient=2):
++    """EMA's A/R rows of the claim's Secondary coverage (the claim to the second payer) with this status."""
++    return [F.ar_row(claim=F.claim_id(n), link=F.link_no(n), coverage="Secondary", status=status, current=c, aging=as_of,
++                     patient=patient, svc=SVC, cpt=cpt, primary=P["bcbs"], secondary=second) for cpt, c in lines]
++
++
++def late(day):
++    """A later posting on another EMA claim (another patient, a 2024 visit no rule here reads): it carries Production's
++    as_of up to `day`."""
++    return charge(F.link_no(999), cpt="99212", patient=3, svc=D(2024, 12, 2), posted=day, status="Payment Pending")
++
++
++def patient_paid(n, cents, *, on_link=False, cpt="99213", posted=D(2026, 4, 10), patient=2, svc=SVC, **kw):
++    """The patient's own payment, posted off the claim (EMA joins it to the one line of the patient, day and code) or on
++    the claim's link (a 'Patient' row on the claim: the line's flag 16)."""
++    return F.production_row(link=F.link_no(n) if on_link else None, cpt=cpt, pat_paid=cents / 100, patient=patient, svc=svc,
++                            posted=posted, payer="Patient", **kw)
++
++
++def other_claim(n, *, payer=SEC, paid=30, contractual=120, patient=2, dob=None, cpt="99213", posted=D(2026, 4, 20), **kw):
++    """EMA claim n for the same date and code: another claim of the patient's (or a namesake's), which `payer` paid."""
++    pk = dict(patient=patient, primary=payer, **({"dob": dob} if dob else {}), **kw)
++    return [charge(F.link_no(n), cpt=cpt, **pk),
++            pay(F.link_no(n), f"PAPER-{n}", paid, cpt=cpt, posted=posted, payer=payer, **pk),
++            adj(F.link_no(n), "CO-45", contractual, cpt=cpt, posted=posted, contractual=True, payer=payer, **pk)]
++
++
++def claim_items(w, n=8):
++    """The bill's items other than SECONDARY_NOT_BILLED, not stale: (signal, code, work_state, state_rule, payer group)."""
++    return [(f["signal"], f["procedure_code"], f["work_state"], f["state_rule"], f["payer_group"]) for f in w.items(
++        "patient_control_number LIKE ? AND signal <> 'SECONDARY_NOT_BILLED' AND COALESCE(stale, 0) = 0", F.bill_id(n) + "%")]
++
++
++def forced_conflict(w, n):
++    """The link map keeps EMA's claim n only as a conflict (the votes that make one are another test's): no conflict-free
++    row pairs any bill with it, and EMA's lines carry no bill."""
++    w.conn.execute("UPDATE ema_link_map SET conflict = 1 WHERE link = ?", (F.link_no(n),))
++    w.conn.execute("UPDATE ema_lines SET bill = NULL WHERE link = ?", (F.link_no(n),))
++    w.conn.execute("DELETE FROM meta WHERE key = 'ema:map_dirty'")
++    w.conn.commit()
++
++
++# ================================================================================ the base: listed, and the audit agrees
++def test_control_a_second_payer_never_billed_is_listed_and_the_audit_holds_it(w):
++    first_payer(w, 8)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    w.run("2026-05-10")
++    assert [x[:5] for x in w.snb()] == [("work_now", "open", "open", 0, 3000)], w.snb()
++    got = w.audit("2026-05-10")
++    assert got["gap"] == [] and [x[:3] for x in got["listed"]] == [("2026-03-02|99213", "secondary_not_billed", 3000)], got
++
++
++# ================================================================================ NEW1: the second payer's own claim
++CLAIM_SIG = {"Rejected": "REJECTED_PRE_PAYER", "Batched for Printing": "NOT_SENT"}
++
++
++@pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
++def test_NEW1_the_first_payers_earlier_payment_never_closes_the_second_payers_claim(w, status):
++    """EMA's A/R of May 8 shows the claim's Secondary coverage (the claim to Cigna) Rejected, or still in the print batch:
++    ema_checks lists Cigna's claim (REJECTED_PRE_PAYER or NOT_SENT). The first payer's payment of Apr 1 (Blue Cross, status
++    1), made before the claim to Cigna was even sent, is no answer of Cigna's: the item stays Work now. It used to be
++    closed done 'paid_later_835' on that payment, the worst kind of mistake (the share on no list, held as done)."""
++    first_payer(w, 8)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], second_ar(8, status))
++    w.run("2026-05-10")
++    got = [x for x in claim_items(w) if x[0] == CLAIM_SIG[status]]
++    assert [x[:3] + (x[4],) for x in got] == [(CLAIM_SIG[status], "99213", "work_now", "Cigna")], claim_items(w)
++    assert got[0][3] != "paid_later_835", got
++    basis = w.items("signal = ?", CLAIM_SIG[status])[0]["state_basis"] or ""
++    assert "BLUE CROSS" not in basis.upper(), basis
++
++
++def second_paid(w, n, paid, *, on="2026-05-09", payer="CIGNA TEST", status="2"):
++    """The second payer's own 835 of claim n: it paid `paid` dollars of the $150 99213 after the first payer's $90 (OA-23)."""
++    return remit(w.s, trace=F.check_no(200 + n), paid_on=on, payer=payer, status=status,
++                 claims=[{"pcn": F.claim_id(n), "last": "SAMPLE", "first": "DELTA",
++                          "lines": [(S, "99213", 150, paid, [("CO", "45", 30), ("OA", "23", 120 - paid)], {"allowed_cents": 12000})]}])
++
++
++@pytest.mark.parametrize("paid,state", [(30, ("done", "paid_later_835")), (20, ("done", "paid_later_835")),
++                                        (10, ("work_now", "open"))])
++def test_NEW1_the_second_payers_own_payment_after_the_status_still_closes_its_claim(w, paid, state):
++    """The control: Cigna's own 835 pays the claim as second payer (status 2) on May 9, after the A/R of May 8 showed its
++    claim still in the print batch. The claim item is Cigna's, and Cigna's payment settles it (done, paid_later_835) once it
++    reaches half of the $30 share the first payer's answer left to the patient: $30 or $20 does, $10 does not (the item
++    stays listed). Half of what Cigna allowed ($60) would never be reached by a second payer's share."""
++    first_payer(w, 8)
++    second_paid(w, 8, paid)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], second_ar(8, "Batched for Printing"))
++    w.run("2026-05-10")
++    got = [x for x in claim_items(w) if x[0] == "NOT_SENT"]
++    assert [(x[0], x[1], x[4]) for x in got] == [("NOT_SENT", "99213", "Cigna")], claim_items(w)
++    assert [x[2:4] for x in got] == [state], claim_items(w)
++    if state[0] == "done":
++        assert "CIGNA" in (w.items("signal = 'NOT_SENT'")[0]["state_basis"] or "").upper()
++
++
++@pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
++def test_NEW1_the_first_payer_paying_again_later_is_no_answer_of_the_second_payers_claim(w, status):
++    """Blue Cross answers the claim again on May 9, after the report of May 8 (its own reprocessing, status 1, $90 again):
++    a first payer's payment, whatever its day, never answers the claim to Cigna. The item stays Work now."""
++    first_payer(w, 8)
++    first_payer(w, 8, paid_on="2026-05-09", trace=F.check_no(300))
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], second_ar(8, status))
++    w.run("2026-05-10")
++    got = [x for x in claim_items(w) if x[0] == CLAIM_SIG[status]]
++    assert [x[:3] + (x[4],) for x in got] == [(CLAIM_SIG[status], "99213", "work_now", "Cigna")], claim_items(w)
++
++
++@pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
++def test_NEW1_the_first_payer_left_all_to_the_deductible_and_paid_later(w, status):
++    """Blue Cross put the whole $120 on the deductible (paid $0, PR-1) on Apr 1, so the claim to Cigna is a next payer's
++    claim all the same. Blue Cross reprocessed and paid $90 on May 9: that is still the first payer's money, no answer of
++    Cigna's claim, which stays Work now."""
++    first_payer(w, 8, lines=[(S, "99213", 150, 0, [("CO", "45", 30), ("PR", "1", 120)], {"allowed_cents": 12000})])
++    first_payer(w, 8, paid_on="2026-05-09", trace=F.check_no(300))
++    w.load(ema_claim(8, paid=None) + [late(D(2026, 5, 8))], second_ar(8, status, lines=(("99213", 120.0),)))
++    w.run("2026-05-10")
++    got = [x for x in claim_items(w) if x[0] == CLAIM_SIG[status]]
++    assert [x[:3] + (x[4],) for x in got] == [(CLAIM_SIG[status], "99213", "work_now", "Cigna")], claim_items(w)
++
++
++@pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
++def test_NEW1_a_second_payers_earlier_answer_makes_no_next_payers_claim_of_the_first_payers(w, status):
++    """The claim to Blue Cross as primary (its own coverage Rejected, or in the print batch, on May 8); Cigna had answered
++    as second payer on Apr 20 (status 2), and on May 9 Cigna paid the claim as primary (status 1). A second payer's answer
++    is no first payer's: the claim to Blue Cross is not a next payer's claim, and Cigna's payment as primary after the
++    report settles it as before (another payer paid as primary: rebilled to the right one and paid)."""
++    second_paid(w, 8, 30, on="2026-04-20")
++    first_payer(w, 8, payer="CIGNA TEST", paid_on="2026-05-09", trace=F.check_no(300))
++    arr = [F.ar_row(claim=F.claim_id(8), link=F.link_no(8), coverage="Primary", status=status, current=120.0, aging=D(2026, 5, 8),
++                    patient=2, svc=SVC, cpt="99213", primary=P["bcbs"], secondary=SEC)]
++    w.load(ema_claim(8, paid=None, co45=0) + [late(D(2026, 5, 8))], arr)
++    w.run("2026-05-10")
++    got = [x for x in claim_items(w) if x[0] == CLAIM_SIG[status]]
++    assert [x[:4] + (x[4],) for x in got] == [(CLAIM_SIG[status], "99213", "done", "paid_later_835", "Anthem / BCBS")], claim_items(w)
++
++
++def _sent_to_cigna(w, status):
++    """Day one: the claim to Cigna is listed, and a person marks it sent."""
++    first_payer(w, 8)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], second_ar(8, status))
++    w.run("2026-05-10")
++    f = w.items("signal = ?", CLAIM_SIG[status])
++    assert [x["work_state"] for x in f] == ["work_now"], claim_items(w)
++    assert actions.apply_status(w.conn, f[0]["finding_id"], "appealed", "Sent to Cigna", None, "Biller One",
++                                at="2026-05-10T15:00:00+00:00")
++    w.conn.commit()
++    return f[0]["finding_id"]
++
++
++@pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
++def test_NEW1_emas_posting_of_the_first_payers_payment_never_shows_the_second_payers_claim_paid(w, status):
++    """The person marked the claim to Cigna sent; the patient then paid the $30 share and EMA's line settled. EMA's
++    posting of Blue Cross's $90 is no proof that Cigna paid: the item is never offered as 'Paid' on it (it used to say
++    'Paid: EMA shows $90.00 paid by Blue Cross ...: mark it Paid', a recovery that never happened)."""
++    fid = _sent_to_cigna(w, status)
++    w.load([patient_paid(8, 3000, posted=D(2026, 5, 12), primary=P["bcbs"], secondary=SEC), late(D(2026, 5, 12))])
++    w.run("2026-05-14")
++    f = w.items("finding_id = ?", fid)[0]
++    assert (f["status"], f["work_state"]) == ("appealed", "waiting"), (f["status"], f["work_state"], f["state_basis"])
++    assert "BLUE CROSS" not in (f["state_basis"] or "").upper() and "mark it paid" not in (f["state_basis"] or "").lower(), f["state_basis"]
++
++
++@pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
++def test_NEW1_emas_posting_of_the_second_payers_own_payment_still_shows_its_claim_paid(w, status):
++    """The control: Cigna's own paper check of $30 (no 835) posted on May 12 settles EMA's line: the proof is Cigna's."""
++    fid = _sent_to_cigna(w, status)
++    kk = dict(patient=2, secondary=SEC, primary=P["bcbs"])
++    w.load([pay(F.link_no(8), "PAPER-S8", 30, posted=D(2026, 5, 12), payer=SEC, **kk), late(D(2026, 5, 12))])
++    w.run("2026-05-14")
++    f = w.items("finding_id = ?", fid)[0]
++    assert "paid by cigna" in (f["state_basis"] or "").lower() and "BLUE CROSS" not in (f["state_basis"] or "").upper(), f["state_basis"]
++
++
++def test_NEW1_a_payment_before_the_day_emas_report_read_the_status_is_not_this_claims(w):
++    """A claim item with no date of its own (no remittance, no send on file) is dated from the day EMA's report read its
++    status: on May 8 the claim to Cigna was still in EMA's print batch, so a payment of Apr 20 answered an earlier send,
++    never this one. The item stays listed (a person checks it), never closed on a payment the report's status contradicts."""
++    first_payer(w, 8)
++    second_paid(w, 8, 30, on="2026-04-20")
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], second_ar(8, "Batched for Printing"))
++    w.run("2026-05-10")
++    got = [x for x in claim_items(w) if x[0] == "NOT_SENT"]
++    assert [x[:3] + (x[4],) for x in got] == [("NOT_SENT", "99213", "work_now", "Cigna")], claim_items(w)
+-- 
+2.43.0
+

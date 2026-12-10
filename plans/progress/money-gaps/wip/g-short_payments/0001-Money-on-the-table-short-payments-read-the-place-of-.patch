@@ -1,4 +1,4 @@
-From 928e86f4ec706b84c95040357902c884806f8227 Mon Sep 17 00:00:00 2001
+From f6493a8f707be5e1cd2e3c261fced3ed47ac4033 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:37:44 +0000
 Subject: [PATCH] Money on the table: short payments read the place of service

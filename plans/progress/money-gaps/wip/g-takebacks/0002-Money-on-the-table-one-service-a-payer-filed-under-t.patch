@@ -1,7 +1,7 @@
-From 3c909fbbc3e588e32d46d33190a43378b5c3ca61 Mon Sep 17 00:00:00 2001
+From 8183a1deb248fec13d8ca59311e89d593a52ded3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 22:02:49 +0000
-Subject: [PATCH 2/2] Money on the table: one service a payer filed under two
+Subject: [PATCH 2/5] Money on the table: one service a payer filed under two
  codes is one takeback (TB14)
 
 A payer that writes the billed code in SVC06 on some processings of a service and not on

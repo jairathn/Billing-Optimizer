@@ -1,0 +1,83 @@
+From 57691220032325b10b0bf5b064377e8e58e21074 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:20:01 +0000
+Subject: [PATCH 4/5] Money on the table: a line with no code is no recode of a
+ takeback, and never stops the audit (TB9)
+
+The takeback rule reads a claim answered again with exactly one new code as the payer's
+recode of the code it took back (TB9). A new line with no code (an SVC01 with none, a
+malformed 835) was read as that new code, and naming the line's other key then raised a
+TypeError that stopped the whole weekly self-audit. A line with no code is now no recode:
+the takeback stands, as with two new codes.
+
+Tests on the file store, the compact store and its image; the fix broken on purpose and
+seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 9 +++++----
+ tests/test_audit_more_takebacks.py | 6 +++++-
+ 2 files changed, 10 insertions(+), 5 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 81cadf17..4209a764 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7653,9 +7653,9 @@ def _replaced_payments(rows: list[tuple], code: str, first: str, grp: str) -> li
+     claim that pays: PAID_ANSWERS, with money on it) that either came in the remittance of a takeback of `code`, or
+     answered the claim again whole after it (every other code the first answer had beside it): exactly `code` gone of the
+     first answer's codes and exactly one code new is a recode (14301 answered again as 14021), as detection's
+-    once.replaced_by reads it. Two codes new (which replaced it is unknown), a new answer that still answers `code`, or a
+-    code another payer group paid are none. The payer claim number detection also joins a reversal by is not in the
+-    run's 835 table: a replacement joined only by it is not read here (the takeback stays a line)."""
++    once.replaced_by reads it. Two codes new (which replaced it is unknown), a new answer that still answers `code`, a line
++    with no code, or a code another payer group paid are none. The payer claim number detection also joins a reversal by
++    is not in the run's 835 table: a replacement joined only by it is not read here (the takeback stays a line)."""
+     group = lambda r: _group_kind(r[3], r[4])[0]       # noqa: E731
+     claims: dict[Any, list] = defaultdict(list)
+     for r in rows:
+@@ -7678,7 +7678,8 @@ def _replaced_payments(rows: list[tuple], code: str, first: str, grp: str) -> li
+             with_reversal = rs[0][8] in reversals and at >= at0
+             whole_again = bool(others) and others <= now and at > at0
+             new = now - had
+-            if (with_reversal or whole_again) and had - now == {code} and len(new) == 1:
++            # a line with no code (an SVC01 with none: a malformed 835) is no code that replaced it, and never a key
++            if (with_reversal or whole_again) and had - now == {code} and len(new) == 1 and None not in new:
+                 seen.add(ck)
+                 n = next(iter(new))
+                 out.append((n, [r for r in rs if r[0] == n and r[2] > 0]))
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 3fd96ba9..d7430a3c 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -103,6 +103,8 @@ def _recoded(c, case: str) -> None:
+         add_claim(c, tk, "ZZ00T0071C001", [("11104", 150, 0, [("CO", "97", 150)], SVC_DAY)])
+     elif case == "two_new":                     # two new codes: which one replaced 11102 is not known
+         add_claim(c, tk, "ZZ00T0071C001", [line(c, "11104"), line(c, "11105", paid=50)])
++    elif case == "same_remit_no_code":          # a line with no code (an SVC01 with none: a malformed 835), paid $10
++        add_claim(c, tk, "ZZ00T0071C001", [(None, 150, 10, [("CO", "45", 140)], SVC_DAY)])
+     elif case == "taken_code_answered":         # the new answer denies 11102 itself and pays another code: no recode
+         add_claim(c, tk, "ZZ00T0071C001", [("11102", 150, 0, [("CO", "97", 150)], SVC_DAY), line(c, "11104")])
+     elif case == "later_remit":                 # a code paid on a remittance of its own, the first answer had only 11102
+@@ -121,6 +123,7 @@ def _recoded(c, case: str) -> None:
+     ("same_remit_token", 3000),              # $10 of a usual $40 for 11104: $30 short of it, never the $90 taken
+     ("same_remit_denied", 9000),             # the new code denied, $0: nothing came back
+     ("two_new", 9000),                       # two new codes: which replaced 11102 is unknown, the takeback stands
++    ("same_remit_no_code", 9000),            # a line with no code is no code that replaced it: the takeback stands
+     ("taken_code_answered", 9000),           # 11102 answered again on the new claim: the new code is no recode of it
+     ("later_remit", 9000),                   # another code paid on its own later: a service of its own, not a recode
+     ("another_payer", 9000),                 # another payer's payment of another code is no recode by the payer
+@@ -133,7 +136,8 @@ def test_a_takeback_paid_again_under_another_code_on_the_claim_is_settled_by_tha
+     had, beside it), and the new answer leaves 11102 out: the service was paid again under its new code (a payer's recode,
+     or a corrected claim), and what came back is that payment, judged against the payer's usual amount for the code paid
+     (detection decides its takeback done: once.replaced_by). Two new codes, a new answer that still answers 11102, a code
+-    paid on its own later or another payer's payment are no recode: the takeback stands."""
++    paid on its own later or another payer's payment are no recode: the takeback stands. So is a line with no code (a
++    malformed 835), which never stops the audit."""
+     c = kind.conn
+     _recoded(c, case)
+     kind.reopen()
+-- 
+2.43.0
+

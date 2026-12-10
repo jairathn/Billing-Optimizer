@@ -1,0 +1,102 @@
+From 8382cea9439a9c57ab98ec56e35a23fa93aac3d4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:48:48 +0000
+Subject: [PATCH 3/4] Money on the table: a claim item lists the EMA claim it
+ names (NA5)
+
+The self-audit's item index now files an item for a claim no payer answered under the
+EMA claim it names as well as under its own claim id. An EMA claim whose bill is not on
+file (no A/R row, no 835) has its lines keyed by its EMA claim number, so the item
+detection raised for the 837 claim of that service never held them: the line was a gap
+with no item while an item listed it, and a gap named as one no item works when that
+item had expired. A denial or other item that is not about a claim no payer answered
+still holds no such line.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py             | 10 ++++---
+ tests/test_audit_unanswered_more.py | 42 +++++++++++++++++++++++++++++
+ 2 files changed, 49 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index ec58dc6a..f891cb36 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -4815,7 +4815,8 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+     found by either; the credit items by their EMA claim ('credit_link': {link: entries}) and the payment-fee items by
+     their payer and month ('fee': {(payer name, YYYY-MM): entries}), whose lines are not services. And the items that
+     name no code, which hold lines by what they are about (_line_entries): a claim no payer answered by its bill ('bill'),
+-    a whole claim's denial by its bill ('whole': stakes.WHOLE_CLAIM_SIGNALS) and a payment EMA did not post by the 835
++    and by the EMA claim it names too (that claim's lines are keyed by its number where its bill is not on file), a whole
++    claim's denial by its bill ('whole': stakes.WHOLE_CLAIM_SIGNALS) and a payment EMA did not post by the 835
+     payment it lists ('payment': REMIT_NOT_POSTED, one item per payment, ema_checks.unposted_remits).
+     An item with no claim id of its own (an EMA-only item) is read under its EMA claim's bill, as the audit's own lines
+     are (_Facts: the bill the claim map knows, else 'link:<EMA claim number>'), and an item that lists several lines of
+@@ -4853,8 +4854,11 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+             by_service[(b, str(svc or "")[:10], code)].append(entry)
+             if lk is not None:
+                 by_link[(int(lk), str(svc or "")[:10], code)].append(entry)
+-        if b and sig in CLAIM_SIGNALS:
+-            by_bill[b].append(entry)
++        if sig in CLAIM_SIGNALS:
++            # under its bill, and under the EMA claim it names: the lines of an EMA claim whose bill is not on file are keyed
++            # by its number (_Facts), so an 837 claim's item, filed under its claim id only, never held them (NA5)
++            for k in {b, _link_key(lk) if lk is not None else None} - {None, ""}:
++                by_bill[k].append(entry)
+         if b and not codes and sig in WHOLE_CLAIM_SIGNALS:
+             by_whole[b].append(entry)
+         if sig == "REMIT_NOT_POSTED" and tk:
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 175c2956..883aaecc 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -283,3 +283,45 @@ def test_NA3_the_audit_waits_g8s_charge_to_answer_time_not_the_835s_service_to_a
+     production(kind.conn, "2027-01-02")
+     a = audit(kind.conn, "2027-01-02")
+     assert where(kind.conn, year_end) is None and a["rows"]["never_answered"]["waiting_n"] == 1
++
++
++# ============================================================================== NA5: a claim item lists its EMA claim
++def test_NA5_an_837_claims_item_lists_the_ema_claim_it_names_where_ema_knows_no_bill(kind):
++    """EMA claim 308 carries no claim id (no A/R row, no 835): the audit keys its line by the EMA claim number. Detection's
++    item for 837 claim ZZ00T0308C001 names EMA claim 308: the line is listed by it, and when that item has expired the line
++    is a gap held as expired, never as one no item works. EMA claim 309, which no item names, stays a gap with no item.
++    Before: the item was filed under its claim id only, and both lines were gaps with no item."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5100)
++    ema_line(c, 308, svc="2026-04-06", bill=None, first_charge_posted="2026-04-07", **BCT)
++    ema_line(c, 309, svc="2026-04-06", bill=None, first_charge_posted="2026-04-07", **BCT)
++    add_item(c, "F-na5-listed", signal="NO_ANSWER", category="denial", patient_control_number="ZZ00T0308C001", ema_link=308,
++             service_date="2026-04-06", procedure_code="99213", payer_group="Anthem / BCBS", appeal_deadline="2028-04-04")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-25")
++    assert where(kind.conn, "link:308|2026-04-06|99213")[0] == "listed"
++    assert where(kind.conn, "link:309|2026-04-06|99213")[0] == "gap"
++    assert holding(a) == {"no_item": (1, 9000)}
++    kind.conn.execute("UPDATE findings SET work_state = 'expired' WHERE finding_id = 'F-na5-listed'")
++    kind.conn.commit()
++    a = audit(kind.conn, "2026-06-26")
++    assert where(kind.conn, "link:308|2026-04-06|99213")[0] == "gap"
++    assert holding(a) == {"expired": (1, 9000), "no_item": (1, 9000)}
++
++
++def test_NA5_guard_an_item_of_a_bill_ema_knows_holds_its_line_and_a_denial_item_holds_no_unanswered_line(kind):
++    """EMA claim 311's bill is known (ZZ00T0311): the item of its claim id holds its line as before. A denial item that
++    names EMA claim 312 is not a claim item: it holds no unanswered line of that claim."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5110)
++    ema_line(c, 311, svc="2026-04-06", bill="ZZ00T0311", first_charge_posted="2026-04-07", **BCT)
++    add_item(c, "F-na5-bill", signal="NO_ANSWER", category="denial", patient_control_number="ZZ00T0311C001", ema_link=311,
++             service_date="2026-04-06", procedure_code="99213", payer_group="Anthem / BCBS", appeal_deadline="2028-04-04")
++    ema_line(c, 312, svc="2026-04-06", bill=None, first_charge_posted="2026-04-07", **BCT)
++    add_item(c, "F-na5-denial", signal="DENIED_AUTH", patient_control_number="ZZ00T0312C001", ema_link=312,
++             service_date="2026-04-06", procedure_code="99214", payer_group="Anthem / BCBS")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-25")
++    assert where(kind.conn, "ZZ00T0311|2026-04-06|99213")[0] == "listed"
++    assert where(kind.conn, "link:312|2026-04-06|99213")[0] == "gap"
++    assert holding(a) == {"no_item": (1, 9000)}
+-- 
+2.43.0
+

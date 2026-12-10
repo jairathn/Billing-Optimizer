@@ -1,4 +1,4 @@
-From 6a55e681adf4551cba093971afa8dff65127bfeb Mon Sep 17 00:00:00 2001
+From e04b0c95d652d42dc8f217f540622c8013b1abcd Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:52:27 +0000
 Subject: [PATCH 3/4] Audit: the payer that denied dates and sizes an automatic
@@ -22,10 +22,10 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 102 insertions(+), 13 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 02809e49..1c76621e 100644
+index 8208eef1..15dd39bc 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5853,6 +5853,8 @@ class _Facts:
+@@ -5854,6 +5854,8 @@ class _Facts:
          self.payer_policy: dict = ({k: v for k, v in pol.items() if str(k).endswith("|payer_policy") and isinstance(v, dict)}
                                     if isinstance(pol, dict) else {})
          self._named: dict[str, set] | None = None
@@ -34,7 +34,7 @@ index 02809e49..1c76621e 100644
          self._c209: dict[tuple, int] | None = None
          self._v25: set[tuple] | None = None
          self._billed: dict[str, dict] = {}          # bill: {(code, date): lines its claim file billed} (billed_lines)
-@@ -5969,6 +5971,42 @@ class _Facts:
+@@ -5970,6 +5972,42 @@ class _Facts:
                                       ORDER BY paid = 0 DESC, paid_on DESC, line_key LIMIT 1""", key).fetchone()
          return _first_mod(row[0]) if row else ""
  
@@ -77,7 +77,7 @@ index 02809e49..1c76621e 100644
      def policy_holds(self, group: str, code: str, svc: str, carcs: Iterable[Any]) -> bool:
          """Whether the owner accepted the payer's policy for this code on this date of service (rarely_paid.pattern_key: the
          period of the payer's rule where the research names one, read with the decision for the pair at every date, the
-@@ -6365,12 +6403,15 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6366,12 +6404,15 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
      _Facts.first_mod), as is a code the owner accepted as the payer's policy for that date of service when the pattern's
      evidence named every reason of the line (_Facts.policy_holds). G2211 and the post-op visit are read as the denial
      rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
@@ -99,7 +99,7 @@ index 02809e49..1c76621e 100644
      out = []
      for key, e in facts.ema.items():
          if e["facility"] or e["nonroutine"] <= 0 or not e["den_first"] or e["den_first"] != e["first_ans"]:
-@@ -6382,7 +6423,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6383,7 +6424,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
          if rs and (not codes or codes <= EXCLUDED_DENIAL_CARCS):
              continue                            # only routine reasons, the reporting code or the money for a next payer
          only_timely = any(cls == "timely" for _c, cls in rs) and len(codes) <= 1
@@ -114,7 +114,7 @@ index 02809e49..1c76621e 100644
          if facts.policy(grp, key[2]) or key[2] == "99024":
              continue                            # a code the payer never pays; a post-op visit (no fee: nothing to pursue)
          if key[2] == "G2211" and (key[0], key[1], grp) in facts.visits_25():
-@@ -6400,7 +6447,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6401,7 +6448,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
              continue
          top = sorted(codes)
          deadline = _appeal_end(grp, kind, e["den_first"], key[1], **_rule_facts(
@@ -123,7 +123,7 @@ index 02809e49..1c76621e 100644
          if not deadline or amount <= 0:
              continue
          if not usual and r835 > int(e["ins_paid"]):
-@@ -6419,7 +6466,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6420,7 +6467,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
          who = None
          if key[2] == "G2211":
              from .stakes import g2211_who
@@ -132,7 +132,7 @@ index 02809e49..1c76621e 100644
          held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
          # the write-off pattern names the line's first modifier, as detection's item for it does: a pattern for '59' holds a
          # line billed with 59, and the pattern with none never holds it (read only when the owner accepted any pattern)
-@@ -6433,7 +6480,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6434,7 +6481,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
                "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who}
          if only_timely and deadline >= facts.today:
              facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],

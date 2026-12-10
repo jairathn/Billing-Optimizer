@@ -1,4 +1,4 @@
-From 428a57328d52cff154519610d579814c8c5e61b2 Mon Sep 17 00:00:00 2001
+From c2c6185fc8ea0d6b02745654be8d3fd3d2e202d6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:42:16 +0000
 Subject: [PATCH 2/4] Audit: a write-off pattern names the line's first
@@ -21,10 +21,10 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 50 insertions(+), 3 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index b8947a4e..02809e49 100644
+index 862753be..8208eef1 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5958,6 +5958,17 @@ class _Facts:
+@@ -5959,6 +5959,17 @@ class _Facts:
          return any(k in self.accepts for k in _pattern_key({"payer_group": group, "procedure_code": code, "modifiers": mod,
                                                               "carc": str(carc)}))
  
@@ -42,7 +42,7 @@ index b8947a4e..02809e49 100644
      def policy_holds(self, group: str, code: str, svc: str, carcs: Iterable[Any]) -> bool:
          """Whether the owner accepted the payer's policy for this code on this date of service (rarely_paid.pattern_key: the
          period of the payer's rule where the research names one, read with the decision for the pair at every date, the
-@@ -6350,7 +6361,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6351,7 +6362,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
      money to collect, inside the window or past it). With no usual payment on file, such money is counted apart as part
      paid with no usual payment to judge what is left, once per service (the denial rule may have counted it). One whose
      only reason is timely filing waits for its proof (_cov_timely); a pattern the owner's write-off policy accepts is held
@@ -52,7 +52,7 @@ index b8947a4e..02809e49 100644
      evidence named every reason of the line (_Facts.policy_holds). G2211 and the post-op visit are read as the denial
      rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
      G2211). Dated by the payer's window from that day: a line past it is counted past its window. Its reasons are read as the denial rule reads them (CO-42 and B6 are
-@@ -6409,7 +6421,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6410,7 +6422,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
              from .stakes import g2211_who
              who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
          held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))

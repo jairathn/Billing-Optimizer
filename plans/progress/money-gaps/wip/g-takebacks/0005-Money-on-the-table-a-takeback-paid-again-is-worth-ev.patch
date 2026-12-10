@@ -1,0 +1,240 @@
+From db417aeacfb863c5b260ed7987c24cc750bc1516 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:27:21 +0000
+Subject: [PATCH 5/5] Money on the table: a takeback paid again is worth every
+ unit it paid, and a repayment taken back again is none (takebacks-1)
+
+A takeback the payer paid again is judged by that payer's usual amount for the code, read
+from its one-unit lines. Two cases hid money:
+
+- A payment of several units (11103 for three lesions) paid again for one, CO-151 on the
+  other two, was judged against one unit's usual amount and settled. The usual amount is now
+  the price of every unit a payment of the service paid, so the units not paid again are
+  short. A payment with no unit count is one unit's.
+- A repayment the same payer group took back again still stood in as the payer's price, so
+  the takeback was worth the usual amount though the payer's own payments said more and none
+  stands. A payment its payer group took back after it is now no payment again; another
+  payer's later takeback of its own share leaves it standing.
+
+Not changed: the usual amount is still the payer group's, not the plan's (a plan that pays
+above its group's median, the review's third case); that waits for the usual amount by
+product, as DN2 does.
+
+Tests on the file store, the compact store and its image; each part broken on purpose and
+seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 54 ++++++++++++++--------
+ tests/test_audit_more_takebacks.py | 73 +++++++++++++++++++++++++++++-
+ 2 files changed, 106 insertions(+), 21 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 4209a764..d5e20e86 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7475,10 +7475,13 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     some processings of a service and not on others files it under two codes: a takeback that matches a payment of its
+     payer group under one other code of the same SVC01 exactly, with none of its own amount before it under its own code,
+     joins that payment's service (TB14: _one_service). W is the usual amount for the code paid of the
+-    payer that has paid the service as primary since the first takeback (or under such a key), when known and below the
+-    largest payment (paid again at the payer's own rate after an overpayment, or the right primary paid after a
+-    coordination of benefits), else the largest payment: one payment's worth at most, so a second takeback of a payment
+-    no 835 on file carries adds nothing, and what a repayment leaves short of a higher usual amount is a short payment's.
++    payer that has paid the service as primary since the first takeback (or under such a key) by a payment that stands (one
++    its payer group took back after it is no payment again: nothing of that payer stands, and its own payments say the
++    price), for every unit a payment of it paid (a usual amount is one unit's), when known and below the largest
++    payment (paid again at the payer's own rate after an overpayment, or the right primary paid after a coordination of
++    benefits), else the largest payment: one payment's worth at most, so a second takeback of a payment no 835 on file
++    carries adds nothing, and what a repayment leaves short of a higher usual amount is a short payment's (the review's
++    takebacks-1: a repayment for fewer units than the payment taken back paid leaves the other units short).
+     Nothing when N reaches half of W (paid again, or a duplicate payment returned) or less than $1 was taken. The share
+     the taking payer's answers since the first takeback put on the patient (PR 1-3, net of the reversals' own:
+     re-processed to a deductible or a coinsurance) is the patient's to pay, never the payer's: a line it brings to half of
+@@ -7496,17 +7499,18 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     per: dict[tuple, dict] = {}
+     # every row of each bill's date of service a takeback names, any code (the claim's other codes are where a payer that
+     # recoded the service paid it again: TB9, _replaced_payments), with its SVC01 (by its line's own key) and the patient's
+-    # share it moved (one service a payer filed under two codes is read as one: TB14, _one_service)
++    # share it moved (one service a payer filed under two codes is read as one: TB14, _one_service), and the units it paid
++    # (a usual amount is one unit's: the review's takebacks-1)
+     days: dict[tuple, list] = defaultdict(list)
+-    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st, tk, ck, pc, pr in conn.execute(
++    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st, tk, ck, pc, pr, n in conn.execute(
+             """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.payer, s.cfi, s.plan, s.payer_id, s.st, s.tk, s.ck,
+-                      l.procedure_code, COALESCE(p.pr, 0)
++                      l.procedure_code, COALESCE(p.pr, 0), l.paid_units
+                FROM temp.sc_svc s
+                JOIN (SELECT DISTINCT bill, svc FROM temp.sc_svc WHERE paid < 0) k ON k.bill = s.bill AND k.svc = s.svc
+                LEFT JOIN lines l ON l.line_key = s.line_key
+                LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key"""):
+         days[(b, str(svc)[:10])].append((code, str(paid_on), int(paid or 0), payer, cfi, plan, pid, st, tk, ck, svc, pc,
+-                                         int(pr or 0)))
++                                         int(pr or 0), float(n or 0)))
+     for (b, day), rows in list(days.items()):
+         rows, merged = _one_service(rows)
+         days[(b, day)] = rows
+@@ -7517,7 +7521,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+                 continue
+             d = per.setdefault((b, day, code), {"taken": 0, "day": None, "first": None, "who": None, "top": 0, "pos": 0,
+                                                 "firsts": [], "paid1": None, "svcs": set(), "elsewhere": 0, "again": [],
+-                                                "also": {(b, day, c) for c in merged.get(code, ())}, "rows": []})
++                                                "also": {(b, day, c) for c in merged.get(code, ())}, "rows": [],
++                                                "units": 1.0, "taken_by": {}})
+             d["svcs"].add(svc)
+             d["rows"].append(r)
+             if paid < 0:
+@@ -7526,8 +7531,11 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+                     d["day"], d["who"] = paid_on, (payer, cfi, plan, pid)
+                 if d["first"] is None or paid_on < d["first"]:
+                     d["first"] = paid_on
++                g = _group_kind(payer, cfi)[0]
++                d["taken_by"][g] = max(d["taken_by"].get(g, ""), paid_on)    # each payer group's newest takeback
+             elif paid > 0:
+                 d["top"] = max(d["top"], paid)
++                d["units"] = max(d["units"], r[13])        # the most units a payment of it paid (one at least)
+                 d["pos"] += paid
+                 if d["paid1"] is None or (paid_on, str(ck)) < d["paid1"]:
+                     d["paid1"] = (paid_on, str(ck))     # the service's first payment, and its claim (its patient: TB9)
+@@ -7557,9 +7565,14 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         # payment under another key (the code that replaced it, the bill it was billed again on: TB9) came after the
+         # payment taken back by its own rule, and is judged by its payer's usual amount for the code it paid. The newest is
+         # found by comparing the answers' values with a missing one read as empty: an 835 with no filing indicator or payer
+-        # name never stops the audit (the review's takebacks-6)
+-        again = max([p for p in d["firsts"] if p[0] >= d["first"]] + d["again"], default=None, key=_newest_first)
++        # name never stops the audit (the review's takebacks-6). A payment the same payer group took back after it is no
++        # payment again (nothing of that payer stands: its own payments say the price), and the usual amount, one unit's,
++        # is the price of every unit a payment of the service paid (the review's takebacks-1)
++        stands = [p for p in d["firsts"] if p[0] >= max(d["first"], d["taken_by"].get(_group_kind(p[1], p[2])[0], ""))]
++        again = max(stands + d["again"], default=None, key=_newest_first)
+         usual_again = facts.usual.get((_group_kind(again[1], again[2])[0], again[3])) if again else None
++        if usual_again:
++            usual_again = int(round(usual_again * d["units"]))
+         worth = min(usual_again, top) if usual_again else top
+         if taken < 100 or left >= SETTLED_SHARE * worth or not key[0]:
+             continue
+@@ -7611,7 +7624,7 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+     day each paid under its own code (a takeback that matches its own code's payment) are never joined, nor a takeback of
+     another payer group, nor one that matches no payment or several codes' payments. Returns the day's rows with their
+     codes so joined (rows as _cov_takebacks reads them: code, paid on, paid, payer, filing indicator, plan, payer id,
+-    claim status, remittance, claim, date, SVC01, patient's share) and {code: the codes joined into it}."""
++    claim status, remittance, claim, date, SVC01, patient's share, units paid) and {code: the codes joined into it}."""
+     group = lambda r: _group_kind(r[3], r[4])[0]       # noqa: E731
+     moves: dict[tuple, str] = {}
+     for r in rows:
+@@ -7648,14 +7661,15 @@ PAID_ANSWERS = ("1", "19", "2", "3")
+ def _replaced_payments(rows: list[tuple], code: str, first: str, grp: str) -> list[tuple[str, list]]:
+     """TB9 (a): the code that replaced `code` on its claim when the payer that took its payment back recoded it, and the
+     rows that paid it ([(new code, rows)]), read from the rows of the bill's date of service (_cov_takebacks: code, paid
+-    on, paid, payer, filing indicator, plan, payer id, claim status, remittance, claim, date, SVC01, patient's share). A
+-    claim of that payer group that paid `code` before the first takeback, against a later processing of the payer group (a
+-    claim that pays: PAID_ANSWERS, with money on it) that either came in the remittance of a takeback of `code`, or
+-    answered the claim again whole after it (every other code the first answer had beside it): exactly `code` gone of the
+-    first answer's codes and exactly one code new is a recode (14301 answered again as 14021), as detection's
+-    once.replaced_by reads it. Two codes new (which replaced it is unknown), a new answer that still answers `code`, a line
+-    with no code, or a code another payer group paid are none. The payer claim number detection also joins a reversal by
+-    is not in the run's 835 table: a replacement joined only by it is not read here (the takeback stays a line)."""
++    on, paid, payer, filing indicator, plan, payer id, claim status, remittance, claim, date, SVC01, patient's share,
++    units paid). A claim of that payer group that paid `code` before the first takeback, against a later processing of
++    the payer group (a claim that pays: PAID_ANSWERS, with money on it) that either came in the remittance of a takeback
++    of `code`, or answered the claim again whole after it (every other code the first answer had beside it): exactly
++    `code` gone of the first answer's codes and exactly one code new is a recode (14301 answered again as 14021), as
++    detection's once.replaced_by reads it. Two codes new (which replaced it is unknown), a new answer that still answers
++    `code`, a line with no code, or a code another payer group paid are none. The payer claim number detection also
++    joins a reversal by is not in the run's 835 table: a replacement joined only by it is not read here (the takeback
++    stays a line)."""
+     group = lambda r: _group_kind(r[3], r[4])[0]       # noqa: E731
+     claims: dict[Any, list] = defaultdict(list)
+     for r in rows:
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index d7430a3c..9e5a8b21 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -7,7 +7,8 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
+ - TB14: one service a payer filed under two codes (its SVC06 on some processings only) is one takeback.
+ 
+ And the independent review's findings on the rule (plans/progress/money-gaps/review/), each under its id: takebacks-6, a
+-malformed 835 (a value missing) never stops the audit.
++malformed 835 (a value missing) never stops the audit; takebacks-1, a takeback paid again is worth the usual amount of
++every unit it paid, and a repayment its payer took back again is no repayment.
+ 
+ Invented data only: made-up claim ids (ZZ00T...), payers (TESTCARE HEALTH, OTHERPLAN HEALTH), members, names and amounts
+ (tests/test_selfcheck.py's builders). Every test runs on the server's file store, the compact store of the serverless host
+@@ -344,3 +345,73 @@ def test_two_answers_of_a_day_one_with_a_value_missing_never_stop_the_audit(kind
+     kind.reopen()
+     audit(kind.conn, ON)
+     assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0111|2026-03-02|99213", 7000)]
++
++
++# ================================================== the review's takebacks-1: the worth of a takeback paid again
++def units(code: str, charge: float, paid: float, n: float, adj: list | None = None) -> tuple:
++    """A line of `n` units, as remit takes it (the rest of the charge CO-45 unless `adj` says otherwise)."""
++    return (code, charge, paid, adj if adj is not None else ([("CO", "45", charge - paid)] if charge > paid else []), SVC_DAY,
++            {"units": n})
++
++
++@pytest.mark.parametrize("case,gap", [
++    ("one_of_three_again", 6000),            # 3 units paid $90, again 1 unit $30 (CO-151 on two): $60 short of 3 units
++    ("three_again", None),                   # paid again for the 3 units at the usual $30 each: settled
++    ("overpaid_one_of_three_again", 6000),   # $150 for 3 units (the usual is $90 for 3), again $30 for 1: $60, never $120
++    ("one_unit_again_at_usual", None),       # a one-unit payment, again at the usual for one unit: settled, as before
++    ("no_units_again_under_half", 2000),     # payments with no unit count (0) are one unit's: $10 again, $20 short of $30
++])
++def test_a_takeback_paid_again_is_judged_by_the_usual_amount_of_every_unit_it_paid(kind, case, gap):
++    """Takebacks-1 (units). The payer's usual amount for a code is read from its one-unit lines ($30 for 11103). A payment
++    taken back that paid three units is worth three times that ($90), whatever unit count the payment again has: paid again
++    for one unit ($30, CO-151 on the other two), $60 of the three units is still short, as detection measures a takeback
++    by the units the payment paid. A payment above the usual for its units ($150 for three) is judged by the usual for
++    those units ($90): the overpayment is no money, the two units the payer did not pay again are. A payment with no unit
++    count (0) is one unit's."""
++    c = kind.conn
++    usual(c, code="11103", paid=30, n=4)
++    n, first = {"one_unit_again_at_usual": (1, 30), "no_units_again_under_half": (0, 90),
++                "overpaid_one_of_three_again": (3, 150)}.get(case, (3, 90))
++    remit(c, PAID_ON, "ZZ00T0121C001", [units("11103", 300, first, n)])
++    remit(c, TAKEN_ON, "ZZ00T0121C001", [units("11103", -300, -first, n)], status="22")
++    if case in ("one_of_three_again", "overpaid_one_of_three_again"):
++        remit(c, TAKEN_ON, "ZZ00T0121C001", [units("11103", 300, 30, 1, [("CO", "151", 200), ("CO", "45", 70)])])
++    elif case == "three_again":
++        remit(c, TAKEN_ON, "ZZ00T0121C001", [units("11103", 300, 90, 3)])
++    elif case == "no_units_again_under_half":
++        remit(c, TAKEN_ON, "ZZ00T0121C001", [units("11103", 300, 10, 0)])
++    else:
++        remit(c, TAKEN_ON, "ZZ00T0121C001", [units("11103", 300, 30, 1)])
++    kind.reopen()
++    audit(kind.conn, ON)
++    got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
++    assert got == ([] if gap is None else [("ZZ00T0121|2026-03-02|11103", gap)])
++
++
++@pytest.mark.parametrize("case,gap", [
++    ("repaid_then_taken_again", 9000),       # repaid $90 Apr 1, that taken back May 1: nothing stands, worth $90
++    ("repaid_standing", None),               # repaid $40 with the takeback, its usual $60: half of it, settled
++    ("another_payers_share_taken_since", None),  # the same $40 stands; a second payer's own share taken back later
++])
++def test_a_repayment_the_payer_took_back_again_is_no_repayment(kind, case, gap):
++    """Takebacks-1 (taken again). $90 paid Mar 10 and taken back Apr 1. The usual amount of the payer that paid the service
++    again stands in for the payment taken back only while that payment again stands: repaid $90 on Apr 1 and that taken
++    back on May 1, nothing of the payer stands, and the takeback is worth the $90 its own payments say, never its usual
++    $60. A repayment no later takeback of its payer group took back still stands ($40 of a usual $60 settles it), whatever
++    another payer took back since."""
++    c = kind.conn
++    usual(c, n=4, paid=60)
++    remit(c, PAID_ON, "ZZ00T0131C001", [line(c)])
++    remit(c, "2026-04-01", "ZZ00T0131C001", [back(c)], status="22")
++    if case == "repaid_then_taken_again":
++        remit(c, "2026-04-01", "ZZ00T0131C001", [line(c)])
++        remit(c, TAKEN_ON, "ZZ00T0131C001", [back(c)], status="22")
++    else:
++        remit(c, "2026-04-01", "ZZ00T0131C001", [line(c, paid=40)])
++    if case == "another_payers_share_taken_since":
++        remit(c, "2026-04-20", "ZZ00T0131C001", [line(c, paid=10)], status="2", **OTHER)
++        remit(c, TAKEN_ON, "ZZ00T0131C001", [back(c, paid=10)], status="22", **OTHER)
++    kind.reopen()
++    audit(kind.conn, ON)
++    got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
++    assert got == ([] if gap is None else [("ZZ00T0131|2026-03-02|99213", gap)])
+-- 
+2.43.0
+

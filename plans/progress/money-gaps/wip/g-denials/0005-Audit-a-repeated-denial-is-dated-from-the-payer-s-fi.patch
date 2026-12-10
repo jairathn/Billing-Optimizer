@@ -1,0 +1,317 @@
+From daff0923f0a63a68405f7987bf436766299ec94c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:54:19 +0000
+Subject: [PATCH 5/5] Audit: a repeated denial is dated from the payer's first
+ decision where its rule says so (DN3)
+
+The denial rule dated every denial from the payer's newest answer. A payer whose
+appeal rule counts from its original or initial determination (Aetna's 180 days
+from the initial claim decision, UnitedHealthcare's 12 months from the original
+EOB, Humana, Cigna) does not open a new window when it denies a claim sent again
+the same way. The product's own windows already count those from the first
+denial (states.first_denial), so the audit counted a gap for an item the
+product had rightly expired.
+
+The rule now opens the window on the first denial of the same service by the
+same payer with the same reason, for those payers only (the rule's own words,
+read as states.first_denial reads them). A denial the payer reversed since is
+no decision that stands: after a reversal of the service by the same payer,
+only the denials from that day on count. A payer whose window runs from each
+remittance is dated by the newest answer, as before. The second payer's denial
+rule is dated the same way.
+
+This only moves lines from the gaps to past their window (still counted, in
+dollars) or gives an open line an earlier last day. Tests run on the file
+store, the compact store and its image: whole claim and line, an open and a
+closed window, a year's end, a second payer, a reprocessed claim, and guards
+for another reason, another payer, another payer's reversal and a copy on the
+same remittance. The detection side of DN3 (dating a whole claim's carrier by
+the newest denial) is the detection group's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py          |  64 ++++++++++++---
+ tests/test_audit_more_denials.py | 135 ++++++++++++++++++++++++++++++-
+ 2 files changed, 186 insertions(+), 13 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index fe20cb96..b33acb50 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6445,6 +6445,37 @@ def _paid_elsewhere(facts: _Facts, latest: dict) -> dict[tuple, int]:
+         conn.execute("DROP TABLE IF EXISTS temp.sc_need")
+ 
+ 
++# a payer whose dispute window runs from its original or initial determination, in its rule's own words (codes.appeal_rule's
++# label, read as states.first_denial reads it): a denial it repeats on a later remittance opens no window of its own (DN3)
++_FROM_FIRST_DECISION = re.compile(r"\b(original|initial)\b", re.I)
++
++
++def _window_start(group: str, kind: str, answered: Any, reason: Any, denials: Iterable, answers: Iterable, **rule: Any) -> str:
++    """The day a denial's dispute window opens: its payer's newest answer (`answered`), or, where the payer's rule counts
++    from its original or initial determination (UnitedHealthcare's original EOB, Aetna's initial claim decision: its
++    label, as states.first_denial reads it), the first of `denials` (each (day, payer, filing indicator, reason) of the
++    service) that the same payer gave with the same `reason` before it: a claim sent again and denied the same way is still
++    that first decision (DN3). A denial the payer reversed since is no decision that stands: after a reversal of the
++    service by the same payer (`answers`, _Facts.answers), only the denials from that day on count. `rule`: the plan facts
++    the window rules take (_rule_facts)."""
++    day, reason = str(answered or ""), str(reason or "")
++    if not day or not reason:
++        return day
++    from .ema_checks import _same_payer
++    mine = lambda py, cf: _same_payer(_group_kind(py, cf)[0], group)      # noqa: E731
++    floor = max((str(d or "") for d, _p, st, py, cf, _pr, _lk in answers if st == "22" and mine(py, cf)), default="")
++    earlier = [d for d, py, cf, r in denials if floor <= d < day and r == reason and mine(py, cf)]
++    if not earlier:
++        return day
++    try:
++        from .codes import appeal_rule
++        label = str(appeal_rule(group, kind, **rule).get("label") or "")
++    except Exception as exc:          # noqa: BLE001  (a rule that cannot be read dates the line from its newest answer)
++        _caught(exc, "selfcheck.window_start")
++        return day
++    return min(earlier) if _FROM_FIRST_DECISION.search(label) else day
++
++
+ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     """Denials (answer key R2, R3, R9, R10, R19, simplified): a 2025+ service whose primary payer's newest answer denies it
+     (nothing paid, a denial reason other than the routine ones, the reporting code 246 and the money for a next payer,
+@@ -6466,8 +6497,10 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     other, and a pattern the owner's write-off policy accepts is held by that decision. A post-op visit (99024) has no fee,
+     and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
+     neither is money. A G2211 its payer denies under its G2211 policy is held by the owner's question for that payer and
+-    year (G2211_DENIED: _line_entries). Dated by the payer's window from that answer: a line past it is counted past its
+-    window (_Facts.dated). A second payer's denial of the share the first payer left it is a denial too (_second_denials).
++    year (G2211_DENIED: _line_entries). Dated by the payer's window from that answer, or, where the payer's rule counts
++    from its original or initial determination, from its first denial of the service with the same reason (a claim sent
++    again and denied the same way: _window_start, DN3): a line past it is counted past its window (_Facts.dated). A
++    second payer's denial of the share the first payer left it is a denial too (_second_denials).
+     A claim the practice withdrew since the denial (it voided the claim, or the denying answer is the payer's answer to a
+     void; or EMA voided the charge or moved it to another claim) has nothing to recover: counted apart in the row, never a
+     line; a charge a person removed in EMA is held by that decision (_Facts.withdrawn: DN9)."""
+@@ -6493,6 +6526,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     latest: dict[tuple, tuple] = {}
+     later: dict[tuple, tuple] = {}
+     units: dict[tuple, list] = defaultdict(list)     # (service, answer day, claim): [(charge, reason)] of each line it denied
++    seen: dict[tuple, list] = defaultdict(list)      # service: [(day, payer, filing indicator, reason)] of every denial of it
+     try:
+         for b, svc, code, paid_on, payer, cfi, carc, charge, pcn, plan, pid, timely, mods, st, ck in conn.execute(
+                 f"""SELECT s.bill, s.svc, s.code, s.paid_on, s.payer, s.cfi, COALESCE(d.carc, cd.carc), s.charge, s.pcn, s.plan,
+@@ -6506,6 +6540,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+             if not b or is_facility(pcn):
+                 continue
+             row = (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck)
++            seen[key].append((str(paid_on), payer, cfi, str(carc or "")))
+             if st in LATER_ANSWER:
+                 if key not in later or str(paid_on) > str(later[key][0]):
+                     later[key] = row
+@@ -6566,9 +6601,11 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+             # or its own item when short), nothing is left on the denied code (DN5)
+             continue
+         # the plan facts the product passes for the item (codes.rule_facts: the plan, the payer's name and id, the filing
+-        # indicator, the reason, unpaid), so one plan of a group is dated by its own window
+-        deadline = _appeal_end(grp, kind, paid_on, key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
+-                                                                          carc=carc, paid=False))
++        # indicator, the reason, unpaid), so one plan of a group is dated by its own window; from the payer's first denial
++        # of the service where its rule counts from its original or initial determination (DN3)
++        rf = _rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi, carc=carc, paid=False)
++        start = _window_start(grp, kind, paid_on, carc, seen.get(key, ()), ans, **rf)
++        deadline = _appeal_end(grp, kind, start, key[1], **rf)
+         if not deadline:
+             continue
+         if not exp and (got > 0 or moved > 0):
+@@ -6603,7 +6640,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         ln = facts.dated(ln)
+         if ln:
+             out.append(ln)
+-    return out + _second_denials(facts, idx, later, set(latest))
++    return out + _second_denials(facts, idx, later, set(latest), seen)
+ 
+ 
+ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+@@ -6619,13 +6656,15 @@ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+     return out
+ 
+ 
+-def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) -> list[dict]:
++def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, seen: dict | None = None) -> list[dict]:
+     """A second payer's denial of the share the first payer left it (its newest answer pays nothing with a denial reason:
+     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
+     newest answer moved (PR 1-3) less what any later payer paid (in an 835, or EMA's insurance money beyond the first
+-    payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
+-    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. A claim the practice
+-    withdrew since the second payer's answer is read as the first payer's denial is (_Facts.withdrawn: DN9)."""
++    payer's), dated by the second payer's window from its answer, or from its first denial of the service with the same
++    reason where its rule counts from its original or initial determination (`seen`: every denial of each service,
++    _window_start: DN3). Nothing when the first payer denied the service itself (that denial is the line), when the share
++    was paid in half or more, or when EMA shows it paid. A claim the practice withdrew since the second payer's answer is
++    read as the first payer's denial is (_Facts.withdrawn: DN9)."""
+     out = []
+     for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in later.items():
+         if key in first_denied:
+@@ -6645,8 +6684,9 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
+         if share <= 0 or got >= SETTLED_SHARE * share:
+             continue
+         grp, kind = _group_kind(payer, cfi)
+-        deadline = _appeal_end(grp, kind, paid_on, key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
+-                                                                          carc=carc, paid=False))
++        rf = _rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi, carc=carc, paid=False)
++        start = _window_start(grp, kind, paid_on, carc, (seen or {}).get(key, ()), ans, **rf)
++        deadline = _appeal_end(grp, kind, start, key[1], **rf)
+         if not deadline:
+             continue
+         cents = max(0, min(int(charge), share - max(0, got)))
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 5d6e3837..f648be23 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -3,7 +3,8 @@ Money on the table, the denials the weekly self-audit counted that no one can re
+ denials group): a claim the practice voided after the denial, or whose charge EMA voided, moved to another claim or
+ removed (DN9), and a takeback of a voided claim's payment (TB12); a reason written at the claim's level over a line the
+ same answer put on the patient's share (DN10); a denial paid on another bill of the same patient, by an 835 or in EMA
+-(DN4); a denial billed again on the same bill under the corrected code or date and paid there (DN5).
++(DN4); a denial billed again on the same bill under the corrected code or date and paid there (DN5); a denial the payer
++repeated on a later remittance, dated from its first decision where the payer's rule counts from that (DN3).
+ 
+ Invented data only (tests/test_selfcheck.py's builders): made-up claim ids, payers and amounts. Every rule test runs on the
+ server's file store, the compact store of the serverless host and that store's image opened again.
+@@ -694,3 +695,135 @@ def test_a_recode_across_a_years_end(kind, paid_on, gap):
+     remit(c, paid_on, RB + "C002", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], "2025-12-15", {"allowed": 90})])
+     r = _row(kind, "2026-02-15")
+     assert (r["gap_n"], r["gap_cents"]) == gap
++
++
++# ========================================== DN3: a denial repeated by a payer whose window runs from its first decision
++RS = "ZZ00T0981"
++RS_KEY = f"{RS}|2026-03-02|99213"
++AE = dict(payer="AETNA", payer_id="AE001")
++TC = dict(payer="TESTCARE HEALTH", payer_id="TC001")
++
++
++def _repeated(c, status: str = "4", first: dict = AE, again: dict = AE, carc: str = "16", on: tuple = ("2026-03-20", "2026-10-15"),
++              svc: str = "2026-03-02") -> None:
++    """The usual $90 for 99213 of the payer that answers the claim sent again (`again`); `first`'s CO-16 denial of the visit
++    on the bill's first claim id, then `again`'s CO-<carc> denial of the claim sent again under the bill's next claim id
++    (`status` 4: the claim denied as a whole, 1: the line)."""
++    usual(c, payer=again["payer"], payer_id=again["payer_id"])
++    remit(c, on[0], RS + "C001", [("99213", 150, 0, [("CO", "16", 150)], svc)], status=status, **first)
++    remit(c, on[1], RS + "C002", [("99213", 150, 0, [("CO", carc, 150)], svc)], status=status, **again)
++
++
++def _dated(kind, today: str = TODAY) -> tuple:
++    """(the denials' gap lines, the denials past their window that closed in the last 90 days), each line as (key, dollars,
++    last day)."""
++    kind.reopen()
++    audit(kind.conn, today)
++    return ([(x["key"], x["cents"], x["deadline"]) for x in gaps(kind.conn, "denials")],
++            [(x["key"], x["cents"], x["deadline"]) for x in gaps(kind.conn, lst="past_window") if x["category"] == "denial_in_window"])
++
++
++@pytest.mark.parametrize("payer, pid, dated", [
++    ("AETNA", "AE001", ([], [(RS_KEY, 9000, "2026-09-16")])),                    # 180 days from the initial claim decision
++    ("UNITEDHEALTHCARE", "UH001", ([(RS_KEY, 9000, "2027-03-20")], [])),         # 12 months from the original EOB
++], ids=["closed", "open"])
++@pytest.mark.parametrize("status", ["4", "1"], ids=["whole_claim", "line"])
++def test_a_denial_repeated_by_a_payer_that_counts_from_its_first_decision_is_dated_by_the_first(kind, status, payer, pid, dated):
++    """dn3d: the payer denied the visit (CO-16) on Mar 20, then denied the claim sent again the same way on Oct 15. A payer
++    whose rule counts from its original or initial determination dates the denial from Mar 20, as the product's own
++    windows do (states.first_denial): Aetna's 180 days from the initial claim decision closed on Sep 16 (past its window,
++    never a gap), UnitedHealthcare's 12 months from the original EOB run to Mar 20, 2027. Dated from Oct 15, both read as
++    gaps open until 2027-04-13 and 2027-10-15."""
++    c = kind.conn
++    who = dict(payer=payer, payer_id=pid)
++    _repeated(c, status, first=who, again=who)
++    assert _dated(kind) == dated
++
++
++@pytest.mark.parametrize("how", ["window_from_the_remittance", "another_reason", "another_payer", "reversed_since",
++                                 "answered_the_same_day"])
++def test_a_repeated_denial_stays_dated_by_the_newest_answer(kind, how):
++    """dn3a's payer, whose window runs from each remittance (TESTCARE HEALTH: 180 days), dates the claim sent again and
++    denied on Oct 15 from that answer: a gap until 2027-04-13 (detection's item, the first claim id's, expires on Sep 16:
++    the detection group's part of DN3). Aetna counts from its first decision of the same service with the same reason,
++    so a first answer that gave another reason (CO-16, then CO-50), a first denial by another payer, a first denial the
++    payer has reversed since (it reprocessed the claim: that decision no longer stands) and a copy of the denial on the
++    same remittance each leave the denial dated from Oct 15."""
++    c = kind.conn
++    if how == "window_from_the_remittance":
++        _repeated(c, first=TC, again=TC)
++    elif how == "another_reason":
++        _repeated(c, carc="50")
++    elif how == "another_payer":
++        _repeated(c, first=dict(payer="OTHERPLAN HEALTH", payer_id="OP001"))
++    elif how == "reversed_since":
++        _repeated(c)
++        remit(c, "2026-05-04", RS + "C001", [("99213", -150, 0, [("CO", "16", -150)], "2026-03-02")], status="22", **AE)
++    else:
++        _repeated(c, on=("2026-10-15", "2026-10-15"))
++    assert _dated(kind) == ([(RS_KEY, 9000, "2027-04-13")], [])
++
++
++@pytest.mark.parametrize("how, last_day", [("denied_again_before", "2026-09-16"), ("reprocessed", "2026-10-31"),
++                                           ("another_payers_reversal", "2026-09-16")])
++def test_a_denial_repeated_twice_is_dated_by_the_first_decision_that_stands(kind, how, last_day):
++    """Aetna denied the visit on Mar 20 and again on May 4, then denied the claim sent again on Oct 15: dated from Mar 20,
++    its first decision, whose 180 days closed on Sep 16. When the May 4 answer came with a reversal of the first (the
++    payer reprocessed the claim), the decision that stands is May 4's, and its 180 days closed on Oct 31. Another payer's
++    reversal of the service on May 4 leaves Aetna's first decision standing: Sep 16. Past its window each time, never a
++    gap."""
++    c = kind.conn
++    _repeated(c)
++    if how == "another_payers_reversal":
++        remit(c, "2026-05-04", RS + "C001", [("99213", -150, 0, [("CO", "16", -150)], "2026-03-02")], status="22",
++              payer="OTHERPLAN HEALTH", payer_id="OP001")
++    else:
++        if how == "reprocessed":
++            remit(c, "2026-05-04", RS + "C001", [("99213", -150, 0, [("CO", "16", -150)], "2026-03-02")], status="22", **AE)
++        remit(c, "2026-05-04", RS + "C001", [("99213", 150, 0, [("CO", "16", 150)], "2026-03-02")], status="4", **AE)
++    assert _dated(kind) == ([], [(RS_KEY, 9000, last_day)])
++
++
++def test_a_repeated_denial_across_a_years_end_is_dated_by_the_first(kind):
++    """Aetna denied the visit of Dec 15, 2025 on Dec 30, then the claim sent again on Mar 2, 2026: its 180 days ran from
++    Dec 30 to Jun 28, 2026, so on Jul 1 the denial is past its window (dated from Mar 2 it read as open until Aug 29)."""
++    c = kind.conn
++    _repeated(c, on=("2025-12-30", "2026-03-02"), svc="2025-12-15")
++    assert _dated(kind, "2026-07-01") == ([], [(f"{RS}|2025-12-15|99213", 9000, "2026-06-28")])
++
++
++@pytest.mark.parametrize("second, dated", [
++    (AE, ([], [(RS_KEY, 1800, "2026-09-16")])),
++    (dict(payer="OTHERPLAN HEALTH", payer_id="OP001"), ([(RS_KEY, 1800, "2027-04-13")], [])),
++], ids=["initial_decision", "from_the_remittance"])
++def test_a_second_payers_repeated_denial_is_dated_as_the_first_payers_is(kind, second, dated):
++    """_second_denials: the first payer paid $72 on Mar 10 and left $18 on the patient's share; the second payer denied
++    that share (CO-16) on Mar 20, then again on Oct 15. Aetna counts from its initial decision: past its window since Sep
++    16. A payer whose window runs from each remittance: a gap of $18 until 2027-04-13."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-03-10", RS + "C001", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], "2026-03-02", {"allowed": 90})])
++    for day in ("2026-03-20", "2026-10-15"):
++        remit(c, day, RS + "C001", [("99213", 150, 0, [("CO", "16", 18)], "2026-03-02")], status="2", **second)
++    assert _dated(kind) == dated
++
++
++def test_detection_and_the_audit_agree_on_a_repeated_denial_past_the_first_decisions_window(kind):
++    """dn3d, two runs: detection's item for Aetna's Mar 20 denial is listed on Apr 1; the claim sent again is denied the
++    same way on Oct 15, and on Nov 22 the item has expired (Aetna's 180 days from the initial claim decision closed on Sep
++    16). The audit dates the line the same way: past its window, never a gap."""
++    c = kind.conn
++    usual(c, payer="AETNA", payer_id="AE001")
++    remit(c, "2026-03-20", RS + "C001", [("99213", 150, 0, [("CO", "16", 150)], "2026-03-02")], status="4", **AE)
++    Detector(kind.store, "d1", today="2026-04-01").run()
++    remit(c, "2026-10-15", RS + "C002", [("99213", 150, 0, [("CO", "16", 150)], "2026-03-02")], status="4", **AE)
++    Detector(kind.store, "d2", today=TODAY).run()
++    got = [tuple(x) for x in c.execute("""SELECT substr(patient_control_number, 10), work_state FROM findings
++                                           WHERE patient_control_number LIKE ? ORDER BY 1""", (RS + "%",))]
++    assert got == [("C001", "expired")]
++    kind.reopen()
++    a = audit(kind.conn)
++    r = a["rows"]["denials"]
++    assert (r["gap_n"], r["listed_n"], r["held_n"]) == (0, 0, 0)
++    assert (a["past_window"]["denials"]["n"], a["past_window"]["denials"]["cents"]) == (1, 9000)
++    assert _dated(kind) == ([], [(RS_KEY, 9000, "2026-09-16")])
+-- 
+2.43.0
+

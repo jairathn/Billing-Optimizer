@@ -1,0 +1,148 @@
+From bef759a7b68a679a2990b09e61e59a0452b04e27 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:48:39 +0000
+Subject: [PATCH 2/2] Audit: what the patient paid on the line comes off a
+ second payer's share, as detection reads it (SB6)
+
+The self-audit's second-payer rule now sizes the share the first payer left to a next payer as
+detection's owed does: the 835's share (PR 1-3 net of PR-187) less what EMA shows the patient paid
+on the line (pat_paid_joined), and nothing when $1 or less is left. A balance EMA holds only because
+it never posted the first payer's write-down is no second payer's money, so the audit no longer
+counts it as a gap. A refund to the patient pays none of the share, and the patient's payment never
+cuts the 209 money a next payer may owe (that money stays the owner's question, SB4).
+
+The audit counts no line it did not count before: it only counts less.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py               | 12 +++--
+ tests/test_audit_second_payer_more.py | 78 +++++++++++++++++++++++++++
+ 2 files changed, 86 insertions(+), 4 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index fdd2e725..8483984a 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7110,7 +7110,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     other payer in EMA or the 835s, and a balance left, inside the second payer's filing limit from that payment (a line
+     past it is counted past its window). Worth the second payer's share as the 835s name it, where they answered the
+     service: the patient's share (PR 1-3 net of PR-187, the part the patient's spending account paid through the payer,
+-    as detection's rule reads it, and nothing when that leaves $1 or less) and the money for a next payer (CO/OA-209),
++    less what EMA shows the patient paid on the line, as detection's rule reads it, and nothing when that leaves $1 or
++    less) and the money for a next payer (CO/OA-209),
+     never more than EMA's balance (a payment EMA never posted, or money it adjusted off, is no second payer's money);
+     EMA's balance where no 835 answered it (basis 'ema'). The money a payer put on CO/OA-209 (the patient cannot be billed for it; it may go to a next payer)
+     counts even when EMA's balance is $0 (written off): reason 209_to_second_payer, worth the 209 money (hole 3)."""
+@@ -7175,9 +7176,12 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         else:
+             if ans:
+                 # the share the primary's answer left to a next payer, as its 835s name it, up to EMA's balance: PR 1-3 net
+-                # of the spending account's PR-187 (detect.SNB_SHARE), and $1 or less is no second payer's money (detection
+-                # makes no item of it)
+-                share = sum(int(sh or 0) for _d, _p, _st, _py, _c, sh, _lk in ans)
++                # of the spending account's PR-187 (detect.SNB_SHARE), less what the patient paid on the line (EMA's
++                # pat_paid_joined, as detection's owed reads it: a balance EMA holds only because it never posted the first
++                # payer's write-down is no second payer's money; a refund to the patient pays none of it), and $1 or less
++                # is no second payer's money (detection makes no item of it). The patient's payment pays the patient's
++                # share, never the 209 money a next payer may owe
++                share = sum(int(sh or 0) for _d, _p, _st, _py, _c, sh, _lk in ans) - max(0, int(e["pat_paid"] or 0))
+                 cents, basis = min((share if share > 100 else 0) + c209, int(e["balance"])), "835"
+             else:
+                 # no 835 answered it: EMA's balance (basis 'ema': it keeps only what is left beyond the first payer's own
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index 94c4b87c..40546529 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -129,6 +129,39 @@ def test_SB14_a_reprocessing_that_moved_the_share_to_the_account_leaves_nothing(
+     assert lines(kind.conn) == EMPTY
+ 
+ 
++# ----------------------------------------------------------------------------- SB6: the patient paid the share
++@pytest.mark.parametrize("pat,balance,want", [
++    (3000, 3000, []),           # the patient paid the share; EMA's $30 open is the first payer's write-down, never posted
++    (2900, 3000, []),           # $1 left: no second payer's money
++    (2899, 3000, [101]),        # $1.01 left
++    (1000, 2000, [2000]),       # the patient paid $10: the $20 left (EMA's balance says the same)
++    (1000, 5000, [2000]),       # the patient paid $10 and EMA never posted the write-down: still the $20 left
++    (-500, 3000, [3000]),       # a refund to the patient pays none of the share
++    (-500, 5000, [3000]),       # nor does it add to it, with more open than the share
++])
++def test_SB6_what_the_patient_paid_on_the_line_comes_off_the_share(kind, pat, balance, want):
++    """Detection's owed is the share less what EMA shows the patient paid on the line (pat_paid_joined); the audit reads
++    the share the same way, so a balance EMA holds only because it never posted the first payer's write-down is no second
++    payer's money."""
++    c = kind.conn
++    first(c, 8)
++    ema(c, 8, pat=pat, balance=balance)
++    kind.reopen()
++    assert cents_of(lines(kind.conn)) == want
++
++
++def test_SB6_the_patients_payment_pays_the_patients_share_never_the_next_payers_209_money(kind):
++    """The first payer paid $90 of $180, wrote $30 off (CO-45), left $30 coinsurance (PR-2) and put $30 on OA-209 (the
++    patient cannot be billed for it; a next payer may be). The patient paid $40 and EMA posted nothing else ($50 open):
++    the share is paid (and $10 over, the patient's credit), the $30 of 209 money is still the next payer's question
++    (SB4), never cut by the patient's payment."""
++    c = kind.conn
++    first(c, 8, charge=180, adjs=[("CO", "45", 30), ("PR", "2", 30), ("OA", "209", 30)])
++    ema(c, 8, pat=4000, balance=5000, charges=18000, ins_charges=18000)
++    kind.reopen()
++    assert cents_of(lines(kind.conn)) == [3000]
++
++
+ # ====================================================================== the readers' scenarios, end to end (w)
+ S = SVC
+ SALT_HEX = "ab" * 32
+@@ -330,3 +363,48 @@ def test_SB14_on_a_crossover_the_offset_share_is_no_open_balance(w):
+     assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
+     got, _ = w.audit("2026-05-25")
+     assert got == EMPTY, got
++
++
++# ----------------------------------------------------------------------------- SB6, end to end
++def patient_paid(n, cents, *, on_link=False, cpt="99213", posted=D(2026, 4, 10), patient=2, svc=D(2026, 3, 2), **kw):
++    """The patient's own payment, posted off the claim (EMA joins it to the one line of the patient, day and code) or on
++    the claim's link (a 'Patient' row on the claim: the line's flag 16)."""
++    return F.production_row(link=F.link_no(n) if on_link else None, cpt=cpt, pat_paid=cents / 100, patient=patient, svc=svc,
++                            posted=posted, payer="Patient", **kw)
++
++
++def test_SB6_the_patient_paid_the_share_and_neither_side_counts_emas_unposted_write_down(w):
++    """EMA posted the first payer's $90 but not its CO-45 $30, and the patient's $30 (joined to the line): EMA's balance
++    is the $30 write-down. Detection: owed = the share less what the patient paid = $0, no item. The audit: no line."""
++    first_payer(w, 8)
++    w.load(ema_claim(8, co45=0) + [patient_paid(8, 3000), late(D(2026, 5, 8))], [ar(8)])
++    w.run(TODAY)
++    line = w.conn.execute("SELECT balance, pat_paid_joined, flags FROM ema_lines WHERE link = ?", (F.link_no(8),)).fetchone()
++    assert tuple(line) == (3000, 3000, 0), tuple(line)
++    assert w.snb() == [] and other_items(w) == [], (w.snb(), other_items(w))
++    got, _ = w.audit(TODAY)
++    assert got == EMPTY, got
++
++
++def test_SB6_the_patient_paid_part_of_the_share_and_both_sides_count_the_rest(w):
++    """The patient paid $10 of the $30 and EMA never posted the write-down ($50 open): detection lists $20 and the audit
++    counts the same $20 as listed (before: the whole $30 up to EMA's balance)."""
++    first_payer(w, 8)
++    w.load(ema_claim(8, co45=0) + [patient_paid(8, 1000), late(D(2026, 5, 8))], [ar(8, current=50)])
++    w.run(TODAY)
++    assert [(x[0], x[4]) for x in w.snb()] == [("work_now", 2000)], w.snb()
++    got, _ = w.audit(TODAY)
++    assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [("2026-03-02|99213", "secondary_not_billed", "second_payer",
++                                                                    2000)], got
++
++
++def test_SB6_on_a_crossover_the_patients_payment_of_the_share_leaves_no_open_balance(w):
++    """OB8's mirror: Medicare crossed the claim over with $18 coinsurance; the patient paid it and EMA never posted the
++    CO-45 write-down. After the crossover's 45 days neither side counts it."""
++    medicare_crossed(w, 10)
++    w.load(ema_medicare(10, co45=0) + [patient_paid(10, 1800), late(D(2026, 5, 23))],
++           [ar(10, second=SUP, current=60, primary=P["medicare"])])
++    w.run("2026-05-25")
++    assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
++    got, _ = w.audit("2026-05-25")
++    assert got == EMPTY, got
+-- 
+2.43.0
+

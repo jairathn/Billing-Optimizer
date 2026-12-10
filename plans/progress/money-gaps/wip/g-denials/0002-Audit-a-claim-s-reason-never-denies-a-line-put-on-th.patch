@@ -1,7 +1,7 @@
-From 0f4706180c9a262a8e27fc2292b6acb477729cd2 Mon Sep 17 00:00:00 2001
+From 13f9ff4b9b5d5a23a8dbbfcd81fcb04e6da828f4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:58:32 +0000
-Subject: [PATCH 2/3] Audit: a claim's reason never denies a line put on the
+Subject: [PATCH 2/5] Audit: a claim's reason never denies a line put on the
  patient's share (DN10)
 
 A payer can write a reason at the claim's level only (CO-16, say) on an
@@ -25,10 +25,10 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 70 insertions(+), 5 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 75c90187..afce2f7f 100644
+index 832a7464..c1f97257 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6282,8 +6282,9 @@ LATER_ANSWER = ("2", "20", "3", "21")       # a second or third payer's answers
+@@ -6283,8 +6283,9 @@ LATER_ANSWER = ("2", "20", "3", "21")       # a second or third payer's answers
  def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
      """Denials (answer key R2, R3, R9, R10, R19, simplified): a 2025+ service whose primary payer's newest answer denies it
      (nothing paid, a denial reason other than the routine ones, the reporting code 246 and the money for a next payer,
@@ -40,7 +40,7 @@ index 75c90187..afce2f7f 100644
      money and what a later answer moved to the patient reaching 80% of it, not a code the payer never pays (5% of 20
      answers), worth the usual amount less what came in and what moved to the patient. Each unit
      the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
-@@ -6312,7 +6313,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6313,7 +6314,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
                         AND a.reason_code NOT IN ({excluded}) GROUP BY a.line_key""")
      conn.execute("CREATE INDEX temp.ix_sc_den ON sc_den(line_key)")
      # the reasons a payer wrote at the claim's level only (no line named): a line it paid nothing with no reason of its own
@@ -50,7 +50,7 @@ index 75c90187..afce2f7f 100644
      conn.execute("DROP TABLE IF EXISTS temp.sc_cden")
      conn.execute(f"""CREATE TEMP TABLE sc_cden AS SELECT a.claim_key AS claim_key, MAX(a.reason_code) AS carc,
                              MAX(a.reason_code = '29') AS timely
-@@ -6327,7 +6329,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6328,7 +6330,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
                  f"""SELECT s.bill, s.svc, s.code, s.paid_on, s.payer, s.cfi, COALESCE(d.carc, cd.carc), s.charge, s.pcn, s.plan,
                             s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck
                      FROM temp.sc_svc s LEFT JOIN temp.sc_den d ON d.line_key = s.line_key

@@ -1,0 +1,107 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b68b14cb..a6af7e8b 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6951,9 +6951,11 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+     """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
+     C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
+     superseded) against EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
+-    matched or paired to one of its payments). A check EMA posted within max($1, 0.5%) of it (C4's DIFF_MIN, DIFF_SHARE)
+-    holds no money to post: EMA posted it, to other lines or claims where the bill-by-bill comparison sees a line short
+-    ('full'). One posted short, or not at all, holds at most what it is short by, less what its payments' claims explain
++    matched or paired to one of its payments). A check EMA posted within $1 of it (C4's DIFF_MIN), or over it, holds no
++    money to post: EMA posted it, to other lines or claims where the bill-by-bill comparison sees a line short ('full').
++    C4's 0.5% share is not used (NP12): on a large check it lets a whole visit pass, which EMA may have posted nowhere,
++    so such a check is judged as one posted short and only what EMA posted over the 835 on its other bills is a posting
++    to move. One posted short, or not at all, holds at most what it is short by, less what its payments' claims explain
+     (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
+     of another claim, money posted under another number, a payment made twice, the payment's own fee), read for a payment
+     whose every bill has an EMA claim on file (the claim-link map C4 reads: without it C4 sees nothing of EMA's side, and
+@@ -6968,7 +6970,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+     'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
+     check."""
+     from . import ema_reports as er
+-    from .ema_checks import DIFF_MIN, DIFF_SHARE, _family, payment_shortfalls
++    from .ema_checks import DIFF_MIN, _family, payment_shortfalls
+     from .ema_ledger import check_key
+     want = {str(t) for t in tks if t}
+     out_tk: dict[str, tuple] = {}
+@@ -7050,9 +7052,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+     for k, ms in members.items():
+         p = sum(paid.get(tk, 0) for tk, _d in ms)
+         short = p - posted.get(k, 0)
+-        # within C4's rounding of what EMA posted under it (a check EMA holds nothing under is never posted, whatever its size:
+-        # the audit has no dollar floor)
+-        full = posted.get(k, 0) != 0 and short <= max(DIFF_MIN, DIFF_SHARE * abs(p))
++        # within C4's $1 of rounding of what EMA posted under it (a check EMA holds nothing under is never posted, whatever its
++        # size: the audit has no dollar floor). Never C4's 0.5% share (NP12): $40 short of a $10,000 check is a visit's money,
++        # which the bill-by-bill comparison sees short and no line of the check holds over
++        full = posted.get(k, 0) != 0 and short <= DIFF_MIN
+         checks[k] = {"paid": p, "posted": posted.get(k, 0), "short": max(0, short), "cap": 0 if full else short, "full": full}
+     short_ones = {tk: day for k, ms in members.items() if not checks[k]["full"] for tk, day in ms}
+     linked: set[str] = set()
+diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
+index 32d20ae8..9ed6345d 100644
+--- a/tests/test_audit_unposted_more.py
++++ b/tests/test_audit_unposted_more.py
+@@ -284,6 +284,60 @@ def test_np7_an_over_posting_of_one_payers_check_never_pays_another_payers_check
+     assert [g[:3] for g in o["gaps"]] == [gap(14, 7000)[:3]] and not moved(o)[0]
+ 
+ 
++
++# ================================================ NP12: a check C4 lets pass within 0.5% keeps what it is short by
++def big_check(s, rows, pcns, *, on_200: float = 460, on_201: float = 500, fee: float = 0):
++    """A $10,000 check of 20 claims, $500 each (bills 200 to 219, 99214). EMA posted it under its number: claim 200 at
++    `on_200`, claim 201 at `on_201`, the rest in full. With `fee`, the payment's vendor kept that much of the deposit (a PLB
++    CS naming no claim). C4 lets any difference within max($1, 0.5%) pass: $50 on this check."""
++    claims = [{"pcn": F.claim_id(200 + i), "lines": [G.ln("99214", 700, 500, [("CO", "45", 200)])]} for i in range(20)]
++    tk = G.remit(s, trace="880000200", paid_on="2026-03-20", claims=claims, plb=[("CS", "PROCESSING FEE", fee)] if fee else ())
++    for i in range(20):
++        rows += [G.charge(F.link_no(200 + i), cpt="99214", amount=700),
++                 G.pay(F.link_no(200 + i), "880000200", on_200 if i == 0 else on_201 if i == 1 else 500, cpt="99214",
++                       posted=D(2026, 3, 24))]
++        pcns.append(200 + i)
++    return {"check": tk}
++
++
++def test_np12_a_big_check_posted_40_dollars_short_keeps_the_40_dollars_to_post(world, monkeypatch):
++    """EMA posted the check $40 short (0.4%), all on claim 200, and posted that $40 nowhere else: money to post, on no list
++    (C4 lets it pass), never 'posted to other lines of the check'."""
++    o = one_run(world, monkeypatch, big_check)
++    assert o["items"] == [] and o["gaps"] == [gap(200, 4000, "posted_short", cpt="99214")] and not moved(o)[0]
++
++
++def test_np12_80_cents_short_on_a_big_check_is_rounding(world, monkeypatch):
++    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, on_200=499.20))
++    assert o["items"] == [] and o["gaps"] == [] and o["lines"] == [] and not moved(o)[0]
++
++
++def test_np12_a_check_short_by_80_cents_beside_a_posting_to_move_keeps_no_rounding_line(world, monkeypatch):
++    """Claim 200 is $40.80 short, claim 201 $40 over: the check is 80 cents short, C4's rounding. The $40.80 is a posting
++    to move, and no line of 80 cents is kept."""
++    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, on_200=459.20, on_201=540))
++    assert o["gaps"] == [] and o["lines"] == [] and moved(o) == (1, 4080)
++
++
++def test_np12_only_what_ema_posted_over_on_the_checks_other_bills_moves(world, monkeypatch):
++    """Claim 200 is $60 short, claim 201 $20 over: the check is $40 short. $20 of claim 200's is a posting to move (it is on
++    claim 201), the other $40 is money to post."""
++    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, on_200=440, on_201=520))
++    assert o["gaps"] == [gap(200, 4000, "posted_short", cpt="99214")] and moved(o) == (1, 2000)
++
++
++def test_np12_a_big_check_ema_posted_over_moves_its_short_line(world, monkeypatch):
++    """Claim 200 is $40 short, claim 201 $50 over: EMA posted the check $10 over. The $40 is on claim 201: to move."""
++    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, on_201=550))
++    assert o["gaps"] == [] and moved(o) == (1, 4000)
++
++
++def test_np12_the_payments_own_fee_explains_what_the_big_check_is_short_by(world, monkeypatch):
++    """The vendor kept $40 of the deposit and EMA posted the deposit, $40 short on claim 200: C4's claim-by-claim reading
++    explains it (the payment's own fee), never money to post nor a posting to move."""
++    o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, fee=40))
++    assert o["gaps"] == [] and not moved(o)[0] and o["row"].get("explained_cents") == 4000
++
+ # The checks of one number, read straight (hand-built stores: the `kind` fixture's file store, compact store and image)
+ def ema_row(c, check: str, payer: str, cents: int, *, group=None, trace_key=None, pair=None) -> None:
+     """One check EMA posted (ema_checks): its number, its payer as EMA names it (and the payer group the ledger gave it), the

@@ -1,7 +1,7 @@
-From c175557c7454577365e2b0431b8972e9ea14b1f9 Mon Sep 17 00:00:00 2001
+From 62c71f160fbb4750c9534c6c88a016fcf096d09c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 22:04:00 +0000
-Subject: [PATCH 3/3] Audit: a denial paid on another bill of the same patient
+Subject: [PATCH 3/5] Audit: a denial paid on another bill of the same patient
  counts that money (DN4)
 
 The self-audit read a service's answers and EMA's lines by bill only. When
@@ -35,10 +35,10 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 281 insertions(+), 5 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index afce2f7f..8ba3a043 100644
+index c1f97257..35ccb6c1 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6279,14 +6279,134 @@ FIRST_ANSWER = ("1", "19", "4")             # the first payer's answers (paid, o
+@@ -6280,14 +6280,134 @@ FIRST_ANSWER = ("1", "19", "4")             # the first payer's answers (paid, o
  LATER_ANSWER = ("2", "20", "3", "21")       # a second or third payer's answers
  
  
@@ -176,7 +176,7 @@ index afce2f7f..8ba3a043 100644
      the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
      answer paid on another line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is
      no unit). A copy of a service an answer of the same payer still allows (paid, or put on the patient's share), on any
-@@ -6349,6 +6469,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6350,6 +6470,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
          conn.execute("DROP TABLE IF EXISTS temp.sc_cden")
      out = []
      visit_25 = facts.visits_25() if any(k[2] == "G2211" for k in latest) else set()
@@ -186,7 +186,7 @@ index afce2f7f..8ba3a043 100644
      for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in latest.items():
          grp, kind = _group_kind(payer, cfi)
          if facts.policy(grp, key[2]) or key[2] == "99024":
-@@ -6381,7 +6504,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6382,7 +6505,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
          if not denied:
              continue                            # only copies of a service the payer's answers allow
          n_units, charge = len(denied), sum(c for c, _r in denied)

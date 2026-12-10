@@ -1,8 +1,47 @@
+From fe744b0bdbbbc655428b9151d1d8a0793d324163 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:26:43 +0000
+Subject: [PATCH 4/5] Audit: a denial billed again under the corrected code or
+ date and paid is settled (DN5)
+
+The self-audit read a denied service by its code and date only. When the
+practice billed the visit again on the same bill under the corrected code
+(an office visit's level, a lesion's size or method) or under the right
+date, and the payer paid that, the audit still counted the denied code at
+its full usual amount, while detection rightly made no item of it ("billed
+again as", "billed again under another date") or closed it as recoded.
+
+Before counting a denial, the audit now looks on the bill for a first
+payer's payment after the denial that still stands (_Facts.rebilled):
+- the same date paid under another code of the same kind (an office visit,
+  a biopsy, destruction, excision, repair or Mohs code) that no claim or
+  claim file of the bill billed beside the denied code that day;
+- the same code paid on another date, where the denying claim had the code
+  on that one date only.
+Nothing may be answered for the denied code on its date since the denial
+(the practice sent it again: that answer is the work). The new line's
+money is its own, so nothing is left on the denied one.
+
+A payment before the denial or taken back since, another kind of service
+(a biopsy beside a visit, another drug), a code billed beside the denied
+one, a code the claim had on two dates, a recode a second payer paid, or a
+recode sent and not answered yet (the denial's own item keeps it listed)
+leaves the denial counted as before. This never counts a line the audit
+did not count before. Not here: a service billed again as its two parts,
+or answered as part of a paid global service (not reproduced yet).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py          |  54 ++++++++-
+ tests/test_audit_more_denials.py | 183 ++++++++++++++++++++++++++++++-
+ 2 files changed, 235 insertions(+), 2 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 8ba3a043..ff6df718 100644
+index 35ccb6c1..fe20cb96 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5778,6 +5778,9 @@ def _usual_rates(conn: sqlite3.Connection, since: str | None = "default") -> dic
+@@ -5779,6 +5779,9 @@ def _usual_rates(conn: sqlite3.Connection, since: str | None = "default") -> dic
  # it). Capitation (24) and timely filing (29) are judged: 24 as a denial the owner's write-off policy can hold, 29 by proof
  # of a timely send (_cov_timely).
  EXCLUDED_DENIAL_CARCS = frozenset({"209", "246"})
@@ -12,7 +51,7 @@ index 8ba3a043..ff6df718 100644
  _MOD = re.compile(r"[A-Za-z0-9]{2}")
  
  
-@@ -5859,6 +5862,7 @@ class _Facts:
+@@ -5860,6 +5863,7 @@ class _Facts:
          self._sends: dict[str, list] = {}           # bill: its claim files' sends (sends_of)
          self._has_c837: bool | None = None
          self._ecols: set[str] | None = None
@@ -20,16 +59,7 @@ index 8ba3a043..ff6df718 100644
          # (category, line key): how the practice withdrew the line's service, for a rule that hands it to dated (a takeback
          # of a voided claim's payment: void_takebacks)
          self.withdrawn_lines: dict[tuple, str] = {}
-@@ -6130,7 +6134,7 @@ class _Facts:
-                             or (bal or 0) != 0 for _l, _s, _c, charges, units, first, ins, pp, pa, con, non, bal, _p in lines):
-             return None
-         for link, svc, cpt, *_x, person in lines:
--            if person is not None and self.conn.execute(
-+            if False and self.conn.execute(
-                     """SELECT 1 FROM ema_lines WHERE person = ? AND svc = ? AND cpt = ? AND link <> ? AND COALESCE(charges, 0) > 0
-                        LIMIT 1""", (person, svc, cpt, link)).fetchone():
-                 return "moved"
-@@ -6138,6 +6142,49 @@ class _Facts:
+@@ -6139,6 +6143,49 @@ class _Facts:
              return "moved"
          return "removed" if all(first for _l, _s, _c, _ch, _u, first, *_x in lines) else None
  
@@ -79,7 +109,7 @@ index 8ba3a043..ff6df718 100644
      def withdrawn(self, key: tuple, since: str, grp: str, ck: Any, carc: Any = None) -> str | None:
          """How the practice withdrew a denied service, as detection and the states read it (DN9): 'voided' when the denying
          answer is the payer's answer to the practice's void (frequency 8: detection makes no item of it, T-N5), when the
-@@ -6405,7 +6452,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6406,7 +6453,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
      claim denied as a whole, status 4, too), with no money for it since or before from any payer (835 or EMA) reaching
      half its usual amount, nor that money and what a later answer moved to the patient reaching 80% of it (for a code
      paid once per patient and date, what a payer paid for it after the denial on another bill of the same patient counts
@@ -89,7 +119,7 @@ index 8ba3a043..ff6df718 100644
      never pays (5% of 20 answers), worth the usual amount less what came in and what moved to the patient. Each unit
      the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
      answer paid on another line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is
-@@ -6512,6 +6560,10 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6513,6 +6561,10 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
          shared = max(0, moved)
          if exp and (got >= SETTLED_SHARE * exp or got + shared >= 0.8 * exp):
              continue
@@ -101,10 +131,19 @@ index 8ba3a043..ff6df718 100644
          # indicator, the reason, unpaid), so one plan of a group is dated by its own window
          deadline = _appeal_end(grp, kind, paid_on, key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index 00022789..833ab0f0 100644
+index 00022789..5d6e3837 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
-@@ -513,3 +513,125 @@ def test_emas_money_on_another_bill_the_835s_tie_to_the_patient_settles_the_deni
+@@ -3,7 +3,7 @@ Money on the table, the denials the weekly self-audit counted that no one can re
+ denials group): a claim the practice voided after the denial, or whose charge EMA voided, moved to another claim or
+ removed (DN9), and a takeback of a voided claim's payment (TB12); a reason written at the claim's level over a line the
+ same answer put on the patient's share (DN10); a denial paid on another bill of the same patient, by an 835 or in EMA
+-(DN4).
++(DN4); a denial billed again on the same bill under the corrected code or date and paid there (DN5).
+ 
+ Invented data only (tests/test_selfcheck.py's builders): made-up claim ids, payers and amounts. Every rule test runs on the
+ server's file store, the compact store of the serverless host and that store's image opened again.
+@@ -513,3 +513,184 @@ def test_emas_money_on_another_bill_the_835s_tie_to_the_patient_settles_the_deni
                  status="Resolved/Paid", status_class="paid")
      r = _row(kind)
      assert (r["gap_n"], r["gap_cents"]) == (0, 0)
@@ -230,3 +269,65 @@ index 00022789..833ab0f0 100644
 +    remit(c, "2026-11-05", RB + "C003", [("99214", 220, 10, [("CO", "45", 210)], SVC, {"allowed": 10})])
 +    r = _row(kind)
 +    assert (r["gap_n"], r["gap_cents"]) == (1, 11000)
++
++
++@pytest.mark.parametrize("how", ["whole_claim", "corrected_claim_file", "recode_sent_not_answered_yet"])
++def test_detection_and_the_audit_read_the_same_recode(kind, how):
++    """dn5a: the whole claim's 99214 denied, then billed again as 99213 on the bill's next claim id and paid: detection makes
++    no item ('billed again as 99213'). dn5e: the line's 99214 denied, then a corrected claim file (frequency 7) sends the date
++    with 99213 and no 99214, which the payer paid: detection's item is done (recoded). The audit counts nothing on the 99214
++    either way. dn5c: the corrected claim file sent and not answered yet: the denial's own item stays in Work now, and the
++    audit counts the 99214 there (listed, never a gap)."""
++    c = kind.conn
++    if how == "whole_claim":
++        _recoded(c, "4")
++    else:
++        usual(c)
++        usual(c, code="99214", paid=120, charge=220, start=600)
++        send(c, "K971A", RB + "C001", "2026-09-22", codes=("99214",))
++        remit(c, "2026-10-01", RB + "C001", [("99214", 220, 0, [("CO", "16", 220)], SVC)])
++        send(c, "K971B", RB + "C002", "2026-10-05", "7", codes=("99213",))
++        if how == "corrected_claim_file":
++            remit(c, "2026-10-20", RB + "C002", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], SVC, {"allowed": 90})])
++    Detector(kind.store, "d1", today=TODAY).run()
++    got = [tuple(x) for x in c.execute("""SELECT procedure_code, work_state, state_rule FROM findings
++                                           WHERE patient_control_number LIKE ? ORDER BY 1""", (RB + "%",))]
++    r = _row(kind)
++    if how == "recode_sent_not_answered_yet":
++        assert [(code, ws) for code, ws, _rule in got] == [("99214", "work_now")]
++        assert (r["gap_n"], r["listed_n"], r["listed_cents"]) == (0, 1, 12000)
++        return
++    assert got == ([] if how == "whole_claim" else [("99214", "done", "recoded")])
++    assert (r["gap_n"], r["gap_cents"], r["listed_n"], r["held_n"]) == (0, 0, 0, 0)
++
++
++@pytest.mark.parametrize("status, gap", [("1", (0, 0)), ("2", (1, 12000))], ids=["as_primary", "as_secondary"])
++def test_a_recode_another_payer_paid_settles_the_denial_only_as_primary(kind, status, gap):
++    """Two payers: the first payer denied the visit's 99214; the bill's next claim id billed it as 99213 to another payer,
++    which paid it as primary after the denial: the visit was paid under the corrected code. Paid as a second payer, the
++    recode pays only what a first payer left: no recode of the denied line (detection reads a recode from a first payer's
++    payment too). The denial is counted at its usual $120."""
++    c = kind.conn
++    usual(c)
++    usual(c, code="99214", paid=120, charge=220, start=600)
++    remit(c, "2026-10-01", RB + "C001", [("99214", 220, 0, [("CO", "16", 220)], SVC)], status="4")
++    remit(c, "2026-10-20", RB + "C002", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], SVC, {"allowed": 90})],
++          payer="OTHERPLAN HEALTH", payer_id="OP001", status=status)
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == gap
++
++
++@pytest.mark.parametrize("paid_on, gap", [("2026-01-12", (0, 0)), ("2025-12-20", (1, 12000))], ids=["after", "before"])
++def test_a_recode_across_a_years_end(kind, paid_on, gap):
++    """A year's end: the visit of Dec 15, 2025, its 99214 denied on Dec 30; the 99213 paid on Jan 12, 2026 settles it; one
++    paid on Dec 20, before the denial, settles nothing."""
++    c = kind.conn
++    usual(c)
++    usual(c, code="99214", paid=120, charge=220, start=600)
++    remit(c, "2025-12-30", RB + "C001", [("99214", 220, 0, [("CO", "16", 220)], "2025-12-15")], status="4")
++    remit(c, paid_on, RB + "C002", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], "2025-12-15", {"allowed": 90})])
++    r = _row(kind, "2026-02-15")
++    assert (r["gap_n"], r["gap_cents"]) == gap
+-- 
+2.43.0
+

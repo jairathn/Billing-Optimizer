@@ -1,0 +1,341 @@
+From 876899c9390b337e50f08ac6a4b2357d90ced5eb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:46:40 +0000
+Subject: [PATCH 2/4] Money on the table: a line never answered waits by
+ detection's clock (NA3)
+
+The self-audit now works out when a payer's answer is due as detection does: a bill that
+went out (an 837 that is not a void, or the submission date EMA's weekly exports give)
+is due its newest send's answer 30 days after that send, or the payer's time from
+service to answer if later (ema_checks.sent_due, P1 and P2's wait), judged against the
+day the payer's answers are known through (answers_through); a claim EMA alone knows is
+due G8's wait after its first charge, judged against Production's as_of. A line not yet
+due, that no item lists, is counted apart with its dollars as not yet due (a row note,
+never a gap and never dropped). A line due by today whose due day the feeds on file do
+not reach stays a gap with its dollars, named as one the feeds cannot check yet
+(feed_behind), so a stalled feed never hides it. Before, the audit waited the 835s'
+service-to-answer time from EMA's first charge and judged it against today, so a claim
+sent again, sent late or slow to answer was a gap detection would not list yet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/ema_checks.py            |   9 ++
+ remitwatch/selfcheck.py             |  82 +++++++++++++++++--
+ tests/test_audit_unanswered_more.py | 122 +++++++++++++++++++++++++++-
+ 3 files changed, 202 insertions(+), 11 deletions(-)
+
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index e967dc6c..c1698994 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -2110,6 +2110,15 @@ def g8_due(groups: dict, grp: str | None, charged: str | None) -> tuple[int, str
+     return p95, _add(charged, max(NO_ANSWER_DAYS, p95))
+ 
+ 
++def sent_due(groups: dict, grp: str | None, svc: str | None, sent: str | None) -> str | None:
++    """The day the answer to a claim that went out is due, as the weekly exports' and the 837s' open-claim passes (P1, P2 in
++    detect.py) wait for it: NO_ANSWER_DAYS after its newest send, or the payer group's 95th percentile from service to
++    answer after the date of service where later (groups: the stored turnaround's 'groups'; DEFAULT_TURNAROUND for a group
++    not measured). The self-audit waits for its lines by this call."""
++    p95 = int(_by_group(groups, grp, {}).get("svc_p95") or DEFAULT_TURNAROUND) if groups else DEFAULT_TURNAROUND
++    return max((d for d in (_add(sent, NO_ANSWER_DAYS), _add(svc, p95)) if d), default=None)
++
++
+ def never_answered_dates(grp: str | None, kind: str | None, svc: str | None, payer: str | None, charged: str | None,
+                          due: str | None, *, reached: bool = True) -> dict:
+     """The dates of a claim no payer answered, as G8 (unanswered_claims) dates its item; the self-audit dates its lines of
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index cac5653d..ec58dc6a 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5131,6 +5131,8 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
+     gaps = [x for x in uniq if x["held"] is None]
+     for g in gaps:
+         g["held_as"], g["finding_id"] = _held_as(_line_entries(idx, g))
++        if g["held_as"] == "no_item" and g.get("behind"):
++            g["held_as"] = "feed_behind"        # due by today, but the feeds on file stop before its due day (NA3)
+     # money to recover (to collect, and paid to post): what gaps_n, gaps_cents, the coverage and the matrix count. Credits
+     # owed back and payment fees withheld are said beside it in their own figures, never added in
+     money = [x for x in uniq if _kind_of(x) in ON_TABLE_KINDS]
+@@ -5402,11 +5404,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # what a rule counts apart from its lines, never a line and never in the dollars on the table (each row's own figures):
+ # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
+ # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
+-# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
++# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
++# claim whose answer is not yet due by detection's own clock, no item listing it (waiting: its charge where no usual
++# payment sizes it)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+-                "not_chased_n", "not_chased_cents")
++                "not_chased_n", "not_chased_cents", "waiting_n", "waiting_cents", "waiting_charge_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -5847,6 +5851,9 @@ class _Facts:
+         self.part_paid: set[str] = set()     # the services counted apart as part paid (once each, whichever rule saw it)
+         self.plb: dict | None = None         # the payments' own adjustments, every dollar in a named bucket (_cov_fees)
+         self._claim_only: set[str] | None = None
++        self._sends: dict[str, str] | None = None     # bill: the day its newest claim went out (sends)
++        self._through: dict[Any, str | None] = {}     # payer group: its answers known through (through)
++        self._fresh: dict | None = None               # the reports' as-of dates (ema_checks.freshness)
+         self.accepts = _policy_accepts(conn)  # the patterns the owner's write-off policy accepts
+         self._c209: dict[tuple, int] | None = None
+         self._v25: set[tuple] | None = None
+@@ -5988,6 +5995,43 @@ class _Facts:
+                         self._claim_only.add(b)
+         return self._claim_only
+ 
++    def sends(self) -> dict[str, str]:
++        """{bill: the day its newest claim went out}: the newest of its claim ids' 837s that is not a void (the file's BHT
++        date) and of the submission dates EMA's weekly exports give for them, as detection's open-claim passes read a send.
++        One grouped pass over each table per audit (the compact store keeps no index for a lookup per line)."""
++        if self._sends is None:
++            got: dict[str, str] = {}
++            reads = []
++            if _has_table(self.conn, "claims_837"):
++                reads.append("""SELECT patient_control_number, MAX(bht_created) FROM claims_837
++                                WHERE COALESCE(frequency_code, '') <> '8' AND bht_created IS NOT NULL GROUP BY patient_control_number""")
++            if _has_table(self.conn, "ema_rows"):
++                reads.append("""SELECT claim_id, MAX(claim_submission_date) FROM ema_rows
++                                WHERE claim_id IS NOT NULL AND claim_submission_date IS NOT NULL GROUP BY claim_id""")
++            for sql in reads:
++                for cid, day in self.conn.execute(sql):
++                    b, d = bill_of(cid), str(day or "")[:10]
++                    if b and d and d > got.get(b, ""):
++                        got[b] = d
++            self._sends = got
++        return self._sends
++
++    def fresh(self) -> dict:
++        """The reports' as-of dates and the 835s' newest payment, as detection reads them (ema_checks.freshness), once."""
++        if self._fresh is None:
++            from .ema_checks import freshness
++            self._fresh = freshness(self.conn, self.today)
++        return self._fresh
++
++    def through(self, group: Any) -> str | None:
++        """The day a payer group's answers are known through, as detection's open-claim passes judge a claim due
++        (ema_checks.answers_through: the newest 835, or EMA's postings through Production's as_of less its lag), once per
++        group."""
++        if group not in self._through:
++            from .ema_checks import answers_through
++            self._through[group] = answers_through(self.conn, group, self.fresh()["newest_835"], today=self.today)
++        return self._through[group]
++
+     def visits_25(self) -> set[tuple]:
+         """The days a payer answered an office visit billed with modifier 25 (_visits_with_25), read once per audit."""
+         if self._v25 is None:
+@@ -6443,7 +6487,7 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     window past it; NA2). A line past that day is counted past its window. Worth the payer's usual payment, up to EMA's
+     amount (said beside it: the owner's choice 2); with no usual payment on file it is counted with EMA's amount as its
+     charge (in the lines, not in the dollars)."""
+-    from .ema_checks import g8_due, never_answered_dates
++    from .ema_checks import g8_due, never_answered_dates, sent_due
+     turn = meta_get(facts.conn, "ema:turnaround", {}) or {}
+     groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
+     out = []
+@@ -6454,10 +6498,6 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+             continue
+         if facts.answers(key) or key[0] in facts.claim_only_bills():
+             continue                    # the payer answered it in an 835 (on its line, or the whole claim): not unanswered
+-        g = groups.get(e["group"]) or {}
+-        wait = max(30, int(g.get("svc_p95") or g.get("p95") or 45)) if isinstance(g, dict) else 45
+-        if (_days(e["first_charge"], facts.today) or 0) < wait:
+-            continue
+         # the last day its item is worked, as detection dates the item (NA2): before, the payer's appeal window was added to
+         # every first-filing limit, so Medicare's firm year, a claim charged too late and one that never reached the payer
+         # stayed on the table for months after their items had expired
+@@ -6467,17 +6507,37 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         known = {x for x in e["status"] if x not in (None, "none", "unknown")}
+         reached = not (known and known <= {"rejected", "not_sent"})
+         fc = e["first_charge"]
+-        deadline = never_answered_dates(grp, kind, key[1], e["payer"], fc, g8_due(groups, grp, fc)[1], reached=reached)["last"]
++        # the day its answer is due, by detection's own clock (NA3): a bill that went out (an 837, or EMA's exports'
++        # submission date) is due its newest send's answer NO_ANSWER_DAYS after that send, or the payer's 95th percentile
++        # from service to answer if later, judged against the day its answers are known through (P1, P2); a claim EMA alone
++        # knows is due G8's wait after its first charge, judged against Production's as_of (today where none is on file)
++        sent = facts.sends().get(key[0])
++        if sent:
++            due = sent_due(groups, grp, key[1], sent) or ""
++            known_to = facts.through(grp)
++        else:
++            due = g8_due(groups, grp, fc)[1] or ""
++            known_to = facts.fresh()["production_as_of"] or facts.today
++        deadline = never_answered_dates(grp, kind, key[1], e["payer"], fc, due or None, reached=reached)["last"]
+         usual = facts.usual.get((e["group"], key[2]))
+         amount = min(int(e["balance"]), int(e["charges"])) if e["charges"] > 0 else int(e["balance"])
+         cents = max(0, min(amount, int(usual) - max(0, int(e["ins_paid"])))) if usual else 0
+         if usual and cents <= 0:
+             continue
+         held = _held(idx, key) or _covered(idx["bill"].get(key[0]))
++        if not held and deadline and deadline >= facts.today and due > facts.today:
++            # not yet due by the clock detection waits by: counted apart with its dollars, neither a gap nor dropped (it is
++            # a line once due). Before, the audit waited the 835s' service-to-answer time from EMA's first charge, judged
++            # against today, and counted a claim sent again, sent late or slow to answer as a gap detection would not list
++            facts.note("unanswered_in_filing_limit", waiting_n=1, waiting_cents=cents, waiting_charge_cents=0 if usual else amount)
++            continue
+         ln = facts.dated({"key": "|".join(key), "category": "unanswered_in_filing_limit",
+                           "reason": ",".join(sorted(x for x in e["status"] if x)), "payer_group": e["group"],
+                           "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held, "sized": bool(usual),
+-                          "charge_cents": amount, "basis": "ema"})
++                          "charge_cents": amount, "basis": "ema",
++                          # due by today but the feeds on file stop before its due day: a gap that cannot be checked yet
++                          # (named so; never waiting forever on a stalled feed, never dropped: the owner's rule 3)
++                          "behind": bool(not known_to or due > known_to)})
+         if ln:
+             out.append(ln)
+     return out
+@@ -8151,6 +8211,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+         out.append(f"{_lines_word(r['explained_n'])} short in EMA that the payments' own claims explain "
+                    f"({_dollars(r['explained_cents'])}: taken back since, the payer's newer word, a recoupment, posted under "
+                    "another number, paid twice, or the payment's fee): not money to post.")
++    if r.get("waiting_n"):
++        out.append(f"{_lines_word(r['waiting_n'])} billed and not yet due an answer by the payer's usual time "
++                   f"({_late_words(r['waiting_n'], r['waiting_cents'], r['waiting_charge_cents'], 'lines with none')}): "
++                   "counted once due, not on the table yet.")
+     if r.get("not_chased_n"):
+         out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
+                    "does not chase these codes' takebacks; not counted.")
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 9b042cff..175c2956 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -15,8 +15,9 @@ import sys
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import ema_checks as ec  # noqa: E402
+-from tests.test_audit_money_rules import _env, audit, gaps, kind, usual  # noqa: E402,F401
+-from tests.test_selfcheck import ema_line  # noqa: E402
++from remitwatch import selfcheck as sc  # noqa: E402
++from tests.test_audit_money_rules import _env, audit, gaps, kind, sent, usual  # noqa: E402,F401
++from tests.test_selfcheck import add_item, ema_line, remit  # noqa: E402
+ 
+ # the invented payers as EMA names them on its lines (payer group, kind, primary payer), and their 835 names for the usual
+ # payment (remit's payer and payer id)
+@@ -165,3 +166,120 @@ def test_NA2_guard_a_claim_charged_on_time_stays_a_gap_to_the_payers_own_last_da
+     assert where(kind.conn, late) == ("gap", "2028-05-04", 9000)
+     assert a["rows"]["never_answered"]["gap_n"] == 3
+ 
++
++# ============================================================================== NA3: due as detection works it out
++def production(c, as_of: str) -> None:
++    """EMA's Production report on file, read through `as_of`."""
++    c.execute("""INSERT INTO ema_report_files (file_id, report, scope, posted_lo, posted_hi, as_of, status)
++                 VALUES (?, 'production', 'posted', ?, ?, ?, 'current')""", (f"PROD-{as_of}", "2025-01-01", as_of, as_of))
++    c.commit()
++
++
++def newer_835(c, paid_on: str = "2026-06-05") -> None:
++    """A Blue Cross remittance of another bill, so the 835s on file reach `paid_on`."""
++    remit(c, paid_on, "ZZ00T0899C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-05-01")], payer="BLUE CROSS TEST",
++          payer_id="BC001")
++
++
++def holding(a: dict) -> dict:
++    return {h["held_as"]: (h["n"], h["cents"]) for h in a["gaps_by_holding"]}
++
++
++def test_NA3_a_claim_sent_again_waits_for_the_answer_to_its_newest_send(kind):
++    """Claim ZZ00T0801C001 went to Blue Cross on Jan 8, 2026 and was never answered; its replacement C002 went out on May 28.
++    Detection waits for C002's answer until Jun 27 (the newest send + 30 days): on Jun 10 the line is counted apart as not
++    yet due, with its dollars, neither a gap nor dropped. Before: a gap with no item. A claim first sent on May 20 for a
++    charge of Jan 6 waits the same way (due Jun 19), and so does one whose only send is the submission date EMA's weekly
++    exports give (May 28). Blue Cross answers 95% of claims within 90 days of the service: a claim of Mar 30 sent Apr 1 is
++    due Jun 28, not May 1. A Medicare claim sent again on May 28 for a service of Apr 1, 2025 is past its window all the
++    same (its year ended Apr 1, 2026): never waiting."""
++    c = kind.conn
++    c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:turnaround', ?)",
++              ('{"groups": {"Anthem / BCBS": {"svc_p95": 90, "n": 20}}}',))
++    key = open_line(c, 801, "2026-01-05", "2026-01-06", BCT)
++    sent(c, "ZZ00T0801C001", "2026-01-08", payer="BLUE CROSS TEST")
++    sent(c, "ZZ00T0801C002", "2026-05-28", payer="BLUE CROSS TEST")
++    late = open_line(c, 802, "2026-01-05", "2026-01-06", BCT, start=5010)
++    sent(c, "ZZ00T0802C001", "2026-05-20", payer="BLUE CROSS TEST")
++    exported = open_line(c, 812, "2026-01-05", "2026-01-06", BCT, start=5050)
++    c.execute("INSERT INTO ema_rows (row_fingerprint, family, claim_id, claim_submission_date) VALUES (?,?,?,?)",
++              ("RF-812", "claims", "ZZ00T0812C001", "2026-05-28"))
++    slow = open_line(c, 811, "2026-03-30", "2026-03-31", BCT, start=5060)
++    sent(c, "ZZ00T0811C001", "2026-04-01", payer="BLUE CROSS TEST")
++    past = open_line(c, 813, "2025-04-01", "2025-04-03", MCR, start=5070)
++    sent(c, "ZZ00T0813C002", "2026-05-28", payer="MEDICARE TEST REGION")
++    newer_835(c)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, k) for k in (key, late, exported, slow)] == [None] * 4
++    assert where(kind.conn, past) == ("past_window", "2026-04-01", 9000)
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["waiting_n"], r["waiting_cents"], r["waiting_charge_cents"]) == (0, 4, 36000, 0)
++    row = next(x for x in sc.money_table(kind.conn, "2026-06-10")["latest"]["rows"] if x["key"] == "never_answered")
++    assert any("4 lines billed and not yet due an answer" in w and "about $360 at the usual payment" in w for w in row["notes"]), row["notes"]
++
++
++def test_NA3_guard_a_resend_whose_answer_is_overdue_is_a_gap_and_a_listed_one_stays_listed(kind):
++    """Sent again on Mar 2, 2026, the claim's answer was due Apr 1; the 835s on file reach Jun 5: a gap with no item on Jun
++    10. A claim not yet due that an item already lists stays listed. A void sent on May 28 is no send: a claim sent Mar 2
++    and voided since is due Apr 1 and a gap too."""
++    c = kind.conn
++    key = open_line(c, 803, "2026-01-05", "2026-01-06", BCT)
++    sent(c, "ZZ00T0803C001", "2026-01-08", payer="BLUE CROSS TEST")
++    sent(c, "ZZ00T0803C002", "2026-03-02", payer="BLUE CROSS TEST")
++    voided = open_line(c, 814, "2026-01-05", "2026-01-06", BCT, start=5080)
++    sent(c, "ZZ00T0814C001", "2026-03-02", payer="BLUE CROSS TEST")
++    sent(c, "ZZ00T0814C001", "2026-05-28", payer="BLUE CROSS TEST", freq="8")
++    listed = open_line(c, 804, "2026-01-05", "2026-01-06", BCT, start=5020)
++    sent(c, "ZZ00T0804C002", "2026-05-28", payer="BLUE CROSS TEST")
++    add_item(c, "F-na3-listed", signal="NO_ANSWER", category="denial", patient_control_number="ZZ00T0804C002",
++             service_date="2026-01-05", procedure_code="99213", payer_group="Anthem / BCBS", appeal_deadline="2028-04-04")
++    newer_835(c)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, key) == ("gap", "2028-04-05", 9000)
++    assert where(kind.conn, voided)[:2] == ("gap", "2028-04-05")
++    assert where(kind.conn, listed)[0] == "listed"
++    assert holding(a) == {"no_item": (2, 18000)}
++    assert a["rows"]["never_answered"]["waiting_n"] == 0
++
++
++def test_NA3_a_claim_due_after_productions_last_day_is_a_gap_that_cannot_be_checked(kind):
++    """EMA alone knows the claim (no 837): charged Apr 20, 2026, its answer is due Jun 4 (G8's 45 days), and EMA's
++    Production report reaches only Jun 1. On Jun 10 the line stays a gap with its dollars, named as one the feeds cannot
++    check yet (blindness is loud: never dropped, never waiting forever on a stalled feed). A claim charged Apr 1 (due May
++    16) is a plain gap: Production shows no answer through Jun 1. A claim sent on Mar 2 (due Apr 1) whose payer's 835s on
++    file stop on Feb 5 cannot be checked either."""
++    c = kind.conn
++    behind = open_line(c, 805, "2026-04-17", "2026-04-20", BCT)
++    plain = open_line(c, 806, "2026-03-30", "2026-04-01", BCT, start=5030)
++    stopped = open_line(c, 810, "2026-01-05", "2026-01-06", BCT, start=5040)
++    sent(c, "ZZ00T0810C001", "2026-03-02", payer="BLUE CROSS TEST")
++    production(c, "2026-06-01")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, k)[0] for k in (behind, plain, stopped)] == ["gap"] * 3
++    assert holding(a) == {"feed_behind": (2, 18000), "no_item": (1, 9000)}
++
++
++def test_NA3_the_audit_waits_g8s_charge_to_answer_time_not_the_835s_service_to_answer_time(kind):
++    """Blue Cross answers its 835s 15 days after the service, and Production has too few claims to measure its time from
++    charge to answer (45 days). A claim EMA alone knows, charged May 5, 2026, is due Jun 19 by G8's clock: on Jun 10 it is
++    counted apart as not yet due (before: a gap after 30 days). A line no usual payment sizes waits with its charge, and
++    one at the year's end waits into the next year."""
++    c = kind.conn
++    c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:turnaround', ?)",
++              ('{"groups": {"Anthem / BCBS": {"svc_p95": 15, "n": 20}}}',))
++    key = open_line(c, 807, "2026-05-04", "2026-05-05", BCT)
++    ema_line(c, 808, svc="2026-05-04", cpt="99215", bill="ZZ00T0808", first_charge_posted="2026-05-05", charges=25000,
++             ins_charges=25000, balance=25000, **BCT)
++    production(c, "2026-06-10")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, key) is None
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["waiting_n"], r["waiting_cents"], r["waiting_charge_cents"]) == (0, 2, 9000, 25000)
++    year_end = open_line(kind.conn, 809, "2026-12-18", "2026-12-20", BCT, start=5040)
++    production(kind.conn, "2027-01-02")
++    a = audit(kind.conn, "2027-01-02")
++    assert where(kind.conn, year_end) is None and a["rows"]["never_answered"]["waiting_n"] == 1
+-- 
+2.43.0
+

@@ -1,0 +1,337 @@
+From 0048b2bccac1d435e7912d47672f2a58a3498447 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:44:26 +0000
+Subject: [PATCH 1/4] Money on the table: a line never answered is dated as
+ detection dates its item (NA2)
+
+The self-audit's rule for money never answered now dates each line by the call G8 dates
+its item by (ema_checks.never_answered_dates, with G8's own wait, g8_due): Medicare's
+year from the date of service is firm and moves off a weekend to the payer's own last
+day; a claim first charged after the first-filing limit, or one EMA shows rejected before
+the payer or never sent, ends with the limit; a claim charged on time runs the payer's
+appeal window past the limit, as before. The line is on the table up to the last day its
+item is worked (states.windows), then counted past its window. Before, every line added
+the appeal window to the limit, so these lines stayed gaps for months after their items
+had expired. G8 calls the same helper, with the results it gave before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/ema_checks.py            |  67 ++++++++---
+ remitwatch/selfcheck.py             |  24 +++-
+ tests/test_audit_unanswered_more.py | 167 ++++++++++++++++++++++++++++
+ 3 files changed, 235 insertions(+), 23 deletions(-)
+ create mode 100644 tests/test_audit_unanswered_more.py
+
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index f392426c..e967dc6c 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -2102,6 +2102,46 @@ def _filing(grp: str | None, kind: str | None, svc: str | None, payer: str | Non
+     return (window_end(svc, rule) if svc else None) or _add(svc, rule["days"]), limit
+ 
+ 
++def g8_due(groups: dict, grp: str | None, charged: str | None) -> tuple[int, str | None]:
++    """G8's wait for a payer's answer to an EMA claim, and the day that answer is due: from the claim's first charge posting,
++    the longer of NO_ANSWER_DAYS and the payer group's 95th percentile from charge to first answer (groups: the stored
++    turnaround's 'groups'; DEFAULT_TURNAROUND for a group not measured). The self-audit waits for its lines by this call."""
++    p95 = int(_by_group(groups, grp, {}).get("charge_p95") or DEFAULT_TURNAROUND) if groups else DEFAULT_TURNAROUND
++    return p95, _add(charged, max(NO_ANSWER_DAYS, p95))
++
++
++def never_answered_dates(grp: str | None, kind: str | None, svc: str | None, payer: str | None, charged: str | None,
++                         due: str | None, *, reached: bool = True) -> dict:
++    """The dates of a claim no payer answered, as G8 (unanswered_claims) dates its item; the self-audit dates its lines of
++    money never answered by the same call (selfcheck._cov_unanswered), so the two never drift apart. From the date of
++    service: the first-filing limit (file_by: codes.filing_rule with the payer's name) and its words (limit), the shortest
++    common limit where the payer's own is not known (early), and the payer's own last day where it is later than file_by
++    (legal: Medicare's moves off a weekend or Federal holiday). A claim charged on time (`charged`: its first charge
++    posting, by the earliest limit, else by file_by), not Medicare's, that went to the payer (`reached`: False for a claim
++    EMA shows rejected before the payer or never sent) is timely: past the first-filing date the payer still owes a claim
++    it has, and most take proof of timely filing for one they have no record of, so its date runs the payer's appeal
++    window (ap) past the later of that limit and the day its answer was due (`due`), with that window's own last day as
++    legal (PM case C45). Any other claim is dated by the limit: Medicare's year from the date of service is firm, and a
++    claim first charged after the limit, or that never reached the payer, has no answer to dispute. 'last': the last day
++    its item is worked (states.windows: its date, the payer's own limit and the first-filing limit, the latest of them);
++    the item expires the day after."""
++    rule_f = filing_rule(grp, kind, payer_name=payer)
++    file_by, limit = _filing(grp, kind, svc, payer)
++    early = _add(svc, rule_f["earliest"]) if rule_f.get("earliest") else None
++    first_legal = _legal_deadline(svc, rule_f)
++    legal = first_legal if first_legal and file_by and first_legal > file_by else None
++    deadline, ap = file_by, None
++    timely = bool(reached and kind != "medicare" and file_by and charged and charged <= (early or file_by))
++    if timely:
++        ap = appeal_rule(grp, kind, payer_name=payer)     # the plan's state by its name, as the 837 pass reads it (fx-windows r2-1)
++        start = max(file_by, due or file_by)
++        deadline = _add(start, ap["days"])
++        legal = _legal_deadline(start, ap)
++    last = max((d for d in (deadline, legal, file_by, first_legal) if d), default=None)
++    return {"file_by": file_by, "limit": limit, "early": early, "legal": legal, "deadline": deadline, "timely": timely,
++            "ap": ap, "last": last}
++
++
+ def _sends_837(conn: sqlite3.Connection, claim_ids: Iterable[str]) -> dict[str, list[dict]]:
+     """#694: the 837 sends of these claims, {claim id: [send]}: each send's payer group (by its payer's name, as detection
+     reads an 837's payer), whether its payer id is the VA's network, its place of service, its rendering clinician (2310B)
+@@ -2862,8 +2902,7 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+     for (lk, svc0, fc, charges, bal, _ans, _fl, grp, kind, payer, fac, bill, nk, ins_chg) in rows:
+         if not ins_chg:
+             continue
+-        p95 = int(_by_group(tat, grp, {}).get("charge_p95") or DEFAULT_TURNAROUND) if tat else DEFAULT_TURNAROUND
+-        due = _add(fc, max(NO_ANSWER_DAYS, p95))
++        p95, due = g8_due(tat, grp, fc)
+         if not due or due > prod:
+             continue
+         lp = _by_group(last, grp, None)
+@@ -2912,23 +2951,17 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+         codes = sorted({ln[1] for ln in ls if ln[1]})
+         label = ", ".join(codes[:5]) + ("…" if len(codes) > 5 else "")
+         grp, kind = c["group"], c["kind"]
+-        file_by, limit = _filing(grp, kind, c["svc"], c["payer"])
++        # its dates (never_answered_dates, which the self-audit dates its lines by too): charged on time, past the
++        # first-filing limit the payer still owes a claim it has, and most take proof of timely filing for one they have no
++        # record of (Medicare's year from the date of service is firm). As the weekly exports' path does, the date then runs
++        # the payer's appeal window past that limit, so the item never expires on it (PM case C45)
++        nd = never_answered_dates(grp, kind, c["svc"], c["payer"], c["fc"], c["due"])
++        file_by, limit, early, legal = nd["file_by"], nd["limit"], nd["early"], nd["legal"]
+         waited = _days(c["fc"], prod)
+         expected = _priced(rate, grp, [(ln[1], ln[0], ln[3]) for ln in ls if (ln[2] or 0) > 0])
+-        # charged on time: past the first-filing limit the payer still owes a claim it has, and most take proof of timely
+-        # filing for one they have no record of (Medicare's year from the date of service is firm). As the weekly exports'
+-        # path does, the date runs the payer's appeal window past that limit, so the item never expires on it (PM case C45)
+-        rule_f = filing_rule(grp, kind, payer_name=c["payer"])
+-        early = _add(c["svc"], rule_f["earliest"]) if rule_f.get("earliest") else None
+-        # the payer's own last day beside the first-filing date where later (Medicare's moves off a weekend or Federal holiday)
+-        legal = _legal_deadline(c["svc"], rule_f)
+-        legal = legal if legal and file_by and legal > file_by else None
+-        deadline, basis = file_by, f"If the payer has no record of the claim, it must reach the payer by this date: {limit}"
+-        if kind != "medicare" and file_by and c["fc"] and c["fc"] <= (early or file_by):
+-            ap = appeal_rule(grp, kind, payer_name=c["payer"])     # the plan's state by its name, as the 837 pass reads it (fx-windows r2-1)
+-            start = max(file_by, c["due"] or file_by)
+-            deadline = _add(start, ap["days"])
+-            legal = _legal_deadline(start, ap)
++        deadline, basis = nd["deadline"], f"If the payer has no record of the claim, it must reach the payer by this date: {limit}"
++        if nd["timely"]:
++            ap = nd["ap"]
+             by = f"by {early} where you can, and by {file_by} at the latest" if early else f"by {file_by}"
+             basis = (f"Charged on time ({c['fc']}). If the payer has no record of it, send it again {by}, the first-filing limit "
+                      f"({limit}); after that, most payers take proof of timely filing (EMA's submission date, or the clearinghouse's "
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c9c434b0..cac5653d 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6436,10 +6436,14 @@ def _cov_timely(facts: _Facts, idx: dict) -> list[dict]:
+ 
+ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     """Unanswered claims (answer key R7, R11, simplified): a 2025+ EMA line billed to insurance with no answer in EMA or in
+-    the 835 archive, older than the payer's answer time (at least 30 days), inside the first-filing limit plus the payer's
+-    window for a claim sent in time (a line past it is counted past its window). Worth the payer's usual payment, up to
+-    EMA's amount (said beside it: the owner's choice 2); with no usual payment on file it is counted with EMA's amount as
+-    its charge (in the lines, not in the dollars)."""
++    the 835 archive, older than the payer's answer time (at least 30 days), up to the last day its item is worked, as
++    detection dates that item (ema_checks.never_answered_dates, G8's own call, from the line's date of service and first
++    charge: Medicare's year from the date of service is firm; a claim charged after the first-filing limit, or that
++    EMA shows rejected before the payer or never sent, ends with the limit; one charged on time runs the payer's appeal
++    window past it; NA2). A line past that day is counted past its window. Worth the payer's usual payment, up to EMA's
++    amount (said beside it: the owner's choice 2); with no usual payment on file it is counted with EMA's amount as its
++    charge (in the lines, not in the dollars)."""
++    from .ema_checks import g8_due, never_answered_dates
+     turn = meta_get(facts.conn, "ema:turnaround", {}) or {}
+     groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
+     out = []
+@@ -6454,8 +6458,16 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         wait = max(30, int(g.get("svc_p95") or g.get("p95") or 45)) if isinstance(g, dict) else 45
+         if (_days(e["first_charge"], facts.today) or 0) < wait:
+             continue
+-        appeal_days, filing_days = _windows(e["group"], e["kind"], **_rule_facts(plan=e.get("plan"), payer_name=e.get("payer")))
+-        deadline = _add(key[1], filing_days + appeal_days)
++        # the last day its item is worked, as detection dates the item (NA2): before, the payer's appeal window was added to
++        # every first-filing limit, so Medicare's firm year, a claim charged too late and one that never reached the payer
++        # stayed on the table for months after their items had expired
++        # (G8 dates a claim of several days by its first: each line here keeps its own date of service and first charge, the
++        # day a professional claim's limit runs from, so a later day's line outlives its claim's item as a gap, never early)
++        grp, kind = e["group"] or "Unknown", e["kind"] or "other"
++        known = {x for x in e["status"] if x not in (None, "none", "unknown")}
++        reached = not (known and known <= {"rejected", "not_sent"})
++        fc = e["first_charge"]
++        deadline = never_answered_dates(grp, kind, key[1], e["payer"], fc, g8_due(groups, grp, fc)[1], reached=reached)["last"]
+         usual = facts.usual.get((e["group"], key[2]))
+         amount = min(int(e["balance"]), int(e["charges"])) if e["charges"] > 0 else int(e["balance"])
+         cents = max(0, min(amount, int(usual) - max(0, int(e["ins_paid"])))) if usual else 0
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+new file mode 100644
+index 00000000..9b042cff
+--- /dev/null
++++ b/tests/test_audit_unanswered_more.py
+@@ -0,0 +1,167 @@
++"""
++Money on the table, claims no payer answered (the audit's side of NA2, NA3, NA5, NA6, NA10 and NA1c in
++plans/progress/money-gaps.md): the weekly self-audit's rule for money never answered (selfcheck._cov_unanswered) dates a
++line, waits for its answer, finds the item that lists it and reads its 835 lines as detection does, so that a line the
++worklist rightly leaves alone is never a gap, and a line no item works always is.
++
++Invented data only: made-up claim ids (ZZ00T...), payers and amounts (tests/test_selfcheck.py's builders). Every rule test
++runs on the server's file store, the compact store of the serverless host and that store's image opened again.
++"""
++from __future__ import annotations
++
++import os
++import sys
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import ema_checks as ec  # noqa: E402
++from tests.test_audit_money_rules import _env, audit, gaps, kind, usual  # noqa: E402,F401
++from tests.test_selfcheck import ema_line  # noqa: E402
++
++# the invented payers as EMA names them on its lines (payer group, kind, primary payer), and their 835 names for the usual
++# payment (remit's payer and payer id)
++MCR = dict(payer_group="Medicare (other)", payer_kind="medicare", primary_payer="MEDICARE TEST REGION")
++BCT = dict(payer_group="Anthem / BCBS", payer_kind="commercial", primary_payer="BLUE CROSS TEST")
++TCO = dict(payer_group="Testcare Health", payer_kind="other", primary_payer="TESTCARE HEALTH")
++REMIT_AS = {"Medicare (other)": ("MEDICARE TEST REGION", "MT001"), "Anthem / BCBS": ("BLUE CROSS TEST", "BC001"),
++            "Testcare Health": ("TESTCARE HEALTH", "TC001")}
++
++
++def open_line(c, n: int, svc: str, charged: str, payer: dict, *, cpt: str = "99213", start: int | None = None, **kw) -> str:
++    """An EMA claim (link n, bill ZZ00T<n>) of one $150 line no payer answered, charged on `charged`, and its payer's usual
++    $90 for the code (four paid lines in February 2026). Returns the line's key in the audit."""
++    name, pid = REMIT_AS[payer["payer_group"]]
++    usual(c, cpt, payer=name, payer_id=pid, start=start if start is not None else 4000 + n * 4)
++    ema_line(c, n, svc=svc, cpt=cpt, bill=f"ZZ00T{n:04d}", first_charge_posted=charged, **dict(payer, **kw))
++    return f"ZZ00T{n:04d}|{svc}|{cpt}"
++
++
++def where(c, key: str) -> tuple | None:
++    """The newest audit's list that holds a line (gap, listed, held or past_window), with its last day and its dollars."""
++    for lst in ("gap", "listed", "held", "past_window"):
++        for g in gaps(c, lst=lst):
++            if g["key"] == key:
++                return lst, g["deadline"], g["cents"]
++    return None
++
++
++# ============================================================================== NA2: dated as detection dates its item
++def test_NA2_the_helper_gives_g8s_dates_and_the_last_day_its_item_is_worked():
++    """ema_checks.never_answered_dates, the one call G8 and the audit date a claim no payer answered by: Medicare's year from
++    the date of service is firm, moved off a weekend to the payer's own last day; a claim charged after the limit, or that
++    never reached the payer, is dated by the limit; one charged on time runs the payer's appeal window past it."""
++    nd = ec.never_answered_dates("Medicare (other)", "medicare", "2025-05-31", "MEDICARE TEST REGION", "2025-06-03", "2025-07-18")
++    assert (nd["file_by"], nd["legal"], nd["deadline"], nd["timely"], nd["last"]) == ("2026-05-31", "2026-06-01", "2026-05-31",
++                                                                                       False, "2026-06-01")
++    nd = ec.never_answered_dates("Anthem / BCBS", "commercial", "2026-01-05", "BLUE CROSS TEST", "2026-04-20", "2026-06-04")
++    assert (nd["file_by"], nd["deadline"], nd["timely"], nd["last"]) == ("2026-04-05", "2026-04-05", False, "2026-04-05")
++    nd = ec.never_answered_dates("Anthem / BCBS", "commercial", "2026-01-05", "BLUE CROSS TEST", "2026-01-07", "2026-02-21",
++                                 reached=False)
++    assert (nd["deadline"], nd["timely"], nd["last"]) == ("2026-04-05", False, "2026-04-05")
++    nd = ec.never_answered_dates("Anthem / BCBS", "commercial", "2026-01-05", "BLUE CROSS TEST", "2026-01-07", "2026-02-21")
++    assert (nd["deadline"], nd["legal"], nd["timely"], nd["last"]) == ("2028-04-04", "2028-04-05", True, "2028-04-05")
++    # the payer's own limit not known: only a claim charged by the shortest common limit (90 days) was surely on time
++    nd = ec.never_answered_dates("Testcare Health", "other", "2025-06-02", "TESTCARE HEALTH", "2025-09-15", "2025-10-30")
++    assert (nd["early"], nd["deadline"], nd["timely"], nd["last"]) == ("2025-08-31", "2026-06-02", False, "2026-06-02")
++    nd = ec.never_answered_dates("Testcare Health", "other", "2025-06-02", "TESTCARE HEALTH", "2025-08-29", "2025-10-13")
++    assert (nd["deadline"], nd["timely"], nd["last"]) == ("2026-11-29", True, "2026-11-29")
++    # nothing to date by: no date of service
++    assert ec.never_answered_dates("Testcare Health", "other", None, None, None, None)["last"] is None
++
++
++def test_NA2_a_medicare_claim_is_past_its_window_a_year_after_its_service(kind):
++    """Medicare's year from the date of service is firm: a line of Apr 1, 2025 charged on time and never answered is past its
++    window on Jun 10, 2026 (its item expired after Apr 1, 2026), never a gap. Before: the audit added the appeal window to
++    the year and counted it a gap until late July."""
++    key = open_line(kind.conn, 701, "2025-04-01", "2025-04-03", MCR)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, key) == ("past_window", "2026-04-01", 9000)
++    assert a["rows"]["never_answered"]["gap_n"] == 0
++    assert (a["past_window"]["never_answered"]["n"], a["past_window"]["never_answered"]["cents"]) == (1, 9000)
++
++
++def test_NA2_a_medicare_year_that_ends_on_a_weekend_runs_to_the_next_workday(kind):
++    """A line of May 31, 2025: Medicare's year ends on Sunday, May 31, 2026, and its own last day is Monday, June 1. On
++    June 1 the line is still a gap with that day; on June 2 it is past its window."""
++    key = open_line(kind.conn, 702, "2025-05-31", "2025-06-03", MCR)
++    kind.reopen()
++    audit(kind.conn, "2026-06-01")
++    assert where(kind.conn, key) == ("gap", "2026-06-01", 9000)
++    audit(kind.conn, "2026-06-02")
++    assert where(kind.conn, key) == ("past_window", "2026-06-01", 9000)
++
++
++def test_NA2_a_medicare_claim_inside_its_year_and_at_the_year_end_stays_a_gap_until_its_last_day(kind):
++    """Inside its year a Medicare line is a gap dated by the year's end, never later: Aug 4, 2025 runs to Aug 4, 2026; a line
++    of Dec 31, 2025 runs to Dec 31, 2026 and is past its window on Jan 1, 2027."""
++    key = open_line(kind.conn, 703, "2025-08-04", "2025-08-06", MCR)
++    end = open_line(kind.conn, 704, "2025-12-31", "2026-01-02", MCR, start=4900)
++    kind.reopen()
++    audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, key) == ("gap", "2026-08-04", 9000)
++    audit(kind.conn, "2026-12-31")
++    assert where(kind.conn, end) == ("gap", "2026-12-31", 9000)
++    audit(kind.conn, "2027-01-01")
++    assert where(kind.conn, end)[:2] == ("past_window", "2026-12-31")
++
++
++def test_NA2_a_claim_first_charged_after_its_limit_is_dated_by_the_limit(kind):
++    """Blue Cross's 90 days from a service of Jan 5, 2026 end on Apr 5; the claim was first charged on Apr 20. Nothing proves
++    a timely filing, so its item is dated Apr 5 and the line is past its window on Jun 25. Before: the audit ran the 24-month
++    appeal window past the limit and counted it a gap."""
++    key = open_line(kind.conn, 705, "2026-01-05", "2026-04-20", BCT)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-25")
++    assert where(kind.conn, key) == ("past_window", "2026-04-05", 9000)
++    assert a["rows"]["never_answered"]["gap_n"] == 0
++
++
++def test_NA2_a_claim_rejected_before_the_payer_is_dated_by_the_limit(kind):
++    """EMA shows the claim rejected (it never reached the payer): no appeal runs past the limit of Apr 5, 2026. A service
++    whose rejected claim was sent again (a second EMA claim, pending) did reach the payer: it keeps the appeal window."""
++    key = open_line(kind.conn, 706, "2026-01-05", "2026-01-07", BCT, status_class="rejected")
++    again = open_line(kind.conn, 709, "2026-01-05", "2026-01-07", BCT, status_class="rejected", start=4960)
++    ema_line(kind.conn, 710, svc="2026-01-05", cpt="99213", bill="ZZ00T0709", first_charge_posted="2026-01-20",
++             status_class="pending", **BCT)
++    kind.reopen()
++    audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, key) == ("past_window", "2026-04-05", 9000)
++    assert where(kind.conn, again) == ("gap", "2028-04-05", 9000)
++
++
++def test_NA2_the_first_filing_limits_own_last_day_counts_where_it_is_the_latest(monkeypatch):
++    """The last day is the latest of the item's date, its payer's own limit and the first-filing limit with its own last
++    day, as states.windows keeps an item: a first-filing limit whose own last day falls after the appeal window keeps it."""
++    rule = ec.filing_rule("Anthem / BCBS", "commercial", payer_name="BLUE CROSS TEST")
++    real = ec._legal_deadline
++    monkeypatch.setattr(ec, "filing_rule", lambda *a, **k: rule)
++    monkeypatch.setattr(ec, "_legal_deadline", lambda day, r: "2031-01-02" if r is rule else real(day, r))
++    nd = ec.never_answered_dates("Anthem / BCBS", "commercial", "2026-01-05", "BLUE CROSS TEST", "2026-01-07", "2026-02-21")
++    assert (nd["timely"], nd["deadline"], nd["last"]) == (True, "2028-04-04", "2031-01-02")
++
++
++def test_NA2_a_payer_whose_limit_is_not_known_dates_a_late_charge_by_the_longest_limit(kind):
++    """Testcare (its limit not known): charged Sep 15, 2025 for a service of Jun 2, after the shortest common limit (90 days,
++    Aug 31). It is dated by the longest (Jun 2, 2026) and is past its window on Jun 10, 2026."""
++    key = open_line(kind.conn, 707, "2025-06-02", "2025-09-15", TCO)
++    kind.reopen()
++    audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, key) == ("past_window", "2026-06-02", 9000)
++
++
++def test_NA2_guard_a_claim_charged_on_time_stays_a_gap_to_the_payers_own_last_day(kind):
++    """Charged two days after its service, a Blue Cross claim is timely: its item runs the payer's appeal window past the
++    limit, to Apr 4, 2028, and the payer's own last day for it, Apr 5, 2028. The line stays a gap with that day, and a line
++    of the same claim with a second code is dated the same. One charged on time but late in the limit (Mar 20) is due an
++    answer after the limit (G8's 45 days: May 4), and the appeal window runs from that day: May 4, 2028."""
++    key = open_line(kind.conn, 708, "2026-01-05", "2026-01-07", BCT)
++    two = open_line(kind.conn, 708, "2026-01-05", "2026-01-07", BCT, cpt="11102", start=4950)
++    late = open_line(kind.conn, 711, "2026-01-05", "2026-03-20", BCT, start=4970)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, key) == ("gap", "2028-04-05", 9000)
++    assert where(kind.conn, two)[:2] == ("gap", "2028-04-05")
++    assert where(kind.conn, late) == ("gap", "2028-05-04", 9000)
++    assert a["rows"]["never_answered"]["gap_n"] == 3
++
+-- 
+2.43.0
+
