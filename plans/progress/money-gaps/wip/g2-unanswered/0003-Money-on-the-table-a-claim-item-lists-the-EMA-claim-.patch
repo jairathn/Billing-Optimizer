@@ -1,4 +1,4 @@
-From 8382cea9439a9c57ab98ec56e35a23fa93aac3d4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:48:48 +0000
 Subject: [PATCH 03/10] Money on the table: a claim item lists the EMA claim it
@@ -20,7 +20,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 49 insertions(+), 3 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index ec58dc6a..f891cb36 100644
+index ec58dc6a74333f0899d477ad7a5b019af23af239..f891cb36ffeb5737d0ea2786bbc60d18b5a5c857 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -4815,7 +4815,8 @@ def _item_index(conn: sqlite3.Connection) -> dict:
@@ -48,7 +48,7 @@ index ec58dc6a..f891cb36 100644
              by_whole[b].append(entry)
          if sig == "REMIT_NOT_POSTED" and tk:
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index 175c2956..883aaecc 100644
+index 175c2956e3b78ea20769508168ac7bebec00651a..883aaeccd1bba9a123e2893c9f9ee75ba9c79585 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -283,3 +283,45 @@ def test_NA3_the_audit_waits_g8s_charge_to_answer_time_not_the_835s_service_to_a

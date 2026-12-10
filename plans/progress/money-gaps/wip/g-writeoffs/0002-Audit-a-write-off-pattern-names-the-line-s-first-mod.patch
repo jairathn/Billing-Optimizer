@@ -1,4 +1,4 @@
-From c2c6185fc8ea0d6b02745654be8d3fd3d2e202d6 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:42:16 +0000
 Subject: [PATCH 2/4] Audit: a write-off pattern names the line's first
@@ -21,7 +21,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 50 insertions(+), 3 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 862753be..8208eef1 100644
+index 862753be34164b3dce7b6e183774064b5b981a93..8208eef121ad71ea5293d2641b96dd0a10f339ce 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5959,6 +5959,17 @@ class _Facts:
@@ -65,7 +65,7 @@ index 862753be..8208eef1 100644
          # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
          # what is left beyond it: _one_per_kind)
 diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
-index 92d8971a..0af5d425 100644
+index 92d8971a46ff26a00fa533bddd8e6493bc6cda71..0af5d425ac50f0fff84eb784d202724ba98f57fa 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
 @@ -1,7 +1,8 @@

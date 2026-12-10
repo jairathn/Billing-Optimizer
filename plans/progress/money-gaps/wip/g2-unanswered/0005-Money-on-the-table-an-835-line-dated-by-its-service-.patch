@@ -1,4 +1,4 @@
-From 013cd89e4abf41c56167e653ee38df4dc8eda845 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:08:16 +0000
 Subject: [PATCH 05/10] Money on the table: an 835 line dated by its service
@@ -21,7 +21,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 120 insertions(+), 22 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 7cf2a560..6c1eac92 100644
+index 7cf2a560aecdd06f2212d88208aad7e94da39ba3..6c1eac92bc0c9e2c05c51278146a83862fe39119 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -86,6 +86,8 @@ from collections import Counter, defaultdict
@@ -128,7 +128,7 @@ index 7cf2a560..6c1eac92 100644
              for tk, is_np, pcn, b, svc, above, st, has_lines in conn.execute(CLAIM_MONEY_TK_SQL):
                  if above and str(svc or "") >= SERVICE_FROM and (is_np or not has_lines):
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index c418ccfa..b38839b8 100644
+index c418ccfa9cf668b41cc3886079a1be119bf5c11a..b38839b89ee5e3e22980ba333fe9e73099ee98d3 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

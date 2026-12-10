@@ -1,4 +1,4 @@
-From 54065043da7cfc4ad354806915a155606c74c271 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:10:57 +0000
 Subject: [PATCH 7/8] Money on the table: a supplement's answer after a
@@ -31,7 +31,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 172 insertions(+), 48 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 02fb0adf..ae569be3 100644
+index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b68359d69d73 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7478,43 +7478,45 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
@@ -265,7 +265,7 @@ index 02fb0adf..ae569be3 100644
  
  
 diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
-index 4dff12f4..bd71eccc 100644
+index 4dff12f4b740e33f6e96ae665ff3353615774ca1..bd71ecccb328795bc32dd9e1f1a1d6cc2bc691c3 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
 @@ -9,7 +9,8 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own

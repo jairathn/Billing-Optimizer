@@ -1,4 +1,4 @@
-From ccbfb88c4c0fe53979e076eac5c3d1bb346ff6d0 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:09:35 +0000
 Subject: [PATCH 4/6] Audit and detection: one Medicaid test for the second
@@ -37,7 +37,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  4 files changed, 176 insertions(+), 6 deletions(-)
 
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index afb698f4..ad9d6e16 100644
+index afb698f46792ea73e8bf95cd3518586d22ff072f..ad9d6e16f907a9ebccabf7a870f252e50d4be568 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -15726,11 +15726,13 @@ class Detector:
@@ -58,7 +58,7 @@ index afb698f4..ad9d6e16 100644
                  # and the member cannot be billed: no money to chase (the answer key's R3)
                  self.ema_counts["snb_medicaid_second"] += 1
 diff --git a/remitwatch/ema_reports.py b/remitwatch/ema_reports.py
-index c49c0d49..39772bb5 100644
+index c49c0d490c4c3963e8763614f73058194e9ede82..39772bb5aba5b631b619daac95eab10e011bed23 100644
 --- a/remitwatch/ema_reports.py
 +++ b/remitwatch/ema_reports.py
 @@ -1326,6 +1326,24 @@ def payer_group_of(conn: sqlite3.Connection, ema_payer: str | None) -> tuple[str
@@ -87,7 +87,7 @@ index c49c0d49..39772bb5 100644
      """Map an EMA payer name to VA Community Care when at least 20 of its weekly-export rows carry a payer id and at least
      90% of those are VA network ids (VA_PAYER_IDS). The map is kept in meta ema:payer_aliases_learned, so it survives the
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 3bc7735d..e9b70e89 100644
+index 3bc7735d1080e22b0833ce269ea940e46c2c5d65..e9b70e89f7abc94357923bbab5ffccf80ca25bcf 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7106,8 +7106,9 @@ def _by_whole_check(facts: _Facts, lines: list[dict]) -> list[dict]:
@@ -126,7 +126,7 @@ index 3bc7735d..e9b70e89 100644
          if SELF_PAY.search(" ".join(str(second).split())):
              # the patient named as the second payer (self pay, cash, no insurance): no payer to bill, its 209 money no
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index aade2a57..c0b04e43 100644
+index aade2a5784cd59e475d35a5957dfd3a844d92e3f..c0b04e434129ce02e6d5d6f06cdc564ea329681d 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
 @@ -209,6 +209,68 @@ def test_SB15_one_pattern_for_both_sides():

@@ -1,4 +1,4 @@
-From 13f9ff4b9b5d5a23a8dbbfcd81fcb04e6da828f4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:58:32 +0000
 Subject: [PATCH 2/7] Audit: a claim's reason never denies a line put on the
@@ -25,7 +25,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 70 insertions(+), 5 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 832a7464..c1f97257 100644
+index 832a7464388cb63ed7d004a9cff5f712ffac1bbe..c1f97257ac83cdf14269493079281802b53ec3b6 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6283,8 +6283,9 @@ LATER_ANSWER = ("2", "20", "3", "21")       # a second or third payer's answers
@@ -61,7 +61,7 @@ index 832a7464..c1f97257 100644
                        AND (d.line_key IS NOT NULL OR cd.claim_key IS NOT NULL)"""):
              key = (b, str(svc)[:10], code)
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index 7f6c6134..42403b9d 100644
+index 7f6c6134bd5240576b274857648557221720df1d..42403b9d3b5eeddea4fb509a9c6bdece559265a9 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
 @@ -1,7 +1,8 @@

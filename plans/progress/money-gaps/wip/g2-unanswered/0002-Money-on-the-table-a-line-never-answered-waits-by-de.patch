@@ -1,4 +1,4 @@
-From 876899c9390b337e50f08ac6a4b2357d90ced5eb Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:46:40 +0000
 Subject: [PATCH 02/10] Money on the table: a line never answered waits by
@@ -26,7 +26,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  3 files changed, 202 insertions(+), 11 deletions(-)
 
 diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
-index e967dc6c..c1698994 100644
+index e967dc6c137a23fb611a8df1b7a9fde80ba98d08..c1698994bd8142e2d116edb0d2a238b8cd761a25 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
 @@ -2110,6 +2110,15 @@ def g8_due(groups: dict, grp: str | None, charged: str | None) -> tuple[int, str
@@ -46,7 +46,7 @@ index e967dc6c..c1698994 100644
                           due: str | None, *, reached: bool = True) -> dict:
      """The dates of a claim no payer answered, as G8 (unanswered_claims) dates its item; the self-audit dates its lines of
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index cac5653d..ec58dc6a 100644
+index cac5653d3b75c96c6e6815847ae9326bbbc614ab..ec58dc6a74333f0899d477ad7a5b019af23af239 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5131,6 +5131,8 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
@@ -200,7 +200,7 @@ index cac5653d..ec58dc6a 100644
          out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
                     "does not chase these codes' takebacks; not counted.")
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index 9b042cff..175c2956 100644
+index 9b042cff1003d49166b25c128c5cf07e9494be32..175c2956e3b78ea20769508168ac7bebec00651a 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -15,8 +15,9 @@ import sys

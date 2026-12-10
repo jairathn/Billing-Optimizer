@@ -1,4 +1,4 @@
-From fc7290b8f7efec1e70ec36a90a84d5300429cce6 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 06:57:58 +0000
 Subject: [PATCH 6/8] Money on the table: a takeback of a payment no 835 on
@@ -38,7 +38,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 126 insertions(+), 33 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index d5e20e86..02fb0adf 100644
+index d5e20e866097775a51f8ea06ee89378e0d875883..02fb0adffdf2d01e6616711a2c9124dda10536f0 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7466,22 +7466,26 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
@@ -185,7 +185,7 @@ index d5e20e86..02fb0adf 100644
  
  
 diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
-index 9e5a8b21..4dff12f4 100644
+index 9e5a8b21be3b3a54964354d66b952c80ffa6e0db..4dff12f4b740e33f6e96ae665ff3353615774ca1 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
 @@ -8,7 +8,8 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own

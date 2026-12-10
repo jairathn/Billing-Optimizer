@@ -1,0 +1,52 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c9c434b0f26b8cb8a837679b465275ecc847a380..81c10dff55bb9a974e9e55a5f0de83a536672bb1 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5866,13 +5866,17 @@ class _Facts:
+             pat_sql = "COALESCE(l.pat_paid_joined, 0)" if "pat_paid_joined" in ecols else "0"
+             join_sql = "l.pat_join" if "pat_join" in ecols else "NULL"
+             allowed_sql = "COALESCE(l.allowed, 0)" if "allowed" in ecols else "0"
++            # every adjustment on the line, contractual or not (what is left of the charge beyond them and the insurance
++            # money is on the patient's side: paid, adjusted there, or owed)
++            adj_sql = ("COALESCE(l.contractual, 0) + COALESCE(l.noncontractual, 0)"
++                       if {"contractual", "noncontractual"} <= ecols else "COALESCE(l.nonroutine, 0)")
+             for (bill, link, svc, cpt, grp, kind, second, charges, ins_charges, ins, bal, nonroutine, den_first, first_ans,
+-                 last_paid, status_class, fac, answers, first_charge, payer, plan, pat, pat_join, allowed) in conn.execute(
++                 last_paid, status_class, fac, answers, first_charge, payer, plan, pat, pat_join, allowed, adjusted) in conn.execute(
+                     f"""SELECT l.bill, l.link, l.svc, l.cpt, l.payer_group, l.payer_kind, l.secondary_payer, COALESCE(l.charges, 0),
+                               COALESCE(l.ins_charges, 0), COALESCE(l.ins_paid, 0), COALESCE(l.balance, 0), COALESCE(l.nonroutine, 0),
+                               l.denial_first_posted, {first_sql}, l.last_ins_paid, l.status_class, COALESCE(l.facility, 0),
+                               {line_answered_sql('l')}, l.first_charge_posted, l.primary_payer, l.plan, {pat_sql}, {join_sql},
+-                              {allowed_sql}
++                              {allowed_sql}, {adj_sql}
+                        FROM ema_lines l WHERE l.svc >= ?""", (SERVICE_FROM,)):
+                 key = (bill or self.bill_of_link.get(int(link)) or f"link:{link}", str(svc)[:10], cpt or "")
+                 e = self.ema.get(key)
+@@ -5881,10 +5885,10 @@ class _Facts:
+                                          "plan": (plan or "").strip() or None, "charges": 0, "ins_charges": 0,
+                                          "ins_paid": 0, "balance": 0, "nonroutine": 0, "den_first": None, "first_ans": None,
+                                          "last_paid": None, "status": set(), "facility": False, "answers": 0, "first_charge": None,
+-                                         "pat_paid": 0, "several": False, "allowed": 0}
++                                         "pat_paid": 0, "several": False, "allowed": 0, "adjusted": 0}
+                 e["links"].append(link)
+                 for k, v in (("charges", charges), ("ins_charges", ins_charges), ("ins_paid", ins), ("balance", bal),
+-                             ("nonroutine", nonroutine), ("answers", answers), ("pat_paid", pat)):
++                             ("nonroutine", nonroutine), ("answers", answers), ("pat_paid", pat), ("adjusted", adjusted)):
+                     e[k] += v or 0
+                 e["several"] = e["several"] or pat_join == "several"
+                 e["allowed"] = max(e["allowed"], int(allowed or 0))
+@@ -6332,8 +6336,12 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # the money in: EMA's, or the 835s' when they show more (a payment EMA never posted, or one too recent to check)
+         r835 = facts.paid_net(key) or 0
+         got = max(int(e["ins_paid"]), r835)
+-        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's
+-        moved = max(facts.patient_share(key, grp), max(0, int(e["allowed"]) - int(e["ins_paid"])))
++        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's. EMA's allowed amount
++        # beyond the insurance money is the patient's only as far as EMA left it on the patient's side (what no payer paid
++        # and no adjustment wrote off): a priced denial EMA wrote off (allowed, nothing paid, a reason of the payer's own)
++        # left nothing there, and its allowed amount is the denied money itself
++        left = max(0, int(e["charges"]) - int(e["ins_paid"]) - int(e["adjusted"]))
++        moved = max(facts.patient_share(key, grp), min(max(0, int(e["allowed"]) - int(e["ins_paid"])), left))
+         if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
+                 or (e["last_paid"] and e["last_paid"] > e["den_first"])):
+             continue

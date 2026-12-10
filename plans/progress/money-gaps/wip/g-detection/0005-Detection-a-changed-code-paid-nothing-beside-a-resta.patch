@@ -1,4 +1,4 @@
-From 062d669fe3a5c03679991418629cd0011d21e661 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 08:03:13 +0000
 Subject: [PATCH 5/5] Detection: a changed code paid nothing beside a restated
@@ -30,7 +30,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 177 insertions(+), 2 deletions(-)
 
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 05d017b9..df25449d 100644
+index 05d017b9bc38e0db247b319dc4b289eff3c19571..df25449dd002cd147ff841ea52a76039482a94dd 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -6913,8 +6913,9 @@ class Detector:
@@ -76,7 +76,7 @@ index 05d017b9..df25449d 100644
          """Whether a reducible procedure the payer cut as a second one (ranked below another on its claim by what was
          allowed) rightly was the second one. The payer's own ranking decides: it was the payer's error only when the same
 diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
-index 128dbf53..93842eed 100644
+index 128dbf53b7af4b4711ac1100f2a2d95e8e7f2bdc..93842eed326824304d23e97a1c3d5d252e6eafef 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
 @@ -12,6 +12,11 @@ held.

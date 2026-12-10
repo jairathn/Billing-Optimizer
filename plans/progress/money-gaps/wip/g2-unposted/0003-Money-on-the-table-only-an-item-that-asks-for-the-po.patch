@@ -1,4 +1,4 @@
-From 5f728f7c0e4fb038dfb194313bb6a158a39778bd Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:14:26 +0000
 Subject: [PATCH 3/4] Money on the table: only an item that asks for the
@@ -26,7 +26,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 138 insertions(+), 8 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index a6af7e8b..0719e20f 100644
+index a6af7e8b4c794b26e9a2e3c13438db7bc0802364..0719e20f36919dde39731b5ca3cf977d3dae7dd8 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -4807,6 +4807,9 @@ LISTED_LINES_SIGNALS = ("EMA_DENIED",)
@@ -82,7 +82,7 @@ index a6af7e8b..0719e20f 100644
          # a routine-rate review, a clinician's rate gap or a repricing request that lists the line (RATE_LINES_SIGNALS): the
          # payer's rate is what it asks for, never a takeback's or a denial's money on the same service
 diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
-index a6002062..3e4f234d 100644
+index a6002062f3c4d5e24977511e2a4a59ef8c1481bc..3e4f234d51d5c14eada07dc86464a1b876904f6f 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
 @@ -8,6 +8,9 @@ each fixed in the audit's own rule (never detection's code):

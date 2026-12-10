@@ -1,4 +1,4 @@
-From 2840e8e2f47f0e68a87a9bf58c13268b562639c4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:37:16 +0000
 Subject: [PATCH 10/10] Money on the table: test that a claim item holds the
@@ -17,7 +17,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  1 file changed, 16 insertions(+)
 
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index c4dc4827..2e739ac8 100644
+index c4dc4827ccaa29cc58ae1bd899248d2c271af614..2e739ac85dd1e784e1fb0bc9fa82cb7fa4ba9f3b 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -405,6 +405,22 @@ def test_NA5_guard_an_item_of_a_bill_ema_knows_holds_its_line_and_a_denial_item_

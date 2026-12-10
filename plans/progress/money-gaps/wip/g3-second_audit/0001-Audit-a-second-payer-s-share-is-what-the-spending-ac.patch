@@ -1,4 +1,4 @@
-From 58cfe0851c025869657603999cde12716854fba7 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:38:47 +0000
 Subject: [PATCH 1/6] Audit: a second payer's share is what the spending
@@ -29,7 +29,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  create mode 100644 tests/test_audit_second_payer_more.py
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index c9c434b0..fdd2e725 100644
+index c9c434b0f26b8cb8a837679b465275ecc847a380..fdd2e725ac49c81ba0254cc5673192f2d25d480e 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5919,13 +5919,18 @@ class _Facts:
@@ -120,7 +120,7 @@ index c9c434b0..fdd2e725 100644
                  # line on the service, _one_per_kind)
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
 new file mode 100644
-index 00000000..94c4b87c
+index 0000000000000000000000000000000000000000..94c4b87cf98934dc88c669c97ca073ef3ba50362
 --- /dev/null
 +++ b/tests/test_audit_second_payer_more.py
 @@ -0,0 +1,332 @@

@@ -11,8 +11,10 @@ This checkpoint replaces the one of 06:50 (`save.sh` makes the next one). Each f
 the thirteen; g-states, g2-unposted_detect and g2-unanswered_detect have none, and apply.sh makes them clean):
 `NNNN-*.patch` are its commits (from `git format-patch 0a348cbd`), in order, each with its tests (invented data, on the
 file store, the compact store and the image) and its commit message; `uncommitted.diff` is what its builder had written
-and not yet committed when it stopped (tests and code of the item in hand, not run in full). Scratch files
-(`tests/test_scratch_*`, `*.keep`) were left out.
+and not yet committed when it stopped (tests and code of the item in hand, not run in full). New scratch files
+(`tests/test_scratch_*`, `*.keep`) were left out; a change to a tracked file of that name is kept. At 18:40 the hardened
+`save.sh` saved the same work again: the same patches, now with zero commit ids and full blob ids, so a later save of
+unchanged work gives the same files in any clone (`.gitignore` keeps save.sh's working folders out of git).
 
 ## What each folder holds
 
@@ -72,7 +74,7 @@ Round 3 (the second payer):
    with `git am -3` and its `uncommitted.diff` with `git apply`, left uncommitted, and prints each one's count of commits
    and changed files (the progress file's step 2 gives the counts to expect). It leaves alone a worktree or branch that
    already exists, unchecked; if a patch does not apply, it removes that worktree and its branch and stops. Checked on
-   10 Dec in a fresh clone: the commits' trees and the files in hand came out the same as the agents'.
+   10 Dec in a fresh clone, again at 18:40: the commits' trees and the files in hand came out the same as the agents'.
 2. By hand instead: `git worktree add -b <folder> <path> 0a348cbd`, then in it `git am -3 <folder>/*.patch` and
    `git apply <folder>/uncommitted.diff`.
 3. Only on the owner's word (the progress file's "Resume here", step 0), continue them with `../workflows/round1a.js`,

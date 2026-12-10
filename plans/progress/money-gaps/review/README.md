@@ -67,6 +67,12 @@ Not verified yet, as above.
   found by EMA's payer name; in the many-payer groups, where the 835's name is part of the key, a differently spelled
   EMA name leaves the line a gap.
 - Judged right: 4e6fc6cf, b0a0812e, 7dbe2a51.
+- Drafts, untested and unreviewed: two agents of a workflow run of 10 Dec (07:30 and 07:40 UTC) left fixes for -1 and
+  -2 uncommitted in their worktrees at 0a348cbd; they were saved at 18:40 as `drafts/denials_writeoffs-1.diff` (EMA's
+  allowed amount beyond the insurance money is the patient's only up to what the charge leaves after the insurance
+  money and EMA's adjustments) and `drafts/denials_writeoffs-2.diff` (CO-42 or B6 alone on a service no payer paid is
+  a whole-charge denial in `_cov_auto_writeoffs`, with its docs; not yet in the other audit rule the finding names).
+  Each applies at 0a348cbd. A lead for step 5 of the progress file, never applied as they are: tests first.
 
 ## Not reviewed yet
 

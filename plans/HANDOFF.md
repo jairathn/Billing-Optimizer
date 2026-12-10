@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 2026-12-10, 17:45 UTC (the "Now" block: money on the table, paused on a branch with the build agents' work
+Last updated: 2026-12-10, 18:40 UTC (the "Now" block: money on the table, paused on a branch with the build agents' work
 kept as patches; the 9 Dec 02:00 block below is the handoff of what is live and what waits on the owner).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
@@ -211,11 +211,11 @@ stands at 51% of lines against 95%; the insurer map's pages wait on the answers 
   plans/tools/world/README.md (about 30 minutes from the store image and EMA's reports in Dropbox), then
   plans/tools/world3/README.md (world3.sqlite: the world read again with main's 837 reader; the EMA ledger is the
   world's own, `$RW_PRIV/world/audit/world_ema_ledger.sqlite`).
-- Measuring a tree (since 10 Dec): `[RW_PRIVATE=<package>] [KEEP_COPY=1] bash plans/tools/world3/measure.sh <tree>
-  $RW_PRIV/world/world3.sqlite $RW_PRIV/world/audit/world_ema_ledger.sqlite <an OUT of its own in $RW_PRIV>
-  <ORIGINAL>`: main first, with `-` as ORIGINAL and KEEP_COPY=1; then a branch with main's kept `<main's
-  OUT>/world.sqlite` as ORIGINAL. It runs the self-audit's probes itself (plans/tools/world3/README.md). Delete each
-  copy after.
+- Measuring a tree (since 10 Dec): `RW_PRIV=$RW_PRIV [RW_PRIVATE=<package>] [KEEP_COPY=1] bash
+  plans/tools/world3/measure.sh <tree> $RW_PRIV/world/world3.sqlite $RW_PRIV/world/audit/world_ema_ledger.sqlite <an OUT
+  of its own in $RW_PRIV> <ORIGINAL>`: main first, with `-` as ORIGINAL and KEEP_COPY=1; then a branch with main's kept
+  `<main's OUT>/world.sqlite` as ORIGINAL. It runs the self-audit's probes itself (plans/tools/world3/README.md). Delete
+  each copy after.
 - Releasing: the four environments and the node checks on the exact commit; the private-word docs test
   (`REMITWATCH_PRIVATE_WORDS=<package>/private_words.txt python3 -m pytest -q tests/test_docs.py`; without the
   owner's package, the list plans/tools/privwords/README.md builds, `$RW_PRIV/words/core_small_ok.txt`, and its word
@@ -1861,8 +1861,10 @@ branches). Each unit's progress note says what is done, what is half done and th
 8. A builder encoded a $5 "owner's default" the owner never gave, against an earlier decision. Never invent an owner
    decision: use the owner's last word and ask.
 9. A private name nearly reached the repository twice (once in this file, once in a progress note's folder name).
-   `tests/test_docs.py` did not catch the second. Before every push, also scan the added lines:
-   `git diff origin/main..HEAD | grep '^+' | grep -i -w -c -F -f <private word list>` must print 0.
+   `tests/test_docs.py` did not catch the second. Before every push, after `git add` (the index is what the commit will
+   hold), also scan the added lines against the core list words_scan.py keeps (plans/tools/privwords/README.md); this
+   must print 0:
+   `git diff --cached origin/main | grep '^+' | grep -i -w -c -F -f $RW_PRIV/words/core_scan.txt`
 10. `pytest -n 0` is not valid here (no pytest-xdist); the error was hidden by `tail`. Read the start of the output too.
 11. Times were promised ("minutes away") and missed. Give the true state, not a time.
 12. Stopping a workflow loses its agents' context; only committed files survive. Agents commit at each milestone.

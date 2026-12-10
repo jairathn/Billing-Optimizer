@@ -1,4 +1,4 @@
-From b2e21fe90cf82f5f66d3d82586770822ceecbb2b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:25:38 +0000
 Subject: [PATCH 09/10] Money on the table: a G2211 beside a visit billed with
@@ -21,7 +21,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 45 insertions(+), 1 deletion(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 86f4897f..a5256528 100644
+index 86f4897f88447e493ba60eb25fa530e4e12dd930..a525652845f4d8d09247a868f8bc36699ca5721a 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6553,7 +6553,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
@@ -46,7 +46,7 @@ index 86f4897f..a5256528 100644
              # the same service on another of EMA's claims, which its payer answered (NA6): a balance to take off in EMA,
              # counted apart with its dollars at any age, never a gap and never money to recover
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index 7115a6e3..c4dc4827 100644
+index 7115a6e3ff3f6697082bbbf2e101b651bf392219..c4dc4827ccaa29cc58ae1bd899248d2c271af614 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -12,6 +12,8 @@ from __future__ import annotations

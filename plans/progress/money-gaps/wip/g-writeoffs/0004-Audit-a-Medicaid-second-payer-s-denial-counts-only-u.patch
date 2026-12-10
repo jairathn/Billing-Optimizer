@@ -1,4 +1,4 @@
-From 3be16f19a116f1cfabd4af3a445f09471c340f1b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 22:01:03 +0000
 Subject: [PATCH 4/4] Audit: a Medicaid second payer's denial counts only up to
@@ -18,7 +18,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 45 insertions(+), 4 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 15dd39bc..bf76eff5 100644
+index 15dd39bc8bb9eb7b417aa42317ba657eb34e2d7d..bf76eff5735ab5e14adc15a438b5e09f9e16370f 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6406,7 +6406,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
@@ -55,7 +55,7 @@ index 15dd39bc..bf76eff5 100644
          moved = max(facts.patient_share(key, grp), max(0, int(e["allowed"]) - int(e["ins_paid"])))
          if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
 diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
-index 14d57ccb..3b530ce8 100644
+index 14d57ccbe49b8b7aaa1ab0a8dd2eb77bab1f4e40..3b530ce894f665f077e1f23b57fcfb2159fda4a4 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
 @@ -1,9 +1,9 @@

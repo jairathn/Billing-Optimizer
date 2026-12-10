@@ -1,4 +1,4 @@
-From f24b22b49e6e6398b94124510975128afa9f9e19 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:11:36 +0000
 Subject: [PATCH 06/10] Money on the table: a service any of whose EMA claims
@@ -20,7 +20,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 27 insertions(+), 4 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 6c1eac92..665868c2 100644
+index 6c1eac92bc0c9e2c05c51278146a83862fe39119..665868c2c170064c073d8ba51d0b0d1541c7cb15 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6544,8 +6544,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
@@ -47,7 +47,7 @@ index 6c1eac92..665868c2 100644
          # the day its answer is due, by detection's own clock (NA3): a bill that went out (an 837, or EMA's exports'
          # submission date) is due its newest send's answer NO_ANSWER_DAYS after that send, or the payer's 95th percentile
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index b38839b8..12d1000e 100644
+index b38839b89ee5e3e22980ba333fe9e73099ee98d3..12d1000e41c72c9c697a8c2ed12156b02e8dde5f 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -131,6 +131,28 @@ def test_NA2_a_claim_rejected_before_the_payer_is_dated_by_the_limit(kind):

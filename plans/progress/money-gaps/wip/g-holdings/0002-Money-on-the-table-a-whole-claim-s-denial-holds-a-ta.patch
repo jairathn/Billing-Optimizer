@@ -1,4 +1,4 @@
-From 6f4433067c22be22692b8cee40699897cfe13176 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:27:13 +0000
 Subject: [PATCH 2/2] Money on the table: a whole claim's denial holds a
@@ -31,7 +31,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 122 insertions(+), 25 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 710fc1ff..cf17f5bb 100644
+index 710fc1ff4527f2637e9c5597d868cc3454a0ce35..cf17f5bb37ab38f78fa1bbd513e156b84fc074bd 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -4816,8 +4816,9 @@ def _item_index(conn: sqlite3.Connection) -> dict:
@@ -138,7 +138,7 @@ index 710fc1ff..cf17f5bb 100644
              out.append(ln)
      return out
 diff --git a/tests/test_audit_review_holdings.py b/tests/test_audit_review_holdings.py
-index 295f91d7..42a72020 100644
+index 295f91d75baef61f54e13d2524ae07bfe60a2373..42a720209f91f240a895e3793093b7de692fa17f 100644
 --- a/tests/test_audit_review_holdings.py
 +++ b/tests/test_audit_review_holdings.py
 @@ -8,7 +8,8 @@ date] pairs; the owner's codes go under 'not_pursued'), as detection reads it (d

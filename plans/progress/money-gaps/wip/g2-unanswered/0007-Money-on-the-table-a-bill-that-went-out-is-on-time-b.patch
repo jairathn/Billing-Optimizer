@@ -1,4 +1,4 @@
-From eb78f11a907e5a389b0304d71919be80f457ff06 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:20:13 +0000
 Subject: [PATCH 07/10] Money on the table: a bill that went out is on time by
@@ -28,7 +28,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  3 files changed, 99 insertions(+), 36 deletions(-)
 
 diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
-index c1698994..1d05bdf4 100644
+index c1698994bd8142e2d116edb0d2a238b8cd761a25..1d05bdf4c98014de40fae3975df446fc996c37a9 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
 @@ -2125,13 +2125,14 @@ def never_answered_dates(grp: str | None, kind: str | None, svc: str | None, pay
@@ -52,7 +52,7 @@ index c1698994..1d05bdf4 100644
      the item expires the day after."""
      rule_f = filing_rule(grp, kind, payer_name=payer)
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 665868c2..86f4897f 100644
+index 665868c2c170064c073d8ba51d0b0d1541c7cb15..86f4897f88447e493ba60eb25fa530e4e12dd930 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5861,7 +5861,7 @@ class _Facts:
@@ -149,7 +149,7 @@ index 665868c2..86f4897f 100644
          amount = min(int(e["balance"]), int(e["charges"])) if e["charges"] > 0 else int(e["balance"])
          cents = max(0, min(amount, int(usual) - max(0, int(e["ins_paid"])))) if usual else 0
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index 12d1000e..fce4cc57 100644
+index 12d1000e41c72c9c697a8c2ed12156b02e8dde5f..fce4cc57c23a5a2f2287ea1885ca71a45a3339ec 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -153,6 +153,52 @@ def test_NA2_a_service_one_of_whose_claims_ema_shows_with_no_status_or_an_unknow

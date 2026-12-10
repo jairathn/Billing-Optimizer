@@ -1,4 +1,4 @@
-From 4145d6b7072c92220e93812ef8db686ef8b21382 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:19:22 +0000
 Subject: [PATCH 5/6] Audit: the first payer is matched as detection matches
@@ -36,7 +36,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 176 insertions(+), 16 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index e9b70e89..3b9007a7 100644
+index e9b70e89f7abc94357923bbab5ffccf80ca25bcf..3b9007a7ebeea80be833e513bb63a1eafc733042 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7104,27 +7104,40 @@ def _by_whole_check(facts: _Facts, lines: list[dict]) -> list[dict]:
@@ -142,7 +142,7 @@ index e9b70e89..3b9007a7 100644
          if crossed and (_days(paid_on, facts.today) or 0) < 45:
              continue
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index c0b04e43..e2e5d4a8 100644
+index c0b04e434129ce02e6d5d6f06cdc564ea329681d..e2e5d4a872a99963932a3fd5eb9b111e40045dc4 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
 @@ -271,6 +271,98 @@ def test_SB16_the_one_medicaid_test(kind, monkeypatch, name, alias, medicaid):

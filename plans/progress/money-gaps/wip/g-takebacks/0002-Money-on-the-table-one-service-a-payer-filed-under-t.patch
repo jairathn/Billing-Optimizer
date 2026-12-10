@@ -1,4 +1,4 @@
-From 8183a1deb248fec13d8ca59311e89d593a52ded3 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 22:02:49 +0000
 Subject: [PATCH 2/8] Money on the table: one service a payer filed under two
@@ -21,7 +21,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 153 insertions(+), 22 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 6cf420c4..b7bd58f2 100644
+index 6cf420c48cbd35f3b5fbef07636c50e495a96cbd..b7bd58f256457e99b7c070b68434838678116076 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7471,7 +7471,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
@@ -169,7 +169,7 @@ index 6cf420c4..b7bd58f2 100644
      claims: dict[Any, list] = defaultdict(list)
      for r in rows:
 diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
-index 7b924615..03cec5ed 100644
+index 7b924615c6b0e1eca3e1b702939410ab01628195..03cec5eddd43346759802a2970562a90056f48b0 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
 @@ -236,3 +236,84 @@ def test_a_service_billed_again_paid_and_taken_back_there_too_is_one_line(kind):

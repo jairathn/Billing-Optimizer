@@ -11,14 +11,16 @@ aggregates only: counts, dollars, finding ids, signals and payer groups.
   writes its tree's list to `OUT/owner_signals.txt`, and the next run reads ORIGINAL's beside it; with the reviewers'
   verdicts too when `RW_PRIVATE` names a folder holding `gold.json`), `../probes/audit_probe.py` runs the weekly
   self-audit (`audit_out.json`: coverage, precision, the gaps by kind) and `../probes/gap_holdings.py` sorts its gap
-  lines by what holds them (`gaps_out.json`). The copy is deleted at
-  the end unless `KEEP_COPY=1`. Measure main first, with `-` as ORIGINAL (an uncycled world has no Work now to compare)
-  and KEEP_COPY=1; then a branch with main's kept copy (`<main's OUT>/world.sqlite`) as ORIGINAL, on the same world.
-  TREE, WORLD, LEDGER and ORIGINAL may be relative. OUT must be an absolute path in `$RW_PRIV`, outside any git work
-  tree, and each run needs an OUT of its own: `$RW_PRIV/m_main` for main, then `$RW_PRIV/m_head` for the branch with
-  `$RW_PRIV/m_main/world.sqlite` as ORIGINAL (the script stops otherwise: a run writes its copy into OUT before it
-  compares). On 10 Dec main took 18 minutes (detection 312 s at 1.5 GB) and the self-audit 105 s; delete main's copy
-  once the branch is measured.
+  lines by what holds them (`gaps_out.json`). The copy is deleted at the end unless `KEEP_COPY=1`. Measure main first,
+  with `-` as ORIGINAL (an uncycled world has no Work now to compare) and KEEP_COPY=1; then a branch with main's kept
+  copy (`<main's OUT>/world.sqlite`) as ORIGINAL, on the same world. TREE, WORLD, LEDGER and ORIGINAL may be relative.
+  OUT must be an absolute path in `$RW_PRIV`, outside any git work tree, and each run needs an OUT of its own:
+  `$RW_PRIV/m_main` for main, then `$RW_PRIV/m_head` for the branch with `$RW_PRIV/m_main/world.sqlite` as ORIGINAL (the
+  script stops otherwise: a run writes its copy into OUT before it compares). It needs RW_PRIV set, as in
+  `RW_PRIV=<folder> bash measure.sh ...`, and refuses an OUT a run has used, unless REUSE_OUT=1, which deletes that
+  run's copy and results first. A run that stops midway says at which step, writes it to `OUT/FAILED` and deletes its
+  copy (KEEP_COPY=1 keeps it, to look into); a later run refuses an ORIGINAL with FAILED beside it. On 10 Dec main took
+  18 minutes (detection 312 s at 1.5 GB) and the self-audit 105 s; delete main's copy once the branch is measured.
 - `gold.json` (private, from the owner's private package) holds the 1,200 reviewed items by finding id: the verdict
   (W wrong, R real, A amount wrong, U unsure), the corrected amount and the signal.
 

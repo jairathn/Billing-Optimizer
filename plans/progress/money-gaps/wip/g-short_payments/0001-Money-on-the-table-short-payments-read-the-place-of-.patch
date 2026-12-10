@@ -1,4 +1,4 @@
-From f6493a8f707be5e1cd2e3c261fced3ed47ac4033 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:37:44 +0000
 Subject: [PATCH] Money on the table: short payments read the place of service
@@ -28,7 +28,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  create mode 100644 tests/test_audit_more_short_payments.py
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index c9c434b0..59ea1ac8 100644
+index c9c434b0f26b8cb8a837679b465275ecc847a380..59ea1ac80859634ff3c0460af2593c417fb14de5 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5402,11 +5402,12 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
@@ -231,7 +231,7 @@ index c9c434b0..59ea1ac8 100644
                     "but to other lines or claims. Move the postings to the right lines in EMA; it is not money to recover "
 diff --git a/tests/test_audit_more_short_payments.py b/tests/test_audit_more_short_payments.py
 new file mode 100644
-index 00000000..1936edab
+index 0000000000000000000000000000000000000000..1936edab1c7c9d471b1543257a37b2059092f7c2
 --- /dev/null
 +++ b/tests/test_audit_more_short_payments.py
 @@ -0,0 +1,214 @@

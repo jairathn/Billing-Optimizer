@@ -1,4 +1,4 @@
-From e7e31a2e1baa58f57a31e60de26add515dc867dc Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:52:07 +0000
 Subject: [PATCH 04/10] Money on the table: a copy of a service its payer
@@ -21,7 +21,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 129 insertions(+), 9 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index f891cb36..7cf2a560 100644
+index f891cb36ffeb5737d0ea2786bbc60d18b5a5c857..7cf2a560aecdd06f2212d88208aad7e94da39ba3 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5410,11 +5410,12 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
@@ -146,7 +146,7 @@ index f891cb36..7cf2a560 100644
          out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
                     "does not chase these codes' takebacks; not counted.")
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index 883aaecc..c418ccfa 100644
+index 883aaeccd1bba9a123e2893c9f9ee75ba9c79585..c418ccfa9cf668b41cc3886079a1be119bf5c11a 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -325,3 +325,65 @@ def test_NA5_guard_an_item_of_a_bill_ema_knows_holds_its_line_and_a_denial_item_

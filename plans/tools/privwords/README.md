@@ -3,7 +3,8 @@
 The repository is public. Before a release, every tracked file is scanned for the practice's own words, names and ids,
 read from the private copy, and tests/test_docs.py runs with REMITWATCH_PRIVATE_WORDS pointing at a list of them. The
 lists are private: they live only in a mode-700 folder outside the checkout ($RW_PRIV/words, mode 600 files), never in
-git, a log or a message. Every tool here prints counts, paths, line numbers and list line numbers only, never a word.
+git, a log or a message. Every tool here prints counts, paths, line numbers and list line numbers only, never a word
+(and never a path that holds one).
 Run them with `python3 -I -B`.
 
 1. Build the private world first (`../world/README.md`, "Downloading", about 30 minutes): the store in
@@ -22,10 +23,15 @@ Run them with `python3 -I -B`.
    `cat core.txt core_extra.txt > core_all.txt` in that folder.
 4. Scan main and the branch, and compare: `words_scan.py <tree> --vocab <main> --json <out.json>` on each, where
    `<main>` is a worktree of main at 92ec0681 (`git worktree add --detach <folder> 92ec0681`; a local `main` may be an old
-   one), then `words_compare.py <main.json> <branch.json>`. The scan reads the files git tracks and their paths (a
-   folder's or a file's name, case ignored): `git add` new files (by name) before scanning the branch. The bar is "new hits: 0". `--vocab` leaves out a word main's own
-   files use in five or more files (ordinary vocabulary). Main's own remaining hits are words with another meaning in the
-   code (a county or city name in the CMS tables, a placeholder id, a test name).
+   one), then `words_compare.py <main.json> <branch.json>`. The scan reads the files git tracks, every occurrence, and
+   their paths (a folder's or a file's name, case ignored, with any separator or none between a name's parts): `git
+   add` new files (by name) before scanning the branch. The bar is "new hits: 0". `--vocab` leaves out what main's own
+   files use as ordinary vocabulary (a word in five or more of them, a phrase that stands as that phrase in five or
+   more, a patient's names side by side in five or more; never a site address) and writes the core list it keeps,
+   people's names included, to `core_scan.txt`: the list for the diff scan of HANDOFF's mistake 9. Main's own remaining
+   hits are words with another meaning in the code (a county or city name in the CMS tables, a placeholder id, a test's
+   invented name). A path that holds a private word is never printed: it shows as "path withheld" with a digest, and
+   the JSON keeps it (read it there only to rename the folder or file). On 10 Dec main took 38 s.
 5. The docs test's list: `words_small.py` writes `core_small_ok.txt` (the core words that are not people's names, plus
    `core_extra.txt`, less the words in `other_meanings.txt`, if it exists yet). Run
    `tests/test_docs.py::test_private_words_stay_out_of_the_repository` in main's worktree with

@@ -51,14 +51,14 @@ notes-only commits. None of it is on main. The session works in a second checkou
   Scanned against main and the branch head: nothing new on the branch. Main's own hits are words with another meaning
   in the code (set aside in the private list). The release runs the scan again on the final head, and
   tests/test_docs.py with REMITWATCH_PRIVATE_WORDS pointing at that list.
-- At 16:00 the session wrote this handoff for the next one. Two pairs of fresh readers then checked it as a new
-  session would, and what they found was fixed by 17:45:
+- At 16:00 the session wrote this handoff for the next one. Three pairs of fresh readers then checked it as a new
+  session would (the third on the commit pushed at 17:45), and what they found was fixed by 18:40:
   the resume steps below; `wip/apply.sh`, `save.sh` and `conflicts.sh`; the restart scripts made general
   (`workflows/round1a.js` to `round3.js`, `verify_unread.js`); and the tools of the private measure and the word scan
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
-## Resume here, in order (for a new session: written 10 Dec, 16:00 UTC; checked twice by fresh readers; fixed by 17:45)
+## Resume here, in order (for a new session: written 10 Dec, 16:00 UTC; checked three times; fixed by 18:40)
 
 0. **The owner's word first.** At 12:40 UTC on 10 Dec the owner asked not to restart the build agents yet. Steps 1, 2
    and 2a start no build agent and may go first. Start step 3 only when the owner's own message in your session says to
@@ -76,7 +76,8 @@ notes-only commits. None of it is on main. The session works in a second checkou
    and update_environment and create_environment cannot add one. On another environment, steps 1 and 2 may go ahead;
    before step 2a, ask the owner to start a new session on `Billing-Optimizer` (without it the downloads, the page tests
    and the health check fail). On an account that has no such environment, the owner first makes it in Settings (the
-   same allowed hosts, and a setup script that runs plans/tools/rw_setup.sh) and connects the Dropbox connector. If
+   same allowed hosts, and the setup script `bash Billing-Optimizer/plans/tools/rw_setup.sh`, that one line: it runs
+   in the folder that holds the checkouts) and connects the Dropbox connector. If
    /root/rw-envs is missing:
    `cd /home/user && bash Billing-Optimizer/plans/tools/rw_setup.sh` (from any other folder it does nothing). Unset
    ANTHROPIC_BASE_URL and every SRFAX_, DROPBOX_, TRIZETTO_, SMTP_, MODMED_ and REMITWATCH_ variable before any test.
@@ -93,17 +94,20 @@ notes-only commits. None of it is on main. The session works in a second checkou
    2a. **The private files, before any push** (no agent, about 30 minutes): a mode-700 folder outside the checkout as
    `$RW_PRIV`; the store image and EMA's four reports as plans/tools/world/README.md, "Downloading", says (with
    world_ingest.py and a worktree of main at 92ec0681); then the private word list, plans/tools/privwords/README.md steps
-   2 to 5. From then on, before every push, these checks (HANDOFF's "Working here" names the same):
-   - `git add` the files by name, never `git add -A`.
-   - words_scan.py on the checkout and on main's worktree (every tracked file and every file's path), then
-     words_compare.py: "new hits: 0".
-   - HANDOFF's mistake 9, the added lines against the docs test's list: `git diff origin/main..HEAD | grep '^+' | grep
-     -i -w -c -F -f $RW_PRIV/words/core_small_ok.txt` prints 0 (on 10 Dec at 17:20 it did; against the full core_all.txt
-     5 added lines matched, with case ignored, one entry whose two words main uses in hundreds of files: words with
-     another meaning in the code, which words_scan's `--vocab` leaves out).
-   - The added lines' shapes (the 9 Dec block's "Releasing"): no em dash (`git diff origin/main..HEAD | grep '^+' | grep
-     -c "$(printf '\xe2\x80\x94')"` prints 0; `grep -P '\x{2014}'` fails here, with no UTF-8 locale), no site address,
-     no id-shaped number but a test's invented one.
+   2 to 5. From then on, before every push: `git add` the files by name (never `git add -A`), then these checks, which
+   read what the commit will hold (the index: run them after the `git add`, before or after the commit), then the
+   commit and the push (HANDOFF's "Working here" names the same checks):
+   - words_scan.py on the checkout and on main's worktree (every tracked file, every occurrence, and every file's
+     path), then words_compare.py: "new hits: 0". On 10 Dec at 18:40 (the commit of that time): new hits 0, no path hit
+     on main or the branch.
+   - HANDOFF's mistake 9, the added lines against the core list words_scan.py's `--vocab` keeps (people's names
+     included); this prints 0 (it did on 10 Dec at 18:40; above 0, words_scan.py and words_compare.py say where,
+     without the word):
+     `git diff --cached origin/main | grep '^+' | grep -i -w -c -F -f $RW_PRIV/words/core_scan.txt`
+   - The added lines' shapes (the 9 Dec block's "Releasing"): no em dash, so this prints 0 (`grep -P '\x{2014}'` fails
+     here, with no UTF-8 locale):
+     `git diff --cached origin/main | grep '^+' | grep -c "$(printf '\xe2\x80\x94')"`
+     and no site address, no id-shaped number but a test's invented one.
    - tests/test_docs.py with REMITWATCH_PRIVATE_WORDS=$RW_PRIV/words/core_small_ok.txt (about 4 minutes).
    - Then the push, and `git ls-remote origin claude/serene-rubin-kr4sui` shows the commit pushed.
 3. **Finish the builds** (only on the owner's word, step 0). At the top of each script set S, REPO, WT (the folder of
@@ -141,16 +145,18 @@ notes-only commits. None of it is on main. The session works in a second checkou
    new version); the catalog's statuses below; the audit's tests and tests/test_docs.py; the checks of step 2a; a push.
 5. **Fix and review the whole.** Fix the confirmed findings of verify_unread.js on the merged head, test first:
    short_payments-1 and -2 (`_cov_short_pay`), denials_writeoffs-1 and -2 (`_cov_auto_writeoffs` and the routine codes
-   of the 835 denial rule). Each fix is reviewed by a fresh skeptic agent given the finding, the fix's commit and its
-   tests (as the round scripts' reviews are), and answered before the next. denials_writeoffs-3 (low) is not tested by
-   the script: write its test by hand in a worktree at 0a348cbd and see whether it fails there (the finding confirmed or
-   not). If it does, run it on the merged head: commit it there, and the fix if it fails there too. Then review the
-   merged branch as a whole, since each group's review saw its group alone: `branch_review.js` with HEAD, OUT and AREAS
-   edited at its top (its note says how), its verifiers and critic.
+   of the 835 denial rule; two untested drafts of their fixes, left in a review run's worktrees, are in
+   `money-gaps/review/drafts/`: a lead, never applied as they are). Each fix is reviewed by a fresh skeptic agent given
+   the finding, the fix's commit and its tests (as the round scripts' reviews are), and answered before the next.
+   denials_writeoffs-3 (low) is not tested by the script: write its test by hand in a worktree at 0a348cbd and see
+   whether it fails there (the finding confirmed or not). If it does, run it on the merged head: commit it there, and
+   the fix if it fails there too. Then review the merged branch as a whole, since each group's review saw its group
+   alone: `branch_review.js` with HEAD, OUT and AREAS edited at its top (its note says how), its verifiers and critic.
 6. **The measure on the real data** (about 2 hours): the 837s (plans/tools/world3/README.md, "Every 837": one listing,
    18 fetch slices, `link_raw.py`; the fetch scripts take their settings, the namespace id too, in the Workflow call's
    args, never edited into the files), `build_world3.py` with main's tree from the world of step 2a, then
-   plans/tools/world3/measure.sh, each run in an OUT of its own in `$RW_PRIV`: main first (`$RW_PRIV/m_main`, ORIGINAL
+   plans/tools/world3/measure.sh with RW_PRIV set, each run in an OUT of its own in `$RW_PRIV` (it stops on an OUT
+   used before, and on an ORIGINAL from a run that failed): main first (`$RW_PRIV/m_main`, ORIGINAL
    `-`, KEEP_COPY=1), then the final head (`$RW_PRIV/m_head`) with `$RW_PRIV/m_main/world.sqlite` as ORIGINAL, both on
    the same world; compare their audit_out.json (coverage, precision, the gaps by kind) and gold_out.txt (the head's
    Work now against main's, the owner's work left out of both). The table in "Where this stands" came from the store

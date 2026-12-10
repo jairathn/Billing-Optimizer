@@ -1,4 +1,4 @@
-From ffd40dbc9d1a37e7ae8a5197e87cf94469e5bbe4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:28:10 +0000
 Subject: [PATCH 6/7] States: a denial the payer denied again as a whole claim
@@ -29,7 +29,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 219 insertions(+), 9 deletions(-)
 
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index be676222..5f24727a 100644
+index be6762227be570808f9dc3bff46a94ecb587ccde..5f24727a3e4ade3b288eddbf57c04f708063bb7a 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
 @@ -2828,7 +2828,9 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
@@ -92,7 +92,7 @@ index be676222..5f24727a 100644
      """The window that closes last (windows()), or None when the item has no date at all. The item's own deadline wins a
      tie, so the basis named is the one the item was dated by."""
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index f648be23..bce49282 100644
+index f648be239c5a6cb86f728ceed4308f1570608a5c..bce492820b61f3090a200a86dcdb198fef3a03aa 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
 @@ -4,7 +4,10 @@ denials group): a claim the practice voided after the denial, or whose charge EM

@@ -1,4 +1,4 @@
-From 11ef57a11096f28d1111fe2a4de4056bc03daeba Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:54:12 +0000
 Subject: [PATCH 4/4] Money on the table: a remittance that moved no money
@@ -26,7 +26,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 171 insertions(+), 12 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 0719e20f..6d14142c 100644
+index 0719e20f36919dde39731b5ca3cf977d3dae7dd8..6d14142ca72f683b31fcf8603346c365c06dabcd 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6496,7 +6496,12 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
@@ -157,7 +157,7 @@ index 0719e20f..6d14142c 100644
              s = d["svc"].setdefault((str(svc)[:10], code or ""), {"net": 0, "all": 0, "np": 0, "ck": 0, "by": Counter(),
                                                                      "pays": defaultdict(list), "tks": set(),
 diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
-index 3e4f234d..5294c770 100644
+index 3e4f234d51d5c14eada07dc86464a1b876904f6f..5294c77086b3c3b92fb4ee9702ed956a9940ec75 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
 @@ -11,6 +11,9 @@ each fixed in the audit's own rule (never detection's code):

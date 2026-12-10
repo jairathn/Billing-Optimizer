@@ -1,4 +1,4 @@
-From 2bdb96d3c1ced685134611e2c299aeab9ff1542c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:53:26 +0000
 Subject: [PATCH 3/5] Second payer never billed: a namesake's payment no longer
@@ -22,7 +22,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 83 insertions(+), 13 deletions(-)
 
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 5b256668..29dfe95e 100644
+index 5b2566684194faaa53516dae3e9b4300606f2810..29dfe95e5a68b5312fd4944d5d67ef7b6415ac4c 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -15219,7 +15219,8 @@ class Detector:
@@ -88,7 +88,7 @@ index 5b256668..29dfe95e 100644
                  # every answer on the line from a payer other than the primary: a payment row ($0 included, with its proof) or
                  # its own reason
 diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
-index fb108869..4cc08816 100644
+index fb1088691df44b6214e91eb9db75f1ee32fb81e1..4cc088166d087c7c80974234f7e318ba419319c0 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
 @@ -8,6 +8,8 @@ test's name), each turned into the behaviour the rules have now:

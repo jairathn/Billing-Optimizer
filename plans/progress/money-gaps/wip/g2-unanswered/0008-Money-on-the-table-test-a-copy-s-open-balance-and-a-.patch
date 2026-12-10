@@ -1,4 +1,4 @@
-From 21a894ecc3abb9cf755486e2fa745f2349cd4d78 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:21:37 +0000
 Subject: [PATCH 08/10] Money on the table: test a copy's open balance and a
@@ -18,7 +18,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  1 file changed, 22 insertions(+)
 
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index fce4cc57..7115a6e3 100644
+index fce4cc57c23a5a2f2287ea1885ca71a45a3339ec..7115a6e3ff3f6697082bbbf2e101b651bf392219 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
 @@ -465,6 +465,28 @@ def test_NA6_guard_another_charge_another_payer_or_a_second_service_stays_a_gap(

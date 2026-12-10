@@ -1,4 +1,4 @@
-From c42e393fb78b574a0d47c8b2eecf0fde7df49af2 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:35:25 +0000
 Subject: [PATCH 4/5] Second payer never billed: a bill the map holds only as a
@@ -21,7 +21,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 435 insertions(+), 16 deletions(-)
 
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 29dfe95e..c46a0075 100644
+index 29dfe95e5a68b5312fd4944d5d67ef7b6415ac4c..c46a0075aebda05e2e882b3b4d0d6a6d00379a09 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -15216,28 +15216,37 @@ class Detector:
@@ -248,7 +248,7 @@ index 29dfe95e..c46a0075 100644
                              "the patient's share the first payer left (EMA's line is not on file yet: what the patient paid is not known)")}
              self._emit("SECONDARY_NOT_BILLED", "denial", "medium" if owed >= 5000 else "low", "review", title, l, owed, owed, None, None, ev)
 diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
-index 4cc08816..c0f7de78 100644
+index 4cc088166d087c7c80974234f7e318ba419319c0..c0f7de787c4e12906dcd6abc32389b90429c0378 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
 @@ -10,6 +10,10 @@ test's name), each turned into the behaviour the rules have now:

@@ -1,4 +1,4 @@
-From bf7600618eca5cc397bbc9968fb025ad0c275034 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:24:48 +0000
 Subject: [PATCH 1/2] Money on the table: a whole claim's denial holds only the
@@ -32,7 +32,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  create mode 100644 tests/test_audit_review_holdings.py
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index c9c434b0..710fc1ff 100644
+index c9c434b0f26b8cb8a837679b465275ecc847a380..710fc1ff4527f2637e9c5597d868cc3454a0ce35 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -4815,8 +4815,9 @@ def _item_index(conn: sqlite3.Connection) -> dict:
@@ -183,7 +183,7 @@ index c9c434b0..710fc1ff 100644
      return out
 diff --git a/tests/test_audit_review_holdings.py b/tests/test_audit_review_holdings.py
 new file mode 100644
-index 00000000..295f91d7
+index 0000000000000000000000000000000000000000..295f91d75baef61f54e13d2524ae07bfe60a2373
 --- /dev/null
 +++ b/tests/test_audit_review_holdings.py
 @@ -0,0 +1,267 @@

@@ -1,4 +1,4 @@
-From bef759a7b68a679a2990b09e61e59a0452b04e27 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:48:39 +0000
 Subject: [PATCH 2/6] Audit: what the patient paid on the line comes off a
@@ -21,7 +21,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 86 insertions(+), 4 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index fdd2e725..8483984a 100644
+index fdd2e725ac49c81ba0254cc5673192f2d25d480e..8483984a4395b112e61db2fd623a0ba8193365a4 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7110,7 +7110,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
@@ -51,7 +51,7 @@ index fdd2e725..8483984a 100644
              else:
                  # no 835 answered it: EMA's balance (basis 'ema': it keeps only what is left beyond the first payer's own
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index 94c4b87c..40546529 100644
+index 94c4b87cf98934dc88c669c97ca073ef3ba50362..40546529c50b7e8792c4da903d75484a45784bf6 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
 @@ -129,6 +129,39 @@ def test_SB14_a_reprocessing_that_moved_the_share_to_the_account_leaves_nothing(

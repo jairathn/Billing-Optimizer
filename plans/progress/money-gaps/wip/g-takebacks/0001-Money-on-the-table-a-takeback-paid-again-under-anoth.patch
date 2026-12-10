@@ -1,4 +1,4 @@
-From c0167cc2acef86a2b6b6c949da345c8f60971b0c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:50:44 +0000
 Subject: [PATCH 1/8] Money on the table: a takeback paid again under another
@@ -24,7 +24,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  create mode 100644 tests/test_audit_more_takebacks.py
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index c9c434b0..6cf420c4 100644
+index c9c434b0f26b8cb8a837679b465275ecc847a380..6cf420c48cbd35f3b5fbef07636c50e495a96cbd 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5011,14 +5011,19 @@ def _line_entries(idx: dict, ln: dict) -> list:
@@ -294,7 +294,7 @@ index c9c434b0..6cf420c4 100644
      no 835 on file carries}: the money that came back off the 835 feed (a paper check, a payer the feed does not carry),
 diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
 new file mode 100644
-index 00000000..7b924615
+index 0000000000000000000000000000000000000000..7b924615c6b0e1eca3e1b702939410ab01628195
 --- /dev/null
 +++ b/tests/test_audit_more_takebacks.py
 @@ -0,0 +1,238 @@

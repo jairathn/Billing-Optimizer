@@ -1,0 +1,3 @@
+# save.sh's working folders (a run stopped midway may leave one): never part of a checkpoint
+.save.*
+.old.*

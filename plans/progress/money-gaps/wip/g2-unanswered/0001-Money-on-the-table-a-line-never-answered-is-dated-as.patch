@@ -1,4 +1,4 @@
-From 0048b2bccac1d435e7912d47672f2a58a3498447 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:44:26 +0000
 Subject: [PATCH 01/10] Money on the table: a line never answered is dated as
@@ -24,7 +24,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  create mode 100644 tests/test_audit_unanswered_more.py
 
 diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
-index f392426c..e967dc6c 100644
+index f392426cb903dbd3f25f8f9459d20b98a19f2c73..e967dc6c137a23fb611a8df1b7a9fde80ba98d08 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
 @@ -2102,6 +2102,46 @@ def _filing(grp: str | None, kind: str | None, svc: str | None, payer: str | Non
@@ -118,7 +118,7 @@ index f392426c..e967dc6c 100644
              basis = (f"Charged on time ({c['fc']}). If the payer has no record of it, send it again {by}, the first-filing limit "
                       f"({limit}); after that, most payers take proof of timely filing (EMA's submission date, or the clearinghouse's "
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index c9c434b0..cac5653d 100644
+index c9c434b0f26b8cb8a837679b465275ecc847a380..cac5653d3b75c96c6e6815847ae9326bbbc614ab 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6436,10 +6436,14 @@ def _cov_timely(facts: _Facts, idx: dict) -> list[dict]:
@@ -161,7 +161,7 @@ index c9c434b0..cac5653d 100644
          cents = max(0, min(amount, int(usual) - max(0, int(e["ins_paid"])))) if usual else 0
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
 new file mode 100644
-index 00000000..9b042cff
+index 0000000000000000000000000000000000000000..9b042cff1003d49166b25c128c5cf07e9494be32
 --- /dev/null
 +++ b/tests/test_audit_unanswered_more.py
 @@ -0,0 +1,167 @@

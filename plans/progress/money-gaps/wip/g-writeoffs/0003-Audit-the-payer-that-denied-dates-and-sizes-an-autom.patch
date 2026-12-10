@@ -1,4 +1,4 @@
-From e04b0c95d652d42dc8f217f540622c8013b1abcd Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:52:27 +0000
 Subject: [PATCH 3/4] Audit: the payer that denied dates and sizes an automatic
@@ -22,7 +22,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 102 insertions(+), 13 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 8208eef1..15dd39bc 100644
+index 8208eef121ad71ea5293d2641b96dd0a10f339ce..15dd39bc8bb9eb7b417aa42317ba657eb34e2d7d 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5854,6 +5854,8 @@ class _Facts:
@@ -142,7 +142,7 @@ index 8208eef1..15dd39bc 100644
          ln = facts.dated(ln)
          if ln:
 diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
-index 0af5d425..14d57ccb 100644
+index 0af5d425ac50f0fff84eb784d202724ba98f57fa..14d57ccbe49b8b7aaa1ab0a8dd2eb77bab1f4e40 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
 @@ -1,8 +1,9 @@

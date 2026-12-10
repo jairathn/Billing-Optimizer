@@ -3,6 +3,8 @@
 # `git merge-tree` (git 2.38 or newer) merges them in memory, touching no worktree, and prints the pairs that conflict,
 # each with the functions (or constants) where the conflicting lines are and their size. Committed work only: save and
 # commit what a worktree holds first. Run it before merging (step 4 of the progress file's "Resume here"), from the checkout.
+# If git cannot merge a pair at all (an older git, a missing commit), it says so and stops (exit 2): no pair is passed
+# over as clean.
 # usage: bash plans/progress/money-gaps/wip/conflicts.sh [branch ...]
 set -uo pipefail
 BASE=0a348cbde803af6ba5895dfbc38ae27afd7ca387
@@ -34,7 +36,9 @@ print("; ".join(out))'
 n=0
 for ((i = 0; i < ${#B[@]}; i++)); do for ((j = i + 1; j < ${#B[@]}; j++)); do
   a=${B[$i]}; b=${B[$j]}
-  git merge-tree --write-tree --name-only --no-messages "$a" "$b" >/dev/null 2>&1 && continue
+  git merge-tree --write-tree --name-only --no-messages "$a" "$b" >/dev/null 2>&1; rc=$?
+  [ "$rc" = 0 ] && continue
+  [ "$rc" = 1 ] || { echo "$a x $b: git merge-tree failed (exit $rc): it needs git 2.38 or newer and branches with a common commit"; exit 2; }
   t=$(git merge-tree --write-tree --no-messages "$a" "$b" 2>/dev/null | head -1)
   for f in $(git merge-tree --write-tree --name-only --no-messages "$a" "$b" 2>/dev/null | tail -n +2 | sort -u); do
     echo "$a x $b: $f: $(git show "$t:$f" 2>/dev/null | python3 -I -B -c "$WHERE")"; n=$((n + 1))

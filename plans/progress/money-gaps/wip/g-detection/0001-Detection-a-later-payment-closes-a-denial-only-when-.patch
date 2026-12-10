@@ -1,4 +1,4 @@
-From 2b30c13a82d81581b18afae30e2f3c23595d2c13 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:10:05 +0000
 Subject: [PATCH 1/5] Detection: a later payment closes a denial only when it
@@ -30,7 +30,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  create mode 100644 tests/test_detect_more_money_gaps.py
 
 diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
-index c980648c..40cec024 100644
+index c980648c50fad12b27750f6e7b009484e08ad1c6..40cec024e3f02609fcb950512a5834a4c75bf243 100644
 --- a/remitwatch/archive_rules.py
 +++ b/remitwatch/archive_rules.py
 @@ -1478,7 +1478,8 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive:
@@ -56,7 +56,7 @@ index c980648c..40cec024 100644
              others_unpaid = len(groups) > 1 and not any(tag[x.line_key] == "other" and x.standing > 0 for x in same)
              role = "as secondary" if switched and p.status in SECONDARY_STATUSES else "as primary" if switched else ""
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index cf49a604..a643d315 100644
+index cf49a60408dbcbec59a13856544f7756ddc92d51..a643d315726a83610af91f6be9aa6c356433afac 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -1808,6 +1808,10 @@ class Detector:
@@ -228,7 +228,7 @@ index cf49a604..a643d315 100644
              if first is not None and f is not None and not f.get("auto_status"):
                  f["hint"] = (f"{first.get('payer_group') or 'The first payer'} answered this service first and paid nothing on it, then sent "
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index c44e30cd..7dbede5a 100644
+index c44e30cdeebc40f2d849f58c8358b1f05f011634..7dbede5a327ccc0ee0e91f61f1acc94df9e2b92e 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
 @@ -1654,7 +1654,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
@@ -263,7 +263,7 @@ index c44e30cd..7dbede5a 100644
                  else "fewer units paid than billed")
 diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
 new file mode 100644
-index 00000000..d41c3244
+index 0000000000000000000000000000000000000000..d41c324489857189290117a404f4d63f159f3da4
 --- /dev/null
 +++ b/tests/test_detect_more_money_gaps.py
 @@ -0,0 +1,391 @@

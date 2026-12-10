@@ -1,4 +1,4 @@
-From 465bb9309f1152abc640e24996fe83e6ca0aed0e Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:36:32 +0000
 Subject: [PATCH 5/5] Second payer never billed: the item's title names its own
@@ -16,7 +16,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 31 insertions(+)
 
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index c46a0075..22d4f9b0 100644
+index c46a0075aebda05e2e882b3b4d0d6a6d00379a09..22d4f9b0d5320882533136d47f546c5c43bda17c 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -15913,6 +15913,9 @@ class Detector:
@@ -30,7 +30,7 @@ index c46a0075..22d4f9b0 100644
                       f"{code}: {l['payer_group']} paid and left {_usd(owed)} ({share}); {sgrp} is on file and was never billed"
                       + ("; EMA wrote the share off" if wrote_off else ""))
 diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
-index c0f7de78..663fbb74 100644
+index c0f7de787c4e12906dcd6abc32389b90429c0378..663fbb7454e45d8bc6d23d4eed921b41782ff504 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
 @@ -14,6 +14,7 @@ test's name), each turned into the behaviour the rules have now:

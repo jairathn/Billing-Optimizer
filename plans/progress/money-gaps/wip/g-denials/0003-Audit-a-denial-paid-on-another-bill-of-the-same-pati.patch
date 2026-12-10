@@ -1,4 +1,4 @@
-From 62c71f160fbb4750c9534c6c88a016fcf096d09c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 22:04:00 +0000
 Subject: [PATCH 3/7] Audit: a denial paid on another bill of the same patient
@@ -35,7 +35,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 281 insertions(+), 5 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index c1f97257..35ccb6c1 100644
+index c1f97257ac83cdf14269493079281802b53ec3b6..35ccb6c1c451e2cbd7eaa7f9a520f73362f1df5e 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6280,14 +6280,134 @@ FIRST_ANSWER = ("1", "19", "4")             # the first payer's answers (paid, o
@@ -196,7 +196,7 @@ index c1f97257..35ccb6c1 100644
          exp = usual * n_units if usual else None
          # what came back and what a later answer moved to the patient settle it together at 80% of the usual amount (a
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index 42403b9d..00022789 100644
+index 42403b9d3b5eeddea4fb509a9c6bdece559265a9..00022789c04147de74d80f01227a7014fa42c0c1 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
 @@ -2,7 +2,8 @@

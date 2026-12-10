@@ -1,4 +1,4 @@
-From fe744b0bdbbbc655428b9151d1d8a0793d324163 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:26:43 +0000
 Subject: [PATCH 4/7] Audit: a denial billed again under the corrected code or
@@ -38,7 +38,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 235 insertions(+), 2 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 35ccb6c1..fe20cb96 100644
+index 35ccb6c1c451e2cbd7eaa7f9a520f73362f1df5e..fe20cb96f0fac96605ea64c56a5c8f890f52e39d 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5779,6 +5779,9 @@ def _usual_rates(conn: sqlite3.Connection, since: str | None = "default") -> dic
@@ -131,7 +131,7 @@ index 35ccb6c1..fe20cb96 100644
          # indicator, the reason, unpaid), so one plan of a group is dated by its own window
          deadline = _appeal_end(grp, kind, paid_on, key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index 00022789..5d6e3837 100644
+index 00022789c04147de74d80f01227a7014fa42c0c1..5d6e3837b3be9546048cb69cf84eb5566c999c86 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
 @@ -3,7 +3,7 @@ Money on the table, the denials the weekly self-audit counted that no one can re

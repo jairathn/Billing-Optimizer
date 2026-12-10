@@ -1,4 +1,4 @@
-From 23c2d527f06209989f0ba4bb5ba87c104cdfee75 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:31:57 +0000
 Subject: [PATCH 7/7] States: the window counted from the claim sent again
@@ -17,7 +17,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 13 insertions(+), 10 deletions(-)
 
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index 5f24727a..d287c234 100644
+index 5f24727a3e4ade3b288eddbf57c04f708063bb7a..d287c2341ea9c56a48b9e71d330dd814ec5b002d 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
 @@ -2871,7 +2871,7 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
@@ -30,7 +30,7 @@ index 5f24727a..d287c234 100644
          if kind != "medicare" and (no_appeal or f.get("actionable") == "correct_and_resubmit" or sig in CORRECTABLE_SIGNALS or carc in AUTH_CARCS):
              cr = codes.corrected_rule(grp, kind, f.get("rarc"), sig, carc, **facts)
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index bce49282..9220c44f 100644
+index bce492820b61f3090a200a86dcdb198fef3a03aa..9220c44f49bb716dffa98c882f8705c6ccc01722 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
 @@ -869,13 +869,13 @@ def _resent(kind, case: str = "the_same_reason", who: dict = TC, on: tuple = ("2

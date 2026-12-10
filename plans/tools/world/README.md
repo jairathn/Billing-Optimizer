@@ -40,10 +40,13 @@ The auditor that scores a run is `../claim_audit_a16.py` with the scripts in `..
 ## Downloading the store image and EMA's reports (as on 10 Dec 2026)
 
 Everything here is patient data. Keep it in one private folder outside the checkout, `$RW_PRIV`, made with the two
-folders the steps below write into: `(umask 077; mkdir -p "$RW_PRIV/world/audit" "$RW_PRIV/world/reports")` (all of
-them mode 700). Use absolute paths only: a relative output path lands in the shell's folder, which may be the checkout.
-git ignores `*.sqlite`, `*.xlsx`, `*.csv` and `*.gz`, but never rely on that: add files to git by name, never with `git
-add -A`.
+folders the steps below write into, all of them mode 700:
+
+    (umask 077; mkdir -p "${RW_PRIV:?set RW_PRIV first}/world/audit" "$RW_PRIV/world/reports")
+
+Each Bash call starts a new shell: set RW_PRIV in each one. Use absolute paths only: a relative output path lands in the
+shell's folder, which may be the checkout. git ignores `*.sqlite`, `*.xlsx`, `*.csv` and `*.gz`, but never rely on that:
+add files to git by name, never with `git add -A`.
 
 1. With the Dropbox connector, find the five files' ids (`id:...`): the store image `/RemitWatch-state/store.sqlite.gz`
    (the serverless site's state folder) and EMA's four reports in `/Trizetto Data/Trizetto/AR and Collections Reports

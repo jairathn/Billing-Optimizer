@@ -1,4 +1,4 @@
-From 8b6acce0351617d6f51fe05996e23acb0f3a745d Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:19:06 +0000
 Subject: [PATCH 3/8] Money on the table: an 835 with no filing indicator or
@@ -21,7 +21,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 33 insertions(+), 2 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index b7bd58f2..81cadf17 100644
+index b7bd58f256457e99b7c070b68434838678116076..81cadf172c0bf8f725c3c2c58c106680f6e22c8c 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7555,8 +7555,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
@@ -51,7 +51,7 @@ index b7bd58f2..81cadf17 100644
      """TB14: one service a payer filed under two codes, read as one. A payer that writes the billed code in SVC06 on some
      processings of a service and not on others (the audit keys a line by its SVC06, else its SVC01) files a payment under
 diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
-index 03cec5ed..3fd96ba9 100644
+index 03cec5eddd43346759802a2970562a90056f48b0..3fd96ba9f1c2969dc6163dd998026de2a32bd2fa 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
 @@ -4,6 +4,10 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own

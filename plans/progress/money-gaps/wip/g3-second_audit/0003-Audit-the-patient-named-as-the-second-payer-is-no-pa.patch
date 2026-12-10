@@ -1,4 +1,4 @@
-From 5c71554460b924c5dc317ef86ac87af7243f972b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 06:48:12 +0000
 Subject: [PATCH 3/6] Audit: the patient named as the second payer is no payer
@@ -30,7 +30,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  4 files changed, 88 insertions(+), 3 deletions(-)
 
 diff --git a/remitwatch/codes.py b/remitwatch/codes.py
-index 5bd3599a..ea768efe 100644
+index 5bd3599a86ba2b6341270700b8dc2e0ae57abc7f..ea768efee42aab150c73a1c3843e7077b34cd1da 100644
 --- a/remitwatch/codes.py
 +++ b/remitwatch/codes.py
 @@ -467,6 +467,13 @@ def names_medicaid_plan(name: str | None) -> bool:
@@ -48,7 +48,7 @@ index 5bd3599a..ea768efe 100644
      """Refine kind with the claim filing indicator (CLP06)."""
      if cfi == "16":
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index cf49a604..afb698f4 100644
+index cf49a60408dbcbec59a13856544f7756ddc92d51..afb698f46792ea73e8bf95cd3518586d22ff072f 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -208,7 +208,7 @@ CORRECTABLE_APPEAL_SIGNALS = frozenset({"DENIED_AUTH", "DENIED_PROVIDER", "DENIE
@@ -61,7 +61,7 @@ index cf49a604..afb698f4 100644
  # Denied, Batched for Printing, Rejected, Ready for Posting, Invalid and Inactive/Voided (tests/test_workable.py pins how
  # each is read). EMA's "Claims State" column is a US state, never part of the status.
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 8483984a..3bc7735d 100644
+index 8483984a4395b112e61db2fd623a0ba8193365a4..3bc7735d1080e22b0833ce269ea940e46c2c5d65 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7106,8 +7106,9 @@ def _by_whole_check(facts: _Facts, lines: list[dict]) -> list[dict]:
@@ -96,7 +96,7 @@ index 8483984a..3bc7735d 100644
          ans = None
          paid_on = e["last_paid"]
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index 40546529..aade2a57 100644
+index 40546529c50b7e8792c4da903d75484a45784bf6..aade2a5784cd59e475d35a5957dfd3a844d92e3f 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
 @@ -162,6 +162,53 @@ def test_SB6_the_patients_payment_pays_the_patients_share_never_the_next_payers_

@@ -1,4 +1,4 @@
-From 0071e6123d8345cb8349bcabf4229be4cebe6255 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:51:04 +0000
 Subject: [PATCH 2/5] Second payer never billed: a patient's payment on the
@@ -21,7 +21,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 138 insertions(+), 8 deletions(-)
 
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index cf49a604..5b256668 100644
+index cf49a60408dbcbec59a13856544f7756ddc92d51..5b2566684194faaa53516dae3e9b4300606f2810 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -15211,10 +15211,15 @@ class Detector:
@@ -84,7 +84,7 @@ index cf49a604..5b256668 100644
          the first payer forwarded itself (claim status 19, or a carrier named) is listed only once that second payer's
          usual time has passed, to be chased rather than billed; one whose EMA line the store does not hold is listed from
 diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
-index 1e464d79..fb108869 100644
+index 1e464d792df2ebfa2aeee4f351a915fc8f7f0178..fb1088691df44b6214e91eb9db75f1ee32fb81e1 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
 @@ -6,6 +6,8 @@ test's name), each turned into the behaviour the rules have now:

@@ -1,4 +1,4 @@
-From f07b6809cafa11657c43c859d522f899efe78c58 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:53:49 +0000
 Subject: [PATCH 6/6] Audit: a second payer's last day as detection dates it,
@@ -40,7 +40,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  4 files changed, 227 insertions(+), 23 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 3b9007a7..446946aa 100644
+index 3b9007a7ebeea80be833e513bb63a1eafc733042..446946aab5c91488661e9b8236df83d6469e9943 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7115,6 +7115,16 @@ def _own_payer(group: Any, kind: Any, own_group: Any, own_kind: Any) -> bool:
@@ -131,7 +131,7 @@ index 3b9007a7..446946aa 100644
      except Exception as exc:          # noqa: BLE001  (a rule that cannot date the share dates it a year from the payment)
          _caught(exc, "selfcheck.second_end")
 diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
-index 25940728..2f03f3e6 100644
+index 259407286c0378111cdd0ad10d47a945303e2d5f..2f03f3e60b875831c7244d25d8a597c593ea63a4 100644
 --- a/tests/test_audit_money_rules.py
 +++ b/tests/test_audit_money_rules.py
 @@ -1377,14 +1377,15 @@ def _second_payer_world(c, second_answer: list | None) -> None:
@@ -166,7 +166,7 @@ index 25940728..2f03f3e6 100644
  
  def test_two_denied_lines_of_one_code_on_one_date_are_both_counted(kind):
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index e2e5d4a8..ba8e0625 100644
+index e2e5d4a872a99963932a3fd5eb9b111e40045dc4..ba8e06250fc9902a0f3ff9821892417ca0f7a3f3 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
 @@ -363,6 +363,119 @@ def test_other3_a_reason_the_first_payer_posted_under_another_name_is_its_own(ki
@@ -361,7 +361,7 @@ index e2e5d4a8..ba8e0625 100644
 +    assert got == {**EMPTY, "past_window": [line + (("expired", "expired", "SECONDARY_NOT_BILLED"),)]}, got
 +    assert w.deadlines() == ["2026-11-10"]
 diff --git a/tests/test_fx_ema.py b/tests/test_fx_ema.py
-index b47099f7..eceb38c0 100644
+index b47099f78495dda759929dbdf74bde71d787aadd..eceb38c01b32809fbaca0c8233433032fd1dae8b 100644
 --- a/tests/test_fx_ema.py
 +++ b/tests/test_fx_ema.py
 @@ -28,7 +28,7 @@ import pytest

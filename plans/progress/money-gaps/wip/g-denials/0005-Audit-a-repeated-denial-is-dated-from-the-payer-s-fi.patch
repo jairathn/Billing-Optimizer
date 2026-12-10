@@ -1,4 +1,4 @@
-From daff0923f0a63a68405f7987bf436766299ec94c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:54:19 +0000
 Subject: [PATCH 5/7] Audit: a repeated denial is dated from the payer's first
@@ -36,7 +36,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 186 insertions(+), 13 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index fe20cb96..b33acb50 100644
+index fe20cb96f0fac96605ea64c56a5c8f890f52e39d..b33acb503849c06a20fa13e64aa7e384c1f8b75e 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6445,6 +6445,37 @@ def _paid_elsewhere(facts: _Facts, latest: dict) -> dict[tuple, int]:
@@ -163,7 +163,7 @@ index fe20cb96..b33acb50 100644
              continue
          cents = max(0, min(int(charge), share - max(0, got)))
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index 5d6e3837..f648be23 100644
+index 5d6e3837b3be9546048cb69cf84eb5566c999c86..f648be239c5a6cb86f728ceed4308f1570608a5c 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
 @@ -3,7 +3,8 @@ Money on the table, the denials the weekly self-audit counted that no one can re

@@ -1,4 +1,4 @@
-From df9c096b850db0be141b5b911880de9b924a736c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:26:17 +0000
 Subject: [PATCH 2/5] Detection: a payment taken back answers nothing; the $0
@@ -29,7 +29,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 303 insertions(+), 7 deletions(-)
 
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index a643d315..05d017b9 100644
+index a643d315726a83610af91f6be9aa6c356433afac..05d017b9bc38e0db247b319dc4b289eff3c19571 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -1812,6 +1812,9 @@ class Detector:
@@ -146,7 +146,7 @@ index a643d315..05d017b9 100644
          """An item that carries a takeback (the payer's own denial of the service, which the payment taken back had answered)
          is worked until the payer's window to dispute that takeback closes, when that is later than its own: the window a
 diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
-index d41c3244..128dbf53 100644
+index d41c324489857189290117a404f4d63f159f3da4..128dbf53b7af4b4711ac1100f2a2d95e8e7f2bdc 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
 @@ -8,8 +8,13 @@ held.

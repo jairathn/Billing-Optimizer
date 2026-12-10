@@ -1,4 +1,4 @@
-From 720575e25a1573d036d04d8db4c12220c41aae4f Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:30:24 +0000
 Subject: [PATCH 8/8] Money on the table: a takeback paid again on paper
@@ -32,7 +32,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 203 insertions(+), 42 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index ae569be3..80296b1a 100644
+index ae569be398aded5ae1c7b6ae3a64b68359d69d73..80296b1a5a57c5b759fab2c799fee0bb8c601350 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7463,41 +7463,50 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
@@ -183,7 +183,7 @@ index ae569be3..80296b1a 100644
      if not since or not _has_table(conn, "ema_line_payments"):
          return {}
 diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
-index bd71eccc..fe265a35 100644
+index bd71ecccb328795bc32dd9e1f1a1d6cc2bc691c3..fe265a35d259bc7341b9ca37126e186886fb79a4 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
 @@ -10,7 +10,8 @@ And the independent review's findings on the rule (plans/progress/money-gaps/rev

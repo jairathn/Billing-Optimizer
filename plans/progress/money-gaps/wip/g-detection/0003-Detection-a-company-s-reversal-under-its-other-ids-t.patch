@@ -1,4 +1,4 @@
-From 5fe376282408a2e9789381a6e7655d6eab0bc61e Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:29:37 +0000
 Subject: [PATCH 3/5] Detection: a company's reversal under its other ids takes
@@ -25,7 +25,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 87 insertions(+), 1 deletion(-)
 
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 05d017b9..20159405 100644
+index 05d017b9bc38e0db247b319dc4b289eff3c19571..20159405192c5cc363b8b03d2475f71e14871611 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -4027,7 +4027,10 @@ class Detector:
@@ -55,7 +55,7 @@ index 05d017b9..20159405 100644
                      lost.append((r["patient_control_number"], amount, r.get("service_date"), payer(r)))
                      continue
 diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
-index 128dbf53..fc2cbe65 100644
+index 128dbf53b7af4b4711ac1100f2a2d95e8e7f2bdc..fc2cbe6536fe669d8e1b464a63914d5e4cee6a3c 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
 @@ -641,3 +641,79 @@ def test_an_answer_saying_nothing_that_a_rule_lists_is_that_items_work(kind):

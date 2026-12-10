@@ -1,4 +1,4 @@
-From d97d7a7a763832331f6d93b46d0c94fac07ec640 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:50:45 +0000
 Subject: [PATCH 1/5] Second payer's own claim: never closed by the first
@@ -24,7 +24,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  create mode 100644 tests/test_detect_second_payer_more.py
 
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index be676222..260586cc 100644
+index be6762227be570808f9dc3bff46a94ecb587ccde..260586cc25bc0bf89eacfbd7f989add2ea6f959b 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
 @@ -3179,7 +3179,10 @@ def paid_proof(fx: dict) -> dict | None:
@@ -90,7 +90,7 @@ index be676222..260586cc 100644
              p0 = paid[0]
 diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
 new file mode 100644
-index 00000000..1e464d79
+index 0000000000000000000000000000000000000000..1e464d792df2ebfa2aeee4f351a915fc8f7f0178
 --- /dev/null
 +++ b/tests/test_detect_second_payer_more.py
 @@ -0,0 +1,375 @@

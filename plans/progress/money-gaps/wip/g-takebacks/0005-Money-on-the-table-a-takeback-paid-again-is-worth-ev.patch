@@ -1,4 +1,4 @@
-From db417aeacfb863c5b260ed7987c24cc750bc1516 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:27:21 +0000
 Subject: [PATCH 5/8] Money on the table: a takeback paid again is worth every
@@ -31,7 +31,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 106 insertions(+), 21 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 4209a764..d5e20e86 100644
+index 4209a764f973c551b7e7fbdd65d8276e0bc602a2..d5e20e866097775a51f8ea06ee89378e0d875883 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7475,10 +7475,13 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
@@ -148,7 +148,7 @@ index 4209a764..d5e20e86 100644
      claims: dict[Any, list] = defaultdict(list)
      for r in rows:
 diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
-index d7430a3c..9e5a8b21 100644
+index d7430a3cc1d1dcd47945ab159e7926ce6e3fbb4b..9e5a8b21be3b3a54964354d66b952c80ffa6e0db 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
 @@ -7,7 +7,8 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own

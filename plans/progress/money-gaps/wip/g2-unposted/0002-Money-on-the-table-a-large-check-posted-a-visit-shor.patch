@@ -1,4 +1,4 @@
-From 75dfe6a40864f34d4c382c3f3bba3ac50298fe61 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 06:50:05 +0000
 Subject: [PATCH 2/4] Money on the table: a large check posted a visit short
@@ -26,7 +26,7 @@ Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
  2 files changed, 66 insertions(+), 7 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index b68b14cb..a6af7e8b 100644
+index b68b14cbf1aefe477ab407fa6b22b7f984014ad5..a6af7e8b4c794b26e9a2e3c13438db7bc0802364 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6951,9 +6951,11 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
@@ -68,7 +68,7 @@ index b68b14cb..a6af7e8b 100644
      short_ones = {tk: day for k, ms in members.items() if not checks[k]["full"] for tk, day in ms}
      linked: set[str] = set()
 diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
-index 32d20ae8..a6002062 100644
+index 32d20ae8fd21e49feb19f75d2d186c0da7f7b9d0..a6002062f3c4d5e24977511e2a4a59ef8c1481bc 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
 @@ -6,6 +6,8 @@ each fixed in the audit's own rule (never detection's code):
