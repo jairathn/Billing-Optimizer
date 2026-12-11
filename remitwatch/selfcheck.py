@@ -5010,8 +5010,9 @@ def _line_entries(idx: dict, ln: dict) -> list:
     holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), a denial's
     whole-claim denial of its bill, the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
     group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
-    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
-    line of money to post was paid by (its 'tks')."""
+    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), the items of the 835 payments a
+    line of money to post was paid by (its 'tks'), and the items of the same service under the bill of the 835 EMA posted
+    on the line, when EMA's A/R names another claim id (its 'alt' keys, _Facts.posted_835)."""
     own = _key_entries(idx, ln["key"])
     if own is not None:
         return own
@@ -5038,6 +5039,12 @@ def _line_entries(idx: dict, ln: dict) -> list:
         more = (idx.get("rate") or {}).get(parts) or []
     else:
         more = []
+    # the same service under the bill of the 835 EMA posted on the line, when EMA's A/R names another claim id (its 'alt'
+    # keys: _Facts.posted_835, the same date, code and patient): that bill's items of the service, and its whole claim's
+    # denial, hold it as they hold the 835's own line
+    for k in ln.get("alt") or ():
+        ap = tuple(str(k).split("|"))
+        more = list(more) + list(idx["service"].get(ap) or []) + list((idx.get("whole") or {}).get(ap[0]) or [])
     # the items that hold it, else (a gap) its service's own items first, as its holding names them
     return more if _covered(more) is not None else (ents or more)
 
@@ -5997,6 +6004,83 @@ class _Facts:
                     by[str(payer)] += int(cents or 0)
         return max(by.items(), key=lambda kv: (kv[1], kv[0]))[0] if by else None
 
+    def posted_835(self, keys: Iterable[tuple]) -> dict[tuple, list[tuple]]:
+        """The 835 lines EMA posted on each of these EMA lines (the audit's service keys): of the payments EMA posted on a
+        line, those whose check the ledger matched to an 835 payment exactly (ema_line_payments.trace_key), and on that
+        payment the lines of the same date of service and code (the code billed), as {key: [(bill, the 835's payment
+        date, the day EMA posted it, same)]}. `same`: the 835's line is the service's own (its bill is the line's), or
+        its claim names the same patient as EMA's line (its name or its corrected name, keyed as EMA keys a name):
+        another patient's line on the same check never is. One join of these lines' postings (ema_line_payments' own
+        key) and one pass over the 835 lines of their payments (temp.sc_svc); a claim's patient is read (its own key)
+        only for a line under another bill."""
+        conn, out = self.conn, {}
+        if not self.has_835 or not _has_table(conn, "ema_line_payments"):
+            return out
+        if not {"trace_key", "posted", "name_key"} <= set(_cols(conn, "ema_line_payments")):
+            return out
+        want: dict[tuple, tuple] = {}
+        for key in keys:
+            for link in (self.ema.get(key) or {}).get("links") or ():
+                want[(int(link), key[1], key[2])] = key
+        if not want:
+            return out
+        posts: dict[tuple, set] = defaultdict(set)      # key: {(the 835 payment, the day EMA posted it, EMA's patient)}
+        conn.execute("DROP TABLE IF EXISTS temp.sc_wo_lines")
+        conn.execute("CREATE TEMP TABLE sc_wo_lines (link INTEGER, svc TEXT, cpt TEXT, PRIMARY KEY (link, svc, cpt))")
+        try:
+            conn.executemany("INSERT OR IGNORE INTO temp.sc_wo_lines VALUES (?, ?, ?)", sorted(want))
+            for link, svc, cpt, tk, day, nk in conn.execute(
+                    """SELECT x.link, x.svc, x.cpt, y.trace_key, y.posted, y.name_key FROM temp.sc_wo_lines x
+                       JOIN ema_line_payments y ON y.link = x.link AND y.svc = x.svc AND y.cpt = x.cpt
+                       WHERE COALESCE(y.trace_key, '') <> ''"""):
+                posts[want[(int(link), svc, cpt)]].add((str(tk), str(day or "")[:10], nk))
+        finally:
+            conn.execute("DROP TABLE IF EXISTS temp.sc_wo_lines")
+        if not posts:
+            return out
+        found: dict[tuple, list] = defaultdict(list)    # (835 payment, date, code): [(bill, payment date, claim)]
+        conn.execute("DROP TABLE IF EXISTS temp.sc_wo_traces")
+        conn.execute("CREATE TEMP TABLE sc_wo_traces (tk TEXT, svc TEXT, code TEXT, PRIMARY KEY (tk, svc, code))")
+        try:
+            conn.executemany("INSERT OR IGNORE INTO temp.sc_wo_traces VALUES (?, ?, ?)",
+                             sorted({(tk, k[1], k[2]) for k, ps in posts.items() for tk, _d, _n in ps}))
+            for tk, svc, code, b, paid_on, ck in conn.execute(
+                    """SELECT tk, SUBSTR(svc, 1, 10), code, bill, paid_on, ck FROM temp.sc_svc
+                       WHERE (tk, SUBSTR(svc, 1, 10), code) IN (SELECT tk, svc, code FROM temp.sc_wo_traces)"""):
+                if b:
+                    found[(str(tk), svc, code)].append((b, str(paid_on or "")[:10], ck))
+        finally:
+            conn.execute("DROP TABLE IF EXISTS temp.sc_wo_traces")
+        salt, names = None, {}
+        for key, ps in posts.items():
+            got = set()
+            for tk, day, nk in ps:
+                for b, paid_on, ck in found.get((tk, key[1], key[2]), ()):
+                    if b != key[0] and nk is not None and ck not in names:
+                        if salt is None:
+                            from .ema_reports import stored_salt
+                            salt = stored_salt(conn) or b""
+                        names[ck] = self._patient_keys(ck, salt)
+                    got.add((b, paid_on, day, b == key[0] or (nk is not None and nk in names.get(ck, ()))))
+            if got:
+                out[key] = sorted(got)
+        return out
+
+    def _patient_keys(self, ck: Any, salt: bytes) -> set:
+        """The keys of the patient an 835 claim names (its name, and its corrected name), as EMA keys a name; none without
+        the store's salt (the dashboard's copy holds none)."""
+        if not salt:
+            return set()
+        from .ema_reports import name_key_parts
+        r = self.conn.execute("""SELECT patient_last, patient_first, corrected_patient_last, corrected_patient_first FROM claims
+                                 WHERE claim_key = ?""", (ck,)).fetchone()
+        if not r:
+            return set()
+        got = {name_key_parts(salt, r[0], r[1])}
+        if r[2] or r[3]:
+            got.add(name_key_parts(salt, r[2] or r[0], r[3] or r[1]))
+        return got - {None}
+
     def group_of(self, name: Any) -> tuple:
         """(payer group, kind) EMA's reports give a payer name (ema_reports.payer_group_of), read once per name; (None,
         None) for no name."""
@@ -6422,11 +6506,18 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     the payer allowed onto the patient's share (the 835's PR 1-3 of its answers, or what EMA's allowed amount leaves
     beyond the insurance money) is the patient's, never the payer's: with what came in it settles the line at 80% of the
     usual amount, and an open line is worth what both leave; and a line whose charge EMA reversed (a claim voided: net
-    charges at or below zero after a charge posting) is no money."""
+    charges at or below zero after a charge posting) is no money. When EMA's A/R names another claim id than the 835 whose
+    check EMA posted on the line (_Facts.posted_835: the same date, code and patient), that bill's items of the service
+    hold the line when nothing holds its own key, as they hold the 835's own line."""
     from .ema_checks import _same_payer
+
+    def reached(e: dict) -> bool:
+        return not (e["facility"] or e["nonroutine"] <= 0 or not e["den_first"] or e["den_first"] != e["first_ans"])
+    # the 835 lines EMA posted on each line the rule reaches, read in one pass
+    posted = facts.posted_835([k for k, e in facts.ema.items() if reached(e)])
     out = []
     for key, e in facts.ema.items():
-        if e["facility"] or e["nonroutine"] <= 0 or not e["den_first"] or e["den_first"] != e["first_ans"]:
+        if not reached(e):
             continue
         if e["charges"] < 0 or (e["charges"] == 0 and e["first_charge"]):
             continue                            # EMA reversed the charge (a claim voided): nothing is billed, nothing owed
@@ -6486,7 +6577,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         if key[2] == "G2211":
             from .stakes import g2211_who
             who = g2211_who({"payer_group": grp, "payer_name": payer})
-        held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
+        # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
+        # patient's line on the same check
+        alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same in posted.get(key, ()) if same and b != key[0]})
+        hold = {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}
+        if alt:
+            hold["alt"] = alt
+        held = _covered(_line_entries(idx, hold))
         # the write-off pattern names the line's first modifier, as detection's item for it does: a pattern for '59' holds a
         # line billed with 59, and the pattern with none never holds it (read only when the owner accepted any pattern)
         mod = facts.first_mod(key) if held is None and facts.accepts else ""
@@ -6497,6 +6594,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
               "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held,
               "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who}
+        if alt:
+            ln["alt"] = alt                     # every reader of the line finds the same items (_line_entries)
         if only_timely and deadline >= facts.today:
             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
                                  "facts": _rule_facts(plan=plan, payer_name=payer)})

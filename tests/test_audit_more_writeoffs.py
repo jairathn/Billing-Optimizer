@@ -29,7 +29,7 @@ from tests import ema_fixtures as F  # noqa: E402
 from tests.test_audit_money_rules import audit, denial, gaps, kind, usual  # noqa: E402,F401  (kind: a fixture)
 from tests.test_ema_wiring import adj, charge, items, ledger, load, pay, run  # noqa: E402,F401  (ledger: a fixture)
 from tests.test_ema_wiring import remit as remit_835  # noqa: E402
-from tests.test_selfcheck import ema_line, remit  # noqa: E402
+from tests.test_selfcheck import add_item, ema_line, remit  # noqa: E402
 
 D = dt.date
 
@@ -466,3 +466,93 @@ def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(k
                 reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000, POSTED),))
     got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
     assert got == [("ZZ00T0677|2026-03-02|99212", 0, "Medicaid KY"), ("ZZ00T0678|2026-03-02|99212", 0, "Medicaid KY")]
+
+
+# ============================================================================== AW9a: the bill of the 835 EMA posted on the line
+def posted(c, link: int, trace_key: str | None, *, svc: str = "2026-03-02", code: str = "11102", day: str = POSTED,
+           patient: str = "Testpatient, Alpha", check: str = "880000001") -> None:
+    """EMA's posting of a check on its line ($0: a denial), the check the ledger matched exactly to the 835 payment
+    `trace_key` (None: a check no 835 carries), with EMA's patient keyed as EMA keys it."""
+    c.execute("""INSERT OR REPLACE INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, role, ins_paid, rows, in_835,
+                 trace_key, name_key) VALUES (?, ?, ?, ?, ?, ?, 'primary', 0, 1, ?, ?, ?)""",
+              (link, svc, code, check, day, BC_EMA, int(trace_key is not None), trace_key, er.name_key(er.stored_salt(c), patient)))
+    c.commit()
+
+
+def answered(c, bill: int, *, svc: str = "2026-03-02", code: str = "11102", last: str = "TESTPATIENT", first: str = "ALPHA",
+             day: str = POSTED, corrected: tuple | None = None) -> str:
+    """Blue Cross's 835 denial (CO-97) of a line of claim ZZ00T<bill>C001 for this patient (and the name the payer corrected
+    it to, NM1*74, last and first). Returns its payment's key."""
+    lk = remit(c, day, f"ZZ00T{bill:04d}C001", [(code, 200, 0, [("CO", "97", 200)], svc)], **BC)[0]
+    c.execute("""UPDATE claims SET patient_last = ?, patient_first = ?, corrected_patient_last = ?, corrected_patient_first = ?
+                 WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)""", (last, first, *(corrected or (None, None)), lk))
+    c.commit()
+    return c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0]
+
+
+def held_by(kind, today: str = TODAY) -> dict[str, list[tuple]]:
+    """This kind's lines on each list with the item that holds each (a gap's: the item that set it aside, if any)."""
+    kind.reopen()
+    audit(kind.conn, today)
+    return {lst: sorted((x["key"], x["cents"], x["finding_id"]) for x in gaps(kind.conn, lst=lst) if x["category"] == CAT)
+            for lst in ("gap", "listed", "held")}
+
+
+def test_the_item_under_the_bill_of_the_835_ema_posted_holds_a_line_its_ar_names_another_claim_id_for(kind):
+    """EMA's A/R names claim ZZ00T0681C001 for EMA claim 681 (the audit's key for its line), but the 835 whose check EMA posted
+    on the line ($0 for 11102, written off at posting) answered claim ZZ00T0691C001 for the same patient, date and code:
+    detection's item for that bill holds the line. So on line 687, whose 835 claim misspells the patient's name and corrects it
+    (NM1*74) to EMA's, and on line 688, whose 835 claim the payer denied as a whole (detection's item for the claim names no
+    code). Never held so: on line 682 the 835's line of the date and code is another patient's (EMA posted that check on the
+    wrong claim); on line 683 the same patient's line on the check is of another date, on line 689 too, on a claim the payer
+    denied as a whole; on line 684 of another code; on line 685 EMA's check is one no 835 carries. Line 686's 835 item
+    expired: a gap, set aside by that item."""
+    c = kind.conn
+    usual(c, code="11102", paid=100, charge=200, **BC)
+    tk = {n: answered(c, n + 10, **kw) for n, kw in ((681, {}), (682, {"last": "SAMPLE", "first": "BRAVO"}),
+                                                     (683, {"svc": "2026-03-03"}), (684, {"code": "11104"}), (686, {}),
+                                                     (687, {"first": "ALFA", "corrected": ("TESTPATIENT", "ALPHA")}), (688, {}),
+                                                     (689, {"svc": "2026-03-03"}))}
+    for n in (681, 682, 683, 684, 685, 686, 687, 688, 689):
+        written_off(c, n, code="11102", payer=BC_EMA, reasons=(("CO", "97", "bundling"),), charges=20000, written=20000)
+        posted(c, n, tk.get(n))
+    for n in (691, 692, 693, 694, 696, 697):
+        add_item(c, f"{n:024d}", signal="PROCEDURE_BUNDLED", patient_control_number=f"ZZ00T{n:04d}C001", procedure_code="11102",
+                 service_date="2026-03-03" if n == 693 else "2026-03-02", payer_group="Anthem / BCBS", payer_name="BLUE CROSS TEST",
+                 **({"work_state": "expired", "status": "open"} if n == 696 else {}))
+    for n in (698, 699):
+        add_item(c, f"{n:024d}", signal="CLAIM_DENIED_UNPAID", patient_control_number=f"ZZ00T{n:04d}C001", procedure_code=None,
+                 service_date="2026-03-03" if n == 699 else "2026-03-02", payer_group="Anthem / BCBS", payer_name="BLUE CROSS TEST")
+    got = held_by(kind)
+    assert got["listed"] == [(f"ZZ00T{n:04d}|2026-03-02|11102", 10000, f"{n + 10:024d}") for n in (681, 687, 688)]
+    assert got["gap"] == [(f"ZZ00T{n:04d}|2026-03-02|11102", 10000, None) for n in (682, 683, 684, 685)] + [
+        ("ZZ00T0686|2026-03-02|11102", 10000, f"{696:024d}"), ("ZZ00T0689|2026-03-02|11102", 10000, None)]
+
+
+# ------------------------------------------------------------------------------------------------ the world, end to end
+@pytest.mark.parametrize("same_patient", [True, False], ids=["same_patient", "another_patient"])
+def test_a_line_whose_ar_names_another_claim_id_than_the_835_is_held_by_that_835s_item(kstore, ledger, tmp_path, same_patient):
+    """The real run: EMA claim 1's A/R names claim ZZ00T0001C001, but the 835 EMA posted on it (its check, its $0 for 11102
+    written off at posting) answered claim ZZ00T0009C001; detection lists the denial under that bill. The audit's line for
+    EMA's claim is listed by that item, never a gap with no item. Were the 835's claim another patient's (EMA posted the
+    check on the wrong claim), that patient's item never holds it."""
+    svc = D(2026, 3, 2)
+    s = svc.isoformat()
+    history(kstore, {"11102": (200, 100), "17000": (120, 65)})
+    who = {} if same_patient else {"last": "SAMPLE", "first": "BRAVO"}
+    remit_835(kstore, trace=F.check_no(1), paid_on=POSTED,
+              claims=[{"pcn": F.claim_id(9), **who, "lines": [(s, "17000", 120, 65, [("CO", "45", 55)]),
+                                                              (s, "11102", 200, 0, [("CO", "97", 200)])]}])
+    rows = [charge(F.link_no(1), cpt="17000", amount=120), charge(F.link_no(1), cpt="11102", amount=200),
+            pay(F.link_no(1), F.check_no(1), 65, cpt="17000"), adj(F.link_no(1), "CO-45", 55, cpt="17000", contractual=True),
+            pay(F.link_no(1), F.check_no(1), 0, cpt="11102"), adj(F.link_no(1), "CO-97", 200, cpt="11102"), later_charge()]
+    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=200, current=0, aging=D(2026, 4, 25), svc=svc,
+                   cpt="11102")]
+    load(kstore, ledger, tmp_path, rows, ar)
+    run(kstore, today=TODAY)
+    f = [x for x in items(kstore) if x["procedure_code"] == "11102"]
+    assert [(x["signal"], x["patient_control_number"], x["work_state"]) for x in f] == [("PROCEDURE_BUNDLED", F.claim_id(9), "work_now")]
+    sc.self_audit(kstore.conn, today=TODAY, force=True, why="world")
+    mine = [(lst, x["finding_id"]) for lst in ("gap", "listed") for x in sc.audit_lists(kstore.conn, lst, limit=10_000)
+            if x["category"] == CAT and x["key"] == "ZZ00T0001|2026-03-02|11102"]
+    assert mine == ([("listed", f[0]["finding_id"])] if same_patient else [("gap", None)])
