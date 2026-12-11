@@ -266,3 +266,52 @@ def test_the_dashboards_copy_gives_the_same_dispute_for_the_79(tmp_path):
     assert "reprocess 15002 with modifier 79 added" in there["action"] and "as billed" not in there["action"], there["action"]
     copy.close()
     w.store.close()
+
+
+SAME_DAY = "CB0000955C017"
+
+
+def _same_day_bundle(w: World, remark: str) -> None:
+    """The plan's usual rates; one claim and no earlier surgery on file: a Mohs stage paid, and a shave removal billed with
+    59 denied CO-97 with `remark`, answered Apr 14."""
+    w.remit(usual("17313", "700.00", "520.00", 100, dos="20260202") + usual("11305", "180.00", "90.00", 200, dos="20260202"),
+            "20260216", **PLAN)
+    lines = (sv("17313", "700.00", "520.00", 1, "CAS*CO*45*180.00~", DOS, allowed="520.00")
+             + sv("11305", "180.00", "0.00", 1, f"CAS*CO*97*180.00~LQ*HE*{remark}~", DOS, mods="59"))
+    w.remit([clm(SAME_DAY, "1", "880.00", "520.00", lines, who=who(955), payer_ctl="UH955A", dos=DOS)], "20260414", **PLAN)
+
+
+def _bundle_step(w: World) -> dict:
+    got = [r for r in w.rows("patient_control_number=? AND procedure_code='11305'", SAME_DAY) if r["category"] in ("denial", "bundling")]
+    assert len(got) == 1 and got[0]["signal"] == "PROCEDURE_BUNDLED", [(r["signal"], r["procedure_code"]) for r in got]
+    return story.next_step(w.store.conn, got[0]["finding_id"], today=TODAY)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_same_day_bundle_denied_with_m144_and_no_earlier_surgery_is_a_separate_lesion_question(tmp_path, kind):
+    """M144 says the line was counted as a surgery's own pre- or post-operative care. A payer also uses it for a procedure
+    bundled into a surgery of the same day. With no earlier surgery on file whose global period covers the date, modifier 79
+    (an unrelated procedure in an earlier surgery's postoperative period) is no argument: the appeal is the separate
+    lesion or site, as before, and the step says 79 is right only if such an earlier surgery exists."""
+    w = World(tmp_path, kind)
+    _same_day_bundle(w, "M144")
+    w.run(today=TODAY)
+    nxt = _bundle_step(w)
+    words = _words(nxt)
+    assert nxt["route"] == "appeal", nxt["route"]
+    assert nxt["action"].startswith("Appeal to UHC Medicare Advantage: 11305 is separately reportable"), nxt["action"]
+    assert "the right modifier is 79 (not 59 or XS)" not in words and "inside another surgery's global period" not in words, words
+    assert "no earlier surgery on file whose global period covers this date" in words and "79 instead" in words, words
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_same_day_bundle_denied_with_n525_keeps_the_79_argument(tmp_path, kind):
+    """N525 names the global period of another service itself: the argument stays modifier 79, as before, whether or not the
+    earlier surgery is on file."""
+    w = World(tmp_path, kind)
+    _same_day_bundle(w, "N525")
+    w.run(today=TODAY)
+    words = _words(_bundle_step(w))
+    assert "CO-97 with N525 puts 11305 inside another surgery's global period" in words and "the right modifier is 79" in words, words
+    w.store.close()

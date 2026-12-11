@@ -2345,6 +2345,28 @@ def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
     return out
 
 
+GLOBAL_PERIOD_DAYS = 90         # the longest global period (codes.GLOBAL_DAYS): an earlier surgery further back covers nothing
+
+
+def _global_period_remarks(conn: sqlite3.Connection | None, f: dict) -> list[str]:
+    """The payer's words that put a procedure denied as bundled (CO-97) inside another surgery's global period, where they
+    do: N525 (not covered within the global period of another service) always; M144 (pre- and post-operative care is in the
+    surgery's payment) only where an earlier surgery on file has a global period that covers the date (_surgery_days), for a
+    payer also uses it for a procedure bundled into a surgery of the same day. For these the question is modifier 79 (an
+    unrelated procedure in an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site
+    (59 or XS) (review of 11 Dec 2026: every M144 was told 79 was right). Without the store (conn None), M144 counts for
+    nothing."""
+    if str(f.get("carc") or "") != "97":
+        return []
+    said = sorted({x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()} & {"N525", "M144"})
+    if "N525" in said:
+        return said
+    if not said or conn is None or not f.get("service_date"):
+        return []
+    earlier = [S._add(f["service_date"], -n) for n in range(1, GLOBAL_PERIOD_DAYS + 1)]
+    return said if _surgery_days(conn, f, [d for d in earlier if d]) else []
+
+
 def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str], str]:
     """What an appeal packet needs, and the argument, by signal, reason and code."""
     sig = f.get("signal") or ""
@@ -2425,10 +2447,10 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
                 f"shows a distinct site, if the payer takes one instead; if the strap was part of the surgery's own care, let it go. Do "
                 "not bill the patient: the denial is the practice's (group CO).")
     if sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
-        said = sorted(rarcs & {"N525", "M144"})
-        if carc == "97" and said:
-            # M144 (pre- and post-operative care is in the surgery's payment), like N525, is another surgery's global period
-            # (the judge read of 11 Dec 2026): the modifier 79 question, never NCCI. Medicare Part B takes no corrected claim
+        said = _global_period_remarks(conn, f)
+        if said:
+            # N525, and M144 with an earlier surgery's global period on file over the date (_global_period_remarks; the judge
+            # read of 11 Dec 2026): the modifier 79 question, never NCCI. Medicare Part B takes no corrected claim
             how = ("ask in the redetermination for 79, with the operative note" if f.get("payer_kind") == "medicare" else
                    "send a corrected claim with 79 or appeal with the note")
             return (["the operative note showing the procedure was unrelated to the earlier surgery"],
@@ -2438,9 +2460,14 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
             return (["the treatment record of the course (each fraction and what was delivered)", "the physician's order for the course"],
                     f"{code} is a service separate from the radiation delivery it was bundled into, documented on its own in the treatment "
                     f"record.{paid_like}")
+        # M144 with no earlier surgery on file whose global period covers the date: a same-day bundle, said so, with the one
+        # fact that would make 79 right instead
+        m144 = (" The remark M144 counts it as a surgery's own pre- or post-operative care, and there is no earlier surgery on file "
+                "whose global period covers this date: if there was one, the right modifier is 79 instead."
+                if carc == "97" and "M144" in rarcs else "")
         return (["the operative or procedure note", "the NCCI edit table excerpt for the code pair (no edit, or modifier indicator 1)"],
                 f"{code} is separately reportable: distinct lesion, site or session as documented; Mohs stages and the same surgeon's repairs are "
-                f"separately reportable under CPT and NCCI.{paid_like}")
+                f"separately reportable under CPT and NCCI.{paid_like}{m144}")
     if sig == "DENIED_MEDICAL_NECESSITY":
         policy = "the coverage policy (the LCD)" if f.get("payer_kind") == "medicare" else "the payer's medical policy for the service"
         if f.get("payer_kind") == "medicare" and not S.medicare_reopening(f, fx):
