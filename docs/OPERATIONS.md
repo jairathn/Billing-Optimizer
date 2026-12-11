@@ -762,13 +762,16 @@ dropped.
   of the usual amount; short of that, it is worth what both leave of the usual amount, as the patient's share is never
   the payer's money. EMA's automatic write-off is read the same way: its reasons as a denial's (a line with only
   routine reasons, CO-42 or B6, is no denial), what the payer put on the patient's share (the 835's, or what EMA's
-  allowed amount leaves beyond the insurance money) settles it with what came in, and a line whose charge EMA reversed
-  (a claim voided) is no money. An automatic write-off is dated and sized by the payer that denied it (the payer EMA
-  posted the denial's reasons under on the day of the first denial; of two, the one whose reasons hold more money),
-  never by EMA's primary payer when that is another payer group: its window, its usual payment and its own rules. Its
-  window runs from the payer's 835 when the check EMA posted on the day of the first denial, under the payer that
-  denied, is matched exactly to an 835 that answered the service (the newer of two), as detection dates its item;
-  another payer's 835 posted that day never dates it, and EMA's posting dates the line otherwise. When Medicaid, the
+  allowed amount leaves beyond the insurance money, as far as EMA left that money on the patient's side: paid by the
+  patient, adjusted there or still owed) settles it with what came in, and a line whose charge EMA reversed (a claim
+  voided) is no money. A visit the payer priced and denied (bundled into a procedure paid the same day, say) with
+  nothing put on the patient left the patient nothing once EMA wrote it off: its allowed amount is the money denied,
+  and the line counts, as detection lists it. An automatic write-off is dated and sized by the payer that denied it
+  (the payer EMA posted the denial's reasons under on the day of the first denial; of two, the one whose reasons hold
+  more money), never by EMA's primary payer when that is another payer group: its window, its usual payment and its
+  own rules. Its window runs from the payer's 835 when the check EMA posted on the day of the first denial, under the
+  payer that denied, is matched exactly to an 835 that answered the service (the newer of two), as detection dates its
+  item; another payer's 835 posted that day never dates it, and EMA's posting dates the line otherwise. When Medicaid, the
   claim's second payer on file, denied the share the first payer left, the line counts only up to Medicaid's own rate,
   since Medicaid owes nothing beyond it: at Medicaid's usual payment less what came in, and not at all when the first
   payer paid that much. That share is never read as the patient's there, since a Medicaid member is never billed for it.

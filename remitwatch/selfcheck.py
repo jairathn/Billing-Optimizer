@@ -5594,9 +5594,10 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                         "services it lists, and a person's decision on an item the rules no longer raise holding only the "
                         "work it was about; an automatic write-off dated and sized by the payer that denied it, its window "
                         "run from that payer's remittance, a write-off pattern read with the modifier the line was billed "
-                        "with, and a Medicaid second payer's denial counted up to Medicaid's rate; a short payment read in "
-                        "its setting (a facility line held to the payer's facility rate), and a later procedure held to "
-                        "the payer's own share of its rate"}
+                        "with, a Medicaid second payer's denial counted up to Medicaid's rate, and a denial the payer "
+                        "priced that EMA wrote off counted, its allowed amount the patient's share only as far as EMA left "
+                        "that money on the patient's side; a short payment read in its setting (a facility line held to "
+                        "the payer's facility rate), and a later procedure held to the payer's own share of its rate"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
 PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
 PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
@@ -6083,13 +6084,16 @@ class _Facts:
             pat_sql = "COALESCE(l.pat_paid_joined, 0)" if "pat_paid_joined" in ecols else "0"
             join_sql = "l.pat_join" if "pat_join" in ecols else "NULL"
             allowed_sql = "COALESCE(l.allowed, 0)" if "allowed" in ecols else "0"
+            # every insurance adjustment on the line, contractual or not: what the charge leaves past them and the insurance
+            # money is on the patient's side (paid, adjusted there or owed: the ledger's identity), _cov_auto_writeoffs
             for (bill, link, svc, cpt, grp, kind, second, charges, ins_charges, ins, bal, nonroutine, den_first, first_ans,
-                 last_paid, status_class, fac, answers, first_charge, payer, plan, pat, pat_join, allowed) in conn.execute(
+                 last_paid, status_class, fac, answers, first_charge, payer, plan, pat, pat_join, allowed,
+                 adjusted) in conn.execute(
                     f"""SELECT l.bill, l.link, l.svc, l.cpt, l.payer_group, l.payer_kind, l.secondary_payer, COALESCE(l.charges, 0),
                               COALESCE(l.ins_charges, 0), COALESCE(l.ins_paid, 0), COALESCE(l.balance, 0), COALESCE(l.nonroutine, 0),
                               l.denial_first_posted, {first_sql}, l.last_ins_paid, l.status_class, COALESCE(l.facility, 0),
                               {line_answered_sql('l')}, l.first_charge_posted, l.primary_payer, l.plan, {pat_sql}, {join_sql},
-                              {allowed_sql}
+                              {allowed_sql}, COALESCE(l.contractual, 0) + COALESCE(l.noncontractual, 0)
                        FROM ema_lines l WHERE l.svc >= ?""", (SERVICE_FROM,)):
                 key = (bill or self.bill_of_link.get(int(link)) or f"link:{link}", str(svc)[:10], cpt or "")
                 e = self.ema.get(key)
@@ -6098,10 +6102,10 @@ class _Facts:
                                          "plan": (plan or "").strip() or None, "charges": 0, "ins_charges": 0,
                                          "ins_paid": 0, "balance": 0, "nonroutine": 0, "den_first": None, "first_ans": None,
                                          "last_paid": None, "status": set(), "facility": False, "answers": 0, "first_charge": None,
-                                         "pat_paid": 0, "several": False, "allowed": 0}
+                                         "pat_paid": 0, "several": False, "allowed": 0, "adjusted": 0}
                 e["links"].append(link)
                 for k, v in (("charges", charges), ("ins_charges", ins_charges), ("ins_paid", ins), ("balance", bal),
-                             ("nonroutine", nonroutine), ("answers", answers), ("pat_paid", pat)):
+                             ("nonroutine", nonroutine), ("answers", answers), ("pat_paid", pat), ("adjusted", adjusted)):
                     e[k] += v or 0
                 e["several"] = e["several"] or pat_join == "several"
                 e["allowed"] = max(e["allowed"], int(allowed or 0))
@@ -6720,14 +6724,16 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     (second_payer_medicaid), so a line counted at Medicaid's rate is a gap with no item unless an 835's item holds it:
     C5's miss, or the owner's question on R3. Its reasons are read as the denial rule reads them (CO-42 and B6 are
     routine: a line with only routine reasons is no denial); what the payer allowed onto the patient's share (the 835's
-    PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money) is the patient's, never the
-    payer's: with what came in it settles the line at 80% of the usual amount, and an open line is worth what both
-    leave; and a line whose charge EMA reversed (a claim voided: net charges at or below zero after a charge posting) is
-    no money. When EMA's A/R names another claim id than the 835 whose check EMA posted on the line (_Facts.posted_835:
-    the same date, code and patient), that bill's items of the service hold the line when nothing holds its own key, as
-    they hold the 835's own line. A line whose claim EMA shows voided (its newest status) while its charge stays, with
-    no item that holds it, is counted apart (voided: its count, its usual payment and the charge of one no usual payment
-    sizes), never a gap with no item and never dropped."""
+    PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money as far as EMA left it on the
+    patient's side: what the charge leaves past the insurance money and every adjustment, so a denial the payer priced and
+    EMA wrote off leaves the patient nothing) is the patient's, never the payer's: with what came in it settles the line
+    at 80% of the usual amount, and an open line is worth what both leave; and a line whose charge EMA reversed (a claim
+    voided: net charges at or below zero after a charge posting) is no money. When EMA's A/R names another claim id than
+    the 835 whose check EMA posted on the line (_Facts.posted_835: the same date, code and patient), that bill's items of
+    the service hold the line when nothing holds its own key, as they hold the 835's own line. A line whose claim EMA
+    shows voided (its newest status) while its charge stays, with no item that holds it, is counted apart (voided: its
+    count, its usual payment and the charge of one no usual payment sizes), never a gap with no item and never
+    dropped."""
     from .ema_checks import _same_payer
 
     def reached(e: dict) -> bool:
@@ -6769,10 +6775,18 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         got = max(int(e["ins_paid"]), r835)
         if second_medicaid and usual and usual <= got:
             continue                            # nothing beyond Medicaid's rate: the first payer paid it
-        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's. The share the first payer
-        # left (EMA's allowed amount beyond the insurance money) is what Medicaid as the second payer covers up to its rate,
-        # never the member's to pay (the answer key's R3): only Medicaid's own patient share counts there
-        moved = max(facts.patient_share(key, grp), 0 if second_medicaid else max(0, int(e["allowed"]) - int(e["ins_paid"])))
+        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's. EMA's allowed amount
+        # beyond the insurance money is the patient's only as far as EMA left it on the patient's side, what the charge
+        # leaves past the insurance money and every adjustment (paid by the patient, adjusted there or owed: the ledger's
+        # identity): a denial the payer priced (its allowed amount reported, nothing put on the patient) that EMA wrote off
+        # left nothing there, and its allowed amount is the very money denied (detection lists it: EMA_DENIED, or the
+        # 835's own item; the review's denials_writeoffs-1). A line whose charge EMA holds no row of leaves nothing to read
+        # there. The share the first payer left (EMA's allowed amount beyond the insurance money) is what Medicaid as the
+        # second payer covers up to its rate, never the member's to pay (the answer key's R3): only Medicaid's own patient
+        # share counts there
+        left = max(0, int(e["charges"]) - int(e["ins_paid"]) - int(e["adjusted"]))
+        moved = max(facts.patient_share(key, grp),
+                    0 if second_medicaid else min(max(0, int(e["allowed"]) - int(e["ins_paid"])), left))
         if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
                 or (e["last_paid"] and e["last_paid"] > e["den_first"])):
             continue
