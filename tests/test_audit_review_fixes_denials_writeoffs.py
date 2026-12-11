@@ -23,7 +23,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch.detect import Detector  # noqa: E402
-from tests.test_audit_money_rules import WO_POSTED, WO_SVC, _env, audit, gaps, kind, usual  # noqa: E402,F401
+from tests.test_audit_money_rules import WO_POSTED, WO_SVC, _ema_writeoff, _env, audit, gaps, kind, usual  # noqa: E402,F401
 from tests.test_selfcheck import ema_line, remit, set_item  # noqa: E402
 
 TODAY_IN_WINDOW = "2026-05-03"          # Cigna's appeal window from the Mar 28 answer is still open
@@ -142,3 +142,175 @@ def test_detection_lists_the_priced_denial_and_the_audit_counts_it_with_that_ite
     audit(kind.conn, TODAY_IN_WINDOW)
     got = [(x["cents"], x["finding_id"]) for x in gaps(kind.conn) if x["key"] == PRICED_KEY]
     assert sum(cents for cents, _f in got) == 11000 and {f for _cents, f in got} == {fid}, got
+
+
+# ================================================== denials_writeoffs-2: CO-42 or B6 refusing the whole line, nothing paid
+WHOLE_KEY = f"ZZ00T0611|{WO_SVC}|99214"
+CLASS = {"42": "other", "B6": "other", "97": "bundling"}     # EMA's own reason classes (ema_ledger.reason_class)
+
+
+def _whole_world(c, carc: str, with_835: bool) -> None:
+    """A 99214 seen Mar 2, charged $200; Cigna's usual payment for it is $110. Cigna's first answer (posted Mar 28) paid
+    $0, allowed $0, put nothing on the patient and adjusted the whole $200 under CO-<carc>; EMA's posting rule wrote the
+    $200 off that day (no person decided it). With `with_835`, the 835 of that answer is on file too."""
+    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
+    if with_835:
+        remit(c, WO_POSTED, "ZZ00T0611C001", [("99214", 200, 0, [("CO", carc, 200)], WO_SVC)], payer="CIGNA", payer_id="CG001")
+    _ema_writeoff(c, 611, written=20000, reasons=(("CO", carc, CLASS[carc]),))
+
+
+def _cat_lines(c, cat: str = CAT) -> dict:
+    return {lst: sorted((x["key"], x["category"], x["cents"], x["finding_id"]) for x in gaps(c, lst=lst) if x["category"] == cat)
+            for lst in ("gap", "listed")}
+
+
+@pytest.mark.parametrize("with_835", [False, True], ids=["ema_only", "with_835"])
+@pytest.mark.parametrize("carc", ["42", "B6", "97"])
+def test_a_whole_line_written_off_under_co42_or_b6_with_nothing_paid_is_a_gap_when_no_item_holds_it(kind, carc, with_835):
+    """No item holds the line: the $110 the payer usually pays is money on the table and no list holds it, a gap. CO-97
+    (a bundling denial, which the audit always read as a denial) is the control."""
+    _whole_world(kind.conn, carc, with_835)
+    kind.reopen()
+    a = audit(kind.conn, TODAY_IN_WINDOW)
+    got = _cat_lines(kind.conn)
+    assert got == {"gap": [(WHOLE_KEY, CAT, 11000, None)], "listed": []}, (carc, with_835, got)
+    cov = a["coverage"]
+    assert (cov["lines"], cov["missed"], cov["missed_cents"]) == (1, 1, 11000), (carc, with_835, cov)
+
+
+@pytest.mark.parametrize("with_835,signal", [(False, "EMA_DENIED"), (True, None)], ids=["ema_only", "with_835"])
+@pytest.mark.parametrize("carc", ["42", "B6", "97"])
+def test_detection_lists_the_whole_line_so_the_audit_counts_it_listed_then_a_gap_once_remitwatch_sets_it_aside(kind, carc,
+                                                                                                             with_835, signal):
+    """Detection (the real Detector) lists the line in Work now worth $110: EMA_DENIED from EMA's postings, DENIED_OTHER
+    from the 835 (CO-97 on a visit with no modifier: EM_BUNDLED_NO_MODIFIER). The audit sees the same money, listed and
+    held by that item. Once RemitWatch closes the item by itself (no person decided), the line is the disagreement the
+    audit exists to show: a gap naming that item."""
+    _whole_world(kind.conn, carc, with_835)
+    Detector(kind.store, "d1", today=TODAY_IN_WINDOW).run()
+    kind.reopen()
+    c = kind.conn
+    want = signal or {"42": "DENIED_OTHER", "B6": "DENIED_OTHER", "97": "EM_BUNDLED_NO_MODIFIER"}[carc]
+    items = c.execute("""SELECT finding_id, signal, work_state, status, expected_cents, carc FROM findings
+                         WHERE work_state IN ('work_now', 'waiting')""").fetchall()
+    assert [(s, w, st, e, r) for _f, s, w, st, e, r in items] == [(want, "work_now", "open", 11000, carc)], items
+    fid = items[0][0]
+    audit(c, TODAY_IN_WINDOW)
+    got = _cat_lines(c)
+    assert got == {"gap": [], "listed": [(WHOLE_KEY, CAT, 11000, fid)]}, ("detection lists it; the audit must too", carc, got)
+    set_item(c, fid, status="resolved", work_state="done", auto_note="Invented automatic closure")
+    kind.reopen()
+    a = audit(kind.conn, TODAY_IN_WINDOW)
+    got = _cat_lines(kind.conn)
+    assert got == {"gap": [(WHOLE_KEY, CAT, 11000, fid)], "listed": []}, ("a wrongly closed item must show", carc, got)
+    assert a["gaps_by_holding"] == [{"held_as": "closed_by_remitwatch", "n": 1, "cents": 11000}], a["gaps_by_holding"]
+
+
+@pytest.mark.parametrize("case,answer,ema_allowed", [
+    # the case that made CO-42 routine in the write-off rule: a $160 CO-42 cut beside $40 paid is a short payment's to
+    # judge, never a denial
+    ("co42_beside_a_payment", (40, [("CO", "42", 160)], 40), 4000),
+    # all the payer allowed went to the deductible, the rest cut under CO-42 or B6: the patient's, no denial
+    ("deductible_beside_co42", (0, [("PR", "1", 110), ("CO", "42", 90)], 110), 11000),
+    ("deductible_beside_b6", (0, [("PR", "1", 110), ("CO", "B6", 90)], 110), 11000),
+])
+def test_co42_or_b6_beside_what_the_payer_allowed_stays_no_denial(kind, case, answer, ema_allowed):
+    """The other side, which a fix must keep: CO-42 and B6 beside money the payer allowed (paid, or put on the patient's
+    share) are a price cut, never a written-off denial or a denial of the 835."""
+    c = kind.conn
+    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
+    paid, adjs, allowed = answer
+    remit(c, WO_POSTED, "ZZ00T0611C001", [("99214", 200, paid, adjs, WO_SVC, {"allowed": allowed})], payer="CIGNA", payer_id="CG001")
+    carc = next(r for g, r, _a in adjs if g == "CO")
+    _ema_writeoff(c, 611, reasons=(("CO", carc, "other"),), allowed=ema_allowed)
+    kind.reopen()
+    audit(kind.conn, TODAY_IN_WINDOW)
+    assert _cat_lines(kind.conn) == {"gap": [], "listed": []}, case
+    assert _cat_lines(kind.conn, "denial_in_window") == {"gap": [], "listed": []}, case
+
+
+@pytest.mark.parametrize("ema_allowed,patient_reason,on_835", [(6000, False, False), (0, True, False), (0, False, True)],
+                         ids=["allowed_amount", "patient_reason", "the_835"])
+def test_co42_beside_a_deductible_stays_a_cut(kind, ema_allowed, patient_reason, on_835):
+    """Cigna allowed $60 for the visit, all on the deductible (open on the patient), and cut the other $140 under CO-42,
+    which EMA's posting rule wrote off; nothing paid. The payer refused nothing: a $60 allowance below its usual $110 is
+    the short payment rule's to judge, never a denial worth the $50 the deductible leaves. Whatever shows that share (EMA's
+    allowed amount left on the patient's side; where EMA posted no allowed amount, the patient's reason PR-1 it posted, or
+    the 835's PR-1), CO-42 is a cut beside it."""
+    c = kind.conn
+    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
+    if on_835:
+        remit(c, WO_POSTED, "ZZ00T0611C001", [("99214", 200, 0, [("PR", "1", 60), ("CO", "42", 140)], WO_SVC, {"allowed": 60})],
+              payer="CIGNA", payer_id="CG001")
+    ema_line(c, 611, svc=WO_SVC, cpt="99214", bill="ZZ00T0611", payer_group="Cigna", payer_kind="commercial", charges=20000,
+             ins_charges=20000, ins_paid=0, noncontractual=14000, nonroutine=14000, balance=6000, allowed=ema_allowed,
+             denial_first_posted=WO_POSTED, first_charge_posted=WO_SVC, status_class="paid")
+    for grp, carc, cls, cents in (("CO", "42", "other", 14000),) + ((("PR", "1", "patient", 0),) if patient_reason else ()):
+        c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual,
+                     rows, first_posted, last_posted) VALUES (611, ?, '99214', ?, ?, ?, 'CIGNA', 0, ?, 1, ?, ?)""",
+                  (WO_SVC, grp, carc, cls, cents, WO_POSTED, WO_POSTED))
+    c.commit()
+    kind.reopen()
+    audit(kind.conn, TODAY_IN_WINDOW)
+    assert _cat_lines(kind.conn) == {"gap": [], "listed": []}
+
+
+@pytest.mark.parametrize("ema", ["none", "open"])
+@pytest.mark.parametrize("carc", ["42", "B6", "97"])
+def test_the_835s_whole_line_refused_under_co42_or_b6_is_a_denial_detection_lists(kind, carc, ema):
+    """The denial rule reads the 835 the same way. Cigna's first answer paid $0 and adjusted the whole $200 under CO-<carc>,
+    nothing on the patient, and EMA wrote nothing off (no EMA line, or one still open on the insurance). Detection lists it
+    (DENIED_OTHER, or EM_BUNDLED_NO_MODIFIER for CO-97, the control) in Work now worth $110; the audit counts a denial in
+    its window held by that item, and with no item a gap."""
+    c = kind.conn
+    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
+    remit(c, WO_POSTED, "ZZ00T0611C001", [("99214", 200, 0, [("CO", carc, 200)], WO_SVC)], payer="CIGNA", payer_id="CG001")
+    if ema == "open":
+        ema_line(c, 611, svc=WO_SVC, cpt="99214", bill="ZZ00T0611", payer_group="Cigna", payer_kind="commercial",
+                 charges=20000, ins_charges=20000, balance=20000, status_class="denied", first_charge_posted=WO_SVC)
+    kind.reopen()
+    audit(kind.conn, TODAY_IN_WINDOW)
+    assert _cat_lines(kind.conn, "denial_in_window") == {"gap": [(WHOLE_KEY, "denial_in_window", 11000, None)], "listed": []}
+    Detector(kind.store, "d1", today=TODAY_IN_WINDOW).run()
+    kind.reopen()
+    c = kind.conn
+    items = c.execute("""SELECT finding_id, signal, expected_cents FROM findings WHERE work_state IN ('work_now', 'waiting')
+                         AND procedure_code = '99214'""").fetchall()
+    want = "EM_BUNDLED_NO_MODIFIER" if carc == "97" else "DENIED_OTHER"
+    assert [(s, cents) for _f, s, cents in items] == [(want, 11000)], items
+    audit(c, TODAY_IN_WINDOW)
+    assert _cat_lines(c, "denial_in_window") == {"gap": [], "listed": [(WHOLE_KEY, "denial_in_window", 11000, items[0][0])]}
+
+
+@pytest.mark.parametrize("case,adjs", [
+    ("deductible", [("PR", "1", 110), ("CO", "42", 90)]),
+    ("noncovered_on_the_patient", [("PR", "204", 110), ("CO", "B6", 90)]),
+    ("next_payers_share", [("CO", "209", 110), ("CO", "42", 90)]),
+])
+def test_the_835s_co42_or_b6_beside_a_share_of_the_patient_or_a_next_payer_stays_a_cut(kind, case, adjs):
+    """The 835 rule's other side: CO-42 or B6 on a line that paid nothing but put the rest on the patient (PR, any reason)
+    or on a next payer (CO-209) cut a price; the payer refused nothing, and the audit counts no denial."""
+    c = kind.conn
+    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
+    remit(c, WO_POSTED, "ZZ00T0611C001", [("99214", 200, 0, adjs, WO_SVC, {"allowed": 110})], payer="CIGNA", payer_id="CG001")
+    kind.reopen()
+    audit(kind.conn, TODAY_IN_WINDOW)
+    assert _cat_lines(kind.conn, "denial_in_window") == {"gap": [], "listed": []}, case
+
+
+@pytest.mark.parametrize("carc,cents", [("42", 0), ("16", 2200)])
+def test_a_second_payers_co42_on_the_share_the_first_payer_left_stays_its_cut(kind, carc, cents):
+    """Cigna paid $88 of the $110 it allowed and put $22 of coinsurance on the patient; the second payer on file answered
+    the $22 with nothing paid, OA-23 for the first payer's payment and CO-<carc> for the $22. Its CO-42 says the share is
+    above what it allows: a cut, never a denial (detection lists nothing either), so the whole-line reading of CO-42 is a
+    first payer's only. Its CO-16 (information missing) stays the second payer's denial of the share, the control."""
+    c = kind.conn
+    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
+    remit(c, "2026-03-20", "ZZ00T0611C001", [("99214", 200, 88, [("CO", "45", 90), ("PR", "2", 22)], WO_SVC, {"allowed": 110})],
+          payer="CIGNA", payer_id="CG001")
+    remit(c, WO_POSTED, "ZZ00T0611C001", [("99214", 200, 0, [("OA", "23", 178), ("CO", carc, 22)], WO_SVC)],
+          payer="TESTCARE HEALTH", payer_id="TC001", status="2")
+    kind.reopen()
+    audit(kind.conn, TODAY_IN_WINDOW)
+    got = _cat_lines(kind.conn, "denial_in_window")
+    assert got == ({"gap": [(WHOLE_KEY, "denial_in_window", cents, None)], "listed": []} if cents else {"gap": [], "listed": []}), got
