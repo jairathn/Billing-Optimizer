@@ -1,0 +1,1095 @@
+{
+ "script": "list-fixes (scratch/workflows/list-fixes-wf_7164c62c-dc0.js) with args groups unposted (worktree l-unposted, tasks unposted-1 and -2) and states (l-states, tasks states-1 to -3): built, reviewed, answered, reviewed again, answered again",
+ "run": "wf_7164c62c-dc0",
+ "note": "Finished at 15:30 on 11 Dec: both groups through their answer to the second review, which no review has read yet (the gate of release 1, scratch/workflows/list_gate.js).",
+ "agents_finished": 13,
+ "stopped_before_finishing": [],
+ "result": [
+  {
+   "label": "build:states-1",
+   "value": {
+    "commits": [
+     {
+      "sha": "a9f1f2e",
+      "subject": "Past the corrected-claim limit, a denial is disputed instead of corrected",
+      "items": [
+       "7efdee8ac6",
+       "deeb5f01b6",
+       "a52c5bf471",
+       "7eabbc48f5"
+      ]
+     },
+     {
+      "sha": "2cc06fd",
+      "subject": "A late-filing write-off made while the filing limit is open is reversed, not lost",
+      "items": [
+       "484f8b5766"
+      ]
+     },
+     {
+      "sha": "fcd60f2",
+      "subject": "A follow-up date on a Medicare claim never sent again is the new claim still to send",
+      "items": [
+       "e260ac7ba4"
+      ]
+     },
+     {
+      "sha": "00fe718",
+      "subject": "A claim moved to the payer another answer named waits on that payer",
+      "items": [
+       "13dd318ed4",
+       "6ac0129379"
+      ]
+     },
+     {
+      "sha": "efd6702",
+      "subject": "A dispute a person started shows the dispute's last day, not the corrected claim's",
+      "items": [
+       "7efdee8ac6",
+       "deeb5f01b6",
+       "a52c5bf471",
+       "7eabbc48f5 (follow-up to a9f1f2e: when a person has pressed Started)"
+      ]
+     },
+     {
+      "sha": "c1336b9",
+      "subject": "The new tests use codes and amounts of their own",
+      "items": [
+       "none: it only changes test data (see not_done)"
+      ]
+     },
+     {
+      "sha": "732fcb6",
+      "subject": "A Qualified Medicare Beneficiary's denial is worth the payer's share only",
+      "items": [
+       "7efdee8ac6 (the amount: the rule now gives the judge's [amount] shape, which is the rate times 0.784)"
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "Earlier commits still hold the judged items' code combinations and one amount",
+      "why": "The tests in a9f1f2e, 2cc06fd, fcd60f2 and 00fe718 were first built with the judged items' code combinations (for example 99214-57 beside 14021, and 88331 with MA130 and N286). 2cc06fd also used one judged amount: expected_cents [amount], which is the [amount] item. c1336b9 replaces all of them with invented codes and amounts, and I re-ran the break check on the new values (7 of the dispute tests fail without the fix). I was told never to amend or rebase, so the history still carries the old values. Please squash these commits when you merge."
+     },
+     {
+      "item": "The kind of work for the four Humana disputes stays 'Fix and resubmit'",
+      "why": "What changed: the route (now the dispute), the step words, the Due column ('Dispute by'), the date and the state words. The kind still comes from the signal. Making it follow the late window would change insights.work_type, kind_sql, the brief and today.js/desk.js for every late item, which is broader than these items. The kind's own wording ('send the correction the way the payer takes it, as the item says') still fits. The step offers no RemitWatch packet or fax for these disputes: the packet would print corrected-claim instructions, and the fax only sends kinds in fax.APPEALABLE. A person files the dispute through the payer's own channel."
+     },
+     {
+      "item": "N382 (484f8b5766): finding a later paid claim of the same patient under a different Medicare ID",
+      "why": "Not built. The step now says to put the patient's current Medicare or member ID on the claim, taken from an eligibility check or from a later claim the payer paid. Linking one patient across two member IDs would need a name match or EMA's keyed patient. A wrong link would show the biller another patient's ID, and the 835 alone cannot prove the link."
+     },
+     {
+      "item": "13dd318ed4 and 6ac0129379: 'then bill Medicare KY as secondary'",
+      "why": "The wait step does not say it. The wait is on Blue Cross, and once Blue Cross answers, the second payer's bill is the existing SECONDARY_NOT_BILLED work. One assumption is unchecked: the rule (#706 a, _new_claim_rows) only sees EMA's new claim if it is a later submission of the same bill. I did not read the private data, so I did not verify this for these two items. If EMA opened a new bill instead, they will stay where they are."
+     },
+     {
+      "item": "The weekly self-audit's dollars for QMB lines",
+      "why": "Not changed. The audit sizes lines by its own rules, so for these lines it may still count the coinsurance as recoverable. A follow-up could teach it to read N781/N782 the same way."
+     },
+     {
+      "item": "How I read 'Right amount: none (off the list)'",
+      "why": "For e260ac7ba4, 484f8b5766, deeb5f01b6, a52c5bf471 and 7eabbc48f5 the judge's notes call the amount right and only the step wrong. I read 'none' as 'no change to the amount' and kept them listed with the corrected step. Only 13dd318ed4 and 6ac0129379 leave Work now, and they become Waiting. No item in my file was marked DISPUTED or NOT YET CHECKED: the skeptic confirmed all eight."
+     },
+     {
+      "item": "Not run: the whole suite and the other three environments",
+      "why": "You asked me not to run the whole suite on the shared machine. Python 3.11 and 3.12 here have no pytest; the changed files do compile under both. No SQL was added. No page or JS changed, so the node checks were not needed."
+     }
+    ],
+    "tests_run": "All runs used the default python3 (3.13, SQLite 3.53.1), with the REMITWATCH_/DROPBOX_/TRIZETTO_/SMTP_/MODMED_/SRFAX_/ANTHROPIC_BASE_URL variables unset.\n\nNew test files. Each failed for the reason found before its fix, and each passes after it:\n- tests/test_dispute_after_corrected_limit.py: 11 tests (file store and compact image).\n- tests/test_own_late_filing_write_off.py: 5 tests (server store and dashboard copy).\n- tests/test_follow_up_nothing_sent.py: 6 tests (server store and dashboard copy).\n- tests/test_rebilled_to_the_payer_another_answer_named.py: 11 tests (file store and compact image).\n- tests/test_qmb_denial_size.py: 5 tests (file store and compact image).\n\nBreak checks: for each fix I undid the change, saw its new test fail for the reason found, and restored it exactly (git diff identical).\n\nRegression runs as the work went:\n- payer_windows, payer_windows_review, fx_windows, last_window, story, routes, routes_review: 471 passed.\n- states, merge_skin_rows, merge_last_day, medicare_window (5 files), window_table, review7, hotfix2c, guard_jlm, paid_on_corrected_claim: 623 passed.\n- story, routes, medicare_window (9 files), guard_jlm, work_again, sweep_fix2, hotfix2c: 738 passed.\n- own_late_filing, story, states, ema_checks, docs, guard_a_settled, routes, work_again: 563 passed, 1 skipped.\n- follow_up_nothing_sent plus 706_worked_rules, 837_sends_older, answer_wait_real_time, guard_a, guard_ci, rv_g1_undo, settled_elsewhere, sweep_fix, states, story, routes, medicare_window_review, next_g2211_fix, docs, listed_once, fx_recover: 1126 passed, 1 skipped.\n- rebilled, 706_worked_rules, medicare_window, story, states, guard_a_settled, guard_a, settled_elsewhere, work_again, docs, 837_sends, 837_sends_older: 758 passed, 1 skipped.\n- Revalidation after a rename (rebilled, 706, story, dispute, follow_up, own_late): 267 passed.\n- qmb, states, story, sizes_and_rates, expected_amounts, sweep_fix3, paid_on_corrected_claim, review_sf3_B, payer_windows, dispute, docs, flags: 841 passed, 1 skipped.\n- The 5 new files after the test-data change: 38 passed.\n\nFinal head 732fcb6: runlog, cloud, features, remitwatch, decisions, selfcheck, routes, insights, workable, guard_jlm, medicare_window_review, skin_subs: 881 passed.\n\nThe one skip is tests/test_docs.py:616. It needs REMITWATCH_PRIVATE_WORDS, the private-word file kept outside the repository, which is not set here.",
+    "notes": "Worktree: /home/user/Billing-Optimizer/.claude/worktrees/l-states, branch list/states, head 732fcb6, tree clean. I did not push. The task file is /tmp/claude-0/s/930212557688/scratchpad/listfix/states-1.md.\n\nWhat each fix does:\n1. a9f1f2e (four Humana Medicare Advantage disputes). states.dispute_after_correction spots the legal_deadline that detect._dated stores beside a corrected-claim limit; that day is the payer's dispute window. windows() now names it as a later window, so once the corrected-claim limit passes the item is open_late under the dispute. Route_of already had an 'appeal' branch for this case that never fired. The step now says a corrected claim would be denied as late and asks the payer to reprocess the line with the same fix: modifier 57 beside a 90-day procedure, or 25 for a separate problem; the diagnosis first on G2211. The Due column says 'Dispute by'. efd6702 fixes a gap in this: a dispute someone had Started still showed the passed corrected-claim date.\n2. 2cc06fd (484f8b5766). states.early_late_filing: a CO-29 write-off that no remittance of the service gave, made while the payer's filing limit is still open (an unconfirmed limit counts only up to the shortest common limit), no longer sends the item to the late-filing decision. The item is routed by its own denial: for Medicare's MA130, a new claim. The verdict calls the write-off early, a step says to reverse it, and N382 adds the current Medicare ID step.\n3. fcd60f2 (e260ac7ba4). states.nothing_sent_since gives the new rule follow_up_nothing_sent. It applies only to traditional Medicare's MA130 denials, and only when the 837s on file run past the passed follow-up date, include the claim that was answered, and show nothing sent since. The kind becomes 'Fix and resubmit' instead of a follow-up. The step says not to call and names what the new claim fixes (the referring provider's NPI). The rule is in COPY_BLIND_RULES because the dashboard copy keeps only the items' own bills of 837s, so it cannot see how far the 837 feed runs.\n4. 00fe718 (13dd318ed4, 6ac0129379). settled.later_other_payer_answer: a later answer from the same payer that says another payer pays first now counts for #706 (a). Any traditional Medicare contractor counts as the same payer, so another contractor's PR-22 counts. The item waits on Blue Cross's pending new claim, and its words name the answer that said another payer pays first.\n5. 732fcb6 (7efdee8ac6, amount). states.qmb_share: when the claim's paid lines carry N781 or N782, the item is sized at the payer's rate times what the payer paid of its allowed amount on those lines. That ratio takes out the coinsurance and the sequestration, which is how the judge got [amount] ([amount] x 0.784). The size is kept as a RATE_KEPT size, so the list and the drawer show the same figure with its basis, and the expected amount stays the payer's rate.\n\ndocs/OPERATIONS.md describes each rule in its own paragraph or bullet."
+   }
+  },
+  {
+   "label": "build:unposted-1",
+   "value": {
+    "commits": [
+     {
+      "sha": "5d6d2f5",
+      "subject": "Leave a payer's bonus check off \"Post the payment\"",
+      "items": [
+       "Answers 3162b0b4 and 408be373 (both the fund's bonus checks).",
+       "Cause confirmed in ema_checks.unposted_remits (C4): it read every 835 payment as claim money. A check whose 'claims' are each a single procedure code BONUS line, paid as charged, matches no EMA check and no EMA claim, so it was listed as 'not posted in EMA'.",
+       "Rule: a claim whose every line is BONUS and that paid what it charged (ema_checks.bonus_claim_sql) is never money to post. A payment of only such claims is a bonus check: no item, never offset against the payer's other payments, counted in meta ema:unposted as bonus_n and bonus_cents. An item listed by an earlier release is retired as 'unposted_bonus'. A payment that also pays real claims is judged on those claims only.",
+       "The weekly self-audit agrees: its never-posted row leaves bonus claims out and counts them apart in a note ('confirm the check was deposited'), never as a gap.",
+       "Controls: a BONUS line on a claim paid below its charge stays claim money; a mixed check is listed for its real claims only; a mixed check whose real claims EMA posted is not 'posted short'.",
+       "Files: remitwatch/ema_checks.py, remitwatch/selfcheck.py, docs/OPERATIONS.md, tests/test_unposted_list_fixes.py, tests/test_unposted_bonus_audit.py."
+      ]
+     },
+     {
+      "sha": "030eb23",
+      "subject": "A $0 row under the 835's own number no longer hides a payment posted elsewhere",
+      "items": [
+       "Answers 7d657dc0.",
+       "The judge's guess was partly off. The claim-by-claim reading (_claims_unposted's 'paper') does count postings under other numbers, but filters them by the 835's own payer role. When a supplement's 835 says status 1 or 19 (processed as primary) while EMA files that payer as the claim's secondary, its own posting under the other number is dropped. The $0 row made the 835 'matched', so the 'posted under another number' test (unmatched payments only, no role filter) never ran. Reproduced on invented data, this gives exactly 'EMA posted $0.00, X short'. With status 2 the reading already explained it.",
+       "Rule: a payment whose own number EMA carries only as $0 rows is tested like an unmatched one (_posted_elsewhere). Only postings by the payer EMA names on that $0 row count (_zero_row_payers), from 7 days before to 120 days after the payment.",
+       "Controls: a $0 row with nothing posted elsewhere stays listed; another payer's posting of the same amount never counts.",
+       "Files: remitwatch/ema_checks.py, docs/OPERATIONS.md, tests/test_unposted_list_fixes.py."
+      ]
+     },
+     {
+      "sha": "50592c3",
+      "subject": "A takeback the payer's own credit gave back is not money to post",
+      "items": [
+       "Answers 51d8247d, 753c3dba and 68ce5f85.",
+       "The judge's guess on 51d8247d and 753c3dba was off: the taken-back ledger does record the reversal. The gap came from _final_word_gap. It compares the payer's final claim-level word with everything EMA holds from the payer, which counts both the refund and the reprocessing's takeback, but never the PLB credit naming the claim that settled the takeback on the same remittance with no cash. 68ce5f85 is the same shape: a deferral credit on the reversal remittance, recovered later by a PLB WO naming the claim.",
+       "Rule: _credit_given_back. What a credit gave back is no money to post when all of these hold: the PLB credit names that claim alone; it offsets that remittance's own net takeback of the claim; EMA took back more than the payer's own takebacks on the claim; and the credit's other side is on file. The other side is either EMA's refund of the same amount, posted after the payer's first answer and before the credit, or the payer's later recovery naming the claim. The credited part comes off before the cap by the payment's own difference, so real money EMA left unposted stays listed. It is counted as credited_n and credited_cents in meta, and as credited_cents in the item's evidence. An earlier listing retires as 'unposted_explained'.",
+       "The PLB names are looked up only when a bill asks. On the compact store each name lookup is a full pass over claims.",
+       "Changed an existing test: tests/test_guard_b_ema_side.py's RIGHT check 'a reversal EMA took back twice stays listed' (the 1 Dec review) is the 68ce5f85 shape. It now asserts the 11 Dec verdict the skeptic confirmed: not listed, credited apart. The other RIGHT check (posted short beside a reprocessing's takeback, no credit) still stays listed and passes.",
+       "Controls: a credit naming another claim; no reprocessing takeback posted while money is really missing; no other side on file; a negative posting dated before the payer's first answer.",
+       "The self-audit's 'explained' wording and OPERATIONS.md name this case.",
+       "Files: remitwatch/ema_checks.py, remitwatch/selfcheck.py, docs/OPERATIONS.md, tests/test_guard_b_ema_side.py, tests/test_unposted_list_fixes.py."
+      ]
+     },
+     {
+      "sha": "793764e",
+      "subject": "Pin that a payer's bonus taken back never offsets its real payment",
+      "items": [
+       "Follow-up to the bonus rule (the 3162b0b4 and 408be373 family).",
+       "Before 5d6d2f5, an unposted remittance on which a fund took an earlier bonus back read as an over-posting. C4 then offset it against the same payer's real unposted payment within 60 days, and that payment left the list unseen. The new test shows the payment stays listed; it fails without the rule.",
+       "docs/TROUBLESHOOTING.md now names the retire counters unposted_explained and unposted_bonus."
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "The judge's side remark on 3162b0b4: 'an item should not stay work_now after its own closes_on'.",
+      "why": "Not built. The bonus rule takes both of its items off the list. For a payment still to post, closes_on is simply 180 days after the payment (states.py windows); EMA posting has no deadline. The item's own steps already say 'If it never arrived, ask the payer to reissue it', which is the judge's step past that date. Moving such items off Work now would drop money that was received or is still owed."
+     },
+     {
+      "item": "A Data tab line for bonus checks ('confirm each was deposited').",
+      "why": "Not built, to keep static/ unchanged. The figures are in meta ema:unposted (bonus_n, bonus_cents) and in the Results tab's weekly self-audit notes. The Data tab's unposted panel shows only counts of payments to post."
+     },
+     {
+      "item": "The role filter in the claim-by-claim reading in general (K8 'paper' and _final_word_gap's held rows), beyond the $0-row shape.",
+      "why": "Found while reproducing 7d657dc0, not built because no judged item shows it. A second payer whose 835 says status 1 or 19 still loses its own EMA postings under other numbers when EMA also posted real money under the 835's number. The reverse can also happen: rows EMA files under the claim's primary can be counted as that payer's money. It needs its own judge read before a rule change."
+     },
+     {
+      "item": "Confirming the fixes on the private copy of the practice's data.",
+      "why": "Private data is not read by rule. Each cause was reproduced on invented data from the evidence. 7d657dc0's fix assumes the supplement's 835 reported status 1 or 19 and that its bill maps to the EMA claim holding the posting; if its real cause differs, it will stay listed and the next judge read will show it. The credit rule needs the PLB reference to name the claim alone, which the judge's evidence states."
+     },
+     {
+      "item": "The whole suite in the four environments.",
+      "why": "Instructed not to run the whole suite on the shared machine. The covering files were run on Python 3.13; the new and guard files also on 3.12/SQLite 3.45 and 3.11.1/SQLite 3.40, using shared scratch venvs read-only. The 3.11 venv has requirements-dev.txt's pins (pytest 9.2.0, fastapi 0.165.2); the 3.12 venv has pytest but not fastapi, which these files do not use. The new SQL was also checked directly on 3.40 and 3.45."
+     },
+     {
+      "item": "Pre-existing: _posted_elsewhere still counts any payer's postings for payments no EMA check carries.",
+      "why": "Not touched. It was already accepted for unmatched payments and is guarded only by amounts matching within $1. Fix 2 limits only the $0-row case to the same payer."
+     }
+    ],
+    "tests_run": "All runs unset ANTHROPIC_BASE_URL, SRFAX_*, DROPBOX_*, TRIZETTO_*, SMTP_*, MODMED_* and REMITWATCH_*.\n\nPython 3.13 / SQLite 3.53:\n- Fix 1:\n  - 9 files (test_guard_unposted_claims, test_guard_b_ema_side, test_ema_checks, test_audit_money_rules, test_money_review_fixes2, test_money_review_fixes2_words, test_vanished_posted_or_sent_again, test_ema_wiring, test_docs): 950 passed, 1 skipped.\n  - 16 more files (test_archive, test_audit_review_holdings, test_code_policy, test_ema_pages, test_ema_pages2, test_fx_people, test_money_review_fixes, test_owner_work, test_results, test_review_e7_posting_is_never_recovered, test_skin_label, test_skin_subs, test_story, test_work_again, test_workable, test_selfcheck): 1710 passed.\n- Fix 2: 10 files (the new tests plus the C4, guard, pages, wiring and docs files): 448 passed, 1 skipped.\n- Fix 3 core logic: all 28 files above plus the new ones and test_money_table: 2758 passed, 1 skipped.\n- Fix 3 final code (first-answer bound plus lazy name lookup): 12 files exercising the claim-by-claim reading and the self-audit, plus test_docs: 1052 passed, 1 skipped.\n- Commit 4: the new files plus test_docs: 81 passed, 1 skipped. One earlier run of the same files showed 36 fixture setup errors. The likely cause is a concurrent pytest cleaning the shared /tmp/pytest-of-root base directory: reruns passed, including one with a private --basetemp.\n\nOther environments (new and guard files at the final head):\n- Python 3.12 / SQLite 3.45: 90 passed.\n- Python 3.11.1 / SQLite 3.40: 88 passed, 2 skipped (store-image serialize, which this build lacks, as CLAUDE.md expects).\n\nBreak checks, done in scratch copies (a worktree copy outside the repo) or in the worktree with a git diff restore afterwards:\n- Each fix undone: its new tests failed with the exact titles the judge saw ('not posted in EMA' for the bonus check, 'EMA posted $0.00, ... short', '$61.20 short' and '$122.40 short', and the flipped RIGHT check's [amount]).\n- Each control failed when its own guard was removed: the same-payer limit, the excess bound, the other-side condition and the first-answer bound.\n- Every break was restored exactly.",
+    "notes": "Every commit message ends with the requested Co-Authored-By and Claude-Session lines.\n\nThe scratchpad is shared with other builders. I wrote only my own files there and removed my large scratch copies. One exception: venv311.log at the scratchpad root may have belonged to another builder and was overwritten with a uv error message; venv311 itself was not modified.\n\nMy notes and patches are kept in /tmp/claude-0/s/930212557688/scratchpad/listfix/ (unposted1_report_notes.txt, patch_fix2.py, patch_fix3*.py, unposted1_*.py)."
+   }
+  },
+  {
+   "label": "build:states-2",
+   "value": {
+    "commits": [
+     {
+      "sha": "ed31989",
+      "subject": "A person's write-off is theirs though EMA kept the reason with no money at posting",
+      "items": [
+       "e140cc82"
+      ]
+     },
+     {
+      "sha": "3d584df",
+      "subject": "An undated A/R note of a resubmission the 837s show was already answered holds nothing",
+      "items": [
+       "113430c3"
+      ]
+     },
+     {
+      "sha": "f7001ac",
+      "subject": "A Medicaid member's missing referral is worth the plan's rate, not the charge",
+      "items": [
+       "113430c3"
+      ]
+     },
+     {
+      "sha": "82ba214",
+      "subject": "A Medicaid plan's own few agreeing amounts for a code size its denial",
+      "items": [
+       "113430c3"
+      ]
+     },
+     {
+      "sha": "76ab76a",
+      "subject": "A claim sent again unchanged after a referral denial is no follow-up call",
+      "items": [
+       "41b929f5"
+      ]
+     },
+     {
+      "sha": "da5a409",
+      "subject": "A Medicaid member's missing-referral item never offers to bill the patient",
+      "items": [
+       "41b929f5"
+      ]
+     },
+     {
+      "sha": "59970fd",
+      "subject": "A reprocessing request the payer's reprocessing answered is lost once its windows close",
+      "items": [
+       "f9866762"
+      ]
+     },
+     {
+      "sha": "c0dfcbb",
+      "subject": "A corrected claim denied again the same way is a person's decision, not unworked",
+      "items": [
+       "0ba1d152"
+      ]
+     },
+     {
+      "sha": "202096c",
+      "subject": "A post-op visit sent again with 24 alone and denied again is included in the global",
+      "items": [
+       "0b4f7ac1"
+      ]
+     },
+     {
+      "sha": "3a00010",
+      "subject": "The new tests use a payer and codes of their own",
+      "items": [
+       "113430c3",
+       "41b929f5",
+       "0b4f7ac1"
+      ]
+     },
+     {
+      "sha": "7fe4d2d",
+      "subject": "An 837 line whose units are no number never stops the states",
+      "items": [
+       "41b929f5",
+       "0b4f7ac1"
+      ]
+     },
+     {
+      "sha": "4c9bb32",
+      "subject": "An answered reprocessing request is lost only when nothing came since, takebacks aside",
+      "items": [
+       "f9866762"
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "41b929f5: the judge's second check (another visit of the same patient sent again to the same payer the same day and denied again the same way)",
+      "why": "Not built. It needs patient links across bills, which the dashboard's copy cannot make. The first check already gives the judge's step on its own: the 837s show the claim went again as an original with the same lines and no authorization number. The 837 reader does not read the referral number (REF*9F), so the step says to check the plan's portal for a referral put on file before the claim went again."
+     },
+     {
+      "item": "113430c3: why the real item had no plan rate",
+      "why": "Not confirmed on real data (the private folders were not read). The cause was inferred: rule 8 dropped a Medicaid plan's own agreeing amounts when there were too few lines for a rate. That mechanism was confirmed only on invented data. If the real store has no paid 99202 line from the plan at all, the item keeps the charge, and the drawer now says no rate of the plan's own is on file."
+     },
+     {
+      "item": "0ba1d152 (disputed)",
+      "why": "Built to the skeptic's reading, not the judge's. The item stays on Work now at its amount as a person's decision (kind Check first, route decide, kept out of a bulk appeal). It is not taken off the list: both readings say nothing is to be sent, but a decision is still due while the window is open."
+     },
+     {
+      "item": "f9866762: refund of the supplement's payment",
+      "why": "It is a step on the expired item (\"that payment may be owed back. The owner decides the refund.\") plus a proof row. No separate refund item or credit is created."
+     },
+     {
+      "item": "Dashboard copy (Vercel)",
+      "why": "The copy keeps no authorization number, no member id and only the items' own bills of the 837s. For resend_unchanged (registered in COPY_BLIND_RULES), the post-op closure and the set-aside note, the copy shows the state the run stored and its route. The extra \"First check the claim's history in EMA\" step for the set-aside note appears on the server only."
+     },
+     {
+      "item": "Four test environments and the whole suite",
+      "why": "Only the newest Python (SQLite 3.5x) was run here. The python3.11.1 (SQLite 3.40.0) and python3.12 interpreters on this machine have no pytest, so I only checked that every changed file parses under both. The new SQL uses only COALESCE, TRIM, joins and IN lists. The whole suite was not run because the machine is shared, as instructed."
+     }
+    ],
+    "tests_run": "All runs used python3 (newest Python, SQLite 3.5x), with the REMITWATCH_/DROPBOX_/... variables unset and pytest's -p no:cacheprovider. My own runs used my own --basetemp, because other builders share pytest's temp folder.\n\nNew test files, all passing on the file store and the compact image, with the drawer checked on the server and on the dashboard's copy where the code runs on both:\n- tests/test_staff_write_off_after_a_reason_kept_at_posting.py (6)\n- tests/test_note_of_the_answered_send.py (10)\n- tests/test_medicaid_referral_size.py (6)\n- tests/test_medicaid_plan_own_few_amounts.py (5)\n- tests/test_resend_unchanged.py (14)\n- tests/test_reprocess_answered.py (14)\n- tests/test_corrected_denied_again.py (10)\n- tests/test_postop_resend_denied.py (10)\n\nEach fix's main test failed before the fix for the reason found. Each break check (fix undone, test kept) failed again the same way, and the fix was then restored exactly.\n\nExisting files I ran, all passing:\n- After the staff write-off fix: test_guard_a_settled, test_guard_ci, test_review_sf3_B, test_sweep_fix2, test_sweep_fix3, test_ask_money (604 passed).\n- State, story and 837 files, run after the later fixes: test_states, test_guard_a, test_guard_a_settled, test_story, test_706_worked_rules, test_sweep_fix, test_worked_again, test_medicare_window, test_medicare_window_review, test_837_sends, test_837_sends_check, test_837_sends_older, test_837_v5, test_dispute_after_corrected_limit, test_paid_on_corrected_claim, test_rebilled_to_the_payer_another_answer_named, test_follow_up_nothing_sent (1106 passed in the widest run).\n- Rule 8, referral and flags files: test_archive_rules (one test's assertions updated to the never-billed wording, in da5a409), test_fx_people, test_decisions, test_decisions_review, test_flags, test_bill_patient_in_ema, test_coverage_lapse, test_insurer_key, test_features, test_review7, test_payer_windows (594 and 348 passed).\n- Guard JLM files: test_guard_jlm, test_jlm_follow, test_rvC_need_part_paid_global, test_verify_jlm_merge (732 passed with the state and story files).\n- test_insights and test_work_again: 41 passed.\n- test_docs after every docs change: all passed, 1 skipped (REMITWATCH_PRIVATE_WORDS is not set here).\n- One background batch: test_fx_exports, test_left_record_retired_on_purpose, test_product_rates, test_skin_label, test_trace_net, test_sweep_fix2, test_sweep_fix3, test_claim_after_primary, test_billed_second_payer_closes_or_stays_listed and test_cloud (715 passed). It ran on the code from before the last two commits (7fe4d2d, 4c9bb32).\n- Final reruns on the finished code: 213 passed (the 837 and new files, including the earlier builders' QMB, dispute, late-filing, nothing-sent and rebilled tests) and 185 passed (test_reprocess_answered, test_states, test_guard_a, test_medicare_window).\n\nruff showed no undefined or unused names in my changes; the only ones it reports are in older code.",
+    "notes": "I fixed all six items in branch list/states (worktree /home/user/Billing-Optimizer/.claude/worktrees/l-states), on top of the earlier builders' commits, which I left as they were. Nothing was pushed. The scratch test files were deleted and never committed. Most changes are in remitwatch/states.py, story.py, stakes.py, settled.py, archive_rules.py and detect.py. Each rule has its own paragraph or bullet in docs/OPERATIONS.md.\n\nWhat each item now gets:\n- **e140cc82**: accepted as the person's write-off (staff_writeoff, on the owner's staff write-off report). Cause: EMA kept CO-97 with $0 on the remittance's posting, so the write-off was dated by that posting instead of the day its money was posted.\n- **113430c3**: Work now (retroactive referral and corrected claim, never billed). The undated \"resubmitted\" A/R note is set aside when the 837s show it is the claim the payer already answered. The step first asks to check EMA's claim history, because a claim sent through the payer's portal leaves no 837. The amount is the plan's rate: a Medicaid member's missing referral is sized at payer_rate_cents (MEDICAID_REFERRAL_SIZE), and rule 8 now counts a Medicaid plan's own agreeing amounts as its rate (Detector.own_amounts).\n- **41b929f5**: new rule resend_unchanged. An authorization or referral denial whose claim went again as an original with the same lines and no authorization number becomes the authorization step, not a call. Rule 8's hint no longer offers \"Bill the patient\" for a Medicaid member's missing referral. The amount is unchanged.\n- **f9866762**: expired under new rule reprocess_answered_expired. The undated adjustment request was answered by the payer's reprocessing (the item's own answer), and its EMA follow-up date passed while the window was open. The supplement's payment that still stands is flagged in the drawer for the owner's refund decision. Takebacks posted later do not count as a new answer; money posted since keeps the item.\n- **0ba1d152**: new decision rule corrected_denied_again, which says the corrected claim was \"denied again the same way\". The step says not to send it again, and to read the visit note, then dispute or let go by the binding date.\n- **0b4f7ac1**: done, included_in_global. Guard JLM now finds the patient's paid surgery at state time, and the 837s show the claim went again with modifier 24 as its only change and was denied again (an 835, or EMA's posting). The drawer's step for this closure now says nothing is owed, instead of \"Close it as Paid with $0.00\".\n\n**Other items these rules touch**: undated resubmission notes at any payer, unchanged resends after any authorization reason, reprocessing requests of unknown date, corrected claims re-denied the same way, and Medicaid PR-group and CO-147 sizing in rule 8. Each new test file has controls showing the nearby real cases keep their rules.\n\n**Why the drawer changed on purpose**: K9's existing post-op closures now show the \"nothing is owed\" step. tests/test_archive_rules.py had pinned the old \"Bill the patient\" hint for a Medicaid member; its assertions were updated, not deleted.\n\n**Test data**: an earlier version of my tests reused a payer name and code shapes from the task file; commit 3a00010 replaced them with an invented plan (BIGCO HEALTH) and other codes.\n\nThe new and changed tests are under /home/user/Billing-Optimizer/.claude/worktrees/l-states/tests/: test_staff_write_off_after_a_reason_kept_at_posting.py, test_note_of_the_answered_send.py, test_medicaid_referral_size.py, test_medicaid_plan_own_few_amounts.py, test_resend_unchanged.py, test_reprocess_answered.py, test_corrected_denied_again.py, test_postop_resend_denied.py and test_archive_rules.py."
+   }
+  },
+  {
+   "label": "build:unposted-2",
+   "value": {
+    "commits": [
+     {
+      "sha": "da7ac13de4010da21b7dc8af1fd7af0412b29d52",
+      "subject": "An over-posting on another patient's claim no longer shrinks a payment to post",
+      "items": [
+       "112cee2b"
+      ]
+     },
+     {
+      "sha": "aea9803a6a354fdb40bcec89f2abe6614a85ea33",
+      "subject": "A reversal of another payment is no longer taken from the payment a person backed out",
+      "items": [
+       "e327ef03"
+      ]
+     },
+     {
+      "sha": "f1a99548372f2e80cf437620ac2a4e5fe582b0bd",
+      "subject": "Tell the judge's items in invented figures in the unposted tests and notes",
+      "items": []
+     },
+     {
+      "sha": "cb831c69e93332088b2092033e8fc69cd4b94418",
+      "subject": "Name the claims a short-posted payment lacks, and check a person's reversal before re-posting it",
+      "items": [
+       "dfb30f01",
+       "8347d1e5",
+       "e327ef03"
+      ]
+     },
+     {
+      "sha": "4d87b22f8a45aae8a5ce0841429eabf7df6d62c1",
+      "subject": "A claim whose EMA charge was voided asks for a decision, not a posting",
+      "items": [
+       "f24b4d2c"
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "Remove figures copied from the private task file from commits da7ac13 and aea9803",
+      "why": "Both commits' tests, two docstrings and both commit messages carry the task's real amounts, code combinations and day offsets (for example the [amount] / [amount] / [amount] offset item and the [amount] / [amount] / [amount] reversal item). I caught this after committing. Amending or rebasing is forbidden, so f1a9954 replaces them in the tests and docstrings with invented figures of the same shape. The history and the two commit messages still hold them. Squash or reword before this branch is pushed (the repository is public). I did not audit earlier builders' commits for the same problem."
+     },
+     {
+      "item": "A separate item for the second unit's money that the payer's reversal left unpaid (e327ef03, 'separately follow up')",
+      "why": "The item now says it in a step ('Separately: ... check that the claim went to the payer again and was answered'). It is the follow-up of an unanswered re-bill, which belongs to the no-answer rules, not to C4."
+     },
+     {
+      "item": "A separate item for the second payer's payment on the voided claim (f24b4d2c)",
+      "why": "Its payment is named inside the first payer's decision step (reinstate and post both, or refund both), as the judge asked. If that second payer's own check hides the shortfall under C4's 0.5% check-level rounding, that threshold is unchanged; C4 and the self-audit share it."
+     },
+     {
+      "item": "Checking that the charge was voided after the claim was sent, and showing units ('x5')",
+      "why": "Any voided EMA charge for the same patient, date and code qualifies; the decision asked is the same either way. Units would need a new field threaded through tuples unpacked in many places, so only codes are shown."
+     },
+     {
+      "item": "Back-out wording when the payer also took part of the payment back",
+      "why": "To stay narrow, 'backed_out' applies only when the payer kept all it paid on the claim. Mixed cases keep the generic step, which still names the claim and its amount."
+     },
+     {
+      "item": "The whole suite and the node checks",
+      "why": "The instruction was not to run the whole suite on the shared machine; broad sets of related files were run instead. Nothing under static/ changed."
+     }
+    ],
+    "tests_run": "The instruction's env-unset form was used throughout. python3 is 3.13 with SQLite 3.53; rw-envs/py311 is SQLite 3.40, rw-envs/py312 is SQLite 3.45, rw-envs/pinned has the pinned libraries. The one skip everywhere is test_docs' private-words check (REMITWATCH_PRIVATE_WORDS not set).\n\nFix 1: unposted, guard, ema_checks, docs and bonus-audit files: 221 passed, 1 skipped. Twenty files touching REMIT_NOT_POSTED (test_archive through test_workable): 1960 passed. py311 and py312, four C4 files: 174 passed each.\n\nFix 2: C4 and audit files: 622 passed. A 27-file wide set on a snapshot (selfcheck, money_table, fx_ema, story, ema_wiring, results and others) was killed from outside at 91% with no failure; its remaining files were rerun: 480 passed. py311 and py312: 96 passed each.\n\nFix 3: 36-file wide set on a snapshot: 3112 passed, 1 skipped.\n\nFinal state (fix 4): runlog (privacy), cloud (serverless host), the unposted tests, story, insights, work_again, flags and docs: 417 passed, 1 skipped. Audit and C4 set (14 files): 1217 passed. Docs plus the unposted tests after the invented-figures rewrite: 103 passed, 1 skipped. py311 and py312: 237 passed each, plus 229 each earlier for the C4 files. Pinned environment: 343 passed. Last check before the final commit: 95 passed.\n\nBreak checks, all with the invented figures: each fix's new test fails without its fix and passes with it. Without fix 1 the payment lists $10.91 instead of $52.17. Without fix 2 it lists $43.31 instead of $58.85 (the variant $27.77). Without fix 3, and without fix 4, the rule is post_payment and the step names no claim. Every control passes either way, and the fix-2 control also fails under a deliberately looser rule.",
+    "notes": "All 5 items in the task file are fixed, on both store kinds, with invented-data tests.\n\n- **112cee2b:** C4's 60-day offset now applies only when the over-posted check touches the payment: a bill both pay, or EMA's excess under that check sitting on the payment's claims or patient. The same-patient case the old test pinned still offsets. The list now agrees with the self-audit, which never offsets.\n- **e327ef03:** a payer's reversal whose original payment is not on file, where EMA holds that other payment under a number no 835 carries, is set aside on both sides (`_unfiled_reversals`). The amount rises to what the person backed out, and the evidence names the pair. This matches detection's ledger (T-I5).\n- **dfb30f01 and 8347d1e5** (and e327ef03's step): every posted-short item now names the claims EMA lacks. When all of it is a person's reversal under the payment's own check, with no 835 behind it and the claim open, the new rule `post_backed_out` makes it Check first: re-post if no refund went to the payer, else ask it to reprocess. For a second payer the step names the first payer's newest answer and what it left on the patient.\n  - One existing test changed because the rule changed on purpose: the 1 Dec review's control in tests/test_guard_b_ema_side.py (a back-out with the claim still owing it) now expects `post_backed_out` at full value. This follows the judge's read, with the skeptic's agreement.\n- **f24b4d2c:** a claim with no EMA claim on file, whose same-patient, same-date, same-code EMA charge is voided, is named with the voided charge and the other payers' payments. When it is the whole item, the new rule `post_charge_voided` asks for a decision: reinstate and post, or refund. A charge still standing keeps the item a payment to post.\n\nAmounts never change in fixes 3 and 4, and the list and the drawer agree. Both new rules are in DECIDE_RULES and CHECK_RULES, so the work type is \"check\", there is no let-go and Mark posted still works. OPERATIONS.md has a new \"Payments EMA posted short\" section plus a sentence on each of fixes 1 and 2. No logging was added.\n\n`tests/test_scratch_isolation.py` is a tracked test of the codebase, not a scratch file; I left it alone.\n\nFiles (all under /home/user/Billing-Optimizer/.claude/worktrees/l-unposted):\n- remitwatch/ema_checks.py\n- remitwatch/states.py\n- remitwatch/story.py\n- tests/test_unposted_list_fixes.py\n- tests/test_guard_b_ema_side.py\n- docs/OPERATIONS.md"
+   }
+  },
+  {
+   "label": "review:unposted",
+   "value": {
+    "verdict": "fix",
+    "findings": [
+     {
+      "id": "privacy-history",
+      "severity": "high",
+      "commit": "da7ac13, aea9803 (f1a9954 fixes the tree only)",
+      "summary": "Values copied from the task files are still in the branch history. The test code, docstrings and commit messages of da7ac13 and aea9803 hold the real items' exact amounts, the day offsets, and one real item's four-code combination with each line's dollars. f1a9954 replaces them in the tree only, and its message says history is not rewritten. The repository is public and a push to main deploys, so merging these commits publishes the values. No values are quoted here.",
+      "scenario": "`git log -p 074e68c..HEAD` shows the figures. aea9803's tests/test_unposted_list_fixes.py has the supplement item's FOUR tuple (codes and amounts), the paper payment's amount, the day offsets, and the old and right amounts in its message. da7ac13's test and message carry the stranger-offset item's payment, offset and listed amounts. A fast-forward or merge commit of list/unposted puts them in main. Fix: squash the branch, or rewrite da7ac13 and aea9803 with f1a9954's invented figures and new messages, before main. Lower priority: 50592c3's new guard docstring repeats a figure from the same real supplement item four times. That figure was already public from the 1 Dec test."
+     },
+     {
+      "id": "unfiled-reversal-offset",
+      "severity": "high",
+      "commit": "aea9803 (state from cb831c6)",
+      "summary": "K8 sets aside a payer's reversal of a payment that no 835 carries (_unfiled_reversals). The offset step does not. When EMA never posted that reversal and it falls within 60 days of the payment, the reversal remittance reads as an over-posting by the payer on the same bill. The offset then takes its amount from the payment anyway: the item shrinks by the reversal and loses its Check first route. This breaks the commit's promise that a reversal is never taken from a payment it did not undo.",
+      "scenario": "Scratch probe test_probe_unfiled_reversal_unposted_within_60_days, invented, on both store kinds: the tests' _unit_two shape with the reversal 48 days after the payment and EMA never posting it. Expected post_backed_out $58.85, the person's back-out. Got post_payment $43.31 with offset_n 1 and offset_cents $15.54, while the list hint still says 'A person reversed part of this payment'. On the real item EMA posted the reversal, 74 days apart, so the real item is right. A closer one, or one read before EMA posts its $0 reversal remittance, is shrunk by the reversal. Fix: return the payment key of each set-aside reversal with 'unfiled', and keep that over out of the offset of the short it touches."
+     },
+     {
+      "id": "unfiled-reversal-misfiled",
+      "severity": "medium",
+      "commit": "aea9803",
+      "summary": "_unfiled_reversals looks for EMA's posting of the reversal only under the reversal's own check, or as a negative posting under a number no 835 carries. If EMA filed the reversal posting under the payment's own check, it is read as part of a person's back-out. The item then asks to post again money the payer took back on its 835.",
+      "scenario": "Probe test_probe_unfiled_reversal_posted_under_this_payments_check: _unit_two(partial_back=True), with the paper payment and the person's back-out present, 73 days apart. Expected post_backed_out $58.85. Got post_backed_out $74.39, and the step says to post the $15.54 reversal again too. Doing so leaves EMA $15.54 above the payer's money on the claim."
+     },
+     {
+      "id": "bonus-on-a-claims-check",
+      "severity": "medium",
+      "commit": "5d6d2f5, 793764e",
+      "summary": "A bonus paid beside real claims on one check still counts in the check's trace-level difference (C4's diff, and the threshold before K8). It also counts in the self-audit's _whole_checks sum of every claim's paid. So a bonus can both add a false posting item and shrink real claim money. The commit messages say a mixed check is judged on its claims and a bonus never offsets real money.",
+      "scenario": "(1) Probe test_probe_bonus_mispost_with_bonus: a check pays claim 1 $100, claim 2 $50 and a $50 bonus. EMA posted $70 on claim 1 and $80 on claim 2 under the check: all the claims' money, split wrong. With no bonus nothing is listed (the control passes). With the bonus: post_payment 'EMA posted $150.00, $30.00 short', with bonus_cents recorded as $20 instead of $50. (2) Probe test_probe_bonus_takeback_beside_real_claim_same_remittance: the fund pays a $75 claim EMA never posted and takes a $30 bonus back on the same remittance. Listed at $45, not $75: $30 of claim money hidden. This was the same at base, and _whole_checks moves it to 'posted elsewhere'. Fix: take the bonus claims' paid out of the check's paid before the threshold, in unposted_remits and in selfcheck._whole_checks."
+     },
+     {
+      "id": "zero-row-multi-claim",
+      "severity": "medium",
+      "commit": "030eb23 (step wording from cb831c6)",
+      "summary": "The $0-row fix applies only when every claim of the check was posted under another number. Otherwise the payment goes to K8. K8's role filter still drops the supplement's postings: its 835 says status 1, while EMA files it as the second payer. The builder found this root cause and left it undone, saying 'only the judged shape built'. That reason does not hold: the judge's note asked to count the same payer's postings on the claim's own lines under any check. Now that claims are named, the step tells the poster to post money EMA already holds.",
+      "scenario": "Probe test_probe_zero_row_two_claims_one_posted_elsewhere: a supplement check (835 status 1) pays claim 1 $48.27 and claim 2 $60. EMA posted claim 1's $48.27 under its paper number, with a $0 row under the 835's own number, and nothing of claim 2. Expected post_payment $60.00. Got $108.27, and the drawer says 'Claim ...C001 (88304, ...): post $48.27 under this payment's trace', which double-posts it. The base gave the same $108.27."
+     },
+     {
+      "id": "named-claims-wrong-cause",
+      "severity": "medium",
+      "commit": "cb831c6",
+      "summary": "The new step for named claims has a fixed explanation for when the claims add up to more than the item: 'EMA holds $X of it under another check of {payer} near this one'. When the cause is EMA over-posting another claim of the same check (evidence offset_cents is 0), that sentence is false. The first step's amount would also over-post the check. The list amount itself is right.",
+      "scenario": "Probe test_probe_named_claims_step_wording_same_check_overposting: one check pays claim 1 $200 and claim 2 $50. EMA posted $100 on claim 1 and $80 on claim 2. The item is listed at $70, which is right, but the step reads 'Claim ...C001: post $100.00 under this payment's trace... These claims come to $100.00, but EMA holds $30.00 of it under another check of Anthem / BCBS near this one: only $70.00 is left to post.' The $30 sits on claim 2 of this check. The step should say to move it, then post $70. Fix: choose the words by evidence offset_cents."
+     },
+     {
+      "id": "untested-gates",
+      "severity": "low",
+      "commit": "aea9803, cb831c6, 50592c3, 793764e",
+      "summary": "Some gates of the new rules can be removed with no test failing. I checked this by mutating a scratch copy and running test_unposted_list_fixes, test_guard_b_ema_side and test_guard_unposted_claims (112 pass each time). The untested gates: in _unfiled_reversals, the original-on-file check, the role filter and the 30-day bound; in _person_back_out, the 'payer kept all it paid' gate (x['kept_all'] and not x['word']); in _credit_given_back, that the credit names this claim alone (only 'names another claim' is tested). Also, 793764e's bonus-takeback test no longer fails without the bonus rule at HEAD, because da7ac13's touches rule now keeps it too.",
+      "scenario": "Two examples that leave the suite green: replacing `if o is not None: used.add(o[5]); continue` with `if False: pass` (every reversal read as unfiled), and making `_person_back_out(...)` unconditional (a takeback by the payer could then be named a person's back-out)."
+     },
+     {
+      "id": "separately-step-ignores-reversal-posted",
+      "severity": "low",
+      "commit": "cb831c6",
+      "summary": "The 'Separately' step for a reversal of another payment ignores the evidence's reversal_posted. When EMA never posted that reversal, the step does not say to post it. Re-posting the backed-out money as told then leaves EMA also holding the paper payment the 835 took back.",
+      "scenario": "The item of test_a_reversal_of_a_paper_payment_ema_never_took_back_is_still_not_this_payments has reversal_posted False. Its step says the reversal 'leaves it unpaid' and to check that the claim went again. It never says EMA still holds the $15.54 that the 835 reversed."
+     }
+    ],
+    "tests_run": "Every UNSET env run used -p no:cacheprovider. (1) In the worktree at HEAD, Python 3.13 with SQLite 3.53: test_unposted_list_fixes.py, test_unposted_bonus_audit.py, test_guard_b_ema_side.py and test_guard_unposted_claims.py gave 118 passed. (2) The same four files on a scratch export of HEAD in /root/rw-envs: py311 (3.11.1, SQLite 3.40.0) 116 passed and 2 skipped (the [image] variants); py312 (3.12.3, SQLite 3.45.1) 118 passed; pinned (requirements.txt) 118 passed. (3) 24 covering files in the worktree, including test_ema_checks, test_story, test_states, test_results, test_workable, test_docs, test_audit_money_rules, test_owner_work, test_money_review_fixes*, test_sweep_fix2 and test_vanished_posted_or_sent_again: 2591 passed, 1 skipped. (4) Each fix undone on a scratch copy, by a pytest plugin or a reverted filter. Every fix's tests then fail: bonus 14, zero-row 2, credit 8 (including the flipped guard), unfiled 6, back-out 14, voided 4, touches filter 2. The exception is 793764e's test, which passes without the bonus rule. (5) Gate mutations: the credit rule's excess, other-side and first-answer gates are tested, and so is the zero-row payer filter; the gates listed in the untested-gates finding are not. (6) 7 scratch probes, 14 cases on both store kinds: 12 fail as the findings say and the 2 controls pass. The probe file, invented data only, is at /tmp/claude-0/s/930212557688/scratchpad/review_unposted_probes.py; copy it to tests/test_scratch_review_probes.py to run. (7) A rules-only run of unposted_remits, base 074e68c against HEAD, on a scratch copy of the judge's private store (no judge read; copy deleted after). All 11 task items get the judge's answer: the 2 bonus checks are off the list (unposted_bonus), the 3 credit items and the $0-row item are off (unposted_explained), the 2 back-outs are named at the judge's amounts (post_backed_out), the voided claim is a decision (post_charge_voided), the supplement back-out is at the judge's amount with the unfiled reversal set aside, and the stranger-offset item is at its full amount. Only one other item on the whole list changed: a payment the base hid entirely by a stranger's offset is now listed in full. Its two claims show no insurance posting in EMA (balance equals charges), so it is real money correctly surfaced. No other item was dropped, shrunk or added. The worktree is untouched and git status is clean.",
+    "items_checked": "All 9 commits (074e68c..4d87b22) and all 11 items in the two task files. (a) On the private copy, C4 and the evidence-based state rule give the judge's step, amount and list status for all 11 items, and the list and drawer amounts agree in every new test. Parts the builders left undone: (1) taking items off Work now after closes_on \u2014 their reason holds, since a posting has no deadline and taking them off would drop money; (2) a Data tab line for bonus checks \u2014 the reason mostly holds, because meta ema:unposted and the Results self-audit note carry the bonus (the other counted-apart figures are not on the Data tab either); (3) the K8 role filter in general \u2014 the reason does not hold (see the zero-row finding); (4) 'not confirmed on the private copy' \u2014 now confirmed at the C4 level. The voided claim's second-payer payment is named in the step, not listed; on the real copy it is not judged because a C1-paired check covers its trace. Owner's rules: a person's status is decided before the new states; the voided rule only reroutes, closing nothing on EMA's status; retirements use the existing Detector.retired route with decision-log rules; the new state basis text is scrubbed in the decision log (claim ids and dates masked); no em dashes in docs or pages; both store kinds are covered in every new test; the SQL runs on SQLite 3.40. A side note: the shared scratch folder rv/ held another agent's files from 05:36 to 06:32 this morning. I created and later removed rv/head, rv/base, rv/plugs, rv/priv and my mutate scripts there, and left that agent's files alone."
+   }
+  },
+  {
+   "label": "build:states-3",
+   "value": {
+    "commits": [
+     {
+      "sha": "c300400",
+      "subject": "A payer's reprocessing of the same claim never restarts its original-determination window",
+      "items": [
+       "30a95a8ab8 (and the item the task file names as the same work, 50d9bdccd6)"
+      ]
+     },
+     {
+      "sha": "f5d82f7",
+      "subject": "Medicare's open denial with a billing note nobody can read is read first, never bulk-appealed",
+      "items": [
+       "6bac6c66d8"
+      ]
+     },
+     {
+      "sha": "beaa6b8",
+      "subject": "A payer no remittance of the practice's carries is priced by its own kind: the VA by Medicare's rate",
+      "items": [
+       "af8514e4d6 (the amount)"
+      ]
+     },
+     {
+      "sha": "8fc00da",
+      "subject": "A referral or authorization denial only EMA shows is worked by finding one, not by an EOB",
+      "items": [
+       "af8514e4d6 (the route, the step and the kind of work)"
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "30a95a8ab8: the replacement claim sent before the payer reprocessed the original claim is still not counted as work on the item.",
+      "why": "_resends_837 treats a send made before the item's answer as the claim that answer answered, except in the last 3 days before it (C-3). The item now expires on the window from the original determination, so its state and step are right without this. Only the scoreboard's worked days miss that day. Changing C-3 would touch every item a payer answered after a resend, and that needs evidence of its own."
+     },
+     {
+      "item": "af8514e4d6: the VA is not sized from EMA's own postings of its payments.",
+      "why": "I found the root cause: Detector._rate passed no payer kind, so a group with no remittance lines (the VA's never arrive) was priced at the typical commercial amount. The fix prices the VA at Medicare's rate learned from Medicare's own 835s. The VA pays that rate by regulation, and the judge saw it paying exactly that here, so the amount is right for this item. Where Medicare's 835s price no such code, the old commercial typical amount is kept rather than nothing. Pricing from EMA's posted VA payments (Detector._ema_allowed, which never-answered claims already use) would be better there. I did not build it because the evidence only covers codes Medicare prices."
+     },
+     {
+      "item": "A Medicaid group with no remittance lines of its own is still read as a commercial plan by _rate.",
+      "why": "I kept the fix to the kinds Medicare's fee prices (VA, TRICARE, Medicare, Medicare Advantage, supplements), as narrow as the evidence allows. Medicaid sizing has its own rules elsewhere (archive_rules._det_rate, _unanswered_rate) and needs its own read."
+     },
+     {
+      "item": "6bac6c66d8: the step after reading the note says 'otherwise appeal it' and does not offer a reopening that adds modifier 25.",
+      "why": "states.medicare_reopening does not treat this signal and reason as a clerical error, so no reopening window exists for it. Whether a 57-to-25 change counts as a clerical reopening is a separate rule question for the owner or the judge. The fix the judge asked for is in: the note is read first and no bulk appeal can take the item."
+     },
+     {
+      "item": "Not run: the whole suite, the fresh requirements-dev virtual environment, and complete runs on Python 3.12 and 3.11.",
+      "why": "The task said not to run the whole suite on the shared machine. I ran the new tests and test_work_again in the session's venv311 and venv312 (see tests_run). venv312 has no fastapi installed, so two existing API tests in test_work_again error at fixture setup there. That is the environment, not the code."
+     }
+    ],
+    "tests_run": "All runs used python3 -m pytest with REMITWATCH_/DROPBOX_/TRIZETTO_/SMTP_/MODMED_/SRFAX_ variables unset, on Python 3.13.\n\nNew tests (each fails without its fix for the reason found, checked by undoing the fix and restoring it with git diff):\n- tests/test_original_determination.py: before the fix the dispute window ran from the reprocessing.\n- tests/test_medicare_open_note.py: before the fix the item was medicare_open with no appeal block. Runs on the file store, the compact image and the dashboard copy.\n- tests/test_rate_of_a_payer_with_no_remittance.py: before the fix the VA was sized at the commercial typical amount (9940 instead of 14460). Runs on the file store and the compact image, plus an end-to-end run.\n- tests/test_ema_referral_denial.py: before the fix the route was eob_first and the kind was check. Runs on the server and the dashboard copy.\n- tests/worked_row_check.js (run by tests/test_work_again.py): fails with today.js kindFor undone.\n\nRelated files, all passed:\n- Fix 3: 677 passed (dispute_after_corrected_limit, fx_windows, guard_a, last_window, the medicare_window files, merge_last_day, paid_on_corrected_claim, payer_windows, payer_windows_review, reprocess_answered, corrected_denied_again, resend_unchanged). 609 passed (states, story, left_on_table, skin_subs, merge_skin_rows, work_again, routes).\n- Fix 2: 892 passed (all medicare_window files, sweep_fix3, guard_a, guard_a_settled, guard_ci, skin_subs, work_again, note_of_the_answered_send, follow_up_nothing_sent). 275 passed (states, story, note_reader, reprocess_answered, corrected_denied_again).\n- VA rate fix: 556 passed (imap_694_ema_denials, expected_amounts, the imap_r* files, imap_rate_audit, recovery_rates, fx_ema, sizes_and_rates, plan_rates, the two medicaid size files). 943 passed (ema_wiring, answer_needs_proof, archive_rules, audit_money_rules, left_on_table, ema_pages2). 84 passed (ema_checks). 1000 passed (837_sends, insurer_key, fx_837, fx_ledger, fx_passes, day_ranking, em25_thin, audit_review_holdings).\n- Route and kind fix: 779 passed (ask_status, bill_patient_in_ema, coverage_lapse, decisions, decisions_review, desk, ema_pages, flags, fx_people, insights, next_medicaid_brand_names, verify_sf3_mend, workable, routes, routes_review, ema_referral_denial, work_again, resend_unchanged, medicaid_referral_size). 213 passed with 1 skip (docs, story, the referral tests, work_again).\n- Final rerun with all four commits in: 401 passed (ema_pages2, ema_wiring, answer_needs_proof, recovery_rates, fx_ema, imap_694_ema_denials, ema_checks).\n- tests/test_docs.py after each docs change: 41 passed, 1 skipped.\n- node tests/calc_model_check.js and node tests/lab_review_check.js: both exit 0.\n\nOlder environments, new test files plus test_work_again only:\n- Python 3.11.1 with SQLite 3.40.0 (scratchpad venv311): 59 passed.\n- Python 3.12.3 with SQLite 3.45.1 (scratchpad venv312): 57 passed, 2 errors. The errors are 'No module named fastapi' in an existing API fixture of test_work_again.",
+    "notes": "All four fixes are committed on branch list/states in /home/user/Billing-Optimizer/.claude/worktrees/l-states, after the earlier builders' commits. Nothing was pushed.\n\nWhat changed, by item:\n\n- 30a95a8ab8: states.first_denial now also counts the payer's first $0 answer of the item's own claim, whatever its reason. The same claim means the same payer claim number, or the same claim id received on the same day. This only matters for payers whose rule counts from the original or initial determination (Humana, UnitedHealthcare and its plans, Aetna, Cigna, CHAMPVA, Oxford); Medicare's label is unaffected. The item now expires once that window closes, and the drawer says it is lost to the deadline. A claim the payer received again under a new claim number, and a first answer that paid the service, keep their own windows.\n\n- 6bac6c66d8: in _follow, before Medicare's open denial (_medicare_open) is put, a billing note no reader could classify, dated from Medicare's answer on, sends the item through _note_or_follow. The item becomes note_unread with block 'note', so no bulk appeal takes it, or note_waiting for a dated note written after the answer. Medicare's denial and its window stay in the words. _note_or_follow gained keyword arguments `then` and `extra`. With no note, or a classified note, the owner's 29 Nov rule is unchanged.\n\n- af8514e4d6, amount: Detector._rate and _rate_as_sent now try the kind the payer's name gives first, for a group with no remittance lines of its own and only where Medicare's fee prices that kind (Detector._priced_kind and _priced_kinds). If that finds nothing, they fall back to the old reading. As a result VA community care, TRICARE, Medicare and its plans with no 835s are sized at Medicare's rate, which is what never-answered, not-sent and rejected claims of those payers are sized at now too. Groups that have their own lines are unchanged.\n\n- af8514e4d6, route, step and kind: an EMA_DENIED item whose reason is an authorization or referral code (states.AUTH_CARCS) now routes to 'decide' instead of 'eob_first', so the stored block is check_first. The step says no EOB is needed. For VA payers it names HealthShare Referral Manager and the VA medical center's community care office, lists every denied line, and says not to bill the veteran. insights.CLAIM_KIND_CARCS['auth'] gains 288 and 62. That also moves whole-claim 835 denials for those two reasons from Check first to Get the authorization, the same kind line-level DENIED_REFERRAL items already have.\n\n- One existing bug fixed along the way: today.js kindFor ignored the claim-kind table for EMA_DENIED rows and fell back to their action, so row badges disagreed with the server's counts. It now reads EMA_DENIED like CLAIM_DENIED_UNPAID, matching insights.CLAIM_DENIALS. This changes the row badge of EMA_DENIED rows generally, not only referral denials.\n\n- docs/OPERATIONS.md describes all four rules.\n\nTests use their own codes and amounts. In particular I moved the VA tests from the task file's code pair to 99212 and 17110.\n\nOne loose end: the code docstring, the docs line and commit beaa6b8 describe the VA item as sized at 'about two thirds' of what the VA pays. That is a rough ratio, not an amount or date, but it does come from the private item."
+   }
+  },
+  {
+   "label": "review:states",
+   "value": {
+    "verdict": "fix",
+    "findings": [
+     {
+      "id": "H1-qmb-deductible-copay",
+      "severity": "high",
+      "commit": "732fcb6",
+      "summary": "states.qmb_share sizes a QMB denial at rate x paid/allowed of the claim's paid N781/N782 lines. allowed_of() puts the deductible (PR-1) and a copay (PR-3) into the allowed base, so the size drops whenever the paid line carried them. N781, one of the rule's own two triggers, is the remark for a deductible. Once the paid line has met the deductible, an overturned line pays 80% less 2%. A copay is taken once per visit. OPERATIONS.md repeats the error ('less the patient's coinsurance or deductible'). An item's money is shrunk.",
+      "scenario": "Invented data, test_qmb_denial_size's world. Humana MA 99215 denied CO-16 N822, plan rate $131.45. On the same claim 14040 was paid: allowed $600, PR-1 $283.00, PR-2 $63.40, CO-253 $5.07, paid $248.53, N781 and N782. Stored shortfall and drawer: $54.45. Right: $103.06 (131.45 x 0.8 x 0.98). With allowed $300 and PR-1 $283 it is listed at $5.84. With a $45 PR-3 copay on the paid line, $119.16 instead of $128.82. Reproduced on the file store and the compact image. Fix: leave PR-1 and PR-3 out of the ratio (coinsurance and sequestration only)."
+     },
+     {
+      "id": "H2-postop-late-ema-posting",
+      "severity": "high",
+      "commit": "202096c",
+      "summary": "stakes._postop_resend_denied takes any bundling reason from _payer_answers_after(resend date) as the payer's answer to the resend. The EMA-reasons loop there counts a reason posted on any day EMA posted a check, and it does not skip a posting of a remittance whose 835 came before the resend (the pays loop does skip these). If EMA posts the first denial late, after the resend with 24, that posting closes the item as done/included_in_global while the resend has no answer. The drawer then says nothing is owed and to keep the write-off.",
+      "scenario": "Invented data, test_postop_resend_denied's world. The 835 of Mar 24, 2025 denies 99213 CO-97 (a 15260 graft 8 days earlier is in its 90-day global). The claim goes again Mar 29 with 24 as its only change. EMA posts the Mar 24 check (CO-97, $0) on Apr 5. Nothing answers the resend. State: done, included_in_global, '... was denied again on Apr 5, 2025 (CO-97)'. If the payer loses the resend, nobody follows up, and a biller may write the line off. Reproduced on both store kinds. Fix: count only an 835 answering a claim received on or after the resend, or an EMA posting on a check no earlier 835 carried."
+     },
+     {
+      "id": "H3-money-day-bypasses-bulk-check",
+      "severity": "high",
+      "commit": "ed31989",
+      "summary": "settled._money_day now dates a write-off by ema_lines.denial_first_posted. settled.bulk_days still groups by ema_line_reasons.first_posted. For a reason EMA kept with no money on the remittance's posting (the judge's EMA pattern), first_posted is the remittance day, and that day is excluded by the no-payment filter. A bulk posting on the money day is therefore never found, and each line is accepted as a person's write-off, off Work now.",
+      "scenario": "Invented data, the staff-write-off test's builders. 12 patients' Medicare 99213 lines denied CO-97. On each, EMA kept CO-97 with no money on the Mar 17 remittance posting and took off the CO-45 routine part. All were written off CO-97 $62.15 on Jun 20 with no remittance. When the reason's money is on its first posting, bulk_days marks (Jun 20, CO, 97) as bulk and the item stays work_now/open on Jul 10. When the reason was kept at posting, on Jul 10 the item is accepted/staff_writeoff ('A person wrote this off in EMA on Jun 20'), though Medicare's window is open until Jul 17. Both store kinds. Fix: run the batch and sweep check on the money day too."
+     },
+     {
+      "id": "M1-corrected-again-ignores-the-line",
+      "severity": "medium",
+      "commit": "c0dfcbb",
+      "summary": "states.corrected_denied_again treats any claim of the bill sent to the payer between the first answer and the item's answer as 'the work'. It never checks that the item's line was changed. A corrected claim that fixed another line, or an unchanged resend, denied again the same way, becomes 'worked, the denial upheld': route decide, step 'Do not send it again ... dispute ... or Let go'. The real fix is dropped.",
+      "scenario": "Invented data. An Anthem claim has 99214 (no modifier) and 11102. Day 9: 99214 denied CO-97. Day 40: a corrected claim (freq 7) changes only 11102 (adds 59); the visit goes again without 25. Day 82: 99214 denied CO-97 again. New: work_now/corrected_denied_again, 'Do not send it again ... If Anthem / BCBS is wrong, dispute the denial ...; if it is right, Let go'. With the rule switched off: 'Add modifier 25 to 99214 ...; resubmit as a corrected claim'. Fix: compare the item's line in the two 837s (as resend_unchanged does). Only a changed line, or a freq-7 claim that carries the fix, is the work."
+     },
+     {
+      "id": "M2-resend-unchanged-blind-to-referral",
+      "severity": "medium",
+      "commit": "76ab76a",
+      "summary": "For referral denials (288, 243), resend_unchanged reads 'no authorization number' from claims_837.prior_auth, which x12_837 fills from REF*G1 only. The parser drops REF*9F, where a referral number goes. A resend that carried the referral is read as 'carries nothing the denial asked for', and the item says not to call and to send a corrected claim.",
+      "scenario": "Invented data. A Medicaid plan denies PR-288. The practice gets the referral and resends as frequency 1 with REF*9F and the same lines. Verified: parse_837_bytes on such a claim stores prior_auth None and keeps no referral. At the follow-up day the item is resend_unchanged, with basis 'same lines and no authorization number, so it carries nothing the denial asked for' and step 'Do not call ... Send the corrected claim (frequency 7) with the number'. That is duplicate work while the resend with the referral may be pending. Fix: parse REF*9F, or do not apply the rule to referral reasons until it is read."
+     },
+     {
+      "id": "M3-medicare-note-hold-outlasts-window",
+      "severity": "medium",
+      "commit": "f5d82f7",
+      "summary": "A dated, unclassified note written after Medicare's answer now sends a medicare_open item to note_waiting for 30 days (NOTE_HOLD_DAYS). The hold is not capped at Medicare's window, so a note written near the window's end keeps the item off Work now until the window has closed. Before this commit the item was Work now (medicare_open).",
+      "scenario": "Invented data, test_medicare_open_note's world. The redetermination window ends Jul 23, 2026. A note dated Jul 15 (no kind) is on the A/R of Jul 17. From Jul 18 to Jul 23 the item is waiting/note_waiting until Aug 14. On Jul 24 the window is closed and the item turns to the supplement's answer. Fix: cap the hold (e.g. margin_cap) before Medicare's last window."
+     },
+     {
+      "id": "M4-task-file-values-in-history",
+      "severity": "medium",
+      "commit": "a9f1f2e, 2cc06fd, fcd60f2, 00fe718, 3d584df, f7001ac, 82ba214, 76ab76a, 202096c",
+      "summary": "The tests in the early commits copied amounts, code combinations and payer names from the private task files. c1336b9 and 3a00010 replace them in the tree only, so the branch history still holds them, and the repository is public. HEAD itself is clean: a grep of the full diff found none.",
+      "scenario": "git show 2cc06fd: 99212 CO-16 MA130 N382 at Medicare KY, expected [amount]. a9f1f2e: 99213 paid 66.64 beside G2211 CO-16 MA63 at Humana MA; 99214-57 CO-16 N822 beside 14021. fcd60f2: 88331 CO-16 MA130 N286 at Medicare IN. 00fe718: 17110 MA114/MA130, resent to the other contractor, PR-22. The earlier tests that 3a00010 changed: 'Humana Healthy Horizons Test', 99214 PR-288 with G2211 CO-147, 99212 after a 14041 flap. A merge that keeps history publishes them. Squash or rewrite before merge."
+     },
+     {
+      "id": "L1-takeback-test-inert",
+      "severity": "low",
+      "commit": "4c9bb32",
+      "summary": "test_a_takeback_posted_in_ema_after_the_answer_is_no_new_answer passes on the code before 4c9bb32, so it does not test the change it was written for. Only test_money_posted_after_the_answer_keeps_the_follow_up fails when the commit is reverted.",
+      "scenario": "Reverse-apply 4c9bb32's remitwatch diff and run tests/test_reprocess_answered.py: 2 failed (the money test only), 12 passed, the takeback test included. Even on the old code, the -$540 posting is dropped by _payer_answers_after's in_835/14-day rule."
+     },
+     {
+      "id": "L2-dispute-words-unconfirmed-limits",
+      "severity": "low",
+      "commit": "a9f1f2e",
+      "summary": "dispute_after_correction applies to any payer with a CORRECTED_RULES limit earlier than its dispute window. That includes limits marked not confirmed: UnitedHealthcare's 90 days, which is the guide's own example, and FEP's 90 days. Past such a limit the step states 'one sent now would be denied as late'. The list's kind also stays 'Fix and resubmit' (work_type goes by signal), while the step is a dispute.",
+      "scenario": "Invented data. A UnitedHealthcare DENIED_MISSING_MODIFIER item (DOS+90 corrected limit, 12-month dispute window). On DOS+100 the step reads as a dispute, and calls a corrected claim late, though the agreement's real limit is unknown. On the Work list the row is still kind 'fix'."
+     },
+     {
+      "id": "L3-copy-drawer-lacks-check-step",
+      "severity": "low",
+      "commit": "3d584df",
+      "summary": "On the dashboard's copy (Vercel), the drawer does not show 'First check the claim's history in EMA ... (through its portal)', because note_answered is not stored. The two hosts give different first steps for the same item. The test asserts the step on the server only.",
+      "scenario": "test_note_of_the_answered_send's world. On the server, steps[0] is 'First check the claim's history in EMA ...'. On the dashboard copy, steps[0] is 'Ask the member's primary care office for a retroactive referral ...'. A portal resend that left no 837 is never prompted for on Vercel."
+     },
+     {
+      "id": "L4-va-amount-source",
+      "severity": "low",
+      "commit": "beaa6b8",
+      "summary": "The judge's rule for af8514e4 was EMA's own VA payments (the VA charge, [amount]). The build uses the yardstick's Medicare rate capped at the charge. That equals the judge's amount only where the Medicare rate for the code (from the practice's Medicare remittances, any locality or tier) is at or above the VA charge.",
+      "scenario": "Invented data. VA charge [amount] for 99213. The yardstick's Medicare allowed for 99213 is $86.40. The item is sized $86.40, though the VA pays this practice [amount] on hundreds of claims."
+     },
+     {
+      "id": "L5-refund-flag-only-in-expired-drawer",
+      "severity": "low",
+      "commit": "59970fd",
+      "summary": "The supplement payment the judge expected to be refunded (owed_back) is written only into the expired item's drawer. No list, alert or owner page carries it.",
+      "scenario": "test_reprocess_answered's world: an expired item, reprocess_answered_expired, with owed_back. Only story._next for an expired item reads st['owed_back']. Nothing routes it to the owner's refund decision."
+     },
+     {
+      "id": "L6-compact-image-untested",
+      "severity": "low",
+      "commit": "fcd60f2, 2cc06fd",
+      "summary": "tests/test_follow_up_nothing_sent.py and tests/test_own_late_filing_write_off.py use test_story's file store and the dashboard copy only. CLAUDE.md asks for the compact image too, since cloud.py analyses on it.",
+      "scenario": "Neither file runs on tests.test_results.compact_store or Store(':memory:', compact=True)."
+     }
+    ],
+    "tests_run": "The 17 new test files: 140 passed on Python 3.13; 140 passed on Python 3.11.1 / SQLite 3.40.0 (scratchpad venv311); 140 passed on Python 3.12.3 / SQLite 3.45.1 (venv312). Related files on Python 3.13 (test_states, test_706_worked_rules, test_guard_a_settled, test_guard_jlm, test_work_again with worked_row_check.js, test_payer_windows, test_docs, test_story): 752 passed, 1 skipped. node tests/calc_model_check.js and tests/lab_review_check.js: exit 0. Revert check: 14 commits reverse-applied cleanly on HEAD (2cc06fd, 00fe718, efd6702, ed31989, 82ba214, da5a409, c0dfcbb, 202096c, 7fe4d2d, 4c9bb32, c300400, f5d82f7, beaa6b8, 8fc00da). The other 7 fixes were switched off by hand: dispute_after_correction, nothing_sent_since, qmb_share, note_of_answered_send and resend_unchanged made to return None, MEDICAID_REFERRAL_SIZE's _size call removed, reprocess_answered made to return None. Each new test file fails without its fix, except the 4c9bb32 takeback test (L1). git checkout restored the tree each time, and git diff was clean at the end. Scratch tests (deleted from tests/; copies in /tmp/claude-0/s/930212557688/scratchpad/review/) reproduced H1 (deductible $54.45 and $5.84, copay $119.16), H2, H3 (accepted vs work_now), M1 (with and without the rule), and M3. They also showed the QMB list and drawer amounts agree on the dashboard copy ($103.06) and the dispute route holds there; that setting the answered-send note aside changes nothing past every window; and that parse_837_bytes drops REF*9F.",
+    "items_checked": "All 21 judge items in states-1/2/3 were traced to their commits and tests. The rules now give the judge's step for: 13dd318e, 6ac01293 (waiting on Blue Cross via later_other_payer_answer); e260ac7b (new claim with the referring NPI); 484f8b57 (reverse the CO-29 write-off, new claim, N382 step); 7efdee8a, deeb5f01, a52c5bf4, 7eabbc48 (dispute past the corrected limit, with the write-off reversal step; 7efdee8a's [amount] comes out right only with coinsurance on the paid lines, see H1); 41b929f5 (referral then corrected claim, no 'Bill the patient'; see M2); e140cc82 (accepted staff write-off; see H3); f9866762 (expired, refund flag in the drawer only, L5); 0b4f7ac1 (included in global; see H2); 0ba1d152, DISPUTED (built to the skeptic's reading: decide, no fix-and-resubmit; that reading holds, but see M1); 113430c3 (work now, plan's own few amounts [amount]); af8514e4 (authorization step with HSRM, amount via Medicare's rate, L4); 6bac6c66 (note_unread, no bulk; see M3); 30a95a8a (expired from the original determination). On every new state and size, the list amount equals the drawer's on the file store, the compact image and, where tested, the dashboard copy. A person's status still runs first in _decide. Closures (included_in_global, reprocess_answered_expired, staff_writeoff) carry proof rows. No em dashes or jargon in the docs, and no new settings. Undone parts and whether the reason holds: af8514e4's EMA-payment rate (partly, L4); f9866762's refund going to the owner (only in the drawer, L5); 484f8b57's check of the later paid claim's ID (a generic step; holds for privacy); 41b929f5's sibling-visit signal (the 837 comparison is used instead; holds except for REF*9F, M2); e260ac7b limited to Medicare MA130 because portal corrections leave no 837 (holds)."
+   }
+  },
+  {
+   "label": "after-review:unposted",
+   "value": {
+    "commits": [
+     {
+      "sha": "9190326",
+      "subject": "A reversal of another payment EMA never posted no longer cuts a payment's item",
+      "items": [
+       "Review finding unfiled-reversal-offset (high). K8 now records the remittances of the reversals it set aside that came after the payment (_unfiled_reversals returns them; _claims_unposted keeps them as 'unfiled_tks'). The offset's near loop in unposted_remits never sets one of them against that payment.",
+       "Kept narrower than the review's wording on purpose. A payment the payer made again after the reversal also has the reversal set aside. Its offset against a reversal EMA never posted is right, because EMA's posting of the reversed paper payment stands for it. Only payments made before the reversal are excluded.",
+       "New tests on both store kinds: test_a_reversal_of_another_payment_ema_never_posted_never_offsets_this_one (failed before: post_payment $43.31, should be post_backed_out $58.85) and the control test_a_payment_again_of_the_reversed_unit_is_offset_by_the_reversal_ema_never_posted. _unit_two gained rev_on and repaid_on. OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "7e992c0",
+      "subject": "A payer's reversal EMA filed under the payment's own check is not a person's back-out",
+      "items": [
+       "Review finding unfiled-reversal-misfiled (medium). When EMA's posting of the reversal is not under the reversal's own check or under a number no 835 carries, _unfiled_reversals now looks under any other check (the payment's own included). It must be the same EMA payer as the paper payment, the same line and amount, dated from the day the reversal came to 30 days after. The nearest one is taken first.",
+       "Tests: test_a_reversal_ema_posted_under_this_payments_check_is_not_a_persons_back_out (failed before: $74.39; now $58.85, reversal_posted true, drawer says post $58.85 again). Control test_a_back_out_of_the_same_amount_long_after_the_reversal_stays_a_back_out pins the 30-day bound. OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "5c35dd9",
+      "subject": "A payer's bonus beside real claims is left out of what EMA must hold under the check",
+      "items": [
+       "Review finding bonus-on-a-claims-check (medium). In unposted_remits, a check that pays real claims and a bonus is judged on the claims' money alone. The exception: if EMA holds the claims plus the bonus within C4's rounding, the check counts as posted and no false over-posting is made. The bonus is counted apart in full (bonus_n, bonus_cents) and named in the evidence. The old K8-accounted bonus count is removed.",
+       "selfcheck._whole_checks leaves bonus claims (bonus_claim_sql) out of a check's paid sum and its bills.",
+       "Tests: list tests on 2 store kinds (posted-in-full-split-wrong: was '$25.00 short', now nothing; bonus taken back: was $58, now $82; control: EMA posted the bonus too, so no over). Self-audit tests on file, compact and image (posted in full: no gap, $90 moved; takeback: $82 gap). OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "d2cfcb4",
+      "subject": "The payer EMA names under a payment's own number is its payer, whatever its place on the claim",
+      "items": [
+       "Review finding zero-row-multi-claim (medium). A new helper, _payers_posting, now decides which postings under another number count for a payment. It is used for K8's posted-elsewhere sum, _final_word_gap's held rows and the P4 proof rows.",
+       "A posting counts, whatever its role, when its EMA payer is the one EMA names under the payment's own number. When EMA holds only $0 rows there, no other payer's posting counts (as _posted_elsewhere already read it). Otherwise the role filter applies as before.",
+       "Tests: two-claim $0-row check (was $105.67 naming claim 1, now $57.40 naming only claim 2, with payment_shortfalls agreeing); a reprocessed $0-row payment (final-word path); a control showing Medicare's money never counts for the supplement's $0-row claim. That control closes a hole that existed before this branch. OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "96406ca",
+      "subject": "A short-posted payment's step says where EMA holds the money its named claims lack",
+      "items": [
+       "Review finding named-claims-wrong-cause (medium). K8 now records 'over_claims': bills EMA holds more of under the payment's own check than the payment left there. They go in the evidence.",
+       "story._held_elsewhere_step picks its words from the evidence: the offset_cents part is under another check of the payer, and the rest is on the over-posted claims of this check (or on claims it did not pay), to move. When the claims add up to more than the item, a 'short' claim's step now says what EMA lacks instead of 'post $X'. The drawer sentence names the over-posted claim. The amount is unchanged.",
+       "Tests: test_a_claim_short_beside_another_claim_ema_over_posted_on_the_same_check_says_to_move_it (failed before) and a control where a real offset keeps the 'another check' wording. OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "d3a6112",
+      "subject": "Say to post a payer's reversal of another payment when EMA never posted it",
+      "items": [
+       "Review finding separately-step-ignores-reversal-posted (low). When reversal_posted is false, the 'Separately' step now says EMA still holds the amount the payer took back and to post that reversal from the 835 of its day.",
+       "test_a_reversal_of_a_paper_payment_ema_never_took_back_is_still_not_this_payments now checks the drawer. The posted case asserts the new words are absent. OPERATIONS.md updated, and a docstring line I had made too long was reflowed."
+      ]
+     },
+     {
+      "sha": "d6af980",
+      "subject": "Pin the gates of the unposted rules that no test held",
+      "items": [
+       "Review finding untested-gates (low). Each new test fails when its gate is mutated away (checked each one):",
+       "the credit must name this claim alone (test_a_credit_naming_this_claim_and_another_explains_nothing_here);",
+       "the kept_all gate of _person_back_out, using a B13 newer word (test_a_payers_newer_word_on_the_claim_is_never_named_a_persons_back_out);",
+       "the 30-day bound and the role filter on the reversed payment's posting (two control tests);",
+       "the bonus rule, via a bonus taken back under the real claim's own id (fails when bonus_claim_sql returns 0; the original 793764e test does not)."
+      ]
+     },
+     {
+      "sha": "6fa8d2d",
+      "subject": "Tell the guard's twice-taken-back reversal in invented figures",
+      "items": [
+       "Lower-priority part of privacy-history. tests/test_guard_b_ema_side.py no longer has the real item's amount, charge, adjustment or code in its docstrings or body. The test still fails without _credit_given_back. Tree only."
+      ]
+     },
+     {
+      "sha": "c96078a",
+      "subject": "Name the payer's bonus in the deposit a payment to post is found by",
+      "items": [
+       "Follow-on to 5c35dd9: the reader-facing step had to change with the rule. When the evidence carries bonus_cents, the generic 'Post the payment' deposit step now says the deposit also carries the payer's bonus (or that part of an earlier bonus was taken back from it) and gives the deposit amount. Tested in the bonus-takeback list test."
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "privacy-history (high): the real figures in the history of da7ac13 and aea9803 (their test code, docstrings and commit messages) and in 50592c3's docstring",
+      "why": "Removing them means rewriting history, and this task forbids rebasing or amending earlier commits (new commits only). The tree at HEAD is clean. I checked the branch's net diff (074e68c..HEAD) against the task files' amounts (as dollars and as cents), codes, payer names and finding ids. Nothing matched except a generic '$0.00' and an invented round $75 in the bonus tests. 6fa8d2d removed the last real figure from the tree. Before main, list/unposted must go in as one squashed commit (git merge --squash), or the orchestrator must rewrite those commits. A fast-forward or a merge commit would publish the figures."
+     },
+     {
+      "item": "untested-gates: the original-on-file check in _unfiled_reversals is still not pinned by a test",
+      "why": "Removing this gate only changes the outcome when EMA posted an on-file 835 payment under a number no 835 carries. In that shape the reading the gate protects is itself wrong: K8's posted-under-another-number credit counts that other payment's posting as this payment's money too. So a test would pin a wrong figure. This double use of a no-835 posting across payments existed before this branch and needs a fix of its own."
+     },
+     {
+      "item": "untested-gates: the 'not x[\"word\"]' half of the back-out gate",
+      "why": "It cannot be reached at that point. A bill with a newer word from the payer takes the final-word path earlier and continues, so removing it changes nothing and no test can fail. The kept_all half is now pinned."
+     },
+     {
+      "item": "The four test environments, and the full suite",
+      "why": "Following this task's instructions, I ran only the test files covering my changes, with python3 (3.13, SQLite 3.53). Python 3.11 and 3.12 are on this machine but have no pytest installed. I ran the one new SQL query (rows and zero_rows on ema_checks) under Python 3.11's SQLite 3.40 by hand, and it works."
+     },
+     {
+      "item": "A problem found before this branch, not touched: the generic step for a payment that no EMA check carries, after an offset",
+      "why": "It says the payer 'paid $X' using the amount left after the offset, and does not mention the offset. I saw it while writing the offset-wording control. It is out of scope for this review."
+     }
+    ],
+    "tests_run": "All runs used the task's env-unset prefix with python3 -m pytest -q -p no:cacheprovider -o tmp_path_retention_policy=failed. Every new test was seen failing first. For each fix I then undid it (keeping the test), saw the new test fail for the reason found, and restored the code exactly (git diff checked).\n\nResults:\n- tests/test_unposted_list_fixes.py: 96 passed (file and compact stores).\n- 27 test files covering the unposted rules: 2307 passed, 1 skipped. The skip is test_docs's existing environment skip. The files were: test_archive, test_audit_review_holdings, test_code_policy, test_ema_checks, test_ema_pages, test_ema_pages2, test_ema_wiring, test_fx_people, test_guard_b_ema_side, test_guard_unposted_claims, test_money_review_fixes, test_money_review_fixes2, test_money_review_fixes2_words, test_owner_work, test_results, test_review_e7_posting_is_never_recovered, test_skin_label, test_skin_subs, test_story, test_sweep_fix2, test_unposted_list_fixes, test_vanished_posted_or_sent_again, test_work_again, test_workable, test_unposted_bonus_audit, test_docs, test_runlog.\n- That run started before c96078a. After c96078a: test_unposted_list_fixes plus test_story, 210 passed; test_unposted_bonus_audit plus test_ema_wiring plus test_runlog, 148 passed.\n- After the bonus fix: test_audit_money_rules, test_paid_on_corrected_claim and test_money_table, 644 passed.\n- Per commit, as each fix landed: test_guard_unposted_claims, test_guard_b_ema_side, test_unposted_bonus_audit, test_sweep_fix2, test_docs and test_ema_checks.\n\nThe review's own probe shapes, rebuilt in a scratch file (since deleted and never committed), all pass on both store kinds.",
+    "notes": "I fixed all four medium findings and the high offset finding (unfiled-reversal-offset). The high privacy finding cannot be fixed with new commits: list/unposted must be squash-merged into main, or its history rewritten first. Worktree: /home/user/Billing-Optimizer/.claude/worktrees/l-unposted (branch list/unposted, clean, nothing pushed).\n\nWhere I went against the review, or past it:\n1. unfiled-reversal-offset. Taken literally, the suggested fix would keep a set-aside reversal's over-posting out of the offset of every payment that set it aside. That breaks the case where the payer paid the reversed unit again after the reversal and EMA posted neither. That re-payment also sets the reversal aside, yet its offset against the reversal EMA never posted is right: nothing is owed, because EMA's posting of the reversed paper payment stands for it. So I exclude only payments made before the reversal. The control test fails if the date bound is removed. The reversal still uses up what the claims explained of a payment it touches, so a reversal filed under that payment's check does not go on to offset another payment.\n2. zero-row-multi-claim. Besides counting the payer's own postings whatever their role, I added a restriction: when EMA holds only $0 rows under the payment's number, no other payer's posting counts. Before this, Medicare's posting in the role the supplement's 835 named would have counted for the supplement's claim. A control test covers it.\n3. bonus-on-a-claims-check. The bonus is left out of the check's sum only when the check with the bonus is outside C4's rounding. A check where EMA holds the claims plus the bonus stays posted, so no false over-posting can offset another payment.\n\nWhat I saw but did not fix (details are in not_done):\n- K8 can count one no-835 posting as two payments' money elsewhere. This is why the original-on-file gate cannot be pinned with a correct figure.\n- The generic not-posted step after an offset shows the offset-cut amount as 'paid' and does not mention the offset.\n\nFiles changed: remitwatch/ema_checks.py, remitwatch/story.py, remitwatch/selfcheck.py, docs/OPERATIONS.md, tests/test_unposted_list_fixes.py, tests/test_unposted_bonus_audit.py, tests/test_guard_b_ema_side.py. My nine commits contain no task-file figures."
+   }
+  },
+  {
+   "label": "after-review:states",
+   "value": {
+    "commits": [
+     {
+      "sha": "5f834fa",
+      "subject": "A QMB denial's size leaves out a deductible or copay its paid line took once",
+      "items": [
+       "H1: states.qmb_share now counts the paid lines' share on the allowed amount less PR-1 and PR-3 (new QMB_ONCE_PR), whether or not the 835 gives an allowed amount. Coinsurance and sequestration still come off.",
+       "In the review's shape, the item is now 80% less 2% of the rate instead of being cut by the deductible. With a copay alone it is 98%.",
+       "Changed the drawer's size basis (story.SIZE_BASIS) and OPERATIONS.md, which had called the deductible part of the share.",
+       "Tests (tests/test_qmb_denial_size.py): deductible and copay worlds on the file store and the compact image, plus unit cases. They fail without the fix (7729 instead of 10306)."
+      ]
+     },
+     {
+      "sha": "7913c51",
+      "subject": "A post-op visit is closed only by the payer's answer to the claim sent again",
+      "items": [
+       "H2: added stakes._answers_to_send, used by _postop_resend_denied. It counts only: an 835 of a claim the payer received on or after the resend day (with no received date: another claim than the item's own answer, dated after the resend); EMA postings of a check no 835 on file carries; and the reasons posted on the line that day.",
+       "EMA's late posting of the first denial no longer closes the item, and neither does the first answer to a claim the payer received before the resend.",
+       "states._payer_answers_after is unchanged.",
+       "Tests on both store kinds: the first answer posted late, and a resend sent before the first answer. Both closed the item before the fix.",
+       "Real-item check: the resend's own 835, with its EMA posting two weeks later, still closes the visit and names the 835's date.",
+       "OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "1fed36a",
+      "subject": "EMA's bulk write-off on the day a kept reason's money was posted is nobody's decision",
+      "items": [
+       "H3: settled.bulk_days now groups each reason by the day its money was posted. It uses the same conditions as _money_day, in SQL (a CTE, nothing newer than SQLite 3.40). The no-payment test and the clean-up (sweep) test both run on that day.",
+       "Tests on both store kinds. With 10 other patients written off the same way on the money day, the item stays Work now whether EMA kept the reason at posting or posted its money first.",
+       "A person's clean-up of whole charges on the money day is still read as that person's decision, with the day's count as proof. Before the fix it was a plain staff write-off with no sweep proof.",
+       "OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "e987a17",
+      "subject": "The takeback test reads the takeback as the denying payer's own posting",
+      "items": [
+       "L1 (test only): the takeback is now posted under the contractor's own EMA name. The test first checks that states._payer_answers_after reads it as that payer's -$540.00 posting.",
+       "Verified in a scratch copy with 4c9bb32's rule reversed: the test now fails there (the item stays follow_up_due) and passes on HEAD."
+      ]
+     },
+     {
+      "sha": "4354f2a",
+      "subject": "A claim that left the item's own line as it was is not the work the payer denied again",
+      "items": [
+       "M1: states.corrected_denied_again finds the claim the payer first answered (by that answer's received date) and compares the item's own lines (date, code, modifiers, units).",
+       "It fires only when the item's line changed, or for a corrected claim (frequency 7) that changed no line the 837s show (the judge's item, and the existing test world).",
+       "It does not fire for a corrected claim that changed only another line, an unchanged resend, or a claim whose first send is not on file to compare.",
+       "Tests on both store kinds: another line corrected and an unchanged resend both fell to 'worked, the denial upheld' before the fix. A resend that changed the item's own line still fires.",
+       "OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "5943813",
+      "subject": "Two tests of the new state rules run on the compact image too",
+      "items": [
+       "L6: tests/test_follow_up_nothing_sent.py and tests/test_own_late_filing_write_off.py now use the store fixture that runs on the file store and the compact image. Each builds the dashboard's copy from the store it ran on. 21 pass."
+      ]
+     },
+     {
+      "sha": "e10fabe",
+      "subject": "A billing note never holds Medicare's open denial past the margin before its window",
+      "items": [
+       "M3: _note_or_follow takes hold_by and caps a note's 30-day hold with margin_cap. _medicare_open passes Medicare's last window.",
+       "A note written within 14 days of that window is read now (note_unread, block 'note', Work now) instead of Waiting past the window.",
+       "Notes on other items keep their hold.",
+       "Test on both store kinds: a note dated 8 days before the window held the item until after it before the fix.",
+       "245 Medicare window tests pass. OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "db44ab5",
+      "subject": "A referral denial's resend is read with its referral number, which the 837 reader now keeps",
+      "items": [
+       "M2: x12_837 now reads REF*9F (claim or line, never another payer's loop) into claims_837.referral, an EXTRA_CLAIM_COLS column so a re-read fills it.",
+       "READ_VERSION is now 7, and a new constant REFERRAL_SINCE = 7. This makes each host read every 837 file again once.",
+       "states._s837 carries 'referral' and 'read_version'. In resend_unchanged, a resend that carries a referral number is never read as unchanged. For a referral denial (243, 288 or DENIED_REFERRAL), the resend must have been read at version 7 or later.",
+       "Authorization denials are read by REF*G1 as before.",
+       "The words now say 'no referral or authorization number' for a referral denial (new helpers referral_denial and resend_lacks), in the state and in the drawer.",
+       "New tests/test_837_referral.py: parsing, ingest and re-read on both store kinds, and another payer's 9F ignored.",
+       "tests/test_resend_unchanged.py: added a referral-number case, a read-before-version-7 case, and an authorization denial read at version 6 that still fires.",
+       "tests/test_837_v5.py: its pinned version 6 values now check the reader's version.",
+       "OPERATIONS.md and ARCHITECTURE.md updated."
+      ]
+     },
+     {
+      "sha": "6910b9d",
+      "subject": "The dashboard's copy reads how far the 837 feed runs as the analysis did",
+      "items": [
+       "L3: new states.span_837 and save_span_837 (meta states:span_837). detect._set_states saves the span each run, next to the response days.",
+       "On the dashboard's copy (meta cache:built), states reads the stored span, so note_of_answered_send sets the note aside there too.",
+       "The serverless drawer now also starts with 'First check the claim's history in EMA'. The test asserts that on both hosts.",
+       "Also tested: the copy reads the stored span, and the detection run stores it.",
+       "The meta value is not in diagnose.SAFE_META, so the diagnostic bundle shows only its fingerprint.",
+       "OPERATIONS.md and the COPY_BLIND_RULES comment updated."
+      ]
+     },
+     {
+      "sha": "583f368",
+      "subject": "Past a corrected-claim limit that stands in for the agreement's, the step checks it first",
+      "items": [
+       "L2 (words part): codes.CORRECTED_RULES marks UnitedHealthcare's and FEP's 90-day corrected-claim rules with 'agreement': True, which codes._public now passes on.",
+       "For such items, story._late_words no longer says 'would be denied as late'. It says the limit on file is a common one, not the agreement's.",
+       "The dispute step now first asks to check the participation agreement: send the corrected claim (frequency 7) with the fix if its limit has not passed, else dispute.",
+       "Humana's own limit keeps the old words. Route, dates and amounts are unchanged.",
+       "UnitedHealthcare test on both store kinds, which fails without the fix.",
+       "OPERATIONS.md updated."
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "M4: rewrite or squash the branch history that still holds task-file values (a9f1f2e, 2cc06fd, fcd60f2, 00fe718, 3d584df, f7001ac, 82ba214, 76ab76a, 202096c)",
+      "why": "This task allows new commits only and forbids rebasing or amending earlier commits, so the history cannot be cleaned here. Whoever merges must squash the branch, or rewrite it, before it reaches the public main. HEAD is clean: my new tests and commit messages use only invented values."
+     },
+     {
+      "item": "L2, the list's kind of work: a dispute after the corrected-claim limit is still filed as 'Fix and resubmit'",
+      "why": "Not quick. insights.work_type and kind_sql read only the state rule, not the stored late window (findings.late_kind), and the page's kindFor (static/today.js) would need the same change on both hosts. Only the words were fixed, and OPERATIONS.md now says the kind stays 'Fix and resubmit'."
+     },
+     {
+      "item": "L4: size a VA item by EMA's own VA payments instead of Medicare's rate capped at the charge",
+      "why": "Not quick. It needs a new rate source in the Detector (EMA's paid amounts per payer group and code, for groups with no remittance lines), with its own tests on both store kinds. Until then, a VA item can be undersized wherever the VA pays above Medicare's rate for the code."
+     },
+     {
+      "item": "L5: route the supplement's payment that may be owed back (owed_back) to the owner's refund decision",
+      "why": "No owner list or alert carries per-item refund decisions today, so this needs a new surface on both hosts, which is not quick. The expired item's drawer still flags it."
+     },
+     {
+      "item": "A related problem in states._payer_answers_after, not changed",
+      "why": "Its reasons loop still reads EMA's late posting of a remittance already on file as a new answer. H2's world now stays on Work now, but it reads 'the payer answered on <posting day> ... work its answer' instead of following up the resend. The function has 17 callers and the review scoped H2 to the closure rule, so I left it alone."
+     }
+    ],
+    "tests_run": "All runs had the live-service variables unset. I did not run the whole suite (shared machine) or the node checks (static/ unchanged).\n\nPython 3.13.18 / SQLite 3.53.1, each file before and after its fix:\n- test_qmb_denial_size + test_docs: 50 passed, 1 skipped (the private-words test needs REMITWATCH_PRIVATE_WORDS).\n- test_postop_resend_denied + test_guard_jlm: 190 passed.\n- test_guard_a_settled, test_guard_ci, test_review_sf3_B, test_sweep_fix2, test_sweep_fix3, test_own_late_filing_write_off, test_ask_money: 609 passed.\n- test_staff_write_off_after_a_reason_kept_at_posting: 12 passed.\n- test_corrected_denied_again, test_states, test_work_again, test_original_determination, test_note_of_the_answered_send: 132 passed.\n- test_reprocess_answered: 14 passed. In a scratch copy with 4c9bb32 reversed, the takeback test now fails.\n- test_follow_up_nothing_sent + test_own_late_filing_write_off on both stores: 21 passed.\n- test_medicare_open_note + 8 test_medicare_window* files: 245 passed.\n- test_resend_unchanged + test_837_referral + test_837_v5: 56 passed.\n- test_fx_hosts, test_rvC_need_fx837, test_fx_837, test_837_sends, test_note_of_the_answered_send, test_follow_up_nothing_sent, test_medicaid_referral_size, test_ema_referral_denial: 290 passed.\n- test_837_sends_older, test_follow_up_nothing_sent, test_note_of_the_answered_send, test_docs: 120 passed, 1 skipped (same private-words test).\n- test_dispute_after_corrected_limit, test_payer_windows, test_fx_windows, test_hotfix2c, test_window_table, test_payer_windows_review, test_ema_wiring, test_fx_ema: 308 passed.\n- test_runlog + test_cloud: 97 passed.\n\nPython 3.11.1 / SQLite 3.40.0 (scratchpad venv311, pinned libraries): the 12 changed test files passed, 151 tests.\n\nPython 3.12.3 / SQLite 3.45.1 (scratchpad venv312, requirements.txt pins: fastapi 0.165.2, starlette 1.10.0, pytest 9.2.0): the same files plus test_837_v5 passed, 182 tests.\n\nBreak checks: for every fix I undid the code, saw the new tests fail for the reason found, and restored it with git apply.\n- H1: 5 failed.\n- H2: 6 failed.\n- H3: 4 failed.\n- M1: 4 failed.\n- M3: 2 failed.\n- M2 rule: 6 failed. M2 REF*9F read: 3 failed.\n- L3 copy span: 3 failed.\n- L2 words: 2 failed.",
+    "notes": "Worktree: /home/user/Billing-Optimizer/.claude/worktrees/l-states, branch list/states. 10 new commits after 8fc00da, tree clean.\n\nOperational: M2 raises x12_837.READ_VERSION to 7. After deploy, each host reads every 837 file again once, through the existing pipeline.reread_837 and cloud.reread_837 under their deadlines. Until a file has been read again, a referral denial's resend on it keeps its follow-up, which is the safe direction. \n\nTwo places where I disagree with the review's wording, not its conclusion:\n- L1: the old takeback posting was dropped by _payer_answers_after's role/group filter (it was posted under another of the payer's EMA names, role \"other\"), not by the in_835/14-day rule. The test was still inert, as the review said.\n- H2: I fixed only the closure rule, as the review asked. The same late-posting misreading remains in _payer_answers_after's other callers (listed under not done).\n\nThe money moves in both directions, checked:\n- H1 enlarges only QMB items whose paid line carried a deductible or copay. A plan that paid everything except its copay now keeps the whole rate.\n- H2, H3 and M1 only stop silent closures or decisions. Their real cases are kept: the resend's own 835 still closes, a person's clean-up on the money day is still that person's decision, and the judge's same-lines corrected claim still fires.\n- M3 caps the note hold only on Medicare's open denial.\n- L3 changes only what the dashboard's copy reads.\n\nNew test file: /home/user/Billing-Optimizer/.claude/worktrees/l-states/tests/test_837_referral.py. The scratch runners and the reversed copy are in /tmp/claude-0/s/930212557688/scratchpad/lstates (not committed)."
+   }
+  },
+  {
+   "label": "review2:unposted",
+   "value": {
+    "verdict": "fix",
+    "findings": [
+     {
+      "id": "privacy-history-still-open",
+      "severity": "high",
+      "commit": "da7ac13, aea9803 (f1a9954 and 6fa8d2d fix the tree only)",
+      "summary": "First review's high finding is still open. The branch history was not rewritten, so da7ac13 and aea9803 still hold figures copied from the task files: test code, docstrings and commit messages. In aea9803 that is one real item's four codes with each line's dollars and its real day offsets; both commit messages carry real items' amounts. 6fa8d2d's message says the guard's real figure also stays in history (that figure was already on main from the 1 Dec test). HEAD's tree is clean: no line the branch adds holds a task-file amount. No values are quoted here.",
+      "scenario": "`git log -p 074e68c..HEAD` shows the values in the messages of aea9803 and da7ac13, and in aea9803's _unit_two tuple and docstring. The repository is public and a push to main deploys, so a fast-forward or merge of list/unposted publishes them. Fix: before main, squash the branch into new commits with clean messages, or rewrite da7ac13 and aea9803."
+     },
+     {
+      "id": "bonus-held-by-ema-hides-claim-money",
+      "severity": "medium",
+      "commit": "5c35dd9",
+      "summary": "The bonus is taken out of the check's sum whenever the whole check misses by more than max($1, 0.5%). Only an exact match counts as 'EMA holds the bonus too'. So when EMA did post the bonus (the commit's own control case) and a claim on the same check is short, the bonus EMA holds cancels the claim's shortfall. C4 hides or shrinks the claim's money, and the self-audit's _whole_checks always leaves the bonus out and does the same. Before 5c35dd9 both gave the right amount.",
+      "scenario": "Probe, invented, both store kinds. A fund's check pays claim 1 $100, claim 2 $50 and a $50 bonus. EMA posted $150 on claim 1 (its money plus the bonus) and $20 on claim 2, so EMA lacks $30. Got no item: without the bonus the check reads $20 over-posted. Same shape with claim 2 paid $100 and $20 posted: listed $30 where $80 is missing. The self-audit (bill 951 $90, bill 952 $60, $40 bonus, EMA $130 and $30) shows no gap where $30 is missing. With 5c35dd9's C4 block disabled the probes list $30 and $80, and with its _whole_checks exclusion disabled the audit gap is $30. Fix direction: leave the bonus out only when EMA does not hold it. For example, keep the sum with the bonus as the cap and let K8 judge the claims when the claims-only reading turns the check over-posted, or when a claim is over by the bonus."
+     },
+     {
+      "id": "mixed-check-old-items-kept",
+      "severity": "medium",
+      "commit": "5c35dd9",
+      "summary": "A mixed check (real claims plus a bonus) whose claims EMA posted in full, exactly or split wrong, now drops out at the threshold before K8. It lands in neither judged_tks nor bonus_tks, so no reason reaches `gone`. An item an earlier release listed for it is not retired on purpose: the vanished self-check keeps it on Work now, with the hint 'Kept by RemitWatch's self-check ... It stays until a person checks it.' Before 5c35dd9 the exact case was judged and retired. This includes the first review's own split-wrong case, the one the commit set out to fix.",
+      "scenario": "Probe, both store kinds. The check pays claim 1 $140, claim 2 $65 and a $35 bonus. EMA posted $140 and $65, or $115 and $90. Run 1 uses the rules before, with ec.bonus_claim_sql monkeypatched to '0' as test_a_bonus_check_an_earlier_release_listed_leaves_work_now_on_purpose does: it lists '$35.00 short'. Run 2 uses the real rules: still listed, work_now, post_payment, $35, and det.retired has no entry for it. With the 5c35dd9 block disabled, the exact case is retired. Fix: put a payment that the bonus removal brings within the threshold in `gone` (unposted_bonus or unposted_explained), with a test. Then count open REMIT_NOT_POSTED items whose payment carries BONUS claims beside real claims on the private copy."
+     },
+     {
+      "id": "unfiled-offset-exclusion-too-wide",
+      "severity": "low",
+      "commit": "9190326",
+      "summary": "The fix keeps the reversal's whole remittance out of the offset for the payment the reversal is set aside for, not only the reversal EMA never posted. When EMA posted this payment's money under that remittance's own number, the offset that would pair them is now blocked, and the item says to post money EMA holds.",
+      "scenario": "Invented: _unit_two(reversal_posted=False, back_out=False, rev_on 41 days after the payment), with the day-31 payment's four postings moved to the number of the later $0 remittance that reversed the paper unit. Listed 'not posted in EMA' $74.39, although EMA holds all of it under that 835's number. With the unfiled_tks condition removed, the offset clears it. Suggest excluding at most the unfiled reversal's own amount from that remittance's room."
+     },
+     {
+      "id": "back-out-step-two-amounts",
+      "severity": "low",
+      "commit": "cb831c6, 96406ca",
+      "summary": "96406ca's lacks= wording covers only 'short' claims. A claim a person backed out, sitting beside a claim EMA over-posted on the same check, still gets 'post the $X again'. The step then ends with 'Only $Y is left to post'. This is the same contradiction 96406ca fixed for short claims: doing both steps over-posts the check.",
+      "scenario": "Invented: _harbor() with claim 1 posted $106 for the $96 it was paid. Item: post_payment $32.80, right. The drawer holds both 'post the $42.80 again' and 'Only $32.80 is left to post under this payment's trace' (and the move of $10 from claim 1)."
+     },
+     {
+      "id": "original-on-file-gate-untested",
+      "severity": "low",
+      "commit": "aea9803 (d6af980)",
+      "summary": "d6af980 pinned four of the five gates the first review named; each now fails its test when removed (checked by mutation). _unfiled_reversals' original-on-file check is still held by no test.",
+      "scenario": "Replacing `if o is not None: used.add(o[5]); continue` with `if False: pass` leaves test_unposted_list_fixes, test_guard_b_ema_side and test_guard_unposted_claims all green (146 passed). Without the gate, a reversal whose original 835 EMA posted under a number no 835 carries would be set aside as another payment's story."
+     }
+    ],
+    "tests_run": "Reviewed worktree at c96078a, left untouched (git status clean, nothing committed, no file added to its tests/).\n- Python 3.13.18 with SQLite 3.53.1, env unset as instructed:\n  - test_unposted_list_fixes, test_guard_b_ema_side, test_guard_unposted_claims, test_unposted_bonus_audit: 158 passed.\n  - test_audit_money_rules, test_sweep_fix2, test_ema_checks, test_vanished_posted_or_sent_again, test_review_e7_posting_is_never_recovered, test_money_table, test_docs, test_money_review_fixes2_words: 842 passed, 1 skipped.\n- Python 3.11.1 with SQLite 3.40.0 (the scratch venv311), the first four files: 154 passed, 4 skipped (store-image serialization, expected on that build).\n- 18 mutations, run on a scratch git-archive copy of HEAD outside the worktree and restored after each:\n  - 16 make their tests fail as they should (misfiled fallback and its 30-day bound, bonus beside in C4 and in _whole_checks, names, only, unfiled offset, held-elsewhere wording, Separately wording, bonus deposit wording, voided, voided all-lines, paper role, paper 30-day bound, kept_all gate, credit-alone).\n  - The original-on-file gate: 146 passed with it removed.\n  - The bonus-check 'never an over-posting' block alone: its test still passes because _claim_dates_of also leaves bonus claims out. That is a second guard, not a finding.\n- Probes (invented data, both store kinds; the audit one on three kinds) are kept, outside the repository:\n  - /tmp/claude-0/s/930212557688/scratchpad/rev2_probes/test_scratch_review_2.py\n  - /tmp/claude-0/s/930212557688/scratchpad/rev2_probes/test_scratch_review_2_audit.py\n  - the mutation driver /tmp/claude-0/s/930212557688/scratchpad/rev2_probes/rev2_mutate.py\n  Run them from a copy of the repo root: they import the repo's test builders.",
+    "items_checked": "First review's findings:\n- privacy-history (high): not fixed. The tree is clean; the history is not.\n- unfiled-reversal-offset (high): fixed in 9190326, with test_a_reversal_of_another_payment_ema_never_posted_never_offsets_this_one. It fails without the fix on both store kinds.\n- unfiled-reversal-misfiled (medium): fixed in 7e992c0, with test_a_reversal_ema_posted_under_this_payments_check_is_not_a_persons_back_out (fails without). The 30-day bound is held by the long-after back-out test.\n- bonus-on-a-claims-check (medium): both scenarios fixed in C4 and the audit, with tests that fail without. 5c35dd9 also adds the two new medium findings.\n- zero-row-multi-claim (medium): fixed in d2cfcb4. `names` and `only` are each held by tests, and C4 agrees with payment_shortfalls.\n- named-claims-wrong-cause (medium): fixed in 96406ca (fails without). The offset control keeps its old words.\n- Lows: the Separately step is fixed in d3a6112. The untested gates are pinned except original-on-file.\n\nJudge's 11 items, against HEAD's rules (both store kinds; the drawer amount equals the list amount in each test):\n- 3162b0b4 and 408be373 (bonus checks): off the list, counted apart (5d6d2f5).\n- 51d8247d, 753c3dba and 68ce5f85: off the list (50592c3).\n- 7d657dc0: off the list (030eb23). Its two-claim variant names only the claim EMA lacks (d2cfcb4).\n- dfb30f01 and 8347d1e5: post_backed_out, Check first, the claim named with both dates, the back-out amount, and the first payer's newest answer (cb831c6).\n- f24b4d2c: post_charge_voided at the first payer's amount, naming the second payer's payment and the reinstate-or-refund choice (4d87b22).\n- e327ef03: the back-out amount, with a 'Separately' step for the paper unit and its reversal (aea9803, cb831c6, 7e992c0, d3a6112).\n- 112cee2b: the full payment, no longer offset by another patient's over-posting (da7ac13).\n\nWhat the builders left undone:\n- The closes_on note: reason holds. A posting has no deadline, the closes_on is the payment plus 180 days, and the bonus items it came from are off the list.\n- A Data tab line for bonus checks: reason holds. meta ema:unposted bonus_n/bonus_cents and the Results self-audit note carry them, with 'confirm the check was deposited'.\n- The general K8 role filter: since built in d2cfcb4, for the payer EMA names under the payment's own number.\n\nOwner's rules:\n- A person's status is still decided before the new states.\n- Nothing is closed by EMA's status: the voided rule routes to a decision.\n- Both new states carry proof rows.\n- Every new test runs on both store kinds; the audit tests also on the reopened image.\n- No task-file amount is in any line HEAD adds.\n- No em dashes in docs or pages.\n- Claim ids and dates in the new state bases go through runlog.scrub_text in the decision log; existing bases already carry claim ids."
+   }
+  },
+  {
+   "label": "review2:states",
+   "value": {
+    "verdict": "fix",
+    "findings": [
+     {
+      "id": "N1-ask-reads-referral-number",
+      "severity": "high",
+      "commit": "db44ab5",
+      "summary": "The 837 reader now keeps each claim's referral number (REF*9F) in a new column, claims_837.referral, and every 837 file is read again at version 7 so the column fills for every claim that carried one. ask_query.PHI_COLUMNS['claims_837'] still lists only patient_last, patient_first, patient_middle, subscriber_id and prior_auth. On the server, with REMITWATCH_SHOW_PHI off, Ask's query tool therefore reads a patient's referral number and sends it to the model. The authorization number in the column beside it is refused under the same policy, and the code's own comment counts authorization numbers among patients' ids. tests/test_ask_privacy_sweep.py plants a prior_auth but no referral, so it stays green. The dashboard's copy is not affected: it drops the column through cloud.CLAIMS_837_COLUMNS.",
+      "scenario": "Invented store (tests.test_features.patient_store), api.SHOW_PHI False. Insert a claims_837 row with prior_auth 'PAQX0001' and referral 'RFQX0002'. run_tool('query', {'sql': 'SELECT prior_auth FROM claims_837'}) is refused (err True). run_tool('query', {'sql': 'SELECT referral FROM claims_837'}) returns 'RFQX0002' with no error. This was reproduced with a scratch test on a copy of HEAD; the test is deleted. The sweep test's 'SELECT every readable column' call would also return it. Fix: add 'referral' to PHI_COLUMNS['claims_837'], plant a referral number in test_ask_privacy_sweep's 837 row, and add 'SELECT referral FROM claims_837' to the gated list in test_ask_query."
+     },
+     {
+      "id": "N2-postop-answer-loose-check",
+      "severity": "medium",
+      "commit": "7913c51",
+      "summary": "H2 is fixed only where EMA's check number matches the 835 trace exactly. stakes._answers_to_send treats an EMA posting as a repeat of an 835 only when ema_line_payments.in_835 is 1, and the ledger sets that only for an 'exact' match. ema_checks counts more as checks an 835 carries (via835): 'loose' matches (punctuation, case, leading zeros, or the last 10 characters of a long trace in the same payer group) and 'misnumbered' or 'damaged' checks (a number a spreadsheet mangled). All of those have in_835 0. For them, EMA's late posting of the first denial, made after the resend, is still read as the payer's answer to the resend. The post-op visit then closes as done (included_in_global): it leaves the list and the drawer says to keep the write-off, while nothing has answered the resend. The consequence is the same as H2.",
+      "scenario": "Invented data, the world of tests/test_postop_resend_denied.py. The 835 with trace 880000001, dated Mar 24, 2025, denies 99213 CO-97, beside a paid 15260 graft 8 days earlier. The claim goes again on Mar 29 with 24 as its only change, and nothing answers it. EMA posts the Mar 24 check on Apr 5 (CO-97, $0) under check number '880-000-001'. In a second case, the 835's trace is 7712345678901 and EMA keeps 2345678901. ema_checks gives match 'loose' and in_835 is False. State: done, included_in_global, '... sent again on Mar 29, 2025 with modifier 24 as its only change was denied again on Apr 5, 2025 (CO-97)'. Reproduced on the file store and the compact image with a scratch test (deleted). With the exact number '880000001' the item stays on Work now. Fix: carry ema_checks' match and cause into fx['ema']['pays'] and skip a posting that is exact, loose, misnumbered or damaged. Or compare the posting's check loosely (check_loose, or the last 10 characters) with the traces of the bill's 835 rows dated before the resend. Add a test with a loose check number."
+     },
+     {
+      "id": "M4-history-still-holds-task-values",
+      "severity": "medium",
+      "commit": "a9f1f2e, 2cc06fd, fcd60f2, 00fe718, 3d584df, f7001ac, 82ba214, 76ab76a, 202096c",
+      "summary": "Still open from the first review. The branch was not rewritten: these commits keep their hashes, and their test diffs still hold the code combinations and amounts copied from the private task files. HEAD itself is clean: the added lines carry none of the task files' amounts, apart from public fee-schedule figures and the payer group names codes.py already defines. The repository is public, so a merge that keeps history publishes these values.",
+      "scenario": "git show 2cc06fd still has 99212 denied CO-16 MA130 N382 at 'Medicare KY (CGS J15)', expected_cents=[amount]. git show a9f1f2e still has 99213 paid 66.64 (allowed [amount]) beside G2211 denied CO-16 MA63. git show fcd60f2 still has 88331 denied CO-16 MA130 N286 at 'Medicare IN (WPS J8)'. git show 00fe718 still has 17110 denied with MA114/MA130, then PR-22 from the other contractor. Squash or rewrite the branch before it reaches main."
+     },
+     {
+      "id": "L1-work-answered-reads-late-posting",
+      "severity": "low",
+      "commit": "pre-existing (states._payer_answers_after, left unchanged by 7913c51)",
+      "summary": "The first review's H2 named the mechanism: the reasons loop of states._payer_answers_after counts a reason EMA posted on any day it posted a check, including EMA's late posting of the remittance the resend followed. 7913c51 fixed only the post-op rule. For any other item whose claim went again before EMA posted the first remittance, work_answered still says the payer answered the resend and gives the wrong step. The item stays on Work now, so no money is hidden, but the list counts a false 'work its answer'.",
+      "scenario": "The same invented world with the exact check number: work_now / work_answered, 'Sent again electronically to Anthem / BCBS on Mar 29, 2025 (837 claim file, a replacement claim); the payer answered on Apr 5, 2025 (answered CO-97): work its answer'. Apr 5 is only EMA's posting of the Mar 24 remittance, and nothing answered the resend. The right state is waiting for the resend's answer, then a follow-up."
+     },
+     {
+      "id": "L2-first-review-lows-still-open",
+      "severity": "low",
+      "commit": "beaa6b8, 59970fd, 583f368",
+      "summary": "Three of the first review's low findings stay open, and no later commit gives a reason. L4: the VA item is sized by the yardstick's Medicare rate capped at the charge, not by what the VA pays this practice. The approach mostly holds, because by regulation the VA pays the lesser of the charge and Medicare's rate, so only small gaps remain where the practice's Medicare localities price lower. L5: the supplement's payment to be refunded (owed_back) appears only in the expired item's drawer. No list, alert or owner page carries it to the owner's refund decision, so the judge's 'expect to refund' is still not acted on. L2 is partly addressed: the step now says to check the agreement first, but the Work list still files these dispute items under 'Fix and resubmit', which OPERATIONS.md acknowledges.",
+      "scenario": "tests/test_reprocess_answered.py's world: an expired item (reprocess_answered_expired) with owed_back set. Only story._next for an expired item reads st['owed_back'], and nothing routes it to the owner. VA case: VA charge [amount] for 99213, the yardstick's Medicare allowed is $86.40, and the item is sized at $86.40."
+     }
+    ],
+    "tests_run": "All test runs used the reviewed worktree at HEAD 583f368 with the integration environment variables unset, except the fail-without-fix checks, which ran on a copy described below.\n\nAt HEAD, on Python 3.13 with SQLite 3.53:\n- The 10 test files of the fix commits: 130 passed. They are test_837_referral, test_resend_unchanged, test_qmb_denial_size, test_postop_resend_denied, test_staff_write_off_after_a_reason_kept_at_posting, test_corrected_denied_again, test_medicare_open_note, test_note_of_the_answered_send, test_dispute_after_corrected_limit and test_reprocess_answered.\n- The other new or changed test files: 310 passed. They are test_follow_up_nothing_sent, test_own_late_filing_write_off, test_ema_referral_denial, test_837_v5, test_archive_rules, test_work_again, test_medicaid_plan_own_few_amounts, test_medicaid_referral_size, test_original_determination, test_rate_of_a_payer_with_no_remittance and test_rebilled_to_the_payer_another_answer_named.\n- 18 broader files covering the changed modules: 1013 passed. They are test_states, test_story, test_guard_a, test_guard_a_settled, test_guard_jlm, test_jlm_follow, test_837_sends, test_837_sends_check, test_837_sends_older, test_fx_837, test_m1_837, test_settled_in_ema, test_settled_elsewhere, test_ask_query, test_ask_privacy_sweep, test_payer_windows, test_payer_windows_review and test_rv_b_states.\n- test_docs, test_work_again and test_ema_referral_denial: 79 passed, 1 skipped (REMITWATCH_PRIVATE_WORDS is not set, an environment matter).\n- test_runlog and test_ask_items: 133 passed.\n\nOther environments:\n- Python 3.11.1 with SQLite 3.40.0 (/root/rw-envs/py311), the 10 fix files: 130 passed.\n- Python 3.12.3 with SQLite 3.45.1 (/root/rw-envs/py312), those 10 plus test_follow_up_nothing_sent and test_own_late_filing_write_off: 151 passed.\n- node tests/calc_model_check.js and node tests/lab_review_check.js both exited 0.\n\nFail-without-fix checks, run on a copy of HEAD in the scratchpad (since deleted). Each fix was undone, its tests were run, and the copy was restored:\n- 5f834fa (QMB): 5 failed.\n- 7913c51 (post-op answer): 6 failed.\n- 1fed36a (bulk day): 4 failed.\n- 4354f2a (line check): 4 failed.\n- db44ab5, with only its referral checks removed: 4 failed. Reverting the whole schema fails every test of the file.\n- e10fabe (note hold): 2 failed.\n- 6910b9d (span on the copy): 1 failed, the dashboard copy test.\n- 583f368 (agreement limit): 2 failed.\n- 4c9bb32 undone: the takeback test now fails too, so L1 is fixed.\n\nScratch tests (deleted): the Ask referral query with names off fails, because the number is returned. The post-op late posting under a dashed or last-10-digit check number fails, because the visit closes as done, on both store kinds. The reviewed worktree's git status is clean.",
+    "items_checked": "The first review's high and medium findings:\n- H1 is fixed. qmb_share now leaves PR-1 and PR-3 out of the allowed base, with and without the 835's allowed amount. Tests run on the file store and the compact image, and assert that the list and the drawer agree. They fail without the fix.\n- H2 is fixed for an exact check match (_answers_to_send) and still open for loosely matched or damaged check numbers (N2).\n- H3 is fixed. bulk_days dates a kept reason by its money day under the same conditions as _money_day, and the batch and sweep cases are tested on both store kinds.\n- M1 is fixed. Only a send that changed the item's own line, or a frequency-7 claim that changed no line, counts as the work.\n- M2 is fixed as a rule: REF*9F is kept, READ_VERSION is 7 with a re-read on both hosts, and a referral denial's resend is read only from version 7. The new column, however, opens a privacy gap in Ask (N1).\n- M3 is fixed. A note's hold is capped by margin_cap before Medicare's last window.\n- M4 is still open: the branch history was not rewritten.\n\nThe first review's lows: L1, L3 and L6 are fixed, and L2's wording is fixed. L4 and L5 are still open, with no reason given (L2 finding above).\n\nI also reviewed 8fc00da, which the first review did not cover: EMA_DENIED items with an authorization or referral reason route to 'decide', 288 and 62 moved to the 'auth' kind on the server and on the page, and the node checks pass.\n\nChecks across the branch:\n- No em dashes in the diff.\n- HEAD holds no task-file amounts beyond public fee-schedule figures and existing payer group names.\n- Proof rows are present on the included_in_global closure.\n- No person's decision is overwritten, and nothing is closed by EMA's status alone.\n- The new SQL (the bulk_days CTE, the 837 span) runs on SQLite 3.40 and 3.45.\n\nTask-file items: each of the judge's items has a commit. Two remain partial: the VA item's amount (judge: the VA's own payment; built: Medicare's rate capped at the charge) and the refund flag that sits only in the expired item's drawer (L2 finding)."
+   }
+  },
+  {
+   "label": "after-review2:states",
+   "value": {
+    "commits": [
+     {
+      "sha": "06dd17d",
+      "subject": "With names off, Ask never reads an 837's referral number",
+      "items": [
+       "N1 (high): added 'referral' to ask_query.PHI_COLUMNS['claims_837'], beside prior_auth, so Ask reads it only where REMITWATCH_SHOW_PHI shows names, as the pages do.",
+       "tests/test_ask_privacy_sweep.py now plants a referral number (RFQX6623) in its 837 row and in PLANTED. Before the fix, the sweep's 'SELECT every readable column' failed on the server; the dashboard's copy was already clean.",
+       "tests/test_ask_query.py gates 'SELECT referral FROM claims_837': refused with names off, read with names on. It failed before the fix and passes after."
+      ]
+     },
+     {
+      "sha": "da17a04",
+      "subject": "A post-op visit is closed by the resend's answer only, whatever number EMA keyed the first check under",
+      "items": [
+       "N2 (medium): the states' EMA facts (states._ema) now carry what the check match made of each posting's check: ema_checks.match, and cause, where a damaged number reads as 'damaged' just as ema_checks reads it.",
+       "New states.posting_of_835(p) matches ema_checks' via835 rule: in_835, match exact or loose, or cause misnumbered or damaged. stakes._answers_to_send now skips any such posting, where before it skipped only in_835 ones.",
+       "New tests in tests/test_postop_resend_denied.py on the file store and the compact image. EMA's late posting of the first denial under three kinds of number (keyed with dashes, the last 10 characters of a long trace, or turned into scientific notation by a spreadsheet) no longer closes the visit as included_in_global. All three failed before the fix.",
+       "A real one stays: the resend's own 835, which EMA posted under a dashed number, still closes the visit. It now does so on the 835's date, with the 835 as proof (before the fix it used EMA's posting date).",
+       "docs/OPERATIONS.md now says the number EMA keyed does not matter."
+      ]
+     },
+     {
+      "sha": "601532e",
+      "subject": "Work done before EMA posted the remittance it followed is not answered by that posting",
+      "items": [
+       "L1 (low): the facts now also carry trace_835, the 835 the check match paired the check with: an exact or loose match, or a misnumbered check's pair.",
+       "states._payer_answers_after now sets aside EMA's posting, after `since`, of a check of one of the bill's 835s dated on or before `since`. A reason EMA posted on a day it posted nothing but such late postings is no longer counted as an answer. A day with any other posting keeps its reasons, as before.",
+       "New tests in tests/test_late_posting_of_an_earlier_answer.py on both store kinds. With the exact or a dashed check number, a corrected claim followed by EMA's late posting of the first denial is now Waiting (work_waiting, follow-up date ahead), then work_now/follow_up_due. Before the fix it was work_answered ('the payer answered on <EMA posting day>: work its answer').",
+       "Real answers stay work_answered with their reason: an EMA-only check posted after the resend, the same EMA-only check posted the same day as the late posting, and the resend's own 835.",
+       "Break checks: removing the fix makes the 4 new failing-case tests fail. Removing only the same-day rule makes the same-day case fail. The fix was restored exactly (cmp).",
+       "docs/OPERATIONS.md: a new bullet under 'Work already on file that keeps an item off Work now'."
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "M4 (medium): the branch history still holds task-file values (a9f1f2e, 2cc06fd, fcd60f2, 00fe718, 3d584df, f7001ac, 82ba214, 76ab76a, 202096c)",
+      "why": "Fixing it means rewriting history, and my instructions forbid rebasing or amending earlier commits and allow new commits only. The reviewer confirmed HEAD is clean, and my three commits use only invented values (code 11200, traces 6613579246801/3579246801, numbers derived from tests/ema_fixtures). Before main, the branch needs a squash merge (for example `git merge --squash list/states`) or a rewrite by whoever is allowed to do one."
+     },
+     {
+      "item": "L2/L4 (low): size the VA item by what the VA pays this practice, not by Medicare's rate capped at the charge",
+      "why": "Not quick. It needs a new rate source built from EMA's own payments for a payer that no remittance carries. That source is the Production ledger, which only the server reads (Vercel waits for the server), so the two hosts would size the same item differently. The reviewer agrees the current approach mostly holds: the gap is a few dollars a line."
+     },
+     {
+      "item": "L2/L5 (low): carry the supplement's owed_back payment to the owner's refund decision",
+      "why": "Not quick. owed_back is worked out when the state is decided and is not stored with the item. Getting it to the owner needs a stored field plus an owner list or alert on both hosts, with tests."
+     },
+     {
+      "item": "L2/L2 (low): move dispute items past the corrected-claim limit out of 'Fix and resubmit'",
+      "why": "Not quick. work_type, kind_sql and the page's kindFor (static/today.js) do not read the late window. Moving the kind needs a stored marker (a state rule of its own), the page change and the node checks. 583f368 already records this in OPERATIONS.md."
+     },
+     {
+      "item": "The full suite in the four environments",
+      "why": "The task said not to run the whole suite on the shared machine. I ran the files that cover the changed functions (listed under tests_run) and the changed test files on Python 3.11/SQLite 3.40 and 3.12/SQLite 3.45. No static/ files changed, so the node checks were not needed."
+     }
+    ],
+    "tests_run": "All commands ran in /home/user/Billing-Optimizer/.claude/worktrees/l-states as: env $UNSET python3 -m pytest -q -p no:cacheprovider -o tmp_path_retention_policy=failed (Python 3.13, SQLite 3.53).\n- N1: tests/test_ask_query.py and tests/test_ask_privacy_sweep.py failed before the fix. After it, those two plus tests/test_837_referral.py gave 50 passed, 1 failed. The one failure is test_a_query_stops_near_its_time_limit_however_slow_each_row[serverless] (a query limited to 1 s ran 3.2 s). It fails the same way with the fix stashed, so it comes from the machine's load (about 30 on 4 CPUs), not the change. tests/test_ask_items.py: 71 passed.\n- N2: tests/test_postop_resend_denied.py: 8 new tests failed before the fix and with it undone; 24 passed with it. tests/test_states.py, test_guard_jlm.py, test_jlm_follow.py, test_docs.py, test_postop_resend_denied.py and test_corrected_denied_again.py: 355 passed, 1 skipped (the skip was already there).\n- L1: the new tests failed before the fix (4 of 8), and the same-day case failed with only the same-day rule removed. With the fix, tests/test_late_posting_of_an_earlier_answer.py: 10 passed.\n- L1, every test file that reads states, story or _payer_answers_after with EMA postings (57 files, in two batches): 1859 passed and 1332 passed. A third batch of hindsight, undo, work-again and EMA wiring tests (14 files): 597 passed. tests/test_docs.py: 41 passed, 1 skipped.\n- Python 3.11/SQLite 3.40 and 3.12/SQLite 3.45 (the venvs in /tmp/claude-0/s/930212557688/scratchpad/venv311 and venv312): tests/test_late_posting_of_an_earlier_answer.py plus tests/test_postop_resend_denied.py gave 34 passed on each. tests/test_ask_query.py -k 'member_record_and_free_reference or names_the_837s' gave 2 passed on each.",
+    "notes": "I fixed all three code findings (N1, N2 and L1), each with a test that failed first. M4 needs a history rewrite, which I am not allowed to do. I left the three low items under L2 because none of them is quick (reasons in not_done).\n\n- **N1.** The referral number is now refused by Ask with names off. Nothing else in the branch adds a store column, and the referral number never reaches any text (states uses it only as a yes/no).\n- **One more gap I noticed, outside this review.** claims_837.sbr_group_number (the plan's group number, kept since reader version 6) is open to Ask with names off. The group number columns in claims and ema_rows are refused under the same policy. This predates the branch, and the owner's question 13 on group data is still open, so I left it.\n- **N2.** I used the review's first suggestion and kept it narrow. The post-op closure now treats a check as an 835's whenever the check match does: an exact, loose, misnumbered or damaged match. This only stops closures. A resend's real answer still closes the visit, either through its own 835 (read by the claim's received date) or through a check no 835 carries.\n- **L1: what changed.** The change is limited by the function's own definition of \"answers after a day\". EMA's posting of an 835 of the bill dated on or before that day is set aside, and so is a reason EMA posted on a day it posted only such checks. When an 835 dated after the day is posted late, its reason still counts on EMA's posting day, as before. Moving that to the 835's own date would be more accurate, but it was outside the finding.\n- **L1: effect on other rules.** Other callers of _payer_answers_after change in two places:\n  - Closures past every window (correction_lost, reprocess_answered) can now go ahead where a false \"answer\" from EMA's late posting used to block them. All windows have closed there, so no recoverable money is hidden.\n  - A billing note that records a decision not to appeal (decided_no_appeal) is now accepted in that same case, as that person's decision.\n\n  Both follow each rule's own design, and every existing test passes.\n- **Dashboard's copy.** The copy carries no EMA ledger tables, so neither N2 nor L1 runs there. It shows the state the run stored, as before.\n- **Files.**\n  - Changed: /home/user/Billing-Optimizer/.claude/worktrees/l-states/remitwatch/ask_query.py, /home/user/Billing-Optimizer/.claude/worktrees/l-states/remitwatch/stakes.py, /home/user/Billing-Optimizer/.claude/worktrees/l-states/remitwatch/states.py and /home/user/Billing-Optimizer/.claude/worktrees/l-states/docs/OPERATIONS.md.\n  - Tests: /home/user/Billing-Optimizer/.claude/worktrees/l-states/tests/test_ask_query.py, /home/user/Billing-Optimizer/.claude/worktrees/l-states/tests/test_ask_privacy_sweep.py, /home/user/Billing-Optimizer/.claude/worktrees/l-states/tests/test_postop_resend_denied.py and the new /home/user/Billing-Optimizer/.claude/worktrees/l-states/tests/test_late_posting_of_an_earlier_answer.py.\n  - The scratch test is deleted and the working tree is clean."
+   }
+  },
+  {
+   "label": "after-review2:unposted",
+   "value": {
+    "commits": [
+     {
+      "sha": "9a9c7d3",
+      "subject": "A bonus check whose claims EMA posted leaves Work now on purpose",
+      "items": [
+       "Finding mixed-check-old-items-kept (medium). Confirmed with a probe on both store kinds: an item listed by the rules before the bonus rule stayed on Work now with no retire reason.",
+       "Fix: in ema_checks.unposted_remits, a payment that the bonus removal brings within C4's rounding now goes to `gone` as unposted_bonus.",
+       "Test: tests/test_unposted_list_fixes.py::test_a_bonus_check_whose_claims_ema_posted_leaves_work_now_on_purpose, parametrized in_full and split_wrong, on the file store and the compact store. The first run patches bonus_claim_sql to '0'. It fails without the fix (break-checked) and passes with it.",
+       "docs/TROUBLESHOOTING.md names the wider unposted_bonus route."
+      ]
+     },
+     {
+      "sha": "0e38eb2",
+      "subject": "A payer's bonus EMA holds never hides what a claim of its check lacks",
+      "items": [
+       "Finding bonus-held-by-ema-hides-claim-money (medium). Confirmed: with the bonus on claim 1 and the claims-only reading over-posted, nothing was listed and the check counted as a payer over-posting. With the claims-only reading short, too little was listed (here below the $25 floor, so nothing).",
+       "C4 rule: the bonus is left out only when EMA does not hold it. EMA holds it when (a) EMA holds more under the check than the check's claims paid, or (b) K8 finds one claim, or the claims together, over by the bonus within max($1, 0.5%). The check is then judged whole: the item is K8's missing claims, capped by the with-bonus shortfall. When K8 must decide, the check is judged with the bonus first. If K8 finds the bonus not held and the claims-only reading is then within rounding, the item retires as unposted_bonus.",
+       "New helpers in ema_checks: bonus_on_claims and _bonus_places. K8 now always returns over_claims. payment_shortfalls has an `overs` out-parameter.",
+       "Evidence: bonus_held_cents and bonus_on. The bonus is taken out of over_claims so the 'move it' step never asks to move the bonus.",
+       "story.py: new _bonus_held_words, used in the step and the drawer sentence. It names the claim holding the bonus, says the bonus is no claim's money, and says to move it only if it is in fact a claim's (the case where a split error equals the bonus cannot be told apart). The list, the step and the drawer show the same amount.",
+       "selfcheck._whole_checks reads each check the same way, using K8's over claims through payment_shortfalls(overs=...).",
+       "Tests, C4 on both store kinds: test_a_bonus_ema_holds_never_hides_what_a_claim_lacks, test_a_bonus_ema_holds_on_a_claim_never_shrinks_what_another_claim_lacks, test_a_bonus_and_a_misplaced_posting_on_one_claim_leave_the_rest_to_post (holds branch (a) alone), and the control test_a_bonus_ema_never_posted_beside_a_claim_ema_lacks_is_left_out.",
+       "Tests, audit on file, compact and image: test_a_bonus_ema_holds_beside_claims_it_over_posts_never_hides_what_a_claim_lacks, and test_a_bonus_on_a_claim_ema_over_posted_by_it_is_in_the_checks_sum[bonus_on_a_claim, split_wrong control].",
+       "Break check: 10 failures without the fix. Mutations of (a) and of (b) each make their own tests fail. The existing controls stay green: split wrong by another amount, EMA holding the bonus exactly, and the bonus taken back."
+      ]
+     },
+     {
+      "sha": "e0e023d",
+      "subject": "A reversed claim's step never says to post it all again when part is elsewhere",
+      "items": [
+       "Finding back-out-step-two-amounts (low). Reproduced with _harbor plus $10 more on claim 1.",
+       "story._back_out_check takes `lacks`. When the named claims come to more than the item, the backed-out claim's step says the claim lacks its money, that EMA already holds part of it elsewhere, and that the step below says where and what is left. The refund and reprocess check is unchanged.",
+       "Test: test_a_back_out_beside_a_claim_ema_over_posted_never_says_to_post_it_all_again, on both store kinds, break-checked. OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "68d9e4f",
+      "subject": "Only a set-aside reversal's own amount stays off a payment's offset",
+      "items": [
+       "Finding unfiled-offset-exclusion-too-wide (low). Reproduced the reviewer's shape: 'not posted in EMA' $74.39 although EMA held it under the reversal remittance's number.",
+       "K8's unfiled_tks is now {remittance: what the set-aside reversals took back there}, and _unfiled_reversals returns [day, cents] per remittance. The offset keeps only that amount away from the payment (take = min(room - cut, left)). The rest of the room can still offset the payment.",
+       "New test: test_a_payment_ema_posted_under_the_reversals_number_is_still_offset_by_it, on both store kinds. Setting cut to 0 fails the two earlier 9190326 tests, so both directions are held. OPERATIONS.md updated."
+      ]
+     },
+     {
+      "sha": "7e57687",
+      "subject": "A reversal of another 835 EMA posted under a paper number is that payment's story",
+      "items": [
+       "Finding original-on-file-gate-untested (low). I disagree with pinning the gate as written, and tested why. Invented _unit_two shape: an extra supplement 835 pays the second unit and is on file, EMA posted it under the paper number, the day-104 835 reverses it, and a person backed $58.85 out of the day-31 payment.",
+       "With the gate, the item was $43.31: EMA's paper posting counted as the day-31 payment's money 'posted elsewhere', while EMA's posting of the reversal (in_835) did not. Without the gate it was the right $58.85. Pinning the gate would have pinned an amount that hides money.",
+       "Fix: when the reversal's original is another payment's 835 on file and EMA holds that money under a number no 835 carries, the pair is set aside on both sides (the original's answer too). The facts gain on_file, and the 'Separately' step names that 835 and says EMA posted it under another number.",
+       "A reversal of the item's own payment stays the payer's word, as before. A pair EMA posted under the original's own number is read as before.",
+       "Test: test_a_reversal_whose_original_835_is_on_file_is_never_this_payments[paper_number, own_number control], on both store kinds. It fails without the change (break-checked). OPERATIONS.md updated."
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "Finding privacy-history-still-open (high): rewrite or squash da7ac13 and aea9803",
+      "why": "My instructions say new commits only and never rebase or amend earlier commits, so I could not rewrite history. I scanned the branch. The net diff 074e68c..HEAD adds no task-file amount, number, finding id or payer name (only the generic codes 99213/99214 and '$0.00'). My five commits' diffs and messages carry none either. The messages of the earlier commits still hold 7 task-file amounts, as the review says. Whoever merges must squash before main, for example `git merge --squash list/unposted` on a branch cut from main with a clean message, or `git commit-tree HEAD^{tree} -p <main>`. Do not fast-forward."
+     },
+     {
+      "item": "Count open REMIT_NOT_POSTED items whose payment carries BONUS claims beside real claims on the private copy (asked in the mixed-check finding)",
+      "why": "I am not allowed to read the private data folders. The orchestrator or owner should run the count on the private copy."
+     },
+     {
+      "item": "Tests for two sub-gates of 7e57687: the 'this very payment' guard (o[0] == tk) and skip.add(o[5]), which sets the original's answer aside too",
+      "why": "Mutating either leaves every test green. In every shape I built, K8's cap (no more than what the payment's own check lacks) masks the second. The first only matters where EMA holds the same payment twice. I kept both as the conservative, consistent reading (both sides of the pair set aside; own-payment reversals as before) and am saying so here rather than claiming they are pinned."
+     },
+     {
+      "item": "Mirror case of the bonus rule: a bonus taken back (negative) that EMA posted as a negative row on a claim",
+      "why": "C4 and the audit still leave a bonus taken back out of the check's sum. If EMA ever posted the takeback on a claim, that claim could read short by the takeback and be listed for it. I left this alone: the judge's evidence says the practice never posts bonuses, and handling the mirror case could hide real claim money, which is the worse error."
+     },
+     {
+      "item": "Full suite, a fresh requirements-dev venv, and the node checks",
+      "why": "The task said not to run the whole suite on the shared machine, so I ran only the related files. I used the existing scratchpad venvs (3.12/SQLite 3.45 and 3.11.1/SQLite 3.40, with the pinned libraries) rather than building a new one. static/ did not change, so the node checks were not needed."
+     }
+    ],
+    "tests_run": "Each run used the task's command (env with the REMITWATCH_ and other vars unset, pytest -q -p no:cacheprovider -o tmp_path_retention_policy=failed). Python 3.13.18 with SQLite 3.5x unless noted. 1 skipped = test_docs' private-words check, which needs REMITWATCH_PRIVATE_WORDS.\n\nCommit 9a9c7d3, after the fix:\n- test_unposted_list_fixes, test_unposted_bonus_audit, test_guard_b_ema_side, test_guard_unposted_claims, test_ema_checks, test_vanished_posted_or_sent_again, test_docs: 323 passed, 1 skipped.\n\nCommit 0e38eb2:\n- test_unposted_list_fixes, test_unposted_bonus_audit, test_guard_b_ema_side, test_guard_unposted_claims, test_ema_checks, test_docs: 304 passed, 1 skipped.\n- test_audit_money_rules, test_story, test_money_review_fixes2_words, test_vanished_posted_or_sent_again, test_sweep_fix2: 765 passed.\n- test_audit_holdings, test_audit_review_holdings, test_money_review_fixes, test_money_review_fixes2, test_money_table: 981 passed.\n\nCommit e0e023d:\n- test_story, test_money_review_fixes2_words: 194 passed.\n- test_unposted_list_fixes, test_docs, test_guard_b_ema_side: 179 passed, 1 skipped.\n\nCommit 68d9e4f:\n- test_unposted_list_fixes, test_guard_b_ema_side, test_guard_unposted_claims, test_docs, test_sweep_fix2: 302 passed, 1 skipped.\n- test_ema_checks, test_unposted_bonus_audit: 105 passed.\n\nCommit 7e57687:\n- test_unposted_list_fixes, test_guard_b_ema_side, test_guard_unposted_claims, test_docs, test_unposted_bonus_audit: 228 passed, 1 skipped.\n- test_ema_checks, test_sweep_fix2, test_story: 297 passed.\n\nFinal HEAD, other interpreters (scratchpad venvs with the pinned libraries), test_unposted_list_fixes plus test_unposted_bonus_audit:\n- Python 3.12.3 / SQLite 3.45.1: 137 passed.\n- Python 3.11.1 / SQLite 3.40.0: 130 passed, 7 skipped (the store-image kind, which that build cannot serialize).\n\nBreak checks: every new test failed with its fix undone (stash) for the reason found, and passed with the fix restored (git diff stat identical). Mutation checks: both bonus-held conditions, and the offset's cut in both directions.",
+    "notes": "I committed fixes for both medium findings and the three low ones. The high finding (rewriting history) I could not do. All work is in /home/user/Billing-Optimizer/.claude/worktrees/l-unposted, on branch list/unposted, worktree clean. The scratch probe file was deleted; nothing under tests/test_scratch_* is committed.\n\nFiles changed:\n- /home/user/Billing-Optimizer/.claude/worktrees/l-unposted/remitwatch/ema_checks.py\n- /home/user/Billing-Optimizer/.claude/worktrees/l-unposted/remitwatch/selfcheck.py (_whole_checks)\n- /home/user/Billing-Optimizer/.claude/worktrees/l-unposted/remitwatch/story.py\n- /home/user/Billing-Optimizer/.claude/worktrees/l-unposted/docs/OPERATIONS.md\n- /home/user/Billing-Optimizer/.claude/worktrees/l-unposted/docs/TROUBLESHOOTING.md\n- /home/user/Billing-Optimizer/.claude/worktrees/l-unposted/tests/test_unposted_list_fixes.py\n- /home/user/Billing-Optimizer/.claude/worktrees/l-unposted/tests/test_unposted_bonus_audit.py\n\nThe reviewer's three probe shapes now give the right answers. A bonus EMA holds no longer hides a short claim: the item is $25 where nothing was listed, and $85 where $25 was. An old item for a mixed check EMA posted in full now retires as unposted_bonus.\n\nOne limit of the bonus rule: an over-posted claim whose excess exactly equals the bonus could also be a split error of that size. The data cannot tell these apart. The rule reads it as the bonus and lists what the other claim lacks, and the step tells the biller to move that money instead if it is really a claim's. A split error of any other amount still leaves the bonus out, so the first review's split-wrong case stays off the list.\n\nFinding 6, in short: the gate the reviewer wanted pinned gave $43.31 where a person backed out $58.85 in the case it names (invented figures), so I changed the rule rather than pin it. Details are in the commit's items and in not_done.\n\nEvery new test uses invented data from the existing builders (_unit_two, _harbor, bonus, check, bonus_claim) and runs on the file and compact stores (audit tests on file, compact and image). detect.DETECT_VERSION picks up the rule changes by itself."
+   }
+  }
+ ]
+}
