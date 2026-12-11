@@ -25,7 +25,7 @@ import pytest
 from remitwatch import states, story
 from tests import ema_fixtures as F
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
-from tests.test_states import D, P, charge, item, later, ledger, ln, load, new_store, remit  # noqa: F401
+from tests.test_states import D, P, charge, item, later, ledger, ln, load, new_store, pay, remit  # noqa: F401
 from tests.test_story import dashboard_copy
 
 MEDICARE, MCARE = "KY MEDICARE TEST", "Medicare KY (CGS J15)"
@@ -41,7 +41,8 @@ def dd(n: int) -> str:
 TODAY = dd(456)
 
 
-def _world(s, ledger, tmp_path, *, follow: D = D(2025, 6, 20), action: str = "Adjustment Request", reprocessed: bool = True) -> None:
+def _world(s, ledger, tmp_path, *, follow: D = D(2025, 6, 20), action: str = "Adjustment Request", reprocessed: bool = True,
+           posted_after: tuple = ()) -> None:
     """Medicare paid on day 44 (received day 30) and the supplement its share on day 59; Medicare received the claim again
     on day 98 and answered on day 102: the payment reversed, the service denied (CO-B12, N199). The A/R (day 452) carries
     the claim action and its follow-up date."""
@@ -69,7 +70,11 @@ def _world(s, ledger, tmp_path, *, follow: D = D(2025, 6, 20), action: str = "Ad
     mc = P["medicare"]
     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=VISIT, cpt=CODE, current=820, denial=820, status="Denied",
                    action=action, follow=follow, aging=D(2026, 4, 10), primary=mc, note="Test note: fixture claim reviewed")]
-    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt=CODE, amount=820, svc=VISIT, status="Denied", primary=mc, payer=mc),
+    # `posted_after`: what EMA posted on the line after Medicare's answer, as (day, dollars): a takeback of its payment is
+    # negative, a payment positive (each on a check no 835 of this bill carries)
+    after = [pay(F.link_no(1), F.check_no(10 + i), dollars, cpt=CODE, svc=VISIT, posted=day_, payer=mc)
+             for i, (day_, dollars) in enumerate(posted_after)]
+    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt=CODE, amount=820, svc=VISIT, status="Denied", primary=mc, payer=mc), *after,
                                later(posted=D(2026, 4, 10))], ar_rows=ar)
 
 
@@ -88,6 +93,21 @@ def test_an_answered_reprocessing_request_whose_follow_up_passed_in_time_is_lost
     assert x["owed_back"] == {"payer": "Anthem / BCBS", "cents": 13500, "date": dd(59)}, x.get("owed_back")
     kinds = [r["kind"] for r in x["evidence"]]
     assert "answer" in kinds and "follow_up" in kinds and "owed_back" in kinds, kinds
+
+
+def test_a_takeback_posted_in_ema_after_the_answer_is_no_new_answer(store, ledger, tmp_path):
+    """Medicare's recoupment of the payment it took back, posted on the line weeks after its answer (a negative posting on
+    the check that offset it), is no answer of the claim: the request was still answered by the reprocessing."""
+    _world(store, ledger, tmp_path, posted_after=((D(2025, 5, 30), -540),))
+    x = _state(store)
+    assert (x["work_state"], x["rule"]) == ("expired", "reprocess_answered_expired"), (x["rule"], x["state_basis"])
+
+
+def test_money_posted_after_the_answer_keeps_the_follow_up(store, ledger, tmp_path):
+    """A payment EMA posted on the line after the answer is money that came since: the usual rules read it, never lost."""
+    _world(store, ledger, tmp_path, posted_after=((D(2025, 5, 30), 540),))
+    x = _state(store)
+    assert x["rule"] != "reprocess_answered_expired", (x["rule"], x["state_basis"])
 
 
 @pytest.mark.parametrize("case", ["follow_up_after_the_window", "no_reprocessing", "an_appeal"])

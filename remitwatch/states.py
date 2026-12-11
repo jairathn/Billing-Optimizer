@@ -5797,11 +5797,19 @@ def reprocess_answered(fx: dict, work: list[dict], pending: str | None, lastw: s
                      and a.get("follow_up") and str(a["follow_up"])[:10] < lastw})
     if not follow:
         return None
-    if _payer_answers_after(fx, answer) or any(s["date"] > answer for s in fx.get("s837") or [] if s.get("freq") != "8"):
-        return None             # the payer answered again, or a claim went since: their own rules follow
-    first = min(earlier, key=lambda x: str(x.get("date") or ""))
     codes = sorted({f"{g}-{c}" for x in mine if str(x.get("date") or "")[:10] == answer and x["status"] != "22"
                     for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE})
+    # nothing since: no answer of the claim on a remittance, no insurance money posted on the line from any payer, no other
+    # reason EMA posted from a remittance, and no claim of the bill sent. A takeback of the payments the reprocessing took
+    # back, posted in EMA after it (the recoupment's offsets), is no new answer
+    later = _payer_answers_after(fx, answer)
+    if any(a["source"] == "835" for a in later) or any(a.get("codes") and not set(a["codes"]) <= set(codes) for a in later):
+        return None
+    if any((p.get("cents") or 0) > 0 and str(p.get("posted") or "")[:10] > answer for p in fx["ema"]["pays"]):
+        return None
+    if any(s["date"] > answer for s in fx.get("s837") or [] if s.get("freq") != "8"):
+        return None
+    first = min(earlier, key=lambda x: str(x.get("date") or ""))
     said = ", ".join(codes) or "paid nothing"
     end = (f"Its follow-up date of {day(follow[-1])} passed with a window still open and no appeal on file; the last window closed on "
            f"{day(lastw)}: lost to the deadline")
