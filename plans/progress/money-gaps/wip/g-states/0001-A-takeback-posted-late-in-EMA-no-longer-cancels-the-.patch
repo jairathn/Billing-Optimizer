@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 23:13:49 +0000
-Subject: [PATCH 1/2] A takeback posted late in EMA no longer cancels the
+Subject: [PATCH 1/4] A takeback posted late in EMA no longer cancels the
  payment back after it
 
 states.py's TAKEBACK rule (repaid_after_takeback) counted what came back as the payments after the takeback on checks no

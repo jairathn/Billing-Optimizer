@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 00:45:35 +0000
-Subject: [PATCH 2/2] A late-posted takeback is skipped only up to the
+Subject: [PATCH 2/4] A late-posted takeback is skipped only up to the
  takeback's own 835 date
 
 The repaid-after-takeback check skipped any negative posting from an 835 dated

@@ -45,6 +45,18 @@ checks itself, so that it does not need a session to catch these.
 4. The self-audit's precision is one overall figure with a narrow rule set; the owner's plan (CLAUDE.md) asks for it by
    category, with samples. Each confirmed failure mode becomes one of its reasons.
 
+## Built (not merged)
+
+- Lead 1, on branch p-rows from 0a348cbd (worktree .claude/worktrees/p-rows; its patch is `list-quality/0001-*.patch`, made
+  with `git format-patch --zero-commit --full-index 0a348cbd..HEAD`): states.WORK_AGAIN, the kind of work of an item back in
+  Work now after its work (Follow up on work done, a kind of its own so that Chase the payer stays the claims never
+  answered; Check first) in every list, count, export and row. tests/test_work_again.py and tests/worked_row_check.js;
+  break checks done; the second commit answers tests/test_workable and tests/test_hotfix2d, which the first broke. To
+  merge with the money-gaps groups at step 4 (patches 0001 and 0002 in list-quality/).
+- Names, measured again on world3 (837s read again with main's reader): 2 of 2,444 billers' Work now rows show no patient
+  (25 more name a payment by design). Missing names are not the cause; the open question is whether the practice manager's
+  site shows names (REMITWATCH_SHOW_PHI) and whether the payer's spelling matches EMA's.
+
 ## Waiting on the owner
 
 The items the practice manager found wrong (claim numbers or item ids, and her reason for each): each becomes a test.

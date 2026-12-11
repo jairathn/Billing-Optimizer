@@ -1,4 +1,4 @@
-# Work in progress, checkpoint of 11 Dec 2026, 01:10 UTC: not merged, round 1a in its last review
+# Work in progress, checkpoint of 11 Dec 2026, 02:15 UTC: not merged, round 1a answering its second review
 
 Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
 branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
@@ -22,7 +22,11 @@ finished agent's work already committed). By 01:10 it had added to g-takebacks 0
 TB9; TB15 with TB10, a second payer's share owed nothing and a takeback answered again with a denial are the denial's;
 the review's fix, a takeback takes its own payer's payment), committed holdings-2 and the review's fix in g-holdings
 (0003, 0004) and the takeback state with the review's fix in g-states (0001, 0002); its last review (of g-states) was
-running. No worktree holds work in hand from round 1a. `save.sh` now writes `uncommitted.diff` with full blob ids too,
+running. No worktree held work in hand from round 1a. Round 1a finished at 01:45 (its result: `results/round1a.json`):
+holdings accepted after the second review; takebacks-2 and TB14 (g-takebacks) and takebacks-4 (g-states) still open after
+it. A follow-up run (round1a_fix.js, the session's own, built from round1a.js's prompts) answers them, then a third review:
+by 02:15 g-states had 0003 and 0004 (a recoupment on a later 835 counts against the repayment; the takeback's 835 dates
+across a year end) and g-takebacks work in hand. `save.sh` now writes `uncommitted.diff` with full blob ids too,
 so it is the same file in any clone.
 
 ## What each folder holds

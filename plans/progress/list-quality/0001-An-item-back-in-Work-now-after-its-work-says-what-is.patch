@@ -1,0 +1,622 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 02:12:44 +0000
+Subject: [PATCH 1/2] An item back in Work now after its work says what is due
+ now, not its first problem
+
+The owner, 11 Dec 2026: the practice manager kept meeting items "already
+worked". A second payer billed weeks ago with no answer since was listed as
+"Bill the second payer, bill by ...", a denial with a billing note in EMA
+RemitWatch cannot read as its denial's kind: the kind of work came from the
+signal alone, while the state said a follow-up or a check first was due.
+
+states.WORK_AGAIN names the kind for each Work now rule route_of sends to a
+call (Chase the payer) or a decision (Check first), and hindsight's two.
+insights.work_type and kind_sql read it, so Today's work, the batches, the
+Worklist's kind counts and filters, the export, the fax and Ask agree, and a
+count opens a list of exactly that many. The rows follow it (the brief's
+work_again; today.js kindFor; desk.js dueOf: "Follow up now" or "Check
+first", what was done on hover, the last day to file beside it).
+
+Tests: tests/test_work_again.py (the table against route_of, every kind's
+filter against its count, both hosts end to end, the export) and
+tests/worked_row_check.js (the rows). Break checks: each part off, its tests
+fail; restored, all pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/api.py          |  43 +++++----
+ remitwatch/ask_items.py    |   2 +-
+ remitwatch/insights.py     |  59 ++++++++++--
+ remitwatch/states.py       |  22 ++++-
+ remitwatch/static/desk.js  |   7 ++
+ remitwatch/static/today.js |   5 +-
+ tests/test_work_again.py   | 187 +++++++++++++++++++++++++++++++++++++
+ tests/worked_row_check.js  |  52 +++++++++++
+ 8 files changed, 343 insertions(+), 34 deletions(-)
+ create mode 100644 tests/test_work_again.py
+ create mode 100644 tests/worked_row_check.js
+
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index 9894208389ae7ac11ecbde3dfb81b354d4164091..43f306338e0a22772409785c12c7b900383ed362 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -1407,7 +1407,7 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
+         params += sigs
+     if kind:
+         from .insights import kind_sql
+-        clause, kparams = kind_sql(kind)
++        clause, kparams = kind_sql(kind, _columns())
+         where.append(clause)
+         params += kparams
+     if category:
+@@ -2144,7 +2144,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list)
+             label, nxt = SIGNAL_LABELS.get(r.get("signal") or "", (r.get("title") or "", ""))
+             cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
+             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
+-            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc")), "")
++            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule")), "")
+             row = [due or r.get("appeal_deadline") or "", kind, label,
+                    next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
+@@ -4156,8 +4156,13 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
+                          owner=None if owner == "all" else (owner or None), pattern=pattern, family=family, flag=flag)
+     out = {t["key"]: {"key": t["key"], "n": 0, "cents": 0} for t in WORK_TYPES}
+     by_signal: dict[str, dict] = {}
+-    for r in rows(f"SELECT signal, actionable, carc, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} GROUP BY 1,2,3", tuple(params)):
+-        k = out.setdefault(work_type(r["signal"], r["actionable"], r["carc"]), {"key": work_type(r["signal"], r["actionable"], r["carc"]), "n": 0, "cents": 0})
++    # the kind as the list filtered by it holds it (insights.kind_sql): an item back in Work now after its work goes by its
++    # state rule (states.WORK_AGAIN)
++    rule = "state_rule" if "state_rule" in _columns() else "NULL"
++    for r in rows(f"SELECT signal, actionable, carc, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} "
++                  "GROUP BY 1,2,3,4", tuple(params)):
++        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
++        k = out.setdefault(wt, {"key": wt, "n": 0, "cents": 0})
+         k["n"] += r["n"]
+         k["cents"] += r["cents"]
+         sg = by_signal.setdefault(r["signal"] or "", {"signal": r["signal"], "n": 0, "cents": 0})
+@@ -4166,11 +4171,11 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
+     delta, each = _pattern_cents(w, params, deadline)
+     if each and deadline in DEADLINE_RANGES:
+         # a routine-rate review and a repricing request count the cents of their claims in range, each in its own reason
+-        for r in rows(f"SELECT finding_id, signal, actionable, carc, COALESCE(shortfall_cents,0) c FROM findings{w}{' AND' if w else ' WHERE'} "
+-                      f"signal IN {PATTERN_SQL}", tuple(params)):
++        for r in rows(f"SELECT finding_id, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
++                      f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params)):
+             if r["finding_id"] in each:
+                 d = each[r["finding_id"]][0] - r["c"]
+-                out[work_type(r["signal"], r["actionable"], r["carc"])]["cents"] += d
++                out[work_type(r["signal"], r["actionable"], r["carc"], r["rule"])]["cents"] += d
+                 if r["signal"] in by_signal:
+                     by_signal[r["signal"]]["cents"] += d
+     kinds = list(out.values())
+@@ -4254,9 +4259,10 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
+     w, params = _filters(signal, category, payer, year, status, None, None, q, None, None, deadline, handling, None, None, None, True, paid_days, min_dollars,
+                          ema=ema, state=state, owner=owner, pattern=pattern, family=family, flag=flag)
+     kinds = {t["key"]: {"key": t["key"], "n": 0, "cents": 0, "payers": {}} for t in WORK_TYPES}
+-    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}
+-                      GROUP BY 1,2,3,4""", tuple(params)):
+-        wt = work_type(r["signal"], r["actionable"], r["carc"])
++    rule = "state_rule" if "state_rule" in _columns() else "NULL"      # the kind as its list holds it (work_type, kind_sql)
++    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents
++                      FROM findings{w} GROUP BY 1,2,3,4,5""", tuple(params)):
++        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
+         k = kinds.setdefault(wt, {"key": wt, "n": 0, "cents": 0, "payers": {}})
+         k["n"] += r["n"]
+         k["cents"] += r["cents"]
+@@ -4266,9 +4272,9 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
+     delta, each = _pattern_cents(w, params, deadline)
+     if each and deadline in DEADLINE_RANGES:
+         # a routine-rate pattern counts the cents of its claims in range, in its kind and in its payer's pile
+-        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"])) for r in rows(
+-            f"SELECT finding_id, payer_group pg, signal, actionable, carc, COALESCE(shortfall_cents,0) c FROM findings{w}{' AND' if w else ' WHERE'} "
+-            f"signal IN {PATTERN_SQL}", tuple(params))}
++        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"], r["rule"])) for r in rows(
++            f"SELECT finding_id, payer_group pg, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
++            f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))}
+         for fid, (cents, _d, _n) in each.items():
+             if fid in full:
+                 g, c, wt = full[fid]
+@@ -5264,7 +5270,7 @@ def _note_batch_since() -> str | None:
+     through them: where ModMed lets this app only export, one export from that day serves every item of a batch instead
+     of a new one for each earlier claim (modmed.note_for_claim, `since`)."""
+     from .insights import kind_sql
+-    cond, params = kind_sql("note")
++    cond, params = kind_sql("note", _columns())
+     r = one(f"""SELECT MIN(service_date) d FROM findings WHERE {cond} AND status IN ('open','in_progress') AND COALESCE(stale,0)=0
+                 AND claim_key IS NOT NULL AND (appeal_deadline IS NULL OR appeal_deadline >= ?)""", tuple(params) + (_day(0),))
+     d = (r or {}).get("d")
+@@ -5356,7 +5362,7 @@ def appeals_ema_queue(limit: int = Query(20, ge=1, le=200), ready: int = Query(0
+     store can tell (on a serverless host each item is checked as it is built). ready=1 (a server): only the items an
+     uploaded note covers."""
+     from .insights import kind_sql
+-    cond, params = kind_sql("note")
++    cond, params = kind_sql("note", _columns())
+     skip_built = not runtime.serverless() and has_table("appeal_packets")
+     # left out as well: items with a packet on a serverless host (marked when it was built), and items the batch found no
+     # note (or more than one) for in the last few days: without that, every press works the same first items again
+@@ -5469,7 +5475,7 @@ def uploads_needed(limit: int = Query(100, ge=1, le=500), _: str = Depends(requi
+     yet, soonest window first; each says whether an uploaded note already covers it (as an appeal would find it)."""
+     _uploads_here()
+     from .insights import kind_sql
+-    cond, params = kind_sql("note")
++    cond, params = kind_sql("note", _columns())
+     built = "AND finding_id NOT IN (SELECT finding_id FROM appeal_packets WHERE finding_id IS NOT NULL)" if has_table("appeal_packets") else ""
+     items = rows(f"""SELECT finding_id, claim_key, patient_control_number, service_date, appeal_deadline, payer_group, shortfall_cents,
+                             procedure_code, title FROM findings
+@@ -5723,8 +5729,9 @@ def _appealable_cond() -> tuple[str, list]:
+     from . import fax
+     from .insights import kind_sql
+     parts, params = [], []
++    cols = _columns()
+     for k in fax.APPEALABLE:
+-        c, p = kind_sql(k)
++        c, p = kind_sql(k, cols)
+         parts.append(c)
+         params += p
+     return "(" + " OR ".join(parts) + ")", params
+@@ -6456,7 +6463,7 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
+     detail = finding_detail(fid, "ok")
+     f = detail["finding"]
+     from .insights import work_type
+-    kind = work_type(f.get("signal"), f.get("actionable"), f.get("carc"))
++    kind = work_type(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"))
+     out = {"finding_id": fid, "payer_group": f.get("payer_group"), "cents": f.get("shortfall_cents"), "kind": kind}
+ 
+     def held(code: str, reason: str, **kw) -> dict:
+diff --git a/remitwatch/ask_items.py b/remitwatch/ask_items.py
+index e2412c5806053b0d34782ca43bb617b187b8eafb..d79a165eed467fb28ff7b72d1fffbbee3c18043c 100644
+--- a/remitwatch/ask_items.py
++++ b/remitwatch/ask_items.py
+@@ -355,7 +355,7 @@ def _work_kind(f: dict) -> dict:
+     from .insights import WORK_TYPES, work_type
+     if f.get("signal") in _owner_signals():
+         return {"key": "owner", "label": "For the owner"}
+-    key = work_type(f.get("signal"), f.get("actionable"), f.get("carc"))
++    key = work_type(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"))
+     w = next((x for x in WORK_TYPES if x["key"] == key), None) or {}
+     return {"key": key, "label": w.get("label"), "needs": w.get("needs"), "how": w.get("how")}
+ 
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index caa6355be912d343e1f2e3aefbdbac2a544b0698..a98b2bf036bd4a581ff226ad9a1c534a916c277b 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -14,6 +14,7 @@ import re
+ import sqlite3
+ from collections import defaultdict
+ from datetime import date, timedelta
++from typing import Any
+ 
+ OPEN = ("open", "in_progress", "appealed")
+ TODO = ("open", "in_progress")          # still to do: an item sent to the payer waits on the payer, not on a person
+@@ -182,7 +183,13 @@ SHORT_LABELS: dict[str, str] = {
+ }
+ 
+ 
+-def work_type(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
++def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None) -> str:
++    """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
++    in Work now (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. `rule` is the
++    item's state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
++    from .states import WORK_AGAIN
++    if rule and rule in WORK_AGAIN:
++        return WORK_AGAIN[rule]
+     if signal in CLAIM_DENIALS:
+         if actionable == "correct_and_resubmit":
+             return "fix"
+@@ -192,8 +199,36 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
+     return {"correct_and_resubmit": "fix", "appeal": "rule"}.get(actionable or "", "check")
+ 
+ 
+-def kind_sql(kind: str) -> tuple[str, list]:
+-    """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted."""
++def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
++    """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted. `cols`, the
++    findings table's columns: where it keeps state_rule, an item back in Work now after its work (states.WORK_AGAIN) is of
++    the kind its rule names, never of its signal's, as work_type reads it; a store without the column goes by the signal."""
++    base, params = _signal_kind_sql(kind)
++    if not cols or "state_rule" not in cols:
++        return base, params
++    from .states import WORK_AGAIN
++    again = sorted(WORK_AGAIN)
++    mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
++    out = f"({base} AND COALESCE(state_rule,'') NOT IN ({','.join('?' * len(again))}))"
++    params = params + again
++    if mine:
++        out = f"({out} OR COALESCE(state_rule,'') IN ({','.join('?' * len(mine))}))"
++        params += mine
++    return out, params
++
++
++def _work_again() -> dict[str, str]:
++    from .states import WORK_AGAIN
++    return dict(WORK_AGAIN)
++
++
++def _rule_col(conn: sqlite3.Connection) -> str:
++    """findings.state_rule as SQL, or NULL on a store or copy that does not keep it yet (work_type then goes by the signal)."""
++    return "state_rule" if "state_rule" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
++
++
++def _signal_kind_sql(kind: str) -> tuple[str, list]:
++    """The kind its signal names (work_type with no state rule), as a condition on the findings table."""
+     parts, params = [], []
+     named = sorted(sg for sg, k in SIGNAL_WORK.items() if k == kind)
+     if named:
+@@ -372,8 +407,9 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
+     from .states import last_day
+     legal = _last_day_cols(conn)
+     skin = _not_skin(conn) + _billers()
+-    for fid, sig, act, carc, status, dl0, lg, cl, cents in conn.execute(
+-            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings
++    rule = _rule_col(conn)      # the kind as the lists hold it (work_type, kind_sql): an item back in Work now goes by its rule
++    for fid, sig, act, carc, status, dl0, lg, cl, cents, rl in conn.execute(
++            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0), {rule} FROM findings
+                 WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
+                   AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO):
+         dl = last_day(dl0, lg, today, cl)   # inside its window until its last window closes (states.last_day, e-1)
+@@ -395,7 +431,7 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
+         else:
+             d7 = (1, cents) if dl < soon7 else (0, 0)
+             d30 = (1, cents) if dl < soon30 else (0, 0)
+-        w = out[work_type(sig, act, carc)]
++        w = out[work_type(sig, act, carc, rl)]
+         # the whole count is the list it stands for: Work's "valid" keeps our target date (api._filters, orchestrator
+         # decision 2), so an item past its target and inside a later window counts in its 7- and 30-day parts only
+         if fid in wins or str(dl0)[:10] >= today:
+@@ -1220,12 +1256,12 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
+     d14 = (date.fromisoformat(today) + timedelta(days=14)).isoformat()
+     wins = claim_windows(conn, OPEN, today)
+     out: dict[tuple, dict] = {}
+-    for fid, sig, act, carc, status, dl, cents, payer, claim, code in conn.execute(
++    for fid, sig, act, carc, status, dl, cents, payer, claim, code, rl in conn.execute(
+             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, COALESCE(shortfall_cents,0), COALESCE(payer_group,'Unknown'),
+-                       COALESCE(claim_key, patient_control_number), procedure_code
++                       COALESCE(claim_key, patient_control_number), procedure_code, {_rule_col(conn)}
+                 FROM findings WHERE status IN ({','.join('?' * len(OPEN))}) AND COALESCE(stale,0)=0 AND appeal_deadline >= ?
+                   AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""", OPEN + (today,) + MONEY_CATEGORIES):
+-        kind = work_type(sig, act, carc)
++        kind = work_type(sig, act, carc, rl)
+         b = out.setdefault((kind, payer), {"kind": kind, "payer_group": payer, "n": 0, "cents": 0, "claims": set(), "pattern_claims": 0,
+                                            "first_deadline": None, "due7_n": 0, "due14_n": 0, "started_n": 0, "sent_n": 0, "codes": {}})
+         if status == "appealed":
+@@ -1375,4 +1411,7 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
+             "causes": denial_causes(conn, feed or newest), "health": data_health(conn, newest, today, feed), "work_types": WORK_TYPES,
+             "labels": {k: {"label": v[0], "next": v[1], "work": SIGNAL_WORK.get(k), "short": SHORT_LABELS.get(k, v[0])} for k, v in SIGNAL_LABELS.items()},
+             "statuses": STATUS_LABELS,
+-            "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()}}
++            "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()},
++            # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
++            # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf)
++            "work_again": _work_again()}
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index be6762227be570808f9dc3bff46a94ecb587ccde..a6b72d08633cc3aad312e88beaffdf108064b2ba 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -189,6 +189,22 @@ RATE_KEPT_SIZES = frozenset({CORRECTED_REST})
+ # state rules the dashboard's copy cannot decide again: it keeps no keyed name to tie another claim's answer to the
+ # patient (ema_reports.KEY_COLUMNS, no key salt), so its panel shows the state the run stored (story._state_of)
+ COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE})
++# The Work now rules whose work is a call (route_of's 'call' route: the work was done and nothing came, or a payer answered
++# it) and those a person decides first ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what
++# the payer put on the practice)
++CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
++              "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
++              "new_claim_denied_in_ema", CORRECTED_SHORT_RULE)
++DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid")
++# The kind of work (insights.WORK_TYPES) an item takes while it is in Work now under one of these rules, in place of the
++# kind its signal names (insights.work_type): every list, count, export and row says what is due now, never the item's
++# first problem. The owner, 11 Dec 2026: the practice manager kept meeting items "already worked" on the lists; a second
++# payer billed six weeks ago with no answer since was shown as "Bill the second payer, bill by ...". Each rule here is given
++# with Work now only (decided_no_appeal, given with Accepted too, is left out: a person's decision is its own kind), and
++# remitwatch.hindsight's two Work now rules join them: the wait after a person's activity passed (touched_unsettled), and a
++# payer answered after it (touched_answered).
++WORK_AGAIN: dict[str, str] = {**{r: "chase" for r in CALL_RULES}, "touched_unsettled": "chase",
++                              **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}, "touched_answered": "check"}
+ BILLED_PATIENT = "Billed the patient"
+ DONE_NOTE = "Done"
+ PATIENT_WAIT_DAYS = 60
+@@ -5904,11 +5920,9 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
+         return "cob"
+     if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer"):
+         return "bill_secondary"         # a stored state on the dashboard's copy keeps the signal's own work
+-    if rule in ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
+-                "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
+-                "new_claim_denied_in_ema", CORRECTED_SHORT_RULE):
++    if rule in CALL_RULES:
+         return "call"
+-    if rule in ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid"):
++    if rule in DECIDE_RULES:
+         return "decide"
+     if rule in ("post_payment", "ready_for_posting") or sig == "REMIT_NOT_POSTED":
+         return "post"
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index 883054be5b950bf7b538e9df3e9aab389059ebe7..733f2a97b4f93d0c324814c458bcbc96b3a20147 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -557,6 +557,13 @@ function dueOf(b, r){
+     return {l1: `Follow up ${shortDay(r.follow_up_on)}`, l2: n <= 0 ? 'due now' : left(n), cls: n <= 0 ? 'due-now' : '',
+             title: 'Waiting on the payer. Follow up on ' + shortDay(r.follow_up_on) + (r.state_basis ? ': ' + r.state_basis : '')}; }
+   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
++  // back in Work now after its work (b.work_again, states.WORK_AGAIN): what is due now, never the verb of its first problem
++  // ("Bill by", "Appeal by" over a second payer billed weeks ago); what was done and what came of it on hover (the state's
++  // basis), the last day to file beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager)
++  const again = (b.work_again || {})[r.state_rule];
++  if(again){ const last = [own, legal, r.closes_on].filter(d => d && daysUntil(d) >= 0).sort().pop();
++    return {l1: again === 'chase' ? 'Follow up now' : 'Check first', l2: last ? `worked before; file by ${shortDay(last)}` : 'worked before',
++            cls: 'due-now', title: r.state_basis || (again === 'chase' ? 'The work was done and nothing has come of it yet: follow up' : 'Check this before working it')}; }
+   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
+   if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
+     const d = open.length ? open[open.length - 1] : days[days.length - 1];
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index 62dc5ef94cd33d29fa4486ad774a0232e855a5b7..60dd77aa49a936379f13e6d0fe8325cfed743468 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -63,8 +63,11 @@ async function goWorkFirst(filt, label){
+   state.queueLabel = label;
+   openDetail(ids[0], {walk: true});
+ }
+-// the kind of work an item takes, as insights.work_type decides it: a whole claim denied goes by its action and reason
++// the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
++// due now (b.work_again, from states.WORK_AGAIN: a follow-up, or a check first); a whole claim denied by its action and reason
+ function kindFor(b, r){
++  const again = ((b && b.work_again) || {})[r.state_rule];
++  if(again) return again;
+   if(r.signal === 'CLAIM_DENIED_UNPAID'){
+     if(r.actionable === 'correct_and_resubmit') return 'fix';
+     const ck = b.claim_kinds || {};
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..176fd2cc70c7e2af55d954baf38001c349d8be76
+--- /dev/null
++++ b/tests/test_work_again.py
+@@ -0,0 +1,187 @@
++"""
++An item back in Work now after its work was done takes the kind of work its state names, never its first problem's.
++
++The owner, 11 Dec 2026: the practice manager kept meeting items on the lists that were "already worked". A second payer
++billed weeks ago with no answer since was listed as "Bill the second payer, bill by ...", a denial with a billing note in EMA
++that RemitWatch cannot read as "Get the authorization": the kind of work came from the item's signal alone, while its state
++said a follow-up (route_of's 'call' route) or a check first ('decide') was due. Now every list, count, export and row reads
++the kind from the state rule where it names one (states.WORK_AGAIN): insights.work_type, insights.kind_sql, Today's work,
++the Worklist's kind counts, the brief's work_again, and the rows (today.js kindFor, desk.js dueOf: tests/worked_row_check.js).
++
++Invented data only, on the server's store and the serverless site's dashboard copy.
++"""
++from __future__ import annotations
++
++import datetime as dt
++import itertools
++import json
++import os
++import shutil
++import sqlite3
++import subprocess
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import insights, states  # noqa: E402
++from tests.test_selfcheck import Kind, add_item  # noqa: E402
++
++TODAY = "2026-11-24"
++HERE = os.path.dirname(os.path.abspath(__file__))
++
++
++# ---------------------------------------------------------------------------------------------------------- the table
++def test_the_table_names_what_route_of_names_for_each_rule():
++    """WORK_AGAIN is route_of's own word for these rules: a 'call' rule is a follow-up (Chase the payer), a 'decide' rule a
++    check first. A person's decision not to appeal (also given with Accepted) keeps its signal's kind."""
++    item = {"item": {"signal": "DENIED_AUTH", "category": "denial"}}
++    for rule in states.CALL_RULES:
++        assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "call", rule
++        assert states.WORK_AGAIN[rule] == "chase", rule
++    for rule in states.DECIDE_RULES:
++        assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "decide", rule
++        assert states.WORK_AGAIN.get(rule) == (None if rule == "decided_no_appeal" else "check"), rule
++    from remitwatch import hindsight
++    assert states.WORK_AGAIN[hindsight.RULE_BACK] == "chase" and states.WORK_AGAIN[hindsight.RULE_ANSWERED] == "check"
++    kinds = {t["key"] for t in insights.WORK_TYPES}
++    assert set(states.WORK_AGAIN.values()) <= kinds
++
++
++@pytest.mark.parametrize("rule", sorted(states.WORK_AGAIN) + [None, "", "open", "open_late", "decided_no_appeal", "no_such_rule"])
++def test_the_kind_of_work_follows_the_state_rule(rule):
++    want = states.WORK_AGAIN.get(rule or "") or "bill"
++    assert insights.work_type("SECONDARY_NOT_BILLED", None, None, rule) == want
++    assert insights.work_type("DENIED_AUTH", "appeal", "197", rule) == (states.WORK_AGAIN.get(rule or "") or "auth")
++
++
++# --------------------------------------------------------------------------------------- a count opens what it counted
++SIGNALS = [("SECONDARY_NOT_BILLED", None, None), ("DENIED_AUTH", "appeal", "197"), ("NO_ANSWER", "review", None),
++           ("CLAIM_DENIED_UNPAID", "correct_and_resubmit", "16"), ("CLAIM_DENIED_UNPAID", "appeal", "197"),
++           ("CLAIM_DENIED_UNPAID", "appeal", "999"), ("NOT_A_KNOWN_SIGNAL", "appeal", None), ("NOT_A_KNOWN_SIGNAL", None, None),
++           ("EM_BUNDLED_MOD25", "appeal", "97"), ("REMIT_NOT_POSTED", None, None), (None, None, None)]
++RULES = [None, "", "open", "decided_no_appeal", "touched_since"] + sorted(states.WORK_AGAIN)
++
++
++@pytest.mark.parametrize("with_rule", [True, False])
++def test_each_kind_lists_exactly_the_items_it_counts(with_rule):
++    """For every kind of work, the rows insights.kind_sql selects are the rows insights.work_type names that kind, so a count
++    and the list it opens agree; every row is of exactly one kind. A store that does not keep state_rule yet goes by the
++    signal on both sides."""
++    c = sqlite3.connect(":memory:")
++    c.execute("CREATE TABLE findings (id INTEGER PRIMARY KEY, signal TEXT, actionable TEXT, carc TEXT"
++              + (", state_rule TEXT)" if with_rule else ")"))
++    rows = []
++    for i, ((sig, act, carc), rule) in enumerate(itertools.product(SIGNALS, RULES)):
++        if with_rule:
++            c.execute("INSERT INTO findings VALUES (?,?,?,?,?)", (i, sig, act, carc, rule))
++        else:
++            c.execute("INSERT INTO findings VALUES (?,?,?,?)", (i, sig, act, carc))
++        rows.append((i, insights.work_type(sig, act, carc, rule if with_rule else None)))
++    cols = {r[1] for r in c.execute("PRAGMA table_info(findings)")}
++    seen: dict[int, list[str]] = {}
++    for t in insights.WORK_TYPES:
++        cond, params = insights.kind_sql(t["key"], cols)
++        got = {r[0] for r in c.execute(f"SELECT id FROM findings WHERE {cond}", params)}
++        assert got == {i for i, k in rows if k == t["key"]}, t["key"]
++        for i in got:
++            seen.setdefault(i, []).append(t["key"])
++    assert all(len(v) == 1 for v in seen.values()) and len(seen) == len(rows)
++    # with no columns given, the filter goes by the signal as before (a caller that cannot see the store's columns)
++    for t in insights.WORK_TYPES:
++        cond, params = insights.kind_sql(t["key"])
++        got = {r[0] for r in c.execute(f"SELECT id FROM findings WHERE {cond}", params)}
++        assert got == {i for i, ((sig, act, carc), _r) in enumerate(itertools.product(SIGNALS, RULES))
++                       if insights.work_type(sig, act, carc) == t["key"]}
++
++
++# ------------------------------------------------------------------------------------------------ both hosts, end to end
++def _world(conn) -> None:
++    """Four items in Work now: two second payers never billed (one billed since, a follow-up due), two authorization
++    denials (one with a billing note in EMA RemitWatch cannot read)."""
++    add_item(conn, "F-bill-open", signal="SECONDARY_NOT_BILLED", category="denial", actionable="bill", carc=None, state_rule="open",
++             shortfall_cents=1100, patient_control_number="ZZ00T0011C001")
++    add_item(conn, "F-bill-again", signal="SECONDARY_NOT_BILLED", category="denial", actionable="bill", carc=None,
++             state_rule="follow_up_due", shortfall_cents=2200, patient_control_number="ZZ00T0012C001",
++             state_basis="Nothing came from Otherplan Health by Oct 30, 2026 for its claim of Sep 15, 2026: call Otherplan Health")
++    add_item(conn, "F-auth-note", signal="DENIED_AUTH", state_rule="note_unread", shortfall_cents=4400,
++             patient_control_number="ZZ00T0013C001",
++             state_basis="EMA has a billing note on this line, written after the payer's answer: read it before working")
++    add_item(conn, "F-auth-open", signal="DENIED_AUTH", state_rule="open", shortfall_cents=8800, patient_control_number="ZZ00T0014C001")
++
++
++def _pin_day(monkeypatch) -> None:
++    from remitwatch import runtime
++    monkeypatch.setattr(runtime, "_utc_now", lambda: dt.datetime.fromisoformat(TODAY + "T17:00:00+00:00"))
++
++
++@pytest.fixture(params=["server", "serverless"])
++def client(request, tmp_path, monkeypatch):
++    from fastapi.testclient import TestClient
++
++    from remitwatch import api, cloud
++    if request.param == "server":
++        k = Kind("file", tmp_path)
++        _world(k.conn)
++        path = str(tmp_path / "s.sqlite")
++        k.store.close()
++        monkeypatch.setattr(api, "DB_PATH", path)
++    else:
++        from remitwatch.state import LocalState
++        k = Kind("compact", tmp_path)
++        _world(k.conn)
++        root = tmp_path / "state"
++        cloud.save_serving(LocalState(str(root)), k.conn)
++        k.store.close()
++        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
++        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(root))
++        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
++    _pin_day(monkeypatch)
++    monkeypatch.setattr(api, "SHOW_PHI", False)
++    return TestClient(api.app)
++
++
++def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_now(client):
++    ids = lambda kind: sorted(r["finding_id"] for r in client.get(f"/api/findings?kind={kind}&limit=50").json()["items"])  # noqa: E731
++    assert ids("bill") == ["F-bill-open"]
++    assert ids("chase") == ["F-bill-again"]
++    assert ids("check") == ["F-auth-note"]
++    assert ids("auth") == ["F-auth-open"]
++    counts = client.get("/api/worklist/counts").json()
++    kinds = {k["key"]: (k["n"], k["cents"]) for k in counts["kinds"] if k["n"]}
++    assert kinds == {"bill": (1, 1100), "chase": (1, 2200), "check": (1, 4400), "auth": (1, 8800)}
++    b = client.get("/api/brief").json()
++    assert b["work_again"] == states.WORK_AGAIN
++    work = {t["key"]: (t["n"], t["cents"]) for t in b["work"]["types"]}
++    assert work == {"bill": (1, 1100), "chase": (1, 2200), "check": (1, 4400), "auth": (1, 8800)}
++    # the Worklist's export says the same in its kind of work column
++    import csv
++    import io
++    got = client.get("/api/findings.csv?view=worklist")
++    assert got.status_code == 200
++    table = list(csv.DictReader(io.StringIO(got.text)))
++    by_kind = sorted((r["Kind of work"], r["Amount ($)"]) for r in table)
++    labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
++    assert by_kind == sorted([(labels["bill"], "11.00"), (labels["chase"], "22.00"), (labels["check"], "44.00"), (labels["auth"], "88.00")])
++
++
++def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
++    """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
++    tables: a second payer billed since says Chase the payer and Follow up now, the state's words on hover; a note EMA
++    holds says Check first; the same kinds with nothing done keep their first problem's kind and date."""
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("node is not installed")
++    brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
++             "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
++                        for k, v in insights.SIGNAL_LABELS.items()}}
++    path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"worked_row_brief_{os.getpid()}.json")
++    with open(path, "w") as fh:
++        json.dump(brief, fh)
++    try:
++        r = subprocess.run([node, os.path.join(HERE, "worked_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), path],
++                           capture_output=True, text=True, timeout=60)
++    finally:
++        os.remove(path)
++    assert r.returncode == 0, r.stdout + r.stderr
+diff --git a/tests/worked_row_check.js b/tests/worked_row_check.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb977745e4728a72bb233ed3658a62cd575e505a
+--- /dev/null
++++ b/tests/worked_row_check.js
+@@ -0,0 +1,52 @@
++// The owner, 11 Dec 2026 (invented data): items "already worked" kept reaching the practice manager. A Work row back in Work
++// now after its work (a second payer billed since with no answer, a billing note in EMA RemitWatch cannot read) says what
++// is due now: its kind of work is the one its state rule names (the brief's work_again, states.WORK_AGAIN), its date cell
++// "Follow up now" or "Check first" with what was done on hover, never its first problem's kind and verb ("Bill the second
++// payer", "Bill by"). Rows with nothing done keep theirs; a row a person sent says Sent.
++// Usage: node worked_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
++const html = read('index.html');
++const grab = (src, re) => { const m = src.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
++const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /const SIGNAL_HELP = \{[\s\S]*?\n\};/].map(re => grab(html, re)).join('\n')
++  + '\n' + grab(read('faxes.js'), /const FAX_KINDS = [^\n]*\n/);
++const BRIEF = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
++const ctx = { console, state: { brief: BRIEF }, api: async () => ({}), render: async () => {}, openDetail: () => {}, closeDetail: () => {}, showPhi: () => false };
++vm.createContext(ctx);
++for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js')]) vm.runInContext(src, ctx);
++const label = k => (BRIEF.work_types.find(t => t.key === k) || {}).label;
++const base = { status: 'open', work_state: 'work_now', payer_group: 'Plan A', shortfall_cents: 2200, appeal_deadline: '2027-01-15',
++               patient_control_number: 'CB0000777C017', claim_key: 'k1', service_date: '2026-09-15' };
++const row = x => Object.assign({}, base, x);
++const BASIS = 'Nothing came from Plan B by Oct 30, 2026 for its claim of Sep 15, 2026: call Plan B';
++const NOTE = "EMA has a billing note on this line, written after the payer's answer: read it before working";
++const cases = {
++  bill_open: row({ finding_id: 'w1', signal: 'SECONDARY_NOT_BILLED', state_rule: 'open' }),
++  bill_again: row({ finding_id: 'w2', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS }),
++  auth_note: row({ finding_id: 'w3', signal: 'DENIED_AUTH', actionable: 'appeal', carc: '197', state_rule: 'note_unread', state_basis: NOTE }),
++  auth_open: row({ finding_id: 'w4', signal: 'DENIED_AUTH', actionable: 'appeal', carc: '197', state_rule: 'open' }),
++  sent: row({ finding_id: 'w5', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, status: 'appealed',
++              appealed_at: '2026-11-02T15:00:00+00:00' }),
++  closed_window: row({ finding_id: 'w6', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, appeal_deadline: '2026-10-01' }),
++};
++const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
++  return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
++const kind = h => { const m = h.match(/<span class="kind [^"]*">([^<]*)<\/span>/); return m ? m[1] : null; };
++const out = {};
++for (const [k, r] of Object.entries(cases)) { const h = ctx.rowHtml(BRIEF, r, {}); out[k] = { kind: kind(h), due: cell(h) }; }
++const unesc = s => String(s || '').replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
++const checks = {
++  bill_open: out.bill_open.kind === label('bill') && /^Bill by Jan 15/.test(out.bill_open.due.l1),
++  bill_again: out.bill_again.kind === label('chase') && out.bill_again.due.l1 === 'Follow up now'
++    && /worked before; file by Jan 15/.test(out.bill_again.due.l2) && unesc(out.bill_again.due.title) === BASIS,
++  auth_note: out.auth_note.kind === label('check') && out.auth_note.due.l1 === 'Check first' && unesc(out.auth_note.due.title) === NOTE,
++  auth_open: out.auth_open.kind === label('auth') && /^Appeal by Jan 15/.test(out.auth_open.due.l1),
++  sent: /^Sent /.test(out.sent.due.l1),
++  // a window already closed is never offered as the day to file by
++  closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'worked before',
++  // today.js's kindFor reads the same table
++  kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'chase' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
++    && ctx.kindFor(BRIEF, cases.bill_open) === 'bill',
++};
++console.log(JSON.stringify({ out, checks }));
++process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
+-- 
+2.43.0
+
